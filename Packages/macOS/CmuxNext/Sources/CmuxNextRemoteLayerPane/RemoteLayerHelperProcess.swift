@@ -67,6 +67,9 @@ public nonisolated struct RemoteLayerHelperHandle: Sendable {
     public var fd: Int32
     /// 0 for an attached helper.
     public var pid: pid_t
+    /// A new build of a helper built on this Mac that the person has not looked at: it runs in Preview, where none of
+    /// the person's input reaches it, until they choose Use This Build (PROTOCOL.md, "Which helpers cmux shows").
+    public var preview: RemoteLayerHelperSigner?
 }
 
 /// Starts or reaches helpers; a seam so tests use a stand-in.
@@ -86,6 +89,10 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         case notSameUser(String)
         /// macOS cannot start it apart from cmux's privacy permissions (``DisclaimedSpawn``), so it is not started.
         case disclaimUnavailable
+        /// Its code has no valid signature, so it cannot be one the person added.
+        case notSigned(RemoteLayerSignatureProblem)
+        /// The person has not added this helper (PROTOCOL.md, "Which helpers cmux shows").
+        case notAdded(RemoteLayerHelperSigner)
 
         public var description: String {
             switch self {
@@ -95,15 +102,46 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             case .connect(let path, let error): "no helper is listening at \(path) (\(String(cString: strerror(error))))"
             case .notSameUser(let path): "the helper at \(path) runs as another user"
             case .disclaimUnavailable: "could not start the helper apart from cmux's privacy permissions"
+            case .notSigned(let problem): problem.description
+            case .notAdded(let signer): "\(signer.path) is not a helper you added to cmux"
             }
         }
     }
 
     /// Where the helpers it starts are listed while they run (the app's: ``RemoteLayerPanes/helpers``).
     let running: RemoteLayerHelperPIDs
+    /// The helpers the person added: cmux starts or reaches no other (nil: every helper, tests' stand-ins).
+    let approvals: RemoteLayerHelperApprovals?
+    /// cmux's own helpers, inside its bundle (a DEV build's sample): part of cmux, not added.
+    let ownCode: Set<String>
 
-    public init(running: RemoteLayerHelperPIDs) {
+    public init(running: RemoteLayerHelperPIDs, approvals: RemoteLayerHelperApprovals? = nil, ownCode: Set<String> = []) {
         self.running = running
+        self.approvals = approvals
+        self.ownCode = ownCode
+    }
+
+    /// The code at `path` (an app bundle or an executable), checked against the helpers the person added; throws
+    /// unless it is one. Off the main thread.
+    func admit(file path: String) throws {
+        guard let approvals, !ownCode.contains(path) else { return }
+        _ = try Self.admit(RemoteLayerCode.file(path), approvals: approvals)
+    }
+
+    /// Throws unless `read` is code the person added, or a new build of a helper they built on this Mac and added,
+    /// which runs in Preview: that build, else nil.
+    static func admit(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>, approvals: RemoteLayerHelperApprovals) throws
+        -> RemoteLayerHelperSigner? {
+        let code: RemoteLayerCode
+        switch read {
+        case .success(let read): code = read
+        case .failure(let problem): throw Failure.notSigned(problem)
+        }
+        switch approvals.verdict(for: code) {
+        case .added: return nil
+        case .notAdded: throw Failure.notAdded(code.signer)
+        case .changed: return code.signer
+        }
     }
 
     /// The executable of `path`: itself, or a bundle's `CFBundleExecutable`.
@@ -126,6 +164,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
 
     private func launch(path: String, arguments: [String]) throws -> RemoteLayerHelperHandle {
         guard let executable = Self.executable(for: path) else { throw Failure.notExecutable(path) }
+        try admit(file: path)
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure.socket(errno) }
         _ = fcntl(pair[0], F_SETFD, FD_CLOEXEC)
@@ -136,7 +175,22 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             let environment = Self.helperEnvironment(from: ProcessInfo.processInfo.environment)
             let pid = try Self.spawn(executable: executable, arguments: arguments, socket: pair[1], environment: environment).spawn()
             running.insert(pid)
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid)
+            // The process that runs must be the code the person added: a file swapped after the check above is caught
+            // here, before the pane shows a frame of it or sends it a key.
+            var preview: RemoteLayerHelperSigner?
+            if let approvals, !ownCode.contains(path) {
+                do {
+                    preview = try Self.admit(RemoteLayerCode.process(pid), approvals: approvals)
+                } catch {
+                    Darwin.kill(pid, SIGKILL)
+                    watchExit(of: pid) { _ in }
+                    throw error
+                }
+            }
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview)
+        } catch let refused as Failure {
+            Darwin.close(pair[0])
+            throw refused
         } catch {
             Darwin.close(pair[0])
             if case DisclaimedSpawn.Failure.spawn(let status) = error { throw Failure.spawn(status) }
@@ -174,10 +228,32 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     }
 
     private func attach(socket path: String) throws -> RemoteLayerHelperHandle {
+        let fd = try Self.connect(socket: path)
+        // And only a helper the person added: the code of the process that listens, by the kernel's audit token for it.
+        var preview: RemoteLayerHelperSigner?
+        if let approvals {
+            do {
+                preview = try Self.admit(Self.listenerCode(fd), approvals: approvals)
+            } catch {
+                Darwin.close(fd)
+                throw error
+            }
+        }
+        return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview)
+    }
+
+    /// The code of the process listening on connected socket `fd`, by the kernel's audit token for it.
+    static func listenerCode(_ fd: Int32) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
+        guard let token = peerToken(fd) else { return .failure(.gone) }
+        return RemoteLayerCode.process(auditToken: token)
+    }
+
+    /// A connection to a helper listening at `path`, run by this user. Off the main thread.
+    static func connect(socket path: String) throws -> Int32 {
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure.socket(errno) }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-        Self.noSigPipe(fd)
+        noSigPipe(fd)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -204,7 +280,14 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             Darwin.close(fd)
             throw Failure.notSameUser(path)
         }
-        return RemoteLayerHelperHandle(fd: fd, pid: 0)
+        return fd
+    }
+
+    /// The audit token of the process on the other end of connected socket `fd` (`LOCAL_PEERTOKEN`).
+    static func peerToken(_ fd: Int32) -> audit_token_t? {
+        var token = audit_token_t()
+        var size = socklen_t(MemoryLayout<audit_token_t>.size)
+        return getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0 ? token : nil
     }
 
     /// A write to a helper that has gone fails with EPIPE instead of killing cmux with SIGPIPE.

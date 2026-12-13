@@ -53,23 +53,32 @@ struct RemoteLayerPaneSessionTests {
         enum Refusal: Error { case refused }
         private let state = Mutex<(helpers: [StandInHelper], exits: [pid_t: @Sendable (RemoteLayerHelperExit) -> Void], refuse: Bool)>(([], [:], false))
         let pid: pid_t
+        /// The build each start reports as in Preview (nil: one the person uses).
+        let preview: RemoteLayerHelperSigner?
+        /// What a refused start throws (``refuseStarts()``).
+        private let refusal = Mutex<(any Error)?>(nil)
 
         /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
-        init(pid: pid_t = 0) {
+        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil) {
             self.pid = pid
+            self.preview = preview
         }
+
+        /// Every start from now on throws `error`, as the real launcher refuses code the person has not added.
+        func refuse(with error: any Error) { refusal.withLock { $0 = error } }
 
         var helpers: [StandInHelper] { state.withLock { $0.helpers } }
         func refuseStarts() { state.withLock { $0.refuse = true } }
 
         func start(_ source: RemoteLayerHelperSource) async throws -> RemoteLayerHelperHandle {
             if state.withLock({ $0.refuse }) { throw Refusal.refused }
+            if let error = refusal.withLock({ $0 }) { throw error }
             var pair: [Int32] = [-1, -1]
             guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Refusal.refused }
             let helper = StandInHelper(fd: pair[1])
             helper.open()
             state.withLock { $0.helpers.append(helper) }
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview)
         }
 
         func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {

@@ -27,4 +27,39 @@ nonisolated enum RemoteLayerStrings {
     static func quit(_ name: String) -> String { String(format: t("remoteLayer.quit.title", "%@ quit"), name) }
     static var quitDetail: String { t("remoteLayer.quit.detail", "The helper closed its window.") }
     static var reopen: String { t("remoteLayer.reopen", "Reopen") }
+    static func notAdded(_ name: String) -> String { String(format: t("remoteLayer.blocked.notAdded", "%@ isn’t added to cmux"), name) }
+    static var notAddedDetail: String {
+        t("remoteLayer.blocked.notAddedDetail", "cmux shows only helper apps you add. A helper sees what you type in its pane.")
+    }
+    static var add: String { t("remoteLayer.blocked.add", "Add…") }
+    static func notSigned(_ name: String) -> String { String(format: t("remoteLayer.blocked.notSigned", "cmux can’t show %@"), name) }
+    static var notSignedDetail: String {
+        t("remoteLayer.blocked.notSignedDetail", "It isn’t signed. cmux shows only signed apps; codesign --sign - signs one on this Mac.")
+    }
+
+    // The approval card (RemoteLayerApprovalPrompt).
+    static func approvalTitle(_ name: String) -> String { String(format: t("remoteLayer.approval.title", "Add “%@” to cmux?"), name) }
+    static func approvalChangedTitle(_ name: String) -> String { String(format: t("remoteLayer.approval.changedTitle", "“%@” changed"), name) }
+    static func approvalSignedBy(_ developer: String, team: String) -> String {
+        String(format: t("remoteLayer.approval.signedBy", "Signed by %1$@ (%2$@)."), developer, team)
+    }
+    static var approvalBuiltHere: String { t("remoteLayer.approval.builtHere", "Built on this Mac, not by a registered developer.") }
+    static var approvalAskedByPerson: String { t("remoteLayer.approval.askedByPerson", "You chose it in a pane.") }
+    static func approvalAskedInside(_ name: String) -> String {
+        String(format: t("remoteLayer.approval.askedInside", "%@ asked, from a cmux terminal."), name)
+    }
+    static func approvalAskedOutside(_ name: String) -> String {
+        String(format: t("remoteLayer.approval.askedOutside", "%@ asked, from outside cmux."), name)
+    }
+    static var approvalGives: String { t("remoteLayer.approval.gives", "It will show in a pane and see what you type there.") }
+    static var approvalChangedGives: String {
+        t("remoteLayer.approval.changedGives", "Its code isn’t the build you added. Show this build from now on?")
+    }
+    static var approvalPathLabel: String { t("remoteLayer.approval.path", "App") }
+    static var approvalAdd: String { t("remoteLayer.approval.add", "Add") }
+    static var approvalAllowChange: String { t("remoteLayer.approval.allowChange", "Show New Build") }
+    static var approvalNotNow: String { t("remoteLayer.approval.notNow", "Not Now") }
+    // Preview: a new build of a helper built on this Mac, before the person uses it.
+    static var previewNotice: String { t("remoteLayer.preview.notice", "Preview of a new build. Your typing and clicks don’t reach it.") }
+    static var previewUse: String { t("remoteLayer.preview.use", "Use This Build") }
 }

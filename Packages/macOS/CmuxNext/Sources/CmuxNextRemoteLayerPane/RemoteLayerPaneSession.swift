@@ -24,6 +24,8 @@ public final class RemoteLayerPaneSession {
         case notResponding
         /// The helper ended: `crashed` when it did not end on its own cleanly.
         case ended(reason: String, crashed: Bool)
+        /// cmux does not show this code: not a helper the person added, changed since, or unsigned.
+        case blocked(RemoteLayerHelperBlock)
     }
 
     /// How long input may go unacknowledged before the pane says the helper is not responding.
@@ -47,13 +49,24 @@ public final class RemoteLayerPaneSession {
     public let view: RemoteLayerPaneView
     /// The tab's title changed (the helper named itself or set a title).
     public var onTitle: ((String) -> Void)?
+    /// A start was refused (``Phase/blocked``), or the person asked to add the helper it showed: the app asks them.
+    public var onBlocked: ((RemoteLayerHelperBlock) -> Void)?
+    /// The build shown in Preview: a new build of a helper built on this Mac that the person has not chosen to use.
+    /// None of the person's input reaches it (``send(_:)``); an agent's does (``agentDriving``).
+    public internal(set) var preview: RemoteLayerHelperSigner?
+    /// When the Preview strip showed, in system uptime: a click begun within the double-click interval is not taken.
+    var previewShownAt: TimeInterval = 0
+    /// Input the app's agent methods send now (`debug.remote_layer input`), which Preview lets through.
+    var agentDriving = false
+    /// Use This Build on the Preview strip, with the event that pressed it: the app checks it is the person's click.
+    public var onUseBuild: ((RemoteLayerHelperSigner, NSEvent?) -> Void)?
 
     private let launcher: any RemoteLayerHelperLaunching
     private var channel: RemoteLayerMainChannel?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
     private var generation = 0
-    private var sentSeq: UInt64 = 0
-    private var ackedSeq: UInt64 = 0
+    private(set) var sentSeq: UInt64 = 0
+    private(set) var ackedSeq: UInt64 = 0
     private let clock: any Clock<Duration>
     private let hangTimer: DemandTimer
     /// The input sequence the armed hang check waits for (nil: none armed).
@@ -126,10 +139,13 @@ public final class RemoteLayerPaneSession {
         case .success(let started): handle = started
         case .failure(let error):
             lastError = "\(error)"
-            set(.ended(reason: "\(error)", crashed: true))
+            let block = RemoteLayerHelperBlock(error)
+            set(block.map(Phase.blocked) ?? .ended(reason: "\(error)", crashed: true))
+            if let block { onBlocked?(block) }
             return
         }
         pid = handle.pid
+        setPreview(handle.preview)
         let peek = resizing.started()
         channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", peek: peek, onMessage: { [weak self] message in
             guard let self, self.generation == generation else { return }
@@ -197,6 +213,7 @@ public final class RemoteLayerPaneSession {
         ackedSeq = 0
         contextID = 0
         view.show(contextID: 0)
+        setPreview(nil)
         generation += 1
     }
 
@@ -212,6 +229,9 @@ public final class RemoteLayerPaneSession {
     @discardableResult
     func send(_ make: (UInt64) -> RemoteLayerMessage) -> Bool {
         guard let channel, helloSent else { return false }
+        // SECURITY: a build in Preview gets no input of the person's: keys, text, clicks, scrolls, drags, paste and
+        // VoiceOver presses all come here.
+        if preview != nil, !agentDriving { return false }
         view.reportGeometry()  // the window may have moved since the last event (RemoteLayerPaneView.reportGeometry)
         sentSeq += 1
         let message = make(sentSeq)
@@ -375,26 +395,5 @@ public final class RemoteLayerPaneSession {
         // error it reported earlier does not make a clean quit a crash.
         let crashed = !exit.isClean || endedByCmux != nil
         set(.ended(reason: endedByCmux ?? exit.description, crashed: crashed))
-    }
-
-    /// State for `remoteLayer.state` (tests, the report).
-    public var report: [String: Any] {
-        let phaseText: String = switch phase {
-        case .empty: "empty"
-        case .paused: "paused"
-        case .starting: "starting"
-        case .running: "running"
-        case .notResponding: "not_responding"
-        case .ended(let reason, let crashed): (crashed ? "crashed: " : "ended: ") + reason
-        }
-        let state: [String: Any] = ["phase": phaseText, "name": name, "title": tabTitle, "pid": Int(pid), "context_id": Int(contextID),
-                "shown_context_id": Int(view.contextID), "starts": starts, "exits": exits, "error": lastError ?? "",
-                "sent_seq": Int(sentSeq), "acked_seq": Int(ackedSeq), "route": source?.route ?? "", "picture_pinned_top": view.pinsPictureTop,
-                "text_accepts": view.textState.accepts, "marked": view.hasMarkedText(),
-                "cursor": view.cursorName, "ax_nodes": view.accessibility.count, "focused": view.window?.firstResponder === view,
-                "size": [view.bounds.width, view.bounds.height], "scale": view.window?.backingScaleFactor ?? 0,
-                "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
-                "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps]
-        return state.merging(resizing.report) { mine, _ in mine }
     }
 }

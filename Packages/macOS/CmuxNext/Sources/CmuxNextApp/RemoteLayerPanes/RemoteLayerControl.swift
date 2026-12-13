@@ -1,25 +1,15 @@
 import CmuxNextControl
-import CmuxNextSettings
+import CmuxNextRemoteLayerPane
+import Foundation
 
-/// The control socket's any-content pane methods: `remoteLayer.open`, `remoteLayer.state`, and in DEV builds
-/// `debug.remote_layer` (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md, "Opening a pane").
+/// The control socket's any-content pane methods (``RemoteLayerControlMethods``): the App names callers, opens tabs.
 extension AppControl {
     func registerRemoteLayerMethods(_ services: AppServices) {
         guard let tabs = services.pages.provider(.remoteLayer) as? RemoteLayerPageService else { return }
-        var methods: [ControlMethod] = [
-            .mainActor("remoteLayer.open") { [weak services, weak tabs] call in
-                guard let services, let tabs else { return .value(.null) }
-                return .value(JSONValue(foundation: tabs.open(call.params.mapValues(\.foundationObject), services: services)) ?? .null)
-            },
-            .mainActor("remoteLayer.state") { [weak tabs] call in
-                .value(JSONValue(foundation: tabs?.panes.state(tab: call.params["tab"]?.stringValue) ?? [:]) ?? .null)
-            },
-        ]
-        #if DEBUG
-        methods.append(.mainActor("debug.remote_layer") { [weak tabs] call in
-            .value(JSONValue(foundation: tabs?.panes.debug(call.params.mapValues(\.foundationObject)) ?? [:]) ?? .null)
-        })
-        #endif
-        service?.router.register(methods)
+        service?.router.register(RemoteLayerControlMethods.make(tabs.panes, appBundle: Bundle.main.bundleURL, caller: { [server = service?.server] call in
+            server?.callerProcess(call.connection)
+        }, open: { [weak services, weak tabs] params, source in
+            services.flatMap { tabs?.open(params, source: source, services: $0) } ?? ["error": "cmux is closing"]
+        }))
     }
 }

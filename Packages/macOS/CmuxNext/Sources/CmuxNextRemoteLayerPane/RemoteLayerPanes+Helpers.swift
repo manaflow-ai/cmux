@@ -1,0 +1,155 @@
+import AppKit
+import Foundation
+
+/// What cmux would do with a helper's code (`remoteLayer.helpers.check`, and `remoteLayer.open` before a tab opens).
+public nonisolated struct RemoteLayerHelperCheck: Sendable {
+    /// The code's signer; nil when it has no valid signature.
+    public var signer: RemoteLayerHelperSigner?
+    /// Why it cannot be shown at all (unsigned, a script, nothing there); nil when it can.
+    public var problem: String?
+    public var verdict: RemoteLayerHelperVerdict?
+    /// cmux's own helper (a DEV build's sample).
+    public var own = false
+
+    public var isAdded: Bool {
+        if own { return true }
+        if case .added? = verdict { return true }
+        return false
+    }
+
+    public var changed: Bool {
+        if case .changed? = verdict { return true }
+        return false
+    }
+
+    /// The reply's fields.
+    public var json: [String: Any] {
+        var reply: [String: Any] = ["added": isAdded, "changed": changed, "signed": signer != nil]
+        if let signer {
+            reply["identifier"] = signer.identifier
+            reply["team_id"] = signer.teamID ?? NSNull()
+            reply["developer"] = signer.developer ?? NSNull()
+            reply["built_here"] = signer.builtHere
+            reply["path"] = signer.path
+        }
+        if let problem { reply["problem"] = problem }
+        if signer != nil, !isAdded {
+            reply["next"] = changed ? "cmux asks the person to show the new build" : "cmux helper add PATH asks the person to add it"
+        }
+        return reply
+    }
+}
+
+extension RemoteLayerHelperApprovals {
+    /// One added helper as `remoteLayer.helpers.list` gives it.
+    public nonisolated static func json(_ entry: RemoteLayerAddedHelper) -> [String: Any] {
+        ["id": entry.id, "name": entry.name, "path": entry.path, "identifier": entry.identifier, "team_id": entry.teamID ?? NSNull(),
+         "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601)]
+    }
+}
+
+extension RemoteLayerPanes {
+    /// Asks the person about `signer` on the approval card and, on Add, adds it.
+    public func ask(_ signer: RemoteLayerHelperSigner, changed: Bool, requester: RemoteLayerApprovalRequester) async -> RemoteLayerApprovalAnswer {
+        let look = await RemoteLayerHelperLook.read(path: signer.path)
+        let answer = await prompt.ask(RemoteLayerApprovalRequest(signer: signer, name: look.name, changed: changed, requester: requester,
+                                                                 icon: look.iconPNG))
+        if answer == .added { await approvals.add(signer, name: look.name) }
+        return answer
+    }
+
+    /// A pane's start was refused, or the person pressed Add on its card: the person started it, so cmux asks them,
+    /// and starts it again on Add.
+    func blocked(_ block: RemoteLayerHelperBlock, session: RemoteLayerPaneSession) {
+        guard let signer = block.signer else { return }
+        // task-owner: the person's one question about this pane's helper; the pane starts it again on Add.
+        Task { [weak self, weak session] in
+            guard let self, await ask(signer, changed: false, requester: .person) == .added, let session else { return }
+            session.start()
+        }
+    }
+
+    /// What cmux would do with the helper at `path` (an app or an executable). Off the main thread.
+    @concurrent public nonisolated func check(path: String) async -> RemoteLayerHelperCheck {
+        let path = (path as NSString).expandingTildeInPath
+        guard RemoteLayerHelperLauncher.executable(for: path) != nil else {
+            return RemoteLayerHelperCheck(problem: RemoteLayerHelperLauncher.Failure.notExecutable(path).description)
+        }
+        if ownCode.contains(path) { return RemoteLayerHelperCheck(own: true) }
+        return Self.check(RemoteLayerCode.file(path), approvals: approvals)
+    }
+
+    /// What cmux would do with the helper listening at `socket`: it connects, reads the listener's code, and hangs up
+    /// (the SDK's listener then waits for the next connection). Off the main thread.
+    @concurrent public nonisolated func check(socket: String) async -> RemoteLayerHelperCheck {
+        let socket = (socket as NSString).expandingTildeInPath
+        let fd: Int32
+        do { fd = try RemoteLayerHelperLauncher.connect(socket: socket) } catch { return RemoteLayerHelperCheck(problem: "\(error)") }
+        defer { Darwin.close(fd) }
+        return Self.check(RemoteLayerHelperLauncher.listenerCode(fd), approvals: approvals)
+    }
+
+    private nonisolated static func check(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>,
+                                          approvals: RemoteLayerHelperApprovals) -> RemoteLayerHelperCheck {
+        switch read {
+        case .success(let code): RemoteLayerHelperCheck(signer: code.signer, verdict: approvals.verdict(for: code))
+        case .failure(let problem): RemoteLayerHelperCheck(problem: problem.description)
+        }
+    }
+
+    /// The tabs showing the helper at `path` (an added helper's), to close or start again.
+    public func tabs(showing path: String) -> [String] {
+        sessions.compactMap { key, session in
+            guard case .launch(let shown, _)? = session.source, shown == path else { return nil }
+            return key
+        }.sorted()
+    }
+
+    /// `remoteLayer.helpers.reload`: the added helper `query` names was rebuilt; its open tabs start again. It trusts
+    /// nothing: a new build of a helper built on this Mac starts in Preview, which none of the person's input reaches,
+    /// until they choose Use This Build on it. The helper and the tabs started again; nil when `query` names none.
+    public func reload(_ query: String) async -> (helper: RemoteLayerAddedHelper, restarted: [String])? {
+        guard let entry = RemoteLayerHelperApprovals.find(query, in: await approvals.all()) else { return nil }
+        return (entry, restartTabs(showing: entry.path))
+    }
+
+    /// Starts each tab showing the helper at `path` again, checking it against the list anew (a removed helper's
+    /// tabs then show it blocked); the tabs.
+    public func restartTabs(showing path: String) -> [String] {
+        let keys = tabs(showing: path)
+        for key in keys { sessions[key]?.start() }
+        return keys
+    }
+
+    /// Use This Build, pressed with `event` on tab's Preview strip: only the person's own click (not a key, an
+    /// Accessibility press or a click another process posted), begun after the strip showed, makes cmux trust the build.
+    func useBuild(_ build: RemoteLayerHelperSigner, event: NSEvent?, session: RemoteLayerPaneSession) {
+        guard let event, [.leftMouseDown, .leftMouseUp].contains(event.type), prompt.isPersonEvent(event),
+              event.timestamp - session.previewShownAt >= NSEvent.doubleClickInterval else { return }
+        // task-owner: one write of the person's choice; the strip goes once it is kept.
+        Task { [weak self, weak session] in
+            guard let self, await approvals.retrust(build) != nil, let session, session.preview == build else { return }
+            session.usePreviewedBuild()
+        }
+    }
+
+    /// `remoteLayer.tree`: the tab's mirrored accessibility nodes.
+    public func tree(tab: String) -> [String: Any] {
+        guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)"] }
+        return ["nodes": session.view.accessibility.treeReport, "untrusted": true]
+    }
+
+    /// `remoteLayer.quit`: quits the tab's helper and leaves the tab, which offers to start it again.
+    public func quit(tab: String) -> [String: Any] {
+        guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)"] }
+        session.close()
+        return session.report
+    }
+
+    /// `remoteLayer.restart`: starts the tab's helper again.
+    public func restart(tab: String) -> [String: Any] {
+        guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)"] }
+        session.start()
+        return session.report
+    }
+}

@@ -8,6 +8,10 @@ import UniformTypeIdentifiers
 final class RemoteLayerStatusView: NSView {
     var onStart: (() -> Void)?
     var onForceQuit: (() -> Void)?
+    /// Add on a blocked helper's card: cmux's approval card asks the person.
+    var onAdd: (() -> Void)?
+    /// Use This Build on the Preview strip, with the event that pressed it (the app checks it is the person's).
+    var onUseBuild: ((NSEvent?) -> Void)?
     /// A helper the person chose in the empty pane's open panel.
     var onChoose: ((URL) -> Void)?
 
@@ -18,6 +22,11 @@ final class RemoteLayerStatusView: NSView {
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let primary = NSButton(title: "", target: nil, action: nil)
     private let banner = NSTextField(labelWithString: "")
+    /// The Preview strip, along the pane's top over the helper's picture: cmux's own view, which the helper cannot
+    /// draw over or hide.
+    private let previewStrip = NSStackView()
+    private let previewLabel = NSTextField(labelWithString: "")
+    private let previewUse = NSButton(title: "", target: nil, action: nil)
     private var dims = false
     private var primaryAction: (() -> Void)?
     private(set) var shownState = "running"
@@ -51,7 +60,32 @@ final class RemoteLayerStatusView: NSView {
         banner.translatesAutoresizingMaskIntoConstraints = false
         banner.lineBreakMode = .byTruncatingTail
         addSubview(banner)
+        previewLabel.stringValue = RemoteLayerStrings.previewNotice
+        previewLabel.font = Typography.system(size: TypeScale.caption, weight: TypeScale.emphasis)
+        previewLabel.lineBreakMode = .byTruncatingTail
+        previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        previewUse.title = RemoteLayerStrings.previewUse
+        previewUse.bezelStyle = .push
+        previewUse.controlSize = .small
+        previewUse.target = self
+        previewUse.action = #selector(usePressed)
+        previewUse.setAccessibilityIdentifier("cmux.remote-layer.preview.use")
+        previewStrip.orientation = .horizontal
+        previewStrip.spacing = 8
+        previewStrip.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 6)
+        previewStrip.wantsLayer = true
+        previewStrip.layer?.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.92).cgColor
+        previewStrip.addArrangedSubview(previewLabel)
+        previewStrip.addArrangedSubview(previewUse)
+        previewStrip.translatesAutoresizingMaskIntoConstraints = false
+        previewStrip.isHidden = true
+        previewStrip.setAccessibilityIdentifier("cmux.remote-layer.preview")
+        previewLabel.textColor = .black
+        addSubview(previewStrip)
         NSLayoutConstraint.activate([
+            previewStrip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            previewStrip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            previewStrip.topAnchor.constraint(equalTo: topAnchor),
             card.centerXAnchor.constraint(equalTo: centerXAnchor),
             card.centerYAnchor.constraint(equalTo: centerYAnchor),
             card.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32),
@@ -66,10 +100,22 @@ final class RemoteLayerStatusView: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Clicks reach the helper unless a card shows (the banner never takes them).
+    /// Clicks reach the helper unless a card shows (the banner never takes them). In Preview the whole pane takes
+    /// them, so none reaches the helper; the strip's button gets its own.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        card.isHidden ? nil : super.hitTest(point)
+        if !previewStrip.isHidden { return super.hitTest(point) ?? self }
+        return card.isHidden ? nil : super.hitTest(point)
     }
+
+    /// Shows or hides the Preview strip.
+    func showPreview(_ shown: Bool) {
+        previewStrip.isHidden = !shown
+        shownPreview = shown
+    }
+
+    private(set) var shownPreview = false
+
+    @objc private func usePressed() { onUseBuild?(NSApp.currentEvent) }
 
     override func draw(_ dirtyRect: NSRect) {
         guard !card.isHidden else { return }
@@ -114,8 +160,24 @@ final class RemoteLayerStatusView: NSView {
                     title: crashed ? RemoteLayerStrings.crashed(name) : RemoteLayerStrings.quit(name),
                     detail: crashed ? RemoteLayerStrings.crashedDetail(reason) : RemoteLayerStrings.quitDetail,
                     primary: RemoteLayerStrings.reopen) { [weak self] in self?.onStart?() }
+        case .blocked(let block):
+            shownState = "blocked_" + block.code
+            showBlocked(block, name: name)
         }
         needsDisplay = true
+    }
+
+    /// A helper cmux does not show: Add for one the person has not added; for unsigned code nothing to add, so Choose
+    /// Helper.
+    private func showBlocked(_ block: RemoteLayerHelperBlock, name: String) {
+        switch block {
+        case .notAdded:
+            present(symbol: "lock.shield", title: RemoteLayerStrings.notAdded(name), detail: RemoteLayerStrings.notAddedDetail,
+                    primary: RemoteLayerStrings.add) { [weak self] in self?.onAdd?() }
+        case .notSigned:
+            present(symbol: "xmark.shield", title: RemoteLayerStrings.notSigned(name), detail: RemoteLayerStrings.notSignedDetail,
+                    primary: RemoteLayerStrings.chooseHelper) { [weak self] in self?.choose() }
+        }
     }
 
     /// A helper's non-fatal error, over its picture until the pane's state changes.

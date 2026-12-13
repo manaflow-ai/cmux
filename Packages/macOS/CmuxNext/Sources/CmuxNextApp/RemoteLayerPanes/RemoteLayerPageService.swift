@@ -1,6 +1,8 @@
 import AppKit
+import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextRemoteLayerPane
+import CmuxNextTabs
 
 extension InternalPageID {
     /// An any-content pane: a helper process's window in a pane (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md).
@@ -14,14 +16,18 @@ extension RemoteLayerPaneView: InternalPageFocusing {
 /// Any-content page tabs, the App's side (where tabs open and retitle); the panes are ``RemoteLayerPanes``.
 final class RemoteLayerPageService: InternalPageProvider {
     private weak var services: AppServices?
-    let panes = RemoteLayerPanes()
+    let panes: RemoteLayerPanes
 
     /// At launch, so a tab restored in the first frame finds its provider (the control socket starts after it).
     static func bind(_ services: AppServices) { services.pages.register(RemoteLayerPageService(services: services)) }
 
     init(services: AppServices) {
         self.services = services
-        panes.onTitle = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
+        panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
+                                 ownCode: [RemoteLayerPanes.sample(in: Bundle.main.bundleURL).path])
+        panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
+        panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
+        panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
     }
 
     var page: InternalPageID { .remoteLayer }
@@ -35,10 +41,10 @@ final class RemoteLayerPageService: InternalPageProvider {
     func restore(_ route: String, for key: String) { panes.restore(route, for: key) }
     func tabClosed(_ key: String) { panes.close(key) }
 
-    /// `remoteLayer.open`: the tab after the pane's selected tab, a store tab where the pane's daemon holds page tabs.
-    func open(_ params: [String: Any], services: AppServices) -> [String: Any] {
-        let source: RemoteLayerHelperSource?
-        do { source = try RemoteLayerPanes.source(params, appBundle: Bundle.main.bundleURL) } catch { return ["error": "\(error)"] }
+    func tabImage(for key: String) -> TabImage? { panes.icon(for: key) }
+
+    /// `remoteLayer.open`, its helper admitted: the tab after the pane's selected tab (a store tab where its daemon holds them).
+    func open(_ params: [String: Any], source: RemoteLayerHelperSource?, services: AppServices) -> [String: Any] {
         let pane: PaneController? = if let key = params["pane"] as? String {
             services.windows.controllers.lazy.compactMap { $0.content?.paneController(key: key) }.first
         } else {

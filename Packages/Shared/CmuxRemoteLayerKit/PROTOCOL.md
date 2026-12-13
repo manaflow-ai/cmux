@@ -208,7 +208,9 @@ The SDK does all of this. A helper in another language can skip it and still wor
 Panes are opened over cmux's control socket (one JSON request per line, as every control method). From a shell, a development build's `cmux app call METHOD 'JSON'` sends one; Release builds have no `cmux` verb for these methods yet, so a person opens a helper from an empty pane's "Choose Helper..." button.
 
 **`remoteLayer.open`** opens a new pane tab after the selected tab of a pane. It returns `{"tab": KEY}` or
-`{"error": ...}`. Parameters, checked in this order:
+`{"error": ..., "code": ...}`. A helper the person has not added is asked about first, on cmux's approval card, and the
+call waits for their answer (see [Which helpers cmux shows](#which-helpers-cmux-shows)): `code` is `declined`,
+`timed_out` or `not_signed` when no tab opens. Parameters, checked in this order:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -225,8 +227,21 @@ cmux app call remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
 ```
 
 **`remoteLayer.state`** with `{"tab": KEY}` returns one pane's state, or every pane's under `tabs`: `phase`, `name`,
-`title`, `pid`, `context_id`, `starts`, `exits`, `error`, `sent_seq`, `acked_seq`, `route`, and what the pane shows
-(text input, cursor, accessibility node count, focus, size, scale, dark).
+`title`, `pid`, `context_id`, `starts`, `exits`, `error`, `sent_seq`, `acked_seq`, `route`, `preview`, and what the pane
+shows (text input, cursor, accessibility node count, focus, size, scale, dark).
+
+The helpers the person added, and reading and driving panes:
+
+| Method | Parameters | What it does |
+| --- | --- | --- |
+| `remoteLayer.helpers.add` | `path` | Asks the person to add the helper on cmux's approval card and waits: `{"added": true}` only after their click. |
+| `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at}]}`. |
+| `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. |
+| `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
+| `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, and what to do next. |
+| `remoteLayer.tree` | `tab` | The pane's accessibility nodes, with `"untrusted": true`: the words are another app's. |
+| `remoteLayer.restart` | `tab` | Starts the tab's helper again. |
+| `remoteLayer.quit` | `tab` | Quits the tab's helper; the tab stays and offers to start it again. |
 
 **`debug.remote_layer`**, in development builds only, drives a pane for tests without real input devices:
 `{"tab": KEY, "op": OP}` with `op` one of `kill`, `stop` (SIGSTOP), `cont` (SIGCONT), `start`, or `input` with an
@@ -284,6 +299,39 @@ can move without telling the pane), so anything the helper opens on input lands 
 helper is listening at the socket), a version mismatch, a protocol error, a helper that stopped reading, and a fatal
 `error`.
 
+## Which helpers cmux shows
+
+A helper is native code that runs as the person, draws inside cmux's window and sees what is typed into its pane, so
+cmux shows only helpers the person added. Nothing but the person's own click adds one: not the CLI, not MCP, not an
+agent, not a script. Any program running as the person can run cmux's CLI, so a command that added helpers would let
+any of them add itself.
+
+- **Identity is the code signature**, never the path. cmux keeps, per helper, its signing identifier and either its
+  developer team (a Developer ID or App Store certificate from Apple) or, for a helper built on this Mac (signed ad
+  hoc), the one build the person added (its code directory hash). A developer's update signed by the same team stays
+  added; other code at the same path does not.
+- **The list lives in cmux's Keychain**, which another program cannot change without macOS asking the person. A file
+  would be one any program could add itself to.
+- **Checked twice, on what actually runs.** cmux checks the file before it starts a helper, then the running
+  process's code (by its pid, or for an attached helper the listening process's, by the kernel's audit token for the
+  socket) before the pane shows a frame or sends a key. A file swapped between the two is caught.
+- **Unsigned code and scripts are never shown.** A script's process is its interpreter, whose signature says nothing
+  about the script. `codesign --sign - PATH` signs a helper on this Mac; `remoteLayer.helpers.check` says what cmux
+  would do with a file.
+- **cmux's approval card** asks the person. It comes in at the top right of the cmux window, under the title bar,
+  belongs to that window (never over other apps) and never takes the keyboard. It names the helper with its icon, who
+  signed it, who asked (by the kernel's pid of the program on the control socket, past cmux's CLI and shells: "claude
+  asked, from a cmux terminal"), and what it gets. Add takes only the person's own click: not Return, not an
+  Accessibility press, not a click another process posts, not one begun just as the card appeared. The card is left
+  out of screenshots, recordings, screen sharing and agents' captures. A program asking again about code the person
+  just declined gets no for two minutes, without a card. A question no one answers ends after five minutes.
+- **A new build of a helper built on this Mac runs in Preview.** An agent rebuilding its helper needs no click: the
+  pane starts the new build, it draws, and an agent can read and drive it. None of the person's input reaches it
+  (keys, text, clicks, scrolls, drags, paste, VoiceOver presses), and a strip cmux draws over the pane says so, with
+  **Use This Build**, which takes only the person's own click. Any program running as the person could have replaced
+  the file; Preview gives such a build nothing it did not already have.
+- cmux's own helper (a DEV build's sample) is part of cmux and needs no adding.
+
 ## Isolation and safety
 
 - A helper is a separate process. A crash is an exit the kernel reports to cmux; nothing a helper does runs in cmux.
@@ -302,8 +350,9 @@ helper is listening at the socket), a version mismatch, a protocol error, a help
   otherwise pass that check, but it is another program. cmux lists its running helpers (`RemoteLayerPanes.helpers`),
   and the socket refuses any process whose ancestry reaches one, even through cmux's own CLI; a helper's pid leaves
   the list once its exit is reaped. In the `automation` mode, the default, the socket admits any process of the same
-  user, a helper included, by design: there any program the person runs may drive cmux. An attached helper is not
-  cmux's child; the socket checks it like any other process.
+  user, by design: there any program the person runs may drive cmux. It still refuses a started helper and what it
+  starts: a helper is an app shown in cmux, not a program the person runs. An attached helper is not cmux's child; the
+  socket checks it like any other process.
 - Writes never block either side. Unread messages queue up to 4 MiB (`RemoteLayerChannel.maxPending`); past that the
   peer has stopped reading, and the connection closes. cmux then ends the helper.
 - A protocol error (a bad line or one past 8 MiB) closes the connection, and cmux ends the helper.

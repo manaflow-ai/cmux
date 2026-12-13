@@ -193,6 +193,9 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   Markdown file a restored tab names, to name it for its title; it blocks only on that read of a regular file on
   disk (never a pipe, a device or a cloud file not downloaded); one read per path at a time, the main thread only
   queues it and takes the heading back on the main actor)
+- Any-content panes: `cmux.remote-layer.approvals` (RemoteLayerHelperApprovals, utility, serial: writes the list of
+  helpers the person added to the app's Keychain item; it blocks only on that Keychain write, never the main thread,
+  which only queues the list's bytes; a write per add, remove or Use This Build, so no back-pressure)
 - Remote and mobile: `com.cmuxterm.next.remote-localhost`, `com.cmuxterm.next.remote-localhost.dns`, `com.cmuxterm.next.remote-localhost.peer-scan`, `com.cmuxterm.next.cloud-browser-proxy`,
   `com.cmuxterm.next.cloud-hub-loopback` (Open Desktop's SOCKS connections to the app's WireGuard hub),
   `cmux.cloud.machine-io.stdin` (one Worker machine exec or file call's request into the bundled cmux's stdin,

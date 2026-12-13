@@ -50,6 +50,8 @@ public final class ControlSocketServer: Sendable {
         return configuration
     }
     public let router: ControlRouter
+    /// Each open connection's peer pid, for methods that name who asked (``callerProcess(_:)``).
+    let peers = ControlConnectionPeers()
     let acceptQueue = DispatchQueue(label: "com.cmuxterm.next.control.accept")
     let state: Mutex<ServerState>
 
@@ -320,6 +322,7 @@ public final class ControlSocketServer: Sendable {
                 let connection = ControlConnection(id: id, descriptor: client, limits: limits)
                 connection.onClosed = { [weak self] in
                     _ = self?.state.withLock { $0.connections.removeValue(forKey: id) }
+                    self?.peers.remove(id)
                     // A confirmation still waiting for this client ends now.
                     ControlConnectionClosures.shared.closed(id)
                 }
@@ -331,6 +334,7 @@ public final class ControlSocketServer: Sendable {
                 return
             }
             let id = connection.id
+            peers.insert(id, pid: peer.pid)
             var configuration = baseConfiguration
             configuration.accessMode = accessMode
             let authorizer = ControlAuthorizer(configuration: configuration, peer: peer, consent: consent)

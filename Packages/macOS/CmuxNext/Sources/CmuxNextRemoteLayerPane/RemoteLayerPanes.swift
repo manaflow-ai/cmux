@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextTabs
 import Foundation
 
 /// Every any-content pane of the app, by tab key: their sessions, the helpers tabs about to open will show, and the
@@ -13,13 +14,25 @@ public final class RemoteLayerPanes {
     public private(set) var sessions: [String: RemoteLayerPaneSession] = [:]
     /// Tabs about to be made, with their helper: restored ones wait for the person.
     private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool)] = [:]
-    /// A tab's title changed (by its key).
-    public var onTitle: ((String) -> Void)?
+    /// A tab's title or icon changed (by its key).
+    public var onTabChange: ((String) -> Void)?
     /// The helpers its panes started that are running now: the control socket's `cmuxOnly` mode refuses them and
     /// all they start (``RemoteLayerHelperPIDs``). Read from any thread.
     public nonisolated let helpers = RemoteLayerHelperPIDs()
+    /// The helpers the person added: the only code a pane starts or reaches (PROTOCOL.md, "Which helpers cmux shows").
+    public nonisolated let approvals: RemoteLayerHelperApprovals
+    /// cmux's approval card, the one way code joins ``approvals``.
+    public let prompt = RemoteLayerApprovalPrompt()
+    /// cmux's own helpers (a DEV build's sample), part of cmux and never added.
+    nonisolated let ownCode: Set<String>
+    /// Each tab's helper icon, read off the main thread once its helper is known (one image per tab: the strip
+    /// compares icons by identity).
+    private(set) var icons: [String: TabImage] = [:]
 
-    public init() {}
+    public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: Set<String> = []) {
+        self.approvals = approvals
+        self.ownCode = ownCode
+    }
 
     public var defaultTitle: String { RemoteLayerStrings.tabTitle }
 
@@ -42,11 +55,27 @@ public final class RemoteLayerPanes {
     /// Tab `key`, about to open, shows `source` (nil: the empty pane).
     public func prepare(_ key: String, source: RemoteLayerHelperSource?) {
         pending[key] = (source, false)
+        readIcon(key, source: source)
+    }
+
+    /// The icon of tab `key`'s helper: the app's own; nil for a bare executable or before it is read.
+    public func icon(for key: String) -> TabImage? { icons[key] }
+
+    private func readIcon(_ key: String, source: RemoteLayerHelperSource?) {
+        guard case .launch(let path, _)? = source, path.hasSuffix(".app") else { return }
+        // task-owner: one read of the app's icon per tab; a tab closed meanwhile drops it.
+        Task { [weak self] in
+            let image = await RemoteLayerHelperLook.read(path: path).tabImage
+            guard let self, let image, sessions[key] != nil || pending[key] != nil else { return }
+            icons[key] = TabImage(image)
+            onTabChange?(key)
+        }
     }
 
     /// A store tab came back with `route`: its helper waits for the person (a route never starts a program by itself).
     public func restore(_ route: String, for key: String) {
         pending[key] = (RemoteLayerHelperSource(route: route), true)
+        readIcon(key, source: pending[key]?.source)
     }
 
     /// The tab's session, made on its first show.
@@ -54,8 +83,16 @@ public final class RemoteLayerPanes {
         if let session = sessions[key] { return session }
         let start = pending.removeValue(forKey: key)
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: RemoteLayerHelperLauncher(running: helpers))
-        session.onTitle = { [weak self] _ in self?.onTitle?(key) }
+                                             launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode))
+        session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
+        session.onBlocked = { [weak self, weak session] block in
+            guard let self, let session else { return }
+            blocked(block, session: session)
+        }
+        session.onUseBuild = { [weak self, weak session] build, event in
+            guard let self, let session else { return }
+            useBuild(build, event: event, session: session)
+        }
         sessions[key] = session
         return session
     }
@@ -72,6 +109,7 @@ public final class RemoteLayerPanes {
     public func close(_ key: String) {
         sessions.removeValue(forKey: key)?.close()
         pending.removeValue(forKey: key)
+        icons.removeValue(forKey: key)
     }
 
     /// `remoteLayer.state`: one tab's, or every tab's.
@@ -96,12 +134,15 @@ public final class RemoteLayerPanes {
         case "stop": session.suspendForTesting(true)
         case "cont": session.suspendForTesting(false)
         case "start": session.start()
-        case "ax": return ["nodes": session.view.accessibility.debugNodes]
+        case "ax": return ["nodes": session.view.accessibility.treeReport]
         case "press":
             // The accessibility route: VoiceOver's press on the mirrored element of `id`.
             guard let id = params["id"] as? Int, let element = session.view.accessibility.element(id) else { return ["error": "no element"] }
             return ["pressed": element.accessibilityPerformPress()]
         case "input":
+            // An agent's input, which a build in Preview takes (the person's does not reach it).
+            session.agentDriving = true
+            defer { session.agentDriving = false }
             if let error = session.view.debugInput(params) { return ["error": error] }
         case "ring": session.view.debugRing((params["on"] as? Bool) ?? true)
         case "resize":

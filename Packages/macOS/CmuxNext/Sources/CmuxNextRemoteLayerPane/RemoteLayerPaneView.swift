@@ -65,6 +65,8 @@ public final class RemoteLayerPaneView: NSView {
         status.autoresizingMask = [.width, .height]
         status.onStart = { [weak self] in self?.session?.start() }
         status.onForceQuit = { [weak self] in self?.session?.forceQuit() }
+        status.onAdd = { [weak self] in self?.session?.askAboutBlockedHelper() }
+        status.onUseBuild = { [weak self] event in self?.session?.useBuildPressed(event) }
         status.onChoose = { [weak self] url in self?.session?.start(.launch(path: url.path, arguments: [])) }
         addSubview(status)
         registerForDraggedTypes([.string, .fileURL, .URL, .png, .tiff, .pdf, .rtf, .html])
@@ -181,6 +183,11 @@ public final class RemoteLayerPaneView: NSView {
 
     func showError(_ message: String) {
         status.showError(message)
+    }
+
+    /// The Preview strip over a build the person has not chosen to use, or none.
+    func showPreview(_ shown: Bool) {
+        status.showPreview(shown)
     }
 
     // MARK: Geometry, look and window state

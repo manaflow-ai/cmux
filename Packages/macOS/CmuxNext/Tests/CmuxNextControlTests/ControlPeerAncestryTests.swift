@@ -69,4 +69,42 @@ import Testing
         #expect(!reused.isInside(50, ancestor: 100, executables: [Self.cli], untrusted: [50]))
         #expect(reused.isInside(50, ancestor: 100, executables: [Self.cli], untrusted: []))
     }
+
+    /// The automation mode admits any program of this user, but not a helper nor what it starts, even through cmux's
+    /// own CLI (``ControlAuthorizer/isPeerAdmitted``).
+    @Test func automationModeStillRefusesAHelperAndWhatItStarts() {
+        #expect(Self.ancestry.descends(50, fromAny: [50]))
+        #expect(Self.ancestry.descends(53, fromAny: [50]))
+        #expect(!Self.ancestry.descends(61, fromAny: [50]))
+        #expect(!Self.ancestry.descends(70, fromAny: [50]))
+        #expect(!Self.ancestry.descends(53, fromAny: []))
+    }
+
+    /// The approval card names who asked by the kernel's peer pid: the nearest program that is neither cmux's CLI nor
+    /// a shell (an agent's CLI call reads as the agent), never what the request says.
+    @Test func theProgramThatAskedIsNamedPastCmuxsCLIAndShells() {
+        let processes: [pid_t: (parent: pid_t, executable: String?)] = [
+            60: (1, Self.cli),
+            61: (60, "/bin/zsh"),
+            62: (61, "/opt/homebrew/bin/claude"),
+            63: (62, "/bin/bash"),
+            64: (63, Self.cli),
+        ]
+        let ancestry = ControlPeerAncestry { processes[$0] }
+        #expect(ancestry.name(of: 64, skipping: [Self.cli]) == "claude")
+        #expect(ancestry.name(of: 61, skipping: [Self.cli]) == "zsh")
+        #expect(ancestry.name(of: 99, skipping: [Self.cli]) == "pid 99")
+    }
+
+    @Test func automationModeRefusesAPeerDescendedFromARunningHelper() {
+        let peer = ControlSocketServer.Peer(pid: getpid(), uid: getuid(), consent: nil)
+        func admitted(_ untrusted: Set<pid_t>) -> Bool {
+            let configuration = ControlSocketServer.Configuration(path: "/tmp/unused.sock", accessMode: .automation,
+                                                                 untrustedProcesses: { untrusted })
+            return ControlAuthorizer(configuration: configuration, peer: peer).isPeerAdmitted
+        }
+        #expect(admitted([]))
+        #expect(!admitted([getpid()]))
+        #expect(!admitted([getppid()]))
+    }
 }

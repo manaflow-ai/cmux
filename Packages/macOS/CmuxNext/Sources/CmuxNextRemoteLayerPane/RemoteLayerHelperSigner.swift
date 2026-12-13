@@ -1,0 +1,161 @@
+public import Darwin
+import Foundation
+import Security
+
+/// Who signed a helper's code, read from its code signature: what the list of helpers the person added keys on
+/// (PROTOCOL.md, "Which helpers cmux shows"). cmux reads it from the file before it starts a helper, and again from
+/// the running process (a started helper's pid, an attached helper's socket), so code swapped between the two is
+/// caught.
+public nonisolated struct RemoteLayerHelperSigner: Sendable, Equatable, Codable {
+    /// The signing identifier: an app's bundle id, or the name the linker gave a bare executable.
+    public var identifier: String
+    /// The developer team, only when an Apple-issued certificate carries it (Developer ID, App Store, Apple
+    /// Development). Nil for code signed ad hoc: built on this Mac, by no registered developer.
+    public var teamID: String?
+    /// The code directory hash, in hex: this one build.
+    public var cdhash: String
+    /// The code on disk: the app bundle or the executable.
+    public var path: String
+    /// The developer's name on the team's certificate ("Jane Doe"); nil without a team.
+    public var developer: String?
+
+    public init(identifier: String, teamID: String?, cdhash: String, path: String, developer: String? = nil) {
+        self.identifier = identifier
+        self.teamID = teamID
+        self.cdhash = cdhash
+        self.path = path
+        self.developer = developer
+    }
+
+    /// Built on this Mac (signed ad hoc): each build is code of its own, so the person's yes holds for one build.
+    public var builtHere: Bool { teamID == nil }
+}
+
+/// Why cmux does not show a helper's code.
+public nonisolated enum RemoteLayerSignatureProblem: Error, Equatable, Sendable, CustomStringConvertible {
+    /// No code signature. `codesign --sign - PATH` signs it on this Mac.
+    case unsigned(String)
+    /// The signature does not match the code (it changed after it was signed), or cannot be read.
+    case invalid(String)
+    /// A script: its process is the interpreter, whose signature says nothing of the script.
+    case script(String)
+    /// The process is gone.
+    case gone
+
+    public var description: String {
+        switch self {
+        case .unsigned(let path): "\(path) is not signed (codesign --sign - signs it on this Mac)"
+        case .invalid(let path): "the signature of \(path) does not match its code"
+        case .script(let path): "\(path) is a script; a helper must be an app or an executable"
+        case .gone: "the helper's process is gone"
+        }
+    }
+}
+
+/// Code read for its signer, with the one check cmux trusts: whether it satisfies a code requirement. For a running
+/// process the check is the kernel's view of the code that runs, not the file it came from.
+nonisolated struct RemoteLayerCode {
+    let signer: RemoteLayerHelperSigner
+    private let check: (SecRequirement) -> Bool
+
+    /// Whether the code satisfies `requirement` (code requirement language); false for one that does not parse.
+    func satisfies(_ requirement: String) -> Bool {
+        RemoteLayerCode.requirement(requirement).map(check) ?? false
+    }
+
+    /// The code at `path`, an executable or an app bundle, checked against its signature.
+    static func file(_ path: String) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
+        if isScript(path) { return .failure(.script(path)) }
+        var made: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &made) == errSecSuccess, let code = made else {
+            return .failure(.invalid(path))
+        }
+        // concurrency-allow: hashes the file; only the launcher's and `check(path:)`'s @concurrent paths call this.
+        let status = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil)
+        if status == errSecCSUnsigned { return .failure(.unsigned(path)) }
+        guard status == errSecSuccess else { return .failure(.invalid(path)) }
+        // concurrency-allow: the same @concurrent callers; the file's hashes were read just above.
+        return read(code, path: path) { SecStaticCodeCheckValidity(code, [], $0) == errSecSuccess }
+    }
+
+    /// Running process `pid`: a helper cmux started, whose pid is not handed out again before cmux reaps it.
+    static func process(_ pid: pid_t) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
+        guest([kSecGuestAttributePid as String: NSNumber(value: pid)])
+    }
+
+    /// The process an audit token names: the one listening on an attached helper's socket.
+    static func process(auditToken: audit_token_t) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
+        var token = auditToken
+        return guest([kSecGuestAttributeAudit as String: Data(bytes: &token, count: MemoryLayout<audit_token_t>.size)])
+    }
+
+    private static func guest(_ attributes: [String: Any]) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
+        var made: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, attributes as CFDictionary, [], &made) == errSecSuccess, let guest = made else {
+            return .failure(.gone)
+        }
+        var onDisk: SecStaticCode?
+        var url: CFURL?
+        if SecCodeCopyStaticCode(guest, [], &onDisk) == errSecSuccess, let onDisk { SecCodeCopyPath(onDisk, [], &url) }
+        let path = (url as URL?)?.path ?? ""
+        let status = SecCodeCheckValidity(guest, [], nil)
+        if status == errSecCSUnsigned { return .failure(.unsigned(path)) }
+        guard status == errSecSuccess else { return .failure(.invalid(path)) }
+        // A SecCode is a SecStaticCode to the signing information call, which then reads the running code's.
+        return read(unsafeBitCast(guest, to: SecStaticCode.self), path: path) { SecCodeCheckValidity(guest, [], $0) == errSecSuccess }
+    }
+
+    /// The signer `code` claims, each part confirmed by `check`: the identifier, and the team only when an
+    /// Apple-issued leaf certificate carries it.
+    private static func read(_ code: SecStaticCode, path: String, check: @escaping (SecRequirement) -> Bool)
+        -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let fields = info as NSDictionary?,
+              let identifier = fields.object(forKey: kSecCodeInfoIdentifier) as? String, isPlain(identifier),
+              let unique = fields.object(forKey: kSecCodeInfoUnique) as? Data, !unique.isEmpty else {
+            return .failure(.invalid(path))
+        }
+        let cdhash = unique.map { String(format: "%02x", $0) }.joined()
+        guard requirement("identifier \"\(identifier)\" and cdhash H\"\(cdhash)\"").map(check) == true else { return .failure(.invalid(path)) }
+        var team: String?
+        if let claimed = fields.object(forKey: kSecCodeInfoTeamIdentifier) as? String, isTeam(claimed),
+           requirement("anchor apple generic and certificate leaf[subject.OU] = \"\(claimed)\"").map(check) == true {
+            team = claimed
+        }
+        let signer = RemoteLayerHelperSigner(identifier: identifier, teamID: team, cdhash: cdhash, path: path,
+                                             developer: team == nil ? nil : developerName(fields))
+        return .success(RemoteLayerCode(signer: signer, check: check))
+    }
+
+    /// The name on the leaf certificate: "Developer ID Application: Jane Doe (TEAM)" reads "Jane Doe".
+    private static func developerName(_ fields: NSDictionary) -> String? {
+        guard let certificates = fields.object(forKey: kSecCodeInfoCertificates) as? [SecCertificate], let leaf = certificates.first,
+              let summary = SecCertificateCopySubjectSummary(leaf) as String? else { return nil }
+        var name = summary.split(separator: ":", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? summary
+        if name.hasSuffix(")"), let open = name.lastIndex(of: "(") { name = name[..<open].trimmingCharacters(in: .whitespaces) }
+        return name.isEmpty ? nil : name
+    }
+
+    static func requirement(_ text: String) -> SecRequirement? {
+        var made: SecRequirement?
+        return SecRequirementCreateWithString(text as CFString, [], &made) == errSecSuccess ? made : nil
+    }
+
+    /// Letters, digits, `.`, `-` and `_`: nothing that could end a quoted string in a requirement.
+    static func isPlain(_ identifier: String) -> Bool {
+        !identifier.isEmpty && identifier.count <= 255
+            && identifier.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
+    }
+
+    static func isTeam(_ team: String) -> Bool {
+        (1...20).contains(team.count) && team.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.uppercaseLetters.contains($0) || CharacterSet.decimalDigits.contains($0)) }
+    }
+
+    /// A file that starts with `#!`.
+    private static func isScript(_ path: String) -> Bool {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 2)) == Data("#!".utf8)
+    }
+}

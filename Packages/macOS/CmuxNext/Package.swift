@@ -44,8 +44,9 @@ import PackageDescription
 //     Chromium framework load later from another thread; plans/cmux-next/browser-isolation.md)
 //   CmuxNextRemoteLayer -> QuartzCore only (ObjC header: CALayerHost, the remote layer a layer-hosted
 //     Chromium page draws through; plans/cmux-next/cef-layer-hosting-DESIGN.md)
-//   CmuxNextRemoteLayerPane -> Compat, Design, RemoteLayer, Wakeups, CmuxRemoteLayerWire, CmuxTheme (any-content panes: a helper
-//     process's context in a pane, its input, crash and hang states; the App opens its tabs)
+//   CmuxNextRemoteLayerPane -> Compat, Control, Design, Devices, RemoteLayer, Settings, Tabs, Wakeups, CmuxRemoteLayerWire, CmuxTheme
+//     (any-content panes: a helper process's context in a pane, its input, crash and hang states, the helpers the person
+//     added and the control methods; the App opens its tabs)
 //   CmuxNextBrowserImport -> CCmuxAppFFI (imported cookies' sync), system frameworks (browser detection, parsers, importer; no UI)
 //   CmuxNextBrowserHistory -> Browser, Daemon, Compat (a browser tab's saved history across relaunches; no UI)
 //   CmuxNextOnboarding -> Design, Icons, BrowserImport (first-run window; the App supplies OnboardingServices)
@@ -1066,9 +1067,13 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextRemoteLayerPane",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
+                "CmuxNextControl",
                 "CmuxNextDesign",
+                "CmuxNextDevices",
                 "CmuxNextRemoteLayer",
                 "CmuxNextScreenshots",
+                "CmuxNextSettings",
+                "CmuxNextTabs",
                 "CmuxNextWakeups",
                 .product(name: "CmuxRemoteLayerWire", package: "CmuxRemoteLayerKit"),
                 .product(name: "CmuxTheme", package: "CmuxTheme"),

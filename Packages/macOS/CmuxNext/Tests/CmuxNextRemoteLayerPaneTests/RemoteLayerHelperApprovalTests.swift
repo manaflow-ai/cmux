@@ -1,0 +1,133 @@
+@testable import CmuxNextRemoteLayerPane
+import Darwin
+import Foundation
+import Testing
+
+/// Only helpers the person added are shown (PROTOCOL.md, "Which helpers cmux shows"): identity is the code signature,
+/// read from the file and again from the running process.
+@Suite(.serialized)
+nonisolated struct RemoteLayerHelperApprovalTests {
+    /// A signed program every Mac has (ad hoc to this check: no team).
+    static let signed = "/bin/sleep"
+
+    static func scratch(_ name: String, _ contents: Data, executable: Bool = true) throws -> String {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "rlp-approvals-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: name)
+        try contents.write(to: file)
+        if executable { chmod(file.path, 0o755) }
+        return file.path
+    }
+
+    static func code(_ path: String) throws -> RemoteLayerCode {
+        try RemoteLayerCode.file(path).get()
+    }
+
+    @Test func aSignedProgramReadsItsIdentifierAndBuild() throws {
+        let code = try Self.code(Self.signed)
+        #expect(!code.signer.identifier.isEmpty)
+        #expect(code.signer.cdhash.count == 40)
+        #expect(code.signer.path == Self.signed)
+        #expect(code.satisfies("identifier \"\(code.signer.identifier)\" and cdhash H\"\(code.signer.cdhash)\""))
+        #expect(!code.satisfies("identifier \"not.\(code.signer.identifier)\""))
+    }
+
+    @Test func aScriptOrUnsignedFileIsNeverAHelper() throws {
+        let script = try Self.scratch("helper.sh", Data("#!/bin/sh\nexit 0\n".utf8))
+        #expect(throws: RemoteLayerSignatureProblem.script(script)) { try RemoteLayerCode.file(script).get() }
+        let unsigned = try Self.scratch("helper", Data((0..<256).map { UInt8($0) }))
+        #expect(throws: (any Error).self) { try RemoteLayerCode.file(unsigned).get() }
+    }
+
+    @Test func aHelperIsShownOnlyOnceAdded_andTheListOutlivesTheProcess() async throws {
+        let storage = RemoteLayerHelperApprovals.Storage.memory()
+        let approvals = RemoteLayerHelperApprovals(storage: storage)
+        let code = try Self.code(Self.signed)
+        #expect(approvals.verdict(for: code) == .notAdded)
+        let entry = await approvals.add(code.signer, name: "sleep")
+        #expect(approvals.verdict(for: code) == .added(entry))
+        // Read again from where it is kept, as the next launch of cmux does (the save runs off the caller's thread).
+        approvals.waitForSaves()
+        #expect(RemoteLayerHelperApprovals(storage: storage).verdict(for: code) == .added(entry))
+        #expect(await approvals.remove("sleep") == entry)
+        #expect(approvals.verdict(for: code) == .notAdded)
+    }
+
+    /// A helper built on this Mac is trusted for one build: other code at its path is "changed" until the person
+    /// allows it, or a program in a cmux terminal reloads it.
+    @Test func otherCodeAtAnAddedPathIsChangedUntilAllowedOrReloaded() async throws {
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let code = try Self.code(Self.signed)
+        var earlier = code.signer
+        earlier.cdhash = String(repeating: "0", count: 40)
+        let entry = await approvals.add(earlier, name: "sleep")
+        #expect(approvals.verdict(for: code) == .changed(entry))
+        let moved = try #require(await approvals.retrust(code.signer))
+        #expect(moved.cdhash == code.signer.cdhash)
+        #expect(approvals.verdict(for: code) == .added(moved))
+        // Another program's code is no rebuild of it.
+        var other = code.signer
+        other.identifier = "com.example.other"
+        #expect(await approvals.retrust(other) == nil)
+    }
+
+    /// A developer's helper (a team from Apple) stays added across its updates: the requirement is the team and the
+    /// identifier, not one build.
+    @Test func aDevelopersHelperIsKeyedOnTeamAndIdentifier() {
+        let signer = RemoteLayerHelperSigner(identifier: "com.example.viewer", teamID: "ABCDE12345", cdhash: "aa", path: "/Applications/Viewer.app")
+        let entry = RemoteLayerAddedHelper(signer: signer, name: "Viewer")
+        #expect(entry.id == "ABCDE12345.com.example.viewer")
+        #expect(entry.cdhash == nil)
+        #expect(entry.requirement == "anchor apple generic and identifier \"com.example.viewer\" and certificate leaf[subject.OU] = \"ABCDE12345\"")
+        var update = signer
+        update.cdhash = "bb"
+        #expect(entry.covers(update))
+        var impostor = signer
+        impostor.teamID = nil
+        #expect(!entry.covers(impostor))
+    }
+
+    @Test func identifiersThatCouldEndAQuotedRequirementAreRefused() {
+        #expect(RemoteLayerCode.isPlain("com.example.viewer-2_b"))
+        #expect(!RemoteLayerCode.isPlain("x\" or anchor apple"))
+        #expect(!RemoteLayerCode.isPlain(""))
+        #expect(RemoteLayerCode.isTeam("ABCDE12345"))
+        #expect(!RemoteLayerCode.isTeam("abc\""))
+    }
+
+    /// The launcher starts no code the person has not added, and the running process is checked too.
+    @Test func theLauncherStartsOnlyAddedHelpers() async throws {
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals)
+        await #expect(throws: RemoteLayerHelperLauncher.Failure.self) {
+            _ = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]))
+        }
+        try await approvals.add(Self.code(Self.signed).signer, name: "sleep")
+        let handle = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]))
+        defer {
+            Darwin.close(handle.fd)
+            Darwin.kill(handle.pid, SIGKILL)
+            var status: Int32 = 0
+            while waitpid(handle.pid, &status, 0) < 0, errno == EINTR {}
+        }
+        let running = try RemoteLayerCode.process(handle.pid).get()
+        #expect(running.signer.cdhash == (try Self.code(Self.signed)).signer.cdhash)
+    }
+
+    @Test func cmuxsOwnHelperNeedsNoAdding() async throws {
+        let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: RemoteLayerHelperApprovals(storage: .memory()),
+                                                 ownCode: [Self.signed])
+        let handle = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]))
+        Darwin.close(handle.fd)
+        Darwin.kill(handle.pid, SIGKILL)
+        var status: Int32 = 0
+        while waitpid(handle.pid, &status, 0) < 0, errno == EINTR {}
+    }
+
+    @Test func aRefusalIsABlockThePaneShows() throws {
+        let signer = try Self.code(Self.signed).signer
+        #expect(RemoteLayerHelperBlock(RemoteLayerHelperLauncher.Failure.notAdded(signer)) == .notAdded(signer))
+        #expect(RemoteLayerHelperBlock(RemoteLayerHelperLauncher.Failure.notSigned(.unsigned("/x")))?.code == "not_signed")
+        #expect(RemoteLayerHelperBlock(RemoteLayerHelperLauncher.Failure.spawn(1)) == nil)
+    }
+}
