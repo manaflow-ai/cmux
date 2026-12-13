@@ -3996,6 +3996,7 @@ button.menu-disclosure {
 }
 
 .project-setup-kv-row:hover .project-setup-kv-action,
+.project-setup-kv-row:has([data-popup-open]) .project-setup-kv-action,
 .project-setup-kv-row:focus-within .project-setup-kv-action,
 .project-setup-kv-action:hover,
 .project-setup-kv-action:focus-visible {
