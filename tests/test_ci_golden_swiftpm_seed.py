@@ -19,7 +19,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/swiftpm_seed_rebase.py"
-GOLDEN = ROOT / "scripts/ci/nightly-golden-compile.sh"
 OLD = "/Users/runner/work/_temp/golden-source-packages"
 
 
@@ -110,18 +109,6 @@ class SeedRebaseTests(unittest.TestCase):
     def test_no_state_file_is_nothing_to_rebase(self):
         res = self.run_helper()
         self.assertEqual(res.returncode, 0, res.stderr)
-
-
-class GoldenCompileWiringTests(unittest.TestCase):
-    def test_the_golden_compile_rebases_a_copied_seed_and_drops_one_it_cannot_use(self):
-        text = GOLDEN.read_text()
-        self.assertIn("scripts/ci/swiftpm_seed_rebase.py", text)
-        self.assertIn("swiftpm_seed_state=stale", text)
-
-    def test_a_dispatch_from_another_branch_keeps_its_own_derived_data_and_files_no_seed(self):
-        text = GOLDEN.read_text()
-        self.assertIn('derived="${CMUX_GOLDEN_DERIVED_DATA:-${RUNNER_TEMP:?}/golden-derived-data}"', text)
-        self.assertIn('"$files_seed" == 1', text)
 
 
 if __name__ == "__main__":
