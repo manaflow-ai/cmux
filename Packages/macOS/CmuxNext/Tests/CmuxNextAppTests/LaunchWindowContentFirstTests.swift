@@ -40,16 +40,20 @@ struct LaunchWindowContentFirstTests {
         services.windows.deferLaunchPresentation = true
         services.windows.launchWindowID = "deferred-launch"
         let presented = Presented()
+        var firstWindowCalls = 0
         services.windows.onPresent = { controller in
             presented.installed.append(controller.content != nil || controller.connectingView != nil)
         }
+        services.windows.onFirstWindow = { _ in firstWindowCalls += 1 }
 
         let launch = services.windows.makeController(for: WindowRegistry.Window(id: "deferred-launch"))
         defer { launch.window?.close() }
         #expect(presented.installed.isEmpty, "the provisional launch controller was presented before restore applied the saved registry")
+        #expect(firstWindowCalls == 0, "the first-window hook ran for a controller that was still hidden")
 
         services.windows.presentDeferredLaunchWindowIfNeeded()
         #expect(presented.installed == [true], "the deferred launch window was not presented with its content installed")
+        #expect(firstWindowCalls == 1, "the first-window hook did not run when the deferred window became visible")
     }
 
     @Test func aLaunchWithoutDaemonSnapshotFallsBackToConnectingState() async throws {
@@ -58,7 +62,7 @@ struct LaunchWindowContentFirstTests {
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         services.windows.deferLaunchPresentation = true
-        services.windows.deferredLaunchPresentationFallbackDelay = .milliseconds(10)
+        services.windows.deferredLaunchPresentationFallbackDelay = .zero
         services.windows.launchWindowID = "deferred-launch-fallback"
         let presented = Presented()
         services.windows.onPresent = { controller in
@@ -69,7 +73,7 @@ struct LaunchWindowContentFirstTests {
         defer { launch.window?.close() }
         #expect(presented.installed.isEmpty, "the provisional launch controller was presented before the fallback deadline")
 
-        try await Task.sleep(for: .milliseconds(30))
+        for _ in 0..<20 where presented.installed.isEmpty { await Task.yield() }
         #expect(presented.installed == [true], "a missing daemon snapshot left the launch window hidden")
     }
 }

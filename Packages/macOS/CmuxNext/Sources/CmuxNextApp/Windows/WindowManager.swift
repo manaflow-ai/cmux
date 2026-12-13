@@ -287,10 +287,10 @@ final class WindowManager {
         // Registered now (it received workspaces): an ordinary window. If
         // it has none (the daemon failed to create one), it keeps showing
         // the startup state and is registered when workspaces arrive.
-        if let launch = launchWindowID, registry.value.window(launch) != nil { presentDeferredLaunchWindowIfNeeded(); launchWindowID = nil }
+        if let launch = launchWindowID, registry.value.window(launch) != nil { presentDeferredLaunchWindowIfNeeded(allowDuringRestore: true); launchWindowID = nil }
         // Other windows took every workspace: the unregistered launch window
         // has nothing to show and closes.
-        if !opensFresh, let launch = launchWindowID, !registry.value.windows.isEmpty, let controller = controller(for: launch) { deferLaunchPresentation = false; launchWindowID = nil; states[launch] = nil; closeProgrammatically(controller) } else { presentDeferredLaunchWindowIfNeeded() }
+        if !opensFresh, let launch = launchWindowID, !registry.value.windows.isEmpty, let controller = controller(for: launch) { deferLaunchPresentation = false; launchWindowID = nil; states[launch] = nil; closeProgrammatically(controller) } else { presentDeferredLaunchWindowIfNeeded(allowDuringRestore: true) }
         // The adopted window is the frontmost saved one. When it came from the launch
         // snapshot, it was already presented: raise it, never present it again, which under
         // no-activate orders a window behind the others and would save it last in the order.
@@ -427,12 +427,12 @@ final class WindowManager {
             deferredLaunch.hold(controller)
             scheduleDeferredLaunchFallback()
         } else if controller.content != nil || hasMirroredWorkspace(window) || window.workspaceIDs.isEmpty { present(controller) } else { awaitingContent[window.id] = false }
-        if controllers.count == 1 { onFirstWindow?(controller) }
         return controller
     }
 
     /// Presents the provisional launch window only after the saved registry has been applied.
-    func presentDeferredLaunchWindowIfNeeded() {
+    func presentDeferredLaunchWindowIfNeeded(allowDuringRestore: Bool = false) {
+        guard allowDuringRestore || !restoring else { return }
         cancelDeferredLaunchFallback()
         guard let controller = deferredLaunch.take() as? WindowController, controllers.contains(where: { $0 === controller }) else { return }
         controller.showWorkspace(requested: controller.state.workspaceID)
@@ -452,6 +452,13 @@ final class WindowManager {
     private func cancelDeferredLaunchFallback() {
         deferredLaunchFallback?.cancel()
         deferredLaunchFallback = nil
+    }
+
+    private var didPresentFirstWindow = false
+    private func notifyFirstWindowIfNeeded(_ controller: WindowController) {
+        guard !didPresentFirstWindow else { return }
+        didPresentFirstWindow = true
+        onFirstWindow?(controller)
     }
 
     /// True when a machine reports at least one of `window`'s workspaces.
@@ -488,7 +495,9 @@ final class WindowManager {
         let behind = behindWindows.remove(controller.state.id) != nil
         services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
         let restacks = restacking.remove(controller.state.id) != nil
-        if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
+        if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true {
+            onPresent?(controller); notifyFirstWindowIfNeeded(controller); return enterRestoredFullScreens()
+        }
         if ordersWindowsIn, let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
@@ -498,6 +507,7 @@ final class WindowManager {
             keepsOrder = kept
         }
         onPresent?(controller)
+        notifyFirstWindowIfNeeded(controller)
         enterRestoredFullScreens()
     }
 
