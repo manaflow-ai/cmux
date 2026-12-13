@@ -106,8 +106,12 @@ def _walk(root: Path, given: list[str]) -> list[str]:
     out: list[str] = []
     for rel in given:
         path = root / _safe(rel)
-        if path.is_symlink():
-            raise ValueError(f"{rel} is a symlink")
+        # A named path that is a symlink into the root is stored as what it points at, under its own name:
+        # cargo makes release/<bin>.dSYM a link to deps/<bin>-<hash>.dSYM, and refusing it failed every macOS pack
+        # (run 49098429344: "acpmux-standalone.dSYM is a symlink"), so no Mac leg ever stored a result.
+        # Links inside a stored directory, and links out of the root, are still refused.
+        if path.is_symlink() and not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"{rel} is a symlink out of the root")
         if path.is_file():
             out.append(rel)
         elif path.is_dir():
