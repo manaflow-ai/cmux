@@ -94,6 +94,30 @@ import Testing
         #expect(counter.count == 5)
     }
 
+    @Test func olderInboxReadCannotOverwriteNewerOwnerEvent() {
+        let counter = Counter()
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let cache = HomeSummaryCache(chiefName: { counter.chief.withLock { $0 } }, map: { head in
+            counter.calls.withLock { $0 += 1 }
+            if head.rev == 1 {
+                started.signal()
+                release.wait()
+            }
+            return HomeCoreMapping.plainSummary(head, owner: .local)
+        })
+        let oldHead = Self.heads(1, rev: 1)[0]
+        let newHead = Self.heads(1, rev: 2)[0]
+        let inbox = DispatchWorkItem { _ = cache.rows([oldHead]) }
+        DispatchQueue.global().async(execute: inbox)
+        #expect(started.wait(timeout: .now() + 1) == .success)
+        _ = cache.row(newHead)
+        release.signal()
+        inbox.wait()
+        _ = cache.row(newHead)
+        #expect(counter.count == 2)
+    }
+
     /// Through the real rules (`HomeCoreMapping.summary`): before = one call per head per read.
     @Test func inboxMappingCost() {
         for count in [50, 200, 1000] {
