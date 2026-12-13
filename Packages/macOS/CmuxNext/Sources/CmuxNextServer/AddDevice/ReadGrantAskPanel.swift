@@ -6,9 +6,13 @@ public import CmuxNextDesign
 /// dialog panel, as the join consent sheet (``JoinConsentAskPanel``): over every app, never taking the
 /// keyboard or the frontmost app.
 ///
-/// SECURITY: left out of every capture cmux makes and refused by Computer Use (`sharingType = .none`);
-/// only the person's own click answers Allow (``CmuxDialogPersonClick``), never a key, an Accessibility
-/// press or a program's click. Not now takes any press: it grants nothing.
+/// SECURITY: only the person's own click answers Allow (``CmuxDialogPersonClick``), never a key, an
+/// Accessibility press or a program's click. Not now takes any press: it grants nothing.
+///
+/// A screenshot or a screen recording shows the card like any other window (the default sharing type, not
+/// `.none`; Leo 2026-12-13: "i also want it to be screenshot/screen-recordable. right now i cant even take a
+/// picture of it"). It holds no secret (who asks and for which folder), and seeing Allow does not answer it:
+/// the click check above does.
 @MainActor
 public final class ReadGrantAskPanel: CmuxFloatingDialogPanel {
     /// Weak: the model's `present` owns this panel.
@@ -30,7 +34,6 @@ public final class ReadGrantAskPanel: CmuxFloatingDialogPanel {
         self.model = model
         content = ReadGrantAskView(model: model)
         super.init(identifier: "cmux.readGrantAsk")
-        sharingType = .none
     }
 
     override public func sendEvent(_ event: NSEvent) {
