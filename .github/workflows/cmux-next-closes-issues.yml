@@ -91,6 +91,7 @@ jobs:
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Ask whether the merge names an issue to close
         id: gate
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         continue-on-error: true
         timeout-minutes: 1
         run: python3 scripts/ci/next_closes_issues.py --gate --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"

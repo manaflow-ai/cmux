@@ -97,6 +97,7 @@ jobs:
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Ask whether any compile gate was late at the merge
         id: gate
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         continue-on-error: true
         timeout-minutes: 2
         env:

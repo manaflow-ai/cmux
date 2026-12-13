@@ -33,22 +33,19 @@ jobs:
           path: lay
           sparse-checkout: |
             .github/actions/ci-infra-lay
-            .github/actions/ci-infra-stable
-      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
-        uses: ./.github/actions/ci-infra-stable
-        with:
-          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
         id: scripts
         uses: ./lay/.github/actions/ci-infra-lay
         with:
           path: lay/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay copied tests
         id: tests
         uses: ./lay/.github/actions/ci-infra-lay
         with:
           path: lay/tests
           what: tests
+          pin: ${{ steps.scripts.outputs.ref }}
       - name: Both laid one ci-infra/stable commit
         working-directory: lay
         env:

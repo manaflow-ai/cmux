@@ -63,22 +63,18 @@ jobs:
           echo "GITHUB_HEAD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-infra-scripts-1
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       - name: Validate submodule gitlinks move forward only
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -133,22 +129,18 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-infra-scripts-1
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # A persistent cmux-linux host reuses its workspace: drop the submodule checkouts a
       # previous job left there. Only on a self-hosted runner: never in a checkout run_ci_guards.py runs locally.
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -4215,16 +4207,10 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "matrix.group == 'tui-resolution'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "matrix.group == 'tui-resolution'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Validate cmux-tui client commit resolution
         if: ${{ matrix.group == 'tui-resolution' }}
         run: ./tests/test_ci_resolve_cmux_tui_client_commit.sh

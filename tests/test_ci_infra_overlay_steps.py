@@ -150,6 +150,13 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 continue
             # The token-free composite (.github/actions/ci-infra-stable) lays public ci-infra/stable the same way.
             public = str(step.get("uses", "")).startswith("./.github/actions/ci-infra-stable")
+            uses = str(step.get("uses", ""))
+            if uses.split("@", 1)[0].endswith("/.github/actions/ci-infra-lay"):
+                inputs = step.get("with") or {}
+                if inputs.get("what", "scripts") == "scripts":
+                    laid = True
+                    destinations.add(str(inputs.get("path", "")).rstrip("/"))
+                continue
             if step.get("name") != LAY and staged_overlay(step):
                 laid = True
                 continue
@@ -182,12 +189,6 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 destinations.add(str(with_args.get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
-                continue
-            # The composite lay action (.github/actions/ci-infra-lay, called locally or by sha) fetches ci-infra/stable
-            # itself inside the job, so it lays with no ci-infra-overlay job to need (#81419's smoke job).
-            if isinstance(download, str) and download.split("@")[0].rstrip("/").endswith(".github/actions/ci-infra-lay"):
-                laid = True
-                destinations.add(str(with_args.get("path", "")).rstrip("/"))
                 continue
             if cmux_tree(step):
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
@@ -480,6 +481,8 @@ jobs:
         self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
         by_sha = wf.replace("./.github/actions/ci-infra-lay", "manaflow-ai/cmux/.github/actions/ci-infra-lay@abc")
         self.assertEqual(findings("w.yml", by_sha, {"scripts/ci"}), [])
+        canonical_name = by_sha.replace("name: Lay scripts/ci", f"name: {LAY}")
+        self.assertEqual(findings("w.yml", canonical_name, {"scripts/ci"}), [])
         other_action = wf.replace("./.github/actions/ci-infra-lay", "./.github/actions/other")
         self.assertEqual(len(findings("w.yml", other_action, {"scripts/ci"})), 1)
         real_read = wf.replace("# no scripts/ci", "cat scripts/ci")

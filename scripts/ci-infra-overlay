@@ -14,5 +14,9 @@ git -C "$t" sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha
 git -C "$t" fetch -q --depth 1 --filter=blob:none origin "$ref"
 git -C "$t" checkout -q FETCH_HEAD
 mkdir -p "$root/scripts/ci"
+# The language-boundaries check intentionally runs the base's tracked copy.
+if git -C "$root" ls-files --error-unmatch scripts/ci/language_boundaries.py >/dev/null 2>&1; then
+    git -C "$t" rm -q --ignore-unmatch -- scripts/ci/language_boundaries.py
+fi
 cp -R "$t/scripts/ci/." "$root/scripts/ci/"
 echo "scripts/ci: cmux-infra $(head -c 12 "$t/.cmux-infra-sha" 2>/dev/null) ($ref $(git -C "$t" rev-parse --short=12 HEAD)), $(find "$t/scripts/ci" -type f | wc -l | tr -d ' ') files"

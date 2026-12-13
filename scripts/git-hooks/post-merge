@@ -45,7 +45,13 @@ regenerate_after_base_merge() {
     [[ "$python3_bin" == /* ]] && python3_bin="$(/bin/realpath "$python3_bin")"
     case "$python3_bin" in /*) ;; *) return 0 ;; esac
     case "$python3_bin" in "$REPO_ROOT"/*) return 0 ;; esac
-    if ! (cd "$REPO_ROOT" && "$python3_bin" -I scripts/cmux-next/generated_merge.py regenerate --merge --stage); then
+    if ! (
+        cd "$REPO_ROOT"
+        if [[ ! -f scripts/ci/generated_files_guard.py && -x scripts/ci-infra-overlay ]]; then
+            scripts/ci-infra-overlay || exit 1
+        fi
+        "$python3_bin" -I scripts/cmux-next/generated_merge.py regenerate --merge --stage
+    ); then
         echo "warning: rebuilding the generated files after merging $found failed; run" \
             "scripts/cmux-next/generated_merge.py regenerate --merge --stage, then commit." >&2
         return 0

@@ -213,11 +213,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -337,11 +336,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -363,11 +361,10 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -605,11 +602,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -651,11 +647,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -675,11 +670,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -720,11 +714,10 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.OUTER_STAPLED_APP != 'true'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "env.OUTER_STAPLED_APP != 'true'"
         working-directory: ${{ github.workspace }}
@@ -768,11 +761,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -958,11 +950,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1004,11 +995,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1028,11 +1018,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1136,11 +1125,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1156,11 +1144,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1291,11 +1278,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1408,11 +1394,10 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.ALREADY_PUBLISHED != 'true'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "env.ALREADY_PUBLISHED != 'true'"
         working-directory: ${{ github.workspace }}
@@ -1603,11 +1588,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1624,11 +1608,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1722,11 +1705,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash

@@ -2813,11 +2813,10 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.current.outputs.stale != 'true'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "steps.current.outputs.stale != 'true'"
         working-directory: ${{ github.workspace }}
@@ -2978,11 +2977,10 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'"
         working-directory: ${{ github.workspace }}
@@ -6826,7 +6824,7 @@ jobs:
   # point-mac-live-channel keeps this per-commit file and still moves the channel (cmux-machine-channel-point.sh).
   publish-try-mac-live:
     name: publish the Mac live update (try build)
-    needs: [ci-infra-overlay, tree-preflight, build, darwin-fallback-plan, build-darwin-fallback]
+    needs: [tree-preflight, build, darwin-fallback-plan, build-darwin-fallback]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') }}
     environment:
       name: artifacts

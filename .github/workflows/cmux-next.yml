@@ -3928,6 +3928,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - &fleet-step
         id: fleet
@@ -4510,6 +4511,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - *fleet-step
       - id: run
@@ -5696,6 +5698,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - *fleet-step
       - id: run
@@ -6112,6 +6115,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - *fleet-step
       - id: run

@@ -162,9 +162,11 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
         text = (WORKFLOWS / "changed-tests.yml").read_text(encoding="utf-8")
         doc = load(WORKFLOWS / "changed-tests.yml")
         job = doc["jobs"]["changed-tests"]
-        self.assertIn("ci-infra-overlay", text)
-        self.assertEqual(job["needs"], "ci-infra-overlay")
-        self.assertIn(LAY_SCRIPTS, text)
+        routing, full_tree = [s for s in job["steps"] if s.get("name") == LAY_SCRIPTS]
+        for step in (routing, full_tree):
+            self.assertIn("/.github/actions/ci-infra-lay@", step["uses"])
+            self.assertEqual(step["with"]["path"], "scripts/ci")
+        self.assertEqual(full_tree["with"]["pin"], "${{ steps.routing-overlay.outputs.ref }}")
         self.assertNotIn(LAY_TESTS, text)
         self.assertNotIn(RERUN, text)
 

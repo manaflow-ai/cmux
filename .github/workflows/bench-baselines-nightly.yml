@@ -83,11 +83,10 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.due.outputs.due == 'true'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "steps.due.outputs.due == 'true'"
         working-directory: ${{ github.workspace }}
@@ -146,7 +145,6 @@ jobs:
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     env:
       CMUX_BENCH_MACHINE_CLASS: macos-arm64-fleet-light
-    needs: ci-infra-overlay
     steps:
       - name: Is a record due
         id: due
@@ -187,11 +185,10 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.due.outputs.due == 'true'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "steps.due.outputs.due == 'true'"
         working-directory: ${{ github.workspace }}
