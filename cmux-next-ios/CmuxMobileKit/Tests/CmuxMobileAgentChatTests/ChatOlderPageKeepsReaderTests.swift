@@ -80,6 +80,17 @@ import UIKit
             return nil
         }
 
+        /// The rows around `row` as the layout has them: id, top, height and the gap before each.
+        func around(_ row: String) -> String {
+            let items = layout.items
+            guard let at = items.firstIndex(where: { $0.id == row }) else { return "gone" }
+            return (max(0, at - 2) ... min(items.count - 1, at + 1)).map { index in
+                let item = items[index]
+                return String(format: "%@ top %.0f h %.0f gap %.0f", String(item.id.prefix(18)), Double(layout.top(of: item.id) ?? -1),
+                              Double(layout.height(of: item.id) ?? -1), Double(item.gap))
+            }.joined(separator: ", ")
+        }
+
         /// Where `row` is on screen: points below the top of the scroll view.
         func onScreen(_ row: String) -> CGFloat? {
             layout.top(of: row).map { $0 - scroll.contentOffset.y }
@@ -148,6 +159,8 @@ import UIKit
         let row = try #require(chat.readersRow)
         let rested = try #require(chat.onScreen(row))
         let height = chat.scroll.contentSize.height
+        let before = String(format: "before: off %.0f inset %.0f room %.0f h %.0f [", Double(chat.scroll.contentOffset.y),
+                            Double(chat.scroll.adjustedContentInset.top), Double(chat.layout.room.before), Double(height)) + chat.around(row) + "]"
         // Pages of 24 turns, newest first, down to the chat's first turn.
         var next = 179
         func page() {
@@ -172,10 +185,10 @@ import UIKit
             worst = max(worst, abs((y ?? .infinity) - rested))
             let now = String(format: "y %.0f off %.0f h %.0f room %.0f rows %d", Double(y ?? -1), Double(chat.scroll.contentOffset.y),
                              Double(chat.scroll.contentSize.height), Double(chat.layout.room.before), chat.layout.items.count)
-            if now != was, trace.count < 14 { trace.append("f\(frame) \(now)") }
+            if now != was, trace.count < 14 { trace.append("f\(frame) \(now)" + (trace.isEmpty ? " [" + chat.around(row) + "]" : "")) }
             was = now
         }
-        let said = String(format: "rested y %.0f; ", Double(rested)) + trace.joined(separator: " | ")
+        let said = String(format: "rested y %.0f; ", Double(rested)) + before + " " + trace.joined(separator: " | ")
         try #require(chat.scroll.contentSize.height > height + 4000, "a page went in: \(height) -> \(chat.scroll.contentSize.height)")
         let y = try #require(chat.onScreen(row), "the reader's row left the list")
         #expect(abs(y - rested) < 2, "the reader's row rests \(y - rested) pt from where it was (\(chat.store.turns.count) turns held, \(chat.source.asks) asks): \(said)")
