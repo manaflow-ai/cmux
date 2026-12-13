@@ -726,6 +726,8 @@
     "nightly.yml#nightly-next-hedge": {
       "class": "apple-signing-release"
     },
+    "nightly.yml#nightly-next-deltas-prebuild": "apple-app-build",
+    "nightly.yml#nightly-next-deltas-publish": "portable-checks",
     "nightly.yml#nightly-next-deltas": {
       "class": "apple-signing-release"
     },

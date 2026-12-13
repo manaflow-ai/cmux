@@ -138,7 +138,9 @@ OWNED_SECRET_JOBS = {
     "place-nightly-next-hedge": "polls the hedge placement with the CI pool tokens (POOL_TOKENS) on the ephemeral nightly Linux label (#81145)",
     "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the ephemeral nightly Linux label",
     "report-nightly-failure": "posts or updates nightly failure incidents with CMUX_BOT_APP_KEY on the owned nightly-only pool",
-    "nightly-next-deltas": "signs and uploads post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
+    "nightly-next-deltas": "signs the prebuilt post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
+    "nightly-next-deltas-prebuild": "the CI pool tokens (ci-routing-agent) for its artifact reads; keyless BinaryDelta on the nightly-only Mac pool",
+    "nightly-next-deltas-publish": "feed R2 keys to upload the signed deltas; the one-job secret nightly Linux label",
     'nightly-next-one': "builds, signs and publishes nightly-next in one job on cmux15's signer label (NIGHTLY_NEXT_ONE_JOB)",
     'nightly-next-hedge': "nightly-next-one's unsigned compile on the signer Mac the pick did not take (hedge_pin); "
                           "its GH_TOKEN_SPARES gh steps, no signing secret",
