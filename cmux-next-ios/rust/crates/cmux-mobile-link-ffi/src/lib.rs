@@ -533,6 +533,9 @@ pub const NETWORK_BLOCKED: &str = "network_blocked";
 /// token is a revoked session (it stops redialing and asks to sign in).
 pub const UNAUTHORIZED: &str = "unauthorized";
 
+/// The code of [`CmuxMobileError::Refused`] when the app gave the dial up ([`DialCancel`]).
+pub const CANCELLED: &str = "cancelled";
+
 impl From<cmux_mobile_link::signaling::SignalingError> for CmuxMobileError {
     fn from(error: cmux_mobile_link::signaling::SignalingError) -> Self {
         match error {
@@ -555,6 +558,7 @@ impl From<DialError> for CmuxMobileError {
             DialError::Blocked(failures) => {
                 Self::Refused { code: NETWORK_BLOCKED.into(), message: failures.to_json() }
             }
+            DialError::Cancelled => Self::Refused { code: CANCELLED.into(), message: "cancelled".into() },
         }
     }
 }
@@ -696,6 +700,10 @@ impl LinkHandle {
                 message: "args_json must be a JSON object".into(),
             });
         }
+        // A channel opened with `compression: "deflate-stream"` (a terminal's) is read through
+        // its inflater here: Swift gets the Mac's lines whichever way the Mac sent them.
+        let inflate = cmux_mobile_link::stream_deflate::asked(&args)
+            .then(cmux_mobile_link::stream_deflate::StreamDecoder::new);
         let link = self.link.clone();
         let channel = on_runtime(async move { link.open_on(&service, args, lane).await }).await?;
         let id = channel.id();
@@ -703,7 +711,7 @@ impl LinkHandle {
         Ok(Arc::new(ChannelHandle {
             id,
             sender: Arc::new(sender),
-            receiver: Arc::new(tokio::sync::Mutex::new(receiver)),
+            receiver: Arc::new(tokio::sync::Mutex::new(Receiving { receiver, inflate })),
             closed: Arc::new(Mutex::new(None)),
         }))
     }
@@ -963,8 +971,36 @@ impl LinkHandle {
 pub struct ChannelHandle {
     id: u32,
     sender: Arc<ChannelSender>,
-    receiver: Arc<tokio::sync::Mutex<ChannelReceiver>>,
+    receiver: Arc<tokio::sync::Mutex<Receiving>>,
     closed: Arc<Mutex<Option<(String, String)>>>,
+}
+
+/// A channel's receiving end, and its inflater when it was opened with
+/// `compression: "deflate-stream"` (cmux-mobile-link `stream_deflate.rs`).
+struct Receiving {
+    receiver: ChannelReceiver,
+    inflate: Option<cmux_mobile_link::stream_deflate::StreamDecoder>,
+}
+
+impl Receiving {
+    /// The next event, a deflate stream's frames read back to the sender's bytes. A stream that
+    /// cannot be read (`Err`) ends the channel: nothing after a bad frame can be trusted.
+    async fn next(&mut self) -> Result<Option<ChannelEvent>, cmux_mobile_link::stream_deflate::StreamError> {
+        loop {
+            let event = self.receiver.recv().await;
+            let Some(inflate) = self.inflate.as_mut() else { return Ok(event) };
+            let bytes = match event {
+                Some(ChannelEvent::Data(bytes)) => bytes,
+                other => return Ok(other),
+            };
+            let mut out = Vec::new();
+            inflate.feed(&bytes, &mut out)?;
+            // Part of a frame: nothing to hand over until the rest arrives.
+            if !out.is_empty() {
+                return Ok(Some(ChannelEvent::Data(out.into())));
+            }
+        }
+    }
 }
 
 #[uniffi::export]
@@ -987,8 +1023,19 @@ impl ChannelHandle {
         }
         let receiver = Arc::clone(&self.receiver);
         let closed = Arc::clone(&self.closed);
+        let sender = Arc::clone(&self.sender);
         on_runtime(async move {
-            let event = receiver.lock().await.recv().await;
+            let event = match receiver.lock().await.next().await {
+                Ok(event) => event,
+                Err(error) => {
+                    let reason = error.to_string();
+                    tracing::warn!(%reason, "a channel's deflate stream could not be read; closing it");
+                    *closed.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(("protocol".into(), reason.clone()));
+                    sender.close("protocol", &reason).await;
+                    return ChannelMessage::Closed { code: "protocol".into(), reason };
+                }
+            };
             match event {
                 Some(ChannelEvent::Data(bytes)) => ChannelMessage::Data { bytes: bytes.to_vec() },
                 Some(ChannelEvent::Closed(info)) => {
@@ -1101,7 +1148,21 @@ pub async fn connect_with_options(
     options: ConnectOptions,
     observer: Option<Arc<dyn LinkObserver>>,
 ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
-    let request = ConnectRequest {
+    let request = connect_request(base_url, token, team_id, device_id, mac_device_id, transport, &options);
+    on_runtime(connect_inner(request, observer)).await
+}
+
+/// The app's dial as a [`ConnectRequest`].
+fn connect_request(
+    base_url: String,
+    token: String,
+    team_id: String,
+    device_id: String,
+    mac_device_id: String,
+    transport: Transport,
+    options: &ConnectOptions,
+) -> ConnectRequest {
+    ConnectRequest {
         base_url,
         token,
         team_id,
@@ -1118,8 +1179,53 @@ pub async fn connect_with_options(
         webrtc_media: !options.no_webrtc_media
             && std::env::var_os("CMUX_MOBILE_DEV_NO_WEBRTC_MEDIA").is_none(),
         ultra: cmux_mobile_link::UltraSetting::parse(&options.ultra),
-    };
-    on_runtime(connect_inner(request, observer)).await
+    }
+}
+
+/// Gives one dial up ([`connect_cancellable`]). The app makes one per dial and calls `cancel`
+/// when it no longer wants that dial's link: another dial landed first, the link kept beside
+/// it answered, the Mac or the transport changed. A Swift task's cancellation does not reach a
+/// Rust future, so without this the dial ran on, the Mac brought its link up, and the phone
+/// closed it when it landed (`cmux_mobile_link::DialCancel`).
+#[derive(uniffi::Object, Default)]
+pub struct DialCancel(cmux_mobile_link::DialCancel);
+
+#[uniffi::export]
+impl DialCancel {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Ends the dial now: its `connect_cancellable` fails with `Refused { code: "cancelled" }`
+    /// and the Mac is told, so its answer ends too. Safe to call more than once, before the dial
+    /// starts, or after it ended (then it does nothing: a link already returned stays open).
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
+/// `connect_with_options` for a dial the app may give up: `cancel.cancel()` ends it.
+#[uniffi::export]
+#[allow(clippy::too_many_arguments)]
+pub async fn connect_cancellable(
+    base_url: String,
+    token: String,
+    team_id: String,
+    device_id: String,
+    mac_device_id: String,
+    transport: Transport,
+    options: ConnectOptions,
+    observer: Option<Arc<dyn LinkObserver>>,
+    cancel: Arc<DialCancel>,
+) -> Result<Arc<LinkHandle>, CmuxMobileError> {
+    let request = connect_request(base_url, token, team_id, device_id, mac_device_id, transport, &options);
+    let cancel = cancel.0.clone();
+    on_runtime(async move { WarmPool::shared().connect_cancellable(request, observer, cancel).await }).await
 }
 
 /// Whether this device has a tailnet address now (the Tailscale app's VPN is
@@ -1210,11 +1316,12 @@ async fn connect_on(
     pool: &Arc<Warm>,
     request: ConnectRequest,
     observer: Option<Arc<dyn LinkObserver>>,
+    cancel: cmux_mobile_link::DialCancel,
 ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
     let timeline = Timeline::new();
     let transport = request.transport;
     emit(&observer, LinkEvent::Connecting { transport });
-    let result = dial(pool, &request, &timeline).await;
+    let result = dial(pool, &request, &timeline, &cancel).await;
     let (connected, signaling) = match result {
         Ok(ok) => ok,
         Err(error) => {
@@ -1447,7 +1554,17 @@ impl WarmPool {
         request: ConnectRequest,
         observer: Option<Arc<dyn LinkObserver>>,
     ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
-        connect_on(&self.0, request, observer).await
+        connect_on(&self.0, request, observer, cmux_mobile_link::DialCancel::new()).await
+    }
+
+    /// `connect` for a dial the caller may give up (`connect_cancellable`).
+    pub async fn connect_cancellable(
+        &self,
+        request: ConnectRequest,
+        observer: Option<Arc<dyn LinkObserver>>,
+        cancel: cmux_mobile_link::DialCancel,
+    ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
+        connect_on(&self.0, request, observer, cancel).await
     }
 
     /// `prewarm` on this pool. Like every exported call it runs on the
@@ -1787,6 +1904,7 @@ async fn dial(
     pool: &Arc<Warm>,
     request: &ConnectRequest,
     timeline: &Timeline,
+    cancel: &cmux_mobile_link::DialCancel,
 ) -> Result<(cmux_mobile_link::Connected, Arc<WarmSocket>), CmuxMobileError> {
     for (name, value) in [
         ("base_url", &request.base_url),
@@ -1855,6 +1973,7 @@ async fn dial(
         // Read once, so the tunnel and its link agree (`dial_on`).
         aligned_keepalives: cmux_mobile_link::keepalive::aligned(),
         timeline: timeline.clone(),
+        cancel: cancel.clone(),
         ..DialOptions::default()
     };
     let attempt = dial_on(&socket, request, &options, reused).await;

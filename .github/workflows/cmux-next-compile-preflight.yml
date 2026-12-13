@@ -103,6 +103,9 @@ env:
 
 jobs:
   ci-infra-overlay:
+    # Only web consumes this overlay. Skip its runner when routing excludes the build,
+    # including on PRs that call this reusable workflow on every tier.
+    if: ${{ inputs.web != 'false' || inputs.force_web }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-compile-preflight
@@ -150,7 +153,7 @@ jobs:
 
       # The live-base helper detaches the root checkout below. Keep the artifact outside the checkout until that
       # reset finishes, because laying it over tracked scripts/ci first makes Git refuse the detach.
-      - name: Stage ci-stable scripts/ci outside checkout for live-base reset
+      - name: Stage the ci-stable overlay outside the checkout for the live-base reset
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:

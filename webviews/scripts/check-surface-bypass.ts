@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as ts from "typescript";
+import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
 
 /**
  * Surface-bypass ratchet: a surface is built from the shared primitives in src/ui/ (`<Surface role=...>`
@@ -282,7 +283,9 @@ if (import.meta.main) {
   } else {
     const errors = ratchetErrors(current, baseline, findings);
     for (const error of errors) console.error(error);
-    if (errors.length) process.exitCode = 1;
+    // A shrink fails a PR, and only warns on a base run (ratchet-shrink.mjs).
+    const { shrink, other } = splitShrink(errors);
+    if (other.length || shrinkVerdict("check-surface-bypass", shrink)) process.exitCode = 1;
     else console.log(`Surface bypass ratchet passed: ${totals(current)} on the baseline.`);
   }
 }
