@@ -2189,7 +2189,7 @@ function activityStepHeight(item: AcpmuxActivity, width: number, state: StepStat
     if (subsession.tool === "send")
       return (
         messageRowHeight(Boolean(subsession.text.trim())) +
-        openMessageBody(subsession.text, width, disclosureOpen(sessionId, sendDisclosureKey(tool.id)))
+        openMessageBody(subsession.text, width, disclosureOpen(state.sessionId, sendDisclosureKey(tool.id)))
       );
     return 40;
   }
