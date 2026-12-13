@@ -6724,6 +6724,8 @@ jobs:
       deployment: false
     runs-on: *nightly-control-runner
     timeout-minutes: 8
+    env:
+      GH_HTTP_DEADLINE_S: "90"
     permissions:
       actions: read
       contents: read
