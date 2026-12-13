@@ -108,12 +108,21 @@ const checkChevronColumns: Play = async (ctx) => {
   if (!root) throw new Error("Missing chevron column gallery");
   await ctx.waitFor(() => root.querySelectorAll(".cv-tool__chevron").length > 0);
   const chevrons = [...root.querySelectorAll<HTMLElement>(".cv-tool__chevron")];
-  const topLevelToolChevrons = chevrons.filter(
-    (caret) =>
-      caret.parentElement?.matches(".cv-tools > .cv-tool, .cv-tool-with-visual > .cv-tool") === true &&
-      caret.parentElement.parentElement?.matches(".cv-tools") === true &&
-      caret.parentElement.parentElement.parentElement?.matches(".acpmux-row") === true,
-  );
+  const topLevelToolChevrons = chevrons.filter((caret) => {
+    const tool = caret.parentElement;
+    const container = tool?.parentElement;
+    const tools = container?.matches(".cv-tools")
+      ? container
+      : container?.matches(".cv-tool-with-visual")
+        ? container.parentElement
+        : null;
+    return (
+      caret.matches(".cv-tool__chevron") &&
+      tool?.matches(".cv-tool") === true &&
+      tools?.matches(".cv-tools") === true &&
+      tools.parentElement?.matches(".acpmux-row") === true
+    );
+  });
   if (!topLevelToolChevrons.length) throw new Error("Missing top-level tool disclosure caret");
 
   for (const caret of topLevelToolChevrons) {

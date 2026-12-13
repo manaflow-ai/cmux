@@ -4545,6 +4545,7 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 .acpmux-row > .cv-tools > .cv-tool > .cv-tool__chevron,
 .acpmux-row > .cv-tools > .cv-tool-with-visual > .cv-tool > .cv-tool__chevron {
   order: 6;
+  justify-content: flex-end;
   margin-inline-start: calc(var(--cv-disclosure-gap) - var(--cv-tool-gap));
 }
 /* A message line (SentMessageLine.tsx, AgentMessageRow.tsx; the whole line still toggles): the
