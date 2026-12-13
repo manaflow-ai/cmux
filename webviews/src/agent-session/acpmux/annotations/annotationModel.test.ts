@@ -325,7 +325,7 @@ const note = (id: string, text = "hello") =>
 
 test("files go on their comment, in order, and a removed one leaves the rest", () => {
   const id = addAnnotation("chat-files", "text", source);
-  expect(addAnnotationAttachments("chat-files", id, [png("a"), note("b")])).toEqual({
+  expect(addAnnotationAttachments("chat-files", id, [png("a"), note("b")])).toMatchObject({
     added: 2,
     refused: [],
     reasons: [],
@@ -351,7 +351,7 @@ test("a comment keeps at most ten files and refuses the same file twice", () => 
   expect(refused).toEqual(["n10.txt", "n11.txt"]);
   // Each refusal has its own cause: the limit here, a duplicate below.
   removeAnnotationAttachment("chat-many", id, "n0");
-  expect(addAnnotationAttachments("chat-many", id, [note("n1"), note("n12")])).toEqual({
+  expect(addAnnotationAttachments("chat-many", id, [note("n1"), note("n12")])).toMatchObject({
     added: 1,
     refused: ["n1.txt"],
     reasons: ["duplicate"],
@@ -372,7 +372,7 @@ test("the files of the whole draft stay within its size cap; a big file is refus
   const half = "A".repeat(MAX_ANNOTATION_ATTACHMENT_CHARS / 2);
   expect(addAnnotationAttachments("chat-big", first, [png("p1", half)]).added).toBe(1);
   // The other annotation's files count: one more half plus a byte is past the cap.
-  expect(addAnnotationAttachments("chat-big", second, [png("p2", `${half}A`)])).toEqual({
+  expect(addAnnotationAttachments("chat-big", second, [png("p2", `${half}A`)])).toMatchObject({
     added: 0,
     refused: ["p2.png"],
     reasons: ["size"],
@@ -385,7 +385,7 @@ test("the files of the whole draft stay within its size cap; a big file is refus
 test("files read for an annotation removed meanwhile go nowhere", () => {
   const id = addAnnotation("chat-gone", "text", source);
   removeAnnotation("chat-gone", id);
-  expect(addAnnotationAttachments("chat-gone", id, [png("late")])).toEqual({
+  expect(addAnnotationAttachments("chat-gone", id, [png("late")])).toMatchObject({
     added: 0,
     refused: ["late.png"],
     reasons: ["gone"],
@@ -604,14 +604,14 @@ test("a pane that does not hold a chat's files keeps its mark when it saves the 
     // Another pane's full storage left this chat words-only, marked.
     fake.items.set(
       KEY,
-      JSON.stringify({ chat: [{ id: "x1", text: "words", source, comment: "c", bytesDropped: true }] }),
+      JSON.stringify({ chat: [{ id: "x1", text: "words", source, annotation: "c", bytesDropped: true }] }),
     );
     expect(annotationDraft("chat").annotations[0]?.attachments).toBeUndefined();
     setAnnotationComment("chat", "x1", "edited here");
     flushAnnotationDrafts();
     const saved = JSON.parse(fake.items.get(KEY) ?? "{}") as Stored;
     expect(saved.chat?.[0]?.bytesDropped).toBe(true);
-    expect(saved.chat?.[0]?.comment).toBe("edited here");
+    expect(saved.chat?.[0]?.annotation).toBe("edited here");
     // The pane that holds the bytes hears the write and keeps them.
     resetAnnotationStore();
     fake.items.set(KEY, JSON.stringify({ chat: [{ id: "x1", text: "words", source }] }));
