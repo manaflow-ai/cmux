@@ -348,11 +348,12 @@ struct PageWebViewChromiumTests {
             view.onOpenExternal = { done($0) }
             page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
                 "name": PageChromiumDocumentScripts.navigateHandler,
-                "body": ["url": "https://example.com/a", "command": true],
+                "body": ["url": "https://example.com/a", "command": true, "shift": true],
             ])))
         }
         #expect(opened == URL(string: "https://example.com/a"))
         #expect(view.externalLinkModifiers.contains(.command))
+        #expect(view.externalLinkModifiers.contains(.shift))
         #expect(page.loaded.count == 1)
         view.close()
     }
