@@ -148,7 +148,30 @@ jobs:
           git checkout -q --detach "$tip"
           key="$(python3 scripts/ci/cmux_tui_tree_key.py "$tip")"
           base=https://files.cmux.com/cmux-tui/tree/$key
-          if curl -fsS -o /dev/null --max-time 15 "$base/source.json?loop=$GITHUB_RUN_ID"; then
+          # publish-cmux-tui-tree.py writes source.json first and completion.json last. A cancelled publisher can
+          # leave source.json behind, so the source marker alone is not a published tree.
+          tree_published() {
+            curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+              "$base/source.json?loop=$GITHUB_RUN_ID-$(date +%s)" -o "$RUNNER_TEMP/cmux-tui-loop-source.json" \
+            && curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+              "$base/completion.json?loop=$GITHUB_RUN_ID-$(date +%s)" -o "$RUNNER_TEMP/cmux-tui-loop-completion.json" \
+            && python3 - "$key" "$RUNNER_TEMP/cmux-tui-loop-source.json" "$RUNNER_TEMP/cmux-tui-loop-completion.json" <<'PY'
+          import json, re, sys
+          key, source_path, completion_path = sys.argv[1:]
+          source = json.load(open(source_path, encoding="utf-8"))
+          completion = json.load(open(completion_path, encoding="utf-8"))
+          binaries = completion.get("binaries") if isinstance(completion.get("binaries"), dict) else {}
+          names = (
+              "cmux-tui-aarch64-apple-darwin",
+              "cmux-tui-app-host-aarch64-apple-darwin",
+              "cmux-tui-cloud-server-aarch64-apple-darwin",
+          )
+          ok = source.get("key") == key and completion.get("key") == key and all(
+              re.fullmatch(r"[0-9a-f]{64}", str(binaries.get(name, ""))) for name in names)
+          sys.exit(0 if ok else 1)
+          PY
+          }
+          if tree_published; then
             echo "tip ${tip:0:12}: tree $key is published; nothing to build"
             echo "### tree loop: ${tip:0:12} tree \`$key\` already published" >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -177,7 +200,7 @@ jobs:
           last_status=$start
           while :; do
             sleep 20
-            curl -fsS -o /dev/null --max-time 15 "$base/source.json?loop=$GITHUB_RUN_ID-$(date +%s)" && {
+            tree_published && {
               echo "tree $key published $(( $(date +%s) - start )) s after dispatch"; break; }
             st=unknown; [[ "$run" == none ]] || (( $(date +%s) - last_status < STATUS_EVERY_S )) || { last_status=$(date +%s); st="$(gh api "repos/$REPO/actions/runs/$run" --jq .status 2>/dev/null || echo unknown)"; }
             [[ "$st" == completed ]] && { echo "::warning::run $run ended without publishing tree $key"; break; }
