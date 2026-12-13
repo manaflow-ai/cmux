@@ -387,6 +387,8 @@ jobs:
   nightly-handoff-gate:
     permissions: {}
     # Why: 2026-12-11-rc-no-cancel-zero-network-early-gates.md
+    # A post-publish, promotion or restore dispatch publishes nothing classic: the gate is skipped with decide.
+    if: *nightly-decision
     uses: ./.github/workflows/nightly-classic-handoff.yml
     with:
       runner_label: *nightly-control-runner
@@ -1386,6 +1388,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
+          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
           ROUTE_TOKEN: ${{ steps.rc-route-token.outputs.token }}
         run: python3 .publish-tooling/scripts/ci/nightly_build_runner.py rc-xl
       - name: Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label
@@ -2024,17 +2027,6 @@ jobs:
         name: Finish building in-tree acpmux for the compilation cache
         if: *same-if-26
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
-      # Why: 2026-11-26-build-nightly-app-7.md
-      - name: Stop when the run can no longer publish (before the compile)
-        if: *same-if-1
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: &check-publish-peers |
-          # An older resolved build_sha may predate the check: fail open.
-          check=scripts/ci/stop_if_publish_doomed.py
-          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
-          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
-          python3 "$check" "${peers[@]}"
       # Why: 2026-12-09-golden-shadow-read-token.md
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
@@ -2063,6 +2055,17 @@ jobs:
           POOL: ${{ steps.golden-shadow-token-pool.outputs.token }}
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+      # Why: 2026-11-26-build-nightly-app-7.md
+      - name: Stop when the run can no longer publish (before the compile)
+        if: *same-if-1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &check-publish-peers |
+          # An older resolved build_sha may predate the check: fail open.
+          check=scripts/ci/stop_if_publish_doomed.py
+          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
+          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
+          python3 "$check" "${peers[@]}"
       - name: Build nightly app (Release)
         if: *same-if-1
         env:
@@ -2104,7 +2107,7 @@ jobs:
           path: ${{ steps.chief-cache-key.outputs.cache_root }}
           key: ${{ steps.chief-cache-key.outputs.save_key }}
       - &mobile-host-save
-        name: Publish the iPhone host for unchanged inputs
+        name: Cache the iPhone host for unchanged inputs
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
         uses: *a-cache-save
@@ -3455,18 +3458,7 @@ jobs:
           CMUX_NEXT_TOOL_PACKS: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' && vars.CMUX_NEXT_TOOL_PACKS == '1' && '1' || '' }}
           CMUX_NEXT_TOOL_PACKS_BASE_URL: https://files-next.cmux.com/tool-packs
           CMUX_CEF_REUSE_FRAMEWORK: ${{ runner.temp }}/cef-reuse/Chromium Embedded Framework.framework
-        run: |
-          if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
-            echo "Missing APPLE_SIGNING_IDENTITY secret" >&2
-            exit 1
-          fi
-          s=scripts/ci/nightly-steps/sign-fetch-published-chromium.sh
-          if [ -f "$s" ]; then bash "$s" join "$RUNNER_TEMP/cef-reuse"; fi
-          CMUX_SIGN_MODE=all ./scripts/sign-cmux-bundle.sh \
-            "$CHANNEL_APP_PATH" \
-            "$CHANNEL_ENTITLEMENTS" \
-            "$APPLE_SIGNING_IDENTITY"
-
+        run: bash scripts/ci/nightly-steps/sign-app-bundle-step.sh
 
       # Why: 2026-11-26-build-sign-notarize-nightly-upload-the-chromium-runtime-pack.md
       - name: Upload the Chromium runtime pack
@@ -4996,13 +4988,13 @@ jobs:
         if: needs.decide.outputs.manual_source_admission == 'true' && steps.source.outputs.source == 'own'
         env:
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          EXPECTED_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          OWN_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           set -euo pipefail
-          test "$BUILD_SHA" = "$EXPECTED_BUILD_SHA"
+          test "$BUILD_SHA" = "$OWN_BUILD_SHA"
           python3 .publish-tooling/scripts/ci/nightly_next_signer_admission.py acquire --public-owner-status --wait-seconds 0
 
       # Why: 2026-11-26-publish-nightly-checkout-publish-ref-2.md
@@ -6608,15 +6600,7 @@ jobs:
         name: Start the bash 3.2 parse of the signing and notarize scripts
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
-        run: |
-          set -euo pipefail
-          checker=scripts/ci/check-bash32-parse.sh
-          workflow="$PWD/.github/workflows/nightly.yml"
-          if [ -d .nightly-signing-control ]; then
-            checker=.nightly-signing-control/$checker
-            workflow="$PWD/.nightly-signing-control/.github/workflows/nightly.yml"
-          fi
-          CMUX_PARSE_ROOT="$PWD" python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse -- "$checker" "$workflow"
+        run: bash scripts/ci/nightly-steps/start-bash32-parse.sh
       - *x10
       - *select-xcode-sdk-unless-resumed
       - *x11
@@ -7090,15 +7074,6 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-tag-outcome.sh
       - *x101
       - *release-the-nightly-next-publi
-      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
-        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       # Why: 2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
@@ -7150,6 +7125,15 @@ jobs:
           TIP_SHA: *same-tip-sha-12
           REPOSITORY: ${{ github.repository }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
+      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
+        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
+          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       # Why: refuse-stray-processes-before-the-notary-key.md
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence
@@ -7188,8 +7172,9 @@ jobs:
         run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
       # Why: 2026-12-13-nightly-next-one-l7710.md
       # Why: 2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
+      # Why: 2026-12-13-bundle-size-report-runs-on-a-busy-train.md
       - name: Bundle size budget
-        if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
+        if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT }}
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -7518,6 +7503,9 @@ jobs:
     continue-on-error: true
     runs-on: *need-secret-runner
     timeout-minutes: 50
+    # The pool tokens stay behind the routing environment, as this file's other routing jobs keep them
+    # (tests/test_supplychain_security.py).
+    environment: *routing-agent-environment
     permissions:
       actions: read
       contents: read
@@ -8071,7 +8059,7 @@ jobs:
 
   nightly-shipping-summary:
     needs: [decide, runner-preflight, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, nightly-next-build, nightly-next-one, publish-nightly]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.nightly_next_post_publish == '' }}
     runs-on: *nightly-control-runner
     timeout-minutes: 5
     permissions: {}
@@ -8801,6 +8789,9 @@ jobs:
     # Why: 2026-11-26-report-nightly-failure-3.md
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
+    # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
+    # (tests/test_supplychain_security.py).
+    environment: *routing-agent-environment
     permissions:
       contents: read
       issues: write
