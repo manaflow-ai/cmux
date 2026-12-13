@@ -94,7 +94,9 @@ actor WorkspaceListLane {
             let args: [String: String] = WorkspaceSync.channelArgs()
             // The list's lane when routing is on; the link opens the input lane's channel itself
             // when the Mac or the carrier has no list lane.
-            let channel = try await link.openInputChannel(service: "daemon", args: args)
+            let channel = ownLane
+                ? try await link.openListChannel(service: "daemon", args: args)
+                : try await link.openInputChannel(service: "daemon", args: args)
             // Opened by another call meanwhile (the actor was free while this one opened).
             if let client {
                 await channel.close(code: "eof", reason: "list channel open twice")
