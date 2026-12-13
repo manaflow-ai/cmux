@@ -31,6 +31,11 @@ const OPENERS: &[(&str, &str)] = &[
         "credential.mint in the cmux.protocol/2 envelope; an older daemon only means the \
          agent starts with no credential, as with no daemon",
     ),
+    (
+        "agent/session_tmp.rs",
+        "names CMUX_TUI_SOCKET only to see that an agent runs under a cmux daemon; its one \
+         connect probes the cmux app's browser host socket (#81506), never the daemon's",
+    ),
 ];
 
 /// The files under `src/` (relative, `/`-separated) that name the daemon's

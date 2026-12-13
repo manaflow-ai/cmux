@@ -47,7 +47,11 @@ WORKFLOWS = ROOT / ".github/workflows"
 if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import required_status_checks as _required_status_checks  # noqa: E402
-REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS
+# main's ruleset (the mirror's "main" list): its contexts are checked for path filters wherever a job here reports one.
+REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS_BY_BRANCH["main"]
+# The fixtures below exercise the guard on backend-migrations.yml alone, so they check the one context its gate reports,
+# which main requires (test_main_keeps_backend_migrations_applied); main's other contexts live in other workflows.
+FIXTURE_CHECKS = ("backend migrations applied",)
 import job_lists_routing  # noqa: E402
 
 # The events a required check has to report on before a pull request can merge.
@@ -133,13 +137,17 @@ class PathFilterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "backend-migrations.yml"
             path.write_text(yaml.safe_dump(document), encoding="utf-8")
-            return violations(workflow_set([path]), ("backend migrations applied",))
+            return violations(workflow_set([path]), FIXTURE_CHECKS)
 
     def backend_migrations(self) -> dict:
         return load(WORKFLOWS / "backend-migrations.yml")
 
     def test_current_tree_passes(self) -> None:
         self.assertEqual(violations(workflow_set([])), [])
+
+    def test_main_keeps_backend_migrations_applied(self) -> None:
+        # The fixtures check the gate's context; main still requires it.
+        self.assertLessEqual(set(FIXTURE_CHECKS), set(REQUIRED_CHECKS))
 
     def test_main_context_reported_here_keeps_its_filter_check(self) -> None:
         # Not required on this branch, but a job here reports it: a paths filter is still refused.
