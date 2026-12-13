@@ -278,7 +278,7 @@ side_up() {
   python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$side_app" --config "$side_root/$side_name/config" \
     --out "$out" 2>&1 | sed 's/^CMR /SSVP app /'
   [[ "${PIPESTATUS[0]}" == 0 && -s "$out/token-store-path" ]] || { echo "SSVP app FAIL rig: the $who copy was not signed in"; return 1; }
-  rm -f "$out/token-store-path"
+  side_store="$(cat "$out/token-store-path")"; rm -f "$out/token-store-path"
   # remote.screenSharingProfile is a user-only setting: the copy's own cmux-next.json carries it (as
   # screen-share-vs.py app launch writes it for an app it starts).
   python3 -I - "$side_root/$side_name/config/cmux-next.json" "$profile" <<'PY' || { echo "SSVP app FAIL rig: the profile setting"; return 1; }
@@ -298,34 +298,12 @@ PY
 backend=${CMUX_NEXT_CLOUD_BACKEND:-default} profile=${profile:-none} at $side_app"
   side_hub "$who"
 }
-# side_hub host|viewer: one line with the copy's device hub readiness (mac_screen.state `hub`), polled up to
-# 30 s for it to run with this device registered. The presented leg needs that on the viewer's copy, and the
-# account sign-in above does not prove it: the hub starts only once the device identity loads. Typed fields
-# only (no device list, no account); information, never a failure of this half.
+# side_hub host|viewer: one line with the copy's device hub readiness, polled up to 30 s for it to run with this
+# device registered; a hub that is not up also reads the app's auth.status and whether the copy traded the staged
+# session for an access token (scripts/measure/ssvp-side-hub.py). The presented leg needs the hub on both copies.
+side_store=""
 side_hub() {
-  echo "SSVP app $1 hub $(python3 -I - "$vs" "$side_app" <<'PY'
-import json, subprocess, sys, time
-vs, app = sys.argv[1], sys.argv[2]
-keep = ("configured", "running", "startup_error", "restoring", "connecting", "status", "connection",
-        "connection_detail", "registered", "last_error")
-deadline, row = time.time() + 30, {}
-while True:
-    try:
-        out = subprocess.run([sys.executable, "-I", vs, "app", "rpc", "mac_screen.state", "{}", "--app", app],
-                             capture_output=True, text=True, timeout=20).stdout.strip().splitlines()
-        reply = json.loads(out[-1]) if out else {}
-    except Exception as e:  # noqa: BLE001 - reported below, the poll goes on
-        reply = {"error": type(e).__name__}
-    err = reply.get("error")
-    row = ({"rpc_error": (err.get("code") if isinstance(err, dict) else None) or str(err)[:200]} if err
-           else {k: v[:200] if isinstance(v, str) else v for k, v in (reply.get("hub") or {}).items() if k in keep})
-    if (row.get("running") and row.get("registered")) or time.time() >= deadline:
-        break
-    time.sleep(2)  # bounded by the 30 s deadline
-print(("ready " if row.get("running") and row.get("registered") else "NOT READY ")
-      + " ".join(f"{k}={json.dumps(v)}" for k, v in row.items()))
-PY
-)"
+  echo "SSVP app $1 hub $(python3 -I scripts/measure/ssvp-side-hub.py "$vs" "$side_app" --store "$side_store")"
 }
 trap 'viewer_done; rig_quit; vd_stop; side_down; [[ -n "$rig_root" ]] && rm -rf "$rig_root"; [[ -n "$side_root" ]] && rm -rf "$side_root"; rm -rf "$work"' EXIT
 mkdir -p "$out"
