@@ -224,10 +224,16 @@ jobs:
           path: fleet-client
           sparse-checkout: |
             /.gitmodules
+            /.github/actions/ci-infra-stable/
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-infra/stable scripts/ci in the fleet client checkout (RFD 0284, public)
+        uses: ./fleet-client/.github/actions/ci-infra-stable
+        with:
+          path: fleet-client
+          pin: ${{ vars.CI_INFRA_PIN }}
       - uses: ./fleet-client/.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
