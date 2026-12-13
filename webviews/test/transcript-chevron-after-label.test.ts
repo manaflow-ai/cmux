@@ -216,6 +216,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
         if (shown && shown.textContent?.trim() && laidOut(shown) && readable(shown))
           preview = shown.getBoundingClientRect().width;
         const line = chevron.closest(".acpmux-row")!.getBoundingClientRect();
+        const control = chevron.getBoundingClientRect();
         out.push({
           row: `${row.className || row.tagName} | ${(row.textContent || "").replace(/\s+/g, " ").trim().slice(0, 50)}`,
           gap,
@@ -225,7 +226,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
           tool: topLevelTool,
           width: glyph.width,
           height: glyph.height,
-          edge: line.right - glyph.right,
+          edge: line.right - control.right,
           open: chevron.classList.contains("is-open"),
         });
       }
