@@ -84,6 +84,16 @@ def environment_for(entry: dict[str, object]) -> dict[str, str]:
 BUDGET_GRACE_SECONDS = 60.0
 RETRY_TIMEOUT_SECONDS = 120.0
 RETRY_MIN_SECONDS = 30.0
+# A test whose recorded time (SECONDS_FILE) is past RETRY_TIMEOUT_SECONDS gets this many times its record when it runs
+# alone, or it can never pass the retry: test_app_ffi_release_workflow.py (319.7 s recorded) was killed at 120 s alone on
+# cmux#81758, #81636, #81750 and #81541 (2026-12-12) and counted as a new red while the base ran it green in 237-321 s.
+RETRY_RECORD_FACTOR = 1.5
+
+
+def retry_timeout(path: str, seconds: dict[str, float], room: float | None) -> float:
+    """Seconds a budget-killed test gets alone: the floor, or 1.5x its recorded time, never past the step's room."""
+    want = max(RETRY_TIMEOUT_SECONDS, RETRY_RECORD_FACTOR * seconds.get(path, 0.0))
+    return want if room is None else min(want, room)
 
 
 def step_room() -> float | None:
@@ -399,14 +409,13 @@ def main(argv: list[str]) -> int:
         for position, result in enumerate(results):
             if not result.budget_cut:
                 continue
-            room = step_room()
-            retry_timeout = RETRY_TIMEOUT_SECONDS if room is None else min(RETRY_TIMEOUT_SECONDS, room)
-            if retry_timeout < RETRY_MIN_SECONDS:
+            alone_timeout = retry_timeout(result.path, seconds, step_room())
+            if alone_timeout < RETRY_MIN_SECONDS:
                 print(f"{result.path}: budget kill not retried (no room before the step deadline)")
                 report(result)
                 continue
-            print(f"{result.path}: killed by the budget grace beside other tests; retrying once alone ({retry_timeout:.0f}s)")
-            again = run_one(result.path, envs[result.path], slot(), retry_timeout)
+            print(f"{result.path}: killed by the budget grace beside other tests; retrying once alone ({alone_timeout:.0f}s)")
+            again = run_one(result.path, envs[result.path], slot(), alone_timeout)
             results[position] = again
             report(again)
     finally:

@@ -80,6 +80,31 @@ fi
 cat "$tmp/head.log"
 red_count="$(grep -c . "$tmp/red.txt")"
 git worktree add --quiet --detach "$tmp/base" "$base_sha"
+# The base re-run reads the same cmux-infra scripts and tests as the head pass. The land gate lays ci-stable's
+# scripts/ci and tests over the merge worktree (staged_tests.py overlay); a bare worktree of the base ran the base's
+# own committed copies instead, so a guard test that cmux-infra holds older than cmux read red on the head and green
+# on the base, a "new" red of a change that touched neither: cmux#81809 (job b724daa2208f7898dc1771c0, 2026-12-12),
+# tests/test_cmux_next_checkout_retry.py without cmux#81195's .ci-pool-mint exception. new_red_only.sh does the same.
+lay_overlay_on_base() {
+  if [[ -n "${CMUX_CI_STABLE_ROOT:-}" && "${CMUX_LAND_GATE_WORKTREE:-}" == "$(pwd -P)" ]]; then
+    # A staged test can match the head or the base independently: resolve against the fresh base tree.
+    python3 -IB "$CMUX_CI_STABLE_ROOT/scripts/ci/staged_tests.py" overlay --root "$CMUX_CI_STABLE_ROOT" \
+      --tree "$tmp/base" >/dev/null && { echo "laid the ci-stable scripts and tests on the base"; return 0; }
+    echo "::warning title=guard-steps-reached::could not lay the ci-stable scripts and tests on the base; copying the head's"
+  elif [[ -n "${CMUX_LAND_GATE_CI_OVERLAY:-}" ]]; then
+    mkdir -p "$tmp/base/scripts/ci" && cp -pR "$CMUX_LAND_GATE_CI_OVERLAY/." "$tmp/base/scripts/ci/" &&
+      { echo "laid the fleet land-gate CI overlay on the base"; return 0; }
+  fi
+  # Otherwise (a GitHub job, or the fallback): the overlay is what the head worktree holds beyond its commit, the
+  # files under scripts/ci and tests that differ from HEAD or are not tracked. The change itself is committed.
+  local laid=0 p
+  while IFS= read -r -d '' p; do
+    [[ -f "$p" ]] || continue
+    mkdir -p "$tmp/base/$(dirname "$p")" && cp -p "$p" "$tmp/base/$p" && laid=$((laid + 1))
+  done < <(git diff -z --name-only --diff-filter=d HEAD -- scripts/ci tests; git ls-files -z -o --exclude-standard -- scripts/ci tests)
+  (( laid == 0 )) || echo "laid the head's overlay ($laid file(s) under scripts/ci and tests) on the base"
+}
+lay_overlay_on_base
 # CI_GUARDS_REACHED_BASE_VERDICTS=1 (pr-pipeline.yml passes 1 unless the repository variable is 0): a red
 # step's base verdict is first read from feat-cmux-next's own push run of the base (or of its nearest ancestor, for
 # the steps the commits between cannot reach), as cmux-next-guards.yml's guard job does (guard_base_verdicts.py).

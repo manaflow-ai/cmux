@@ -23,7 +23,8 @@ from python_tests_reading_changes import head_failed_paths  # noqa: E402
 class LaneBudgetKillRetryTests(unittest.TestCase):
     """A test the --budget grace killed beside its neighbours runs once more alone before it counts as red."""
 
-    def run_main(self, killed: runner.Result, alone_code: int, room=None) -> tuple[int, list[str], str]:
+    def run_main(self, killed: runner.Result, alone_code: int, room=None,
+                 recorded: dict[str, float] | None = None) -> tuple[int, list[str], str]:
         root = Path(tempfile.mkdtemp(prefix="cmux-lane-retry-"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         (root / "tests").mkdir()
@@ -41,6 +42,7 @@ class LaneBudgetKillRetryTests(unittest.TestCase):
                 mock.patch.object(runner, "bounded_run", return_value=killed), \
                 mock.patch.object(runner, "run_one", side_effect=run_alone), \
                 mock.patch.object(runner, "step_room", return_value=room), \
+                mock.patch.object(runner, "recorded_seconds", return_value=recorded or {}), \
                 mock.patch.object(runner.sys, "stdout", output):
             code = runner.main(["--lane", "lane-a", "--jobs", "2", "--budget", "100"])
         return code, alone, output.getvalue()
@@ -79,6 +81,15 @@ class LaneBudgetKillRetryTests(unittest.TestCase):
         self.assertEqual(alone, [])
         self.assertEqual(output.count("==> tests/test_slow.py "), 1)
         self.assertIn("FAILED: tests/test_slow.py (exit 124)", output)
+
+    def test_a_recorded_slow_test_gets_its_record_alone(self) -> None:
+        # test_app_ffi_release_workflow.py: 319.7 s recorded, killed at 120 s alone, a new red on four PRs (2026-12-12).
+        killed = runner.Result("tests/test_slow.py", 124, 99.0, "", budget_cut=True)
+        code, alone, output = self.run_main(killed, 0, recorded={"tests/test_slow.py": 320.0})
+        self.assertEqual(code, 0, output)
+        self.assertEqual(alone, ["tests/test_slow.py 480"])
+        _, alone, _ = self.run_main(killed, 0, room=200, recorded={"tests/test_slow.py": 320.0})
+        self.assertEqual(alone, ["tests/test_slow.py 200"])
 
     def test_its_own_timeout_is_not_retried(self) -> None:
         code, alone, output = self.run_main(runner.Result("tests/test_slow.py", 124, 99.0, ""), 0)
