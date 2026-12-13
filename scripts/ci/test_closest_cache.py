@@ -119,7 +119,7 @@ class ClosestCacheTest(unittest.TestCase):
         self.store(self.shas[4])  # DEST's marker now says shas[4]
         (self.dest / "out.o").write_text("local edits")
         # remove the shas[4] snapshot so the best snapshot is shas[1]
-        subprocess.run(["rm", "-rf", str(self.root / "dd" / "trusted" / cc.snapshot_name(self.shas[4], str(self.dest), str(self.repo)))])
+        subprocess.run(["rm", "-rf", str(self.root / "dd" / "trusted" / cc.snapshot_name(self.shas[4], str(self.dest), str(self.repo.resolve())))])
         r = self.pick(self.shas[5])
         self.assertFalse(r["hit"])
         self.assertTrue(r["kept_dest"])
@@ -141,7 +141,7 @@ class ClosestCacheTest(unittest.TestCase):
         time.sleep(1.05)
         self.store(self.shas[4], keep=10)
         # a PR based at shas[0] picks shas[0] after the newer ones exist: it is not superseded
-        meta_path = self.root / "dd" / "trusted" / cc.snapshot_name(self.shas[0], str(self.dest), str(self.repo)) / cc.META
+        meta_path = self.root / "dd" / "trusted" / cc.snapshot_name(self.shas[0], str(self.dest), str(self.repo.resolve())) / cc.META
         meta = json.loads(meta_path.read_text())
         meta["last_used"] = int(time.time()) + 5
         meta_path.write_text(json.dumps(meta))
@@ -184,7 +184,7 @@ class ClosestCacheTest(unittest.TestCase):
         self.repo = second
         self.assertTrue(self.store(sha)["stored"])
         rows = self.run_cc("list", "--kind", "dd")["snapshots"]
-        self.assertEqual({s["src_path"] for s in rows}, {str(first), str(second)})
+        self.assertEqual({s["src_path"] for s in rows}, {str(first.resolve()), str(second.resolve())})
         for checkout in (first, second):
             self.repo = checkout
             subprocess.run(["rm", "-rf", str(self.dest)], check=True)
@@ -196,7 +196,7 @@ class ClosestCacheTest(unittest.TestCase):
         sha = self.shas[-1]
         self.store(sha)
         ns = self.root / "dd" / "trusted"
-        (ns / cc.snapshot_name(sha, str(self.dest), str(self.repo))).rename(ns / sha)
+        (ns / cc.snapshot_name(sha, str(self.dest), str(self.repo.resolve()))).rename(ns / sha)
         subprocess.run(["rm", "-rf", str(self.dest)], check=True)
         self.assertTrue(self.pick(sha)["hit"])
 
