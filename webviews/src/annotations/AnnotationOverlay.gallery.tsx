@@ -20,7 +20,7 @@ type Sample = {
   word: string;
   attachments?: readonly OverlayAttachment[];
 };
-type Props = { editing?: "create" | "edit"; comment?: string; files?: boolean };
+type Props = { editing?: "create" | "edit"; comment?: string; files?: boolean; scroll?: boolean };
 
 // A 16 px grey PNG and a log file: the chips a comment's files draw.
 const FILES: OverlayAttachment[] = [
@@ -49,11 +49,18 @@ const LABELS: AnnotationLabels = {
   removeAttachment: (name) => `Remove ${name}`,
 };
 
+// Replies above the annotated one, so a scrolling variant has content to scroll through.
+const EARLIER = [
+  "Uploads go out in chunks, and each chunk is checked as it lands.",
+  "A chunk that fails is sent again before the next one starts.",
+];
+
 const TEXT =
   "Retry uploads three times, then give up and show the error. The client reads the limit from its config, so a slow network can raise it without a new build.";
 
-function OverlayStage({ editing, comment, files }: Props) {
+function OverlayStage({ editing, comment, files, scroll }: Props) {
   const root = useRef<HTMLParagraphElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const [samples, setSamples] = useState<Sample[]>([
     { id: "a1", word: "three times", number: 1, annotation: "Take this from config." },
     { id: "a2", word: "without a new build", number: 2, annotation: comment, attachments: files ? FILES : undefined },
@@ -73,6 +80,7 @@ function OverlayStage({ editing, comment, files }: Props) {
     clip: (doc) => ({ top: 0, bottom: doc.defaultView?.innerHeight ?? 0 }),
     bounds: (doc) => ({ left: 0, right: doc.defaultView?.innerWidth ?? 0 }),
     watched: () => ({ root: root.current }),
+    scroller: () => (scroll ? scroller.current : undefined),
     keeps: () => true,
   };
   const store: AnnotationOverlayStore<Sample, OverlayCandidate> = {
@@ -93,20 +101,33 @@ function OverlayStage({ editing, comment, files }: Props) {
   };
   return (
     <div
+      ref={scroller}
+      data-annotation-scroller=""
       style={{
         display: "flex",
         flexDirection: "column",
-        justifyContent: "flex-end",
+        justifyContent: scroll ? "flex-start" : "flex-end",
+        overflowY: scroll ? "auto" : undefined,
         boxSizing: "border-box",
-        height: "100%",
+        height: scroll ? "100vh" : "100%",
         padding: "32px",
         font: "var(--text-content)/var(--text-content--line-height) -apple-system, sans-serif",
+        // Tall enough that a marker, which sits above its last line, clears the line above it.
+        lineHeight: "34px",
         color: "var(--agent-text)",
       }}
     >
-      <p ref={root} style={{ margin: 0, maxWidth: 520 }}>
+      {scroll
+        ? EARLIER.map((line) => (
+            <p key={line} style={{ margin: "0 0 14px", maxWidth: 520, flexShrink: 0 }}>
+              {line}
+            </p>
+          ))
+        : null}
+      <p ref={root} style={{ margin: 0, maxWidth: 520, flexShrink: 0 }}>
         {TEXT}
       </p>
+      {scroll ? <div style={{ height: 520, flexShrink: 0 }} /> : null}
       <AnnotationOverlay enabled surface={surface} store={store} labels={LABELS} />
     </div>
   );
@@ -136,6 +157,10 @@ export default componentEntry<Props>({
     "editor-files": {
       props: { editing: "create", comment: "This is the error it shows.", files: true },
       note: "A new comment with two files: a picture's thumbnail and a log's glyph, each with its x; Attach left of Send.",
+    },
+    "editor-scroll": {
+      props: { editing: "create", comment: "Follows the words.", scroll: true },
+      note: "The comment editor open in a scrolling reply list: scroll it (the capture sets scrollTop) and the marker and the editor stay on their words.",
     },
     "editor-edit-files": {
       props: { editing: "edit", comment: "Say which config key.", files: true },

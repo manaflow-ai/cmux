@@ -325,10 +325,14 @@
   margin-bottom: 8px;
   align-items: center;
   gap: 4px;
-  padding: 0 8px 0 16px;
+  padding: 0 28px 0 16px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  /* A chip past the box's right edge fades out there, so a longer row reads as one that scrolls sideways
+     and never as a chip the frame cut off. The 28 px of padding at its end keeps a row that fits clear
+     of the fade. */
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
 .cv-annotation-editor__file {
   display: inline-flex;
