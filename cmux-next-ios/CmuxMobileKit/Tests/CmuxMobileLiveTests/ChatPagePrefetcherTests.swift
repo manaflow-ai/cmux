@@ -170,7 +170,8 @@ import Testing
 
     /// A link drop mid-way, then a relaunch: the reading goes on from the place it stopped.
     @Test func itGoesOnWhereItStoppedAfterALinkDropAndARelaunch() async {
-        let rig = Rig(turns: 400)
+        // More history than the first three pages hold (64, 128 and 256 KiB), so the link drops mid-way.
+        let rig = Rig(turns: 400, answerBytes: 3000)
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         let anchor = rig.lastSeq - 5
         let first = rig.prefetcher()
