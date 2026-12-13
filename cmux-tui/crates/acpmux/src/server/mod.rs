@@ -1353,7 +1353,8 @@ use unix_bind::tighten_socket_dir;
 #[cfg(unix)]
 pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 
-#[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
+// Its one user is the tailnet ingress.
+#[cfg(all(unix, feature = "tailnet"))]
 pub(crate) use crate::accept_errors::accept_ends_listener;
 pub(crate) use crate::accept_errors::accept_retry_delay;
 
