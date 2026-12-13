@@ -55,9 +55,9 @@ pub(super) fn usage_limits(answer: &Value) -> Option<Value> {
             let mut window = window;
             if !plan_group
                 && !name.is_empty()
-                && let Some(obj) = window.as_object_mut()
+                && let Some(fields) = window.as_object_mut()
             {
-                obj.insert("group".into(), json!(name));
+                fields.insert("group".into(), json!(name));
             }
             windows.push(window);
         }
@@ -96,9 +96,9 @@ fn window(bucket: &Value, plan_group: bool) -> Option<Value> {
         .map(|at| at.timestamp())
         .filter(|at| *at > 0);
     if let Some(at) = resets
-        && let Some(obj) = out.as_object_mut()
+        && let Some(fields) = out.as_object_mut()
     {
-        obj.insert("resetsAt".into(), json!(at));
+        fields.insert("resetsAt".into(), json!(at));
     }
     Some(out)
 }

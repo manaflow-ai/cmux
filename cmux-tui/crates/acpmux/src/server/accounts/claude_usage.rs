@@ -97,7 +97,7 @@ fn plan(oauth: &Value) -> Option<String> {
 /// `text` read as hex digits, two per byte.
 fn unhex(text: &str) -> Option<Vec<u8>> {
     let digits = text.as_bytes();
-    if digits.is_empty() || digits.len() % 2 != 0 {
+    if digits.is_empty() || !digits.len().is_multiple_of(2) {
         return None;
     }
     digits
@@ -194,8 +194,8 @@ pub(super) fn usage_limits(body: &Value) -> Option<Value> {
             .and_then(Value::as_f64)
             .or_else(|| limit.get("percent").and_then(Value::as_f64));
         if let Some(mut window) = window(&id, used, limit.get("resets_at"), 10080) {
-            if let Some(obj) = window.as_object_mut() {
-                obj.insert("group".into(), json!(model));
+            if let Some(fields) = window.as_object_mut() {
+                fields.insert("group".into(), json!(model));
             }
             windows.push(window);
         }
@@ -215,9 +215,9 @@ fn window(id: &str, used: Option<f64>, resets: Option<&Value>, mins: u64) -> Opt
         .map(|at| at.timestamp())
         .filter(|at| *at > 0);
     if let Some(at) = resets
-        && let Some(obj) = out.as_object_mut()
+        && let Some(fields) = out.as_object_mut()
     {
-        obj.insert("resetsAt".into(), json!(at));
+        fields.insert("resetsAt".into(), json!(at));
     }
     Some(out)
 }
