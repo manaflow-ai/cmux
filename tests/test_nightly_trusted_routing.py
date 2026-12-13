@@ -78,7 +78,8 @@ CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant',
 # These publication controls intentionally use the ephemeral nightly Linux label, including re-runs. They are
 # separate from the secret-free light jobs above so the route policy documents their credential-bearing purpose.
 # #81145: place-nightly-next-hedge polls with the CI pool tokens (POOL_TOKENS) on its one-job JIT label (need-secret-runner).
-JIT_LINUX_JOBS = ('retry-nightly-next', 'publish-nightly', 'place-nightly-next-hedge')
+# nightly-next-deltas-publish uploads the signed deltas with the feed R2 keys on the same label, off the signer (RFD 0217).
+JIT_LINUX_JOBS = ('retry-nightly-next', 'publish-nightly', 'place-nightly-next-hedge', 'nightly-next-deltas-publish')
 # The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
 # cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves
 # (docs/ci/nightly-workflow-notes.md#note-52; test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS).
