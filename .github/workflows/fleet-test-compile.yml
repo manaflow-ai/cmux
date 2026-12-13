@@ -85,7 +85,8 @@ env:
 concurrency:
   # A labeled run keeps its own group, so a later push (which carries or compiles) does not cancel the land-handoff compile.
   group: fleet-test-compile-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 jobs:
   ci-infra-overlay:
