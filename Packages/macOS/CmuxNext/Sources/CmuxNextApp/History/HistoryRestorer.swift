@@ -13,7 +13,7 @@ struct HistoryRestorer {
 
     /// Runs the entry's primary action, opening pages according to the requested disposition.
     func open(_ entry: HistoryEntry, newTab: Bool = false, click: (button: Int, command: Bool, shift: Bool) = (0, false, false)) {
-        let leftPage = entry.payload.isPage ? false : TopPages.leave(services)
+        let leftPage = entry.isPage ? false : TopPages.leave(services)
         switch entry.payload {
         case .page(let url, let profile): openPage(url, profile: profile, newTab: newTab || leftPage, click: click)
         case .location(let location, _):
