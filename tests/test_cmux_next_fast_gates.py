@@ -2770,6 +2770,21 @@ class WebviewsChecksGate(unittest.TestCase):
         self.assertEqual(self.module.added(fmt("src/a.ts"), fmt("src/a.ts", "src/b.ts")), [])
         self.assertEqual(self.module.added(fmt("src/a.ts", "src/c.ts"), fmt("src/a.ts", "src/b.ts")), ["src/c.ts (2ms)"])
 
+    def test_replay_of_82011_the_ui_review_counts_are_not_findings(self):
+        # cmux#82011 fixed 3 of the base's 9 hand-set-role findings; check:ui-review's own count lines then read
+        # 74/44/6 where the base's read 77/47/9, and the comparator charged those three lines to it. The run's
+        # counts are not findings; a new finding is its own `::error file=...` line and stays one.
+        def review(total: int, role: int, extra: str = "") -> str:
+            return (extra + f"ui-review: scanned {total} finding(s); 28 new; 3 stale baseline\n"
+                    f"  hand-set-role: {role}\n  hard-coded-copy: 30\n"
+                    f"ui-review: {role - 38} failing finding(s) in hand-set-role. Use the src/ui/ component, or drop "
+                    "fixed entries with --shrink-allowlist.\n")
+        self.assertEqual(self.module.added(review(74, 44), review(77, 47)), [])
+        new = "::error file=webviews/src/a.tsx,line=3,title=UI review hand-set-role::hand-set role=\"option\"\n"
+        self.assertEqual(len(self.module.added(review(75, 48, new), review(77, 47))), 1)
+        # A `rule: N` line anywhere else is still a line of output, so a finding.
+        self.assertEqual(self.module.added("  hand-set-role: 44\n", "  hand-set-role: 47\n"), ["  hand-set-role: 44"])
+
     def test_replay_of_24524_the_lint_file_count_is_not_a_finding(self):
         # #24524's fast gates: the base's `vp lint` was red with the same 4 findings as the merge, and the merge
         # (with the pull request's one new test file) closed on 2465 files. `vp lint`'s closing line names its rules
