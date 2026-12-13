@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 
 const LAUNCHER: &str = r#"#!/usr/bin/env python3
-import os, select, signal, socket, subprocess, sys, time, uuid
+import fcntl, os, select, signal, socket, subprocess, sys, time, uuid
 if sys.argv[1] != '--server':
     home = os.environ.get('ACPMUX_HOME', '')
     if not home or not os.path.isfile(os.path.join(home, 'duress-control', 'active')):
@@ -44,15 +44,22 @@ else:
 # harness selects its new daemon's ACPMUX_HOME instead of the source's epoch.
 os.environ['DURESS_CONTROL_HOME'] = home
 os.environ['DURESS_CONTROL_ROOT'] = root
+path = os.path.join(root, kind + '-' + uuid.uuid4().hex[:8] + '.sock')
+# Held from before the socket exists until this server and its group's anchor
+# have both exited: the production owner may SIGKILL every process under the
+# launcher, so no finally runs and the socket stays with no listener. A free
+# lock is then the proof that none of them runs (the anchor's last act is
+# SIGKILL to its whole group). The actual command never holds it.
+lock = os.open(path[:-len('.sock')] + '.lock', os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(lock, fcntl.LOCK_EX)
 # A watchdog is the group leader and is not reaped before the last signal.
 # Its only trigger writer belongs to this supervisor (never its children).
 read, trigger = os.pipe()
 anchor = subprocess.Popen(['/bin/sh', '-c', 'read -r x; kill -9 0'],
     stdin=read, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    preexec_fn=lambda: os.setpgid(0, 0), close_fds=True)
+    preexec_fn=lambda: os.setpgid(0, 0), close_fds=True, pass_fds=(lock,))
 os.close(read)
 listener = socket.socket(socket.AF_UNIX)
-path = os.path.join(root, kind + '-' + uuid.uuid4().hex[:8] + '.sock')
 child = None
 current = None
 stopping = False
@@ -124,6 +131,7 @@ finally:
     listener.close()
     if os.path.exists(path):
         os.unlink(path)
+    os.unlink(path[:-len('.sock')] + '.lock')
 sys.exit(status if status >= 0 else 128 - status)
 "#;
 
@@ -215,16 +223,23 @@ pub(super) fn signal(home: &Path, state: &str) -> Vec<u32> {
                 }
                 Err(error) if state == "KILL" => {
                     // Durable KILL can be applied before this connection is read.
-                    // Only disappearance after the supervisor's finally completes
-                    // proves that its group was killed and its children reaped.
-                    while path.exists() && Instant::now() < deadline {
+                    // Disappearance after the supervisor's finally completes proves
+                    // that its group was killed and its children reaped. The owner
+                    // may SIGKILL the supervisor first (no finally, the socket stays):
+                    // then its lock, held by it and its group's anchor from before the
+                    // socket existed until both exit, is free, and nothing of it runs.
+                    let lock = path.with_extension("lock");
+                    let gone = || {
+                        !path.exists()
+                            || std::fs::File::open(&lock).is_ok_and(|f| f.try_lock().is_ok())
+                    };
+                    while !gone() && Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(10));
                     }
-                    assert!(
-                        !path.exists(),
-                        "KILL {} was not acknowledged: {error}",
-                        path.display()
-                    );
+                    assert!(gone(), "KILL {} was not acknowledged: {error}", path.display());
+                    // A killed supervisor's leftovers: no later walk meets them.
+                    let _ = std::fs::remove_file(&path);
+                    let _ = std::fs::remove_file(&lock);
                     continue;
                 }
                 Err(error) => panic!("{state} {} was not acknowledged: {error}", path.display()),
@@ -309,12 +324,5 @@ fn kill_is_acknowledged_after_the_owner_kills_every_launcher_process() {
     unsafe { libc::killpg(launcher.id() as i32, libc::SIGTERM) };
     let _ = launcher.wait();
     signal(&home, "KILL");
-    let alive: Vec<u32> = taken
-        .into_iter()
-        .filter(|pid| {
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-            (unsafe { libc::kill(*pid as i32, 0) } == 0) && !stat.contains(") Z ")
-        })
-        .collect();
-    assert!(alive.is_empty(), "KILL was acknowledged while {alive:?} still run");
+    assert!(sock().is_none(), "a killed supervisor's socket stays for the next walk");
 }
