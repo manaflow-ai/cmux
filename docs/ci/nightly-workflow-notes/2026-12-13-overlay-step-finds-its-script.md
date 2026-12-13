@@ -10,8 +10,11 @@ that reuse the anchor have no such file at the root:
 - the runner picker checks `scripts/ci` out under `.publish-tooling/`.
 
 Now `runner-preflight` reads the script with its other files, and the step runs the first copy it
-finds (the workspace root, else any checkout up to four levels down, the depth the script itself
-searches for `scripts/ci`). With no copy it says so and the job runs its in-tree scripts/ci, which is
+finds (the workspace root, else any `scripts/ci` up to four levels down, the depth the script itself
+searches for `scripts/ci`; the script sits two levels below it, so `find -maxdepth 6`). The first
+version used `-maxdepth 4`, which cannot reach `./.publish-tooling/scripts/ci/nightly-steps/use-local-cmux-infra.sh`
+(depth 5), so `test_runs_a_copy_under_a_side_checkout` failed on base, and no workflow ran the test
+(cmux#82192 run 49100802330). Now `ci-guards.yml` runs it. With no copy it says so and the job runs its in-tree scripts/ci, which is
 what the script does when it finds no overlay source.
 
 Test: `tests/test_nightly_overlay_step_finds_its_script.py`.
