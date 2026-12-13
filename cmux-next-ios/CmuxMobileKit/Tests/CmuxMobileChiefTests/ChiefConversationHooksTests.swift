@@ -386,22 +386,22 @@ struct ChiefConversationHooksTests {
         defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
         let path = try #require(controller.indexPath(for: source.rowID))
         let cell = try #require(controller.collectionView.cellForItem(at: path) as? MessageCell)
-        #expect(cell.timeLabel.alpha == 0)
-        #expect(cell.timeLabel.bounds.size == .zero, "at rest the time is not measured")
+        #expect(cell.timeLabelIfLoaded == nil, "at rest the time is not made, so it is not measured")
 
         cell.timestampReveal = 1
-        #expect(cell.timeLabel.alpha == 1)
-        let font = try #require(cell.timeLabel.font)
-        let needed = ((cell.timeLabel.text ?? "") as NSString).size(withAttributes: [.font: font]).width
+        let time = try #require(cell.timeLabelIfLoaded)
+        #expect(time.alpha == 1)
+        let font = try #require(time.font)
+        let needed = ((time.text ?? "") as NSString).size(withAttributes: [.font: font]).width
         #expect(needed > 10)
-        #expect(abs(cell.timeLabel.bounds.width - needed) < 1.5)
+        #expect(abs(time.bounds.width - needed) < 1.5)
         // Fully revealed it sits inside the trailing edge, level with the bubble.
-        let frame = cell.timeLabel.frame
+        let frame = time.frame
         #expect(frame.minX > cell.contentView.bounds.midX && frame.maxX <= cell.contentView.bounds.width)
         #expect(frame.minY >= 0 && frame.maxY <= cell.contentView.bounds.height)
 
         cell.timestampReveal = 0
-        #expect(cell.timeLabel.alpha == 0)
+        #expect(time.alpha == 0)
     }
 
     /// A row's VoiceOver actions are made when they are asked for, not for every row a scroll

@@ -58,4 +58,17 @@ final class ChromeState {
         if dragTravel > theme.metrics.expandThreshold { expand(tap: false, theme) }
     }
 }
+
+/// What a page's context calls on the tabs screen (`TabsKitContentContext.reportScroll`,
+/// `beginAddressEditing`, `openPageMenu`), set again by each run of the screen's body
+/// (`TabsScreen.contentContext`) under `tabs.pageInsets` `settled` and `placed`. A context an older
+/// run made calls through this, so it does what the newest one does: a page whose body the host
+/// does not run again keeps its context, and its closures would keep that run's copy of the theme
+/// and of the screen. Not observed: setting it invalidates nothing.
+@MainActor
+final class PageActions {
+    var scroll: @MainActor (CGFloat) -> Void = { _ in }
+    var beginAddressEditing: @MainActor () -> Void = {}
+    var openPageMenu: @MainActor (CGRect) -> Void = { _ in }
+}
 #endif

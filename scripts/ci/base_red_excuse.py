@@ -3444,12 +3444,47 @@ def ran_tests_in(lines: list[str]) -> bool:
 CLA_PR_ONLY_WORKFLOWS = re.compile(r"^(?:CLA Assistant|CLA policy guard|cla(?:[-_ ].*)?)$", re.I)
 
 
-def pr_only_check_refusal(name: str, workflow_info: dict, why_not_peers: str) -> str | None:
-    """The refusal of red NAME when its workflow (WORKFLOW_INFO's name) or the job is a PR-only CLA check (the rule
-    above), WHY_NOT_PEERS saying why other PRs do not share it; else None."""
+# Any other workflow whose own triggers are pull-request events alone (PR_ONLY_TRIGGERS; `workflow_call` runs under
+# its caller's file, so it says nothing about this file's own runs) has no base run by design either: there is no base
+# verdict to wait for or dispatch, the red is not a base red, and the PR's own result decides. 2026-12-13, cmux#81134:
+# changed-tests.yml (pull_request alone), red on the PR's own stale step-coverage entries, was refused as a base gap,
+# "no feat-cmux-next run of its workflow has a verdict for it", which reads as evidence still to come (cmuxterm-hq
+# docs/handbook/pr-only-workflow-has-no-base-verdict.md; RFD 0021: a gate waits only on what can still arrive). The
+# triggers are read at the base, never at the PR head: a pull request does not choose how its red is judged.
+# Detector: tests/test_base_red_excuse.py PrOnlyWorkflowIsThePrsOwnRed.
+PR_ONLY_TRIGGERS = frozenset({"pull_request", "pull_request_target", "workflow_call"})
+
+
+def pr_only_workflow(repo: str, base: str, workflow_info: dict, github) -> bool:
+    """Whether the workflow of run WORKFLOW_INFO, as BASE has it, is triggered by pull-request events alone (the rule
+    above); False for an unread, absent or unparsed workflow, which keeps the base-gap refusal."""
+    path = str((workflow_info or {}).get("path") or "").split("@", 1)[0]
+    if not path.startswith(".github/workflows/") or not hasattr(github, "blob"):
+        return False
+    doc = workflow_doc(repo, base, path, github)
+    triggers = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
+    if isinstance(triggers, str):
+        triggers = [triggers]
+    if not isinstance(triggers, (dict, list)) or not all(isinstance(event, str) for event in triggers):
+        return False
+    events = set(triggers)
+    return bool(events & {"pull_request", "pull_request_target"}) and events <= PR_ONLY_TRIGGERS
+
+
+def pr_only_check_refusal(name: str, workflow_info: dict, why_not_peers: str, *, pr_only: bool = False,
+                          base: str = "feat-cmux-next") -> str | None:
+    """The refusal of red NAME when its workflow (WORKFLOW_INFO's name) or the job is a PR-only CLA check, or PR_ONLY
+    says its workflow runs on pull requests alone (pr_only_workflow; the rules above), WHY_NOT_PEERS saying why other
+    PRs do not share it; else None."""
     workflow = str((workflow_info or {}).get("name") or "")
     if not (CLA_PR_ONLY_WORKFLOWS.match(workflow) or CLA_PR_ONLY_WORKFLOWS.match(name)):
-        return None
+        if not pr_only:
+            return None
+        # The base-gap sentence stays inside it, so a reader matching it still reads "no base verdict at all".
+        return (f"'{name}': a PR-only workflow ({workflow or name} runs on pull requests alone, so no {base} run of its "
+                f"workflow has a verdict for it to compare with, and none is asked for or dispatched); its red is not a "
+                f"base red but this PR's own, not shared by other PRs ({why_not_peers[:300]}): read its failed step's "
+                "log and fix it in this PR")
     fix = ("each committer signs the CLA in the PR (the CLA Assistant comment), then the check is rerun"
            if "assistant" in f"{workflow} {name}".lower() else
            "read the guard's own error in its log: a PR that edits the CLA guard or its allowlist fails it until that "
@@ -5956,6 +5991,15 @@ def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evid
                      and run.get("status") == "completed" and run.get("conclusion") == "failure"
                      and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
                     key=lambda run: run.get("created_at") or "", reverse=True)
+    # A base the fast gates passed at, nearer the tested base than a red's commit, had fixed that red by then (cmux#82052's
+    # review F1): an older commit's red is no evidence once another PR's run (or the base's own) went green between it
+    # and the tested base. Detector: AFixAtTheTestedBaseWins in tests/test_base_red_fast_gates_base_shared.py.
+    fixed_at = min((nearest[run["head_sha"]] for run in listed.values()
+                    if run.get("id") != run_id and run.get("head_sha") in nearest
+                    and run.get("status") == "completed" and run.get("conclusion") == "success"
+                    and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
+                   default=len(nearest))
+    others = [run for run in others if nearest.get(run.get("head_sha"), -1) < fixed_at]
     others = sorted(others, key=lambda run: nearest.get(run.get("head_sha"), len(nearest)))[:FAST_GATES_SHARED_RUNS]
     left = list(failed)
     proof: list[str] = []
@@ -12072,7 +12116,9 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             # the PR run's workflow gave no verdict), not only the one that gave a verdict (#47687's review F1).
             if (cut := search_cut_any(job_reads, (workflow, name), (caller, caller_name))) is not None:
                 raise Refused(cut_refusal(name, base, cut))
-            if (pr_only := pr_only_check_refusal(name, workflow_info, why_not_peers)) is not None:
+            if (pr_only := pr_only_check_refusal(
+                    name, workflow_info, why_not_peers, base=base,
+                    pr_only=pr_only_workflow(repo, base, workflow_info, github))) is not None:
                 raise Refused(pr_only)
             dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github)
             raise Refused(f"'{name}': no {base} run of its workflow has a verdict for it to compare with "
