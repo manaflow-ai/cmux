@@ -70,7 +70,7 @@ jobs:
         run: python3 scripts/ci/merge_freeze.py check --repo "$REPO" --pr "$NUMBER" --base "$BASE"
 
   expire:
-    if: "${{ ((github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok')) && (github.event_name != 'pull_request_target') }}"
+    if: github.event_name != 'pull_request_target'
     name: close lapsed freezes
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted issue-write token; an outsider's event takes the one-job JIT label alone (tests/test_ci_fork_runner_routing.py)
     timeout-minutes: 5

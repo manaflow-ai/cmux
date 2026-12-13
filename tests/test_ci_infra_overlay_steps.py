@@ -133,9 +133,10 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 laid = True
                 continue
             download = (uses.startswith("actions/download-artifact@") and
-                        (args.get("pattern") == "ci-infra-overlay-*" or args.get("name") == "ci-infra-overlay-run"))
+                        (args.get("pattern") == "ci-infra-overlay-*" or args.get("name") == "ci-infra-overlay-run" or
+                         step.get("name") == LAY))
             if download or (inline and args.get("what", "scripts") == "scripts"):
-                if not (dest == "scripts/ci" or dest.endswith("/scripts/ci") or
+                if args and not (dest == "scripts/ci" or dest.endswith("/scripts/ci") or
                         dest == "${{ runner.temp }}/ci-infra-overlay"):
                     out.append(f"{name}:{job_name} invalid scripts lay destination {dest!r}")
                     continue
