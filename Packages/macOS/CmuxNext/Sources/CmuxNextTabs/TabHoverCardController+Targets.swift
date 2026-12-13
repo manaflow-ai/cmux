@@ -22,7 +22,8 @@ extension TabHoverCardController {
         guard let id = strip.tabID(at: point, shown: true), let cell = strip.cells[id], strip.model.tab(id)?.isNewTabPage != true else { return nil }
         // The speaker shows its own tooltip (Mute tab), not the card over it.
         guard !strip.isInAudioButton(id, point, shown: true) else { return nil }
-        return (id, cell.frame.width, window.convertToScreen(strip.tabsClip.convert(Self.drawn(cell.frame, pill: cell.pillFrameInCell), to: nil)))
+        let frame = strip.hoverFrame(cell, at: CACurrentMediaTime())
+        return (id, frame.width, window.convertToScreen(strip.tabsClip.convert(Self.drawn(frame, pill: cell.pillFrameInCell), to: nil)))
     }
 
     /// `id`'s frame on screen now, nil when it has no visible frame.
@@ -32,8 +33,10 @@ extension TabHoverCardController {
             guard let chip = strip.groups.chips[group], chip.frame.width > 0.5 else { return nil }
             return window.convertToScreen(strip.tabsClip.convert(Self.drawn(chip.frame, pill: chip.pillFrame), to: nil))
         }
-        guard let cell = strip.cells[id], cell.frame.width > 0.5 else { return nil }
-        return window.convertToScreen(strip.tabsClip.convert(Self.drawn(cell.frame, pill: cell.pillFrameInCell), to: nil))
+        guard let cell = strip.cells[id] else { return nil }
+        let frame = strip.hoverFrame(cell, at: CACurrentMediaTime())
+        guard frame.width > 0.5 else { return nil }
+        return window.convertToScreen(strip.tabsClip.convert(Self.drawn(frame, pill: cell.pillFrameInCell), to: nil))
     }
 
     /// The part of a tab's or chip's slot its pill draws: the card lines up with the edges the
