@@ -621,7 +621,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "env.IOS == 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
