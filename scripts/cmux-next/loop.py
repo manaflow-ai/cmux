@@ -2719,6 +2719,15 @@ def remote_setup(args) -> int:
         phases["checkout"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
         need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
+        if need_build:
+            try:
+                require_disk_room(p, state, phases, owner="setup")
+            except DiskAdmissionRefused as e:
+                state["last"] = {"ok": False, "error": str(e), "ts": time.time(), "owner": "setup"}
+                state["setup"] = {"phases": phases, "ts": time.time()}
+                print(json.dumps({"slot": args.slot, "ok": False, "error": str(e), "phases": phases,
+                                  "state": state}))
+                return 1
         resolve_daemons(p, state, overlap=CARGO_OVERLAP and need_build)
         phases["daemons"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
@@ -2764,12 +2773,14 @@ def snapshot_base(p, state) -> None:
     if not seat_bytes or seat_bytes > SNAPSHOT_CAP_GB * GIB:
         log(f"snapshot skipped for {seat}: size unknown or above {SNAPSHOT_CAP_GB:g} GiB")
         return
-    # A base is replaceable. Retire the previous clone before placing the next one, while Busy holds the slot.
-    for old in snaps.glob(f"base-{seat.name}-*"):
-        drop(old, "superseded base snapshot", [])
-        if old.exists():
-            return
     if clone_derived_data(seat, target):
+        # Keep the old clone until the replacement has been staged. A low-disk refusal or a failed APFS clone must
+        # leave one usable base behind for the next setup.
+        for old in snaps.glob(f"base-{seat.name}-*"):
+            if old != target:
+                drop(old, "superseded base snapshot", [])
+                if old.exists():
+                    return
         state["base_snapshot"] = str(target)
 
 
@@ -2777,6 +2788,13 @@ def clone_derived_data(source: Path, target: Path) -> bool:
     # The slot lock protects both callers. If a process died midway, reuse its staging slot.
     staged = target.parent / ".derived-data-stage"
     try:
+        source_bytes = tree_bytes(source, require_complete=True)
+        free = free_gb(target.parent)
+        required = DISK_FLOOR_GB + source_bytes / GIB
+        if source_bytes and free < required:
+            log(f"could not clone DerivedData from {source}: only {free:.1f} GiB free; "
+                f"needs {required:.1f} GiB to preserve the disk floor")
+            return False
         if staged.exists():
             shutil.rmtree(staged)
         result = run(["cp", "-c", "-R", str(source), str(staged)], check=False, timeout=600)
@@ -2802,6 +2820,28 @@ def restore_base(p, state) -> float:
 
 class CleanBuild(Exception):
     pass
+
+
+class DiskAdmissionRefused(Exception):
+    pass
+
+
+def require_disk_room(p, state, phases: dict, *, owner: str) -> dict:
+    """Trim the current slot while its Busy lock is held, then refuse a build that would start below the floor."""
+    t = time.monotonic()
+    report: list = []
+    trim_slot(p, report)
+    trim_shared([p], report)
+    free = free_gb()
+    result = {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB,
+              "trimmed": report}
+    phases["disk"] = round(time.monotonic() - t, 2)
+    state["disk"] = result
+    if result["low"]:
+        disk_alarm(free, report)
+        raise DiskAdmissionRefused(f"disk admission refused for {owner}: {free:.1f} GiB free, "
+                                   f"under the {DISK_FLOOR_GB:g} GiB floor after trimming")
+    return result
 
 
 def needs_clean(files: list[str]) -> list[str]:
@@ -2940,6 +2980,7 @@ def remote_apply(args) -> int:
             if web_after:
                 rung = "swift-live"
             if rung == "swift-live":
+                require_disk_room(p, state, phases, owner=owner)
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
                 t = time.monotonic()
                 res = swift_patch(p, state, files)
@@ -2954,6 +2995,7 @@ def remote_apply(args) -> int:
                     rung = "web-live"
                     out["rung"] = "swift-web-live"
             if rung == "rust-swap":
+                require_disk_room(p, state, phases, owner=owner)
                 state["daemons"] = "local"
                 secs = cargo_build(p, state)
                 phases["cargo"] = secs if secs is not None else 0.0
@@ -2979,6 +3021,7 @@ def remote_apply(args) -> int:
                     if web_after:
                         rung = "swift-web-live"
             if rung == "rebuild":
+                require_disk_room(p, state, phases, owner=owner)
                 t = time.monotonic()
                 resolve_daemons(p, state, overlap=CARGO_OVERLAP)
                 phases["daemons"] = round(time.monotonic() - t, 2)
@@ -3007,6 +3050,9 @@ def remote_apply(args) -> int:
             out["app_path"] = state.get("app")
         except CleanBuild:
             pass
+        except DiskAdmissionRefused as e:
+            out["disk_refused"] = True
+            out["error"] = str(e)
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
             out["error"] = str(e)[-2000:]
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
@@ -3256,6 +3302,73 @@ def entry_bytes(path: Path) -> int:
     return total
 
 
+RCGU_STALE_S = 900
+
+
+def prune_stale_objects(prof: Path, report: list) -> int:
+    """Drop codegen objects (`<crate>-<hash>.<cgu>.rcgu.o`) older builds of a unit left in deps/. macOS keeps debug
+    info unpacked, so each incremental rebuild of a local crate writes new objects under the same unit hash and never
+    removes the old ones; touch_live_units marks a live unit by hash, so every stale object of it read as live too and
+    budget_profile could free nothing (a slot Mac 2026-12-13: try/deps 24.4 GiB, 19.0 GiB of .rcgu.o in 168171 files,
+    16.6 GiB of them stale). Birth time survives the live mark's utime: an object born more than RCGU_STALE_S before
+    the unit's newest rlib/rmeta/binary, with no hard link left in incremental/, is from an older build and no link
+    reads it. Skipped while a cargo build holds
+    the profile lock, and where the filesystem reports no birth time. Returns the bytes freed."""
+    deps = prof / "deps"
+    if not deps.is_dir():
+        return 0
+    try:
+        lock = os.open(prof / ".cargo-lock", os.O_RDWR)
+    except OSError:
+        lock = None
+    try:
+        if lock is not None:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return 0
+        anchors: dict[str, float] = {}
+        objects: list[tuple[str, float, int, int, str]] = []
+        for e in os.scandir(deps):
+            m = re.match(r"^(?:lib)?(.+?-[0-9a-f]{16})(\..*)?$", e.name)
+            if not m:
+                continue
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            born = getattr(st, "st_birthtime", None)
+            if born is None:
+                return 0
+            unit = m.group(1)
+            if e.name.endswith(".rcgu.o"):
+                objects.append((unit, born, st.st_blocks * 512, st.st_nlink, e.path))
+            elif e.name.endswith(".d"):
+                continue
+            else:
+                anchors[unit] = max(anchors.get(unit, 0.0), born)
+        # A current object rustc reused from incremental/ is a hard link (nlink > 1) whose birth time is the build that
+        # first wrote it: never stale. On the slot Mac every old object had nlink 1.
+        stale = [(b, path) for unit, born, b, nlink, path in objects
+                 if nlink == 1 and unit in anchors and born < anchors[unit] - RCGU_STALE_S]
+        if not stale:
+            return 0
+        aside = prof / f".stale-objects-{os.getpid()}"
+        aside.mkdir(exist_ok=True)
+        moved = 0
+        for b, path in stale:
+            try:
+                os.rename(path, aside / os.path.basename(path))
+                moved += b
+            except OSError:
+                continue
+        drop(aside, f"{len(stale)} codegen objects older builds left in deps/", report)
+        return moved
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
 def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     """The loop's own cargo profile (`try`) under a byte budget, least recently written first. Run at the start of
     every cargo build and by keep-warm. LOOP_CARGO_CAP_GB bounds the whole target at 40 GiB and trim_stale_deps
@@ -3271,6 +3384,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     prof = cargo_out(p)
     if cap <= 0 or not prof.is_dir():
         return 0
+    freed_objects = prune_stale_objects(prof, report)
     entries = []
     for sub in PROFILE_CACHES:
         d = prof / sub
@@ -3286,7 +3400,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     total = sum(b for _, _, b in sized) + sum(
         f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
     if total <= cap:
-        return 0
+        return freed_objects
     goal = cap * 0.8
     live = live_since(prof)
     if live is None:
@@ -3341,7 +3455,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
             f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
-    return freed
+    return freed + freed_objects
 
 
 def trim_snapshots(p, report: list) -> None:
@@ -3458,6 +3572,29 @@ class DiskWatch:
         self._thread.join(timeout=5)
 
 
+def trim_slot(p, report: list) -> None:
+    trim_snapshots(p, report)
+    state = load_state(p)
+    build = state.get("build")
+    if build in ("live", "debug"):
+        inactive = p["dd_debug"] if build == "live" else p["dd"]
+        if (inactive.is_dir() and
+                inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
+                not held(inactive)):
+            drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
+    for seat in (p["dd"], p["dd_debug"]):
+        trim_build_db(seat, report)
+    if not held(p["cargo"]):
+        budget_profile(p, report)
+        trim_cargo(p, report)
+
+
+def trim_shared(slots: list, report: list) -> None:
+    trim_cas(report)
+    trim_tree_store(report)
+    trim_tries(slots, report)
+
+
 def trim_disk(slots: list) -> dict:
     report: list = []
     for p in slots:
@@ -3466,23 +3603,8 @@ def trim_disk(slots: list) -> dict:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
-            trim_snapshots(p, report)
-            state = load_state(p)
-            build = state.get("build")
-            if build in ("live", "debug"):
-                inactive = p["dd_debug"] if build == "live" else p["dd"]
-                if (inactive.is_dir() and
-                        inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
-                        not held(inactive)):
-                    drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
-            for seat in (p["dd"], p["dd_debug"]):
-                trim_build_db(seat, report)
-            if not held(p["cargo"]):
-                budget_profile(p, report)
-                trim_cargo(p, report)
-    trim_cas(report)
-    trim_tree_store(report)
-    trim_tries(slots, report)
+            trim_slot(p, report)
+    trim_shared(slots, report)
     free = free_gb()
     if free < DISK_FLOOR_GB:
         disk_alarm(free, report)
@@ -4135,6 +4257,12 @@ def _remote_lease(args, claimed: dict) -> int:
         applied = {"ok": False, "error": f"apply exited {code}"}
     out["apply"] = applied
     out["rung"] = applied.get("rung")
+    if applied.get("disk_refused"):
+        drop_initial_lease(p, claimed)
+        out["error"] = applied.get("error") or "disk admission refused"
+        out["lease"] = None
+        print(json.dumps(out))
+        return 1
     state = load_state(p)
     if not applied.get("ok"):
         # The app may still be up from an earlier build: make sure something answers, and say what failed.
@@ -4562,8 +4690,29 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+SHIPPED_COPY = re.compile(r"^loop-[0-9a-f]{16}\.py$")
+
+
+def refresh_stable_from_shipped(args, script: Path | None = None) -> str | None:
+    """A remote op run from a caller's shipped copy (loop-HASH.py) also refreshes the keep-warm agent's loop.py.
+    Only keep-warm called refresh_stable_script, so a Mac whose loop.py predates that function never ran it: its
+    agent kept the 2026-12-12 09:24 copy, without budget_profile's keep-newest pass, and the slot's cargo try/ sat at
+    25.8 GiB over a 6 GiB budget, every tick logging "kept" while the volume was 20 GiB free (a slot Mac, 2026-12-13).
+    Every lease and push runs a shipped copy, so the next one fixes it. Never fails the op."""
+    script = script or SCRIPT
+    if getattr(args, "verb", None) != "remote" or not SHIPPED_COPY.match(script.name):
+        return None
+    try:
+        return refresh_stable_script()
+    except Exception as e:  # noqa: BLE001 - the op the caller asked for still runs
+        log(f"stable loop.py refresh failed: {e}")
+        return None
+
+
 def main() -> int:
     args = build_parser().parse_args()
+    if refreshed := refresh_stable_from_shipped(args):
+        log(refreshed)
     try:
         return args.fn(args)
     except SlotBusy as e:

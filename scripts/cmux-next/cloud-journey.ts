@@ -5282,7 +5282,12 @@ export function stubManagedRouteDetail(stdout: string, port: string): { ok: bool
  * [analytics] tables the file already has, and a second run replaces its own provider table. The program is
  * tests/fixtures/model-stub/codex_stub_config.py, which the cloud move matrix runs too (scripts/measure/codex-stub-home.py).
  */
-export const CODEX_STUB_CONFIG = readFileSync(fileURLToPath(new URL("../../tests/fixtures/model-stub/codex_stub_config.py", import.meta.url)), "utf8").trimEnd();
+// Read on first use, never at import: vault-e2e.yml and other sparse checkouts have scripts/ and no tests/, and they
+// import this file without running a Codex stub (run 48653170939 died on ENOENT before its first step).
+let codexStubConfigText: string | undefined;
+export function codexStubConfig(): string {
+  return (codexStubConfigText ??= readFileSync(fileURLToPath(new URL("../../tests/fixtures/model-stub/codex_stub_config.py", import.meta.url)), "utf8").trimEnd());
+}
 
 /** The bearer a harness sends the model endpoint for a copied login: Claude's token, Codex's ChatGPT access token. */
 export function loginBearer(provider: "claude" | "codex", value: string): string {
@@ -5469,7 +5474,7 @@ export function settingsRewrite(facts: string): string {
  * and production machines have no model route of their own (acpmux cloud_model_plane.rs where_resolves), so a copied
  * login proved a path no person's chat takes. A --preclaim-login run measures the spare.ready copy itself, so a
  * real-model one keeps it. Codex keeps the machine login and the stub's own provider
- * (CODEX_STUB_CONFIG), which a launch credential would replace with api.openai.com.
+ * (codexStubConfig()), which a launch credential would replace with api.openai.com.
  */
 export function startsOnLaunchCredential(o: { modelStub: boolean; provider?: string; login: string; gatewayAny: boolean; startVia: string; preclaimLogin?: boolean }): boolean {
   return o.provider === "claude" && Boolean(o.login) && !o.gatewayAny && o.startVia === "acp" && (o.modelStub || !o.preclaimLogin);
@@ -6335,7 +6340,10 @@ export function stalePlacementMachines(rows: any[], nowMs: number, maxAgeMs = ST
     // No creation time, no age: never picked.
     if (!Number.isFinite(made) || nowMs - made <= maxAgeMs) continue;
     const active = at(r.last_active_at);
-    if (r.status !== "failed" && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
+    // Past LONG_JOURNEY_MS (the longest run that could still hold a spare) activity no longer keeps one: run 49088808412
+    // (2026-12-13 08:46Z) found quota_machines 20/20 with spares 3-19 h old reading "idle 0 min", because the idle clock
+    // counts an attached client, so they never aged out.
+    if (r.status !== "failed" && nowMs - made <= LONG_JOURNEY_MS && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
     const id = String(r.id ?? r.machine_id ?? "");
     if (id) out.push({ id, name, status: String(r.status ?? "?"), created: new Date(made).toISOString() });
   }
@@ -7874,7 +7882,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // The stub listens on the machine's loopback only; the harness's own settings point it there, after the login
     // copy (whose installer refuses a custom endpoint), so the forwarded login is sent nowhere but the stub:
     // Claude Code's settings.json ANTHROPIC_BASE_URL (claudeStubSettingsProgram: with a placeholder key only when the
-    // journey has no login to pass), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
+    // journey has no login to pass), or a Codex model provider that uses the ChatGPT sign-in (codexStubConfig()).
     const stubLog = "/home/cmux/.cmux/journey-model-stub.log";
     // `write`: how a file reaches the machine (v1 fs/write by default; a v2 machine's go through its exec, v2WriteFile).
     // `placeholder`: settings.json's placeholder key (a v2 start passes no login, so Claude needs one for the stub).
@@ -7893,7 +7901,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       // Port 0: the stub binds a free port and writes it to the ready file.
       const point = provider === "codex"
-        ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
+        ? `python3 - "$port" <<'PY'\n${codexStubConfig()}\nPY`
         : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(placeholder)}\nPY`;
       const r = await run(
         `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
