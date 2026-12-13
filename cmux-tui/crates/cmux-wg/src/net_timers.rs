@@ -28,6 +28,14 @@ const FAREWELL_WAITS: [Duration; 4] = [
 /// (see [`Driver::answer_cookie`]).
 pub(super) const COOKIE_RETRY_SPACING: Duration = Duration::from_millis(250);
 
+impl super::WgNet {
+    /// Auto's repair data for a host to log: each turn with its cause, and the counters
+    /// ([`crate::RepairWatch`]). Nothing is read per datagram.
+    pub fn repair_watch(&self) -> crate::RepairWatch {
+        crate::RepairWatch::new(&self.ultra)
+    }
+}
+
 impl Driver {
     /// A reset is sent once and never retransmitted, and the driver ends
     /// right after it: one lost datagram would leave the peer's connection
@@ -218,8 +226,8 @@ impl Driver {
         if !changed {
             return;
         }
-        if !was_on && auto.is_on() {
-            self.underlay.count_auto_on();
+        if was_on != auto.is_on() {
+            self.underlay.note_auto(auto.is_on(), sample, resent);
         }
         let (mode, metered) = auto.wanted();
         self.negotiation.advertise(mode, metered);

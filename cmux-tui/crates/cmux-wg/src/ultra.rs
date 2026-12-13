@@ -438,6 +438,8 @@ pub struct UltraCounters {
     pub data_bytes: AtomicU64,
     /// Times Auto turned the repair data on.
     pub auto_on: AtomicU64,
+    /// Auto's repair state, sent when it turns on or off ([`RepairState`]).
+    pub repair: tokio::sync::watch::Sender<RepairState>,
 }
 
 /// A snapshot of [`UltraCounters`].
@@ -873,20 +875,6 @@ impl UltraUnderlay {
         }
     }
 
-    /// Whether the pacer still holds data that leaves on its own clock. While it does, a
-    /// bulk group short of its size stays open over a pass's end: a paced flow on a link
-    /// it fills sends one datagram a pass, and a group of one costs two parities (three
-    /// times the bytes) where a full group costs half as much again.
-    pub(crate) fn hold_bulk(&mut self, hold: bool) {
-        self.holding = hold;
-    }
-
-    /// Measurement only: the parity datagrams `poll_recv` consumed since the
-    /// last call, by wire size (empty unless a receive tap is set).
-    pub(crate) fn take_tapped_parity(&mut self) -> Vec<usize> {
-        std::mem::take(&mut self.tapped_parity)
-    }
-
     /// Carry on over a new carrier after a network change; the mode stays.
     pub(crate) fn replace(&mut self, inner: Box<dyn Underlay>) {
         self.close_group();
@@ -1122,11 +1110,6 @@ impl UltraUnderlay {
         }
     }
 
-    /// Auto turned the repair data on.
-    pub(crate) fn count_auto_on(&self) {
-        UltraCounters::add(&self.counters.auto_on, 1);
-    }
-
     fn on_parity(&mut self, datagram: &[u8], origin: Origin) {
         // Parity is not authenticated: from anyone else it could make this
         // side buffer datagrams or spend bytes on parity of its own.
@@ -1296,11 +1279,7 @@ impl Underlay for UltraUnderlay {
     /// The driver flushes at the end of every pass: a pass's datagrams are
     /// one group, so its parity leaves right behind them.
     fn flush(&mut self) {
-        // A bulk group stays open while the pacer holds its next datagrams (`hold_bulk`).
-        let bulk = self.group.as_ref().is_some_and(|group| group.priority == Some(Priority::Bulk));
-        if !(self.holding && bulk) {
-            self.close_group();
-        }
+        self.end_pass();
         self.inner.flush();
     }
 
@@ -1401,6 +1380,10 @@ impl Underlay for UltraUnderlay {
         self.inner.peer_hint()
     }
 }
+
+#[path = "ultra_pass.rs"]
+mod pass;
+pub use pass::{RepairState, RepairWatch, RepairWhy};
 
 #[cfg(test)]
 #[path = "ultra_tests.rs"]

@@ -922,3 +922,23 @@ fn a_keystrokes_parity_never_waits_for_the_pacer() {
     ultra.flush();
     assert_eq!(wire.lock().unwrap().len(), 6, "and the keystroke's two parities left in its pass");
 }
+
+/// A host watching the repair state sees each turn of Auto with its cause and the tunnel's
+/// counters at that moment.
+#[test]
+fn a_turn_of_auto_reaches_the_watch_with_its_cause() {
+    let (ultra, _) = repairing();
+    let watch = ultra.counters.repair.subscribe();
+    assert_eq!(*watch.borrow(), RepairState::default(), "off, and nothing turned it");
+    ultra.note_auto(true, LossSample::default(), 3);
+    let on = *watch.borrow();
+    assert!(on.on);
+    assert_eq!((on.why, on.resent, on.stats.auto_on), (RepairWhy::Resent, 3, 1));
+    ultra.note_auto(false, LossSample::default(), 0);
+    assert_eq!((watch.borrow().on, watch.borrow().why), (false, RepairWhy::Clean));
+    ultra.note_auto(true, LossSample { lost: 2, gaps: 5, ..LossSample::default() }, 0);
+    let lost = *watch.borrow();
+    assert_eq!((lost.why, lost.lost, lost.gaps, lost.stats.auto_on), (RepairWhy::Lost, 2, 5, 2));
+    ultra.note_auto(true, LossSample { gaps: 1, ..LossSample::default() }, 0);
+    assert_eq!(watch.borrow().why, RepairWhy::Gap);
+}
