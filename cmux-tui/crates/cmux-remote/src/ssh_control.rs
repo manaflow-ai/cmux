@@ -493,6 +493,12 @@ async fn remove_unused_entry(inner: &ShareInner, target: &SshTarget, entry: &Sha
     if Arc::strong_count(entry) != 2 {
         return;
     }
+    // Only an empty entry goes: a dial that goes on for the next run (the host does not answer
+    // yet, or the run waited for the login slot) keeps probing, and a master another run has just
+    // opened stays.
+    if !entry.shared.try_lock().is_ok_and(|shared| shared.is_none()) {
+        return;
+    }
     let mut masters = inner.masters.lock().await;
     if masters.get(target).is_some_and(|current| Arc::ptr_eq(current, entry))
         && Arc::strong_count(entry) == 2

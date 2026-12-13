@@ -184,14 +184,13 @@ impl Reachable<'_> {
 }
 
 /// Starts the share's dial for `target` in `entry` (which the caller holds and stores the
-/// returned [`Opening`] in). `generation`: the share's reconnect generation, for a master that
-/// could not listen ([`Shared::Unavailable`]).
+/// returned [`Opening`] in). A master that could not listen ([`Shared::Unavailable`]) is cached
+/// under the entry's reconnect generation when the login ends.
 pub(super) fn start(
     inner: &Arc<ShareInner>,
     entry: &SharedTarget,
     target: &SshTarget,
     open_args: &[String],
-    generation: u64,
 ) -> Opening {
     let (state, receiver) = watch::channel(DialState::Probing { failure: None });
     let share = Arc::downgrade(inner);
@@ -202,7 +201,7 @@ pub(super) fn start(
     let owner = cmux_scope::Scope::new("cmux-remote ssh dial");
     let task = owner.spawn_until_cancelled("dial", async move {
         let outcome = dial(&share, &target, &open_args, &clock, &state).await;
-        finish(&share, &entry, generation, outcome, &state).await;
+        finish(&share, &entry, outcome, &state).await;
     });
     Opening { state: receiver, task, owner }
 }
@@ -265,7 +264,6 @@ async fn dial(
 async fn finish(
     share: &Weak<ShareInner>,
     entry: &Weak<SharedTargetInner>,
-    generation: u64,
     (result, before): (Result<Option<ControlMaster>, SshConnectionError>, u64),
     state: &watch::Sender<DialState>,
 ) {
@@ -290,7 +288,11 @@ async fn finish(
                     );
                     Some(Shared::Master(Box::new(master)))
                 }
-                Ok(None) => Some(Shared::Unavailable(generation)),
+                // A reconnect may have begun during the login: the failure is cached under the
+                // generation that is current now (base #59474).
+                Ok(None) => {
+                    Some(Shared::Unavailable(entry.reconnect_generation.load(Ordering::Acquire)))
+                }
                 Err(_) => None,
             };
             // The waiters hear the outcome first: dropping this dial's own entry cancels its task,

@@ -655,6 +655,27 @@ async fn a_host_that_stays_down_gets_ever_fewer_logins() {
     assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
 }
 
+/// A redial run that gives up on a host that stays down leaves the dial running: the next run
+/// joins it and its slower blind logins, and starts no dial (and no login) of its own.
+#[tokio::test]
+async fn a_second_run_joins_the_dial_the_first_run_gave_up_on() {
+    if ssh_can_prompt() {
+        return;
+    }
+    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0, stderr: UNREACHABLE });
+    std::fs::write(fake.log.with_extension("log.config"), "hostname 192.0.2.1\nport 22\n").unwrap();
+    let share = SshConnectionShare::new().with_unattended_dials();
+    let began = Instant::now();
+
+    let first = share.client_arguments(&fake.target()).await.unwrap_err();
+    let second = share.client_arguments(&fake.target()).await.unwrap_err();
+    assert!(first.is_transient() && second.is_transient(), "{first} / {second}");
+    tokio::time::sleep_until((began + dial::BLIND_LOGIN_AFTER * 2 + Duration::from_secs(4)).into())
+        .await;
+
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+}
+
 /// One login to a host in flight at a time, across shares of the process: a second share's run
 /// whose host answered waits for the slot, and gives up after [`dial::UNREACHED_WAIT`] with a
 /// transient "login in flight" (the link redials), never with a second login.

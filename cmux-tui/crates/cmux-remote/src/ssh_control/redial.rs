@@ -197,7 +197,8 @@ impl SshConnectionShare {
                     let state = opening.state();
                     drop(shared);
                     if let Err(error) = dial::wait(state, waiting_since).await {
-                        // A failed dial leaves the entry empty: a later run must not find it forever.
+                        // A dial that ended in a failure leaves the entry empty: a later run must not
+                        // find it forever. One that goes on (the host does not answer yet) keeps it.
                         remove_unused_entry(inner, target, &entry).await;
                         return Err(error);
                     }
@@ -222,9 +223,7 @@ impl SshConnectionShare {
                     });
                 }
                 dials += 1;
-                *shared = Some(Shared::Opening(dial::start(
-                    inner, &entry, target, open_args, generation,
-                )));
+                *shared = Some(Shared::Opening(dial::start(inner, &entry, target, open_args)));
                 continue;
             }
             // A person may answer ssh: this run opens the master itself, holding the entry, so a
@@ -232,7 +231,8 @@ impl SshConnectionShare {
             let _slot = self.attended_login_slot(target).await;
             let _clock = inner.clock.begin(target.clone());
             let before = self.network_changes();
-            let opened = match ControlMaster::open(target, open_args, SSH_MASTER_AUTH_TIMEOUT).await {
+            let opened = match ControlMaster::open(target, open_args, SSH_MASTER_AUTH_TIMEOUT).await
+            {
                 Ok(opened) => opened,
                 Err(error) => {
                     drop(shared);
@@ -250,7 +250,10 @@ impl SshConnectionShare {
                     Ok(Some(run))
                 }
                 None => {
-                    *shared = Some(Shared::Unavailable(generation));
+                    // A reconnect may have begun while the person typed: cache the failure under
+                    // the generation that is current now (base #59474).
+                    let now = entry.reconnect_generation.load(Ordering::Acquire);
+                    *shared = Some(Shared::Unavailable(now));
                     Ok(None)
                 }
             };
