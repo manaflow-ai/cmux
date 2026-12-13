@@ -205,10 +205,7 @@ pub(crate) fn reap_recorded(ssh_program: &OsStr, ledger: &Path) -> Reaped {
 
 #[cfg(unix)]
 fn pid_runs(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    // SAFETY: signal 0 only checks that the pid exists.
-    let r = unsafe { libc::kill(pid, 0) };
-    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 #[cfg(not(unix))]

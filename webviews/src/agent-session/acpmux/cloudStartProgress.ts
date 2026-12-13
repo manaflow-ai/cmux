@@ -96,8 +96,6 @@ export type CloudStartProgress = {
   setup?: CloudStartupSetup;
   /// True once the harness started; the checklist folds to one quiet line.
   initialized?: boolean;
-  /// A question the start waits on (CloudStartAsk.tsx): the host's words and buttons.
-  ask?: CloudStartAsk;
   /// Another try can help: the card offers Retry.
   retryable?: boolean;
   /// This Mac's pane refused the start before Cloud (a `transport.*` code: folder not the tab's own, Send without
@@ -224,56 +222,6 @@ export function folderSizeText(bytes: number): string {
   if (bytes >= 100 * gb) return `${Math.round(bytes / gb)} GB`;
   if (bytes >= gb) return `${(Math.round((bytes / gb) * 10) / 10).toString()} GB`;
   return `${Math.round(bytes / 1024 ** 2)} MB`;
-}
-
-/// What a start asks (AgentPaneCloudAsk): first Claude login, one-time login copy consent, Codex's Mac sign-in
-/// consent, Codex device code. The host words it; the card answers with the clicked button's id
-/// (`cloud.answerStart`). At most one filled button; a page to open is a link.
-export type CloudStartAskKind = "firstLogin" | "loginCopy" | "codexDevice" | "codexConsent";
-export type CloudStartAskButton = { id: string; title: string; role: "default" | "cancel" | "normal" };
-export type CloudStartAsk = {
-  id: string;
-  kind: CloudStartAskKind;
-  title: string;
-  lines: string[];
-  buttons: CloudStartAskButton[];
-  /// A one-time code the card shows with Copy.
-  code?: string;
-  link?: { url: string; title: string };
-};
-
-const ASK_KINDS = new Set<CloudStartAskKind>(["firstLogin", "loginCopy", "codexDevice", "codexConsent"]);
-
-/// The host's `ask`, each field checked; undefined if malformed.
-export function cloudStartAsk(value: unknown): CloudStartAsk | undefined {
-  const record = asRecord(value);
-  if (!record || typeof record.id !== "string" || !record.id || record.id.length > 64) return undefined;
-  if (!ASK_KINDS.has(record.kind as CloudStartAskKind)) return undefined;
-  const title = line(record.title, 160);
-  if (!title || !Array.isArray(record.lines) || !Array.isArray(record.buttons)) return undefined;
-  const lines = record.lines.slice(0, 6).flatMap((text) => line(text, 400) ?? []);
-  const buttons = record.buttons.slice(0, 4).flatMap((raw): CloudStartAskButton[] => {
-    const button = asRecord(raw);
-    const label = line(button?.title, 40);
-    const role = button?.role === "default" || button?.role === "cancel" ? button.role : "normal";
-    return button && typeof button.id === "string" && button.id && button.id.length <= 64 && label
-      ? [{ id: button.id, title: label, role }]
-      : [];
-  });
-  if (buttons.length === 0) return undefined;
-  const code = line(record.code, 32);
-  const linkRecord = asRecord(record.link);
-  const url = httpsUrl(linkRecord?.url);
-  const linkTitle = line(linkRecord?.title, 40);
-  return {
-    id: record.id,
-    kind: record.kind as CloudStartAskKind,
-    title,
-    lines,
-    buttons,
-    ...(code ? { code } : {}),
-    ...(url && linkTitle ? { link: { url, title: linkTitle } } : {}),
-  };
 }
 
 export type CloudStartupOperation = {
@@ -419,7 +367,6 @@ function cloudStartMark(start: CloudStartProgress): string {
   return JSON.stringify([
     start.step,
     start.initialized,
-    Boolean(start.ask),
     Boolean(start.signingIn),
     start.machineFinishedAt,
     start.harnessStartedAt,
@@ -494,12 +441,6 @@ function pushedFields(current: CloudStartProgress | undefined, push: unknown): C
   }
   const setup = setupStatus(fields.setup ?? fields.environment);
   if (setup) next.setup = setup;
-  // `null` removes the host's question (answered or wait ended); a malformed one changes nothing.
-  if (fields.ask === null) delete next.ask;
-  else {
-    const ask = cloudStartAsk(fields.ask);
-    if (ask) next.ask = ask;
-  }
   return next;
 }
 
@@ -665,7 +606,7 @@ export function cloudStartEnded(
   // raises it.
   const spend = refusedHere ? undefined : spendRefusal(answer.code, answer.message);
   if (spend) {
-    const { signingIn: _s, ask: _a, retryable: _r, ...rest } = current;
+    const { signingIn: _s, retryable: _r, ...rest } = current;
     const limit = cloudLimit(spend, answer.details);
     return {
       ...rest,
@@ -680,7 +621,6 @@ export function cloudStartEnded(
   if (limit) {
     const {
       signingIn: _s,
-      ask: _a,
       retryable: _r,
       planTeam: _p,
       plans: _pl,
@@ -694,8 +634,9 @@ export function cloudStartEnded(
       ...rest,
       state: "failed",
       code: answer.code,
-      // The server's words name the plan and the amount; without them the card's own line says what was hit.
-      message: line(answer.message, 240) ?? cloudLimitWords(limit).headline,
+      // The card's own words, in the person's language: the server's sentence is for a log ("you used your included
+      // model usage for the last 5 hours; it frees up as that time passes"), and the card says the numbers itself.
+      message: cloudLimitWords(limit).headline,
       limit,
     };
   }
@@ -703,7 +644,7 @@ export function cloudStartEnded(
   // and the plan with it; Retry stays for after an upgrade.
   const locked = answer.code === "cloud_size_locked" ? cloudSizeLocked(answer.details) : undefined;
   if (locked) {
-    const { signingIn: _s, ask: _a, planTeam: _p, plans: _pl, stalled: _st, ...rest } = current;
+    const { signingIn: _s, planTeam: _p, plans: _pl, stalled: _st, ...rest } = current;
     return {
       ...rest,
       state: "failed",
@@ -715,7 +656,7 @@ export function cloudStartEnded(
   }
   // A folder too big to copy (the host's check before any machine): no step ran, no Retry, the folder's way on instead.
   if (answer.code === "cloud_folder_too_big") {
-    const { signingIn: _s, ask: _a, retryable: _r, planTeam: _p, plans: _pl, stalled: _st, ...rest } = current;
+    const { signingIn: _s, retryable: _r, planTeam: _p, plans: _pl, stalled: _st, ...rest } = current;
     const tooBig = cloudFolderTooBig(answer.details);
     return {
       ...rest,
@@ -734,7 +675,6 @@ export function cloudStartEnded(
   // A failed start waits on no sign-in (the card offers signing in again) and asks nothing more.
   const {
     signingIn: _signingIn,
-    ask: _ask,
     planTeam: _planTeam,
     plans: _plans,
     stalled: _stalled,
@@ -896,7 +836,7 @@ export function cloudStartStalled(
 }
 
 function cloudStartMayStall(start: CloudStartProgress): boolean {
-  return start.state === "starting" && !start.stalled && !start.ask && !start.signingIn;
+  return start.state === "starting" && !start.stalled && !start.signingIn;
 }
 
 /// Arms the stall timer: `stall(key)` runs `ms` after the start last moved (`advancedAt`; arming time if unset), so a

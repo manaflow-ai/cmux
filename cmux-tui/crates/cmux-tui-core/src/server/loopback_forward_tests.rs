@@ -11,7 +11,8 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use super::loopback_forward::{
-    DAEMON_RECEIVE_WINDOW, LoopbackForwardPolicy, LoopbackTarget, MAX_FRAME_BYTES, classify_target,
+    DAEMON_RECEIVE_WINDOW, LoopbackForwardPolicy, LoopbackTarget, MAX_FRAME_BYTES,
+    REMOTE_EGRESS_CAPABILITY, classify_egress_host, classify_target, egress_ip_allowed,
 };
 use super::*;
 use crate::server::loopback_forward::MuxLoopbackForwardExt;
@@ -268,6 +269,60 @@ fn loopback_open_refuses_hosts_that_are_not_loopback() {
         assert_eq!(reply["error_code"], "loopback.denied-host", "{host}: {reply}");
     }
     assert_no_accept(&listener);
+}
+
+#[test]
+fn remote_egress_host_classification_and_ip_policy() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    // Valid remote-egress targets (public and private LAN/VPC addresses, hostnames).
+    assert_eq!(classify_egress_host("internal-dev.corp"), Some("internal-dev.corp".into()));
+    assert_eq!(classify_egress_host("10.0.0.5"), Some("10.0.0.5".into()));
+    assert_eq!(classify_egress_host("192.168.1.42"), Some("192.168.1.42".into()));
+    assert_eq!(classify_egress_host("example.com."), Some("example.com".into()));
+
+    // Refused: loopback, unspecified, multicast, link-local / cloud metadata, invalid names.
+    for denied in [
+        "",
+        "127.0.0.1",
+        "[::1]",
+        "0.0.0.0",
+        "[::]",
+        "169.254.169.254",
+        "[fe80::1]",
+        "224.0.0.1",
+        "bad host",
+        "-leading.example",
+    ] {
+        assert!(
+            classify_egress_host(denied).is_none(),
+            "{denied:?} must be refused for remote egress"
+        );
+    }
+
+    assert!(!egress_ip_allowed(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+    assert!(!egress_ip_allowed(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))));
+    assert!(!egress_ip_allowed(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
+    assert!(!egress_ip_allowed(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+    assert!(!egress_ip_allowed(IpAddr::V6("fe80::1".parse().unwrap())));
+    assert!(egress_ip_allowed(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))));
+    assert!(egress_ip_allowed(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))));
+}
+
+#[test]
+fn remote_egress_refuses_metadata_and_unspecified_even_when_opted_in() {
+    let mux = mux("remote-egress-refuse");
+    let mut client = Client::connect(&mux, "egress");
+    let reply = client.request(json!({
+        "cmd": "set-client-info",
+        "name": "egress-test",
+        "capabilities": [LOOPBACK_FORWARD_CAPABILITY, REMOTE_EGRESS_CAPABILITY],
+    }));
+    assert_eq!(reply["ok"], true, "{reply}");
+    for (stream, host) in ["169.254.169.254", "0.0.0.0", "[fe80::1]"].into_iter().enumerate() {
+        let reply = client.open(stream as u64 + 1, host, 80);
+        assert_eq!(reply["error_code"], "loopback.denied-host", "{host}: {reply}");
+    }
 }
 
 // MARK: Port policy

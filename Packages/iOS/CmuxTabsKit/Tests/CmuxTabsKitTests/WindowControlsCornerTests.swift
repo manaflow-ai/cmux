@@ -63,6 +63,26 @@ struct WindowControlsCornerTests {
         #expect(metrics.topLeading(rowY: barY, corner: .zero) == metrics.topSideInset)
     }
 
+    /// iPhone Duo's inner display reports its rounded screen corner, 55 x 55 pt, which reaches the
+    /// top row (the status bar is in the display's side strip, so the row is high). UIKit's corner
+    /// adaptation clears it with 16 pt, less than the row's 20 pt side inset: the row stays where it
+    /// is on iPhone (it started 75 pt in, a gap no system bar has there). iPad's window controls take
+    /// 66 pt (an iPad Air 11-inch in Windowed Apps), more than the side inset, so the row still
+    /// starts past them.
+    @Test func onlyACornerTheSideInsetDoesNotClearMovesTheRow() {
+        let duo = CGSize(width: 55, height: 55)
+        #expect(metrics.cornerToClear(duo, room: 16) == .zero)
+        #expect(layout(corner: metrics.cornerToClear(duo, room: 16)) == layout(corner: .zero))
+        #expect(metrics.cornerToClear(duo, room: metrics.topSideInset) == .zero)
+        #expect(metrics.cornerToClear(corner, room: 66) == corner)
+        #expect(layout(corner: metrics.cornerToClear(corner, room: 66)).back.minX == metrics.topSideInset + corner.width)
+        // Before UIKit has been read, nothing moves.
+        #expect(metrics.cornerToClear(corner, room: nil) == .zero)
+        // The Teams drawer's title uses the same rule with its own side margin.
+        #expect(LeadingCornerRoom.cornerToClear(duo, room: 16, sideInset: 20) == .zero)
+        #expect(LeadingCornerRoom.cornerToClear(corner, room: 66, sideInset: 20) == corner)
+    }
+
     /// The ‹ › dock under the bar lines up with the moved Back.
     @Test func dockFollowsBack() {
         var m = metrics

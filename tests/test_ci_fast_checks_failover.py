@@ -82,7 +82,7 @@ class FastChecksFailoverTests(unittest.TestCase):
                 cwd=WORKFLOW.parents[2],
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, stdin=subprocess.DEVNULL
             )
             receipt_path = Path(temp) / "fast-checks.json"
             receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else None

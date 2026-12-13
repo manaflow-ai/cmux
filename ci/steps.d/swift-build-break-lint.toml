@@ -1,0 +1,21 @@
+# Swift compile breaks a source read catches, with no toolchain (scripts/ci/swift_build_break_lint.py), over the whole
+# NEXT app at the merged tip. Each rule is a class of break that turned the NEXT nightly's Release compile red after
+# its pull request merged (#74425, #74112, #72807, #74123); tests/test_swift_build_break_lint.py replays each culprit
+# (a finding) and its fix (none). The inputs are whole-directory globs, so `--pr-scope` leaves the step to the
+# post-merge batch (cmux-next-pr-pipeline-linux-batch.yml), which bisects a new red to the pull request that made it
+# and names its author; it is not a land gate (Leo, 2026-12-05: "i just dont necessarily want to gate"). On a pull
+# request the advisory swift-build-break-lint-pr warns instead.
+[step.swift-build-break-lint]
+job = "linux"
+timeout = 300
+title = "Swift compile breaks a source read catches (merged tip)"
+about = "swift_build_break_lint.py over Packages/macOS/CmuxNext against an index of every package: a public declaration using an internally imported module's type, a nonisolated deinit under a main-actor base without one, a completion-less SDK call with an async overload in async code"
+inputs = [
+  "Packages/**/*.swift",
+  "scripts/ci/swift_build_break_lint.py",
+  "tests/test_swift_build_break_lint.py",
+]
+run = '''
+python3 -I tests/test_swift_build_break_lint.py
+python3 -I scripts/ci/swift_build_break_lint.py --root Packages/macOS/CmuxNext --index-root Packages
+'''

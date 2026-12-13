@@ -5,13 +5,14 @@ use crate::cli::lifecycle::ServerAction;
 use crate::local_owner::EnsureWebSocket;
 
 /// `server ensure [--terminal-reap-grace-seconds <n>] [--exit-with-pid <pid>] [--install-key-stdin]
-/// [--restore-progress] [--replace-unresponsive] [--ws-loopback [--ws-allow-origin <origin>[,<origin>...]]]`: the
+/// [--restore-progress] [--replace-unresponsive] [--take-over-from <pid:generation>] [--ws-loopback [--ws-allow-origin <origin>[,<origin>...]]]`: the
 /// grace has the owner's own startup bounds, checked before any spawn.
 pub(super) fn parse(flags: &mut Flags) -> Result<ServerAction, UsageError> {
     let install_key_stdin = flags.boolean("install-key-stdin");
     let progress = flags.boolean("restore-progress");
     let websocket = websocket(flags)?;
     let replace_unresponsive = flags.boolean("replace-unresponsive");
+    let take_over_from = flags.take("take-over-from").map(take_over_from).transpose()?;
     let exit_with_pid = flags
         .take("exit-with-pid")
         .map(|value| crate::local_owner::resolve_exit_with_pid(&value))
@@ -25,6 +26,7 @@ pub(super) fn parse(flags: &mut Flags) -> Result<ServerAction, UsageError> {
             progress,
             websocket,
             replace_unresponsive,
+            take_over_from,
         });
     };
     let seconds = value
@@ -40,7 +42,18 @@ pub(super) fn parse(flags: &mut Flags) -> Result<ServerAction, UsageError> {
         progress,
         websocket,
         replace_unresponsive,
+        take_over_from,
     })
+}
+
+/// `--take-over-from PID:GENERATION` (private app contract, RFD 0082 path 4):
+/// the owner this call spawns takes the session socket over from that running
+/// owner warm instead of the app stopping it first.
+fn take_over_from(value: String) -> Result<String, UsageError> {
+    let valid = value
+        .split_once(':')
+        .is_some_and(|(pid, generation)| pid.parse::<u32>().is_ok() && !generation.is_empty());
+    if valid { Ok(value) } else { Err(UsageError::new("--take-over-from must be PID:GENERATION")) }
 }
 
 /// `--ws-loopback` (private app contract): an owner this call spawns opens

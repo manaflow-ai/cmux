@@ -25,6 +25,27 @@ struct SidebarCustomizationEntryPointTests {
         if opens.count == 2 { #expect(opens[0].0 != opens[1].0) }
     }
 
+    /// A section header's menu ends its View rows with Customize Sidebar…, the one row its layout
+    /// tweaks became in the Menu Redesign (Wave 0, Cut 4: "→ single Customize Sidebar…"); it opens
+    /// the same Settings > Sidebar page at once.
+    @Test func sectionHeaderMenuOpensTheSidebarPage() throws {
+        let registry = ActionRegistry.standard()
+        // Until the app-ffi re-pin carries the placement (tests/awaiting-repin/fields/sidebar.customize).
+        guard registry.descriptor(for: "sidebar.customize")?.surfacePlan.contextMenus.contains(where: { $0.context == .sidebarSection }) == true
+        else { return }
+        var opens: [(String, Bool)] = []
+        SettingsCustomizationActions().bind(into: registry, effect: { opens.append(($0, $1)); return .done },
+                                            refuse: { Issue.record("unexpected refusal: \($0)") })
+        let menu = registry.makeContextMenu(for: .sidebarSection, target: ActionTargetRef(kind: .sidebarSection, id: "s"))
+        let found = try #require(ActionRegistry.locate("sidebar.customize", in: menu))
+        #expect(found.menu === menu, "Customize Sidebar… sits at the header menu's top level")
+        let item = try #require(found.menu.item(at: found.index))
+        #expect(item.isEnabled)
+        _ = (item.target as? NSObject)?.perform(item.action, with: item)
+        #expect(opens.count == 1)
+        #expect(opens.allSatisfy { $0.0.hasPrefix("#/settings/sidebar?open=") && $0.1 })
+    }
+
     @Test func automationDoesNotStealFocus() {
         let registry = ActionRegistry.standard()
         var focus: Bool?

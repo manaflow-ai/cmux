@@ -16,13 +16,14 @@ extension ScreenContentView {
     /// replaces, only when `showsScrollbarOnSnap`: the caller passes false
     /// for a window resize, launch, or a view out of its window.
     @discardableResult
-    func syncScroll(focused: PaneID?, source: ColumnFocusSource, mode: CenterFocusedColumn, animated: Bool, reveals: Bool = true,
+    func syncScroll(focused: PaneID?, source: ColumnFocusSource, mode: CenterFocusedColumn, animated: Bool, stripAnimated: Bool? = nil, reveals: Bool = true,
                     showsScrollbarOnSnap: Bool = false) -> Bool {
         lastFocused = focused
         // The first scroll sync after a structural change is that change's: its cameras take their places with it.
         let structural = scrollSyncIsStructural
         scrollSyncIsStructural = false
         let animate = animated && !context.reduceMotion && bounds.width > 0
+        let animateStrip = (stripAnimated ?? animated) && !context.reduceMotion && bounds.width > 0
         // Inner first (scroll-areas-DESIGN.md K2): areas, then rows, then the strip.
         let areasNeedFrames = syncAreas(focused: focused, source: source, animated: animate, reveals: reveals)
         let rowsNeedFrames = syncRows(focused: focused, source: source, animated: animate, glides: !structural, reveals: reveals) || areasNeedFrames
@@ -50,7 +51,7 @@ extension ScreenContentView {
             // ticking while this workspace stays visible (Lucas 2026-10-19).
             return hasMotion || rowsNeedFrames
         }
-        let effects = scrollState.reduce(.sync(strip, focused: focused, source: source, animated: animate, reveals: reveals,
+        let effects = scrollState.reduce(.sync(strip, focused: focused, source: source, animated: animateStrip, reveals: reveals,
                                                anchor: ScreenDividers(screen: self).dragAnchorColumn))
         settleCarried()
         if effects.snapped && showsScrollbarOnSnap { scrollbarFlash = true }
@@ -154,7 +155,7 @@ extension ScreenContentView {
 
     func reportLeadingColumn() {
         guard geometry.isColumns,
-              let index = ColumnStripGeometry.leadingColumnIndex(frames: geometry.orderedColumnFrames, offset: scroll.value, gap: context.style.stripGap)
+              let index = ColumnStripGeometry.leadingColumnIndex(frames: geometry.orderedColumnFrames, offset: scroll.value, gap: context.style.stripGap, outerGap: context.style.stripOuterGap)
         else { return }
         context.model.reportScroll(screen: screenID, leadingColumn: geometry.columnOrder[index])
     }

@@ -228,7 +228,9 @@ HEALTH_REPORT_WORKFLOW = ROOT / ".github" / "workflows" / "ci-health-report.yml"
 # RUNNER_POOLS is a JSON map of pool -> label, read as fromJSON(vars.RUNNER_POOLS).<pool>; its labels are
 # checked by runner_pools.py --check on main, which writes it (as main's copy of this test says).
 # CI_RUNNER_STATE is an encoded observation, never a runs-on label.
-NON_LABEL_RUNNER_VARIABLES = {"CI_SEED_KEEP_LOCAL_RUNNERS", "RUNNER_POOLS", "CI_RUNNER_STATE"}
+# CMUX_TUI_UNASKED_PUSH_NO_RUNNER is a 0/1 switch in cmux-tui-artifacts.yml job conditions, not a label.
+NON_LABEL_RUNNER_VARIABLES = {"CI_SEED_KEEP_LOCAL_RUNNERS", "RUNNER_POOLS", "CI_RUNNER_STATE",
+                              "CMUX_TUI_UNASKED_PUSH_NO_RUNNER"}
 
 
 def reported_runner_variables() -> set[str]:
@@ -360,7 +362,7 @@ class NightlyNextBuildVariable(unittest.TestCase):
                       "blacksmith-6vcpu-macos-26", ""):
             with self.subTest(label=label):
                 self.assertEqual(drifted_runner_variables({name: label}), [])
-        for label in ("glaeda-std-xcode-26.6", "glaeda-runner-cmux7s-mac-mini-nightly-next", "self-hosted",
+        for label in ("glaeda-std-xcode-26.6", "glaeda-runner-cmux67s-nightly-next", "self-hosted",
                       "glaeda-nightly-nonsense", "glaeda-nightly-std"):
             with self.subTest(label=label):
                 self.assertTrue(drifted_runner_variables({name: label}))
@@ -484,16 +486,16 @@ class TrustedPoolVariable(unittest.TestCase):
 class NightlyRunnerVariable(unittest.TestCase):
     def test_only_a_runner_name_label_is_allowed(self) -> None:
         # nightly.yml asks for ["<CI_SEED_TRUSTED_POOL>", "<CI_NIGHTLY_TRUSTED_RUNNER>"]: one trusted runner.
-        self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": "glaeda-runner-cmux15-glaeda"}), [])
+        self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": "glaeda-runner-cmux75-glaeda"}), [])
         self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": ""}), [])
-        for label in ("glaeda-trusted-std-xcode-26.6", "glaeda-runner-", "glaeda-runner-CMUX15",
-                      'glaeda-runner-x", "self-hosted', "blacksmith-12vcpu-macos-26", "cmux15-glaeda"):
+        for label in ("glaeda-trusted-std-xcode-26.6", "glaeda-runner-", "glaeda-runner-CMUX75",
+                      'glaeda-runner-x", "self-hosted', "blacksmith-12vcpu-macos-26", "cmux75-glaeda"):
             with self.subTest(label=label):
                 self.assertEqual(
                     [name for name, _, _ in drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": label})],
                     ["CI_NIGHTLY_TRUSTED_RUNNER"],
                 )
-        self.assertTrue(drifted_runner_variables({"MACOS_RUNNER_26_LARGE": "glaeda-runner-cmux15-glaeda"}))
+        self.assertTrue(drifted_runner_variables({"MACOS_RUNNER_26_LARGE": "glaeda-runner-cmux75-glaeda"}))
 
     def test_nightly_uses_the_next_trusted_pair_only_through_the_picker(self) -> None:
         text = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")

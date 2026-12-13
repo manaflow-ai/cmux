@@ -202,6 +202,17 @@ pub fn spacing_ms(used_fraction: f64) -> u64 {
     }
 }
 
+/// Whether an automatic pass waits for the host: its 1-minute load is at or over its cores
+/// (`overloaded`) and the disk is under 90% used. A pass reads every worktree on the machine
+/// (`git status`, `ls-files --others --ignored`, `rev-list`, `merge-tree` per folder: about five
+/// git processes a second over 1,215 worktrees), so at 87% used its 10-minute spacing kept one
+/// running back to back on a person's Mac at load 50-90 (2026-12-04), with git at 200% CPU. It
+/// is tried again at the next look (a tick or a session going idle), so it runs once the host
+/// is under its cores; from 90% the disk outranks the load and it runs regardless.
+pub fn waits_for_load(overloaded: bool, used_fraction: f64) -> bool {
+    overloaded && used_fraction < 0.90
+}
+
 /// What the numbers say about the next pass.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

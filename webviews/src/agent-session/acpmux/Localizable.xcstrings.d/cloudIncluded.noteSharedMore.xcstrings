@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プランに含まれます · データ共有 · 利用量{times}倍"
+            "value" : "プランに含まれます · Non-ZDR（{times}x）"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included with your plan · shared-data · {times}× usage"
+            "value" : "Included · Non-ZDR ({times}x)"
           }
         }
       }

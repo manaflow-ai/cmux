@@ -37,7 +37,6 @@ Fragment names are `cloud.<noun>.<verb>`; the full name is `cmux.cloud.<noun>.<v
 | `cloud.machine.watch` | read | never | `machine watch` (hidden) | none | answers `{revision}`; the stream is the `cloud.machine.watch` events (below) |
 | `cloud.machine.get` | read | default | `machine get` | `cloud.machine.get` | `cloud.machine.not_found` removes it here too |
 | `cloud.machine.create` | mutation, mutate-own | never | `machine create` (hidden) | `cloud.machine.create` | key required; retry an unknown outcome with the same key; a same-key retry returns the same machine; origin `user` only, gesture required |
-| `cloud.machine.place` | mutation, money | never | `machine place` (hidden) | `cloud.machine.place` | create's params plus `purpose` (chat, move, session) and `folder`; the server decides the machine (warm spare, fresh VM or reuse); answers as create; origin `user` only, gesture required |
 | `cloud.machine.rename` | mutation, mutate-shared | default | `machine rename` | `cloud.machine.rename` | key required; retry an unknown outcome with the same key |
 | `cloud.machine.start` | mutation, mutate-shared | default | `machine start` | `cloud.machine.start` | aliases `cloud.machine.resume`, `vm.start`, `vm.resume` |
 | `cloud.machine.pause` | mutation, mutate-shared | opt_in | `machine pause` | `cloud.machine.pause` | |

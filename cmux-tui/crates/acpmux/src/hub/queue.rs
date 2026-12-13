@@ -258,9 +258,8 @@ pub(super) enum Wait<'a> {
 /// another daemon (`transfer_out.rs`). One whose move committed keeps its move's mark for good
 /// (`MOVED_AWAY` after a restart), and answers where it went: no move of it is under way.
 pub(super) fn moving_error(session: &Session) -> RpcError {
-    // Auto mode froze it (`auto_hold.rs`): no move is under way.
     if session.moving().as_deref() == Some(super::AUTO_AWAY) {
-        return super::auto_hold::away_error(session);
+        return RpcError::new(-32000, "auto_session: this chat is held on another machine");
     }
     match session.read_meta(|m| m.moved_to.clone()) {
         Some(to) => super::transfer_out::moved_error(&to),
@@ -381,11 +380,7 @@ impl Hub {
                 if let Some(refused) = self.takes_no_prompt(session, &p) {
                     return Err(Err(refused));
                 }
-                // A Cloud turn is prepared and captured before the prompt arrives. Reuse its
-                // immutable id so the platform fence covers exactly the turn that runs.
-                let turn_id = session
-                    .prepared_turn_id(p.prompt_id)
-                    .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+                let turn_id = uuid::Uuid::now_v7().to_string();
                 // Another agent's message never overtakes the ones a failed turn held: they run
                 // again and it waits behind them, to go in with them (`digest.rs`).
                 // While a person's Stop holds them (`cancel.rs`), it waits with them, held.
@@ -658,7 +653,6 @@ impl Hub {
                                 message_id: message_opts.message_id,
                                 message_sender: message_opts.message_sender,
                             };
-                            session.accept_prepared(p.prompt_id, &turn_id);
                             return Ok((
                                 turn_id,
                                 false,
@@ -676,7 +670,6 @@ impl Hub {
                             session.queued.fetch_add(1, Ordering::SeqCst);
                             let (waits, position) =
                                 self.enqueue_or_refuse(session, &p, &turn_id, limits)?;
-                            session.accept_prepared(p.prompt_id, &turn_id);
                             accept(
                                 json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position, "waitsForSlot": true}),
                             );
@@ -940,7 +933,7 @@ impl Hub {
         // `prompt`, `control`, `trustGate`, the provenance and the sending agent let a new daemon
         // run it (`restore_queues`). Made, and its images kept, before the queue's lock: a large
         // image is written without holding up the queue.
-        let mut queued = json!({"text": p.text, "client": p.client, "promptId": p.prompt_id, "turnId": turn_id, "prompt": p.blocks, "control": p.control.as_str(), "trustGate": p.trust_gate, "cloudMobile": p.cloud_mobile});
+        let mut queued = json!({"text": p.text, "client": p.client, "promptId": p.prompt_id, "turnId": turn_id, "prompt": p.blocks, "control": p.control.as_str(), "trustGate": p.trust_gate, "cloudMobile": p.cloud_mobile, "phoneAsApp": self.phone_record(p.control, p.full_access_device)});
         if let Some(agent) = p.agent {
             queued.set("fromAgent", json!(agent));
         }
@@ -1177,7 +1170,9 @@ impl Hub {
             });
             // Another agent's message that waited only for a turn that takes agent steers
             // (`QueuedPrompt::agent_steer`): one that is not the person's or a trigger's.
-            let agents_turn = turn_runs && session.turn().is_some_and(|t| !t.persons);
+            let agents_turn = turn_runs
+                && session.turn().is_some_and(|t| !t.persons)
+                && !session.rate_hold.limited();
             let steer =
                 session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(
                     |q| {
@@ -1376,12 +1371,8 @@ impl Hub {
             session.queue_moved.notify_waiters();
             // Only those it let go: one the Stop still holds stays held, in a client and after a
             // restart (`restore_queue`).
-            self.append(
-                session,
-                "mux",
-                "queue_resumed",
-                json!({"queued": session.queued(), "promptIds": released}),
-            );
+            let msg = json!({"queued": session.queued(), "promptIds": released});
+            self.append(session, "mux", "queue_resumed", msg);
         }
         drop(queue);
         resumed
@@ -1466,7 +1457,7 @@ impl Hub {
         if session.moving().is_some() {
             return Err(moving_error(session));
         }
-        self.remove_queued_by(session, prompt_id, None, editor, from_agents_only, None)
+        self.remove_queued_by(session, prompt_id, None, editor, from_agents_only, |_| true)
     }
 
     /// Takes a waiting prompt out of the queue before its turn starts; its `session/prompt` then
@@ -1483,28 +1474,26 @@ impl Hub {
         prompt_id: &str,
         reason: Option<&str>,
     ) -> bool {
-        self.remove_queued_by(session, prompt_id, reason, None, false, None)
+        self.remove_queued_by(session, prompt_id, reason, None, false, |_| true)
             .is_ok_and(|w| w == Withdrawn::Removed)
     }
 
     /// `remove_queued_because`, only when `editor` sent it (`author.rs`; `None`: the hub's own)
-    /// and, with `from_agents_only`, only another agent's message. A restored run supplies
-    /// `expected_turn_id` so its completion cannot remove a newer copy of the same prompt.
-    fn remove_queued_by(
+    /// and, with `from_agents_only`, only another agent's message, while `still` holds under the
+    /// lock: a restored run's turn (not a newer copy's), the phone sweep's sender still ended.
+    pub(super) fn remove_queued_by(
         &self,
         session: &Arc<Session>,
         prompt_id: &str,
         reason: Option<&str>,
         editor: crate::author::Editor<'_>,
         from_agents_only: bool,
-        expected_turn_id: Option<&str>,
+        still: impl Fn(&QueuedPrompt) -> bool,
     ) -> Result<Withdrawn, RpcError> {
         // Taken out and logged under one lock (`QUEUE_KINDS`): a change and its record are one
         // step, so nothing rebuilt from the log between them loses it (`log_load.rs`).
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(i) = queue.iter().position(|q| {
-            q.prompt_id == prompt_id && expected_turn_id.is_none_or(|turn| q.turn_id == turn)
-        }) else {
+        let Some(i) = queue.iter().position(|q| q.prompt_id == prompt_id && still(q)) else {
             return Ok(Withdrawn::NotWaiting);
         };
         let Some(item) = queue.get(i) else { return Ok(Withdrawn::NotWaiting) };
@@ -1645,7 +1634,7 @@ impl Hub {
             if pending || self.logged_prompt(session, &prompt_id).is_some() {
                 continue;
             }
-            let Some(queued) = self.queued_copy(session, &e.msg, &turn_id) else {
+            let Some(queued) = self.queued_copy_of(session, &e, &turn_id) else {
                 tracing::warn!(session = %session.id, prompt = %prompt_id, "an unstarted prompt cannot be rebuilt; a resend runs it");
                 continue;
             };
@@ -1683,7 +1672,7 @@ impl Hub {
             "trustGate": msg.get("trustGate").and_then(Value::as_bool).unwrap_or(true),
             "restored": "unstarted",
         });
-        for k in ["control", "cloudMobile", "images", "inlineParts", "pasted", "_meta"] {
+        for k in unstarted_prompt::KEPT {
             if let Some(v) = msg.get(k) {
                 queued.set(k, v.clone());
             }
@@ -1834,8 +1823,10 @@ impl Hub {
         // Check the restored run's identity under the same lock that removes it: an unread
         // turn can requeue this prompt with a new turn id while its old run is settling.
         let remove = |reason| {
-            self.remove_queued_by(session, &q.prompt_id, reason, None, false, Some(&q.turn_id))
-                .is_ok_and(|w| w == Withdrawn::Removed)
+            self.remove_queued_by(session, &q.prompt_id, reason, None, false, |r| {
+                r.turn_id == q.turn_id
+            })
+            .is_ok_and(|w| w == Withdrawn::Removed)
         };
         match result {
             Err(e) => {
@@ -1864,6 +1855,12 @@ pub(crate) struct QueueCarry {
     pub(crate) held: Vec<String>,
     pub(crate) retrying: Vec<String>,
     pub(crate) order: Value,
+    /// The pair records a load past the point still reads: held messages still owed and each
+    /// peer's last pause or resume (`agent_pairs.rs` `carried_records`). A chat another agent
+    /// paused a pair with holds them for weeks; they are carried, not a reason to read its log
+    /// whole at every start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pairs: Vec<crate::store::EventRecord>,
 }
 
 /// The `queue_removed` record of `removed`, with the fields of `why`.

@@ -182,6 +182,9 @@ impl FakeSignaling {
 async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options: FakeOptions) {
     let ice = options.ice_servers.clone();
     let mut stream = stream;
+    // As the service's edge does: a small frame is not held for an ACK, so
+    // what a bench or test times is the client's own sockets.
+    let _ = stream.set_nodelay(true);
     match peek_head(&stream).await {
         Some(head) if !head.to_ascii_lowercase().contains("upgrade: websocket") => {
             answer_http(&mut stream, &head, &ice, &state).await;

@@ -284,7 +284,7 @@ first() {
     local exe t_warm
     exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
     t_warm="$(now_ms)"
-    console /usr/bin/perl -e 'alarm 60; exec @ARGV' "$exe" --cmux-prewarm-launch >/dev/null 2>&1
+    console /usr/bin/perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 60 "$exe" --cmux-prewarm-launch >/dev/null 2>&1
     prewarm_ms=$(($(now_ms) - t_warm))
   elif [[ "$name" == k ]]; then
     local t_warm
@@ -349,7 +349,7 @@ r.update(row=sys.argv[1], rep=sys.argv[2] if sys.argv[2] == "T" else int(sys.arg
          prepare_checker_ms=int(sys.argv[13]))
 print(json.dumps(r, sort_keys=True))' "$name" "$rep" "$copied_by" "$cpu_before" "$cpu_after" "$before" "$after" "$fwq" "$(load1)" \
     "$mounted_by" "$mount_ms" "$prewarm_ms" "$prepare_checker_ms")"
-  echo "LF-RUN $json"
+  ( trap '' PIPE; echo "LF-RUN $json" ) || true
   # Every process this copy left (the app, its helpers, the daemons a quit keeps), from the copy or where it ran
   # translocated.
   local ran pids

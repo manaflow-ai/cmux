@@ -23,6 +23,7 @@ from pathlib import Path
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -849,7 +850,7 @@ def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> No
 
 
 # Our own endpoints: a cmux.com host, named in the curl or through a variable this workflow sets to one.
-OWN_HOST = re.compile(r"https?://[\w.-]*cmux\.com\b")
+FIRST_PARTY_URL = re.compile(r"https?://[\w.-]*cmux\.com\b")
 OWN_BOUND = 300  # seconds: a read of our own service hands off after this, as compile-status does
 
 
@@ -1005,10 +1006,10 @@ def literal(values: list[str] | None) -> int | None:
 
 def outer_bound(prefix: list[str]) -> int | None:
     """N when the words before curl run it under a fixed total bound: `timeout [options] N curl` or perl's alarm,
-    `perl -e 'alarm shift; exec @ARGV' N curl` (macOS ships perl, not `timeout`)."""
+    `perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' N curl` (macOS ships perl, not `timeout`)."""
     if len(prefix) >= 2 and re.fullmatch(r"\d+s?", prefix[-1]):
         seconds = int(prefix[-1].rstrip("s"))
-        if prefix[-4:-1] == ["perl", "-e", "alarm shift; exec @ARGV"]:
+        if prefix[-4:-1] in (["perl", "-e", "alarm shift; exec @ARGV"], ["perl", "-e", '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)']):
             return seconds
         if "timeout" in prefix:
             k = len(prefix) - 1 - prefix[::-1].index("timeout")
@@ -1091,7 +1092,7 @@ def unbounded_retries(workflow: Path = WORKFLOW) -> list[str]:
             if not call_retries(args):
                 continue
             command = " ".join(args)
-            own = bool(OWN_HOST.search(command)) or any(re.search(rf"\$\{{?{name}\b", command) for name in own_vars)
+            own = bool(FIRST_PARTY_URL.search(command)) or any(re.search(rf"\$\{{?{name}\b", command) for name in own_vars)
             bound = call_bound(prefix, args)
             if bound is None or own and bound > OWN_BOUND:
                 where = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
@@ -1129,7 +1130,7 @@ class UnboundedRetryDetector(unittest.TestCase):
                 ('curl --max-time 20 --retry 3 --retry-max-time 200 https://gh-events.cmux.com/a\n', False),
                 ('curl --max-time 20 --retry 3 --retry-max-time 600 https://gh-events.cmux.com/a\n', True),  # over 5 min
                 ('curl --retry 3 --retry-max-time 300 "$u"\n', True),  # one attempt may hang: no --max-time
-                ("perl -e 'alarm shift; exec @ARGV' 120 curl --retry 3 \"$u\"\n", False),
+                ("perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 120 curl --retry 3 \"$u\"\n", False),
                 ('curl --retry 0 "$u"\n', False),
                 ('curl -sS --retry-all-errors "$url"\n', False),  # no --retry: curl retries nothing
                 ('# curl --retry 5 in a comment\n', False),
@@ -1266,7 +1267,7 @@ class RetryAfterBound(unittest.TestCase):
 
     def test_an_outer_bound_holds_with_retry_after(self):
         flags = ("--max-time", "1", "--retry", "5", "--retry-delay", "1", "--retry-all-errors")
-        for outer in (["timeout", "3"], ["perl", "-e", "alarm shift; exec @ARGV", "3"]):
+        for outer in (["timeout", "3"], ["perl", "-e", '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)', "3"]):
             with self.subTest(outer=outer[0]):
                 self.assertEqual(retry_bound(" ".join(outer[:2] + [f"'{outer[2]}'"] + outer[3:]
                                                       if outer[0] == "perl" else outer) + " curl " + " ".join(flags)), 3)

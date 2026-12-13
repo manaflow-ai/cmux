@@ -49,7 +49,7 @@ final class UnfinishedSettingsUITests: XCTestCase {
             transport.terminate()
 
             // A Chief's info page: Message and Stop, no Call.
-            let chief = launch(look, on: false, tab: "home", extra: ["-cmux-mobile-demo", "call-scope"])
+            let chief = launch(look, on: false, tab: "chief", extra: ["-cmux-mobile-demo", "call-scope"])
             XCTAssertTrue(chief.buttons["chief.settings.message"].firstMatch.waitForExistence(timeout: 30)
                           || chief.buttons["chief.settings.stop"].firstMatch.waitForExistence(timeout: 5),
                           "\(look): the Chief's info page\n\(chief.debugDescription)")
@@ -78,7 +78,7 @@ final class UnfinishedSettingsUITests: XCTestCase {
             attach(transport, "on-\(look)-transport")
             transport.terminate()
 
-            let chief = launch(look, on: true, tab: "home", extra: ["-cmux-mobile-demo", "call-scope"])
+            let chief = launch(look, on: true, tab: "chief", extra: ["-cmux-mobile-demo", "call-scope"])
             XCTAssertTrue(chief.buttons["chief.settings.call"].firstMatch.waitForExistence(timeout: 30), "\(look): Call is back")
             pause(1)
             attach(chief, "on-\(look)-chief-info")

@@ -139,9 +139,11 @@ extension SidebarListViewComponents {
             clipFold(members, under: slot.minY, from: collapses ? slot.height : 0, to: collapses ? 0 : slot.height)
             // Opening, the group's line starts whole at its end (its new members' frames): the same clip uncovers it with
             // them, so no rail shows below a row not yet uncovered. Its top (a block's header) stays uncovered.
-            if !collapses, let line = groupLineViews.view(for: id) {
-                let top = min(line.frame.minY, slot.minY), above = slot.minY - top
-                clipFold([line], under: top, from: above, to: above + slot.height)
+            if !collapses {
+                for line in groupLineViews.views(for: id) {
+                    let top = min(line.frame.minY, slot.minY), above = slot.minY - top
+                    clipFold([line], under: top, from: above, to: above + slot.height)
+                }
             }
         }
         inlineRename.follow()

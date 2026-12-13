@@ -37,7 +37,7 @@ pub const PROVIDER_SOCKET_FILE: &str = "browser-host-provider.sock";
 pub fn for_daemon(daemon_socket: &Path) -> PathBuf {
     use sha2::{Digest, Sha256};
     let digest = format!("{:x}", Sha256::digest(daemon_socket.as_os_str().as_encoded_bytes()));
-    let leaf = format!("bh-{}", &digest[..12]);
+    let leaf = format!("bh-{}", digest.get(..12).unwrap_or(&digest));
     let beside = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
     #[cfg(unix)]
     if !cmux_unix_socket::fits(&beside.join(PROVIDER_SOCKET_FILE)) {
@@ -126,6 +126,13 @@ fn is_default_shaped(path: &Path, env: &impl Fn(&str) -> Option<OsString>) -> bo
         return true;
     }
     env("XDG_RUNTIME_DIR").is_some_and(|dir| folder == xdg_folder(&dir))
+}
+
+/// Whether `path` has the per-user default's shape in this process's
+/// environment: a pin acpmux or an old environment left, which no app's
+/// provider dials.
+pub fn is_default_shaped_current(path: &Path) -> bool {
+    is_default_shaped(path, &|name: &str| std::env::var_os(name).filter(|v| !v.is_empty()))
 }
 
 /// The per-user default's folder under `$XDG_RUNTIME_DIR`.

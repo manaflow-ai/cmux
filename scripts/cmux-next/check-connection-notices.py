@@ -147,6 +147,9 @@ BOUND_COPIES: tuple[tuple[str, str, int], ...] = (
      r"connectionQuiet: Duration = \.milliseconds\(([0-9_]+)\)", 1),
     ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/QuietStatusGate.swift",
      r"threshold: Duration = \.seconds\(([0-9_]+)\)", 1000),
+    # How long a conversation read the person waits on (a video to play) retries before it says it failed.
+    ("Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationRetry.swift",
+     r"bound: Duration = \.milliseconds\(([0-9_]+)\)", 1),
 )
 
 # A person action on the same unit.

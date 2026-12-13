@@ -40,9 +40,9 @@ struct AgentPaneArtifactNavigationTests {
             let untrusted = try #require(URL(string: text))
             #expect(AgentPaneNavigation.decision(for: artifact, source: pane, userClicked: false, mainFrame: false,
                                                  sourceFrameURL: untrusted) == .cancel)
-            // Ordinary render cards keep their existing navigation policy.
+            // Both artifact and render frames refuse creation from untrusted sources.
             #expect(AgentPaneNavigation.decision(for: render, source: pane, userClicked: false, mainFrame: false,
-                                                 sourceFrameURL: untrusted) == .allow)
+                                                 sourceFrameURL: untrusted) == .cancel)
         }
         #expect(AgentPaneNavigation.decision(for: artifact, source: pane, userClicked: false, mainFrame: false) == .cancel)
         // The pane creates a fresh child whose target request may still be empty or about:blank.
@@ -63,6 +63,9 @@ struct AgentPaneArtifactNavigationTests {
         let render = try #require(AgentPaneRenderFrame.headers(length: 1)["Content-Security-Policy"])
         #expect(render.contains("https://cdn.jsdelivr.net"))
         #expect(render.contains("'unsafe-eval'"))
-        #expect(!render.contains("sandbox"))
+        #expect(render.contains("sandbox allow-scripts"))
+        #expect(render.contains("frame-ancestors cmux-agent://pane"))
+        #expect(render.contains("worker-src 'none'"))
+        #expect(AgentPaneRenderFrame.headers(length: 1)["Permissions-Policy"] == AgentPaneRenderFrame.permissionsPolicy)
     }
 }

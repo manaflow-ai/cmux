@@ -30,13 +30,18 @@ struct WorkspaceTabPage: View {
             ScreenSharingTabPage(source: source, context: context)
         } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
             page(tab, workspace)
+                // A chat on a page the person does not look at now (a neighbour page, the tab grid,
+                // a swipe or a menu over it) is not being read (`AgentChatStore.reading`).
+                .environment(\.chatPageAway, !(context.isActivePage && context.isInteractive))
                 .onAppear {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
                 }
                 // The chrome's insets settle after the first appearance (the top bar's inset follows
                 // the safe area, zero on a cold launch's first pass): the page notice sits under the
-                // bar's settled edge, never over it.
+                // bar's settled edge, never over it. Cards follow the page's insets when they change
+                // with no page appearing too (iPhone Duo folded or unfolded, its side bar moving to the
+                // other edge).
                 .onChange(of: context.safeAreaInsets) { _, insets in
                     source.remember(insets, pageSize: context.pageSize)
                 }
@@ -52,6 +57,7 @@ struct WorkspaceTabPage: View {
             AgentChatTranscript(
                 store: source.chatStore(tab, workspace), surface: surface,
                 topInset: insets.top + 8, chromeBottom: insets.top,
+                leadingInset: insets.leading, trailingInset: insets.trailing,
                 onUserScroll: { context.reportScroll(fingerDelta: $0) }
             )
             .background(CmuxMobileChatBackdrop())
@@ -62,10 +68,16 @@ struct WorkspaceTabPage: View {
             .onChange(of: context.isInteractive) { _, interactive in
                 if interactive, surface.following { surface.scrollToBottom() }
             }
+            // Beside the tab on screen with nothing sliding it in: its list stops following the
+            // stream change by change (`AgentChatSurface.pageOffScreen`).
+            .onChange(of: context.isOffScreen, initial: true) { _, offScreen in
+                if surface.pageOffScreen != offScreen { surface.pageOffScreen = offScreen }
+            }
         case .terminal:
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;
             // the page menu's Show Chat / Show Terminal row swaps them.
             TerminalChatPage(source: source, tab: tab, workspace: workspace, topInset: insets.top,
+                             leadingInset: insets.leading, trailingInset: insets.trailing,
                              reportScroll: { context.reportScroll(fingerDelta: $0) }) {
                 terminalPage(tab, workspace)
             }
@@ -98,6 +110,7 @@ struct WorkspaceTabPage: View {
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
                             reportScroll: { context.reportScroll(fingerDelta: $0) })
+                    .browserPageSideInsets(insets)
             }
         case .simulator:
             if let model = source.simulator(tab) {

@@ -228,6 +228,12 @@ public nonisolated struct SidebarSection: Identifiable, Hashable, Sendable {
         if case .custom = kind { true } else { false }
     }
 
+    /// A document section of the top region (Pinned): a band above the list. The rows after it follow its last row by
+    /// the row spacing whatever that row is (`SidebarLayout.make`); a section of another region keeps its section gap.
+    public var isTopBand: Bool {
+        if case let .custom(custom) = kind { custom.region == .top } else { false }
+    }
+
     public var machine: SidebarMachine? {
         if case let .machine(machine) = kind { return machine }
         return nil

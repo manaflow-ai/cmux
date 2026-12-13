@@ -131,15 +131,28 @@ final class OmnibarFieldEditor: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        isPasting = true
-        defer { isPasting = false }
-        super.paste(sender)
+        pasteSanitized()
     }
 
     override func pasteAsPlainText(_ sender: Any?) {
+        pasteSanitized()
+    }
+
+    /// Sanitizes pasted text as Chromium `omnibox::SanitizeTextForPaste` does
+    /// (joining wrapped URLs, trimming ends, stripping `javascript:` schemes).
+    private func pasteSanitized() {
+        let string = pasteboard.string(forType: .string)
+        let raw = string?.isEmpty == false ? string : NSURL(from: pasteboard)?.absoluteString
+        guard isEditable, let raw, !raw.isEmpty else { return }
+        let cleaned = OmnibarRules.sanitizedForPaste(raw)
+        guard !cleaned.isEmpty else { return }
+        if hasMarkedText() {
+            unmarkText()
+            inputContext?.discardMarkedText()
+        }
         isPasting = true
         defer { isPasting = false }
-        super.pasteAsPlainText(sender)
+        insertText(cleaned, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
     /// The text container's origin, never left of the inset. For a line wider than its clip view AppKit moves the
@@ -324,15 +337,22 @@ final class AddressFieldCell: EditorAlignedTextFieldCell {
 }
 
 extension OmnibarInput.Disposition {
-    /// Cmd background tab, Shift-Cmd or Option foreground
-    /// tab, Shift new window.
+    /// Chromium `ComputeOpenDispositionFromModifiersAndLogToUma`:
+    /// Option or Shift-Cmd foreground tab, Cmd or Option-Shift background tab,
+    /// Shift new window.
     init(_ flags: NSEvent.ModifierFlags) {
-        let flags = flags.intersection([.command, .shift, .option])
-        if flags.contains(.command) {
-            self = flags.contains(.shift) ? .newForegroundTab : .newBackgroundTab
-        } else if flags.contains(.option) {
+        let shift = flags.contains(.shift)
+        let option = flags.contains(.option)
+        let command = flags.contains(.command)
+        if option && !shift {
             self = .newForegroundTab
-        } else if flags.contains(.shift) {
+        } else if shift && command {
+            self = .newForegroundTab
+        } else if option && shift {
+            self = .newBackgroundTab
+        } else if command && !shift {
+            self = .newBackgroundTab
+        } else if shift && !option {
             self = .newWindow
         } else {
             self = .currentTab
