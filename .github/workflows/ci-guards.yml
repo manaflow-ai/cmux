@@ -1326,7 +1326,7 @@ jobs:
       - name: Warn when this change grows a workflow by more than 5 KB
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           # The PR number from the event file: run_ci_guards.py cannot resolve the pull_request.number expression.
