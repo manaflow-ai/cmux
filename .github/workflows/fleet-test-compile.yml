@@ -79,15 +79,23 @@ on:
 permissions: {}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
   # A labeled run keeps its own group, so a later push (which carries or compiles) does not cancel the land-handoff compile.
   group: fleet-test-compile-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 jobs:
+  ci-infra-overlay:
+    if: ${{ github.event_name == 'pull_request' && github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: fleet-test-compile
+      public: true
+
   plan:
     name: fleet test-compile plan
     # The fleet takes same-repository pull requests only (as the Swift canary's fleet job).
@@ -115,6 +123,7 @@ jobs:
       carried: ${{ steps.carry.outputs.carried }}
       base: ${{ steps.plan.outputs.base }}
       packages: ${{ steps.plan.outputs.packages }}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the merge commit and its base
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -123,6 +132,13 @@ jobs:
           submodules: false
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event.action != 'labeled' && (vars.CI_HEAVY_AT_LAND || '1') != '0'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A push onto an already-labeled head (heavy-at-land, above) compiles again only when the previous head's
       # test-compile was red or unfinished; a pass, a skip or no run there is carried. An unread previous head
       # compiles. The label event and CI_HEAVY_AT_LAND=0 never carry.
@@ -213,6 +229,7 @@ jobs:
     steps:
       # The reader comes from the base, never the pull request's tree (as cmux-next.yml's app compile reads it).
       - name: Checkout the trusted compile result reader
+        id: checkout-first
         if: ${{ needs.plan.outputs.needed == 'true' }}
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -220,6 +237,24 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
+      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
+      - name: Retry the checkout, so the Lay below never lands in a stale directory
+        id: checkout-retry
+        if: steps.checkout-first.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      # Only the read of a needed compile uses scripts/ci, and only then did the checkout above clean it.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(needs.plan.outputs.needed == 'true') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The controller submits the head's test-target compile (`swift build --build-tests` of each planned package
       # on the Linux pool) when this read names it, and answers its verdict. pass is green, fail is red, and
       # anything else is no verdict: a warning (no Mac fallback). handed_off: the controller posts the verdict

@@ -172,6 +172,18 @@ import Testing
         #expect(inbox(query: "off").folds.first?.isForcedOpen == true)
     }
 
+    /// Presence calls the only Mac offline while this phone's link to it is up (a signaling reset):
+    /// the list follows the link, so no "Your Macs are offline" and no fold over its live rows.
+    @Test func aMacWithALiveLinkIsNotSaidOffline() {
+        let blipped = [MacDevice(id: "off", name: "Laptop", isOnline: false)]
+        #expect(WorkspaceInbox(scope: .all, macs: blipped, workspaces: items).asleepNote == .overRows)
+        let shown = blipped.map { $0.following(link: .connected) }
+        let result = WorkspaceInbox(scope: .all, macs: shown, workspaces: items)
+        #expect(result.asleepNote == nil)
+        #expect(!result.folds.contains { $0.reason == .offline })
+        #expect(!(result.needsYou.isEmpty && result.pinned.isEmpty && result.recent.isEmpty))
+    }
+
     @Test func everyMacAsleepOpensTheirFolds() {
         let asleep = [MacDevice(id: "off", name: "Laptop", isOnline: false)]
         let result = WorkspaceInbox(scope: .all, macs: asleep, workspaces: items)

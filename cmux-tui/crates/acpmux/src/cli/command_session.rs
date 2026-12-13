@@ -46,6 +46,11 @@ pub enum SessionCmd {
         /// With `--purge`: delete now, with no grace to restore it.
         #[arg(long, requires = "purge")]
         now: bool,
+        /// With `--purge`: delete it although other machines hold a copy of the same session id
+        /// (a chat moved between machines leaves one). Without this, such a purge is refused and
+        /// lists every machine that holds it.
+        #[arg(long, requires = "purge")]
+        all_hosts: bool,
         #[command(flatten)]
         condition: StopIf,
         #[command(flatten)]
@@ -231,7 +236,7 @@ pub enum SessionCmd {
         /// Why, for the move's log.
         #[arg(long)]
         reason: Option<String>,
-        /// Accepted and ignored: a move is never asked of anyone, so there is nothing to wait for.
+        /// Accepted: the move always answers once the chat has landed.
         #[arg(long, hide = true)]
         wait: bool,
     },

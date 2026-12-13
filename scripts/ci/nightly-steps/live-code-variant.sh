@@ -23,9 +23,15 @@
 #   live-code-variant.sh sign APP ENTITLEMENTS            (signing keychain open, APPLE_SIGNING_IDENTITY) frameworks
 #                                                         the overlay added, then the main bundle (main-only)
 #   live-code-variant.sh names PREFIX BUILD               the published names, as KEY=VALUE lines for GITHUB_ENV
+#   live-code-variant.sh upload-start FILE STATE          (the nightly-next R2 keys) starts FILE's write-once upload
+#                                                         and readback in the background and returns; STATE/rc is its
+#                                                         exit status once it ends, STATE/log its output
 #   live-code-variant.sh publish BUILD COMMIT DMG MODULES RUN_URL
 #                                                         (the nightly-next R2 keys) uploads DMG and MODULES write-once,
-#                                                         then live-code-<commit>.json naming both (sizes, SHA-256s)
+#                                                         then live-code-<commit>.json naming both (sizes, SHA-256s).
+#                                                         With LIVE_CODE_MODULES_UPLOAD=STATE (upload-start's), MODULES
+#                                                         went up beside Apple's wait: publish takes its result, and
+#                                                         uploads MODULES itself only when that upload did not pass
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 die() { echo "live-code-variant: $*" >&2; exit 1; }
@@ -117,11 +123,40 @@ case "$cmd" in
     echo "LIVE_CODE_DMG_IMMUTABLE=$prefix-arm64-$build-live-code.dmg"
     echo "LIVE_CODE_DMG_RELEASE=$prefix-arm64-live-code.dmg"
     ;;
+  upload-start)
+    # The module outputs do not depend on the signature or Apple's answer, so they go up while Apple notarizes
+    # (sign-live-code-variant spent 81-1694 s publishing them after it). The record that names them is still
+    # written last, by publish, only after the notarized DMG is up.
+    file="${1:?FILE}" state="${2:?STATE}"
+    [[ -s "$file" ]] || die "no $file"
+    mkdir -p "$state"
+    rm -f "$state/rc" "$state/rc.tmp" "$state/pid"
+    nohup bash -c 'python3 "$1" upload --file "$2"; echo $? > "$3/rc.tmp"; mv -f "$3/rc.tmp" "$3/rc"' _ \
+      "$root/scripts/ci/publish-nightly-next-r2.py" "$file" "$state" > "$state/log" 2>&1 < /dev/null &
+    echo "$!" > "$state/pid"
+    echo "live-code-variant: uploading $(basename "$file") in the background (pid $!)"
+    ;;
   publish)
     build="${1:?BUILD}" commit="${2:?COMMIT}" dmg="${3:?DMG}" modules="${4:?MODULES}" run_url="${5:?RUN_URL}"
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "COMMIT must be a full 40-hex sha, not '$commit'"
     r2=("$root/scripts/ci/publish-nightly-next-r2.py" upload)
-    python3 "${r2[@]}" --file "$dmg" --file "$modules"
+    early="${LIVE_CODE_MODULES_UPLOAD:-}"
+    if [[ -n "$early" && -f "$early/pid" ]]; then
+      python3 "${r2[@]}" --file "$dmg"
+      # The background upload is not this step's child: its rc file says when it ended. A dead process with no
+      # rc (killed) counts as failed, and so does one still running after LIVE_CODE_MODULES_WAIT_SECONDS (40 min),
+      # which also bounds a reused pid.
+      pid="$(cat "$early/pid")" deadline=$((SECONDS + ${LIVE_CODE_MODULES_WAIT_SECONDS:-2400}))
+      while [[ ! -f "$early/rc" ]] && kill -0 "$pid" 2>/dev/null && (( SECONDS < deadline )); do sleep 2; done
+      rc="$(cat "$early/rc" 2>/dev/null || echo none)"
+      cat "$early/log" >&2 || true
+      if [[ "$rc" != 0 ]]; then
+        echo "live-code-variant: the background upload of $(basename "$modules") ended with ${rc}; uploading it now" >&2
+        python3 "${r2[@]}" --file "$modules"
+      fi
+    else
+      python3 "${r2[@]}" --file "$dmg" --file "$modules"
+    fi
     record="$(dirname "$dmg")/live-code-$commit.json"
     python3 -I - "$build" "$commit" "$run_url" "${NIGHTLY_NEXT_FEED_BASE:?}" "$dmg" "$modules" > "$record" <<'PY'
 import hashlib, json, os, sys

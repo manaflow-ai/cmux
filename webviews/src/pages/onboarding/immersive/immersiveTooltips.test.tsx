@@ -14,13 +14,8 @@ afterAll(restore);
 const { ImmersiveOnboardingRoot } = await import("./ImmersiveOnboarding");
 type ImmersivePayload = import("./ImmersiveOnboarding").ImmersivePayload;
 
-/** The Dev toggle shows in DEBUG app builds only (cmux#75612 adds `devTools`); spread, so the payload type
- * checks with and without the field. */
-const DEV_TOOLS = { devTools: true };
-
 function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
   return {
-    ...DEV_TOOLS,
     immersive: true,
     surface: "overlay",
     stage: "agents",
@@ -35,7 +30,6 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
-    showDevBar: true,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1200, height: 800 },
     memberName: "Ada",
@@ -84,10 +78,6 @@ async function mount(state: ImmersivePayload) {
 }
 
 const text = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, " ").trim() ?? "";
-
-/** The splash scrubber's time readout, and how it writes `ms`. */
-const readout = (root: HTMLElement) => text(root.querySelector(".imm-bb-scrubber-time"));
-const clock = (ms: number) => `${String(ms).padStart(4, "0")}ms`;
 
 /** The one element matching `selector` whose text or aria-label is `label`. */
 function control<T extends HTMLElement = HTMLButtonElement>(root: HTMLElement, selector: string, label: string): T {
@@ -139,26 +129,8 @@ describe("immersive onboarding hints are ui/Tooltip", () => {
     }
   });
 
-  test("dev bar: Replay, Reset and the close button", async () => {
-    const { root, sent, done } = await mount(payload());
-    const replay = control(root, "button", "Replay");
-    expectBare(replay, "imm-dev-action");
-    await expectSends(sent, replay, "replay");
-    const reset = control(root, "button", "Reset");
-    expectBare(reset, "imm-dev-action");
-    expect(reset.getAttribute("data-tone")).toBe("warn");
-    expect(await hintOf(reset)).toContain("Clean up all demo workspaces and reset to Splash");
-    await expectSends(sent, reset, "resetDemo");
-    const close = control(root, "button", "Hide Dev bar");
-    expectBare(close, "imm-dev-close");
-    expect(text(close)).toBe("×");
-    expect(await hintOf(close)).toContain("Hide Dev bar (Cmd+Opt+D)");
-    await expectSends(sent, close, "toggleDevBar");
-    await done();
-  });
-
   test("make it yours: background tiles and the collapsible bar", async () => {
-    const { root, sent, done } = await mount(payload({ stageIndex: 5, stage: "yours", showDevBar: false }));
+    const { root, sent, done } = await mount(payload({ stageIndex: 5, stage: "yours" }));
     const tiles = [...root.querySelectorAll<HTMLButtonElement>("button.imm-bg-tile-btn")];
     expect(tiles.length).toBe(2);
     for (const tile of tiles) expectBare(tile, "imm-bg-tile-btn");
@@ -174,81 +146,6 @@ describe("immersive onboarding hints are ui/Tooltip", () => {
     await act(async () => collapse.click());
     expect(collapse.getAttribute("aria-expanded")).toBe("false");
     expect(collapse.getAttribute("aria-label")).toBe("Expand Make cmux yours");
-    await done();
-  });
-
-  test("splash scrubber: transport buttons, markers and close", async () => {
-    const { root, done } = await mount(payload({ stageIndex: 0, stage: "splash" }));
-    const transport: Array<[string, string]> = [
-      ["Pause", "Pause (Space)"],
-      ["Replay", "Replay from 0ms"],
-      ["Step back 1 frame", "Step back 1 frame (-16ms)"],
-      ["Step forward 1 frame", "Step forward 1 frame (+16ms)"],
-      ["Hide scrubber", "Hide scrubber"],
-    ];
-    for (const [name, hint] of transport) {
-      const el = control(root, "button.imm-bb-scrubber-btn", name);
-      expectBare(el, "imm-bb-scrubber-btn");
-      expect(await hintOf(el)).toContain(hint);
-    }
-    const play = control(root, "button.imm-bb-scrubber-btn", "Pause");
-    expect(text(play)).toBe("⏸");
-    await act(async () => play.click());
-    const paused = control(root, "button.imm-bb-scrubber-btn", "Play");
-    expect(text(paused)).toBe("▶");
-    // A press closes a control's tooltip and keeps it shut until focus leaves the control (Base UI), as a
-    // click hides a title tooltip: focus it once and leave, then its hint shows again.
-    await act(async () => paused.focus());
-    await act(async () => paused.blur());
-    expect(await hintOf(paused)).toContain("Play (Space)");
-
-    const marks = [...root.querySelectorAll<HTMLButtonElement>("button.imm-bb-scrubber-mark")];
-    expect(marks.length).toBeGreaterThan(0);
-    for (const mark of marks) {
-      expectBare(mark, "imm-bb-scrubber-mark");
-      expect(mark.style.left).toMatch(/%$/);
-      const hint = (await hintOf(mark)).find((shown) => shown.startsWith(`${text(mark)} (`));
-      expect(hint).toMatch(/^.+ \([\d.]+ms\)$/);
-    }
-
-    // A marker seeks the paused timeline to its time, and the frame steps move it 16 ms each way.
-    const end = control(root, "button.imm-bb-scrubber-mark", "End");
-    const endMs = Number(
-      /\((\d+)ms\)$/.exec((await hintOf(end)).find((shown) => shown.startsWith("End (")) ?? "")?.[1],
-    );
-    expect(endMs).toBeGreaterThan(16);
-    await act(async () => end.click());
-    expect(readout(root)).toBe(clock(endMs));
-    control(root, "button.imm-bb-scrubber-btn", "Play");
-    await act(async () => control(root, "button.imm-bb-scrubber-btn", "Step back 1 frame").click());
-    expect(readout(root)).toBe(clock(endMs - 16));
-    await act(async () => control(root, "button.imm-bb-scrubber-btn", "Step forward 1 frame").click());
-    expect(readout(root)).toBe(clock(endMs));
-
-    await act(async () => control(root, "button.imm-bb-scrubber-btn", "Hide scrubber").click());
-    expect(root.querySelector(".imm-bb-scrubber")).toBeNull();
-    expect(root.querySelector("button.imm-bb-scrubber-pill")).not.toBeNull();
-    await done();
-  });
-
-  test("splash scrubber: Replay hides the real window and starts the timeline over", async () => {
-    const { root, sent, done } = await mount(payload({ stageIndex: 0, stage: "splash" }));
-    const end = control(root, "button.imm-bb-scrubber-mark", "End");
-    await act(async () => end.click());
-    const endMs = Number.parseInt(readout(root), 10);
-    expect(endMs).toBeGreaterThan(1000);
-    sent.length = 0;
-    await act(async () => control(root, "button.imm-bb-scrubber-btn", "Replay").click());
-    expect(sent).toContainEqual({ action: "splashRevealWindow", alpha: 0, durationMs: 0 });
-    // It restarts from 0 ms (a 32 ms timer, then the timeline's effect) and plays again, so the readout falls
-    // back below the End marker. Each turn is its own act, so React commits what the timer set.
-    // timeout: a test's wait for the replay; past it the test's own assertion fails.
-    const deadline = Date.now() + 3000;
-    while (Number.parseInt(readout(root), 10) >= endMs && Date.now() < deadline)
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-    expect(Number.parseInt(readout(root), 10)).toBeLessThan(endMs);
     await done();
   });
 });

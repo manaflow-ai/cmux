@@ -1,0 +1,24 @@
+{
+  "id": "chief-scroll-indicator-whole-conversation",
+  "title": "The scroll indicator of a Chief conversation shows the reader's place in the whole conversation the phone knows: it moves with the scroll and when the conversation grows, and stands still when the window of messages held lets its far side go or reads a page back, on the way up, on the way down, and after a relaunch",
+  "source": ["aziz:conversation-scroll-knob"],
+  "kit": [],
+  "ui": ["ChiefScrollKnobUITests"],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationScrollKnobTests"},
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationScrollKnobStoreTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationScrollKnob.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationScrollKnob.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+ScrollKnob.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationTranscriptLayout.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationHistoryDatabase.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ScrollIndicatorEdges.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Bench/**",
+    "cmux-next-ios/UITests/ChiefScrollKnobUITests.swift",
+    "cmux-next-ios/UITests/ChiefBenchUITests.swift"
+  ]
+}
