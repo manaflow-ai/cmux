@@ -78,10 +78,10 @@ public final class AgentLaneStore {
             // A step of the session's output (its step, preview, activity or times): the session's cell is told now
             // (`syncCell` below) and whole-map readers at most every `stepNoticeDelay`, so many working agents no
             // longer rerun every whole-map reader on the main thread at each streamed step.
-            storage[session] = lane
+            write(lane, session)
             noticeStepLater()
         } else {
-            withMutation(keyPath: \.lanes) { storage[session] = lane }
+            withMutation(keyPath: \.lanes) { write(lane, session) }
         }
         let wasWaiting = waiting.contains(session)
         if lane?.state == .input { waiting.insert(session) } else { waiting.remove(session) }
@@ -130,6 +130,26 @@ public final class AgentLaneStore {
         for (session, lane) in storage where before[session]?.state != lane.state { changed.append(session) }
         for session in before.keys where storage[session] == nil { changed.append(session) }
         for session in changed { for watcher in stateWatchers.values { watcher(session) } }
+    }
+
+    /// How many of ``set(_:_:)``'s writes found the map shared with a reader that kept ``lanes`` and so copied every
+    /// lane on the main thread to write one. A write in place costs one lane; a shared one costs the whole map, and on a
+    /// Mac short of memory that copy waited on page faults for 2.1 and 2.2 s (hq#43384, the Dock menu's detached build
+    /// kept the map, NIGHTLY b38d70c, 2026-11-30). A reader reads ``lanes`` in its own turn and keeps only what it made
+    /// from it, never the map itself, past an `await`. Tests read this to hold every reader to that.
+    @ObservationIgnored public private(set) var sharedCopies = 0
+
+    /// The address of `map`'s storage, read in place (no retain, so the read itself never shares it).
+    private static func buffer(of map: inout [String: AgentActivityLane]) -> UInt {
+        withUnsafeBytes(of: &map) { $0.load(as: UInt.self) }
+    }
+
+    /// Writes one lane, counting a write that found the map shared (a new buffer of the same capacity is a copy, not a
+    /// grow: a reader kept the map, hq#43384).
+    private func write(_ lane: AgentActivityLane?, _ session: String) {
+        let (buffer, capacity) = (Self.buffer(of: &storage), storage.capacity)
+        storage[session] = lane
+        if Self.buffer(of: &storage) != buffer, storage.capacity == capacity { sharedCopies += 1 }
     }
 
     /// How long a whole-map reader of ``lanes`` may lag a step of a session's output (`set` with ``sameShape(_:_:)``):
