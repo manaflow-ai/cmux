@@ -756,10 +756,10 @@ echo provenance > "$2.ref"
         start = names.index("Start the bash 3.2 parse of the signing and notarize scripts")
         join = names.index("Parse signing and notarize scripts with /bin/bash 3.2")
         compile_step = next(i for i, n in enumerate(names) if n.startswith("Build nightly app"))
-        webview = names.index("Finish the webview checks before any signing secret")
         self.assertLess(start, compile_step)
         self.assertGreater(join, compile_step)
-        self.assertEqual(join, webview + 1)
+        # The webview checks run on a pool job before this one (needs:), so none is left here to join.
+        self.assertNotIn("Finish the webview checks before any signing secret", names)
         self.assertIn("background_build.py start", run_body(steps[start]))
         self.assertIn("bash32-parse", run_body(steps[start]))
         self.assertIn("background_build.py join", run_body(steps[join]))
