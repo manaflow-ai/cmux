@@ -677,6 +677,7 @@ pub(crate) mod worker_term;
 pub mod workflow_journal;
 pub mod workflow_reply;
 pub mod workflow_runs;
+pub(crate) mod workspace_roster;
 pub mod worktree_sessions;
 pub mod wrap_up_suggestion;
 pub mod write_behind;
