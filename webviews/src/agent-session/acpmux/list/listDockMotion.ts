@@ -36,6 +36,7 @@ import {
   growthTranslate,
   shiftTranslate,
 } from "../composer/fieldGrowthEvent";
+import { deferFieldGrowth } from "../composer/fieldGrowthFrame";
 import { pageLanes } from "../schedule";
 import { TRAY_GHOST } from "../subagents/trayMotionModel";
 import { TRANSCRIPT_ROW } from "../transcriptSelectors";
