@@ -44,7 +44,11 @@ import sys
 p = sys.argv[1]
 clause = "(startsWith(github.ref, '"'"'refs/heads/rc-dry/'"'"') || inputs.rc_dry == '"'"'intel'"'"') && github.repository_owner == '"'"'manaflow-ai'"'"' && '"'"'mac-std'"'"' || "
 text = open(p).read()
-open(p, "w").write(text.replace("${{ " + clause, "${{ "))
+control = clause.replace("inputs.rc_dry", "startsWith(github.ref, '"'"'refs/heads/rc/'"'"') || inputs.rc_dry")
+decision = "(needs.decide.outputs.rc_dry_run == '"'"'true'"'"') && " + clause.split(" && ", 1)[1]
+for route in (clause, control, decision):
+    text = text.replace("${{ " + route, "${{ ")
+open(p, "w").write(text)
 ' "$WORKFLOW_FILE"
 # The compilation-cache refreshers nightly.yml calls (its refresh-compilation-caches job), read the same way.
 CACHE_FILE="$(mktemp "${TMPDIR:-/tmp}/nightly-cache-expanded.XXXXXX")"
