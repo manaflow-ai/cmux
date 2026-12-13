@@ -95,6 +95,7 @@ while IFS= read -r remote; do
                         scripts/git-hooks/hook_python.sh
                         scripts/git-hooks/merge_python.sh
                         scripts/git-hooks/refresh_checks.py
+                        scripts/ci-infra-overlay
                         scripts/web_lint_prepush.py
                         scripts/lint_swift_namespaces.py
                         # Legacy --namespace-fix installs copy this beside the hook even before the manifest existed.
