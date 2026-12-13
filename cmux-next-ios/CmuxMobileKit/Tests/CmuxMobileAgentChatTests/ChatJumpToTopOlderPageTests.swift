@@ -25,7 +25,8 @@ import UIKit
         func leaveFirstPage() { left += 1 }
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}
-        func loadEarlierHistory() { asks += 1 }
+        var askStacks: [String] = []
+        func loadEarlierHistory() { asks += 1; askStacks.append(Thread.callStackSymbols.prefix(14).joined(separator: "\n")) }
     }
 
     @MainActor struct Chat {
@@ -134,9 +135,11 @@ import UIKit
     @Test func theJumpShowsTheFirstPageInOneStepAndAsksForNoOlderPage() async throws {
         let chat = try await chat(route: .swap)
         defer { chat.window.isHidden = true }
+        #expect(chat.source.asks == 0, "DIAG asks after open: \(chat.source.asks) loading=\(chat.store.isLoadingEarlier) stacks: \(chat.source.askStacks.joined(separator: "\n----\n"))")
         // Not read ahead yet: the jump asks for the first page, and for no older page.
         chat.controller.scrollTranscript(toTop: true, animated: false)
         await chat.frames(6)
+        #expect(chat.source.asks == 0, "DIAG asks after jump: \(chat.source.askStacks.joined(separator: "\n----\n"))")
         #expect(chat.source.firstPageAsks >= 1, "the jump asks for the chat's first page")
         #expect(chat.source.asks == 0, "no older page is asked for on the way")
         #expect(chat.store.turns.first?.id == "t60", "the turns held stay until the first page is here")
