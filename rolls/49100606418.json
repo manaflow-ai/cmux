@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49100606418",
+  "recorded_at": "2026-12-13T11:12:03Z",
+  "reason": "cmux-tui 89300fd844c1 changes the image's cmux-tui (pinned fb7eca29160b)",
+  "dry_run": false,
+  "cmux_tui": "89300fd844c15982ca86e27e001a3a8fb37d5d41",
+  "fixes": [
+    {
+      "sha": "dd96fb9172490f3252437879d08ffb66ef5b1ee3",
+      "mergedAt": "2026-12-13T10:34:32Z",
+      "subject": "cmux-journal: a segment at its size limit (EFBIG) moves on to a new segment (#82081)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T11:12:03Z",
+    "snapshot_id": "sh-f50106c3421844208786a453300f38b3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49100606418): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "772f920175792ef19ce4ed313694cb27f56fb1d3",
+    "image": "cloud-native-auto-89300fd8-49100606418-1",
+    "revision": "ci-49100606418-1",
+    "at": "2026-12-13T11:12:03Z"
+  },
+  "rolled_back": false
+}
