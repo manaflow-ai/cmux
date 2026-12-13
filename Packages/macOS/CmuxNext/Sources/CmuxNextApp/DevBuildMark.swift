@@ -1,11 +1,11 @@
 import CCmuxSettingsFFI
+import CmuxNextCompat
 import Foundation
-import SwiftUI
 
 /// The DEV build mark for the window chrome. View glue only: Rust decides the DEV gate, the stamped fields, the
 /// labels, the details and the line (`dev_build_mark.parse` and `dev_build_mark.line` through `cmux_settings_call`).
 /// Swift passes the bundle values in and the formatted build times (Foundation's localized rendering) out.
-struct DevBuildMark: View, Equatable, Sendable {
+nonisolated struct DevBuildMark: Equatable, Sendable {
     private struct Reply: Decodable {
         let commit: String?
         let dirty: Bool
@@ -42,10 +42,6 @@ struct DevBuildMark: View, Equatable, Sendable {
                                       "offset": calendar.timeZone.secondsFromGMT(for: now), "built_short": shortTime ?? NSNull(), "built_long": longTime ?? NSNull()]
         guard let data = Self.call("dev_build_mark.line", request), let line = try? JSONDecoder().decode(Line.self, from: data) else { return "" }
         return line.line
-    }
-
-    var body: some View {
-        Text(line()).help(details)
     }
 
     private static func call(_ op: String, _ request: [String: Any]) -> Data? {
