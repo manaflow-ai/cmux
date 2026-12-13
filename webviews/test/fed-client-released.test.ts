@@ -44,6 +44,7 @@ test("a disposed fed client is collected, its rows with it", async () => {
   for (let index = 0; index < 40; index++) refs.push(foldAndDispose());
   // Let the clients' own microtasks run out, then collect.
   for (let round = 0; round < 3; round++) {
+    // fixed-wait: Bun GC needs a macrotask between collections.
     await new Promise((resolve) => setTimeout(resolve, 10));
     Bun.gc(true);
   }
