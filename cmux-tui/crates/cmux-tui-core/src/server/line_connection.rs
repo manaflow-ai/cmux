@@ -224,6 +224,9 @@ pub(super) fn serve_line_connection(
         {
             let leftover = reader.buffer().to_vec();
             let socket = reader.into_inner();
+            // A splice can live long: it answers no takeover question, so a takeover never
+            // waits for it (and the asked set does not keep one id per forwarded connection).
+            takeover::forget(&mux, client);
             loopback_forward::splice::serve(&mux, client, line.trim_end(), leftover, socket.stream);
             let _ = surface_scheduler.close_and_wait(CONNECTION_SURFACE_SHUTDOWN_TIMEOUT);
             mux.control_clients().git_lane.abandon(client);
