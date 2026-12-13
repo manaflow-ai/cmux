@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
+import CmuxNextLayout
 import CmuxNextTestSupport
 import Testing
 
