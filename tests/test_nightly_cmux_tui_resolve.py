@@ -83,18 +83,24 @@ def run_checks() -> None:
         flow_names = {name for line in source.split("\n") if not key_alias.match(line) and not re.match(r"^ *- \*", line)
                       for name in re.findall(r"(?<![\w&*])\*([A-Za-z0-9_-]+)", line.split(" #")[0])}
 
-        def close(upto_indent: int) -> None:
-            # A block ends at the first non-blank line indented no deeper than its key.
+        def close(upto_indent: int, comment: bool = False) -> None:
+            # A block ends at the first non-blank line indented no deeper than its key. A comment line does not
+            # end a mapping or a sequence (YAML skips comments; nightly.yml's `# Why:` at column 2 sits inside
+            # `steps: &prebuild-steps`), only a block scalar.
             while open_blocks and open_blocks[-1][2] >= upto_indent:
+                if comment and not open_blocks[-1][1]:
+                    return
                 name, header, base, start = open_blocks.pop()
                 end = len(out)
                 while end > start and not out[end - 1].strip():
                     end -= 1
-                anchors[name] = (header, [line[base:] if line.strip() else "" for line in out[start:end]])
+                # A comment shallower than the block's body is no part of its value: dropped from the copy.
+                anchors[name] = (header, [line[base:] if line.strip() else "" for line in out[start:end]
+                                          if not line.strip() or len(line) - len(line.lstrip(" ")) >= base])
 
         for line in source.split("\n"):
             if line.strip():
-                close(len(line) - len(line.lstrip(" ")))
+                close(len(line) - len(line.lstrip(" ")), comment=line.lstrip().startswith("#"))
             anchor = key_anchor.match(line)
             if anchor:
                 indent, key, name, value = anchor.groups()
@@ -139,6 +145,12 @@ def run_checks() -> None:
           f"expand_key_aliases must write out scalar and mapping aliases as YAML reads them:\n{_expanded}")
     check(re.findall(r"^\s+ref: (.*)$", _expanded, re.MULTILINE) == ["${{ b }}"] * 3,
           "every aliased checkout ref must read as its anchored value")
+    # A shallow comment inside an anchored step list does not end it (nightly.yml's `# Why:` lines).
+    _commented = ("jobs:\n  a:\n    steps: &s\n      - run: one\n\n  # Why: a note\n      - run: two\n"
+                  "  b:\n    steps: *s\n")
+    _commented_expanded = expand_key_aliases(_commented)
+    check(yaml.safe_load(_commented_expanded) == yaml.safe_load(_commented),
+          f"expand_key_aliases must keep an anchored list's items after a shallow comment:\n{_commented_expanded}")
     # The job block: from its key to the next job key (two-space indent), no YAML module needed.
     match = re.search(r"^  resolve-nightly-cmux-tui-client:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", text, re.MULTILINE | re.DOTALL)
     job = match.group(1) if match else ""
