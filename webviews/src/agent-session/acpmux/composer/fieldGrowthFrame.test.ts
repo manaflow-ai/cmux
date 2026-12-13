@@ -18,6 +18,8 @@ test("keeps a growth scheduled re-entrantly while the deferred callback runs", (
   const runtime = globalThis;
   const frames: FrameRequestCallback[] = [];
   const timers: (() => void)[] = [];
+  const hadRequestAnimationFrame = Object.prototype.hasOwnProperty.call(runtime, "requestAnimationFrame");
+  const hadSetTimeout = Object.prototype.hasOwnProperty.call(runtime, "setTimeout");
   const originalRequestAnimationFrame = runtime.requestAnimationFrame;
   const originalSetTimeout = runtime.setTimeout;
   Object.defineProperty(runtime, "requestAnimationFrame", {
@@ -55,13 +57,17 @@ test("keeps a growth scheduled re-entrantly while the deferred callback runs", (
     expect(seen).toEqual([62, 84]);
     controller.stop();
   } finally {
-    Object.defineProperty(runtime, "requestAnimationFrame", {
-      configurable: true,
-      value: originalRequestAnimationFrame,
-    });
-    Object.defineProperty(runtime, "setTimeout", {
-      configurable: true,
-      value: originalSetTimeout,
-    });
+    if (hadRequestAnimationFrame)
+      Object.defineProperty(runtime, "requestAnimationFrame", {
+        configurable: true,
+        value: originalRequestAnimationFrame,
+      });
+    else Reflect.deleteProperty(runtime, "requestAnimationFrame");
+    if (hadSetTimeout)
+      Object.defineProperty(runtime, "setTimeout", {
+        configurable: true,
+        value: originalSetTimeout,
+      });
+    else Reflect.deleteProperty(runtime, "setTimeout");
   }
 });
