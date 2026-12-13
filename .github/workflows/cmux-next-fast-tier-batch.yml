@@ -150,7 +150,9 @@ jobs:
     needs: swift-results
     if: ${{ !cancelled() && (inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && needs.swift-results.result != 'skipped' }}
     # Only a registry or commit the public route cannot serve needs the private gateway.
-    runs-on: ${{ needs.swift-results.outputs.verdict == 'unavailable' && 'cmux-ctl-linux-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # No overflow switch: the job fetches the fleet client, and an overflow VM is no tailnet peer
+    # (tests/test_ci_gateway_jobs_on_linux.py test_no_job_that_needs_the_controller_overflows_off_the_tailnet).
+    runs-on: ${{ needs.swift-results.outputs.verdict == 'unavailable' && 'cmux-ctl-linux-x64' || 'cmux-linux' }}  # owned-only: the controller is tailnet-only
     container: ubuntu:24.04
     permissions:
       contents: read
