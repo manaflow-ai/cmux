@@ -50,10 +50,19 @@ const NATIVE: &[(&str, &str, &str)] = &[
     // `agy update` replaces it. Read as a standalone binary, an outdated agy never offered an
     // update (#74405).
     (".local/bin/agy", ANTIGRAVITY_PACKAGE, "update"),
+    // OpenAI's installer (`scripts/install/install.sh` in openai/codex) keeps each release under
+    // `~/.codex/packages/standalone/releases/<version>-<target>/` and links `~/.local/bin/codex`
+    // to `current/bin/codex`; `codex update` installs the next one. Read as a standalone binary,
+    // an outdated Codex never offered an update and never listed the models a newer one adds.
+    (".codex/packages/standalone", CODEX_PACKAGE, "update"),
 ];
 
 /// Claude Code's package; a native install asks its own release bucket (`latest::url`).
 pub const CLAUDE_PACKAGE: &str = "@anthropic-ai/claude-code";
+
+/// Codex's package. Its own installer's newest version is Codex's latest GitHub release
+/// (`latest::url`), which npm's `latest` may trail or lead.
+pub const CODEX_PACKAGE: &str = "@openai/codex";
 
 /// The Antigravity CLI's package: no npm package publishes it, its installer's release
 /// manifest does (`latest::url`).

@@ -1,7 +1,7 @@
 //! The newest version a channel offers: the npm registry for npm, bun and the
 //! native installers that publish there, a vendor installer's own release
-//! manifest (Antigravity's), the Homebrew API for formulae and casks. A
-//! standalone binary has no source to ask.
+//! manifest (Antigravity's) or latest GitHub release (Codex's), the Homebrew API
+//! for formulae and casks. A standalone binary has no source to ask.
 
 use super::channel::{Channel, Install};
 use serde_json::Value;
@@ -22,6 +22,9 @@ pub struct Sources {
     /// native install with it called a current Claude Code outdated (Leo 2026-12-08: "it's telling
     /// me to update for some reason").
     pub claude: String,
+    /// The latest GitHub release of Codex (`{"tag_name": "rust-v0.177.1", ...}`), which its own
+    /// update notice reads for an install from its installer.
+    pub codex: String,
 }
 
 impl Sources {
@@ -31,12 +34,21 @@ impl Sources {
             brew: "https://formulae.brew.sh/api".into(),
             antigravity: ANTIGRAVITY_RELEASES.into(),
             claude: CLAUDE_RELEASES.into(),
+            codex: CODEX_LATEST_RELEASE.into(),
         }
     }
 }
 
 /// The bucket Claude Code's native installer and `claude update` read (`claude.ai/install.sh`).
 const CLAUDE_RELEASES: &str = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases";
+
+/// The release Codex's own update notice reads for this install (`codex-rs/tui/src/updates.rs`
+/// in openai/codex). Its installer (`chatgpt.com/codex/install.sh`, which `codex update` runs)
+/// asks `releases.openai.com/codex/channels/latest` first and this only when that is
+/// unreachable; both name the release as `tag_name` (2026-12-11). This is the one asked because
+/// the egress gate already lists `api.github.com` (docs/privacy.md). `releases/latest` never
+/// names a prerelease or a draft.
+const CODEX_LATEST_RELEASE: &str = "https://api.github.com/repos/openai/codex/releases/latest";
 
 /// The native channel this Mac's Claude Code updates from: `autoUpdatesChannel` in its
 /// settings (`CLAUDE_CONFIG_DIR` or `~/.claude`), `latest` unless it says `stable`.
@@ -87,6 +99,7 @@ pub fn url(install: &Install, sources: &Sources) -> Option<String> {
         Channel::Native if package == super::channel::CLAUDE_PACKAGE => {
             Some(format!("{}/{}", sources.claude, claude_channel()))
         }
+        Channel::Native if package == super::channel::CODEX_PACKAGE => Some(sources.codex.clone()),
         Channel::Npm | Channel::Bun | Channel::Native => {
             Some(format!("{}/{}/latest", sources.npm, package.replace('/', "%2F")))
         }
@@ -102,10 +115,15 @@ pub fn parse(channel: Channel, body: &Value) -> Option<String> {
         Channel::Brew => body.pointer("/versions/stable"),
         // A cask's version may carry a build after a comma (`1.2.3,4567`).
         Channel::BrewCask => body.get("version"),
-        // Claude's native bucket answers the bare version (see `fetch_json`).
-        _ => body.get("version").or_else(|| body.is_string().then_some(body)),
+        // Claude's native bucket answers the bare version (see `fetch_json`); a GitHub release
+        // (Codex's installer) names its tag, `rust-v0.177.1`.
+        _ => body
+            .get("version")
+            .or_else(|| body.is_string().then_some(body))
+            .or_else(|| body.get("tag_name")),
     }?;
     let text = text.as_str()?.split(',').next()?.trim();
+    let text = text.strip_prefix("rust-v").unwrap_or(text);
     (!text.is_empty()).then(|| text.to_owned())
 }
 
