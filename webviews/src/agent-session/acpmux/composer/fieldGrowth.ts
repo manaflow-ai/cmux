@@ -144,9 +144,6 @@ function reattach(animation: Animation, effect: AnimationEffect | null, startTim
   if (startTime !== null && animation.startTime !== startTime) animation.startTime = startTime;
 }
 
-/** One painted frame at 60 Hz: how far into its curve a retargeted move starts. */
-const FRAME_MS = 1000 / 60;
-
 /** Keyframes and timing of a move from `from` to `to` px on `arm`, over at most `remaining` ms. */
 function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?: number) {
   const frame = (height: number): Keyframe => ({ height: `${height}px` });
@@ -412,13 +409,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
         );
         const timing = { duration, easing };
         const animation = field.animate(keyframes, timing);
-        // Retarget from the drawn height on this frame of the document timeline. A retarget of a running
-        // move (a late header that took its size mid-move) starts one frame in: started on this frame it
-        // painted its first keyframe, the height already drawn, so the composer held a frame between two
-        // moves (15.7 px, a still frame, 25.3 px: oneMotion.ts `restart`, composer-moves-as-one late-header).
+        // Retarget from the drawn height on this frame of the document timeline.
         const timeline = field.ownerDocument.timeline?.currentTime;
-        if (typeof timeline === "number")
-          animation.startTime = running ? timeline - Math.min(FRAME_MS, duration / 2) : timeline;
+        if (typeof timeline === "number") animation.startTime = timeline;
         if (running && reveal) field.scrollTop = scrolled;
         // The text rewrapped meanwhile (the actions beside it changed width): move to its height. Its
         // first call is the observation starting, with nothing changed.
