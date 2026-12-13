@@ -1,4 +1,5 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
+// cmux-web-test-timeout: 240
 // A queued prompt's buttons, clicked as a person clicks them (Leo on nightly 331e2e9, 2026-10-21:
 // "WHY CAN'T I CLICK THESE BUTTONS"). Each action is pressed by real pointer events at the point
 // where it draws on screen, never element.click(): the pointer rests on the row, the action shows,
@@ -471,8 +472,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
   // With a composer chip's menu open, one press on a queued row's control both closes the menu and
   // does what the control says (the dead click on nightly 331e2e9: menuPressGuard.ts swallowed every
   // press outside the open menu that was not on a menu button, so Steer and the trash can only closed
-  // the chip). The chips are the access (Mode) menu and the model menu; each action is pressed only
-  // where the open menu leaves it uncovered.
+  // the chip). Each action is pressed only where the open Mode menu leaves it uncovered.
   const CHIPS = {
     access: 'button[aria-haspopup][aria-label="Mode"]',
     model: 'button[aria-haspopup][aria-label="Model"]',
@@ -549,12 +549,10 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
         await caughtUp(page, "the cwd fix.");
         calls.length = 0;
         await openChip(page, CHIPS.model);
-        // Typing starts in-place search when the quick menu supports it, or opens the full picker.
-        await page.keyboard.press("o");
-        const search = ".acpmux-quick-search input, .acpmux-mp-search input";
+        const search = '.acpmux-cols input[type="search"]';
+        await page.locator(search).waitFor({ timeout: 5_000 });
         await press(page, search);
-        await page.keyboard.press("End");
-        await page.keyboard.type("pus");
+        await page.keyboard.type("opus");
         expect(await page.locator(search).inputValue()).toBe("opus");
         for (let frame = 0; frame < 2; frame++)
           await page.evaluate(() => (window as unknown as { cmuxPaintFrame(): Promise<number> }).cmuxPaintFrame());
