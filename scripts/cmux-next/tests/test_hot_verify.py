@@ -1219,7 +1219,7 @@ class PlanTest(unittest.TestCase):
 
         scratch_paths = []
 
-        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None):
+        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None, prefetch=None):
             self.assertIsInstance(scratch, Path)
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
@@ -1537,10 +1537,12 @@ class PublishedPullRequestWebTest(unittest.TestCase):
                 unittest.mock.patch.object(hv.shutil, "which", side_effect=AssertionError("asked for bun")), \
                 unittest.mock.patch.object(hv, "git", side_effect=AssertionError("checked the branches")), \
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=run), \
+                unittest.mock.patch.object(hv, "fetch_bundles", side_effect=lambda key: ran.append("fetch") or Path("/b")), \
                 unittest.mock.patch.object(hv.time, "sleep"):
             done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+        self.assertEqual(set(done.pop("steps_ms")), {"key", "fetch", "install"})
         self.assertEqual(done, {"how": "published bundles", "key": self.KEY})
-        self.assertEqual(ran, ["fetch-web-bundles.sh", "web-overlay.sh"])
+        self.assertEqual(ran, ["fetch", "web-overlay.sh"])
 
     def test_a_squash_merged_head_with_no_published_layer_is_landed_code_not_a_fork(self):
         # cmux#62289 (2026-11-27): head 19e26fb9 is an ancestor of nothing once squashed and its branch is deleted,
@@ -2305,6 +2307,7 @@ class GoldenCopyTest(unittest.TestCase):
                 unittest.mock.patch.object(hv.time, "sleep", side_effect=slept.append):
             popen.return_value.pid = 4242
             done = hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root, settle=False)
+        self.assertEqual(set(done.pop("steps_ms")), {"key", "fetch", "install"})
         self.assertEqual(done, {"how": "published bundles", "key": key, "dev_server_starter_pid": 4242})
         # The leading git is kept_web's `rev-parse HEAD^{tree}` (on the base since the kept-bundles apply fix): the
         # tree id the apply records for a repeat try. Not added by the kept dev server change.
