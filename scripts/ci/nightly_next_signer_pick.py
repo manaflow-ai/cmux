@@ -628,8 +628,9 @@ def api_log(repo: str, tokens: Sequence[str]) -> Callable[[int], str]:
                                                       "User-Agent": "cmux-nightly-next-signer-pick"})
             request.add_unredirected_header("Authorization", f"Bearer {token}")
             try:
+                # A transport error can name the signed redirect. take_verdicts reports only the error type.
                 _, body, _ = gh_http.request(request, READ_TIMEOUT, follow_redirects=True, max_bytes=LOG_MAX_BYTES,
-                                             raise_errors=True, budget_s=READ_TIMEOUT)
+                                             raise_errors=True, budget_s=READ_TIMEOUT, log=lambda _: None)
                 return body.decode("utf-8", "replace")
             except urllib.error.HTTPError as error:
                 last = error
