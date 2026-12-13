@@ -3539,14 +3539,18 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         with tempfile.TemporaryDirectory() as kept:
             refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
             verdict = Path(kept) / "532fa188135eca35b3944a7dbf6c95a9ffff.json"
-            # The judge keeps the verdict a moment after it refused (a background writer, 4 s in, after the first refused try).
-            writer = subprocess.Popen(["sh", "-c", f"sleep 4; echo '{{\"refusal\": null}}' > '{verdict}'"])
-            started = time.monotonic()
-            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
-                                                    merge_error=refusal, merge_error_times=1,
-                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "120"})
-            took = time.monotonic() - started
-            writer.wait()
+            # The judge keeps the verdict after it refused: a background writer keeps it again each second (review F1 on
+            # cmux#82475: one write at a fixed 4 s raced the first refusal, which only a verdict newer than it ends).
+            writer = subprocess.Popen(["sh", "-c", f"while :; do echo '{{\"refusal\": null}}' > '{verdict}'; sleep 1; done"])
+            try:
+                started = time.monotonic()
+                result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                        merge_error=refusal, merge_error_times=1,
+                                                        extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "120"})
+                took = time.monotonic() - started
+            finally:
+                writer.kill()
+                writer.wait()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNotNone(merged)
         self.assertEqual(self.merge_calls(queries), 2, queries)
@@ -3570,6 +3574,39 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("kept its lint verdict", result.stderr)
         self.assertGreaterEqual(took, 5, result.stderr)
+
+    def test_an_unusable_verdict_prefix_falls_back_to_the_plain_nap(self):
+        # review F3 on cmux#82475: a refusal whose verdict file is in no directory on this host waits its plain nap,
+        # then retries; it neither fails nor retries at once.
+        import time
+        with tempfile.TemporaryDirectory() as gone:
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge",
+                                                  str(Path(gone) / "no-such-dir"))
+            started = time.monotonic()
+            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                    merge_error=refusal, merge_error_times=1,
+                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "6"})
+            took = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 2, queries)
+        self.assertNotIn("kept its lint verdict", result.stderr)
+        self.assertGreaterEqual(took, 5, result.stderr)
+
+    def test_a_short_lint_nap_is_not_rounded_up_to_the_poll_step(self):
+        # review F2 on cmux#82475: the nap polled in 5 s sleeps, so a 1 s nap slept 5 s on each try.
+        import time
+        with tempfile.TemporaryDirectory() as kept:
+            refusal = self.JUDGE_LINT_RUN.replace("~/.cache/land-judge/doc-lints/verdict-by-merge", kept)
+            started = time.monotonic()
+            result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                    merge_error=refusal, merge_error_times=3,
+                                                    extra_env={"GH_MERGE_GREEN_LINT_NAP_S": "1"})
+            took = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.merge_calls(queries), 4, queries)
+        # three 1 s naps: about 3 s of sleep, never three 5 s steps (15 s)
+        self.assertLess(took, 12, result.stderr)
 
     def test_checks_running_for_a_github_check_tries_the_merge_once(self):
         result, merged, queries = self.run_case(
