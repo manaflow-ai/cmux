@@ -346,6 +346,43 @@ fn held_pacer(now: Instant) -> crate::pacing::Pacer {
     pacer
 }
 
+/// The window is on what is in the path. Each duplicate ACK is a segment
+/// that reached the peer behind a hole, so it makes room for one fresh
+/// segment though the ACK stands still; held to the wire flight, nothing
+/// fresh left until the hole was filled, a round trip later.
+#[test]
+fn a_duplicate_ack_makes_room_for_one_fresh_segment() {
+    if !enabled() {
+        return;
+    }
+    let now = Instant::now();
+    let mut pacer = held_pacer(now);
+    assert!(matches!(pacer.pop(now), Ok(None)), "the window is full");
+    for _ in 0..3 {
+        pacer.received(&tcp(2000, 1000, 1, Some(0), 0), now);
+    }
+    let fresh = |pacer: &mut crate::pacing::Pacer| {
+        let mut ends = Vec::new();
+        while let Ok(Some(packet)) = pacer.pop(now) {
+            let segment = crate::pacing::segment(&packet).expect("a TCP segment");
+            ends.push(segment.seq.wrapping_add(segment.len) / SEGMENT);
+        }
+        ends
+    };
+    assert_eq!(fresh(&mut pacer), [33, 34, 35], "one fresh segment for each duplicate ACK");
+    // The stack sends the hole again: in the path once more, so the
+    // duplicate ACK after it makes no room.
+    pacer.push(tcp(1000, 2000, 0, Some(1), SEGMENT as usize), now);
+    assert_eq!(fresh(&mut pacer), [1], "the resend leaves, whatever the window");
+    pacer.received(&tcp(2000, 1000, 1, Some(0), 0), now);
+    assert_eq!(fresh(&mut pacer), [0u32; 0], "the resend is in the path again");
+    // The hole is filled and the ACK passes all that was sent: the window is
+    // on the wire flight again.
+    pacer.received(&tcp(2000, 1000, 1, Some(35 * SEGMENT), 0), now);
+    let rest = fresh(&mut pacer);
+    assert_eq!(rest.first(), Some(&36), "{rest:?}");
+}
+
 #[test]
 fn a_pure_ack_leaves_ahead_of_the_fresh_data_the_window_holds() {
     if !enabled() {

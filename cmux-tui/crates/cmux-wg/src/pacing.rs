@@ -259,6 +259,15 @@ struct Connection {
     last_seen: Instant,
     /// The delay-based window on the wire (bulk only).
     delay: DelayWindow,
+    /// The largest data segment sent: what one duplicate ACK stands for.
+    segment_len: u32,
+    /// While a hole is being repaired: `snd_max` when it showed (RFC 6582's
+    /// `recover`; the repair ends when the ACK reaches it).
+    recover: Option<u32>,
+    /// Bytes of the wire flight that are not in the path during a repair:
+    /// one segment for each duplicate ACK (it reached the peer, behind the
+    /// hole), less every segment sent again (in the path a second time).
+    left_path: i64,
     /// The newest ACK the stack emitted on this connection, with the window
     /// it advertised, and the newest ACK that left on the wire. A segment
     /// queued here carries the ACK of when it was emitted; the pacer sends
@@ -292,6 +301,9 @@ impl Connection {
             srtt: None,
             last_seen: now,
             delay: DelayWindow::default(),
+            segment_len: 0,
+            recover: None,
+            left_path: 0,
             ack_out: None,
             ack_left: None,
         }
@@ -313,17 +325,43 @@ impl Connection {
         }
     }
 
+    /// Bytes in the path during a repair: the wire flight less what the
+    /// peer's duplicate ACKs say arrived behind the hole, net of what was
+    /// sent again (RFC 6675's pipe, estimated without SACK as RFC 6582
+    /// does). Never more than the wire flight, so the window holds nothing
+    /// it would not hold without the estimate.
+    ///
+    /// The window is on this, not on the wire flight. With a hole `snd_una`
+    /// stands still, so the wire flight stays at the window until the hole
+    /// is filled, a round trip after the loss shows. Held to it nothing
+    /// fresh left for that round trip: one lost segment emptied the path
+    /// (a 1 MiB download at 300 ms lost two round trips to one loss, not
+    /// one), and the peer, receiving nothing, sent no duplicate ACKs for the
+    /// next hole, which then waited for the stack's retransmission timeout.
+    fn pipe(&self) -> u32 {
+        let flight = self.wire_flight();
+        let left = u32::try_from(self.left_path.clamp(0, i64::from(flight))).unwrap_or(flight);
+        flight - left
+    }
+
+    /// A hole showed (a duplicate ACK, or the stack sends old data again).
+    fn repairing(&mut self) {
+        if self.recover.is_none() {
+            self.recover = self.snd_max;
+        }
+    }
+
     /// Whether the delay window lets the queue's head leave: anything but
-    /// fresh data does, and so does fresh data that fits the window (or
-    /// with nothing on the wire). An interactive connection is never held.
+    /// fresh data does, and so does fresh data that fits the window with
+    /// what is in the path (or with nothing on the wire). An interactive
+    /// connection is never held.
     fn window_open(&self) -> bool {
         let Some(window) = self.delay.window() else { return true };
         if self.interactive() {
             return true;
         }
         let Some(head) = self.fresh_head() else { return true };
-        let flight = self.wire_flight();
-        flight == 0 || flight.saturating_add(head) <= window
+        self.wire_flight() == 0 || self.pipe().saturating_add(head) <= window
     }
 
     /// The length of the queue's head when it is fresh data (never on the wire before).
@@ -377,9 +415,18 @@ impl Connection {
                     let flight = self.wire_flight();
                     self.delay.departed(end, flight, now);
                 }
-            } else if self.timed.is_some_and(|(timed, _)| !after(end, timed)) {
-                // A retransmission: its ACK cannot be timed (Karn).
-                self.timed = None;
+            } else {
+                if self.snd_una.is_some_and(|una| after(end, una)) {
+                    self.repairing();
+                    self.left_path -= i64::from(segment.len);
+                }
+                if self.timed.is_some_and(|(timed, _)| !after(end, timed)) {
+                    // A retransmission: its ACK cannot be timed (Karn).
+                    self.timed = None;
+                }
+            }
+            if !segment.syn {
+                self.segment_len = self.segment_len.max(segment.len);
             }
         }
         if let Some(rate) = self.rate() {
@@ -400,6 +447,8 @@ impl Connection {
         self.rcv_max = None;
         self.timed = None;
         self.delay.restart();
+        self.recover = None;
+        self.left_path = 0;
         self.ack_out = None;
         self.ack_left = None;
     }
@@ -508,9 +557,33 @@ impl Connection {
         Some(packet)
     }
 
-    fn acked(&mut self, ack: u32, seq: u32, window: u16, now: Instant) {
+    /// The peer sent `ack` with `window` on a segment at `seq` carrying
+    /// `len` of sequence space.
+    fn acked(&mut self, ack: u32, seq: u32, window: u16, len: u32, now: Instant) {
         self.last_seen = now;
         let newer = self.snd_una.is_none_or(|una| after(ack, una));
+        if newer {
+            let advance = self.snd_una.map_or(0, |una| ack.wrapping_sub(una));
+            if self.recover.is_some_and(|recover| after(recover, ack)) {
+                // A partial ACK: the hole's segment, and what the peer held
+                // behind it up to the next hole, which is no longer flight.
+                let held = i64::from(advance.saturating_sub(self.segment_len));
+                self.left_path = (self.left_path - held).max(0);
+            } else {
+                self.recover = None;
+                self.left_path = 0;
+            }
+        } else if len == 0
+            && self.snd_una == Some(ack)
+            && self.una_window == Some(window)
+            && self.wire_flight() > 0
+        {
+            // A duplicate ACK (RFC 5681: no data, the same ACK and window,
+            // data outstanding): a segment past the hole reached the peer.
+            self.repairing();
+            let flight = i64::from(self.wire_flight());
+            self.left_path = (self.left_path + i64::from(self.segment_len)).min(flight);
+        }
         let same_later =
             self.snd_una == Some(ack) && self.una_window_seq.is_none_or(|wl1| !after(wl1, seq));
         if newer || same_later {
@@ -879,7 +952,7 @@ impl Pacer {
             connection.restart();
         }
         if let Some(ack) = segment.ack {
-            connection.acked(ack, segment.seq, segment.window, now);
+            connection.acked(ack, segment.seq, segment.window, segment.len, now);
         }
         let end = segment.seq.wrapping_add(segment.len);
         let fresh = segment.len > 0 && connection.rcv_max.is_none_or(|max| after(end, max));
