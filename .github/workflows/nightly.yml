@@ -310,11 +310,11 @@ jobs:
         name: Use local cmux-infra scripts/ci (zero network)
         # Why: 2026-12-11-rc-no-cancel-zero-network-early-gates.md
         timeout-minutes: 2
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        env:
+        working-directory: &ci-infra-scripts-local-working-directory ${{ github.workspace }}
+        shell: &ci-infra-scripts-local-shell bash
+        env: &ci-infra-scripts-local-env
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
+        run: &ci-infra-scripts-local-run |
           set -euo pipefail
           work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-local.XXXXXXXX") || exit 0
           trap 'rm -rf "$work"' EXIT
@@ -488,7 +488,12 @@ jobs:
 
       # Why: 2026-11-26-decide-check-out-the-next-decision-helper.md
       # Why: 2026-12-03-tui-client-mirror-action.md
-      - *ci-infra-scripts-local
+      - name: Use local cmux-infra scripts/ci before mirror checkout (zero network)
+        timeout-minutes: 2
+        working-directory: *ci-infra-scripts-local-working-directory
+        shell: *ci-infra-scripts-local-shell
+        env: *ci-infra-scripts-local-env
+        run: *ci-infra-scripts-local-run
       - &bring-mirror-checkout-action
         name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -533,7 +538,12 @@ jobs:
             /.gitmodules
             /scripts/ci/
           keep-git: true
-      - *ci-infra-scripts-local
+      - name: Use local cmux-infra scripts/ci after mirror checkout (zero network)
+        timeout-minutes: 2
+        working-directory: *ci-infra-scripts-local-working-directory
+        shell: *ci-infra-scripts-local-shell
+        env: *ci-infra-scripts-local-env
+        run: *ci-infra-scripts-local-run
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
         uses: *a-checkout
@@ -557,7 +567,12 @@ jobs:
             /.gitmodules
             /scripts/ci/
           sparse-checkout-cone-mode: false
-      - *ci-infra-scripts-local
+      - name: Use local cmux-infra scripts/ci after decision checkout (zero network)
+        timeout-minutes: 2
+        working-directory: *ci-infra-scripts-local-working-directory
+        shell: *ci-infra-scripts-local-shell
+        env: *ci-infra-scripts-local-env
+        run: *ci-infra-scripts-local-run
       - name: Hand this run's ci-infra/stable commit to later jobs
         id: ci-infra-ref
         # Why: 2026-12-11-one-ci-infra-ref-per-run.md (zero network: the fleet git mirror)

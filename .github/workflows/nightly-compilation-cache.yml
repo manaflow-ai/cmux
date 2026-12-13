@@ -99,7 +99,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
+      - name: Make the initial laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
@@ -129,7 +129,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
+      - name: Make the restored laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
@@ -168,7 +168,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
+      - name: Make the cache-miss laid scripts/ci runnable (RFD 0284)
         if: "steps.compilation-cache-restore.outputs.cache-hit != 'true'"
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -267,7 +267,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
+      - name: Make the test-cache laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
