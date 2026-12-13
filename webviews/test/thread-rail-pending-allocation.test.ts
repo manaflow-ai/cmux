@@ -66,6 +66,24 @@ test("history replaces the pending prefix in place and streaming keeps ticks", (
   expect(streamed.pendingCount).toBe(page.pendingCount);
 });
 
+test("person-only counts survive a rail with no retained heads on either side", () => {
+  const earlier = PromptHeads.withPrefix(PromptHeads.EMPTY, 4, 1);
+  const later = PromptHeads.withPrefix(PromptHeads.EMPTY, 5, 3);
+  const read = minimapTurns(held(2), "count-only", undefined, undefined, earlier, 11, later);
+  expect(read.pendingCount).toBe(0);
+  const rows = turnRows(
+    read.turns,
+    0,
+    "count-only",
+    PromptHeads.persons(read.earlier!),
+    PromptHeads.persons(read.later!),
+  );
+  expect(rows.heldStart).toBe(3);
+  expect(rows.length).toBe(7);
+  expect(rows.at(3)).toBe(read.turns[0]);
+  expect(rows.at(-1)?.pending).toBe(true);
+});
+
 test("count-only prefixes keep retained earlier and later heads at stable rail indices", () => {
   const read = minimapTurns(held(2), "bounded-rail");
   const earlier = {

@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { EventRecord } from "./direct";
+import { PromptHeads } from "./promptHeads";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -57,7 +58,7 @@ function recordAt(sessionId: string, seq: number): EventRecord {
 }
 
 test("a reader scrolling up 4,100 pages and back down preserves logical prompt totals", async () => {
-  const { AcpmuxDirectClient, HELD_RECORDS, HELD_KEPT } = await import("./direct");
+  const { AcpmuxDirectClient, HELD_RECORDS, HELD_KEPT, MAX_HELD_PROMPT_HEADS } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const total = (PAGES + 20) * TURN;
   let target = "";
@@ -85,6 +86,7 @@ test("a reader scrolling up 4,100 pages and back down preserves logical prompt t
           };
         }
         if (method === "_acpmux/events" && params.sessionId === target) {
+          if (params.promptIndex === true) return { events: [], hasMore: false, lastSeq: total };
           const limit = Math.min(Number(params.limit ?? TURN), TURN);
           // Newest first before `beforeSeq`, as acpmux pages back.
           if (params.beforeSeq !== undefined) {
@@ -104,7 +106,7 @@ test("a reader scrolling up 4,100 pages and back down preserves logical prompt t
   const flush = () => {
     for (const run of frames.splice(0)) run();
   };
-  let snapshot: { rows: { id: string; kind: string; text?: string }[]; canLoadOlder?: boolean } = { rows: [] };
+  let snapshot: { rows: { id: string; kind: string; text?: string }[]; laterPrompts?: PromptHeads } = { rows: [] };
   const client = await AcpmuxDirectClient.connect(
     mockHost,
     (next) => (snapshot = next as unknown as typeof snapshot),
@@ -112,6 +114,11 @@ test("a reader scrolling up 4,100 pages and back down preserves logical prompt t
     () => new Chat() as unknown as WebSocket,
   );
   const held = () => (client as unknown as { events: EventRecord[] }).events;
+  const checkLater = () => {
+    const later = snapshot.laterPrompts ?? PromptHeads.EMPTY;
+    expect(PromptHeads.total(later)).toBe((total - held().at(-1)!.seq) / TURN);
+    expect(later.length).toBeLessThanOrEqual(MAX_HELD_PROMPT_HEADS);
+  };
   const window = client as unknown as {
     readerView?: () => readonly string[] | null;
     loadNewer?: () => Promise<void>;
@@ -130,17 +137,20 @@ test("a reader scrolling up 4,100 pages and back down preserves logical prompt t
     for (let page = 0; page < PAGES; page += 1) {
       await client.loadOlder(undefined, false, true);
       flush();
+      checkLater();
       most = Math.max(most, held().length);
     }
     // Every page passed came in above the reader, and the newest went.
     expect(held()[0]!.seq).toBeLessThanOrEqual(total - PAGES * TURN);
     expect(most).toBeLessThanOrEqual(bound);
     expect(snapshot.rows.length).toBeLessThan(bound);
+    expect(PromptHeads.total(snapshot.laterPrompts!)).toBeGreaterThan(MAX_HELD_PROMPT_HEADS);
     // The reader scrolls back down: the view is at the held rows' end, where each newer page lands below it.
     window.readerView = () => snapshot.rows.slice(-4).map((row) => row.id);
     for (let page = 0; page < 2 * PAGES && window.hasNewerLeft?.(); page += 1) {
       await window.loadNewer!();
       flush();
+      checkLater();
       most = Math.max(most, held().length);
     }
     expect(window.hasNewerLeft?.()).toBe(false);
