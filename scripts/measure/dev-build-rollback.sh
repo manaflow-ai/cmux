@@ -49,6 +49,7 @@ commit_of() {
 if [[ -n "$from" ]]; then
   quiet "$side" stop "$name" || true
   quiet "$side" make "$name" --from "$from" --spare
+  eval "$("$side" cli-env "$name")" || exit 3  # the copy's own CLI scope, before it launches
   quiet "$side" launch "$name" --parked
 fi
 marker_from="$(sed -n 's/^from=//p' "${CMUX_SIDE_ROOT:-$HOME/Library/Application Support/cmux-side}/$name/.side-instance")"
