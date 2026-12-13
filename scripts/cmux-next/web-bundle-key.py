@@ -21,6 +21,7 @@ manifest for the same sources.
 
 Usage: web-bundle-key.py ROOT [--stamp | --verify-stamp | --source | --outputs | --inputs | --routed | --checked]
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -163,6 +164,78 @@ def read_source(root, rel):
 
 
 _BATCH = {}
+_PREFETCHED = {}
+_STAGED = {}
+# Which named objects this clone lacks, never fetching (scripts/ci/git_tree.py's MISSING_ARGS).
+MISSING_ARGS = ("rev-list", "--objects", "--no-walk", "--filter=tree:1", "--ignore-missing", "--missing=print",
+                "--stdin")
+PREFETCH_SECONDS = 300
+
+
+def prefetch_blobs(root, rels):
+    """Fetch, in one request, the blobs of RELS (paths ROOT's index tracks) that a sparse blob-less checkout left off
+    disk and never fetched. Without it each `cat-file --batch` read of such a file was its own lazy fetch where git
+    ignores GIT_NO_LAZY_FETCH (before 2.44: the lane-host runners' 2.43), one round trip, one promisor pack and one
+    auto-gc each, and hot-verify's plan of cmux#80169 read webviews/ that way past its 600 s bound (2026-12-11).
+
+    Only the files imported_inputs reads, one wave of its walk at a time: the first version fetched every scanned
+    source of the whole index (16,104 blobs, web/, backend/, workers/ and webviews' tests included, where the walk
+    reads 4,438), 129 s of fetch and index-pack on a Mac, and cmux#77485's plan still ran past 600 s on the lane-host
+    runners twice (jobs 150315309803, 150388552444). Best effort: a failure leaves the lazy reads as they were."""
+    done = _PREFETCHED.setdefault(root, set())
+    rels = {rel for rel in rels if rel not in done}
+    done.update(rels)
+    if not rels:
+        return
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        # The promisor remote: extensions.partialClone (a `clone --filter`), else a remote.NAME.promisor (an
+        # `init` and `fetch --filter`, as the workflows' checkouts are made, sets only that).
+        remote = subprocess.run(["git", "-C", root, "config", "--get", "extensions.partialClone"],
+                                capture_output=True, text=True, timeout=30).stdout.strip()
+        if not remote:
+            listed = subprocess.run(["git", "-C", root, "config", "--bool", "--get-regexp", r"^remote\..*\.promisor$"],
+                                    capture_output=True, text=True, timeout=30).stdout.splitlines()
+            remote = next((key[len("remote."):-len(".promisor")] for key, _, value in
+                           (line.partition(" ") for line in listed) if value == "true"), "")
+        if not remote:
+            return
+        oids = set()
+        for rel, (mode, oid) in staged_blobs(root).items():
+            if rel in rels and mode in ("100644", "100755") and not os.path.isfile(os.path.join(root, rel)):
+                oids.add(oid)
+        if not oids:
+            return
+        probe = subprocess.run(["git", "-C", root, *MISSING_ARGS], input="".join(f"{o}\n" for o in sorted(oids)),
+                               capture_output=True, text=True, env=env, timeout=60)
+        if probe.returncode:
+            return
+        present = {line.split()[0] for line in probe.stdout.splitlines() if line and not line.startswith("?")}
+        missing = sorted(oids - present)
+        if not missing:
+            return
+        subprocess.run(["git", "-C", root, "-c", "fetch.negotiationAlgorithm=noop", "-c", "maintenance.auto=false",
+                        "-c", "gc.auto=0", "fetch", remote, "--no-tags", "--no-write-fetch-head",
+                        "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
+                       input="".join(f"{o}\n" for o in missing), capture_output=True, text=True, env=env,
+                       timeout=PREFETCH_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
+def staged_blobs(root):
+    """{path: (mode, blob id)} of ROOT's index, read once per ROOT."""
+    if root not in _STAGED:
+        out = {}
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            listed = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z"], capture_output=True, timeout=60)
+            for entry in listed.stdout.split(b"\0"):
+                meta, _, path = entry.partition(b"\t")
+                fields = meta.split()
+                if len(fields) == 3:
+                    out[os.fsdecode(path)] = (fields[0].decode(), fields[1].decode())
+        _STAGED[root] = out
+    return _STAGED[root]
 
 
 def index_blob(root, rel):
@@ -290,6 +363,8 @@ def imported_inputs(root):
              if rel.endswith(SCANNED_SUFFIXES) and not UNSCANNED.search(rel)]
     seen = set(queue)
     while queue:
+        if queue[-1] not in _PREFETCHED.get(root, ()) and not os.path.isfile(os.path.join(root, queue[-1])):
+            prefetch_blobs(root, queue)  # this wave's skipped files in one fetch, before any is read
         rel = queue.pop()
         text = read_source(root, rel)
         if text is None:
@@ -323,8 +398,86 @@ def imported_inputs(root):
     return sorted(found)
 
 
+# The generators the bundle build runs: the webviews scripts webviews/package.json's postinstall and build and
+# build-web-bundles.sh start, and the modules they import. One that reads outside webviews/ declares what in a
+# `// web-bundle-inputs: PATHSPEC ...` line (`none` for none), and those pathspecs join the source key, so the publish
+# job's sparse checkout carries them (it adds every --inputs path) and a change to one moves the key. cmux#79065's
+# gen-github-refs-wasm.mjs built cmux-tui crate cmux-github-refs in postinstall without it in the key: the sparse
+# checkout left the crate out and every publish run from 2026-12-10 06:47Z failed with ENOENT. undeclared_generators
+# finds a generator that climbs out of webviews/ with no such line (tests/test_web_bundle_generator_inputs.py).
+BUILD_RUNNERS = ("webviews/package.json", "scripts/cmux-next/build-web-bundles.sh")
+RUNNER_SCRIPTS = ("postinstall", "build")
+GENERATOR_RUN = re.compile(r"(?:^|[\s;&|(])(?:bun|node)\s+(scripts/[\w./-]+\.(?:mjs|js|ts))\b", re.M)
+DECLARED_INPUTS = re.compile(r"^\s*//\s*web-bundle-inputs:[ \t]*(.*)$", re.M)
+PARENT_LITERAL = re.compile(r"""["'`]((?:\.\./)*\.\.)/?["'`]""")
+
+
+def build_generators(root):
+    """{module: its text} for every webviews module the bundle build runs (BUILD_RUNNERS), with the modules it
+    imports (relative specifiers inside webviews/), as the index or the disk holds them."""
+    queue = []
+    for runner in BUILD_RUNNERS:
+        text = read_source(root, runner) or ""
+        if runner.endswith(".json"):
+            try:
+                scripts = json.loads(text).get("scripts") or {}
+            except ValueError:
+                scripts = {}
+            text = "\n".join(str(scripts.get(name) or "") for name in RUNNER_SCRIPTS)
+        queue += ["webviews/" + m.group(1) for m in GENERATOR_RUN.finditer(text)]
+    found = {}
+    while queue:
+        rel = queue.pop()
+        if rel in found:
+            continue
+        text = read_source(root, rel)
+        if text is None:
+            continue
+        found[rel] = text
+        for spec in specifiers(text):
+            target = os.path.normpath(os.path.join(os.path.dirname(rel), spec.split("?", 1)[0]))
+            if target.startswith("webviews/"):
+                path = resolve(root, target)
+                if path and path.endswith(SCANNED_SUFFIXES) and path not in found:
+                    queue.append(path)
+    return found
+
+
+def declared_inputs(text):
+    """The pathspecs a generator's `web-bundle-inputs:` lines name, or None when it has no such line."""
+    lines = DECLARED_INPUTS.findall(text)
+    if not lines:
+        return None
+    return [p for line in lines for p in line.split() if p != "none"]
+
+
+def generator_inputs(root):
+    """The pathspecs the bundle build's generators declare they read outside webviews/ (build_generators)."""
+    found = []
+    for text in build_generators(root).values():
+        for p in declared_inputs(text) or []:
+            if p not in found:
+                found.append(p)
+    return found
+
+
+def climbs_out(rel, text):
+    """Whether REL's TEXT names enough `..` segments to reach above webviews/ (counted over all its `..` literals:
+    `join(here, "..")` then `join(webviews, "..", "cmux-tui")` climbs one past the folder it started in)."""
+    depth = rel.count("/") - 1  # folders below webviews/
+    return sum(m.group(1).count("..") for m in PARENT_LITERAL.finditer(text)) > depth
+
+
+def undeclared_generators(root):
+    """The generators the bundle build runs that climb out of webviews/ (climbs_out) and declare nothing they read
+    there, so the source key and the publish job's sparse checkout may lack an input."""
+    return sorted(rel for rel, text in build_generators(root).items()
+                  if declared_inputs(text) is None and climbs_out(rel, text))
+
+
 def source_inputs(root):
-    return INPUTS + imported_inputs(root)
+    inputs = INPUTS + [p for p in generator_inputs(root) if p not in INPUTS]
+    return inputs + [p for p in imported_inputs(root) if p not in inputs]
 
 
 def gen_strings_catalogs(root):

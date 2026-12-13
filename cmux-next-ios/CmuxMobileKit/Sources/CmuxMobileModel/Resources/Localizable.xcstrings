@@ -358,6 +358,66 @@
         "ja": {"stringUnit": {"state": "translated", "value": "%@ でタスクを開始できませんでした。下書きに保存しました。"}}
       }
     },
+    "mobile.workspaceCreation.task.draftsNotUpdated": {
+      "comment": "New Task after Trust Folder: the task couldn't leave this iPhone's saved drafts, so it wasn't started (a relaunch would start it twice).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update this iPhone's saved drafts, so the task wasn't started."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die gespeicherten Entwürfe auf diesem iPhone konnten nicht aktualisiert werden, daher wurde die Aufgabe nicht gestartet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de mettre à jour les brouillons enregistrés sur cet iPhone, la tâche n’a donc pas été lancée."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron actualizar los borradores guardados en este iPhone, así que la tarea no se inició."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone に保存された下書きを更新できなかったため、タスクは開始されませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone에 저장된 초안을 업데이트할 수 없어 작업이 시작되지 않았습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更新此 iPhone 上保存的草稿，因此任务没有开始。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法更新此 iPhone 上儲存的草稿，因此任務沒有開始。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر تحديث المسودات المحفوظة على هذا الـ iPhone، لذا لم تبدأ المهمة."
+          }
+        }
+      }
+    },
     "mobile.workspaceCreation.task.mayHaveStarted": {
       "comment": "Toast: New Task's agent may already run on the Mac (its name), so the task is not handed back.",
       "extractionState": "manual",
@@ -2244,6 +2304,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@はオンラインですが、そのcmuxはまだ応答していません。応答するとワークスペースが読み込まれます。"
+          }
+        }
+      }
+    },
+    "mobile.folderTrust.notAsked": {
+      "comment": "A chat start refused for its folder's trust when the phone couldn't show the trust question: first argument the agent's name (Claude Code), second the folder's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ isn't trusted in %2$@ yet, so it didn't start."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist in %2$@ noch nicht vertrauenswürdig und wurde deshalb nicht gestartet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ n’est pas encore approuvé dans %2$@, il n’a donc pas démarré."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ aún no es de confianza en %2$@, así que no se inició."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は %2$@ でまだ信頼されていないため、開始しませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@은(는) 아직 %2$@에서 신뢰되지 않아 시작되지 않았습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 尚未在 %2$@ 中受信任，因此没有启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 尚未在 %2$@ 中受信任，因此沒有啟動。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ غير موثوق في %2$@ بعد، لذا لم يبدأ."
+          }
+        }
+      }
+    },
+    "mobile.folderTrust.notAsked.marked": {
+      "comment": "A chat start refused because the person marked the folder Don't Trust, when the phone couldn't show the trust question: first argument the folder's name, second the agent's name (Claude Code).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You marked %1$@ Don't Trust, so %2$@ didn't start."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du hast %1$@ als nicht vertrauenswürdig markiert, deshalb wurde %2$@ nicht gestartet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous avez marqué %1$@ comme Ne pas faire confiance, donc %2$@ n’a pas démarré."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcaste %1$@ como No confiar, así que %2$@ no se inició."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ を「信頼しない」に設定しているため、%2$@ は開始しませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@을(를) 신뢰 안 함으로 표시해서 %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你已将 %1$@ 标记为“不信任”，因此 %2$@ 没有启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你已將 %1$@ 標記為「不信任」，因此 %2$@ 沒有啟動。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اخترت عدم الوثوق بـ %1$@، لذا لم يبدأ %2$@."
           }
         }
       }

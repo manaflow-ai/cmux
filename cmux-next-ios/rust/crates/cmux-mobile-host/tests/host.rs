@@ -6,16 +6,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use cmux_mobile_host::config::{AcpmuxTarget, ServiceConfig};
+use cmux_mobile_host::config::{AcpmuxTarget, ChiefSocket, ServiceConfig};
 use cmux_mobile_host::control::Event;
 use cmux_mobile_host::host::{AnswerContext, IceSource, serve_signaling};
 use cmux_mobile_host::pairing::{
-    DeniedDevice, DeviceTrust, MacIdentity, Pairing, TrustedDevice, TunnelKeys, challenge_message,
-    challenge_message_v2, mac_proof_message, mac_proof_message_v2,
+    AskingRequest, DeniedDevice, DeviceTrust, MacIdentity, Pairing, TrustedDevice, TunnelKeys,
+    challenge_message, challenge_message_v2, mac_proof_message, mac_proof_message_v2,
 };
 use cmux_mobile_link::testing::{FakeOptions, FakeSignaling};
 use cmux_mobile_link::{
-    Channel, ChannelEvent, Connected, DialError, DialOptions, LinkConfig, SignalingClient, TransportKind,
+    Channel, ChannelEvent, Connected, DialError, DialOptions, LinkConfig, LinkError, SignalingClient,
+    TransportKind,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -32,6 +33,8 @@ struct Fixture {
     phone_id: String,
     /// Pairing on: the app's `devices` line and the events hostd emitted.
     trust: Option<tokio::sync::watch::Sender<Option<DeviceTrust>>>,
+    /// Pairing on: the app's `pair_asking` line (the requests its person is asked about).
+    asking: Option<tokio::sync::watch::Sender<Vec<AskingRequest>>>,
     events: Option<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Event>>>,
     mac_id: String,
     /// Pairing on: this Mac's identity key (`mac_identity`).
@@ -201,7 +204,10 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
     let browser_launches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let surface_inputs = fake_surface_source::Inputs::default();
     let services = ServiceConfig {
-        chief_socket: Some(sockets.path().join("chief.sock")),
+        chief_socket: Some(ChiefSocket {
+            path: sockets.path().join("chief.sock"),
+            app_acpmux: Some(sockets.path().join("acpmux.sock")),
+        }),
         tui_socket_dir: sockets.path().to_path_buf(),
         default_session: "main".into(),
         default_socket: None,
@@ -221,9 +227,10 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
     };
     let mut services = services;
     let mac_id = uuid::Uuid::new_v4().to_string();
-    let (mut trust, mut events, mut mac_key, mut activity) = (None, None, None, None);
+    let (mut trust, mut events, mut mac_key, mut activity, mut asking) = (None, None, None, None, None);
     if pairing {
         let (trust_tx, trust_rx) = tokio::sync::watch::channel(loaded.then(DeviceTrust::default));
+        let (asking_tx, asking_rx) = tokio::sync::watch::channel(Vec::new());
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
         let identity = MacIdentity::generate().unwrap();
         mac_key = Some(identity.public_key().to_owned());
@@ -236,6 +243,7 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
                 }),
             )
             .with_identity(tokio::sync::watch::channel(Some(identity)).1)
+            .with_asking(asking_rx)
             .with_activity({
                 let log = Arc::new(cmux_mobile_host::activity::Activity::memory());
                 activity = Some(Arc::clone(&log));
@@ -243,6 +251,7 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
             }),
         );
         trust = Some(trust_tx);
+        asking = Some(asking_tx);
         events = Some(tokio::sync::Mutex::new(events_rx));
     }
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
@@ -265,6 +274,7 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
         phone,
         phone_id,
         trust,
+        asking,
         events,
         mac_id,
         mac_key,
@@ -464,6 +474,7 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             "cloud-acpmux-v1",
             "needs-you-v1",
             "appearance-v1",
+            "daemon-deflate-stream-v1",
             "browser-stream-v1",
             "browser-video-track-v1",
             "surface-stream-v1",
@@ -555,20 +566,76 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .open("file-preview", serde_json::json!({"path": fixture.root.join("notes.md").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(json_frame(preview.recv().await), serde_json::json!({"size": 8}));
+    assert_eq!(json_frame(preview.recv().await)["size"], 8);
     assert_eq!(drain(&mut preview).await, (b"# hello\n".to_vec(), "eof".into()));
     let mut secret_preview = link
         .open("file-preview", serde_json::json!({"path": fixture.outside.join("secret").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(json_frame(secret_preview.recv().await), serde_json::json!({"size": 4}));
+    assert_eq!(json_frame(secret_preview.recv().await)["size"], 4);
     assert_eq!(drain(&mut secret_preview).await, (b"nope".to_vec(), "eof".into()));
     let empty_path = fixture.root.join("empty-preview.bin");
     std::fs::write(&empty_path, []).unwrap();
     let mut empty_preview =
         link.open("file-preview", serde_json::json!({"path": empty_path.to_str().unwrap()})).await.unwrap();
-    assert_eq!(json_frame(empty_preview.recv().await), serde_json::json!({"size": 0}));
+    assert_eq!(json_frame(empty_preview.recv().await)["size"], 0);
     assert_eq!(drain(&mut empty_preview).await, (Vec::new(), "eof".into()));
+
+    // A part of a file: a first screen, then the rest from where it stopped; an offset into
+    // a file that changed since starts over; a length of 0 is the header alone.
+    let long_path = fixture.root.join("long.txt");
+    let long: Vec<u8> = (0..200_000u32).map(|index| b'a' + (index % 26) as u8).collect();
+    std::fs::write(&long_path, &long).unwrap();
+    let long_arg = long_path.to_str().unwrap();
+    let mut first =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": "70000"})).await.unwrap();
+    let header = json_frame(first.recv().await);
+    assert_eq!(
+        (header["size"].as_u64(), header["offset"].as_u64(), header["length"].as_u64()),
+        (Some(200_000), Some(0), Some(70_000))
+    );
+    let modified = header["modified"].as_u64().unwrap();
+    assert!(modified > 0);
+    let (first_bytes, code) = drain(&mut first).await;
+    assert_eq!(code, "eof");
+    let mut rest = link
+        .open(
+            "file-preview",
+            serde_json::json!({"path": long_arg, "offset": "70000", "modified": modified.to_string()}),
+        )
+        .await
+        .unwrap();
+    let header = json_frame(rest.recv().await);
+    assert_eq!((header["offset"].as_u64(), header.get("length")), (Some(70_000), None));
+    let (rest_bytes, _) = drain(&mut rest).await;
+    assert!([first_bytes, rest_bytes].concat() == long, "the two parts are not the file");
+    let mut check =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": 0})).await.unwrap();
+    let header = json_frame(check.recv().await);
+    assert_eq!((header["size"].as_u64(), header["modified"].as_u64()), (Some(200_000), Some(modified)));
+    assert_eq!(drain(&mut check).await, (Vec::new(), "eof".into()));
+    // The tag is the same while the file is, and another once it was written again.
+    let tag = header["tag"].as_str().unwrap().to_owned();
+    assert!(!tag.is_empty());
+    // (Past one tick of a Linux filesystem's clock; APFS stamps to the nanosecond.)
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::write(&long_path, &long).unwrap();
+    let mut rewritten =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": 0})).await.unwrap();
+    assert_ne!(json_frame(rewritten.recv().await)["tag"], tag);
+    let _ = drain(&mut rewritten).await;
+    let modified = std::fs::metadata(&long_path).unwrap().modified().unwrap();
+    let modified =
+        u64::try_from(modified.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()).unwrap();
+    let mut stale = link
+        .open(
+            "file-preview",
+            serde_json::json!({"path": long_arg, "offset": 70_000, "modified": modified + 1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(json_frame(stale.recv().await)["offset"], 0);
+    assert!(drain(&mut stale).await.0 == long);
 
     // acpmux: one data frame per WebSocket message.
     let mut acp = link.open("acpmux", serde_json::json!({})).await.unwrap();
@@ -577,6 +644,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         Some(ChannelEvent::Data(data)) => {
             let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
             assert_eq!(value["echo"]["method"], "initialize");
+            // A phone draws no time breakdown: the host asks acpmux for none (`acpmux_lean.rs`).
+            assert_eq!(value["echo"]["params"]["_meta"]["acpmux"]["omitTimeBreakdown"], true);
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -597,7 +666,9 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     }
     let echoed: serde_json::Value = serde_json::from_slice(&echoed).unwrap();
     assert_eq!(echoed["echo"]["params"]["data"].as_str().map(str::len), Some(600_000));
-    let expected: serde_json::Value = serde_json::from_str(&big).unwrap();
+    // The host adds what it asks acpmux for on a phone's behalf (`acpmux_lean.rs`), nothing else.
+    let mut expected: serde_json::Value = serde_json::from_str(&big).unwrap();
+    expected["params"]["_meta"] = serde_json::json!({"acpmux": {"omitTimeBreakdown": true}});
     assert!(echoed["echo"] == expected, "fragmented ACP payload changed");
 
     // daemon: a phone's agent tab gets this Mac's host.
@@ -1028,6 +1099,117 @@ async fn an_upload_past_the_old_100_mib_cap_is_saved_whole() {
     assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
 }
 
+/// Opens `upload-resume` for `bytes` and reads the Mac's first frame: how much it holds. An
+/// upload whose earlier channel is still ending is `busy` for a moment.
+async fn open_resumable(
+    link: &cmux_mobile_link::Link,
+    id: &str,
+    name: &str,
+    bytes: &[u8],
+    hash: &str,
+) -> (Channel, u64) {
+    for _ in 0..200 {
+        let mut channel = link
+            .open(
+                "upload-resume",
+                serde_json::json!({"name": name, "size": bytes.len().to_string(), "id": id, "sha256": hash}),
+            )
+            .await
+            .unwrap();
+        let first = json_frame(channel.recv().await);
+        if let Some(offset) = first["offset"].as_u64() {
+            return (channel, offset);
+        }
+        assert_eq!(first["error"], "busy", "{first}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the upload stayed busy");
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A resumable upload cut at random places, by a closed channel or by a whole dropped link,
+/// goes on from what the Mac holds each time and is saved byte for byte; the answer a phone
+/// lost is given again without a second copy; bytes that are not the file's are never saved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resumable_upload_goes_on_after_drops_and_saves_the_same_bytes() {
+    let fixture = fixture(FakeOptions::default()).await;
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize
+    };
+    for round in 0..4 {
+        let bytes: Vec<u8> = (0..(700_000 + next() % 900_000)).map(|_| next() as u8).collect();
+        let hash = sha256_hex(&bytes);
+        let id = format!("resume-test-{round}");
+        let mut connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+        let mut resumed_from = Vec::new();
+        let reply = loop {
+            let (mut channel, offset) = open_resumable(&connected.link, &id, "clip.bin", &bytes, &hash).await;
+            let offset = usize::try_from(offset).unwrap();
+            resumed_from.push(offset);
+            // Most tries stop somewhere short of the end.
+            let last_try = resumed_from.len() > 5;
+            let stop = if last_try { bytes.len() } else { offset + next() % (bytes.len() - offset + 1) };
+            for chunk in bytes[offset..stop].chunks(64 * 1024) {
+                channel.send(Bytes::copy_from_slice(chunk)).await.unwrap();
+            }
+            if stop == bytes.len() {
+                let (reply, code) = drain(&mut channel).await;
+                assert_eq!(code, "eof", "{}", String::from_utf8_lossy(&reply));
+                break serde_json::from_slice::<serde_json::Value>(&reply).unwrap();
+            }
+            if next() % 2 == 0 {
+                channel.close("cancelled", "cut").await;
+            } else {
+                // The whole link goes, as on a network change; the next try is on a new one.
+                connected.link.close("cut");
+                connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial again");
+            }
+        };
+        // Each try went on from at least where the one before it began: nothing was sent twice
+        // from zero once the Mac held bytes.
+        assert!(resumed_from.windows(2).all(|pair| pair[0] <= pair[1]), "{resumed_from:?}");
+        assert_eq!(reply["size"].as_u64(), Some(bytes.len() as u64));
+        let path = std::path::PathBuf::from(reply["path"].as_str().unwrap());
+        assert!(std::fs::read(&path).unwrap() == bytes, "round {round}: saved bytes differ");
+
+        // The phone that never read that answer opens again: the same answer, no second file.
+        let (mut again, offset) = open_resumable(&connected.link, &id, "clip.bin", &bytes, &hash).await;
+        assert_eq!(offset, bytes.len() as u64);
+        let (reply_again, code) = drain(&mut again).await;
+        assert_eq!(code, "eof");
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&reply_again).unwrap(), reply);
+        let folder = path.parent().unwrap();
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1, "round {round}: one file in {folder:?}");
+    }
+
+    // Bytes that do not hash to what the phone said are dropped, and the next try starts at 0.
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let bytes = vec![7u8; 100_000];
+    let wrong = sha256_hex(b"something else");
+    let (mut channel, offset) =
+        open_resumable(&connected.link, "resume-test-wrong", "w.bin", &bytes, &wrong).await;
+    assert_eq!(offset, 0);
+    channel.send(Bytes::from(bytes.clone())).await.unwrap();
+    let (reply, code) = drain(&mut channel).await;
+    assert_eq!(code, "hash_mismatch", "{}", String::from_utf8_lossy(&reply));
+    let (_channel, offset) =
+        open_resumable(&connected.link, "resume-test-wrong", "w.bin", &bytes, &wrong).await;
+    assert_eq!(offset, 0);
+    // A name that is not an upload's is refused before any byte.
+    let mut bad = connected
+        .link
+        .open("upload-resume", serde_json::json!({"name": "x", "size": 1, "id": "../x", "sha256": wrong}))
+        .await
+        .unwrap();
+    assert_eq!(drain(&mut bad).await.1, "bad_request");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dials_without_a_stamped_user_are_refused() {
     let fixture = fixture(FakeOptions { omit_from_user_id: true, ..FakeOptions::default() }).await;
@@ -1143,7 +1325,7 @@ async fn an_older_phones_pairing_code_token_is_ignored() {
     let mut channel =
         auth_presenting(&connected.link, &fixture, &keys, &keys.identity, "pair", Some("no spaces allowed"))
             .await;
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
+    assert_eq!(json_frame(channel.recv().await), held());
     let request = fixture.events.as_ref().unwrap().lock().await.recv().await.unwrap();
     assert_eq!(
         request,
@@ -1181,7 +1363,7 @@ async fn a_token_alone_never_reaches_a_service_and_the_mac_approves_each_phone()
 
     // Unknown keys: hostd asks the app, the phone waits, the user allows.
     let mut channel = auth(link, &fixture, &keys, &keys.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
+    assert_eq!(json_frame(channel.recv().await), held());
     let request = fixture.events.as_ref().unwrap().lock().await.recv().await.unwrap();
     assert_eq!(
         request,
@@ -1225,7 +1407,7 @@ async fn a_token_alone_never_reaches_a_service_and_the_mac_approves_each_phone()
         approval_hex: rotated.approval_hex,
     };
     let mut channel = auth(&connected.link, &fixture, &rotated, &rotated.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
+    assert_eq!(json_frame(channel.recv().await), held());
     assert!(matches!(
         fixture.events.as_ref().unwrap().lock().await.recv().await,
         Some(Event::PairRequest { .. })
@@ -1243,7 +1425,7 @@ async fn a_token_alone_never_reaches_a_service_and_the_mac_approves_each_phone()
 
 /// Another of the person's Macs pairs through the same `auth`, is asked about as a Mac (never
 /// pre-approved by a pairing code, never matched by a phone's record), and then opens only what
-/// the app granted it; a removed machine loses its link's services at the next open.
+/// the app granted it; a removed machine's link is closed and the revocation recorded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_mac_opens_only_what_this_mac_granted_it() {
     use cmux_mobile_host::peer::{Grant, PeerKind};
@@ -1272,7 +1454,7 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     }));
     let token = "Zm9vYmFyLWJhel9xdXV4";
     let mut channel = auth_as(link, &fixture, &keys, &keys.identity, "pair", Some(token), "mac").await;
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
+    assert_eq!(json_frame(channel.recv().await), held());
     let request = fixture.events.as_ref().unwrap().lock().await.recv().await.unwrap();
     assert_eq!(
         request,
@@ -1326,10 +1508,16 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     echo.send(Bytes::from_static(b"hi")).await.unwrap();
     assert_eq!(echo.recv().await, Some(ChannelEvent::Data(Bytes::from_static(b"hi"))));
 
-    // Removed: nothing opens any more on the live link.
+    // Removed: the host ends the live link itself (#78035: a trust change closes it), so a
+    // removed Mac opens nothing on it.
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust::default()));
-    let mut gone = link.open("machine", serde_json::json!({})).await.unwrap();
-    assert_eq!(drain(&mut gone).await.1, "revoked");
+    tokio::time::timeout(Duration::from_secs(10), link.closed())
+        .await
+        .expect("the removed Mac's link closes");
+    assert!(
+        matches!(link.open("machine", serde_json::json!({})).await, Err(LinkError::Closed(_))),
+        "a removed Mac opens nothing on its closed link"
+    );
 
     // Activity has every pairing attempt and every request, allowed or refused.
     let logged: Vec<(String, String)> = fixture
@@ -1344,7 +1532,7 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     assert!(has("auth", "allowed"), "{logged:?}");
     assert!(has("file-preview", "not_granted"), "{logged:?}");
     assert!(has("machine", "allowed"), "{logged:?}");
-    assert!(has("machine", "revoked"), "{logged:?}");
+    assert!(has("link", "revoked"), "the revocation that closed the link is recorded: {logged:?}");
 }
 
 fn keys_like(keys: &PhoneKeys) -> PhoneKeys {
@@ -1361,7 +1549,7 @@ async fn a_phone_the_user_refused_is_closed_denied() {
     let keys = phone_keys();
     let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
     let mut channel = auth(&connected.link, &fixture, &keys, &keys.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
+    assert_eq!(json_frame(channel.recv().await), held());
     let _ = fixture.events.as_ref().unwrap().lock().await.recv().await;
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust {
         devices: vec![],
@@ -1404,7 +1592,7 @@ async fn channels_opened_after_auth_wait_for_it() {
     );
     let signature = hex(keys.identity.sign(&ring::rand::SystemRandom::new(), &message).unwrap().as_ref());
     channel.send(Bytes::from(serde_json::json!({"signature": signature}).to_string())).await.unwrap();
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
+    assert_eq!(json_frame(channel.recv().await), held());
     let _ = fixture.events.as_ref().unwrap().lock().await.recv().await;
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust {
         devices: vec![TrustedDevice {
@@ -1446,6 +1634,88 @@ async fn channels_opened_after_auth_wait_for_it() {
     assert_eq!(drain(&mut daemon).await.1, "unpaired");
 }
 
+/// What a waiting phone hears first: held while the app decides, not asked.
+fn held() -> serde_json::Value {
+    serde_json::json!({"pending": true, "asked": false})
+}
+
+/// The app's `pair_asking` entry for `keys` of the fixture's phone.
+fn asking_about(fixture: &Fixture, keys: &PhoneKeys) -> AskingRequest {
+    AskingRequest {
+        id: fixture.phone_id.clone(),
+        identity_key: keys.identity_hex.clone(),
+        approval_key: keys.approval_hex.clone(),
+        kind: cmux_mobile_host::peer::PeerKind::Phone,
+    }
+}
+
+/// A paired phone that reconnects while the app's list is not the one it holds yet (the Mac app
+/// just started and its stored list is still loading, or it re-pairs its own tag's phone by
+/// itself): the phone hears only that it is held, then `ok`, never that the person is asked. The
+/// phone said "Approve this iPhone" for those seconds (2026-12-09).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_the_app_lets_in_by_itself_is_never_told_it_is_asked() {
+    let fixture = fixture_with(FakeOptions::default(), true).await;
+    let keys = phone_keys();
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let mut channel = auth(&connected.link, &fixture, &keys, &keys.identity, "pair").await;
+    assert_eq!(json_frame(channel.recv().await), held());
+    assert!(matches!(
+        fixture.events.as_ref().unwrap().lock().await.recv().await,
+        Some(Event::PairRequest { .. })
+    ));
+    // Another phone's prompt comes and goes meanwhile: this phone hears nothing of it.
+    let other = phone_keys();
+    fixture.asking.as_ref().unwrap().send_replace(vec![
+        AskingRequest {
+            id: "another-phone".into(),
+            identity_key: other.identity_hex.clone(),
+            approval_key: other.approval_hex.clone(),
+            kind: cmux_mobile_host::peer::PeerKind::Phone,
+        },
+        // A machine's ask under this phone's id and keys is not this phone's.
+        AskingRequest { kind: cmux_mobile_host::peer::PeerKind::Mac, ..asking_about(&fixture, &keys) },
+    ]);
+    // hostd sees that set before the list comes: this phone hears nothing of it.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), channel.recv()).await.is_err(),
+        "another device's ask told this phone something"
+    );
+    // The app's list is in, with this phone: served, and the next frame is `ok`.
+    fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));
+}
+
+/// A phone the Mac genuinely asks about (new, or removed and asking again): held at once, then
+/// asked once the app puts its request before the person, then `ok` after Allow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_the_app_asks_about_is_told_so_once() {
+    let fixture = fixture_with(FakeOptions::default(), true).await;
+    let keys = phone_keys();
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let mut channel = auth(&connected.link, &fixture, &keys, &keys.identity, "pair").await;
+    assert_eq!(json_frame(channel.recv().await), held());
+    let _ = fixture.events.as_ref().unwrap().lock().await.recv().await;
+    fixture.asking.as_ref().unwrap().send_replace(vec![asking_about(&fixture, &keys)]);
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true, "asked": true}));
+    // The same set again says nothing new; Allow lets it in.
+    fixture.asking.as_ref().unwrap().send_replace(vec![asking_about(&fixture, &keys)]);
+    fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
+    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));
+
+    // A link that opens while the person is already asked (the phone came back while the
+    // prompt is up) hears asked at once, without a held frame first.
+    // Its approval key is new (so the Mac asks again); `keys.identity` still signs.
+    let fresh = PhoneKeys {
+        identity: p256(),
+        identity_hex: keys.identity_hex.clone(),
+        approval_hex: phone_keys().approval_hex,
+    };
+    fixture.asking.as_ref().unwrap().send_replace(vec![asking_about(&fixture, &fresh)]);
+    let mut again = auth(&connected.link, &fixture, &fresh, &keys.identity, "pair").await;
+    assert_eq!(json_frame(again.recv().await), serde_json::json!({"pending": true, "asked": true}));
+}
+
 fn trusting(fixture: &Fixture, keys: &PhoneKeys) -> DeviceTrust {
     DeviceTrust {
         devices: vec![TrustedDevice {
@@ -1481,7 +1751,7 @@ async fn after_a_refusal_new_keys_for_that_phone_ask_nothing() {
     let keys = phone_keys();
     let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
     let mut channel = auth(&connected.link, &fixture, &keys, &keys.identity, "pair").await;
-    assert_eq!(json_frame(channel.recv().await), serde_json::json!({"pending": true}));
+    assert_eq!(json_frame(channel.recv().await), held());
     let _ = fixture.events.as_ref().unwrap().lock().await.recv().await;
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust {
         devices: vec![],
@@ -1819,7 +2089,7 @@ async fn a_file_past_the_old_64_mib_cap_streams_whole_in_bounded_chunks() {
         let mut channel =
             connected.link.open(service, serde_json::json!({"path": path.to_str().unwrap()})).await.unwrap();
         if service == "file-preview" {
-            assert_eq!(json_frame(channel.recv().await), serde_json::json!({"size": size}));
+            assert_eq!(json_frame(channel.recv().await)["size"], size);
         }
         let mut hasher = Sha256::new();
         let (mut received, mut largest): (u64, usize) = (0, 0);

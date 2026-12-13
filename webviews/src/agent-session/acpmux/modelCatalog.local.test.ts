@@ -348,6 +348,10 @@ test("Grok, Copilot and OpenRouter have picker models without a local installati
   older.harnesses.find(({ id }) => id === "grok")!.models = [];
   const catalog = readModelCatalog(older)!;
   const picker = buildPickerCatalog({ catalog, acpmux: [] });
+  const { harnessRows } = await import("./harnesses/harnessRows");
+  const grok = harnessRows(picker, [], {}).find((row) => row.harness === "grok");
+  expect(grok?.status).toBe("notInstalled");
+  expect(grok?.install).toContain("https://x.ai/cli/unified/install.sh");
   for (const [id, model] of [
     ["grok", "grok-build-0.1"],
     ["github-copilot", "github-copilot/gpt-5-mini"],
@@ -381,10 +385,22 @@ test("Codex release additions stay disabled until the running provider reports t
   expect(picker(preview, model)?.unavailable).toBeUndefined();
   expect(picker({ id: model })).toMatchObject({ id: model });
   expect(picker({ id: model })?.unavailable).toBeUndefined();
+
+  // A greyed-out unavailable release preview must not fold the user's working model into "More models".
+  const { olderInMenu } = await import("./relevantModels");
+  const working = { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", family: "Astra" };
+  const greyedOut = {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    family: "Astra",
+    unavailable: "Included in Codex 0.177.3. Update Codex to check availability for this account.",
+  };
+  expect(olderInMenu([working, greyedOut]).has(working)).toBe(false);
 });
 
-// Issue 57125: Antigravity is agy's own list (no catalog row adds or hides one) under the Gemini mark.
-test("the Antigravity picker shows agy's reported models with the Gemini mark", async () => {
+// Antigravity is agy's own list (no catalog row adds or hides one) under the Antigravity mark,
+// while Gemini CLI and Gemini models keep the Gemini mark.
+test("the Antigravity picker shows agy's reported models with the Antigravity mark", async () => {
   const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
   const { agentBrand } = await import("../shared/agentBrand");
   expect(BUNDLED_MODEL_CATALOG.harnesses.some(({ id }) => id === "antigravity")).toBe(false);
@@ -397,15 +413,16 @@ test("the Antigravity picker shows agy's reported models with the Gemini mark", 
     { id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
   ];
   const acpmux = mergeModelCatalog(
-    { harnesses: [{ id: "antigravity", name: "Antigravity", icon: "gemini" }] },
+    { harnesses: [{ id: "antigravity", name: "Antigravity", icon: "antigravity" }] },
     { harnesses: [{ harness: "antigravity", models: reported }] },
   );
   const agy = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux }).harnesses.find(
     ({ id }) => id === "antigravity",
   )!;
-  expect(agy.brand).toBe("gemini");
+  expect(agy.brand).toBe("antigravity");
   expect(agy.models.map(({ id }) => id)).toEqual(reported.map(({ id }) => id));
-  for (const id of ["antigravity", "agy", "antigravity-acp"]) expect(agentBrand(id)).toBe("gemini");
+  for (const id of ["antigravity", "agy", "antigravity-acp"]) expect(agentBrand(id)).toBe("antigravity");
+  for (const id of ["gemini", "gemini-cli"]) expect(agentBrand(id)).toBe("gemini");
 });
 
 // Issue 77108: Kiro Code (kiro-cli) is a first-class harness in the model picker both before and after install.

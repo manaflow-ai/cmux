@@ -140,7 +140,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Kill { session, purge, now, condition, close } => {
+        Command::Kill { session, purge, now, all_hosts, condition, close } => {
             let client = connect(true).await?;
             // An older daemon would ignore the condition and stop a busy session.
             if condition.if_idle && !client.daemon_lists(crate::hub::stop_if_idle::FEATURE) {
@@ -153,6 +153,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 .into());
             }
             let id = crate::resolve::control_id(&client, &session).await?;
+            if purge && !all_hosts {
+                crate::resolve::refuse_shared_purge(&client, &session, &id).await?;
+            }
             let mut params = json!({"sessionId": id, "purge": purge});
             // A delete keeps the chat 7 days, restorable, unless `--now` (`hub/soft_delete.rs`).
             // An older daemon ignores `grace` and deletes at once; the line below says which.
@@ -378,11 +381,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::RestartAgent { session, cwd } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let mut params = json!({"sessions": [id]});
-            if let Some(cwd) = cwd {
-                let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
-                crate::surge_triage::set_key(&mut params, "cwd", json!(cwd.to_string_lossy()));
-            }
+            let params = restart_params(&id, cwd)?;
             let v = client.request(method::MUX_SESSIONS_RESTART_HARNESS, params).await?;
             if json_out {
                 print_json(&v);
@@ -792,30 +791,23 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             answer_permission(&session, None, Answer::Deny, json_out).await
         }
         Command::Answer { session, answer } => answer_question(&session, &answer, json_out).await,
-        Command::Place { session, on, reason, wait } => {
+        Command::Place { session, on, reason: _, wait: _ } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let mut p = json!({"sessionId": id, "on": on});
-            if let Some(r) = reason {
-                p["reason"] = json!(r);
-            }
-            if wait {
-                p["wait"] = json!(true);
-            }
-            let v = client.request(method::MUX_CHAT_MOVE, p).await?;
+            let Some(place) = crate::chat_place::Place::parse(&on) else {
+                anyhow::bail!("--on takes local or cloud, not {on}");
+            };
+            // The move answers once the chat has landed, so `--wait` is what it always does.
+            let v = crate::chat_place::move_now(&id, place).await;
             if json_out {
                 print_json(&v);
-            } else {
-                let to = v["to"].as_str().unwrap_or("?");
-                match v["status"].as_str() {
-                    Some("moved") => println!("moved {id} to {to}"),
-                    Some("moving") => println!("moving {id} to {to}"),
-                    Some("already") => println!("{id} already runs {to}"),
-                    Some("failed") => {
-                        println!("not moved: {}", v["error"].as_str().unwrap_or_default())
-                    }
-                    _ => println!("not moved: {v}"),
-                }
+            }
+            let to = v["to"].as_str().unwrap_or("?");
+            if v["status"] != "moved" {
+                anyhow::bail!("not moved to {to}: {}", v["error"].as_str().unwrap_or_default());
+            }
+            if !json_out {
+                println!("moved {id} to {to}");
             }
             Ok(())
         }
@@ -1993,4 +1985,49 @@ fn echo_line(v: &Value) -> String {
         f("openMs"),
         if paths.is_empty() { "no kept circuit".to_owned() } else { paths.join(", ") }
     )
+}
+
+/// The `restart_harness` request for chat `id`. A chat on another machine (`HOST/ID`) is named by
+/// `sessionId`, the key the daemon forwards by (`peer_forward::session_key`), so its owner restarts
+/// it and applies `--cwd` there; `sessions` rides along empty so an older owner restarts nothing.
+/// Its `--cwd` must be absolute: resolved against this shell it would name the wrong machine's folder.
+pub(crate) fn restart_params(id: &str, cwd: Option<std::path::PathBuf>) -> Result<Value> {
+    let remote = id.contains('/');
+    let mut params =
+        if remote { json!({"sessions": [], "sessionId": id}) } else { json!({"sessions": [id]}) };
+    if let Some(cwd) = cwd {
+        if remote && !cwd.is_absolute() {
+            let host = id.split('/').next().unwrap_or("its machine");
+            return Err(anyhow!("--cwd {} must be an absolute path on {host}", cwd.display()));
+        }
+        let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
+        crate::surge_triage::set_key(&mut params, "cwd", json!(cwd.to_string_lossy()));
+    }
+    Ok(params)
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod restart_params_tests {
+    use super::*;
+
+    #[test]
+    fn a_local_chat_is_named_in_sessions_with_its_cwd() {
+        let p = restart_params("abc", Some("/w/x".into())).unwrap();
+        assert_eq!(p, json!({"sessions": ["abc"], "cwd": "/w/x"}));
+    }
+
+    #[test]
+    fn a_remote_chat_is_routed_by_session_id_and_keeps_its_cwd() {
+        let p = restart_params("peer-a/abc", Some("/w/x".into())).unwrap();
+        assert_eq!(p["sessionId"], "peer-a/abc");
+        assert_eq!(p["cwd"], "/w/x");
+        assert_eq!(p["sessions"], json!([]));
+        assert_eq!(crate::server::session_key(&p).unwrap(), "peer-a/abc");
+    }
+
+    #[test]
+    fn a_relative_cwd_for_a_remote_chat_is_refused() {
+        assert!(restart_params("peer-a/abc", Some("rel/x".into())).is_err());
+        assert!(restart_params("peer-a/abc", None).is_ok());
+    }
 }

@@ -416,14 +416,54 @@ import Testing
         #expect(calls[2].1["configId"]?.stringValue == "fast-mode" && calls[2].1["value"]?.stringValue == "on")
     }
 
+    /// Not sent, and not dropped without a word (T45 fix-forward): each comes back as a note the
+    /// chat shows, naming the pick.
     @Test func whatTheMacDoesNotOfferIsNeverSent() async {
         let sent = Sent()
         // Max is not Haiku's (it lists none: the effort option's Low only); a mode the agent does
         // not report and unknown options go.
         let start = AgentChatStart(harness: "claude", model: "haiku", effort: "max", mode: "yolo",
                                    options: ["fast-mode": "turbo", "sandbox": "off"])
-        await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { try await sent.send($0, $1) }
+        let notes = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { try await sent.send($0, $1) }
         #expect(await sent.calls.isEmpty)
+        // Each by the name the person saw for it where the Mac lists one (T45 review of #75803: the
+        // notes showed raw ids), else as it was picked.
+        #expect(notes == ["effort Max", "mode yolo", "Fast mode turbo", "sandbox off"].map {
+            LiveWorkspaceCreationBackend.pickNotListed($0, agent: "Claude Code")
+        })
+        #expect(notes.first == "Couldn't apply effort Max: Claude Code on this Mac doesn't offer it now.")
+    }
+
+    /// Review of #75803 at bb223349: a note names a pick as the pickers showed it (the Mac's own
+    /// names: "Bypass permissions", "Fast mode: On"), also when the chat's agent doesn't list it but
+    /// another of the Mac's agents does; an id the Mac names nowhere stays as it was picked.
+    @Test func aNoteNamesThePickAsThePersonSawIt() async {
+        let named = AgentHarnessChoice(
+            id: "codex", name: "Codex", family: "codex",
+            models: [AgentModelChoice(id: "gpt", name: "GPT", efforts: ["low"])], defaultModel: "gpt",
+            reportedModes: [AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions")],
+            effortOption: AgentConfigChoice(id: "reasoning_effort", name: "Reasoning", choices: [AgentSettingChoice(id: "xhigh", name: "Extra high")]),
+            configOptions: [AgentConfigChoice(id: "fast-mode", name: "Fast mode", choices: [AgentSettingChoice(id: "turbo", name: "Turbo")])])
+        let haiku = AgentHarnessChoice(
+            id: "claude", name: "Claude Code", family: "claude", models: [AgentModelChoice(id: "haiku", name: "Haiku")],
+            defaultModel: "haiku", reportedModes: [AgentSettingChoice(id: "default", name: "Default")])
+        let catalog = AgentCatalog(harnesses: [haiku, named])
+        let start = AgentChatStart(harness: "claude", model: "haiku", effort: "xhigh", mode: "bypassPermissions",
+                                   options: ["fast-mode": "turbo", "sandbox": "off"])
+        let notes = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: haiku, catalog: catalog) { _, _ in }
+        #expect(notes == ["effort Extra high", "mode Bypass permissions", "Fast mode Turbo", "sandbox off"].map {
+            LiveWorkspaceCreationBackend.pickNotListed($0, agent: "Claude Code")
+        })
+        #expect(LiveWorkspaceCreationBackend.pickNames(start, names: .init(haiku, catalog: catalog))
+                == ["effort Extra high", "mode Bypass permissions", "Fast mode Turbo", "sandbox off"], "a new tab's picks the Mac didn't list")
+        #expect(!notes.contains { $0.contains("bypassPermissions") || $0.contains("xhigh") || $0.contains("fast-mode") })
+    }
+
+    /// Picks the agent lists leave nothing to say.
+    @Test func offeredPicksLeaveNoNote() async {
+        let start = AgentChatStart(harness: "claude", model: "opus", effort: "max", mode: "plan", options: ["fast-mode": "on"])
+        let notes = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { _, _ in }
+        #expect(notes.isEmpty)
     }
 
     /// T45: the mode the person picked goes to the new chat, Bypass permissions and Accept edits
