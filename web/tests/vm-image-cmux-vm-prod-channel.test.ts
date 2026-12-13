@@ -81,8 +81,9 @@ describe("environments", () => {
     for (const mode of ["bake", "repro"]) expect(environmentFor(bakeWf.jobs.bake!.environment, { mode })).toBe("cmux-next-vm-image-dev");
     expect(envName(bakeWf.jobs["first-build-before"]!.environment)).toBe("cmux-next-vm-image-dev");
     expect(bakeWf.jobs.bake!.needs).toBe("prod-gate");
-    expect(bakeWf.jobs.bake!.if).toBe("${{ !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}");
-    expect(bakeWf.jobs["prod-gate"]!.if).toBe("inputs.mode == 'prod-copy'");
+    // #79726: a fork's pull_request_target starts no bake.
+    expect(bakeWf.jobs.bake!.if).toBe("${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}");
+    expect(bakeWf.jobs["prod-gate"]!.if).toBe("${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.mode == 'prod-copy' }}");
   });
 
   test("no job names the production environment except the two gated ones", () => {
