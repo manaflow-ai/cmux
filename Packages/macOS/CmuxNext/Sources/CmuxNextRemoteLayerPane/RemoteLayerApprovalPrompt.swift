@@ -56,7 +56,7 @@ public final class RemoteLayerApprovalPrompt {
     /// and no click adds.
     public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
     /// How long a question waits for an answer.
-    var lifetime: Duration = .seconds(300)
+    var lifetime: Duration = RemoteLayerControlMethods.personWait - .seconds(20)
     /// How long a decline answers a program's repeat of the same question.
     var declineMemory: Duration = .seconds(120)
 

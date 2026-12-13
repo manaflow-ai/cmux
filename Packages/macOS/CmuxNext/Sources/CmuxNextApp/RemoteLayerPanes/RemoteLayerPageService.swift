@@ -51,7 +51,7 @@ final class RemoteLayerPageService: InternalPageProvider {
             services.windows.active?.focusedPane ?? services.windows.controllers.first?.focusedPane
         }
         guard let pane else { return ["error": "no pane"] }
-        let focus = (params["focus"] as? Bool) != false
+        let focus = (params["focus"] as? Bool) == true
         let key = LocalPageTab.makeKey(.remoteLayer)
         panes.prepare(key, source: source)
         let window = services.windowController(showing: pane)

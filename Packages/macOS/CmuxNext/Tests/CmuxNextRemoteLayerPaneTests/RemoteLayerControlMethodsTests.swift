@@ -1,4 +1,6 @@
+import CmuxNextControl
 @testable import CmuxNextRemoteLayerPane
+import CmuxNextSettings
 import Darwin
 import Foundation
 import Testing
@@ -70,5 +72,21 @@ struct RemoteLayerControlMethodsTests {
         let refusal = await RemoteLayerControlMethods.admit(.launch(path: script, arguments: []), panes: panes, asker: nil)
         #expect(refusal?["code"] as? String == "not_signed")
         #expect(card.shown.isEmpty)
+    }
+
+    /// A refusal is a control error, so `cmux helper` exits non-zero and MCP fails the call; a plain reply is not.
+    @Test func aRefusalIsAControlErrorWithItsCode() throws {
+        #expect(throws: ControlError.self) { try RemoteLayerControlMethods.answer(["error": "the person did not add /x", "code": "declined"]) }
+        do {
+            _ = try RemoteLayerControlMethods.answer(["error": "the person did not add /x", "code": "declined"])
+        } catch let error as ControlError {
+            #expect(error.code == "declined")
+        }
+        #expect(try RemoteLayerControlMethods.answer(["tab": "k"]) == .object(["tab": .string("k")]))
+    }
+
+    /// The card gives up before the request's deadline, so the caller always hears the answer.
+    @Test func theCardEndsBeforeTheCallersDeadline() {
+        #expect(RemoteLayerApprovalPrompt().lifetime < RemoteLayerControlMethods.personWait)
     }
 }

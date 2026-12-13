@@ -205,10 +205,13 @@ The SDK does all of this. A helper in another language can skip it and still wor
 
 ## Opening a pane
 
-Panes are opened over cmux's control socket (one JSON request per line, as every control method). From a shell, a development build's `cmux app call METHOD 'JSON'` sends one; Release builds have no `cmux` verb for these methods yet, so a person opens a helper from an empty pane's "Choose Helper..." button.
+Panes are opened over cmux's control socket (one JSON request per line, as every control method). From a shell,
+`cmux helper open PATH` (and `cmux helper add`, `list`, `remove`, `reload`, `check`, `state`, `tree`, `restart`,
+`quit`) sends one, as MCP's `app_helper_*` tools do; `cmux app call METHOD 'JSON'` sends any method. A person also
+opens a helper from an empty pane's "Choose Helper..." button.
 
-**`remoteLayer.open`** opens a new pane tab after the selected tab of a pane. It returns `{"tab": KEY}` or
-`{"error": ..., "code": ...}`. A helper the person has not added is asked about first, on cmux's approval card, and the
+**`remoteLayer.open`** opens a new pane tab after the selected tab of a pane. It returns `{"tab": KEY}`, or fails with a
+control error whose `code` says why (the CLI exits non-zero). A helper the person has not added is asked about first, on cmux's approval card, and the
 call waits for their answer (see [Which helpers cmux shows](#which-helpers-cmux-shows)): `code` is `declined`,
 `timed_out` or `not_signed` when no tab opens. Parameters, checked in this order:
 
@@ -219,7 +222,7 @@ call waits for their answer (see [Which helpers cmux shows](#which-helpers-cmux-
 | `sample: true` | Start the sample helper. Only development builds carry it. |
 | `empty: true` | An empty pane with a "Choose Helper..." button. |
 | `pane` | The pane to open in (optional; default the focused pane of the active window). |
-| `focus` | Whether to focus the new tab (optional; default true). |
+| `focus` | Whether to focus the new tab (optional; default false: a program never moves the person's focus unasked). |
 
 ```sh
 cmux app call remoteLayer.open '{"path": "~/bin/my-helper", "args": ["--theme", "auto"]}'
@@ -234,7 +237,7 @@ The helpers the person added, and reading and driving panes:
 
 | Method | Parameters | What it does |
 | --- | --- | --- |
-| `remoteLayer.helpers.add` | `path` | Asks the person to add the helper on cmux's approval card and waits: `{"added": true}` only after their click. |
+| `remoteLayer.helpers.add` | `path` | Asks the person to add the helper on cmux's approval card and waits: `{"added": true}` only after their click, else it fails with `declined` or `timed_out`. |
 | `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at}]}`. |
 | `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. |
 | `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
@@ -324,7 +327,7 @@ any of them add itself.
   asked, from a cmux terminal"), and what it gets. Add takes only the person's own click: not Return, not an
   Accessibility press, not a click another process posts, not one begun just as the card appeared. The card is left
   out of screenshots, recordings, screen sharing and agents' captures. A program asking again about code the person
-  just declined gets no for two minutes, without a card. A question no one answers ends after five minutes.
+  just declined gets no for two minutes, without a card. A question no one answers ends after three minutes, before the request's own deadline.
 - **A new build of a helper built on this Mac runs in Preview.** An agent rebuilding its helper needs no click: the
   pane (or a new one `remoteLayer.open` opens) starts the new build, it draws, and an agent can read and drive it. None of the person's input reaches it
   (keys, text, clicks, scrolls, drags, paste, VoiceOver presses), and a strip cmux draws over the pane says so, with

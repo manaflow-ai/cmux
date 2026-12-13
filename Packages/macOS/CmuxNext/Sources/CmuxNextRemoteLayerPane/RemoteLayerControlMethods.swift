@@ -11,6 +11,11 @@ public import Foundation
 /// pid, never from the request. A new build of a helper built on this Mac runs in Preview, which none of the person's
 /// input reaches, until they click Use This Build on it.
 public enum RemoteLayerControlMethods {
+    /// How long `remoteLayer.open` and `remoteLayer.helpers.add` may wait for the person's answer on the card, as an
+    /// action that waits for a person (`ActionDescriptor.personDeadline`); the card gives up first
+    /// (``RemoteLayerApprovalPrompt/lifetime``), so the caller always hears its answer.
+    public static let personWait: Duration = .seconds(200)
+
     /// `caller`: the process on a call's connection. `open`: opens an admitted helper's tab where the App puts tabs.
     public static func make(_ panes: RemoteLayerPanes, appBundle: URL, caller: @escaping @Sendable (ControlCall) async -> ControlCallerProcess?,
                             open: @escaping @MainActor @Sendable ([String: Any], RemoteLayerHelperSource?) -> [String: Any]) -> [ControlMethod] {
@@ -18,47 +23,48 @@ public enum RemoteLayerControlMethods {
             .async("remoteLayer.open") { call in
                 let params = call.params.mapValues(\.foundationObject)
                 let source: RemoteLayerHelperSource?
-                do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return reply(["error": "\(error)"]) }
-                if let source, let refusal = await admit(source, panes: panes, asker: await caller(call)) { return reply(refusal) }
-                return await opened(open, call, source)
-            },
+                do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return try answer(["error": "\(error)"]) }
+                if let source, let refusal = await admit(source, panes: panes, asker: await caller(call)) { return try answer(refusal) }
+                return try await opened(open, call, source)
+            }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.add") { call in
-                guard let path = call.params["path"]?.stringValue else { return reply(["error": "pass path"]) }
+                guard let path = call.params["path"]?.stringValue else { return try answer(["error": "pass path", "code": "invalid_params"]) }
                 let check = await panes.check(path: path)
-                guard let signer = check.signer else { return reply(["error": check.problem ?? "not signed", "added": false]) }
-                if check.isAdded { return reply(["added": true, "already": true]) }
-                let answer = await panes.ask(signer, changed: check.changed, requester: requester(await caller(call)))
-                return reply(["added": answer == .added, "answer": answer.rawValue])
-            },
+                guard let signer = check.signer else { return try answer(["error": check.problem ?? "not signed", "added": false]) }
+                if check.isAdded { return try answer(["added": true, "already": true]) }
+                let said = await panes.ask(signer, changed: check.changed, requester: requester(await caller(call)))
+                if said != .added { return try answer(["error": "the person did not add \(signer.path)", "code": said.rawValue, "added": false]) }
+                return try answer(["added": true, "answer": said.rawValue])
+            }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.list") { _ in
-                reply(["helpers": await panes.approvals.all().map(RemoteLayerHelperApprovals.json)])
+                try answer(["helpers": await panes.approvals.all().map(RemoteLayerHelperApprovals.json)])
             },
             .async("remoteLayer.helpers.remove") { call in
-                guard let query = call.params["helper"]?.stringValue else { return reply(["error": "pass helper"]) }
-                guard let removed = await panes.approvals.remove(query) else { return reply(["error": "no added helper \(query)"]) }
+                guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
+                guard let removed = await panes.approvals.remove(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
                 // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
                 let stopped = await panes.restartTabs(showing: removed.path)
-                return reply(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])
+                return try answer(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])
             },
             .async("remoteLayer.helpers.reload") { call in
                 // Grants nothing: a new build of a helper built on this Mac starts in Preview until the person uses it.
-                guard let query = call.params["helper"]?.stringValue else { return reply(["error": "pass helper"]) }
-                guard let (helper, restarted) = await panes.reload(query) else { return reply(["error": "no added helper \(query)"]) }
-                return reply(["helper": RemoteLayerHelperApprovals.json(helper), "restarted_tabs": restarted])
+                guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
+                guard let (helper, restarted) = await panes.reload(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
+                return try answer(["helper": RemoteLayerHelperApprovals.json(helper), "restarted_tabs": restarted])
             },
             .async("remoteLayer.helpers.check") { call in
-                if let path = call.params["path"]?.stringValue { return reply(await panes.check(path: path).json) }
-                if let socket = call.params["socket"]?.stringValue { return reply(await panes.check(socket: socket).json) }
-                return reply(["error": "pass path or socket"])
+                if let path = call.params["path"]?.stringValue { return try answer(await panes.check(path: path).json) }
+                if let socket = call.params["socket"]?.stringValue { return try answer(await panes.check(socket: socket).json) }
+                return try answer(["error": "pass path or socket", "code": "invalid_params"])
             },
-            .mainActor("remoteLayer.state") { call in .value(reply(panes.state(tab: call.params["tab"]?.stringValue))) },
-            .mainActor("remoteLayer.tree") { call in .value(reply(tab(call, panes.tree(tab:)))) },
-            .mainActor("remoteLayer.restart") { call in .value(reply(tab(call, panes.restart(tab:)))) },
+            .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
+            .mainActor("remoteLayer.tree") { call in .value(try answer(tab(call, panes.tree(tab:)))) },
+            .mainActor("remoteLayer.restart") { call in .value(try answer(tab(call, panes.restart(tab:)))) },
             // Quits the tab's helper and leaves the tab, which offers to start it again (`cmux tab close` closes it).
-            .mainActor("remoteLayer.quit") { call in .value(reply(tab(call, panes.quit(tab:)))) },
+            .mainActor("remoteLayer.quit") { call in .value(try answer(tab(call, panes.quit(tab:)))) },
         ]
         #if DEBUG
-        methods.append(.mainActor("debug.remote_layer") { call in .value(reply(panes.debug(call.params.mapValues(\.foundationObject)))) })
+        methods.append(.mainActor("debug.remote_layer") { call in .value(try answer(panes.debug(call.params.mapValues(\.foundationObject)))) })
         #endif
         return methods
     }
@@ -85,8 +91,8 @@ public enum RemoteLayerControlMethods {
 
     /// The admitted helper's tab, opened on the main actor: one tab per call.
     private static func opened(_ open: @MainActor @Sendable ([String: Any], RemoteLayerHelperSource?) -> [String: Any], _ call: ControlCall,
-                               _ source: RemoteLayerHelperSource?) -> JSONValue {
-        reply(open(call.params.mapValues(\.foundationObject), source))
+                               _ source: RemoteLayerHelperSource?) throws -> JSONValue {
+        try answer(open(call.params.mapValues(\.foundationObject), source))
     }
 
     private static func tab(_ call: ControlCall, _ body: @MainActor (String) -> [String: Any]) -> [String: Any] {
@@ -94,5 +100,11 @@ public enum RemoteLayerControlMethods {
         return body(tab)
     }
 
-    nonisolated static func reply(_ object: [String: Any]) -> JSONValue { JSONValue(foundation: object) ?? .null }
+    /// The reply, or for one that says `error` a control error (the CLI exits non-zero, MCP fails the call) with
+    /// `code` (`not_added`, `declined`, `timed_out`, `not_signed`, ...) and the reply as its data.
+    nonisolated static func answer(_ object: [String: Any]) throws -> JSONValue {
+        let value = JSONValue(foundation: object) ?? .null
+        guard let error = object["error"] as? String else { return value }
+        throw ControlError(code: object["code"] as? String ?? "remote_layer", message: error, data: value)
+    }
 }
