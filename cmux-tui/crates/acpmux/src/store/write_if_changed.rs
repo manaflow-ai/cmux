@@ -94,7 +94,7 @@ impl Identity {
     #[cfg(unix)]
     fn of(path: &Path) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
-        let m = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
+        let m = crate::home_fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
         Some(Self {
             dev: m.dev(),
             ino: m.ino(),
@@ -146,6 +146,7 @@ mod tests {
     use super::*;
     /// A checkpoint saved again with what it holds is not replaced: same inode, no new path for
     /// fseventsd (2026-12-12). Different bytes still replace it.
+    #[cfg(unix)]
     #[test]
     fn write_atomic_if_changed_leaves_an_equal_file_alone() {
         use std::os::unix::fs::MetadataExt;
@@ -191,7 +192,7 @@ mod tests {
     }
 
     /// A file replaced behind the writer's back (another writer, a restore of a backup) is
-    /// written again even with bytes it knew there, and one it read is left alone.
+    /// written again even with bytes it knew there.
     #[test]
     fn a_file_replaced_since_it_was_known_is_written_again() {
         let dir = tempfile::tempdir().unwrap();
@@ -201,14 +202,22 @@ mod tests {
         std::fs::rename(dir.path().join("other"), &path).unwrap();
         write_atomic_if_changed(&path, b"one").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"one", "a replaced file is written");
+    }
 
+    /// A file this process read whole is left alone by a save of the same bytes. Unix only: an
+    /// inode is what says the file is still the one it read, and elsewhere every save writes.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_it_read_is_left_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
         let fresh = dir.path().join("restore-point.json");
         std::fs::write(&fresh, b"three").unwrap();
         let read = read_noted(&fresh, |p| std::fs::read(p).ok()).unwrap();
         assert_eq!(read, b"three");
-        let ino = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&fresh).unwrap());
+        let ino = std::fs::metadata(&fresh).unwrap().ino();
         write_atomic_if_changed(&fresh, b"three").unwrap();
-        let after = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&fresh).unwrap());
+        let after = std::fs::metadata(&fresh).unwrap().ino();
         assert_eq!(after, ino, "what it read is left alone");
         write_atomic_if_changed(&fresh, b"four!").unwrap();
         assert_eq!(std::fs::read(&fresh).unwrap(), b"four!", "same length, new bytes: written");
