@@ -106,13 +106,15 @@ jobs:
           fi
           old="$(gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p release.json -O - 2>/dev/null |
             python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("sha", ""))' 2>/dev/null || true)"
-          if [ -n "$old" ] && [ "$old" != "$GITHUB_SHA" ]; then
-            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$old...$GITHUB_SHA" --jq .status 2>/dev/null || echo unknown)"
-            if [ "$status" != ahead ]; then
-              echo "::notice::the bundle at ${old:0:10} is not behind ${GITHUB_SHA:0:10} ($status); left it"
-              exit 0
-            fi
+          # Never over a newer bundle (tests/test_gh_merge_green_bundle.py PublishOrder).
+          decision=0
+          why="$(python3 -I scripts/ci/gh_merge_green_bundle.py should-publish --old "$old" --new "$GITHUB_SHA" \
+            --repo "$GITHUB_REPOSITORY")" || decision=$?
+          if [ "$decision" = 3 ]; then
+            echo "::notice::$why"
+            exit 0
           fi
+          [ "$decision" = 0 ] || exit "$decision"
           # The archive first: a reader between the two uploads sees a digest mismatch and keeps its install.
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$out/gh-merge-green.tar.gz"
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$out/release.json"

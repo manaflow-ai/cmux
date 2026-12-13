@@ -223,10 +223,14 @@ print(s if re.fullmatch("[0-9a-f]{40}", str(s)) else "")' "$tmp/release.json" 2>
     return 0
   fi
   snap="$GMG_HOME/snapshots/$sha-$(date +%Y%m%d%H%M%S)-$$"
-  if ! GH_MERGE_GREEN_GH="${GH_MERGE_GREEN_GH:-gh}" python3 -I "$BUNDLE_TOOL" unpack --release-json "$tmp/release.json" \
-       --archive "$tmp/gh-merge-green.tar.gz" --dest "$snap" --repo "$CI_TESTS_REPO" >/dev/null; then
+  local why
+  if ! why="$(GH_MERGE_GREEN_GH="${GH_MERGE_GREEN_GH:-gh}" python3 -I "$BUNDLE_TOOL" unpack \
+       --release-json "$tmp/release.json" --archive "$tmp/gh-merge-green.tar.gz" --dest "$snap" \
+       --repo "$CI_TESTS_REPO" 2>&1 >/dev/null)"; then
     rm -rf "$tmp" "$snap.part"
-    die "release $RELEASE_TAG at ${sha:0:10} failed its hash check; kept the current install"
+    # The check's own words: a digest that differs, a file main does not hold, or a GitHub read that failed
+    # (rate limit, no auth, offline), so the person sees which one.
+    die "release $RELEASE_TAG at ${sha:0:10} failed its check (${why:-no reason given}); kept the current install"
   fi
   rm -rf "$tmp"
   replace_link "snapshots/${snap##*/}" "$GMG_HOME/current"
