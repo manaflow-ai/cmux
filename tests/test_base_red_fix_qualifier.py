@@ -236,5 +236,49 @@ class ConditionalReads(unittest.TestCase):
             q.report_reads()
         self.assertIn("conditional reads: charged=2 not_modified=2 kept=0", err.getvalue())
 
+    def test_a_pull_requests_files_are_read_once_per_head(self):
+        """Every pass re-read each candidate's file list (52 of run 49176584180's 294 charged reads) though most
+        heads had not moved, and no ETag kept from an earlier job's token ever came back 304 (not_modified=0).
+        The files of one head commit on one base commit never change, so they are read again only when the head
+        (or the base) moves."""
+        import os
+        import subprocess
+        import tempfile
+        head = {"sha": "a" * 40}
+        calls: list[str] = []
+
+        def fake(argv, **_):
+            path = argv[-1]
+            calls.append(path)
+            if "/files" in path:
+                body = json.dumps([f("tests/test_x.py")])
+            elif "/check-runs" in path:
+                body = json.dumps({"check_runs": [{"name": "fast gates", "conclusion": None}]})
+            else:
+                body = json.dumps({**pr(1), "head": {"sha": head["sha"], "repo": {"full_name": "manaflow-ai/cmux"}},
+                                   "base": {"ref": "main", "sha": "c" * 40, "repo": {"full_name": "manaflow-ai/cmux"}}})
+            return subprocess.CompletedProcess(argv, 0, f"HTTP/2.0 200 OK\r\n\r\n{body}", "")
+
+        real, old = q.subprocess.run, os.environ.get("QUALIFIER_ETAG_DIR")
+        with tempfile.TemporaryDirectory() as store:
+            os.environ["QUALIFIER_ETAG_DIR"] = store
+            q.subprocess.run = fake
+            try:
+                for sha in ("a" * 40, "a" * 40, "a" * 40, "b" * 40, "b" * 40):
+                    head["sha"] = sha
+                    q._CACHE.clear()
+                    v = q.judge_pr("manaflow-ai/cmux", 1, None, 0)
+                    self.assertEqual(v.head_sha, sha)
+                    self.assertTrue(v.in_scope, v.reasons)
+            finally:
+                q.subprocess.run = real
+                q._CACHE.clear()
+                if old is None:
+                    os.environ.pop("QUALIFIER_ETAG_DIR", None)
+                else:
+                    os.environ["QUALIFIER_ETAG_DIR"] = old
+        self.assertEqual(sum("/files" in c for c in calls), 2, calls)
+        self.assertEqual(sum(c.endswith("/pulls/1") for c in calls), 5, calls)
+
 if __name__ == "__main__":
     unittest.main()
