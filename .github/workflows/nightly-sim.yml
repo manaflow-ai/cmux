@@ -126,7 +126,10 @@ jobs:
           set -euo pipefail
           base=()
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
-          python3 scripts/nightly-sim/stepgraph.py check ${base[@]+"${base[@]}"}
+          # stepgraph-known.json: the one-Mac slot's compile joins, accepted as they were before #82009 removed that
+          # compile (which broke every one-Mac publish slot run); making them restart when missing is the follow-up.
+          python3 scripts/nightly-sim/stepgraph.py check --known scripts/nightly-sim/stepgraph-known.json \
+            ${base[@]+"${base[@]}"}
 
       - name: RC dry run chain rules
         timeout-minutes: 2
