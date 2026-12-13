@@ -312,7 +312,23 @@ impl Hub {
         let hub = self.clone();
         let pruned = dir.clone();
         drop(tokio::task::spawn_blocking(move || hub.bg_prune_ended(&pruned, unix_ms_now())));
-        Ok(bg_view(&dir, &record, LIST_TAIL))
+        let mut view = bg_view(&dir, &record, LIST_TAIL);
+        // The start answer reads the command as its start (`bg_exit_masking::check`), also when
+        // a quick one has ended by now: a view reads an ended task as its end (`check_end`,
+        // #77816), and that end stays quiet for an echo that carries `$?`.
+        if !record.result_line {
+            match crate::bg_exit_masking::check(&record.command) {
+                Some(why) => {
+                    view.set("exitWarning", json!(why));
+                }
+                None => {
+                    if let Some(fields) = view.as_object_mut() {
+                        fields.remove("exitWarning");
+                    }
+                }
+            }
+        }
+        Ok(view)
     }
 
     /// [`Self::bg_prune_ended`] over every chat's folder, once at the daemon's start: a chat that

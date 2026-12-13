@@ -28,7 +28,12 @@ pub(in crate::hub) fn bg_view_with(
     gone: impl FnOnce() -> bool,
 ) -> Value {
     // An exit the runner wrote is final; without one, only a free lock says the runner is gone.
-    let running = r.ended_at.is_none() && !gone();
+    let gone = r.ended_at.is_none() && gone();
+    // `r` was read before the lock was looked at, and a runner writes its exit before its lock
+    // frees: one that ended in between is read again, so it reads as ended, not lost.
+    let fresh = gone.then(|| bg_run::read_record(dir, &r.id)).flatten();
+    let r = fresh.as_ref().unwrap_or(r);
+    let running = r.ended_at.is_none() && !gone;
     let state = match (running, r.ended_at, r.stopped, r.signal) {
         (true, ..) => "running",
         (_, None, ..) => "lost",
