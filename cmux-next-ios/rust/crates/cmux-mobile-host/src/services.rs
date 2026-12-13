@@ -57,7 +57,7 @@ pub async fn serve(
         service,
         channel = sender.id(),
         ?lane,
-        own_stream = sender.on_input_stream(),
+        own_stream = sender.on_own_stream(),
         peer = peer.device_id,
         "channel opened"
     );
@@ -2006,6 +2006,31 @@ pub fn shared_file_roots(file_roots: &[PathBuf], folders: Vec<PathBuf>, home: &P
 /// phone) any other file of this Mac too, unless macOS guards its folder and the app has no
 /// Full Disk Access (`folders::confine_file`: no privacy prompt from a phone). `file-preview`
 /// prepends metadata from the same open descriptor before streaming those bytes.
+/// A file's modification time in milliseconds since 1970 (0: unknown).
+fn modified_millis(metadata: &std::fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0))
+}
+
+/// A number a phone sent as a JSON number or as text (its channel args are text).
+fn arg_u64(args: &Value, key: &str) -> Option<u64> {
+    let value = args.get(key)?;
+    value.as_u64().or_else(|| value.as_str()?.parse().ok())
+}
+
+/// Where a `file-preview` read starts: at `args.offset` when the phone names the file it
+/// read before by `args.modified` and that is still this file's, and the offset is inside
+/// it; else at 0.
+fn resume_offset(args: &Value, size: u64, modified: u64) -> u64 {
+    match (arg_u64(args, "offset"), arg_u64(args, "modified")) {
+        (Some(offset), Some(seen)) if seen == modified && modified != 0 && offset <= size => offset,
+        _ => 0,
+    }
+}
+
 async fn file(
     config: &ServiceConfig,
     args: &Value,
