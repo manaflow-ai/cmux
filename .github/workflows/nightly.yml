@@ -2021,7 +2021,7 @@ jobs:
 
       # A reused app skips the shared web-bundle path, but the one-job webview check still needs Bun.
       - &one-restore-bun-webview
-        name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        name: Restore pinned Bun 1.4.4 for the one-job webview check
         if: &one-webview-bun-if (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && !env.LEFT_SLOT
         shell: bash
         continue-on-error: true
@@ -6305,7 +6305,11 @@ jobs:
       # Why: 2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
         run: ./.publish-tooling/scripts/select-ci-xcode.sh
-      - *select-xcode-sdk
+      # Not *select-xcode-sdk: that one carries the signing job's `!env.LEFT_SLOT`; here it runs with its Xcode
+      # selection, always (tests/test_nightly_job_sdkroot.py).
+      - name: Select the SDK of the selected Xcode
+        shell: bash
+        run: *select-configured-macos-sdk
       # Why: docs/ci/nightly-workflow-notes.md#note-8
       - name: Download published variant (parallel)
         id: variant-parallel
@@ -7679,6 +7683,7 @@ jobs:
           R2_ENDPOINT: *next-r2-endpoint
         run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
       # The previous DMG download can outlive the smoke and reach the Sparkle key fence. Report after the credentialed steps.
+      # Why: 2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
       - name: Bundle size budget
         if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
         continue-on-error: true
@@ -8206,7 +8211,11 @@ jobs:
       - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
-      - *select-xcode-sdk
+      # Not *select-xcode-sdk: that one carries the signing job's `!env.LEFT_SLOT`; here it runs with its Xcode
+      # selection, always (tests/test_nightly_job_sdkroot.py).
+      - name: Select the SDK of the selected Xcode
+        shell: bash
+        run: *select-configured-macos-sdk
       - name: Point the deltas job at the keyless prebuild
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
       - name: Isolate the downloaded artifact
