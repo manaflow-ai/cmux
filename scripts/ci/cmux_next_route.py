@@ -376,7 +376,7 @@ BUNDLE_INPUTS = (
     "schemas/composer-status/peek-pin.json",
     # The upstream-error copy the agent pane's failure card imports (src/agent-session/acpmux/failureCopy.ts).
     "web/services/upstreamError.ts",
-    # The light and dark color scheme pair the Appearance settings import (src/pages/settings/themeSides.ts).
+    # The theme sides the Settings theme page imports (src/pages/settings/themeSides.ts).
     "schemas/theme/theme-sides.json",
 )
 BUNDLE_TARGETS = ("CmuxNextAgentPane", "CmuxNextPages", "CmuxNextAgentActivity")
@@ -451,8 +451,8 @@ NATIVE_SCRIPT_INPUTS = (
     # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
     "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
     # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
-    # package fetches xcodebuild resolves before it builds, and swiftpm-binary-module-guard.sh (fetch retries).
-    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
+    # package fetches xcodebuild resolves before it builds.
+    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
     # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
     "scripts/ci/job_deadline.sh",
@@ -717,11 +717,26 @@ class DaemonGraph:
         if self.placement.unknown(path):
             return f"{path} is under cmux-tui/ in no Cargo package and no job's input: the daemon tier runs"
         # An entry is a file, or a directory with or without its "/" (a gitlink: the submodule's path itself).
-        hit = next((entry for entry in self.inputs
-                    if path == entry.rstrip("/") or path.startswith(entry.rstrip("/") + "/")), None)
-        if hit is None:
+        # The path and each folder above it are looked up in an index of the inputs (the first listed entry
+        # wins, as a scan of the list did): a scan of every input per path cost changed files x inputs and
+        # made a diff of a few hundred files take minutes (tests/test_cmux_next_route.py exit 124, 2026-12-13).
+        index = self._input_index()
+        parts = path.split("/")
+        hits = [index[a] for a in ("/".join(parts[:i]) for i in range(1, len(parts) + 1)) if a in index]
+        if not hits:
             return None
+        hit = self.inputs[min(hits)]
         return f"{path} reaches the daemon ({hit} is an input of {AFFECTED_JOBS_MAP} {DAEMON_JOB})"
+
+    def _input_index(self) -> dict[str, int]:
+        """Each input without its trailing "/", to its first position in self.inputs; built once."""
+        index = self.__dict__.get("_index")
+        if index is None:
+            index = {}
+            for i, entry in enumerate(self.inputs):
+                index.setdefault(entry.rstrip("/"), i)
+            self.__dict__["_index"] = index
+        return index
 
 
 def daemon_graph(root: Path) -> DaemonGraph | None:
@@ -760,7 +775,6 @@ def tree_input_paths(root: Path) -> list[str]:
 
 
 import re  # noqa: E402 - the Cargo and Xcode project readers below
-from ci_process_tree import run_bounded  # noqa: E402
 
 CMUX_TUI = "cmux-tui/"
 # The routing replay (cmux_next_route_replay.py) accepts dropped native and scheme tiers with this reason.
@@ -1246,7 +1260,7 @@ def base_workflow_text(root: Path, rev: str) -> str | None:
     """The workflow at `rev`, or None when git cannot show it (every tier then runs for a change to it)."""
     import subprocess  # noqa: PLC0415
     try:
-        return run_bounded(["git", "-C", str(root), "show", f"{rev}:{WORKFLOW}"], check=True,
+        return subprocess.run(["git", "-C", str(root), "show", f"{rev}:{WORKFLOW}"], check=True,
                               capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1278,7 +1292,7 @@ def pure_ffi_repin(root: Path, changed: list[str] | None, base_rev: str | None) 
         import app_ffi_pin  # noqa: PLC0415 - scripts/ci, beside this file
 
         def git(*args: str) -> subprocess.CompletedProcess:
-            return run_bounded(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120)
+            return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120)
 
         base_pin, base_manifest = (git("show", f"{base_rev}:{path}") for path in (REPIN_PIN_FILE, REPIN_MANIFEST))
         if base_pin.returncode != 0 or base_manifest.returncode != 0:

@@ -55,6 +55,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -64,7 +65,45 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-from ci_process_tree import run_bounded  # noqa: E402
+try:
+    from ci_process_tree import run_bounded  # noqa: E402
+except ImportError:
+    # cmux main's risk-tier.yml fetches only this file (and receipt_grammar.py) from the base, so the script must run
+    # with no sibling beside it (cmux tests/test_risk_tier.py StandaloneCheckoutTests). The same bound, inline: the
+    # command in its own session; on a timeout its whole process group gets SIGTERM, then SIGKILL after a grace.
+    def run_bounded(command, *, timeout, capture_output=False, input=None, check=False, **popen):
+        if capture_output:
+            popen.setdefault("stdout", subprocess.PIPE)
+            popen.setdefault("stderr", subprocess.PIPE)
+        if input is not None:
+            popen["stdin"] = subprocess.PIPE
+        process = subprocess.Popen(command, start_new_session=True, **popen)
+
+        def stop_group():
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(process.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    break
+                time.sleep(2 if sig == signal.SIGTERM else 0)
+
+        try:
+            out, err = process.communicate(input=input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_group()
+            try:
+                out, err = process.communicate(timeout=5)
+            except (subprocess.TimeoutExpired, ValueError):
+                out, err = None, None
+            raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err) from None
+        except BaseException:
+            stop_group()
+            process.wait()
+            raise
+        done = subprocess.CompletedProcess(command, process.returncode, out, err)
+        if check:
+            done.check_returncode()
+        return done
 
 TIERS = ("low", "normal", "high")
 LABELS = {tier: f"risk:{tier}" for tier in TIERS}

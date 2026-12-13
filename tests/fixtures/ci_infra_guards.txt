@@ -655,6 +655,7 @@ tests/test_relocate_package_framework_rpaths.py
 tests/test_repair_nightly_appcast_content_types.py
 tests/test_reuse_release_product.py
 tests/test_review_fabric.py
+tests/test_risk_tier.py
 tests/test_run_checks_concurrently.py
 tests/test_runner_label_policy.py
 tests/test_runner_routing_table.py

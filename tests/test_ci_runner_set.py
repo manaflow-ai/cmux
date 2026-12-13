@@ -35,8 +35,11 @@ POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
 # Secret-free guard jobs #78308 moved to the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"). Those
-# slots take only container jobs, so each must carry a job container; CI_CTL_LINUX is the overflow tail.
-CTL_TAIL = "|| vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}"
+# slots take only container jobs, so each must carry a job container. The route ends on the owned label itself,
+# named, not read from a variable: cmux's tests/test_ci_linux_runs_on_no_variable.py (goal linux-pickers-gone) was red
+# on feat-cmux-next for the unset `vars.CI_CTL_LINUX ||` hop before it (cmux#82275). The owned label stays required.
+CTL_LABEL = "'cmux-ctl-linux-x64'"
+CTL_TAIL = f"|| {CTL_LABEL} }}}}"
 CTL_POOL_JOBS = {("web-validation.yml", "changes")}
 TARGETS = {
     "app-platform.yml": {"check"},
@@ -171,6 +174,22 @@ class RunnerSetTests(unittest.TestCase):
                     if (workflow, name) not in EPHEMERAL_POOL_JOBS:
                         self.assertNotIn("'blacksmith-", runs_on.split("github.repository && ")[-1].split("|| ", 1)[-1])
                     self.assertNotRegex(runs_on, r"RUNNER_POOLS\)\.linux_\d")
+
+    def test_ctl_jobs_keep_the_owned_ctl_label(self) -> None:
+        # The ctl-linux rescue is the literal owned label: a route that drops it (or reads it from a variable only)
+        # fails, whatever else it names.
+        for bad in ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}",
+                    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CTL_LINUX }}",
+                    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' || 'cmux-linux' }}"):
+            with self.subTest(bad=bad):
+                self.assertFalse(bad.endswith(CTL_TAIL), bad)
+        self.assertTrue("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}".endswith(CTL_TAIL))
+        for workflow, name in sorted(CTL_POOL_JOBS):
+            with self.subTest(job=f"{workflow}#{name}"):
+                job = (yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8")) or {})["jobs"][name]
+                runs_on = runs_on_text(job, f"{workflow}#{name}")
+                self.assertIn(CTL_LABEL, runs_on)
+                self.assertTrue(runs_on.endswith(CTL_TAIL), runs_on)
 
     def test_pr_checks_advisory_takes_a_one_job_vm(self) -> None:
         # pr-checks.yml's six jobs became one (CI v2 step 6) that writes the status comment lines, so it never

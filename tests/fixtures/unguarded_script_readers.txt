@@ -333,7 +333,6 @@ tests/test_rebuild_mirror.py
 tests/test_refuse_stray_processes.py
 tests/test_retry_ask_push_group_quota.py
 tests/test_reuse_app_host_products.py
-tests/test_risk_tier.py
 tests/test_screen_sharing_helper_release.py
 tests/test_seed_derived_data.py
 tests/test_session_move_test_threads.py
