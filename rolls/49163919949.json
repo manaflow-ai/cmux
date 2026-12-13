@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49163919949",
+  "recorded_at": "2026-12-13T21:21:14Z",
+  "reason": "cmux-tui 2da295569058 changes the image's cmux-tui (pinned 5e92a07748d8)",
+  "dry_run": false,
+  "cmux_tui": "2da295569058b17e3f5f3b300c09b44ca688a99e",
+  "fixes": [
+    {
+      "sha": "2da295569058b17e3f5f3b300c09b44ca688a99e",
+      "mergedAt": "2026-12-13T20:49:19Z",
+      "subject": "cmux-tui: keep acpmux-hot out of the workspace-hack so Rust 1.91 builds the workspace (#82540)"
+    },
+    {
+      "sha": "ecba099943225dea0a47081595e1d7a2e15cee1b",
+      "mergedAt": "2026-12-13T12:44:17-08:00",
+      "subject": "cmux-wg: a queue that never drains is the path, the delay window learns it (#82472)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T21:21:14Z",
+    "snapshot_id": "sh-5eee6ca833d64478a262e1d3d9da5f84",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49163919949): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "35f342f80d95a93240db7bf66f0fe6974b8681ba",
+    "image": "cloud-native-auto-2da29556-49163919949-1",
+    "revision": "ci-49163919949-1",
+    "at": "2026-12-13T21:21:14Z"
+  },
+  "rolled_back": false
+}
