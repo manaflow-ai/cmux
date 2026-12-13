@@ -58,12 +58,17 @@ public protocol PaneCommitSurface: NSView {
     /// ``commitDidShow()``), and for a surface that draws none now. Read at each frame tick of the wait: O(1), no
     /// layout, no draw. False by default.
     var commitAwaitsFirstPicture: Bool { get }
+
+    /// Whether this surface can keep its last drawn picture visible while a commit waits for its next size.
+    /// Surfaces that return true may trail their pane until the next frame arrives instead of showing pane ground.
+    var commitKeepsLastPicture: Bool { get }
 }
 
 public extension PaneCommitSurface {
     func commitStillAwaited(showsNow: Bool) {}
     func commitDidShow() {}
     var commitAwaitsFirstPicture: Bool { false }
+    var commitKeepsLastPicture: Bool { false }
 }
 
 public extension NSView {

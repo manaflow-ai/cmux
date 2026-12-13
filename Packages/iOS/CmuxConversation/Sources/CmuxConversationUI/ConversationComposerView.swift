@@ -114,8 +114,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     private let plusGlass = makeGlassView(cornerRadius: ConversationTheme.plusButtonSize / 2, interactive: true, clipsContent: false)
     /// Interactive, as the terminal composer's field: it lights and grows under a finger.
     let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: true, clipsContent: false)
-    /// iOS 26 over a dark background: the one-line glass field's fill and rim at every height, behind
-    /// `fieldGlass` over the same frame while its glass is off (`updateFieldSurface()`). Liquid Glass
+    /// iOS 26 over a dark background: the one-line glass field's fill and rim for a draft taller than
+    /// two lines, behind `fieldGlass` over the same frame while its glass is off (`updateFieldSurface()`;
+    /// up to two lines the field is the system's glass, which keeps that look by itself). Liquid Glass
     /// on iOS 26 draws a shape by its own height: this field read fill 19 and rim 46-47 at one line,
     /// 28 and 58-60 at three, 16 and 54-55 from about nine on (iOS 26.5, over black). A finger on the
     /// field lights it as the glass would (`fieldPressWatcher`, the terminal's drawn touch light).
@@ -585,6 +586,8 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             fieldGlass.layer.cornerRadius = min(fieldHeight / 2, ConversationTheme.composerFieldCornerRadius)
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // A draft that grew past the height the glass keeps one look at, or came back under it.
+        fieldIsPastSteadyGlass = !ConversationComposerBacking.glassKeepsOneLook(fieldHeight: fieldGlass.frame.height)
         // The drawn surface follows the field in this same pass, so the keyboard's or the audio
         // stage's animation moves its rings with the field.
         fieldSurface.follow(fieldGlass.frame, cornerRadius: fieldGlass.layer.cornerRadius)
@@ -698,25 +701,44 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         }
     }
 
+    /// The laid-out field is taller than the system's glass keeps its one-line look
+    /// (`ConversationComposerBacking.glassKeepsOneLook(fieldHeight:)`), from `layoutRow()`.
+    private var fieldIsPastSteadyGlass = false {
+        didSet {
+            guard fieldIsPastSteadyGlass != oldValue else { return }
+            updateFieldSurface()
+        }
+    }
+
     /// The field's surface for the background behind it (the conversation's, or New Message's sheet's,
-    /// `ConversationTheme.background` in this view's traits): on iOS 26 over a dark one the drawn
-    /// one-line look with the glass off, else the system's glass (`ComposerFieldLook.current`). Over a
-    /// conversation background (a photo, a gradient) the glass stays: it takes its look from the
-    /// picture behind it, which no drawn color can follow. So it does with messages behind the field
-    /// (``messagesAreBehindField``): the drawn look is the glass over the plain background, and over
-    /// a bubble it was an opaque box. The text view and everything in the
-    /// glass's content view stay as they are, so the keyboard stays up through an appearance change.
+    /// `ConversationTheme.background` in this view's traits): on iOS 26 over a dark one a draft taller
+    /// than the glass keeps its one-line look draws that look with the glass off, else the field is the
+    /// system's glass (`ConversationComposerBacking.fieldDrawsItsSurface`, `ComposerFieldLook.current`).
+    /// Up to that height the glass has the one look by itself, and drawing it there made the rim change
+    /// as soon as a message came behind the field: the drawn rim is even, the glass's is lit at two
+    /// corners. Over a conversation background (a photo, a gradient) the glass stays: it takes its look
+    /// from the picture behind it, which no drawn color can follow. So it does with messages behind the
+    /// field (``messagesAreBehindField``): the drawn look is the glass over the plain background, and
+    /// over a bubble it was an opaque box. The text view and everything in the glass's content view stay
+    /// as they are, so the keyboard stays up through an appearance change or a draft's new line.
     func updateFieldSurface() {
-        let look = traitCollection.isOverConversationBackdrop || messagesAreBehindField ? nil : ComposerFieldLook.current(
+        let draws = ConversationComposerBacking.fieldDrawsItsSurface(
+            fieldHeight: fieldGlass.frame.height, messagesBehind: messagesAreBehindField,
+            overBackdrop: traitCollection.isOverConversationBackdrop)
+        let look = draws ? ComposerFieldLook.current(
             over: ConversationTheme.background.resolvedColor(with: traitCollection),
             reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
-            increasedContrast: traitCollection.accessibilityContrast == .high)
-        fieldSurface.look = look
-        guard #available(iOS 26.0, *) else { return }
-        if look != nil {
-            if fieldGlass.effect != nil { fieldGlass.effect = nil }
-        } else if fieldGlass.effect == nil {
-            fieldGlass.effect = makeGlassEffect(interactive: true)
+            increasedContrast: traitCollection.accessibilityContrast == .high) : nil
+        // At once, also from a layout inside an animation (the keyboard's): a glass effect set in an
+        // animation block materializes over its duration, and the field would show neither surface whole.
+        UIView.performWithoutAnimation {
+            fieldSurface.look = look
+            guard #available(iOS 26.0, *) else { return }
+            if look != nil {
+                if fieldGlass.effect != nil { fieldGlass.effect = nil }
+            } else if fieldGlass.effect == nil {
+                fieldGlass.effect = makeGlassEffect(interactive: true)
+            }
         }
     }
 

@@ -274,14 +274,14 @@ class Wiring(unittest.TestCase):
         self.jobs = jobs_text()
 
     def test_two_jobs(self) -> None:
-        # Two runner jobs only: every job a pull request starts costs a runner. ci-infra-overlay is the
-        # reusable call (#78543) that lays cmux-infra's scripts at ci-stable (RFD 0284); it is the only extra. ci-infra-overlay is the shared RFD 0284 call
-        # (ci-infra-overlay.yml) every job that reads scripts/ci needs; it lays cmux-infra's ci-stable copy (#78543).
-        self.assertEqual(set(self.jobs), {"ci-infra-overlay", "billing", "ios-billing", "ci-infra-overlay"})
+        # Two runner jobs only: every job a pull request starts costs a runner. The one extra a job may need is the
+        # ci-infra-overlay call (#78543); a job that lays ci-stable itself (.github/actions/ci-infra-lay) needs none.
+        self.assertEqual(set(self.jobs) - {"ci-infra-overlay"}, {"billing", "ios-billing"})
 
     def test_routing_is_tested_with_the_ci_overlay(self) -> None:
         billing = self.jobs["billing"]
-        self.assertIn("    needs: ci-infra-overlay\n", billing)
+        # RFD 0284: either form lays ci-stable scripts/ci: the ci-infra-overlay job's artifact, or .github/actions/ci-infra-lay in the job itself.
+        self.assertTrue("    needs: ci-infra-overlay\n" in billing or "uses: ./.github/actions/ci-infra-lay" in billing)
         self.assertLess(
             billing.index("- name: Lay ci-stable scripts/ci"),
             billing.index("- name: Test the lane's routing and selection"),

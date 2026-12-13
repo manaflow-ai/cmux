@@ -143,6 +143,8 @@ mkdir -p "$root"; root="$(cd "$root" && pwd -P)"
 buddy="${SIDE_INSTANCE_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
 # shellcheck source=lib/adhoc-seal.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/adhoc-seal.sh"
+# shellcheck source=lib/tailnet-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/tailnet-guard.sh"
 
 cmd="${1:-}"; [[ -n "$cmd" ]] || usage 1; shift
 [[ "$cmd" == -h || "$cmd" == --help ]] && usage
@@ -288,15 +290,25 @@ clear_state() {
     if [[ -e "$path" ]]; then rm -rf "${path:?}"; fi
   fi
   # cmux/builds: the same roots of a build from before NEXT's own folder (cmux-next/builds).
-  for path in "$HOME/Library/Application Support/cmux-next/builds/$key" "$HOME/.acpmux/builds/$key" \
-    "$HOME/Library/Application Support/cmux/builds/$key" "$HOME/.cmux/chief/$key" "$HOME/.cmux/chief/$key@"* \
-    "$HOME/Library/Application Support/cmux-next/builds/$bundle" "$HOME/.acpmux/builds/$bundle" \
-    "$HOME/Library/Application Support/cmux/builds/$bundle" \
-    "$HOME/.cmux/chief/$bundle" "$HOME/.cmux/chief/$bundle@"* "$HOME/Library/Preferences/$bundle.plist" \
-    "$HOME/Library/Caches/$bundle" "$HOME/Library/HTTPStorages/$bundle" "$HOME/Library/WebKit/$bundle" \
-    "$HOME/Library/Saved Application State/$bundle.savedState" "$HOME/Library/Application Support/$bundle" \
-    "$HOME/Library/Application Support/cmux-next/$bundle" "$HOME/Library/Application Support/cmux/$bundle"; do
-    if [[ -e "$path" ]]; then rm -rf "$path"; fi
+  # Under HOME and, when HOME is not the account's (a fleet step), the account's home as well: the app's Foundation
+  # home follows CFFIXED_USER_HOME, never HOME, so a copy launched from a step keeps its data (and a token store a
+  # driver staged for it) under the account's home.
+  local base homes=("$HOME") account
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
+  if [[ -n "$account" && "$(cd "$account" 2>/dev/null && pwd -P)" != "$(cd "$HOME" 2>/dev/null && pwd -P)" ]]; then
+    homes+=("$account")
+  fi
+  for base in "${homes[@]}"; do
+    for path in "$base/Library/Application Support/cmux-next/builds/$key" "$base/.acpmux/builds/$key" \
+      "$base/Library/Application Support/cmux/builds/$key" "$base/.cmux/chief/$key" "$base/.cmux/chief/$key@"* \
+      "$base/Library/Application Support/cmux-next/builds/$bundle" "$base/.acpmux/builds/$bundle" \
+      "$base/Library/Application Support/cmux/builds/$bundle" \
+      "$base/.cmux/chief/$bundle" "$base/.cmux/chief/$bundle@"* "$base/Library/Preferences/$bundle.plist" \
+      "$base/Library/Caches/$bundle" "$base/Library/HTTPStorages/$bundle" "$base/Library/WebKit/$bundle" \
+      "$base/Library/Saved Application State/$bundle.savedState" "$base/Library/Application Support/$bundle" \
+      "$base/Library/Application Support/cmux-next/$bundle" "$base/Library/Application Support/cmux/$bundle"; do
+      if [[ -e "$path" ]]; then rm -rf "$path"; fi
+    done
   done
 }
 
@@ -528,6 +540,38 @@ for kv in sys.argv[4:]:
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 try: os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode())
 finally: os.close(fd)
+PY
+}
+
+# side_manifest PID: ROOT/NAME/side-copy.json, what launched the copy: the checkout it serves, the agent session that
+# launched it, its pid and its dev server port, so a cleanup pass can quit a copy whose checkout is gone and whose
+# session has ended: without it, copies with no web-slot/dev-server.tree ran for hours after their checkouts were
+# removed. The checkout is CMUX_SIDE_CHECKOUT, else the
+# try_repo `cmux app try` recorded in hot-verify.json, else the git top level of the caller's folder.
+side_manifest() {
+  local checkout="${CMUX_SIDE_CHECKOUT:-}"
+  [[ -n "$checkout" ]] || checkout="$(python3 -I -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("try_repo") or "")
+except Exception: print("")' "$dir/hot-verify.json" 2>/dev/null || true)"
+  [[ -n "$checkout" ]] || checkout="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  python3 -I - "$dir/side-copy.json" "$name" "$1" "$checkout" "$dir/web-slot/dev-server.tree" <<'PY' 2>/dev/null || true
+import json, os, sys, time
+path, name, pid, checkout, tree = sys.argv[1:6]
+session = next((os.environ[k] for k in ("CMUX_AGENT_ID", "ACPMUX_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
+                if os.environ.get(k)), "")
+port = None
+try:
+    t, _, p = open(tree, encoding="utf-8").read().strip().rpartition(":")
+    port = int(p) if p.isdigit() else None
+    checkout = checkout or t
+except OSError:
+    pass
+doc = {"schema": 1, "instance": name, "pid": int(pid), "checkout": os.path.realpath(checkout) if checkout else "",
+       "session": session, "port": port, "launched_at": int(time.time())}
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write(json.dumps(doc, sort_keys=True) + "\n")
+os.replace(tmp, path)
 PY
 }
 
@@ -793,6 +837,9 @@ PY
     case "$placement" in parked|shown|front) ;; *) die "CMUX_SIDE_PLACEMENT is parked, shown or front, not $placement" ;; esac
     app="$(app_of)"
     if running; then echo "$name already runs (pid $(pid_of))"; exit 0; fi
+    # A fleet step never launches a bundle with a Network Extension: one deleted a host's Tailscale VPN
+    # configuration (lib/tailnet-guard.sh).
+    cmux_fleet_launch_guard "$app" || exit 1
     # On a Mac with a memory budget for agents' apps (leo-workspace tools/mac_budget.py, linked as mac-budget on
     # Leo's laptop), an agent's copy waits its turn while agents already hold the budget or the Mac is short of
     # memory, and is recorded with its owner and a deadline so the budget's reaper quits it once its owner ends.
@@ -854,6 +901,7 @@ PY
     [[ -n "$launched" ]] || { park_stop; die "$name did not start"; }
     echo "$launched" >"$dir/pid"
     side_log launch "pid=$launched" "placement=$placement"
+    side_manifest "$launched"
     if [[ -n "$budget" ]]; then
       "$budget" record --name "$name" --kind side --app "$app" --pid "$launched" \
         --stop-argv "[\"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")\", \"stop\", \"$name\"]" \
