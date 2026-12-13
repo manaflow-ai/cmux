@@ -1331,9 +1331,10 @@ check_no_self_hosted_fleet_runners() {
   local owned_prefix_check="startsWith\\((vars|needs)\\.[A-Za-z0-9_.-]+, '(glaeda-[a-z-]+-|\\[\"glaeda-[a-z-]+\",)'\\)"
   # A fork head takes GitHub's hosted image (#68244 retired the blacksmith-* labels; #69303 hosts one-job jobs).
   local fork_pr_branch="github\\.event_name == 'pull_request' && github\\.event\\.pull_request\\.head\\.repo\\.full_name != github\\.repository( && !contains\\(fromJSON\\(inputs\\.owned_head_repos\\), github\\.event\\.pull_request\\.head\\.repo\\.full_name\\))? && '(macos-[0-9]+)'"
-  # The line's value: an optional list dash or key, then `${{`, then only the
-  # hosted repository_owner short-circuit may precede the fork branch.
-  local fork_pr_first="^[[:space:]]*(-[[:space:]]+)?([A-Za-z0-9_-]+:[[:space:]]*)?\\\$\\{\\{[[:space:]]*(github\\.repository_owner != 'manaflow-ai' && '[a-z0-9.-]+' \\|\\|[[:space:]]*)?${fork_pr_branch}"
+  # The line's value: an optional list dash or key (with an optional YAML anchor, `runs-on: &name`, which names
+  # the node and selects nothing), then `${{`, then only the hosted repository_owner short-circuit may precede
+  # the fork branch.
+  local fork_pr_first="^[[:space:]]*(-[[:space:]]+)?([A-Za-z0-9_-]+:[[:space:]]*(&[A-Za-z0-9_-]+[[:space:]]+)?)?\\\$\\{\\{[[:space:]]*(github\\.repository_owner != 'manaflow-ai' && '[a-z0-9.-]+' \\|\\|[[:space:]]*)?${fork_pr_branch}"
   # Workflows a pull request (or pull_request_target) can trigger.
   local pr_workflows
   pr_workflows="$(python3 - "$ROOT_DIR/.github/workflows" <<'PYTHON'
@@ -1520,7 +1521,14 @@ PYTHON
   done
   # The fork branch must come FIRST: an earlier picker/variable operand would
   # resolve an owned runner for a fork before the fork branch is evaluated.
-  for probe in "runs-on: \${{ needs.untrusted.outputs.runner || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}" \
+  # A YAML anchor on the key (`runs-on: &name ${{`) selects nothing: the fork-first rule reads past it.
+  probe="runs-on: &dup-runs-on-1 \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}"
+  if printf '%s\n' "$(strip_owned_pool_selection "$probe" 1 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
+    echo "FAIL: fleet-runner guard self-test refused an anchored pull request owned pool behind the fork branch: $probe"
+    exit 1
+  fi
+  for probe in "runs-on: &dup-runs-on-1 \${{ vars.CI_RUNNER || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'glaeda-std-xcode-26.6' }}" \
+               "runs-on: \${{ needs.untrusted.outputs.runner || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}" \
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.X == '1' && 'glaeda-std-xcode-26.6' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}" \
                "runs-on: \${{ vars.CI_RUNNER || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'glaeda-std-xcode-26.6' }}"; do
     if ! printf '%s\n' "$(strip_owned_pool_selection "$probe" 1 | sed -E "s/$fork_branch//g; s/($allowed)//g")" | grep -Eiq "($fleet)"; then
