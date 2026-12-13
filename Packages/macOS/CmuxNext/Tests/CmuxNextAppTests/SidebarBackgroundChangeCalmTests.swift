@@ -161,7 +161,7 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(!model.followsUserIntent, "a change long after the user's request still counted as theirs")
     }
 
-    @Test func aSidebarIntentMarksTheFollowingChangeAsUserRequested() {
+    @Test func aStructuralSidebarIntentMarksTheFollowingChangeAsUserRequested() {
         let model = SidebarModel(sections: Self.sections([1]))
         model.onIntent = { _ in }
 
