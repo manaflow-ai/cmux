@@ -17,7 +17,7 @@
 //! (delivered and missing names), `elapsed_ms`, and `next`, the commands to start an agent or open a terminal.
 //! [`wait_until_ready`] is the same wait for `cmux vm redo` (vm_redo.rs).
 
-/// The wait for "running" on the machine's pushed state, behind `CMUX_VM_READY_STATE_PUSH=1`.
+/// The wait for "running" on the machine's pushed state (on by default; `CMUX_VM_READY_STATE_PUSH=0` opts out).
 #[cfg(unix)]
 pub(super) mod state_push;
 #[cfg(test)]

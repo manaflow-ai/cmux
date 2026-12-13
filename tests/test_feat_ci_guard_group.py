@@ -7,6 +7,7 @@ feat-cmux-next, and ci-guards.yml's routed matrix leaves the group to it. So not
 for the branch: test_preflight_trust.py errored in all five tests there unseen (#23006).
 """
 import os
+import re
 from pathlib import Path
 import sys
 import shutil
@@ -276,10 +277,14 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
     """The job runs every routed guard group twice (the head, then the base) with a worker per core, and runs on
     every feat-cmux-next pull request and push. On 4 vCPU with 8 workers it took 175-359 s (runs 39873974117,
     39873712114), and on 32 vCPU 3.3 min mean, 4.9 p90 (2026-10-30/31), so the 32 vCPU size bought nothing. Leo,
-    2026-11-01: "we should have resized a long-ass time ago." It takes the size .github/runners.json linux_sizes
+    2026-11-01: "we should have resized a long time ago." It takes the size .github/runners.json linux_sizes
     measured for it, with
     the Blacksmith outage guard the compile jobs use (tests/test_ci_linux_compile_runners.py), and as many workers
-    as the runner has cores."""
+    as the slot has cores, not the host: no more than a worker per CPU of its cgroup cpu.max quota and per GiB of its
+    memory. A slot that sees 96 threads under an 8 GiB memory.max ran 96 workers and cut its head pass at 900 s with
+    448 of 730 steps unrun (job 143801484064).
+    Its passes end 3 minutes before the job's timeout-minutes; the deadline stayed at minute 22 when the timeout went
+    from 25 to 35, so the head was cut with 13 minutes of the job unused."""
 
     def job(self) -> dict:
         workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
@@ -308,16 +313,25 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
             " || 'cmux-linux' }}",
         )
 
-    def test_each_guard_pass_uses_a_worker_per_core(self):
+    def test_each_guard_pass_sizes_its_workers_by_memory_and_cores(self):
         run = "\n".join(str(step.get("run", "")) for step in self.job()["steps"])
         calls = [line for line in run.splitlines() if "scripts/ci/guards-local.sh" in line and "--list" not in line]
         # The head (one call for a pull request and a push), then the base.
         self.assertEqual(len(calls), 2, calls)
         for call in calls:
             with self.subTest(call=call):
-                # getconf, not nproc: a mini (macOS) has no GNU coreutils.
-                self.assertIn('--jobs "$(getconf _NPROCESSORS_ONLN)"', call)
+                self.assertIn('--jobs "$workers"', call)
                 self.assertNotIn("--jobs 8", call)
+        # getconf, not nproc: a mini (macOS) has no GNU coreutils. The count is the slot's: cores, CPU quota (never
+        # under 4: a cpu.max can read 1 CPU for a tick), memory.
+        self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota '
+                      '--quota-floor 4 --max "$(getconf _NPROCESSORS_ONLN)")', run)
+        # A failed sizing (no count) runs 8, never the host's threads: the empty-output guard and the fallback together.
+        self.assertIn('$(getconf _NPROCESSORS_ONLN)") \\\n  && [ -n "$workers" ] || workers=8\n', run)
+        # The passes' deadline is the job's own timeout less 3 minutes, so the two cannot drift apart again.
+        deadline = re.search(r"GUARD_JOB_STARTED:-\$step_started\} \+ \((\d+) - 3\) \* 60", run)
+        self.assertIsNotNone(deadline, "no job deadline counted from the job's timeout-minutes")
+        self.assertEqual(int(deadline.group(1)), int(self.job()["timeout-minutes"]))
 
 
 if __name__ == "__main__":

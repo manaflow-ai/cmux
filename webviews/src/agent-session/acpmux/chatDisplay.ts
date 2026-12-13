@@ -17,6 +17,7 @@ import {
   type RailShow,
 } from "./threadMinimap/railShow";
 import { useSyncExternalStore } from "react";
+import { LABS_AUTO_CLOUD_KEY, setAutoCloudLab } from "./autoCloudLab";
 import type { SessionInfoPlacement } from "./session-info/sessionInfoModel";
 import {
   defaultDetailOf,
@@ -111,8 +112,7 @@ export interface ChatDisplay {
   /// False when the code family is a font pack's own face (first family in the faces map): code then
   /// draws without ligatures so `=>` and `===` read as typed. An installed font keeps its ligatures.
   codeLigatures: boolean;
-  /// Where open Session Info goes (session-info/SessionInfo.tsx): `overlay` (default) floats in the
-  /// right gutter so it never reflows the chat (Leo, 2026-10-20), pushing the chat aside only when the
+  /// Where open Session Info goes (session-info/SessionInfo.tsx): `overlay` (default) floats in the right gutter so it never reflows the chat (Leo, 2026-10-20), pushing the chat aside only when the
   /// gutter lacks room, never lying over text (Leo, 2026-10-21); `push` always moves the chat aside;
   /// `inline` is a band atop the transcript (sessionInfoModel.ts). Not a look: Reset leaves it.
   sessionInfo: SessionInfoPlacement;
@@ -185,25 +185,16 @@ export type TrayHandleSide = "left" | "middle" | "right";
 export const UNREAD_BANNER_KEY = "agentPane.display.unreadBanner";
 /// Settings > Agent Chat > Chat Minimap (Swift AgentPaneDisplaySettingsSchema has the same row).
 export const MINIMAP_KEY = "agentPane.display.minimap";
+/// The Chat Minimap's removed Full Map value (schemas/settings/source/agent-pane-display.json `aliases`).
+const RETIRED_FULL_MAP = "full";
 /// Settings > Updates > Show Feature Tips (featureTips.tsx), off unless true. Sent with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
 export const FEATURE_TIPS_KEY = "updates.showFeatureTips";
-/// AutoCloud (autoCloud.ts): hidden in cmux-next.json, off unless true. Sent with the chat's keys
-/// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
-export const AUTO_CLOUD_KEY = "cloud.autoCloud";
-/// Settings > Cloud > Default Image: the environment a new Cloud chat starts from, "auto" (default) or
-/// an id (chatCloudEnvironment.ts). Sent with the chat's keys (Swift AgentPaneDisplaySetting.followedAppPaths).
-/// Not in ChatDisplay.
-export const DEFAULT_IMAGE_KEY = "cloud.defaultImage";
-/// A Cloud environment id, as the cmux platform makes them.
-const CLOUD_ENVIRONMENT_ID = /^d?env_[0-9a-f]{24}$/;
+/// The AutoCloud feature flag (autoCloudLab.ts, Labs, default off): off, AutoCloud / moved-chat controls are gated for launch.
+export { LABS_AUTO_CLOUD_KEY };
 /// cmux-next.json only: command rules and presets naming background commands in the running tray
 /// (session-info/commandLabelSettings.ts; Swift CommandLabelsSetting). Not in ChatDisplay.
 export const COMMAND_LABELS_KEY = "agentPane.display.commandLabels";
-/// Settings > Agent Chat > Prompt Coach, on unless false: after a chat that took several corrections,
-/// a card shows how the first prompt could have said it at once (conversation/PromptCoachCard.tsx).
-/// Off, the page asks acpmux for no rewrite and draws no card. Not in ChatDisplay.
-export const PROMPT_COACH_KEY = "agentPane.display.promptCoach";
 /// Settings > Agent Chat > Environment Card, off by default: a floating top-right card with changes,
 /// branch or worktree, Commit or push and Create PR (session-info/EnvironmentCard.tsx), after the Codex
 /// app's Environment panel. A look turns it on. Not in ChatDisplay.
@@ -211,6 +202,11 @@ export const ENVIRONMENT_CARD_KEY = "agentPane.display.environmentCard";
 /// Settings > Agent Chat > Changes Pill, off by default: "1 file changed +2 -2" over the composer
 /// (session-info/EnvironmentCard.tsx ChangesPill); opens the diff beside the chat. Not in ChatDisplay.
 export const CHANGES_PILL_KEY = "agentPane.display.changesPill";
+/// Settings > Agent Chat > Floating Turn Preview, off by default and the person's alone (an agent can't
+/// set it): the floating Preview window of the chat's newest turn frame (liveFrames/FramesDock.tsx).
+/// Off, the chat draws no window and never asks acpmux for a frame (issue 73995: it opened by itself
+/// over the chat with a picture of the cmux window). Not in ChatDisplay.
+export const FRAMES_PREVIEW_KEY = "agentPane.display.framesPreview";
 /// Settings > Agent Chat > Model Logo in Composer (modelChipIcon.ts), on unless false; the model chip's
 /// right-click writes it. Agent page storage ends with the launch (AgentPaneView.sharedDataStore,
 /// off-the-record profile), so a pick kept only there was lost on restart (Leo, 2026-11-14: "if i picked
@@ -356,10 +352,10 @@ const family = (value: unknown): string | null => {
   return trimmed;
 };
 
-/// The Chat Minimap key's arm, or null to let the experiment decide. The key was once an on/off toggle: `true` meant the full map, and off (like no value now) left it to the experiment. Swift reads it the same (AgentPaneDisplaySettingsSchema `pageValue`).
+/// The Chat Minimap key's arm, or null to let the experiment decide. The key was once an on/off toggle: `true` meant the full map, and off (like no value now) left it to the experiment. The full map is removed (Leo, 2026-12-08), so `true` and a stored `full` read as the rail. Swift reads it the same (AgentPaneDisplaySettingsSchema `pageValue`), and so does the daemon (the row's `aliases`).
 export function resolveThreadMinimapArm(raw: unknown): ThreadMinimapArm | null {
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Values)[MINIMAP_KEY] : undefined;
-  const arm = value === true ? "full" : value;
+  const arm = value === true || value === RETIRED_FULL_MAP ? threadMinimapLayout.defaultArm : value;
   return isArm(threadMinimapLayout, arm) ? arm : null;
 }
 
@@ -589,15 +585,14 @@ let unreadBanner: UnreadBannerMode = "off";
 let threadMinimapArm: ThreadMinimapArm | null = null;
 let chatDetail: ChatDetail = "normal";
 let featureTipsOn = false;
-let autoCloudOn = false;
-let defaultImage = "auto";
+let autoCloudLab = false;
 let commandLabels = "null";
-let promptCoachOn = true;
 /// Session Info sections the person turned off (session-info/shownSections.ts); none by default.
 const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
 let sessionInfoHidden: readonly PickableSessionInfoSection[] = NO_HIDDEN_SECTIONS;
 let environmentCardOn = false;
 let changesPillOn = false;
+let framesPreviewOn = false;
 let modelPickerStyle: ModelPickerStyle = "list";
 let ownHarnessUpdatesOnly = false;
 let modelMenuSearchField: ModelMenuSearchField = "always";
@@ -741,16 +736,13 @@ function showChatDisplay(values: Values): void {
   const threadMinimap = resolveThreadMinimapArm(raw);
   const detail = defaultDetailOf(raw);
   const tips = raw[FEATURE_TIPS_KEY] === true;
-  const autoCloud = raw[AUTO_CLOUD_KEY] === true;
-  const storedImage = raw[DEFAULT_IMAGE_KEY];
-  // Only a Cloud environment id (`env_` or `denv_` plus 24 hex digits, cmux-tui start_chat_cli.rs valid_environment); any other value (e.g. a CLI typo) would fail every Cloud send, so it reads as Auto.
-  const image = typeof storedImage === "string" && CLOUD_ENVIRONMENT_ID.test(storedImage) ? storedImage : "auto";
+  const lab = raw[LABS_AUTO_CLOUD_KEY] === true;
   const labels = JSON.stringify(raw[COMMAND_LABELS_KEY] ?? null);
-  const coach = raw[PROMPT_COACH_KEY] !== false;
   const hiddenSections = hiddenSessionInfoSections(raw);
   const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
   const environmentCard = raw[ENVIRONMENT_CARD_KEY] === true;
   const changesPill = raw[CHANGES_PILL_KEY] === true;
+  const framesPreview = raw[FRAMES_PREVIEW_KEY] === true;
   const pickerStyle: ModelPickerStyle = raw[MODEL_PICKER_STYLE_KEY] === "menu" ? "menu" : "list";
   const ownUpdates = raw[OWN_HARNESS_UPDATES_KEY] === true;
   const storedSearchField = raw[MODEL_MENU_SEARCH_FIELD_KEY];
@@ -793,12 +785,11 @@ function showChatDisplay(values: Values): void {
     threadMinimap === threadMinimapArm &&
     detail === chatDetail &&
     tips === featureTipsOn &&
-    autoCloud === autoCloudOn &&
-    image === defaultImage &&
+    lab === autoCloudLab &&
     labels === commandLabels &&
-    coach === promptCoachOn &&
     environmentCard === environmentCardOn &&
     changesPill === changesPillOn &&
+    framesPreview === framesPreviewOn &&
     pickerStyle === modelPickerStyle &&
     ownUpdates === ownHarnessUpdatesOnly &&
     menuSearchField === modelMenuSearchField &&
@@ -809,9 +800,9 @@ function showChatDisplay(values: Values): void {
   if (!sameHiddenSections) sessionInfoHidden = hiddenSections.length === 0 ? NO_HIDDEN_SECTIONS : hiddenSections;
   picked = pickedNow;
   commandLabels = labels;
-  promptCoachOn = coach;
   environmentCardOn = environmentCard;
   changesPillOn = changesPill;
+  framesPreviewOn = framesPreview;
   modelPickerStyle = pickerStyle;
   ownHarnessUpdatesOnly = ownUpdates;
   modelMenuSearchField = menuSearchField;
@@ -828,10 +819,12 @@ function showChatDisplay(values: Values): void {
   railControlOn = railControl;
   unreadBanner = banner;
   threadMinimapArm = threadMinimap;
+  const detailChanged = detail !== chatDetail;
   chatDetail = detail;
+  if (first || detailChanged) for (const listener of detailListeners) listener(detail);
   featureTipsOn = tips;
-  autoCloudOn = autoCloud;
-  defaultImage = image;
+  autoCloudLab = lab;
+  setAutoCloudLab(lab);
   if (same) {
     // The faces changed what the measure stacks name until they load.
     if (facesChanged) current = { ...current };
@@ -963,6 +956,13 @@ const transcriptViewSnapshot = () => transcriptViewOfDetail(chatDetail);
 const presentationSnapshot = () => presentationOfDetail(chatDetail);
 /// The Chat Detail setting: the level of a chat without its own (conversation/chatDetailChoice.ts).
 export const defaultChatDetail = (): ChatDetail => chatDetail;
+const detailListeners = new Set<(detail: ChatDetail) => void>();
+/// Calls `listener` with the Chat Detail setting the host sends first and with each change of it,
+/// before the page's display listeners redraw (chatDetailChoice.ts drops the picks it supersedes).
+export function onDefaultChatDetail(listener: (detail: ChatDetail) => void): () => void {
+  detailListeners.add(listener);
+  return () => void detailListeners.delete(listener);
+}
 export const useDefaultChatDetail = (): ChatDetail =>
   useSyncExternalStore(subscribe, chatDetailSnapshot, chatDetailSnapshot);
 /// The default level as the old Transcript View the disclosure reads.
@@ -974,17 +974,10 @@ export const defaultPresentation = (): Presentation => presentationOfDetail(chat
 export const useDefaultPresentation = (): Presentation =>
   useSyncExternalStore(subscribe, presentationSnapshot, presentationSnapshot);
 const featureTipsSnapshot = () => featureTipsOn;
-const autoCloudSnapshot = () => autoCloudOn;
-/// Whether `cloud.autoCloud` is on in cmux-next.json (AUTO_CLOUD_KEY): the Where menu's Auto chevron and Cloud leg (autoCloud.ts) show only with it and the plan.
-export const useAutoCloudKey = (): boolean => useSyncExternalStore(subscribe, autoCloudSnapshot, autoCloudSnapshot);
-/// Settings > Cloud > Default Image (DEFAULT_IMAGE_KEY): "auto" or the environment id a new Cloud chat starts from when it picks none (chatCloudEnvironment.ts).
-export const defaultCloudImage = (): string => defaultImage;
-export const useDefaultCloudImage = (): string => useSyncExternalStore(subscribe, defaultCloudImage, defaultCloudImage);
-/// Whether the prompt coach is on (PROMPT_COACH_KEY): the client checks it before requesting or drawing a rewrite (direct.ts); a drawn card hides when it goes off (rows/PromptCoachRow.tsx).
-export const promptCoachEnabled = (): boolean => promptCoachOn;
-const promptCoachSnapshot = () => promptCoachOn;
-export const usePromptCoachOn = (): boolean =>
-  useSyncExternalStore(subscribe, promptCoachSnapshot, promptCoachSnapshot);
+const autoCloudLabSnapshot = () => autoCloudLab;
+/// Whether the AutoCloud feature flag (LABS_AUTO_CLOUD_KEY, default off) is on: off, no Auto / AutoCloud place is offered anywhere.
+export const useAutoCloudLab = (): boolean =>
+  useSyncExternalStore(subscribe, autoCloudLabSnapshot, autoCloudLabSnapshot);
 const renderPipelineSnapshot = () => renderPipelineOn;
 export const useChatRenderPipeline = (): boolean =>
   useSyncExternalStore(subscribe, renderPipelineSnapshot, renderPipelineSnapshot);
@@ -1000,6 +993,10 @@ const changesPillSnapshot = () => changesPillOn;
 /// Whether the chat draws its changes pill over the composer (CHANGES_PILL_KEY).
 export const useChangesPillOn = (): boolean =>
   useSyncExternalStore(subscribe, changesPillSnapshot, changesPillSnapshot);
+const framesPreviewSnapshot = () => framesPreviewOn;
+/// Whether the chat may draw its floating turn Preview window (FRAMES_PREVIEW_KEY), off by default.
+export const useFramesPreviewOn = (): boolean =>
+  useSyncExternalStore(subscribe, framesPreviewSnapshot, framesPreviewSnapshot);
 const sendScrollsToTopSnapshot = () => sendScrollsToTopOn;
 /// Whether a sent prompt scrolls to the transcript's top (SEND_SCROLLS_TO_TOP_KEY).
 export const useSendScrollsToTop = (): boolean =>

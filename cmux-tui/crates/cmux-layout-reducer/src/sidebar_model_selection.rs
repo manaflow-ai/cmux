@@ -69,8 +69,9 @@ impl SelectionState {
     }
 }
 
+/// The rows of `order` from `a` to `b` either way round; none when either is past its end.
 fn range(order: &[Id], a: usize, b: usize) -> BTreeSet<Id> {
-    order[a.min(b)..=a.max(b)].iter().cloned().collect()
+    order.get(a.min(b)..=a.max(b)).unwrap_or_default().iter().cloned().collect()
 }
 
 /// Plain click: select only `id` and show it. None for a row still being made.
@@ -173,7 +174,7 @@ pub fn move_active(
         None if delta > 0 => 0,
         None => last,
     };
-    let id = order[next].clone();
+    let id = order.get(next)?.clone();
     if current == Some(next) && state.shown.as_ref() == Some(&id) {
         if extending {
             return None;

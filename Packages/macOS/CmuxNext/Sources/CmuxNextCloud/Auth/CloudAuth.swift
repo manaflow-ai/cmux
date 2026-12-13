@@ -64,8 +64,6 @@ public final class CloudAuth {
     /// Who is signed in and in which team, nil signed out: a change means the account's data (its
     /// machines, its team's lists) belongs to someone else now. Observable (both halves are).
     public var accountKey: String? { isSignedIn ? "\(user?.id ?? "")|\(teamID ?? "")" : nil }
-    /// The account and team a sandboxed Run is sent under now (``CloudDaemon/runningAs(_:)``), nil signed out.
-    public var runAccount: CloudDaemon.RunAccount? { isSignedIn ? user.map { .init(user: $0.id, team: teamID) } : nil }
 
     /// How a launch signs in from the credentials it was given (Rust's `LaunchSignIn`, cmux-cloud-config `auth`).
     struct LaunchSignIn: Equatable, Codable {
@@ -275,7 +273,15 @@ public final class CloudAuth {
                                       includesDevAuth: signIn.devAuth, replaceStoredSessionWithAutoLogin: login?.replaceSession ?? false,
                                       // A signed build signs in only from the file's resolved credentials, never raw launch keys.
                                       allowsEnvironmentAutoLogin: login?.allowsEnvironmentAutoLogin ?? signIn.devAuth),
-            isOnline: { !useCaptureFixture }
+            isOnline: { !useCaptureFixture },
+            // Every local sign-out leaves a line in this build's own folder (`sign-outs.jsonl`), with the build and
+            // its token store names, so a sign-out after an update can be traced past the os_log's retention.
+            signOutRecorder: (useCaptureFixture || signIn.memoryOnly) ? nil
+                : AuthSignOutLog(directory: configuration.credentialsDirectory, context: [
+                    "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-",
+                    "keychainService": configuration.keychainService,
+                    "sharedAccessGroup": configuration.sharedSession?.accessGroup ?? "-",
+                ]).append
         )
         activeTeam = ActiveTeam(source: coordinator)
         callbackRouter = AuthCallbackRouter(extraAllowedScheme: configuration.callbackScheme)
@@ -303,7 +309,18 @@ public final class CloudAuth {
             callbackRouter: callbackRouter,
             makeSignInURL: { configuration.signInURL(callbackState: $0) },
             callbackScheme: { configuration.callbackScheme },
-            openExternalURL: openExternalURL
+            openExternalURL: openExternalURL,
+            // The hosted page answers a PKCE challenge with a one-time code, redeemed over
+            // HTTPS at the same origin; no token ever rides in the callback URL.
+            // A capture fixture contacts no service, so it asks the origin nothing.
+            codeRedeemer: useCaptureFixture ? nil
+                : NativeSignInCodeRedeemer(authWebOrigin: configuration.authWebOrigin,
+                                           scheme: configuration.callbackScheme),
+            // An origin that once offered the code keeps it on every later launch.
+            codeExchangeMemory: HostBrowserCodeExchangeMemory(
+                keyValueStore: authDefaults,
+                key: configuration.authDefaultsKey("cmux.auth.codeExchangeOrigins")
+            )
         )
     }
 

@@ -80,6 +80,9 @@ private func accountDeletionResult(in data: Data) throws -> AccountDeletionResul
     if object["deletionPending"] as? Bool == true {
         throw AccountDeletionRequestError.completionUnknown
     }
+    if object["deletionScheduled"] as? Bool == true {
+        return .scheduled
+    }
     guard object["cleanupIncomplete"] as? Bool == true else {
         return .completed
     }

@@ -60,8 +60,9 @@ struct DensityControlsProportionTests {
             let close = try #require(cell.closeButtonRect)
             let plate = try #require(cell.closeBackgroundLayer)
             let glyph = try #require(cell.closeGlyphLayer)
-            // Helium's hover (Lawrence 2026-11-28: "must perfectly match helium"): its 4 pt corner, centered on the x.
-            #expect(plate.cornerRadius == 4, "\(preset): plate corner \(plate.cornerRadius)")
+            // Match the workspace row close button: proportional continuous corner, centered on the x.
+            #expect(plate.cornerRadius == min(Metrics.buttonCornerRadius(proportionalTo: plate.bounds.width), plate.bounds.width / 2),
+                    "\(preset): plate corner \(plate.cornerRadius)")
             #expect(abs(plate.frame.midX - close.midX) <= 0.5 && abs(plate.frame.midY - close.midY) <= 0.5, "\(preset): plate \(plate.frame), x \(close)")
             #expect(cell.layer.bounds.contains(plate.frame) && !plate.frame.intersects(cell.iconLayer.frame))
             #expect(plate.frame.contains(glyph.frame))
@@ -128,7 +129,8 @@ struct DensityControlsProportionTests {
             checkButtons(buttons, in: chrome)
             let bar = chrome.addressBar
             let barRadius = try #require(bar.pill.layer?.cornerRadius)
-            #expect(abs(barRadius - Metrics.buttonCornerRadius(proportionalTo: bar.bounds.height)) <= 0.5)
+            // The bar at rest is a tab: the tab's corner on the tab's height (Lucas 2026-12-05).
+            #expect(abs(barRadius - Metrics.tabCornerRadius) <= 0.01, "\(preset): the bar's corner is \(barRadius), a tab's \(Metrics.tabCornerRadius)")
             #expect(barRadius < bar.bounds.height / 2)
             let frame = chrome.convert(bar.bounds, from: bar)
             for button in buttons where !button.isHiddenOrHasHiddenAncestor {

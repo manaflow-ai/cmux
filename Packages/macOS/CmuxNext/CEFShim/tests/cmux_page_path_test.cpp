@@ -250,6 +250,28 @@ int main() {
                policy.find("frame-src 'none'") != std::string::npos &&
                policy.find("form-action 'none'") != std::string::npos,
            "artifact response refuses connections, children and forms");
+    const std::string perm = cmux_shim::kArtifactPermissionsPolicy;
+    Expect(perm.find("camera=()") != std::string::npos && perm.find("clipboard-read=()") != std::string::npos,
+           "artifact response disables device and clipboard permissions");
+    const std::string doc = cmux_shim::kArtifactDocument;
+    Expect(doc.find("cmux-render-action") != std::string::npos &&
+               doc.find("actionsEnabled === true && typeof data.actionToken === \"string\"") != std::string::npos,
+           "artifact bootstrap installs token-gated action helper only when actionsEnabled and actionToken are set");
+    // Subframe parity on cmux.agent: allow safe loopback previews, refuse control ports and non-loopback schemes.
+    Expect(!cmux_shim::AgentSubframeNavigationRefused(page, "http://127.0.0.1:5173/app"),
+           "agent subframe allows local dev server preview");
+    Expect(!cmux_shim::AgentSubframeNavigationRefused(page, "http://localhost:3000/"),
+           "agent subframe allows localhost preview");
+    Expect(!cmux_shim::AgentSubframeNavigationRefused("https://example.com/", "http://127.0.0.1:17320/tag"),
+           "ordinary browser tabs are unaffected by agent subframe guard");
+    for (const auto& blocked : {
+             "http://127.0.0.1:17320/pr-1", "http://localhost:17321/", "http://127.0.0.1:17322/",
+             "http://127.0.0.1:31415/", "http://user@127.0.0.1:5173/", "http://127.0.0.1.:5173/",
+             "http://[::1]:17320/", "cmux://settings/general", "file:///etc/passwd",
+             "https://evil.example/", "cmux-page://cmux.agent/index.html"}) {
+      Expect(cmux_shim::AgentSubframeNavigationRefused(page, blocked),
+             "agent subframe refuses " + std::string(blocked));
+    }
   }
   {
     auto headers = cmux_shim::PageResponseHeaders("default-src 'self'");
@@ -557,6 +579,21 @@ int main() {
     Expect(cmux_shim::PlanRangedStream("bytes=9000000-", 206, middle, mib8, &stream) && stream.next == 9'000'000 + mib8,
            "a seek's first chunk streams");
     Expect(stream.length == 21'000'000, "a seek's answer is the rest from there");
+
+    // CEF skips a Range request's answer to the range's first byte before it reads (PlanPageSkip). A
+    // 206 that starts there is already there: the whole skip is reported, or every request past the
+    // first byte failed and a recording with its index at its end never played. Any other answer
+    // fails the skip, as it did before the handler had one.
+    const int64_t tail = 225'804'288;
+    const auto at_tail = cmux_shim::PageRangeHeaders("Content-Range: bytes 225804288-225981441/225981442");
+    Expect(cmux_shim::PlanPageSkip(206, at_tail, tail) == tail, "a 206 at its range's first byte is skipped whole");
+    Expect(cmux_shim::PlanPageSkip(206, at_tail, tail - 1) == 0, "a 206 starting elsewhere fails the skip");
+    Expect(cmux_shim::PlanPageSkip(206, {}, tail) == 0, "a 206 with no Content-Range fails the skip");
+    Expect(cmux_shim::PlanPageSkip(200, {}, 3) == 0, "a whole 200 answer is never skipped through");
+    Expect(cmux_shim::PlanPageSkip(404, {}, 3) == 0, "a 404 never reports a successful skip");
+    Expect(cmux_shim::PlanPageSkip(416, cmux_shim::PageRangeHeaders("Content-Range: bytes */100"), 99) == 0,
+           "a 416 fails the skip, as before");
+    Expect(cmux_shim::PlanPageSkip(206, at_tail, 0) == 0, "no skip asked, none made");
 
     // Chunks that are not the next part of the same file are refused (the stream fails).
     cmux_shim::PlanRangedStream("bytes=0-", 206, first, mib8, &stream);

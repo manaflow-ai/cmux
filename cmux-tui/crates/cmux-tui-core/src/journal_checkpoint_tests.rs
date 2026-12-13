@@ -10,6 +10,12 @@ thread_local! {
         std::cell::RefCell::new(None);
 }
 
+thread_local! {
+    /// A terminal limit for captures on this thread, in place of `MAX_CHECKPOINT_TERMINALS`.
+    pub(super) static MAX_TERMINALS: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
 fn terminal_replay_checkpoint() -> JournalCheckpoint {
     JournalCheckpoint {
         checkpoint_id: "checkpoint_terminal_replay".into(),
@@ -797,4 +803,162 @@ fn checkpoint_capture_resolves_public_terminal_ids() {
     assert!(terminals[0]["id"].as_str().unwrap().starts_with("term_"));
     drop(mux);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A boundary row (version 2) as the registry gives it back: no session state.
+fn boundary_row(source_sequence: u64) -> JournalCheckpoint {
+    JournalCheckpoint {
+        checkpoint_id: "checkpoint_boundary".into(),
+        source_sequence,
+        reducer_version: JOURNAL_BOUNDARY_VERSION,
+        state: json!({"boundary":true}),
+        content_refs: vec![],
+        sha256: "00".repeat(32),
+        created_at_ms: 1,
+    }
+}
+
+/// The session's state built at `source_sequence` with one workspace, `workspace`.
+fn built_at(source_sequence: u64, revision: u64, workspace: &str) -> CapturedCheckpoint {
+    CapturedCheckpoint {
+        source_sequence,
+        state: json!({
+            "session_snapshot":{
+                "cursor":{"generation":"generation","revision":revision.to_string()},
+                "workspaces":[{"id":workspace,"index":0}],
+            },
+            "journal_extensions":{"producers":[],"hooks":[]},
+        }),
+        blobs: vec![],
+    }
+}
+
+/// A required record that replaces the session's one workspace with `workspace`.
+fn workspace_replaced(
+    sequence: u64,
+    revision: u64,
+    removed: &str,
+    workspace: &str,
+) -> SessionJournalRecord {
+    let mut record = terminal_replay_record(
+        sequence,
+        "workspace.create",
+        json!({"changes":[
+            {"kind":"delete","sequence":0,"resource":"workspace","id":removed},
+            {"kind":"upsert","sequence":1,"resource":"workspace","id":workspace,"value":{"id":workspace,"index":0}},
+        ]}),
+        None,
+    );
+    record.resource_revision = Some(revision);
+    record.previous_resource_revision = Some(revision - 1);
+    record
+}
+
+/// A boundary row stored no state, so its preview starts from the state built now. A record
+/// between the row and that state is in the state already: it is counted and not applied a
+/// second time, and a terminal's output in that range still reaches its stream. A record
+/// after the built state is reduced as on a stored state.
+#[test]
+fn a_boundary_rows_preview_reads_streams_before_the_built_state_and_reduces_after_it() {
+    let output = b"prompt> first line\r\n";
+    let output_record = terminal_replay_record(
+        4,
+        "terminal.output",
+        json!({
+            "format":"cmux.terminal-output.v1",
+            "encoding":"raw",
+            "byte_count":output.len().to_string(),
+            "sha256":encode_hex(Sha256::digest(output).as_slice()),
+            "stream_offset_start":"0",
+            "stream_offset_end":output.len().to_string(),
+        }),
+        Some(output),
+    );
+    // Sequence 5 made `workspace_built` (revision 2): the state built at 5 holds it. Applied a
+    // second time it would find no `workspace_old` to delete and a cursor already at 2.
+    let covered = workspace_replaced(5, 2, "workspace_old", "workspace_built");
+    let after = workspace_replaced(6, 3, "workspace_built", "workspace_after");
+
+    let mut reducer =
+        RestoreReducer::from_built_state(&boundary_row(3), built_at(5, 2, "workspace_built"))
+            .unwrap();
+    for record in [&output_record, &covered, &after] {
+        reducer.apply_read(record).unwrap();
+    }
+    let preview = reducer.finish(6).unwrap();
+
+    assert_eq!(preview["checkpoint_id"], "checkpoint_boundary");
+    assert_eq!(preview["checkpoint_source_sequence"], "3");
+    assert_eq!(preview["head_sequence"], "6");
+    assert_eq!(preview["reducer_version"], JOURNAL_BOUNDARY_VERSION);
+    assert_eq!(preview["fully_reducible"], true);
+    assert_eq!(preview["applied_required_records"], "3");
+    assert_eq!(preview["unsupported_required_record_count"], "0");
+    let snapshot = &preview["state"]["session_snapshot"];
+    assert_eq!(snapshot["workspaces"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["workspaces"][0]["id"], "workspace_after");
+    assert_eq!(snapshot["cursor"]["revision"], "3");
+    let stream = &preview["state"]["journal_replay"]["terminal_streams"][0];
+    assert_eq!(stream["output_bytes"], output.len().to_string());
+    assert_eq!(stream["output_events"], "1");
+}
+
+/// The same three records on a stored state (version 1) end in the same session state: what a
+/// boundary row's preview builds is what a stored state and its records reduce to.
+#[test]
+fn a_stored_state_and_a_built_state_end_in_the_same_session() {
+    let covered = workspace_replaced(5, 2, "workspace_old", "workspace_built");
+    let after = workspace_replaced(6, 3, "workspace_built", "workspace_after");
+
+    let mut stored = terminal_replay_checkpoint();
+    stored.source_sequence = 4;
+    stored.state = json!({
+        "session_snapshot":{
+            "cursor":{"generation":"generation","revision":"1"},
+            "workspaces":[{"id":"workspace_old","index":0}],
+        },
+        "journal_extensions":{"producers":[],"hooks":[]},
+    });
+    let from_stored = restore_preview(&stored, &[covered.clone(), after.clone()], 6).unwrap();
+    assert_eq!(from_stored["reducer_version"], JOURNAL_REDUCER_VERSION);
+
+    let mut reducer =
+        RestoreReducer::from_built_state(&boundary_row(3), built_at(5, 2, "workspace_built"))
+            .unwrap();
+    reducer.apply_read(&covered).unwrap();
+    reducer.apply_read(&after).unwrap();
+    let from_built = reducer.finish(6).unwrap();
+
+    assert_eq!(from_built["state"], from_stored["state"]);
+    assert_eq!(from_built["state_sha256"], from_stored["state_sha256"]);
+    assert_eq!(from_built["applied_required_records"], from_stored["applied_required_records"]);
+}
+
+/// A row of a version this build does not read is refused with what to do. The build from
+/// before boundary rows said "unsupported checkpoint reducer version 2" for a boundary row;
+/// this one names the versions it reads and the two ways on.
+#[test]
+fn a_checkpoint_of_an_unknown_version_is_refused_with_what_to_do() {
+    let mut newer = boundary_row(3);
+    newer.reducer_version = 3;
+    let error = RestoreReducer::new(&newer).err().expect("version 3 is not read");
+    assert!(error.downcast_ref::<RestorePreviewRefused>().is_some(), "typed: {error:#}");
+    let text = error.to_string();
+    for said in [
+        "checkpoint checkpoint_boundary has reducer version 3",
+        "this cmux reads versions 1 and 2",
+        "a newer cmux wrote it",
+        "Preview it with that cmux",
+        "session.journal.checkpoint.create",
+    ] {
+        assert!(text.contains(said), "{said:?} is not in {text:?}");
+    }
+    // A boundary row holds no state to reduce from: only a built state opens it.
+    assert!(RestoreReducer::new(&boundary_row(3)).is_err());
+    let stored = terminal_replay_checkpoint();
+    assert!(RestoreReducer::from_built_state(&stored, built_at(5, 2, "workspace")).is_err());
+    assert!(
+        RestoreReducer::from_built_state(&boundary_row(9), built_at(5, 2, "workspace")).is_err(),
+        "a state built before the row's own sequence"
+    );
 }

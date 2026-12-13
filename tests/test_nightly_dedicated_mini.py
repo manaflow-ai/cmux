@@ -62,12 +62,21 @@ class DedicatedMini(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertEqual(selected(job, context()), LABEL)
 
-    def test_decide_bootstraps_on_the_reservation(self):
-        # No earlier job places decide; nightlies run only on our own minis, so it takes the reservation pool.
-        self.assertEqual(selected("decide", context()), LABEL)
-        self.assertEqual(selected("decide", context(**{VARIABLE: ""})), LABEL)
+    def test_decide_uses_the_route_for_its_track(self):
+        decide = DOC["jobs"]["decide"]
+        # Every track decides on the nightly-only Mac pool: on cmux-need-xl NEXT's decide waited up to 597 s
+        # (2026-12-11 16:51Z) behind the tree builds (tests/test_nightly_light_jobs_not_xl.py).
+        next_runner = LABEL
+        del decide
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
-        self.assertEqual(selected("decide", context(**{"github.run_attempt": 2, "vars.RUNNER_POOLS": pools})), LABEL)
+        for attempt in (1, 2):
+            for reservation in ("", LABEL):
+                values = context(**{"github.run_attempt": attempt, "vars.RUNNER_POOLS": pools, VARIABLE: reservation})
+                with self.subTest(attempt=attempt, reservation=reservation):
+                    self.assertEqual(selected("decide", values), next_runner)
+                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), LABEL)
+                    self.assertEqual(selected("decide", {**values, "github.repository": "other/cmux",
+                                                          "github.repository_owner": "other"}), "ubuntu-24.04")
 
     def test_early_controls_take_their_one_route_on_every_attempt(self):
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
@@ -82,7 +91,7 @@ class DedicatedMini(unittest.TestCase):
                 with self.subTest(job=job, changes=changes):
                     gcp = first and job == "resolve-nightly-cmux-tui-client"
                     self.assertEqual(selected(job, context(**changes)),
-                                     "cmux-gcp-nightly-x64" if gcp else LABEL)
+                                     "cmux-need-xl" if gcp else LABEL)
         for job in RESERVED_CONTROLS + LINUX_CONTROLS:
             with self.subTest(job=job, fork=True):
                 self.assertEqual(selected(job, context(**{"github.repository": "other/cmux",

@@ -1,7 +1,7 @@
 // A state that is still recovering shows nothing; only one that lasts is said. On a launch or a
 // daemon restart a page's link is down or connecting for a few seconds and then comes up, so a
 // page that drew "disconnected", "Connecting…" or a failed attempt for it showed noise on every
-// normal launch (Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD"). The page keeps its own
+// normal launch (Leo, 2026-10-29: "Stop showing nonsense on load"). The page keeps its own
 // retries and state; this only says when the person is told.
 import { useEffect, useRef, useState } from "react";
 import { useExperimentSwitch } from "../experiments/switches";

@@ -585,6 +585,23 @@ fn a_cold_machine_still_booting_at_the_bound_is_waited_on_and_starts_at_110_s() 
     assert_eq!(spent, Duration::from_secs(5) + Duration::from_secs(110), "{spent:?}");
 }
 
+/// Production 2026-12-01 (cloud-first-connect, 9 of 9 runs on a NIGHTLY): a create through our API took up to 198 s,
+/// and the run gave up on (and deleted) every machine still on its way at 180 s. Leo: "normal cloud working is the
+/// gate to launch". A machine whose create lands at 198 s and whose start answers at 240 s is waited on and kept.
+#[test]
+fn a_create_that_lands_at_198_s_is_waited_on_and_the_chat_starts_on_it() {
+    let mut answers = vec![signed_in(), started()];
+    answers.extend(std::iter::repeat_n(listed_booting(None), 8));
+    answers.extend(std::iter::repeat_n(listed_booting(Some("provisioning")), 3));
+    let mut fake = Fake::new(answers);
+    fake.slow.push((1, Duration::from_secs(240)));
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["machine_id"], "vm-1");
+    assert_eq!(starts(&fake), 1, "no second machine: {:?}", fake.ran);
+    assert!(!fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")));
+    assert!(answer["fresh_retry"].is_null(), "{answer}");
+}
+
 /// A machine that boots and then never connects (the 11-17 hang, on a cold machine) is still given up: once it runs
 /// it has [`UP_BOUND`], and the whole start never goes past [`COLD_BOUND`].
 #[test]
@@ -684,7 +701,7 @@ fn a_machine_the_app_is_deleting_at_the_bound_answers_the_apps_reason_not_stuck(
 #[test]
 fn a_machine_that_never_finishes_booting_is_given_up_at_the_cold_bound() {
     let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-cold")];
-    answers.extend(std::iter::repeat_n(listed_booting(None), 6));
+    answers.extend(std::iter::repeat_n(listed_booting(None), 14));
     answers.extend([listed_stuck("vm-cold"), ok(json!({"deleted": true})), signed_in(), started()]);
     let mut fake = Fake::new(answers);
     fake.slow.push((1, Duration::from_secs(400)));
@@ -700,8 +717,8 @@ fn a_machine_that_never_finishes_booting_is_given_up_at_the_cold_bound() {
         .take_while(|step| step.get(1).map(String::as_str) != Some("kill-machine"))
         .filter(|step| step.get(1).map(String::as_str) == Some("list-machines"))
         .count();
-    // The run's first list, the reads at 90, 105, ..., 165 s after the start (each 5 s, then 10 s on), the release's.
-    assert_eq!(reads, 1 + 6 + 1, "{:?}", fake.ran);
+    // The run's first list, the reads at 90, 105, ..., 285 s after the start (each 5 s, then 10 s on), the release's.
+    assert_eq!(reads, 1 + 14 + 1, "{:?}", fake.ran);
     let spent = fake.clock.saturating_duration_since(began);
     assert_eq!(spent, Duration::from_secs(5) + COLD_BOUND + Duration::from_secs(20), "{spent:?}");
 }
@@ -743,7 +760,7 @@ fn an_unread_list_at_the_bound_is_read_again_and_the_start_lands_on_its_machine(
 #[test]
 fn a_list_unread_to_the_cold_bound_is_given_up_there() {
     let mut answers = vec![signed_in(), not_connected("chat-fresh", "vm-cold")];
-    answers.extend(std::iter::repeat_n(list_unread("loading"), 6));
+    answers.extend(std::iter::repeat_n(list_unread("loading"), 14));
     answers.extend([listed_stuck("vm-cold"), ok(json!({"deleted": true})), signed_in(), started()]);
     let mut fake = Fake::new(answers);
     fake.slow.push((1, Duration::from_secs(400)));
@@ -865,6 +882,97 @@ fn a_stuck_machine_made_by_this_run_with_no_chats_is_still_deleted() {
     let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
     assert_eq!(fake.ran[3], kill("vm-stuck"));
     assert_eq!(answer["fresh_retry"][0]["deleted"], true);
+}
+
+/// The app's list of a machine made during this run: `linked` is the row's link of the app's to it.
+fn listed_made_now(id: &str, linked: bool) -> Ran {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    ok(json!({"account": {"signed_in": true},
+              "machines": [{"title": "chat-fresh", "machine_id": id, "status": "running",
+                            "linked": linked, "createdAt": now}]}))
+}
+
+/// Lane `cloud-lane-vm-vanishes` (2026-11-29): a stuck start must never delete a machine with a chat on it, even one
+/// the service lists as made by this run.
+#[test]
+fn a_stuck_machine_made_by_this_run_with_a_chat_attached_is_never_deleted() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-chat"),
+        listed_made_now("vm-chat", false),
+    ]);
+    fake.look = Some(ok(json!({"exit_code": 0, "stdout": "chats: 1\n", "stderr": ""})));
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(!fake.ran.contains(&kill("vm-chat")), "never deleted: {:?}", fake.ran);
+    assert_eq!(starts(&fake), 1, "no fresh machine in its place");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("It was kept, not deleted: it has 1 chat(s) on it"), "{message}");
+}
+
+/// A stuck machine whose link the app holds is someone's to use: kept even when its look could not count its chats
+/// (the exec route refused), and even when the service lists it as made by this run.
+#[test]
+fn a_stuck_machine_whose_access_is_held_is_never_deleted() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-held"),
+        listed_made_now("vm-held", true),
+    ]);
+    // `fake.look` left unset: the look is refused, so it counts no chats.
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(!fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")));
+    assert_eq!(starts(&fake), 1, "no fresh machine in its place");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("It was kept, not deleted: the app's link to it is held"),
+        "{message}"
+    );
+    let row = &error["details"]["fresh_retry"][0];
+    assert_eq!(
+        (row["machine_id"].as_str(), row["deleted"].as_bool()),
+        (Some("vm-held"), Some(false))
+    );
+}
+
+/// A linked machine the agent refused is still rolled back: the hold spares only a stuck start's machine.
+#[test]
+fn a_refused_start_still_deletes_its_new_linked_machine() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        agent_refused("agent_session.bad_request"),
+        listed_made_now("vm-failed", true),
+        ok(json!({"deleted": true})),
+    ]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(&["--agent", "codex"])) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(fake.ran[3], kill("vm-failed"));
+    assert_eq!(error["details"]["cleanup"]["deleted"], true);
+}
+
+/// A truly stuck machine (made by this run, no link, its look counting no chats) is still deleted and replaced.
+#[test]
+fn a_truly_stuck_empty_unlinked_machine_is_still_deleted() {
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-stuck"),
+        listed_made_now("vm-stuck", false),
+        ok(json!({"deleted": true})),
+        signed_in(),
+        started(),
+    ]);
+    fake.look = Some(ok(
+        json!({"exit_code": 0, "stdout": "cmux-host: inactive\nchats: 0\n", "stderr": ""}),
+    ));
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(fake.ran[3], kill("vm-stuck"));
+    assert_eq!(answer["fresh_retry"][0]["deleted"], true);
+    assert_eq!(starts(&fake), 2);
 }
 
 /// A chat's work machine (cmux-platform `CloudDO.startWorkMachine`) has its agent machine's title and is made after
