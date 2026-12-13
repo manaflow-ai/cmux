@@ -114,7 +114,8 @@ class SupersededGateTest(unittest.TestCase):
                          "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
                          "github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+                         "'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-tui-artifacts/push-gate'] || "
+                         "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertNotIn("environment", gate, "the gate must hold no secret")
         self.assertEqual(gate.get("continue-on-error"), "true", "a failed gate must not fail the run")
         mine, theirs = step(gate, "stale"), step(preflight, "stale")
@@ -180,20 +181,11 @@ class SupersededGateTest(unittest.TestCase):
         self.assertFalse(evaluate(preflight, context("push", "refs/heads/lane/x", attempt=2,
                                                      **{"needs.push-gate.outputs.stale": "true"})))
 
-    def test_the_disabled_overlay_skips_both_fetch_jobs(self) -> None:
-        overlay_yaml = WORKFLOW.with_name("ci-infra-overlay.yml").read_text(encoding="utf-8")
-        fetch_jobs = yaml.load(overlay_yaml, Loader=yaml.BaseLoader)["jobs"]
-        for name, event in (("fetch", "push"), ("fetch-public", "pull_request")):
-            with self.subTest(name=name):
-                condition = fetch_jobs[name]["if"]
-                self.assertFalse(evaluate(condition, {"github.event_name": event, "inputs.enabled": False}))
-                self.assertTrue(evaluate(condition, {"github.event_name": event, "inputs.enabled": True}))
-
     def test_no_other_job_starts_before_preflight(self) -> None:
         for name, job in jobs().items():
             # The overlay must be ready for the gate. keep-feat-channel can advance the channel to an
             # earlier run's tested tree while this run's publisher builds.
-            if name in ("ci-infra-overlay", "push-gate", "tree-preflight", "reject-untrusted-pin-ref",
+            if name in ("push-gate", "tree-preflight", "reject-untrusted-pin-ref",
                         "keep-feat-channel"):
                 continue
             with self.subTest(job=name):
