@@ -164,7 +164,14 @@ test("a refused sign-in says why and offers Try Again, which starts again", asyn
   await page.settle();
   const claude = page.rowOf("claude");
   expect(claude.dataset.readyState).toBe("failed");
-  expect(claude.textContent).not.toContain("cancelled on the provider's page");
+  // Why is said to a screen reader (the row's status in words), never drawn as text under the name.
+  const visible = (row: HTMLElement) => {
+    const copy = row.cloneNode(true) as HTMLElement;
+    for (const hidden of copy.querySelectorAll(".ui-sr-only")) hidden.remove();
+    return copy.textContent ?? "";
+  };
+  expect(visible(claude)).not.toContain("cancelled on the provider's page");
+  expect(claude.querySelector(".ui-sr-only")?.textContent).toContain("cancelled on the provider's page");
   await page.click("claude");
   await page.settle();
   const starts = page.runs.filter(

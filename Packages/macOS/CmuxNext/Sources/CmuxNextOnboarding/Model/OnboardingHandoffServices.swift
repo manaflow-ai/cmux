@@ -106,26 +106,20 @@ final class OnboardingHandoffAgentSignInSource: AgentSignInSource {
     var chiefUsesRoute: Bool { inner.chiefUsesRoute }
     /// The in-place sign-in (Settings > Accounts' forwarder): a start opens the provider's sign-in page
     /// in the cmux window (or, from an older daemon, its terminal tab), so the stage steps aside first;
-    /// a start that opened nothing (a refusal, an error), a finished sign-in, or a cancel brings it back.
+    /// a start that opened nothing (a refusal, an error) brings it back.
     var onboardingSignIn: OnboardingSignIn? {
         guard let signIn = inner.onboardingSignIn else { return nil }
         return OnboardingSignIn(state: signIn.state, refresh: signIn.refresh) { [router] action, params in
-            if action == "signInStart" {
-                router.begin(.agentSignIn)
-                do {
-                    let reply = try await signIn.run(action, params)
-                    if reply?["signIn"] == nil, reply?["terminal"] == nil { router.presenter?.handoffCompleted(.agentSignIn) }
-                    return reply
-                } catch {
-                    router.presenter?.handoffCompleted(.agentSignIn)
-                    throw error
-                }
-            }
-            let reply = try await signIn.run(action, params)
-            if action == "signInCancel" || (action == "signInFinish" && reply?["finished"] != nil) {
+            guard action == "signInStart" else { return try await signIn.run(action, params) }
+            router.begin(.agentSignIn)
+            do {
+                let reply = try await signIn.run(action, params)
+                if reply?["signIn"] == nil, reply?["terminal"] == nil { router.presenter?.handoffCompleted(.agentSignIn) }
+                return reply
+            } catch {
                 router.presenter?.handoffCompleted(.agentSignIn)
+                throw error
             }
-            return reply
         }
     }
 }

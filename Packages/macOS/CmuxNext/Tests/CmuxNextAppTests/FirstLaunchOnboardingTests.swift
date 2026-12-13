@@ -347,7 +347,7 @@ struct FirstLaunchOnboardingTests {
             let adapter = FakeImmersiveAdapter()
             let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
             let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host)
-            state.start(at: .splash, deferSplashPreview: true)
+            state.start(at: .splash)
             #expect(!state.isSplashGetStartedVisible)
 
             // Pressing Enter before the Get Started button appears must not skip Splash.

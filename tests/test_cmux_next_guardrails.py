@@ -95,6 +95,8 @@ struct WorkspaceRow: View {
 # assumeIsolated and Notification.Name have no line rule: the arch ratchet holds them
 # (scripts/cmux-next/tests/test_arch_ratchet.py); sleeps are check-concurrency.sh's (SleepRuleTests).
 CASES = {
+    "harness-probe": ("import Foundation\nlet found = FileManager.default.isExecutableFile(atPath: NSHomeDirectory() + \"/.local/bin/claude\")\n",
+                      "import Foundation\nlet found = rows.contains { $0.id == \"claude\" }\n"),
     "unchecked-sendable": ("final class Box: @unchecked Sendable {\n    var x = 0\n}\n",
                            "// crash-allow: x is written once in init, then only read\n"
                            "final class Box: @unchecked Sendable {\n    let x = 0\n}\n"),

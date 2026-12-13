@@ -9,10 +9,11 @@
 // with the code, opens inside the row). Without it the list is as before. The list is coding-agent
 // harnesses only: no GitHub row, no Cloud bridge (Leo: "let's take out the cloud v2 thing from
 // onboarding and likewise the github. it's the agent harnesses section").
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { StableLabel } from "../../ui/StableLabel";
 import { StatusGlyph } from "../../ui/StatusGlyph";
+import "../../ui/srOnly.css";
 import { Spinner } from "../../agent-session/acpmux/conversation/icons";
 import { AgentMark } from "../../agent-session/shared/AgentMark";
 import type { AgentRow, AgentsState } from "./ops";
@@ -51,7 +52,8 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
   const { strings, store } = useOnboarding();
   const trailing = trailingFor(row);
   const install = row.install;
-  const failed = install?.state === "failed" || Boolean(row.problem);
+  // A check that failed is no error of the person's: its row says Couldn't check, not red text.
+  const failed = install?.state === "failed";
   const vendorURL = install != null && install.state !== "installed" ? (install.vendorURL ?? null) : null;
   const signInLabel = strings.t("onboarding.agents.signIn");
   const labels = [signInLabel, strings.t("onboarding.agents.install"), strings.t("onboarding.agents.installAgain")];
@@ -204,6 +206,8 @@ function RowShell({
           its name: "this is weird"); the trailing control says what to do. */}
       <span className="onb-agent-names">
         <span className="onb-agent-name">{name}</span>
+        {/* The row's state in words for a screen reader: the list look shows it only as its button or glyph. */}
+        {look !== "compact" && <span className="ui-sr-only">{detail}</span>}
       </span>
       {look === "compact" && (
         <span
@@ -224,6 +228,7 @@ function RowShell({
         )}
         <span className="onb-slot">
           <Button
+            bare
             variant={look === "compact" ? "ghost" : "subtle"}
             size={look === "cards" ? "md" : "sm"}
             className="onb-capsule"
@@ -246,6 +251,20 @@ function RowShell({
   );
 }
 
+/** Claude Code and Codex first, in that order, then the rest as the host sent them: the host's own order
+ *  (`OnboardingAgent.claudeAndCodexFirst`), kept here too so every group reads the same. */
+export function leadingFirst(rows: AgentRow[]): AgentRow[] {
+  const rank = (row: AgentRow) => {
+    const at = LEADING_AGENTS.indexOf(row.id.toLowerCase());
+    return at < 0 ? LEADING_AGENTS.length : at;
+  };
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => rank(a.row) - rank(b.row) || a.index - b.index)
+    .map(({ row }) => row);
+}
+const LEADING_AGENTS = ["claude", "codex"];
+
 export function AgentsStep({
   agents,
   look,
@@ -258,6 +277,7 @@ export function AgentsStep({
   readiness?: ProviderReadinessProps;
 }) {
   const { strings } = useOnboarding();
+  const moreHeading = useId();
   const status = agentsStatus(strings, agents);
   const rows = agents?.rows ?? [];
   const readyFor = (family: string | null) =>
@@ -265,8 +285,8 @@ export function AgentsStep({
   // Installed agents on top; below them, under "More agents", the ones cmux can install that are not on this Mac
   // (Leo: "should the thing show other ones like gemini ? to install/connect"). An install moves its row up.
   const missing = (row: AgentRow) => row.install != null && row.install.state !== "installed";
-  const found = rows.filter((row) => !missing(row));
-  const more = rows.filter(missing);
+  const found = leadingFirst(rows.filter((row) => !missing(row)));
+  const more = leadingFirst(rows.filter(missing));
   const renderRow = (row: AgentRow) => {
     // A row acpmux could not check keeps its own Sign In, not the provider's state.
     const ready = readiness && !row.problem ? readyFor(agentFamily(row.id)) : undefined;
@@ -293,13 +313,20 @@ export function AgentsStep({
   return (
     <div className="onb-agents">
       <div className="onb-scroll">
-        <ul className="onb-agent-list" data-look={look} hidden={found.length === 0}>
+        <ul
+          className="onb-agent-list"
+          data-look={look}
+          aria-label={strings.t("onboarding.agents.title")}
+          hidden={found.length === 0}
+        >
           {found.map(renderRow)}
         </ul>
         {more.length > 0 && (
           <>
-            <p className="onb-agents-more">{strings.t("onboarding.agents.more")}</p>
-            <ul className="onb-agent-list" data-look={look} data-group="more">
+            <h3 className="onb-agents-more" id={moreHeading}>
+              {strings.t("onboarding.agents.more")}
+            </h3>
+            <ul className="onb-agent-list" data-look={look} data-group="more" aria-labelledby={moreHeading}>
               {more.map(renderRow)}
             </ul>
           </>

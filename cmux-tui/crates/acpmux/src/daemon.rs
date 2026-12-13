@@ -67,20 +67,6 @@ mod lock_wait;
 pub(crate) mod hung_holder;
 #[cfg(unix)]
 pub(crate) mod listener_handover;
-/// Windows hands no listener over (the keeper and handover are unix-only): the next daemon
-/// takes no connection's state.
-#[cfg(not(unix))]
-pub(crate) mod listener_handover {
-    /// Never on Windows.
-    pub(crate) fn takes_initialized() -> bool {
-        false
-    }
-
-    /// Never on Windows.
-    pub(crate) fn takes_prompts() -> bool {
-        false
-    }
-}
 #[cfg(unix)]
 pub(crate) mod listener_keeper;
 mod managed_unit;
@@ -131,23 +117,19 @@ pub use person_key::start_keyed;
 pub(crate) mod provision;
 pub(crate) mod runtime_stall;
 #[cfg(unix)]
-mod socket_probe;
-#[cfg(all(test, acpmux_tests_rest, unix))]
-mod socket_probe_tests;
-#[cfg(unix)]
 mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
-pub(crate) mod supervision;
 #[cfg(unix)]
 pub(crate) mod term_backstop;
+pub(crate) use stop_watchdog::shutdown_time_left;
+pub(crate) mod supervision;
 #[cfg(unix)]
 pub(crate) use crate::term_sender;
 #[cfg(unix)]
 use stop_causes::next_signal;
 use stop_causes::{AbortOnDrop, store_asks_to_stop};
 pub use stop_causes::{EXIT_REPAIR, exit_status};
-pub(crate) use stop_watchdog::shutdown_time_left;
 pub(crate) mod owner_relaunch;
 #[cfg(target_os = "linux")]
 mod restart_backoff;
@@ -254,7 +236,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let gauges = crate::gauges::global();
     // Memory stall as PSI from reclaim counters, warm by the time `machine load` asks (RFD 0182 B1).
     crate::host_pressure::mem_stall::start_global();
-    crate::cloud_join::retain_own_machine_consent_requirement()?;
+    crate::cli::cloud_join::retain_own_machine_consent_requirement()?;
     // The CLI restores default SIGPIPE so `acpmux ls | head` ends quietly. A
     // daemon must not die when its launcher or a client goes away mid-write:
     // a closed pipe is an ordinary write error here.
@@ -472,7 +454,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     crate::config::refuse_lost_home(&home())?;
     // `machine-auth` reads the env its agents start with from this record, never from /proc.
-    if let Err(e) = crate::machine_auth::record_daemon_env(&home()) {
+    if let Err(e) = crate::cli::machine_auth::record_daemon_env(&home()) {
         tracing::warn!("could not record the daemon's agent env: {e}");
     }
     // Bind before durable startup work, so clients can connect independently of journal replay.
@@ -788,11 +770,11 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // is marked cloned and this box gets its own node key, before the WireGuard transport and
     // the mesh relay read either.
     // Off the async workers: it may wait a bounded while for the join lock.
-    let settled = tokio::task::spawn_blocking(crate::cloud_join::settle_clone_at_start)
+    let settled = tokio::task::spawn_blocking(crate::cli::cloud_join::settle_clone_at_start)
         .await
         .unwrap_or_else(|e| Err(anyhow!("clone check task: {e}")));
     let clone_unsettled = match settled {
-        Ok(crate::cloud_join::CloneCheck::Cloned) => {
+        Ok(crate::cli::cloud_join::CloneCheck::Cloned) => {
             tracing::warn!(
                 "machine credential was copied from another machine: not used here; this machine has a new node key. Paste a new join line to join it."
             );
@@ -803,7 +785,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             // The copied node key could not be replaced: keep this box off WireGuard for this
             // run rather than answer with the original's identity.
             // Includes a node key recorded as copied (a leave removed the record).
-            let copied = crate::cloud_join::copied_from_another_box();
+            let copied = crate::cli::cloud_join::copied_from_another_box();
             tracing::warn!(copied, "machine clone check failed: {e:#}");
             copied
         }
@@ -928,7 +910,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     hung_holder::step("joined machines");
     // A machine joined before the hub recorded capabilities states them with its own credential,
     // in the background (`cli/cloud_join/self_capabilities.rs`); the start never waits for it.
-    crate::cloud_join::state_capabilities_at_start(&hub.scope);
+    crate::cli::cloud_join::state_capabilities_at_start(&hub.scope);
     // A joined Mac's daemon serves screen shares with no app running (`share_host/`).
     #[cfg(target_os = "macos")]
     crate::share_host::start(&hub.scope);
@@ -1111,13 +1093,6 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     let unix =
         tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
-    // A socket that drops slow senders is bound again (`daemon/socket_probe.rs`). The hub's scope
-    // owns the task (its close cancels and joins it); it still ends with this function.
-    #[cfg(unix)]
-    let socket_probe_task =
-        hub.scope.spawn_until_cancelled("socket probe", socket_probe::watch(socket_path()));
-    #[cfg(unix)]
-    let _socket_probe = AbortOnDrop(socket_probe_task.abort_handle());
     // The connections the previous daemon had accepted and handed over (`server/conn_handover.rs`):
     // served as the ones accepted above.
     #[cfg(unix)]
@@ -1137,7 +1112,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // A fleet host takes a new channel build within a minute (`cli/host_update_watch.rs`), only
     // from the daemon `acpmux.service` runs: one in another home (a test's, a second daemon's) leaves it.
     if home() == crate::config::default_home() {
-        hub.scope.spawn_until_cancelled("channel watch", crate::hosts::watch_channel());
+        hub.scope.spawn_until_cancelled("channel watch", crate::cli::hosts::watch_channel());
     }
     let ws_shutdown = hub.ws_shutdown.clone();
     // Opt-in (`CMUX_TAILNET_CARRIER`): peers of this person's tailnet may also reach the same
@@ -1863,7 +1838,7 @@ mod account_home;
 #[cfg(debug_assertions)]
 #[allow(unused_imports)]
 pub(crate) use account_home::TEST_ACCOUNT_HOME_ENV;
-pub(crate) use account_home::{account_home, home_is_accounts};
+pub(crate) use account_home::{harness_search_account_home, home_is_accounts};
 
 #[path = "daemon/v2_handle.rs"]
 mod v2_handle;

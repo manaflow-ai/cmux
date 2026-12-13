@@ -1,7 +1,7 @@
 // The immersive tests' state: an Import stage with nothing found, for each test to change.
-import type { ImmersivePayload } from "./ImmersiveOnboarding";
+import type { ImmersiveClassicImportPayload, ImmersivePayload } from "./ImmersiveOnboarding";
 
-export function basePayload(): ImmersivePayload {
+export function basePayload(classicImport?: ImmersiveClassicImportPayload | null): ImmersivePayload {
   return {
     immersive: true,
     surface: "overlay",
@@ -17,12 +17,12 @@ export function basePayload(): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
+    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
     memberName: "EXPLORER",
     detectedAgentCount: 1,
-    agentsLoaded: true,
-    agents: [],
+    agents: { rows: [], loaded: true, signingIn: null, signInFailed: false },
     launchAtLogin: false,
     accessibilityGranted: true,
     screenRecordingGranted: true,
@@ -39,23 +39,11 @@ export function basePayload(): ImmersivePayload {
       offersPasswordCSV: false,
     },
     importerCanStart: false,
+    classicImport,
     workStyle: "gui",
-    chromeStyle: "flat",
-    chromeStyles: [
-      { id: "flat", name: "Flat" },
-      { id: "shell", name: "Shell" },
-      { id: "connected-tab-sheet", name: "Tab sheet" },
-    ],
     density: "default",
     densities: [],
     backgrounds: [],
     cues: [],
-    language: "system",
-    languageLabel: "English",
-    languages: [
-      { id: "system", name: "System" },
-      { id: "en", name: "English" },
-      { id: "ja", name: "日本語" },
-    ],
   };
 }

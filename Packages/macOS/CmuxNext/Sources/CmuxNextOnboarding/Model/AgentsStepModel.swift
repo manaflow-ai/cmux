@@ -33,29 +33,42 @@ public struct OnboardingAgent: Sendable, Equatable {
     /// one with a problem, whose sign-in the failed check cannot vouch for.
     public var offersSignIn: Bool { installed && (auth != .signedIn || problem != nil) }
 
-    /// The vendor's own install page for an agent cmux can install (`acpmux harness install`: Claude Code, Codex),
-    /// shown beside Install for a person who would rather install it by hand; nil for any other.
+    /// The vendor's own install page for an agent cmux can install (`acpmux harness install`: Claude Code, Codex,
+    /// Antigravity, OpenCode, Pi), shown beside Install for a person who would rather install it by hand; nil for any
+    /// other. One cmux can install that acpmux did not find is offered under "More agents" (Leo: "should the thing
+    /// show other ones like gemini ? to install/connect"). Gemini CLI has no `acpmux harness install`, so it shows
+    /// only once found.
     public var installPage: URL? { Self.installPages[id] }
 
     public static let installPages: [String: URL] = [
         "claude": "https://docs.anthropic.com/en/docs/claude-code/setup",
         "codex": "https://developers.openai.com/codex/cli",
+        "antigravity": "https://antigravity.google",
+        "opencode": "https://opencode.ai/docs",
+        "pi": "https://github.com/earendil-works/pi",
     ].compactMapValues(URL.init(string:))
 
     /// The harnesses cmux runs itself (Chief, UniiChat, the Cloud bridge): no coding agent a person sets up, so
     /// onboarding never lists them (Leo, of a "unii" row with UniiChat's sign-in error: "this is weird").
     public static let cmuxHarnessIDs: Set<String> = ["chief", "unii", "cloud-v2"]
 
+    /// The adapters acpmux runs an agent through (its discovery's `codex-acp`, `codex-app-server` and
+    /// `opencode-v2`, cmux-tui `config/discover.rs`): a way to run Codex or OpenCode, never an agent of its own,
+    /// whether or not the agent's own row is listed. A Mac with only `codex-acp` lists Codex under More agents.
+    public static let adapterHarnessIDs: Set<String> = ["codex-acp", "codex-app-server", "opencode-v2"]
+
+    /// The agents the step reads again for while they are missing (``AgentsStepModel/lateDiscovery``).
+    public static let leadingAgentIDs = ["claude", "codex"]
+
     /// Claude Code and Codex first, in that order, then the rest as given: one order for every list of agent rows.
     public static func claudeAndCodexFirst<Row>(_ rows: [Row], id: (Row) -> String) -> [Row] {
-        func rank(_ row: Row) -> Int {
-            ["claude": 0, "codex": 1][id(row).lowercased()] ?? 2
-        }
+        // A local func, not a closure value: it may use the non-escaping `id`.
+        func rank(_ row: Row) -> Int { ["claude": 0, "codex": 1][id(row).lowercased()] ?? 2 }
         return rows.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 
     /// Whether onboarding lists harness `id` as an agent of its own, given every non-terminal harness id
-    /// acpmux lists. Not a harness cmux runs itself (``cmuxHarnessIDs``), and not a second profile of an agent that has its own row: an
+    /// acpmux lists. Not a harness cmux runs itself (``cmuxHarnessIDs``), not an adapter (``adapterHarnessIDs``), and not a second profile of an agent that has its own row: an
     /// id `BASE-…` whose `BASE` is listed (claude-blank is Claude Code; codex-acp and
     /// codex-app-server are Codex; opencode-v2 is OpenCode). A profile is a way to run
     /// the agent, set up in Settings > Agents > Harnesses; signing in to the agent signs it in. One rule
@@ -63,7 +76,7 @@ public struct OnboardingAgent: Sendable, Equatable {
     /// "Claude (blank)", showed as a fourth agent).
     public static func listsAsAgent(_ id: String, among ids: Set<String>) -> Bool {
         let id = id.lowercased()
-        if cmuxHarnessIDs.contains(id) { return false }
+        if cmuxHarnessIDs.contains(id) || adapterHarnessIDs.contains(id) { return false }
         guard let dash = id.firstIndex(of: "-") else { return true }
         return !ids.contains(String(id[..<dash]))
     }
@@ -158,7 +171,7 @@ public final class AgentsStepModel {
     @ObservationIgnored private var lateDiscoveryReads: Task<Void, Never>?
 
     /// Reads the agents when the step shows, then again (acpmux looking for the CLIs again) while one cmux
-    /// installs is missing (``lateDiscovery``: 2, 4, 8 and 16 s after it).
+    /// installs is missing (``lateDiscovery``: 2, 4, 8 and 16 s after it), only while Claude Code or Codex is.
     func start() {
         guard !loaded, read == nil else { return }
         refresh(recheck: false)
@@ -170,7 +183,8 @@ public final class AgentsStepModel {
                 // concurrency-allow: Backoff.wait spaces at most four reads while a CLI acpmux may still find is missing, not a poll period.
                 do { try await backoff.wait(owner: "onboarding.agents.late-discovery") } catch { return }
                 guard !Task.isCancelled, let self else { return }
-                if self.loaded, self.installable.isEmpty { return }
+                // Only Claude Code and Codex are worth the reads: Antigravity, OpenCode or Pi missing is the usual Mac.
+                if self.loaded, !self.installable.contains(where: { OnboardingAgent.leadingAgentIDs.contains($0.id) }) { return }
                 if !self.loading, self.installs.isEmpty { self.refresh(recheck: false, reload: true) }
             }
         }

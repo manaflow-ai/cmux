@@ -2096,6 +2096,15 @@ DEFAULT_CLOSURE_AWAIT = (r"^(?!\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:\w+\s+)*?(?:let|v
                          r"(?:(?!\b(?:let|var)\b)[^=;{])*=\s*\{[^{}]*\bawait\b")
 
 
+# A harness CLI looked for by path, by `which` or by an executable check (rule harness-probe).
+HARNESS_BINS = r"(?:claude|codex|gemini|opencode|agy|cursor-agent|goose|amp|qwen|copilot)"
+HARNESS_PROBE = (
+    r"(?:\.local/bin|/opt/homebrew/bin|/usr/local/bin|\.opencode/bin|\.bun/bin|\.npm-global/bin)/" + HARNESS_BINS + r"\b"
+    r"|\b(?:which|command -v)\s+" + HARNESS_BINS + r"\b"
+    r"|isExecutableFile\([^\n]{0,80}\b" + HARNESS_BINS + r"\b"
+)
+
+
 RULES = (
     Rule("unchecked-sendable", "`@unchecked Sendable` / `nonisolated(unsafe)` without a safety argument",
          "it switches off the data-race checker; without a written argument nobody can review it",
@@ -2112,6 +2121,15 @@ RULES = (
          "target)",
          "// main-async-allow: <the API that forces a GCD hop>",
          line_rule(r"\bDispatchQueue\.main\.async\b|\bOperationQueue\.main\.addOperation\b", "main-async-allow:")),
+    Rule("harness-probe", "A harness CLI looked for outside acpmux (an install folder, `which` or an executable check)",
+         "a second detector disagrees with the one onboarding, Settings and the model picker read: Leo's from-zero copy "
+         "showed Install for Claude Code and Codex he had installed (Leo: \"the logic in here/in settings/in the model "
+         "picker and wherever else should be the same\")",
+         "read acpmux's harness list (`_acpmux/harnesses`, SettingsHarnesses / AcpmuxHarnessList); acpmux alone "
+         "resolves harness binaries (cmux-tui/crates/acpmux/src/config/launchers.rs `which`)",
+         "// harness-probe-allow: <why this is not harness detection>",
+         matcher_rule(Matcher(re.compile(HARNESS_PROBE), re.compile(r"//\s*harness-probe-allow:\s*\S"),
+                              code=lambda line: re.sub(r"^\s*//.*$", "", line)))),
     Rule("combine-state", "`ObservableObject` / `@Published` / Combine state",
          "one change invalidates every observer view; CLAUDE.md requires Observation",
          "`@MainActor @Observable` models; views take `@State`, `@Bindable`, a plain `let` or "
@@ -3957,7 +3975,7 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
         if live.is_self(how):
             out.append(f"owner: {area} is held by {who} ({how}); you hold it, nobody told")
             continue
-        fallback = live.is_fallback(how, who)
+        fallback = live.is_fallback(how)
         if fallback:
             # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
             # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).

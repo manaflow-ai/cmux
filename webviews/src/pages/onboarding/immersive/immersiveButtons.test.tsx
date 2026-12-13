@@ -33,6 +33,7 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
+    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1200, height: 800 },
     memberName: "Ada",
@@ -248,10 +249,9 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await beat4Ready.done();
   });
 
-  test("agents: Install, Sign In, Launch at Login and Next", async () => {
+  // The agent rows (Install, Sign In) are the card's own Agents list (ImmersiveAgents.tsx); agents.test.tsx covers them.
+  test("agents: Launch at Login and Next", async () => {
     const { root, sent, done } = await mount(payload());
-    await expectSends(sent, button(root, "imm-subtle-capsule", "Sign In"), "agentSignIn", { id: "claude" });
-    await expectSends(sent, button(root, "imm-subtle-capsule", "Install"), "agentInstall", { id: "codex" });
     const launch = root.querySelector<HTMLButtonElement>("button.imm-switch")!;
     expectRawLook(launch);
     expect(launch.getAttribute("role")).toBe("switch");
