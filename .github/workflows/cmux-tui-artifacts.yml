@@ -1950,6 +1950,9 @@ jobs:
       name: ci-routing-agent
       deployment: false
     timeout-minutes: 45
+    # The watch runs on push only and reads pool tokens: a push names the routing environment
+    # (tests/test_supplychain_security.py).
+    environment: ${{ github.event_name == 'push' && 'ci-routing-agent' || '' }}
     permissions:
       actions: write # this attempt's jobs; cancel the run on a stalled leg
       contents: read

@@ -53,6 +53,11 @@ jobs:
       deployment: false
     runs-on: cmux-need-xl
     timeout-minutes: 90
+    # The pool keys and tokens stay behind the routing environment, a secrets-only one, so no deployment
+    # (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       actions: write
       contents: read
