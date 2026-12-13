@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49098247696",
+  "recorded_at": "2026-12-13T10:46:29Z",
+  "reason": "cmux-tui 79e961ae3a73 changes the image's cmux-tui (pinned 126296193b16)",
+  "dry_run": false,
+  "cmux_tui": "79e961ae3a73caac369ec4a138df1f48703c0318",
+  "fixes": [
+    {
+      "sha": "79e961ae3a73caac369ec4a138df1f48703c0318",
+      "mergedAt": "2026-12-13T10:12:43Z",
+      "subject": "acpmux: a step stopped for a waiting steer says no one stopped it (#71634)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T10:46:29Z",
+    "snapshot_id": "sh-61f9393963614ef1b933f64f163f631a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49098247696): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e08d7a2781ccb4a7107da938d2229a34ee631223",
+    "image": "cloud-native-auto-79e961ae-49098247696-1",
+    "revision": "ci-49098247696-1",
+    "at": "2026-12-13T10:46:29Z"
+  },
+  "rolled_back": false
+}
