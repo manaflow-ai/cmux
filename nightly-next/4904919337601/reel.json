@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "build": "4904919337601",
+  "notes": "notes/4904919337601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 81143,
+      "title": "ios: list first after a Mac restart: background chat rows wait for the Workspaces list",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81843,
+      "title": "keep-warm: stop a background build at the fleet floor (a Mac went 39 to 11.8 GiB free)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81035,
+      "title": "test: runner set test takes web-validation's changes job on ctl-linux",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81235,
+      "title": "fix(webviews): prevent scroll jump when opening a bottom tool call",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/81235/tool-expansion-05d479cf.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 81886,
+      "title": "Preserve Gemini thinking across Messages tool turns",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81325,
+      "title": "feat(render): support file-backed render({ path }) for zero-token 1:1 previews",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
