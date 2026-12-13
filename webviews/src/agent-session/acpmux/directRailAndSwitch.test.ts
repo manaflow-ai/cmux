@@ -1031,15 +1031,15 @@ test("jumpWindow handles far unloaded person steers, keeps withdrawnSteerIds acr
     // the four prompt heads displaced from the held window.
     const internal = client as unknown as {
       firstSeq?: number;
-      newerLeft?: { after: number; live: number; prompts: never[]; promptTotal: number };
+      newerLeft?: { after: number; live: number; prompts: never[]; promptTotal: number; omittedOthers: number };
       jumpWindow: (page: readonly EventRecord[], seq: number) => boolean;
     };
     internal.firstSeq = 12_000;
-    internal.newerLeft = { after: 12_005, live: 12_005, prompts: [], promptTotal: 5_000 };
+    internal.newerLeft = { after: 12_005, live: 12_005, prompts: [], promptTotal: 5_000, omittedOthers: 2_000 };
     expect(internal.jumpWindow(allEvents, 105)).toBe(true);
-    expect(PromptHeads.total((latestSnapshot.laterPrompts as typeof PromptHeads.EMPTY) ?? PromptHeads.EMPTY)).toBe(
-      5_004,
-    );
+    const jumped = latestSnapshot.laterPrompts ?? PromptHeads.EMPTY;
+    expect(PromptHeads.total(jumped)).toBe(5_004);
+    expect(PromptHeads.total(PromptHeads.persons(jumped))).toBe(3_004);
   } finally {
     client.close?.();
   }

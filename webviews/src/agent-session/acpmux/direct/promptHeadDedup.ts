@@ -2,6 +2,32 @@ import { PromptHeads, type PromptHead } from "../promptHeads";
 
 export type InternalPromptHead = PromptHead & { steer?: true };
 
+export type NewerPrompts = {
+  prompts: InternalPromptHead[];
+  promptTotal: number;
+  omittedOthers: number;
+};
+
+export function boundNewerPrompts(prompts: InternalPromptHead[], limit: number, prior?: NewerPrompts): NewerPrompts {
+  const omitted = prior ? prior.promptTotal - prior.prompts.length : 0;
+  const cut = Math.max(0, prompts.length - limit);
+  let omittedOthers = prior?.omittedOthers ?? 0;
+  for (let index = 0; index < cut; index += 1) if (prompts[index]!.others) omittedOthers += 1;
+  return { prompts: cut ? prompts.slice(cut) : prompts, promptTotal: omitted + prompts.length, omittedOthers };
+}
+
+export function advanceNewerPrompts(left: NewerPrompts, through: number, loaded: readonly InternalPromptHead[]): void {
+  if (left.prompts.length && left.prompts[0]!.seq <= through) {
+    left.prompts = left.prompts.filter((head) => head.seq > through);
+    left.promptTotal = left.prompts.length;
+    left.omittedOthers = 0;
+    return;
+  }
+  left.promptTotal = Math.max(left.prompts.length, left.promptTotal - loaded.length);
+  const remaining = left.omittedOthers - loaded.filter((head) => head.others).length;
+  left.omittedOthers = Math.max(0, Math.min(remaining, left.promptTotal - left.prompts.length));
+}
+
 /// Deduplicates prompt heads that share a `promptId` (such as a carried steer and its re-logged
 /// turn opener), keeping the newest seq and preserving an earlier reply if the newest lacks one.
 export function dedupPromptHeadsByPromptId(heads: readonly InternalPromptHead[]): InternalPromptHead[] {
@@ -40,7 +66,7 @@ export function omitPromptSeqs(list: PromptHeads, omitSeqs: ReadonlySet<number>)
   if (!omit) return list;
   const kept: PromptHead[] = [];
   for (let i = 0; i < list.length; i += 1) if (!omit.has(i)) kept.push(PromptHeads.head(list, i));
-  return withOmittedTotal(PromptHeads.of(kept), list, omit.size);
+  return PromptHeads.withPrefix(PromptHeads.of(kept), PromptHeads.total(list) - list.length, list.omittedOthers);
 }
 
 export function omitPromptIds(list: PromptHeads, ids: ReadonlySet<string>): PromptHeads {
@@ -53,12 +79,7 @@ export function omitPromptIds(list: PromptHeads, ids: ReadonlySet<string>): Prom
   if (!omit) return list;
   const kept: PromptHead[] = [];
   for (let i = 0; i < list.length; i += 1) if (!omit.has(i)) kept.push(PromptHeads.head(list, i));
-  return withOmittedTotal(PromptHeads.of(kept), list, omit.size);
-}
-
-function withOmittedTotal(next: PromptHeads, prior: PromptHeads, removed: number): PromptHeads {
-  const total = Math.max(next.length, PromptHeads.total(prior) - removed);
-  return total === next.length ? next : { ...next, totalLength: total };
+  return PromptHeads.withPrefix(PromptHeads.of(kept), PromptHeads.total(list) - list.length, list.omittedOthers);
 }
 
 /// Merges `extra` into `base` on `[from, before)` while dropping any steer head in `extra` whose

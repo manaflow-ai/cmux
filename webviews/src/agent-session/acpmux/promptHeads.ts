@@ -42,12 +42,13 @@ export type PromptHeads = {
   /// Logical prompt count when an older prefix is represented by count-only rail rows. `length`
   /// remains the number of heads whose columns are retained.
   readonly totalLength?: number;
+  readonly omittedOthers?: number;
 };
 
 const logicalLength = (heads: PromptHeads): number => heads.totalLength ?? heads.length;
 
-function withTotalLength(heads: PromptHeads, totalLength: number): PromptHeads {
-  return totalLength === heads.length ? heads : { ...heads, totalLength };
+function withPrefix(heads: PromptHeads, omitted: number, omittedOthers = 0): PromptHeads {
+  return omitted > 0 ? { ...heads, totalLength: heads.length + omitted, omittedOthers } : heads;
 }
 
 function joined(values: readonly string[]): { text: string; starts: Uint32Array } {
@@ -264,6 +265,7 @@ export const PromptHeads = {
   of,
   /// The logical count, including any count-only heads outside the retained columns.
   total: logicalLength,
+  withPrefix,
   /// The index of rows as a reader holds them (`user-<seq>` ids): tests and galleries.
   fromRows(rows: readonly AcpmuxRow[]): PromptHeads {
     return of(
@@ -287,13 +289,13 @@ export const PromptHeads = {
   /// Only the prompts the person typed: what the scroll rail ticks (Leo, 2026-11-27: "honestly non-user messages
   /// shouldnt appear in the scroll rail anymore"). `heads` itself when it holds no one else's.
   persons(heads: PromptHeads): PromptHeads {
-    if (!heads.others || !heads.others.subarray(0, heads.length).includes(1)) return heads;
+    if (!heads.omittedOthers && !heads.others?.subarray(0, heads.length).includes(1)) return heads;
     const cached = personsOf.get(heads);
     if (cached) return cached;
     const kept: PromptHead[] = [];
     for (let index = 0; index < heads.length; index += 1)
       if (!isOthers(heads, index)) kept.push(PromptHeads.head(heads, index));
-    const persons = withTotalLength(of(kept), kept.length + Math.max(0, logicalLength(heads) - heads.length));
+    const persons = withPrefix(of(kept), logicalLength(heads) - heads.length - (heads.omittedOthers ?? 0));
     personsOf.set(heads, persons);
     return persons;
   },
@@ -341,17 +343,16 @@ export const PromptHeads = {
     }
     if (bySeq.size === 0 && replies.size === 0 && start === 0) {
       if (end === heads.length) return heads;
-      return withTotalLength({ ...heads, length: end }, Math.max(0, logicalLength(heads) - (heads.length - end)));
+      return withPrefix({ ...heads, length: end }, logicalLength(heads) - heads.length, heads.omittedOthers);
     }
     // Every added prompt newer than the last kept one (a window's shed prompts after the index's): splice the
     // columns, a head object only for each added prompt. 2.2 ms a shed at 10k prompts as heads (RFD 0199 §1).
     const added = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
     // A nonzero start selects a range from the retained columns, so an omitted count-only
     // prefix is outside the result.  Starting at zero keeps that prefix in the logical range.
-    const baseLength =
-      start === 0 ? Math.max(0, logicalLength(heads) - (heads.length - end)) : Math.max(0, end - start);
+    const omitted = start === 0 ? logicalLength(heads) - heads.length : 0;
     if (end === start || added.length === 0 || added[0]!.seq > heads.seqs[end - 1]!)
-      return withTotalLength(spliced(heads, start, end, replies, added), baseLength + added.length);
+      return withPrefix(spliced(heads, start, end, replies, added), omitted, heads.omittedOthers);
     const list: PromptHead[] = [];
     promptHeadsStats.mergedHeads += end - start;
     for (let index = start; index < end; index += 1) {
@@ -361,7 +362,7 @@ export const PromptHeads = {
     }
     list.push(...bySeq.values());
     list.sort((a, b) => a.seq - b.seq);
-    return withTotalLength(of(list), baseLength + added.length);
+    return withPrefix(of(list), omitted, heads.omittedOthers);
   },
   /// Each prompt as one head, oldest first (a `merged` of two indexes).
   *heads(heads: PromptHeads): Generator<PromptHead> {
@@ -374,13 +375,15 @@ export const PromptHeads = {
     const end = countBefore(heads, seq);
     return end === heads.length
       ? heads
-      : withTotalLength({ ...heads, length: end }, Math.max(0, logicalLength(heads) - (heads.length - end)));
+      : withPrefix({ ...heads, length: end }, logicalLength(heads) - heads.length, heads.omittedOthers);
   },
   /// Retain the newest `max` heads while preserving the logical count for a count-only rail prefix.
   tail(heads: PromptHeads, max: number): PromptHeads {
     if (heads.length <= max) return heads;
     const start = Math.max(0, heads.length - max);
-    return withTotalLength(spliced(heads, start, heads.length, new Map(), []), logicalLength(heads));
+    let omittedOthers = heads.omittedOthers ?? 0;
+    if (heads.others) for (let index = 0; index < start; index += 1) omittedOthers += heads.others[index]!;
+    return withPrefix(spliced(heads, start, heads.length, new Map(), []), logicalLength(heads) - heads.length + start, omittedOthers);
   },
   /// Where the prompt at `seq` is, or -1.
   indexOfSeq(heads: PromptHeads, seq: number): number {

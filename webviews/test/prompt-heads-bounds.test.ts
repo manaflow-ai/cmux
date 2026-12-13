@@ -3,6 +3,12 @@
 // window, and the lookups the rail makes per hover stay flat from 1k to 10k turns. Operation counts, not wall
 // times, so a loaded runner cannot flake them.
 import { expect, test } from "bun:test";
+import {
+  advanceNewerPrompts,
+  boundNewerPrompts,
+  omitPromptIds,
+  omitPromptSeqs,
+} from "../src/agent-session/acpmux/direct/promptHeadDedup";
 import { PromptHeads, promptHeadsStats, type PromptHead } from "../src/agent-session/acpmux/promptHeads";
 import { indexedTurn, turnRows } from "../src/agent-session/acpmux/threadMinimap/railRows";
 
@@ -117,6 +123,41 @@ test("a spliced merge equals the merge rebuilt from heads", () => {
       expect(PromptHeads.head(merged, at)).toEqual(PromptHeads.head(rebuilt, at));
     expect(structuredClone(merged).texts).toBe(rebuilt.texts);
   }
+});
+
+test("person-only rail counts exclude omitted non-person prompts across cuts and merges", () => {
+  const mixed = heads(8, false);
+  mixed[0]!.others = true;
+  mixed[3]!.others = true;
+  mixed[5]!.others = true;
+  const people = (list: PromptHeads) => PromptHeads.total(PromptHeads.persons(list));
+  const tail = PromptHeads.tail(PromptHeads.of(mixed), 5);
+  expect(people(tail)).toBe(5);
+  expect(people(PromptHeads.before(tail, mixed[6]!.seq))).toBe(3);
+  expect(people(omitPromptIds(tail, new Set(["p-3"])))).toBe(5);
+  expect(people(omitPromptSeqs(tail, new Set([mixed[4]!.seq])))).toBe(4);
+  const bounded = PromptHeads.tail(tail, 2);
+  expect(bounded.others).toBeUndefined();
+  expect(people(structuredClone(bounded))).toBe(5);
+  expect(people(PromptHeads.tail(bounded, 0))).toBe(5);
+  expect(people(PromptHeads.merged(bounded, [{ seq: 50, at: 50, text: "added" }]))).toBe(6);
+  expect(people(PromptHeads.merged(bounded, [], mixed[7]!.seq))).toBe(1);
+});
+
+test("newer pages consume omitted non-person prompts only until the retained tail is reached", () => {
+  const mixed = heads(7, false);
+  mixed[0]!.others = true;
+  mixed[3]!.others = true;
+  const prior = boundNewerPrompts(mixed.slice(2), 3);
+  const left = boundNewerPrompts([...mixed.slice(0, 2), ...prior.prompts], 3, prior);
+  expect(left.promptTotal).toBe(7);
+  expect(left.omittedOthers).toBe(2);
+  advanceNewerPrompts(left, mixed[1]!.seq, mixed.slice(0, 2));
+  expect(left.promptTotal).toBe(5);
+  expect(left.omittedOthers).toBe(1);
+  advanceNewerPrompts(left, mixed[5]!.seq, [mixed[5]!]);
+  expect(left.promptTotal).toBe(1);
+  expect(left.omittedOthers).toBe(0);
 });
 
 test("a bounded tail keeps logical count while range views drop omitted prefixes", () => {

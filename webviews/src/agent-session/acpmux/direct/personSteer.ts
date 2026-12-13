@@ -16,7 +16,14 @@ export function isPersonSteerEvent(
   event: EventRecord,
   options?: { raw?: boolean; context?: IncomingContext },
 ): boolean {
-  if (event.dir !== "mux" || event.kind !== "user_message" || event.msg?.steer !== true) return false;
+  return event.msg?.steer === true && isPersonPromptEvent(event, options);
+}
+
+export function isPersonPromptEvent(
+  event: EventRecord,
+  options?: { raw?: boolean; context?: IncomingContext },
+): boolean {
+  if (event.dir !== "mux" || event.kind !== "user_message" || !event.msg) return false;
   const msg = event.msg;
   if (msg.others === true) return false;
   if (msg.received || offerResult(msg) !== undefined) return false;
