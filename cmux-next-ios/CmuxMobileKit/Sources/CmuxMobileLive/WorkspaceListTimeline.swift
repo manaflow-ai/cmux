@@ -99,8 +99,11 @@ final class WorkspaceListTimeline: Sendable {
     }
 
     static func counted(_ reply: Data) -> Counted {
-        let parsed = WorkspaceSync.Page(reply)
-        return Counted(rows: parsed?.workspaces.count ?? 0, expired: parsed?.snapshotExpired ?? false, total: parsed?.total)
+        guard let parsed = WorkspaceSync.Page(reply) else { return Counted() }
+        if parsed.data["delta"] as? Bool == true {
+            return Counted(rows: (parsed.data["changed"] as? [Any])?.count ?? 0, catchUp: true)
+        }
+        return Counted(rows: parsed.workspaces.count, expired: parsed.snapshotExpired, total: parsed.total)
     }
 
     /// `firstRows`, saying when rows first showed.
