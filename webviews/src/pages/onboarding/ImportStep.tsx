@@ -5,7 +5,6 @@
 import { Button } from "../../ui/Button";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../ui/Menu";
 import { cx } from "../../ui/cx";
-import { intl } from "../../ui/intl";
 import { BrowserImportView, ImportProgressBar, type BrowserImportLabels } from "./BrowserImportView";
 import { OPS, type ImportDataKind, type ImportRow, type ImportState } from "./ops";
 import { useOnboarding } from "./parts";
@@ -18,6 +17,7 @@ import {
   importStatus,
   keychainLine,
   kindLabel,
+  listOf,
 } from "./text";
 
 /** Row slots constant kept for compatibility with onboarding callers. */
@@ -59,14 +59,6 @@ export function ImportSources({ importer }: { importer: ImportState }) {
 
 export function ProgressBar({ value }: { value: number | null }) {
   return <ImportProgressBar value={value} />;
-}
-
-export function listOf(names: string[], language: string): string {
-  try {
-    return intl.ListFormat(language, { type: "conjunction" }).format(names);
-  } catch {
-    return intl.ListFormat("en", { type: "conjunction" }).format(names);
-  }
 }
 
 export function ImportStep({

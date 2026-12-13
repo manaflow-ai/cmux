@@ -42,6 +42,14 @@ export function formatCount(strings: Strings, value: number): string {
   }
 }
 
+export function listOf(names: string[], language: string): string {
+  try {
+    return intl.ListFormat(language, { type: "conjunction" }).format(names);
+  } catch {
+    return intl.ListFormat("en", { type: "conjunction" }).format(names);
+  }
+}
+
 /** The counted kinds, in the order the line names them; the search engine follows without a count. */
 const COUNTED: readonly (keyof ImportCounts & ImportDataKind)[] = [
   "bookmarks",

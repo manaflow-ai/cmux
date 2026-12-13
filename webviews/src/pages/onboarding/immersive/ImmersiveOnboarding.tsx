@@ -29,8 +29,8 @@ import {
   importProfileLabel,
   keychainLine,
   kindLabel as localizedKindLabel,
+  listOf,
 } from "../text";
-import { listOf } from "../ImportStep";
 import { tr, trFormat } from "./immStrings";
 import "./immersive.css";
 import { releaseFlagOn } from "../../../experiments/releaseFlags";
