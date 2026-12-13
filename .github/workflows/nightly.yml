@@ -9046,7 +9046,7 @@ jobs:
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/mirror-checkout"
       # Why: 2026-11-26-publish-release-notes-3.md
       - name: Checkout the gh token wrapper at the workflow commit (host git mirror)
         id: mirror-2

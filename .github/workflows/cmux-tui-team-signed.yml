@@ -112,7 +112,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: tools
-          sparse: scripts/ci
+          sparse: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Checkout this workflow's tools
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -170,7 +170,7 @@ jobs:
           fetch-depth: 1
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./tools/.github/actions/ci-infra-lay
         with:
           path: "source/scripts/ci"
       - name: Read the tree key and whether its Team-signed set is published
@@ -414,7 +414,7 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.sha }}
-          sparse: scripts/ci
+          sparse: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Checkout this workflow's tools
         if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -599,6 +599,7 @@ jobs:
             scripts/ci
             scripts/cmux-next/web-ota-pointer.py
             Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
+            .github/actions/ci-infra-lay
       - name: Checkout this workflow's tools
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
