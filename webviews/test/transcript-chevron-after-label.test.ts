@@ -234,12 +234,14 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
     }, TRAIL);
 
   const measured = new Map<string, Chevron[]>();
-  const of = async (scene: (typeof SCENES)[number], width: number) => {
+  const of = async (scene: (typeof SCENES)[number], width: number, reusablePage?: Page) => {
     const key = `${scene.entry}#${scene.variant}@${width}`;
     const known = measured.get(key);
     if (known) return known;
-    const page = await browser.newPage({ viewport: { width: width + 40, height: 1100 }, deviceScaleFactor: 2 });
+    const page =
+      reusablePage ?? (await browser.newPage({ viewport: { width: width + 40, height: 1100 }, deviceScaleFactor: 2 }));
     try {
+      if (reusablePage) await page.setViewportSize({ width: width + 40, height: 1100 });
       const port = (vite!.httpServer!.address() as { port: number }).port;
       await page.goto(
         `http://127.0.0.1:${port}${galleryFrame(scene.entry, { variant: scene.variant, width, reducedMotion: "true" })}`,
@@ -262,7 +264,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
       measured.set(key, result);
       return result;
     } finally {
-      await page.close();
+      if (!reusablePage) await page.close();
     }
   };
 
@@ -271,10 +273,18 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
     const workerCount = Math.min(4, queue.length);
     await Promise.all(
       Array.from({ length: workerCount }, async () => {
-        for (;;) {
-          const next = queue.pop();
-          if (!next) return;
-          await of(next.scene, next.width);
+        const page = await browser.newPage({
+          viewport: { width: WIDTHS[0]! + 40, height: 1100 },
+          deviceScaleFactor: 2,
+        });
+        try {
+          for (;;) {
+            const next = queue.pop();
+            if (!next) return;
+            await of(next.scene, next.width, page);
+          }
+        } finally {
+          await page.close();
         }
       }),
     );
