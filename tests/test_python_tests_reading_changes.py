@@ -244,6 +244,38 @@ class BasePushSelectionTests(unittest.TestCase):
         self.assertLessEqual(len(lane), self.step.CAP)
 
 
+class SelectedConsistencyChecksRunTests(unittest.TestCase):
+    """A seconds-long consistency check this step selects for a change runs; it is not dropped for lane = "manual".
+
+    tests/test_ci_workflow_job_bounds.py reads every workflow and .github/workflow-job-bounds.json, and a workflow
+    edit selected it, but its registry lane was "manual" (kept so under the 2026-10-23 no-new-CI rule, lifted
+    2026-11-18), so select() dropped it: #76246 added an unlisted always() job and base went red until #78662. About
+    90 checks sat in that lane on the same lifted rule (RFD 0212: each repo's selector runs what the diff can affect).
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import python_tests_reading_changes as step
+        import validate_test_execution_registry as registry
+        cls.step, cls.registry = step, registry
+
+    def test_a_workflow_edit_runs_the_job_bounds_check(self) -> None:
+        for path in (".github/workflows/cmux-tui-artifacts.yml", ".github/workflow-job-bounds.json"):
+            with self.subTest(path=path):
+                picked = {t["path"] for t in self.step.select([path])}
+                self.assertIn("tests/test_ci_workflow_job_bounds.py", picked)
+
+    def test_no_test_stays_manual_on_the_lifted_no_new_ci_rule(self) -> None:
+        """The rule a reason cites is gone, so the entry is an exemption with no cause: wire the test (a ci-guards.yml
+        step, then lane linux-guard), or say what really keeps it out (red at base, too slow, not Python)."""
+        stale = sorted(
+            entry["path"] for entry in self.registry.load_tree(ROOT)
+            if entry.get("lane") == "manual" and isinstance(entry.get("path"), str)
+            and ("No new CI tests" in str(entry.get("reason", "")) or "no-new-CI rule" in str(entry.get("reason", "")))
+        )
+        self.assertEqual(stale, [], "manual only because of the lifted 2026-10-23 no-new-CI rule")
+
+
 class DataPathsSelectTheirReadersTests(unittest.TestCase):
     """A data file (a lockfile, a manifest) selects the tests that read it from the tree, not every test that spells it.
 
