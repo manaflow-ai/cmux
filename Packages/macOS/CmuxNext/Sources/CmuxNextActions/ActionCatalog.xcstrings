@@ -1,6 +1,138 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "action.terminal.openPort": {
+      "extractionState": "manual",
+      "comment": "Action (palette, CLI, MCP): open the port the tab's terminal printed and still listens on in a browser tab of the terminal's computer.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Port in Browser"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポートをブラウザで開く"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "فتح المنفذ في المتصفح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otvori port u pregledniku"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åbn port i browser"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Port im Browser öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abrir puerto en el navegador"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ouvrir le port dans le navigateur"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Apri porta nel browser"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើកច្រកក្នុងកម្មវិធីរុករក"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "포트를 브라우저에서 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åpne port i nettleser"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otwórz port w przeglądarce"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abrir Porta no Navegador"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Открыть порт в браузере"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิดพอร์ตในเบราว์เซอร์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Portu Tarayıcıda Aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відкрити порт у браузері"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mở cổng trong trình duyệt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在浏览器中打开端口"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在瀏覽器中開啟連接埠"
+          }
+        }
+      }
+    },
     "action.usage.open": {"extractionState":"manual","comment":"Action: the one page for the plan, model usage and Cloud usage (the sidebar profile menu's Usage row)","localizations":{"en":{"stringUnit":{"state":"translated","value":"Usage & Billing"}},"ja":{"stringUnit":{"state":"translated","value":"使用状況と請求"}},"ar":{"stringUnit":{"state":"translated","value":"الاستخدام والفوترة"}},"bs":{"stringUnit":{"state":"translated","value":"Korištenje i naplata"}},"da":{"stringUnit":{"state":"translated","value":"Forbrug og fakturering"}},"de":{"stringUnit":{"state":"translated","value":"Nutzung & Abrechnung"}},"es":{"stringUnit":{"state":"translated","value":"Uso y facturación"}},"fr":{"stringUnit":{"state":"translated","value":"Utilisation et facturation"}},"it":{"stringUnit":{"state":"translated","value":"Utilizzo e fatturazione"}},"km":{"stringUnit":{"state":"translated","value":"ការប្រើប្រាស់ និងវិក្កយបត្រ"}},"ko":{"stringUnit":{"state":"translated","value":"사용량 및 결제"}},"nb":{"stringUnit":{"state":"translated","value":"Bruk og fakturering"}},"pl":{"stringUnit":{"state":"translated","value":"Użycie i rozliczenia"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Uso e cobrança"}},"ru":{"stringUnit":{"state":"translated","value":"Использование и оплата"}},"th":{"stringUnit":{"state":"translated","value":"การใช้งานและการเรียกเก็บเงิน"}},"tr":{"stringUnit":{"state":"translated","value":"Kullanım ve Faturalandırma"}},"uk":{"stringUnit":{"state":"translated","value":"Використання й оплата"}},"vi":{"stringUnit":{"state":"translated","value":"Mức sử dụng và thanh toán"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"用量与账单"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"用量與帳單"}}}},
     "action.agentPane.openLastTurnChanges": {"extractionState":"manual","comment":"Action (palette, Command-J G): open the diff of the focused agent chat's last turn that edited files, beside the chat.","localizations":{"ar":{"stringUnit":{"state":"needs_review","value":"فتح تغييرات الدور الأخير"}},"bs":{"stringUnit":{"state":"needs_review","value":"Otvori promjene zadnjeg poteza"}},"da":{"stringUnit":{"state":"needs_review","value":"Åbn sidste turs ændringer"}},"de":{"stringUnit":{"state":"needs_review","value":"Änderungen des letzten Zugs öffnen"}},"en":{"stringUnit":{"state":"translated","value":"Open Last Turn's Changes"}},"es":{"stringUnit":{"state":"needs_review","value":"Abrir cambios del último turno"}},"fr":{"stringUnit":{"state":"needs_review","value":"Ouvrir les modifications du dernier tour"}},"it":{"stringUnit":{"state":"needs_review","value":"Apri le modifiche dell’ultimo turno"}},"ja":{"stringUnit":{"state":"needs_review","value":"最後のターンの変更を開く"}},"km":{"stringUnit":{"state":"needs_review","value":"បើកការផ្លាស់ប្ដូរនៃវេនចុងក្រោយ"}},"ko":{"stringUnit":{"state":"needs_review","value":"마지막 턴의 변경 사항 열기"}},"nb":{"stringUnit":{"state":"needs_review","value":"Åpne endringene fra siste tur"}},"pl":{"stringUnit":{"state":"needs_review","value":"Otwórz zmiany z ostatniej tury"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Abrir alterações do último turno"}},"ru":{"stringUnit":{"state":"needs_review","value":"Открыть изменения последнего хода"}},"th":{"stringUnit":{"state":"needs_review","value":"เปิดการเปลี่ยนแปลงของรอบล่าสุด"}},"tr":{"stringUnit":{"state":"needs_review","value":"Son turun değişikliklerini aç"}},"uk":{"stringUnit":{"state":"needs_review","value":"Відкрити зміни останнього ходу"}},"vi":{"stringUnit":{"state":"needs_review","value":"Mở thay đổi của lượt gần nhất"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"打开上一轮的更改"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"開啟上一輪的變更"}}}},
     "action.agentChat.renameSession": {"extractionState":"manual","comment":"Action (palette): rename the focused agent chat's session, the name `cmux agent ls` and HOST/NAME read; Rename Tab only retitles the tab.","localizations":{"ar":{"stringUnit":{"state":"needs_review","value":"إعادة تسمية جلسة الوكيل…"}},"bs":{"stringUnit":{"state":"needs_review","value":"Preimenuj sesiju agenta…"}},"da":{"stringUnit":{"state":"needs_review","value":"Omdøb agentsession…"}},"de":{"stringUnit":{"state":"needs_review","value":"Agent-Sitzung umbenennen…"}},"en":{"stringUnit":{"state":"translated","value":"Rename Agent Session…"}},"es":{"stringUnit":{"state":"needs_review","value":"Renombrar sesión del agente…"}},"fr":{"stringUnit":{"state":"needs_review","value":"Renommer la session de l’agent…"}},"it":{"stringUnit":{"state":"needs_review","value":"Rinomina sessione agente…"}},"ja":{"stringUnit":{"state":"needs_review","value":"エージェントセッション名を変更…"}},"km":{"stringUnit":{"state":"needs_review","value":"ប្ដូរឈ្មោះវគ្គភ្នាក់ងារ…"}},"ko":{"stringUnit":{"state":"needs_review","value":"에이전트 세션 이름 변경…"}},"nb":{"stringUnit":{"state":"needs_review","value":"Gi nytt navn til agentøkt…"}},"pl":{"stringUnit":{"state":"needs_review","value":"Zmień nazwę sesji agenta…"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Renomear sessão do agente…"}},"ru":{"stringUnit":{"state":"needs_review","value":"Переименовать сеанс агента…"}},"th":{"stringUnit":{"state":"needs_review","value":"เปลี่ยนชื่อเซสชันเอเจนต์…"}},"tr":{"stringUnit":{"state":"needs_review","value":"Ajan oturumunu yeniden adlandır…"}},"uk":{"stringUnit":{"state":"needs_review","value":"Перейменувати сеанс агента…"}},"vi":{"stringUnit":{"state":"needs_review","value":"Đổi tên phiên tác tử…"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"重命名代理会话…"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"重新命名代理工作階段…"}}}},
