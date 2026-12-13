@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import type { BlockKind } from "./browser/transcript-block-lines.harness";
+import { WINDOW_CHUNK } from "../src/agent-session/acpmux/conversation/lineWindow";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -157,12 +158,12 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
             );
           expect(scrolled.drift).toBe(0);
           expect(scrolled.jumps).toBe(0);
-          expect(scrolled.mounted).toBeLessThanOrEqual(40);
+          expect(scrolled.mounted).toBeLessThanOrEqual(5 * WINDOW_CHUNK);
         } finally {
           await page.close();
         }
       }
-      expect(seen[0]!.lines).toBeLessThanOrEqual(40);
+      expect(seen[0]!.lines).toBeLessThanOrEqual(5 * WINDOW_CHUNK);
       expect(Math.abs(seen[1]!.nodes - seen[0]!.nodes)).toBeLessThanOrEqual(seen[0]!.nodes * 0.1);
     });
   }
@@ -173,7 +174,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
       const text = await page.evaluate(async () => {
         const box = document.querySelector<HTMLElement>(".cv-scroll-box")!;
         const frame = () => window.cmuxPaintFrame();
-        // A finished output draws its last 400 lines: the drag starts on the third one drawn.
+        // A finished output draws its last 2,000 lines: the drag starts on the third one drawn.
         const start = [...box.querySelectorAll(".cv-line")][2]!;
         const selection = document.getSelection()!;
         selection.setBaseAndExtent(start.firstChild!, 0, start.firstChild!, 1);
@@ -189,11 +190,11 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         return selection.toString();
       });
       const lines = text.split("\n");
-      expect(lines[0]).toBe("line 9602");
+      expect(lines[0]).toBe("line 8002");
       // Every line from the start of the drag to its end, none missing.
       const numbers = lines.map((line) => Number(/^line (\d+)/.exec(line)?.[1]));
       expect(numbers.length).toBeGreaterThan(200);
-      expect(numbers).toEqual(numbers.map((_, index) => 9602 + index));
+      expect(numbers).toEqual(numbers.map((_, index) => 8002 + index));
     } finally {
       await page.close();
     }
@@ -221,10 +222,10 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         .split("\n")
         .filter((line) => /^line \d+/.test(line))
         .map((line) => Number(/^line (\d+)/.exec(line)![1]));
-      // The finished output's 400-line tail (toolOutputModel.ts), every line of it.
-      expect(numbers).toEqual(Array.from({ length: 400 }, (_, index) => 9_600 + index));
-      expect(during).toBe(401);
-      expect(after).toBeLessThanOrEqual(40);
+      // The finished output's 2,000-line tail (toolOutputModel.ts), every line of it.
+      expect(numbers).toEqual(Array.from({ length: 2_000 }, (_, index) => 8_000 + index));
+      expect(during).toBe(2_001);
+      expect(after).toBeLessThanOrEqual(5 * WINDOW_CHUNK);
     } finally {
       await page.close();
     }
