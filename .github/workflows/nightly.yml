@@ -276,7 +276,7 @@ jobs:
         run: |
           set -euo pipefail
           ci=scripts/ci # fetched, not run here: the job has no checkout yet
-          files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
+          files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" "$ci/nightly-steps/use-local-cmux-infra.sh" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           linux=/var/lib/cmux-git/cmux.git
           if [ -e "$linux/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; then
@@ -314,7 +314,8 @@ jobs:
         shell: bash
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
+        # Why: docs/ci/nightly-workflow-notes/2026-12-13-overlay-step-finds-its-script.md
+        run: s=scripts/ci/nightly-steps/use-local-cmux-infra.sh; [ -f "$s" ] || s=$(find . -maxdepth 4 -path "*/$s" -print -quit); if [ -n "$s" ]; then bash -e "$s"; else echo "cmux-infra local overlay, no copy of use-local-cmux-infra.sh in this job, in-tree scripts/ci"; fi
 
       - name: Every routing label has an online runner
         id: census
