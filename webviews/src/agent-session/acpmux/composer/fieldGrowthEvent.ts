@@ -33,6 +33,8 @@ export function growthPendingIn(root: Element): boolean {
 }
 
 export type FieldGrowthDetail = {
+  /// The field's drawn height when the motion started (px).
+  from?: number;
   /// The height the field lands on (px); its drawn height minus this is what the stack has yet to grow.
   to: number;
   /// The motion's curve as progress points from 0 to 1, run linearly over `duration` (the spring
