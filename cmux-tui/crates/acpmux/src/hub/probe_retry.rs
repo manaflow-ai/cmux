@@ -181,14 +181,16 @@ impl ProbeState {
             Next::Exhaust => {
                 // The token goes in this same step: a timer still waiting finds it gone.
                 let spent = PROBE_RETRY_DELAYS.len() + 1;
-                self.episodes
-                    .insert(key, Episode {
+                self.episodes.insert(
+                    key,
+                    Episode {
                         generation: episode.generation,
                         count: spent,
                         pending: None,
                         fired: false,
                         running,
-                    });
+                    },
+                );
                 AfterFailure::Stands { changed: before != self.view(harness) }
             }
             Next::Stand => AfterFailure::Stands { changed: before != self.view(harness) },
@@ -475,12 +477,7 @@ impl Hub {
     ) -> ProbeRun {
         let (changed, generation) =
             self.probe_state().started_with_generation(harness, kind, origin);
-        let run = ProbeRun {
-            hub: self.clone(),
-            harness: harness.to_owned(),
-            kind,
-            generation,
-        };
+        let run = ProbeRun { hub: self.clone(), harness: harness.to_owned(), kind, generation };
         if changed {
             self.announce_harnesses().await;
         }
@@ -522,9 +519,8 @@ impl Hub {
         delays: [Duration; 2],
     ) {
         // Decided and written in one step (the guard drops at the end of this statement).
-        let Some(after) = self
-            .probe_state()
-            .failed_for_generation(harness, kind, generation, &reason)
+        let Some(after) =
+            self.probe_state().failed_for_generation(harness, kind, generation, &reason)
         else {
             return;
         };
@@ -1061,6 +1057,26 @@ mod tests {
         state.refused("codex", "Authentication required");
         assert!(!state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh));
         assert_eq!(state.view("codex"), (Some("Authentication required".into()), true, false));
+    }
+
+    #[test]
+    fn a_late_result_from_an_overlapping_probe_is_ignored() {
+        let mut state = ProbeState::default();
+        let (_, old) = state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh);
+        assert!(matches!(
+            state.failed_for_generation("codex", ProbeKind::Acp, old, "timed out"),
+            Some(AfterFailure::Retry { n: 0, .. })
+        ));
+        let (_, current) =
+            state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh);
+        assert_ne!(old, current);
+        assert!(!state.answered_for_generation("codex", ProbeKind::Acp, old));
+        assert!(
+            state.failed_for_generation("codex", ProbeKind::Acp, old, "spawn failed").is_none()
+        );
+        assert_eq!(state.view("codex"), (None, false, true));
+        assert!(state.answered_for_generation("codex", ProbeKind::Acp, current));
+        assert_eq!(state.view("codex"), (None, false, false));
     }
 
     /// A failing run that exhausts its episode keeps Checking until it ends, then Unavailable.

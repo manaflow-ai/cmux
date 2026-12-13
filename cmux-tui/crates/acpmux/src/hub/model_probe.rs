@@ -365,7 +365,7 @@ impl Hub {
                 // ProbeStarted, whichever entry point began it (`probe_retry.rs`): Checking until
                 // this task ends, and a fresh episode unless it is a retry's own.
                 let origin = retry.map_or(ProbeOrigin::Fresh, ProbeOrigin::Retry);
-                let _run = hub.probe_started(&name, super::probe_retry::ProbeKind::Acp, origin).await;
+                let run = hub.probe_started(&name, super::probe_retry::ProbeKind::Acp, origin).await;
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
                 // Waits for the lists' first read, or the startup bound (`wait_kept_list_probe`).
@@ -379,19 +379,30 @@ impl Hub {
                 hub.resolve_launcher(&profile.argv).await;
                 match tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    hub.probe_one_at(&name, &profile, !wait),
+                    hub.probe_one_at(&name, &profile, !wait, Some(run.generation())),
                 )
                 .await
                 {
                     Ok(Ok((reported_models, kept_models))) => {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
-                        hub.clear_probe_error_for(&name, Some(super::probe_retry::ProbeKind::Acp)).await;
+                        hub.clear_probe_error_for_run(
+                            &name,
+                            super::probe_retry::ProbeKind::Acp,
+                            run.generation(),
+                        )
+                        .await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
                         let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
                         // Retried before it stands: one failed try is no unavailable harness.
-                        hub.probe_failed(&name, reason, super::probe_retry::ProbeKind::Acp).await;
+                        hub.probe_failed(
+                            &name,
+                            reason,
+                            super::probe_retry::ProbeKind::Acp,
+                            run.generation(),
+                        )
+                        .await;
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
@@ -399,7 +410,13 @@ impl Hub {
                             &name,
                             "the model probe timed out after 60 s".into(),
                         );
-                        hub.probe_failed(&name, reason, super::probe_retry::ProbeKind::Acp).await;
+                        hub.probe_failed(
+                            &name,
+                            reason,
+                            super::probe_retry::ProbeKind::Acp,
+                            run.generation(),
+                        )
+                        .await;
                     }
                 }
             }));
@@ -438,6 +455,23 @@ impl Hub {
     ) {
         // One locked step (`ProbeState::answered`): streak, retry, reason and confirmation end.
         let changed = self.probe_answered(harness, kind);
+        let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
+        if changed || launcher_removed {
+            self.announce_harnesses().await;
+        }
+    }
+
+    /// Clears a probe result only while that run is still the latest overlapping run.
+    pub(super) async fn clear_probe_error_for_run(
+        &self,
+        harness: &str,
+        kind: super::probe_retry::ProbeKind,
+        generation: u64,
+    ) {
+        if !self.probe_run_is_current(harness, kind, generation) {
+            return;
+        }
+        let changed = self.probe_answered_for_generation(harness, kind, generation);
         let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
         if changed || launcher_removed {
             self.announce_harnesses().await;
@@ -501,7 +535,7 @@ impl Hub {
         name: &str,
         profile: &HarnessProfile,
     ) -> anyhow::Result<(usize, usize)> {
-        self.probe_one_at(name, profile, false).await
+        self.probe_one_at(name, profile, false, None).await
     }
 
     /// `quiet`: nobody waits on this probe, so its agent runs in the background class
@@ -511,6 +545,7 @@ impl Hub {
         name: &str,
         profile: &HarnessProfile,
         quiet: bool,
+        generation: Option<u64>,
     ) -> anyhow::Result<(usize, usize)> {
         self.acp_ages
             .lock()
@@ -606,7 +641,15 @@ impl Hub {
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
-                (cfg.harnesses.get(name) == Some(profile)).then(|| {
+                (cfg.harnesses.get(name) == Some(profile)
+                    && generation.is_none_or(|generation| {
+                        self.probe_run_is_current(
+                            name,
+                            super::probe_retry::ProbeKind::Acp,
+                            generation,
+                        )
+                    }))
+                .then(|| {
                     self.remember_models_from_with(
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
