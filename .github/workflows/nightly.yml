@@ -7203,6 +7203,7 @@ jobs:
       # The standalone runner supplies its own client at bundle time. Only the companion is needed here.
       - name: Fetch the resolved cmux-tui tree companions
         if: *fetch-tree-companions
+        timeout-minutes: 5
         env:
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
