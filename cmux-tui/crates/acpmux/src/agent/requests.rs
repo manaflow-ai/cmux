@@ -168,7 +168,7 @@ impl ChildAgent {
     /// control request forever.
     pub async fn drain_inbound(&self) {
         let (done, handled) = oneshot::channel();
-        let bound = std::time::Duration::from_secs(5);
+        let bound = std::time::Duration::from_secs(30);
         let queued = tokio::time::timeout(bound, self.inbound.send(Inbound::Barrier(done))).await;
         if matches!(queued, Ok(Ok(()))) {
             let _ = tokio::time::timeout(bound, handled).await;
