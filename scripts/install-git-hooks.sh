@@ -211,24 +211,18 @@ install -m 0644 scripts/git-hooks/refresh_checks.py "$TRUSTED_HOOK_DIR/refresh_c
 # The gate loads its git helper from its own folder (guardrails.py loads the snapshot's copy below).
 install -m 0644 scripts/cmux-next/git_batch.py "$TRUSTED_HOOK_DIR/git_batch.py"
 if [[ ! -f scripts/ci-infra-overlay ]]; then
-# ...and its lint-tool download fallback (shared with scripts/ci/base_red_excuse.py, which runs from scripts/ci alone).
-install -m 0644 scripts/ci/github_release_download.py "$TRUSTED_HOOK_DIR/github_release_download.py"
-# ...and the HTTP transport that fallback imports from beside itself.
-install -m 0644 scripts/ci/deadline_http.py "$TRUSTED_HOOK_DIR/deadline_http.py"
-install -m 0644 scripts/ci/base_merge_warning.py "$TRUSTED_HOOK_DIR/base_merge_warning.py"
-# ...and the bounded-run helper it imports from beside itself (the ci-infra overlay's copy does; a fixture
-# tree that copies only the hook's own files has none to install).
-if [[ -f scripts/ci/ci_process_tree.py ]]; then
-    install -m 0644 scripts/ci/ci_process_tree.py "$TRUSTED_HOOK_DIR/ci_process_tree.py"
-fi
-# ...and the Swift build-break lint its typecheck phase runs (a tree from before the lint has none to install).
-if [[ -f scripts/ci/swift_build_break_lint.py ]]; then
-    install -m 0644 scripts/ci/swift_build_break_lint.py "$TRUSTED_HOOK_DIR/swift_build_break_lint.py"
-fi
-# ...and the workflow job-bounds reader its JOB_BOUNDS_CHECK loads from beside itself.
-install -m 0644 scripts/ci/workflow_job_bounds.py "$TRUSTED_HOOK_DIR/workflow_job_bounds.py"
-# ...and the reusable-workflow permission reader its REUSABLE_PERMS_CHECK loads from beside itself.
-install -m 0644 scripts/ci/check_reusable_workflow_permissions.py "$TRUSTED_HOOK_DIR/check_reusable_workflow_permissions.py"
+    # Older checkouts still carry the helpers the hook imports from beside itself.
+    install -m 0644 scripts/ci/github_release_download.py "$TRUSTED_HOOK_DIR/github_release_download.py"
+    install -m 0644 scripts/ci/deadline_http.py "$TRUSTED_HOOK_DIR/deadline_http.py"
+    install -m 0644 scripts/ci/base_merge_warning.py "$TRUSTED_HOOK_DIR/base_merge_warning.py"
+    if [[ -f scripts/ci/ci_process_tree.py ]]; then
+        install -m 0644 scripts/ci/ci_process_tree.py "$TRUSTED_HOOK_DIR/ci_process_tree.py"
+    fi
+    if [[ -f scripts/ci/swift_build_break_lint.py ]]; then
+        install -m 0644 scripts/ci/swift_build_break_lint.py "$TRUSTED_HOOK_DIR/swift_build_break_lint.py"
+    fi
+    install -m 0644 scripts/ci/workflow_job_bounds.py "$TRUSTED_HOOK_DIR/workflow_job_bounds.py"
+    install -m 0644 scripts/ci/check_reusable_workflow_permissions.py "$TRUSTED_HOOK_DIR/check_reusable_workflow_permissions.py"
 fi
 # The hooks are per clone: every worktree of it (main-based ones too) runs these copies. A push in another
 # worktree can run while this installs, so each install writes a new versioned copy and points the

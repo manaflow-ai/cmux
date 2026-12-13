@@ -21,6 +21,7 @@ scripts/ci/deadline_http.py
 scripts/ci/generated_files_guard.py
 scripts/ci/ci_process_tree.py
 scripts/ci/generated-files.json
+scripts/ci/generated-files-baseline.txt
 # The pre-push hook's profanity phase runs the check from the copy; it reads its word list and allowlist from beside
 # itself. File entries, not a folder: a folder entry copies tracked files only.
 scripts/check-profanity.py
