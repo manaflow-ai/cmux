@@ -165,7 +165,6 @@ jobs:
             /*
 
       - name: Lay ci-stable scripts/ci after the full checkout (RFD 0284)
-        if: steps.candidates.outputs.full == 'true'
         timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -173,7 +172,6 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable after the full checkout (RFD 0284)
-        if: steps.candidates.outputs.full == 'true'
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
