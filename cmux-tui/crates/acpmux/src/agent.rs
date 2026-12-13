@@ -346,18 +346,54 @@ struct Pending {
     /// Requests whose client cancelled them (`request_cancel.rs`): their answers, which may
     /// still come, are dropped on purpose and logged, never taken as orphans.
     cancelled: crate::request_cancel::Cancelled,
+    /// Where each answer came among the agent's answers, for the requests that ask
+    /// (`ChildAgent::request_in_order`).
+    order: AnswerOrder,
 }
+
+/// The answers an agent's reader handed on, counted in the order it read them, and the place of
+/// each a `ChildAgent::request_in_order` waits on. Two answers whose waiters wake in either order
+/// keep the agent's order this way: the later one's report of a mode or option is the newer.
+#[derive(Default)]
+struct AnswerOrder {
+    answered: u64,
+    places: HashMap<String, u64>,
+}
+
+/// More waiting requests than this means places were left by requests dropped unanswered: they
+/// are forgotten, and a request whose place is forgotten gets 0 (no order), as before.
+const ORDER_PLACES_CAP: usize = 256;
 
 impl Pending {
     /// The waiter of answer `id`; None when nobody waits, and a cancelled request's late answer
     /// is then dropped and logged.
     fn take(&mut self, id: &Id) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
         let k = key(id);
-        let tx = self.map.remove(&k);
+        let tx = self.answered(&k);
         if tx.is_none() {
             self.cancelled.take_late(&k, "agent");
         }
         tx
+    }
+
+    fn answered(&mut self, k: &str) -> Option<oneshot::Sender<Result<Value, RpcError>>> {
+        let tx = self.map.remove(k)?;
+        self.order.answered += 1;
+        if let Some(place) = self.order.places.get_mut(k) {
+            *place = self.order.answered;
+        }
+        Some(tx)
+    }
+
+    fn ask_place(&mut self, k: &str) {
+        if self.order.places.len() >= ORDER_PLACES_CAP {
+            self.order.places.clear();
+        }
+        self.order.places.insert(k.to_owned(), 0);
+    }
+
+    fn take_place(&mut self, k: &str) -> u64 {
+        self.order.places.remove(k).unwrap_or(0)
     }
 }
 
@@ -648,6 +684,9 @@ pub struct ChildAgent {
     /// Set once acpmux ends the agent on purpose (MDM's off, `end_managed_full_access`): its
     /// turn's end leaves the chat idle and no failover runs its prompt again (review 3 of #26034).
     ended_on_purpose: std::sync::atomic::AtomicBool,
+    /// The newest answer place whose report of each part of the chat's mode state the hub wrote.
+    /// An older answer's report of that part is not written over it.
+    pub(crate) answer_writes: std::sync::Mutex<[u64; 3]>,
     /// The question preview format its command was pinned to, for a direct
     /// start (a host's is recorded where the host starts, `hub/hosts.rs`).
     pub preview_format: Option<crate::questions::PreviewFormat>,
@@ -684,6 +723,9 @@ struct CodexLink {
     /// Held from a translator call until its lines are queued for stdin, so
     /// the reader and writers send them in the translator's order.
     order: Mutex<()>,
+    /// Held while a translator call's messages for the hub are handed on, so they reach the hub
+    /// in the translator's order too.
+    to_hub: Mutex<()>,
 }
 
 /// A started agent's process (or, in the simulation, its in-process stand-in) and its pipes:
