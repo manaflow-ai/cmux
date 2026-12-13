@@ -1269,6 +1269,12 @@ extension LiveCoordinator {
         terminal.macName = owner.name
         // Its channel died or went silent: the link is checked at once too.
         terminal.onLinkSuspect = { [weak self] in self?.sessions[macID]?.link.suspect() }
+        // A ping its channel did not answer: the link's own ping says whether the channel is
+        // stuck or the link is silent or full (TerminalLinkCheck).
+        terminal.linkCheck = TerminalLinkCheck { [weak self] in
+            guard let link = await MainActor.run(body: { self?.sessions[macID]?.link.link }) else { return false }
+            return (try? await link.ping()) != nil
+        }
         owner.terminals.removeAll { $0.session == nil }
         owner.terminals.append(MacSession.WeakTerminal(session: terminal))
         // The tab dials its Mac now (a closed link opens, a cached "offline" is tried),
