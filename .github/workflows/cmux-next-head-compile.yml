@@ -65,6 +65,7 @@ concurrency:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || inputs.head != '') && vars.CI_COMPILE_CHECK_GATEWAY != '' && vars.CI_HEAD_COMPILE == 'on') || (github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_HEAD_COMPILE == 'on') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-head-compile
