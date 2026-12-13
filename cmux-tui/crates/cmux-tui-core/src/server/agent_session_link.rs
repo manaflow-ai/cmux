@@ -48,9 +48,9 @@ mod phone_lane_tests;
 mod tests;
 
 /// Declared on a paired phone's daemon lane: links this daemon opens to acpmux for that
-/// connection's agent verbs name the phone ([`AcpmuxSocket::for_client`]). Defined in `server.rs`,
-/// which every platform builds: the connection registry reads it on Windows too.
-pub use crate::server::PHONE_LANE_CAPABILITY;
+/// connection's agent verbs name the phone ([`AcpmuxSocket::for_client`]). Defined in the
+/// connection registry, which every platform builds and which reads it on Windows too.
+pub use crate::server::client_registry::PHONE_LANE_CAPABILITY;
 
 /// acpmux's first line naming the phone a link serves (acpmux `server/phone_lane.rs`).
 const PHONE_LANE_METHOD: &str = "_acpmux/phone_lane";
