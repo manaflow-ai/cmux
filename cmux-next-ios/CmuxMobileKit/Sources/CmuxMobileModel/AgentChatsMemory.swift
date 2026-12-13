@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Each Mac's Agent Chats list as it was last read, so the list opened again shows its rows at
 /// once (with a refresh under way) instead of a spinner on every open (the user, 2026-11-09:

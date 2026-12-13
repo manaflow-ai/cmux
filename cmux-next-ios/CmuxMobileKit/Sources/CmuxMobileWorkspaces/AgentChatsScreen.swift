@@ -30,6 +30,9 @@ public final class AgentChatsModel {
     public private(set) var refreshing = false
     /// The rows shown are the copy kept on disk by an earlier run, and the Mac has not answered yet.
     public private(set) var fromDisk = false
+    /// The Mac answered that read with a refusal (shown as an alert): nothing is being read now,
+    /// so the rows from disk no longer say they are updating until the list is asked for again.
+    public private(set) var fromDiskReadFailed = false
     public var scope: AgentChatScope = .chats
     public var query = ""
     /// The chat being opened or archived (its row shows progress; others wait).
@@ -118,6 +121,7 @@ public final class AgentChatsModel {
         if chats.isEmpty, !pulled { phase = .loading }
         listGeneration &+= 1
         let generation = listGeneration
+        fromDiskReadFailed = false
         // Changes told while the page is read are laid over it once it lands.
         let revision = backend.agentChatsRevision(on: macID)
         loadingFirstPage = true
@@ -164,6 +168,7 @@ public final class AgentChatsModel {
             reconnecting = false
             let message = Self.message(error)
             if chats.isEmpty { phase = .failed(message) } else { failure = message }
+            if fromDisk { fromDiskReadFailed = true }
         }
     }
 
@@ -490,7 +495,9 @@ struct AgentChatsList: View {
     /// over Updating. Reconnecting and the rows from earlier wait their own bounds in the model
     /// (``ConnectionPatience``); a pull to refresh shows only its wheel (it sets no `refreshing`).
     private var statusToast: ConnectionBannerState? {
-        guard model.refreshing || model.reconnecting || model.fromDisk else { return nil }
+        // Rows an earlier run kept on disk say so from the first frame until the Mac answers.
+        let kept = model.fromDisk && !model.fromDiskReadFailed
+        guard model.refreshing || model.reconnecting || kept else { return nil }
         if model.stale {
             return .page(String(localized: "Can't reach your Mac. Showing chats from earlier."),
                          symbol: ToastSymbol.warning, id: "agentChats.stale")
@@ -498,8 +505,7 @@ struct AgentChatsList: View {
         if model.reconnecting {
             return .page(String(localized: "Reconnecting to your Mac…"), spinner: true, id: "agentChats.reconnecting")
         }
-        // Rows kept by an earlier run say so from the first frame until the Mac answers.
-        return updatingGate.isShown || model.fromDisk ? .updating(id: "agentChats.updating") : nil
+        return updatingGate.isShown || kept ? .updating(id: "agentChats.updating") : nil
     }
 
     /// ``statusToast`` as the session timeline's word (its text names nothing, but a word is what is recorded).

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// A Mac's chat list as its hub last held it, kept on disk per account and Mac so a relaunch
 /// follows the list from where the last run left it instead of reading it whole again
