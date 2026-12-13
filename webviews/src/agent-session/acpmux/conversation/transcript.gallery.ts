@@ -1993,6 +1993,7 @@ export default agentPaneEntry({
         const page = ctx.document.defaultView as unknown as { cmuxGalleryLog: GalleryCall[] };
         await chatMenuReady(ctx);
         await ctx.click({ role: "button", name: "Chat actions" });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
         await ctx.click({ role: "menuitem", name: "Mark as Unread" });
         await ctx
           .waitFor(() =>

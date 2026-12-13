@@ -30,6 +30,7 @@ export default agentPaneEntry({
       native: { "project.instructions": { nativeError: { code: "transport.path_outside_roots" } } },
       play: async (ctx) => {
         await ctx.click({ role: "button", name: "Chat actions" });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
         await ctx.click({ role: "menuitem", name: "Edit CLAUDE.md" });
         await ctx.waitFor(() =>
           ctx.document.querySelector('[role="alert"]')?.textContent?.includes("outside the folders this chat can open"),
@@ -53,6 +54,7 @@ export default agentPaneEntry({
       native: { "project.instructions": { nativeError: { code: "native.internal" } } },
       play: async (ctx) => {
         await ctx.click({ role: "button", name: "Chat actions" });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
         await ctx.click({ role: "menuitem", name: "Edit CLAUDE.md" });
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-instructions-notice") !== null);
         // The notice's own Retry (the transcript's turn has a Retry too).

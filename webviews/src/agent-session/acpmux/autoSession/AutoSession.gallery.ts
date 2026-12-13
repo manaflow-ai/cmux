@@ -39,6 +39,7 @@ const shown: Play = async (ctx) => {
 /// "Move to…" when the host names a place the chat can move, else "Computer" (#51769 renamed it).
 const menu: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Chat actions" });
+  await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
   await ctx.click({ role: "menuitem", name: /^(Computer|Move to…)$/ });
   await ctx.waitFor(() => ctx.document.querySelector('[role="menuitemcheckbox"]'));
 };
