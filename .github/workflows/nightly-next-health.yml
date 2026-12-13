@@ -47,6 +47,10 @@ on:
         required: false
       SENTRY_AUTH_TOKEN:
         required: false
+      CI_POOL_TOKEN_1:
+        required: false
+      CI_POOL_TOKEN_2:
+        required: false
 
 permissions: {}
 
