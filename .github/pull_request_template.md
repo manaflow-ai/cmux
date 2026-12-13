@@ -1,10 +1,20 @@
 <!-- Before drafting or revising this description, read ../STYLE.md. Lead with the problem and the resulting behavior, keep it proportional, and delete any section or checklist line that does not apply. -->
+<!-- Performance change (a bench, p50/p95/p99, frame, CPU, memory or latency claim)? Title it `perf(scope): what changed, <metric> <before> → <after>`, and make the first lines `**Measured:** <before> → <after>` and `**Bench:** <the command>`, so each win is attributed to the PR that made it. gh-merge-green warns when either is missing. -->
 <!-- First pull request here? docs/start-here.md covers what reviewers look for and what CI runs for you: https://github.com/manaflow-ai/cmux/blob/main/docs/start-here.md -->
 <!-- Internal notes, measurements and ops tooling go to the maintainers' private repo, not here. -->
 
 ## Summary
 
 <!-- The concrete problem, and what a user or API caller can do after this change. Explain as much of the mechanism as a reviewer needs to assess it; link deeper design or implementation detail. If this closes an issue, say `Fixes #1234` here. -->
+
+## Benefits / Drawbacks / Side effects / Past data
+
+<!-- Required when this changes product behaviour or data a person already has (chat history, the chat store, settings, journals); delete it otherwise. Never a gate: Leo's approval card shows these four lines, and shows the section as missing when it is. One line each:
+- Benefits: what gets better, with a before/after number where there is one
+- Drawbacks: what gets worse or harder, or "none found" with what you checked
+- Side effects: what else behaves differently (other readers, other surfaces, timing, disk, CPU)
+- Past data: what happens to what is already on disk or in settings: read as before, rewritten (losslessly?), migrated, or lost; and whether an older build can still read it
+-->
 
 ## Leaned on
 

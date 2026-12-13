@@ -47,6 +47,7 @@ fn app(value: Option<&Value>) -> Option<Value> {
 
 impl ActivityTable {
     /// Takes one `activity` line at `now_ms`; whether what the status shows changed.
+    #[cfg(test)]
     pub(crate) fn take(&mut self, line: &Value, now_ms: i64) -> bool {
         self.take_with(line, now_ms, FORGET_AFTER_MS)
     }

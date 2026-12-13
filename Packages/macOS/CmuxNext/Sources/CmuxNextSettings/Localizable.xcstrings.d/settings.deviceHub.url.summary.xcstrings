@@ -7,7 +7,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Device hub address"
+            "value" : "Screen Sharing hub; empty uses cmux's"
           }
         },
         "ar" : {

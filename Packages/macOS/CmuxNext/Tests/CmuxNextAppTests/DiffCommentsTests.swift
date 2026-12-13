@@ -102,7 +102,7 @@ struct DiffCommentsTests {
                     sent.append((text, promptID))
                     return accepts
                 }
-            }, brief: { _ in nil })
+            })
         }
     }
 

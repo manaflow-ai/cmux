@@ -230,12 +230,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
-
-[[package]]
 name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -319,7 +313,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15dd6a8a89cbe8997f37ca0cf035e6ea4d64cd2ecea4aed83ffb9f99f7126939"
 dependencies = [
  "aead",
- "base64 0.22.1",
+ "base64",
  "blake2",
  "chacha20poly1305",
  "hex",
@@ -426,8 +420,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "375989decec1a0fa424442bed520fa12ede43a48475ce8c7417d2c69b32b5f6b"
 dependencies = [
  "find-msvc-tools",
- "jobserver",
- "libc",
  "shlex",
 ]
 
@@ -530,6 +522,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "cmux-action-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
@@ -541,28 +540,6 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
 ]
-
-[[package]]
-name = "cmux-api-compat"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-auto-session"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "cmux-braid-carrier"
-version = "0.1.0"
 
 [[package]]
 name = "cmux-braid-class"
@@ -586,78 +563,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-bundle"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "chacha20poly1305",
- "zstd",
-]
-
-[[package]]
-name = "cmux-cloud-disk"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-cloud-handlers"
-version = "0.1.0"
-dependencies = [
- "cmux-cloud-disk",
- "cmux-cloud-start-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-cloud-phone-acp"
-version = "0.1.0"
-dependencies = [
- "cmux-deadline",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "cmux-cloud-start-core"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2",
- "toml",
-]
-
-[[package]]
-name = "cmux-cloud-wire"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-composer-send"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-deadline"
-version = "0.1.0"
-dependencies = [
- "tokio",
-]
-
-[[package]]
 name = "cmux-egress"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "cmux-scope",
@@ -673,17 +580,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-fault"
-version = "0.1.0"
-dependencies = [
- "cmux-scope",
- "libc",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "cmux-felt"
 version = "0.1.0"
 dependencies = [
@@ -691,43 +587,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-follow-cam"
+name = "cmux-focus-core"
 version = "0.1.0"
 dependencies = [
- "cmux-process",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
-name = "cmux-hop-relay"
+name = "cmux-layout-reducer"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "base64 0.22.1",
- "cmux-scope",
- "cmux-transport",
- "cmux-unix-socket",
- "getrandom 0.3.4",
- "hmac",
+ "cmux-action-catalog",
+ "cmux-motion",
+ "serde",
  "serde_json",
- "sha2",
- "tokio",
-]
-
-[[package]]
-name = "cmux-json"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "cmux-local-url"
-version = "0.1.0"
-dependencies = [
- "regex-automata",
- "url",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -745,70 +622,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-mobile-auto"
-version = "0.1.0"
-dependencies = [
- "cmux-auto-session",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-mobile-core"
-version = "0.1.0"
-dependencies = [
- "cmux-cloud-wire",
- "cmux-relay-snapshot",
- "cmux-terminal-sizing",
- "serde_json",
-]
-
-[[package]]
 name = "cmux-mobile-host"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
- "base64 0.22.1",
- "blake3",
+ "base64",
  "bytes",
- "cmux-api-compat",
  "cmux-build-space",
- "cmux-bundle",
- "cmux-cloud-phone-acp",
- "cmux-deadline",
  "cmux-egress",
- "cmux-fault",
- "cmux-json",
  "cmux-message-preview",
- "cmux-mobile-api",
- "cmux-mobile-core",
  "cmux-mobile-link",
- "cmux-output-paint",
- "cmux-phone-page",
  "cmux-rd-core",
  "cmux-rd-engine",
  "cmux-rd-proto",
- "cmux-relay-snapshot",
- "cmux-tab-snapshots",
- "cmux-tailnet-local",
- "cmux-terminal-projection",
- "cmux-transport",
- "cmux-wg",
  "flate2",
  "futures-util",
  "hkdf",
  "libc",
- "mdns-sd",
  "p256",
- "rand_core 0.6.4",
  "reqwest",
  "ring",
- "rustls",
  "serde",
  "serde_json",
  "sha2",
- "socket2 0.6.5",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -821,42 +658,28 @@ dependencies = [
 name = "cmux-mobile-link"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "anyhow",
  "async-trait",
- "base64 0.22.1",
+ "base64",
  "bytes",
- "cmux-braid-carrier",
- "cmux-braid-class",
- "cmux-braid-path",
  "cmux-build-space",
- "cmux-bundle",
  "cmux-egress",
- "cmux-fault",
- "cmux-hop-relay",
- "cmux-mobile-host",
  "cmux-mobile-link",
- "cmux-proxy",
  "cmux-rd-core",
  "cmux-rd-proto",
- "cmux-relay-snapshot",
- "cmux-remote-protocol",
- "cmux-terminal-projection",
  "cmux-transport",
  "cmux-wg",
- "cmux-wire-lockstep",
+ "core-foundation",
+ "core-foundation-sys",
  "flate2",
  "futures-util",
  "getrandom 0.3.4",
- "hkdf",
- "libc",
- "p256",
  "rcgen 0.13.2",
  "reqwest",
  "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
- "sha2",
  "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
@@ -871,44 +694,24 @@ dependencies = [
  "webrtc",
  "x25519-dalek",
  "zeroize",
- "zstd",
 ]
 
 [[package]]
 name = "cmux-mobile-link-ffi"
 version = "0.1.0"
 dependencies = [
- "async-trait",
- "base64 0.22.1",
- "cmux-auto-session",
- "cmux-bundle",
- "cmux-cloud-handlers",
- "cmux-composer-send",
- "cmux-fault",
- "cmux-follow-cam",
- "cmux-local-url",
- "cmux-mobile-auto",
- "cmux-mobile-core",
+ "cmux-focus-core",
+ "cmux-layout-reducer",
  "cmux-mobile-host",
  "cmux-mobile-link",
- "cmux-mobile-tailnet",
+ "cmux-mobile-workspaces-list",
  "cmux-rd-core",
  "cmux-rd-engine",
  "cmux-rd-ffi",
- "cmux-rd-link",
  "cmux-rd-proto",
- "cmux-rd-screen",
- "cmux-relay-snapshot",
- "cmux-share-approval",
  "cmux-terminal-prediction",
- "cmux-terminal-projection",
  "cmux-vnc",
  "cmux-window-rules",
- "libc",
- "p256",
- "rand_core 0.6.4",
- "ring",
- "serde",
  "serde_json",
  "sha2",
  "tempfile",
@@ -916,61 +719,23 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "unicode-normalization",
  "uniffi",
  "url",
  "uuid",
 ]
 
 [[package]]
-name = "cmux-mobile-tailnet"
+name = "cmux-mobile-workspaces-list"
 version = "0.1.0"
 dependencies = [
- "cmux-tailnet",
- "cmux-tailnet-join",
+ "cmux-layout-reducer",
  "serde",
  "serde_json",
- "tokio",
- "tracing",
 ]
 
 [[package]]
-name = "cmux-output-paint"
+name = "cmux-motion"
 version = "0.1.0"
-
-[[package]]
-name = "cmux-phone-page"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "cmux-process"
-version = "0.1.0"
-dependencies = [
- "libc",
- "wait-timeout",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "cmux-proxy"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "core-foundation",
- "core-foundation-sys",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tracing",
- "url",
- "webpki-roots 1.0.10",
-]
 
 [[package]]
 name = "cmux-rd-core"
@@ -1000,37 +765,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-rd-link"
-version = "0.1.0"
-dependencies = [
- "cmux-rd-proto",
- "cmux-transport",
- "hmac",
- "libc",
- "md-5",
- "rustls",
- "rustls-native-certs",
- "sha1",
- "snow",
- "socket2 0.6.5",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-rd-screen"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "p256",
+ "base64",
  "serde",
  "serde_json",
 ]
@@ -1040,33 +778,11 @@ name = "cmux-region-pick"
 version = "0.1.0"
 
 [[package]]
-name = "cmux-relay-snapshot"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "hkdf",
- "p256",
- "rand_core 0.6.4",
- "sha2",
-]
-
-[[package]]
 name = "cmux-remote-browser"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "cmux-remote-protocol"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "cmux-braid-class",
- "serde",
- "serde_json",
- "uuid",
 ]
 
 [[package]]
@@ -1087,66 +803,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-tab-snapshots"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "cmux-tailnet"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "cmux-egress",
- "libc",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-tailnet-join"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cmux-tailnet-local"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "cmux-process",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cmux-terminal-prediction"
 version = "0.1.0"
 dependencies = [
  "cmux-felt",
-]
-
-[[package]]
-name = "cmux-terminal-projection"
-version = "0.1.0"
-dependencies = [
- "unicode-segmentation",
- "unicode-width",
-]
-
-[[package]]
-name = "cmux-terminal-sizing"
-version = "0.1.0"
-dependencies = [
- "serde",
 ]
 
 [[package]]
@@ -1170,7 +830,7 @@ name = "cmux-vnc"
 version = "0.1.0"
 dependencies = [
  "aes",
- "base64 0.22.1",
+ "base64",
  "flate2",
  "getrandom 0.3.4",
  "num-bigint",
@@ -1182,7 +842,7 @@ dependencies = [
 name = "cmux-wg"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64",
  "boringtun",
  "bytes",
  "cmux-braid-class",
@@ -1210,18 +870,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-wire-lockstep"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "combine"
-version = "4.6.8"
+version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfc320937d09e6de266b31b9afb480f197d7a861be86be7cb2ea7e5d1bfffc5e"
+checksum = "4356eba6976435498d05a311ee9fc486da3bc81c200d3f0d7dd9703b41913f92"
 dependencies = [
  "bytes",
  "memchr",
@@ -1587,17 +1239,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "flume"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be"
-dependencies = [
- "futures-core",
- "futures-sink",
- "spin",
-]
-
-[[package]]
 name = "form_urlencoded"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1927,7 +1568,7 @@ version = "0.1.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96547c2556ec9d12fb1578c4eaf448b04993e7fb79cbaad930a656880a6bdfa0"
 dependencies = [
- "base64 0.22.1",
+ "base64",
  "bytes",
  "futures-channel",
  "futures-util",
@@ -1938,7 +1579,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "tokio",
  "tower-service",
  "tracing",
@@ -2045,16 +1686,6 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
-]
-
-[[package]]
-name = "if-addrs"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2184,16 +1815,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jobserver"
-version = "0.1.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
-dependencies = [
- "getrandom 0.4.3",
- "libc",
-]
-
-[[package]]
 name = "js-sys"
 version = "0.3.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2269,20 +1890,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mdns-sd"
-version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aaf7ecb589a3bb5e9642c3e5f79e1e54a8ea8c1c48bc9975c39d77fa640764c"
-dependencies = [
- "fastrand",
- "flume",
- "if-addrs",
- "mio",
- "socket-pktinfo",
- "socket2 0.6.5",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2320,7 +1927,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3985fc02ff53bf86ee"
 dependencies = [
  "libc",
- "log",
  "wasi",
  "windows-sys 0.61.2",
 ]
@@ -2512,7 +2118,7 @@ version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d30c53c26bc5b31a98cd02d20f25a7c8567146caf63ed593a9d87b2775291be"
 dependencies = [
- "base64 0.22.1",
+ "base64",
  "serde_core",
 ]
 
@@ -2552,12 +2158,6 @@ dependencies = [
  "der",
  "spki",
 ]
-
-[[package]]
-name = "pkg-config"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plain"
@@ -2801,15 +2401,13 @@ dependencies = [
 
 [[package]]
 name = "reqwest"
-version = "0.13.5"
+version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
+checksum = "219c5811de6525e5416c7d5d53bb656d3afdbc6c5af816e0802bcfa42dbdc1c3"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "bytes",
- "futures-channel",
  "futures-core",
- "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -3314,34 +2912,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "snow"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "599b506ccc4aff8cf7844bc42cf783009a434c1e26c964432560fb6d6ad02d82"
-dependencies = [
- "aes-gcm",
- "blake2",
- "chacha20poly1305",
- "curve25519-dalek",
- "getrandom 0.3.4",
- "ring",
- "rustc_version",
- "sha2",
- "subtle",
-]
-
-[[package]]
-name = "socket-pktinfo"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "512f5c35377cf69f350b106df2366c3a1df6bd01b047a7a58c8390b70d28838d"
-dependencies = [
- "libc",
- "socket2 0.6.5",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "socket2"
 version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3359,15 +2929,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "spin"
-version = "0.9.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
-dependencies = [
- "lock_api",
 ]
 
 [[package]]
@@ -3404,7 +2965,7 @@ version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e3b8d5ad1dd4c8cd0595440f26521a71dd593cb5873ee8e06b91510b7d97269"
 dependencies = [
- "base64 0.22.1",
+ "base64",
  "crc",
  "lazy_static",
  "md-5",
@@ -3481,7 +3042,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -3826,7 +3387,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d99249a493335eb44c4d7943a8751b22561a82c9903d8eb2d29780b3927880a7"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64",
  "futures",
  "log",
  "md-5",
@@ -4053,15 +3614,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "wait-timeout"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09ac3b126d3914f9849036f826e054cbabdc8519970b8998ddaf3b5bd3c65f11"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "waitgroup"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4072,9 +3624,9 @@ dependencies = [
 
 [[package]]
 name = "walkdir"
-version = "2.5.0"
+version = "2.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
+checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
@@ -4710,31 +4262,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zstd"
-version = "0.13.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdb02c3132d251ab1606e9fc913a7da6c6ed08cc263df15edf082e1dc497d157"
-dependencies = [
- "zstd-safe",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "7.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c8ea04668f5de8d8d51051714ba560c9536519cadcdb8829bba4fe2ad159b03"
-dependencies = [
- "zstd-sys",
-]
-
-[[package]]
-name = "zstd-sys"
-version = "2.1.2+zstd.1.5.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "481ada9c543b2323cbb7bbdbb5249177fbf0188ed959ed2c15e4b22421c84ed3"
-dependencies = [
- "cc",
- "pkg-config",
-]

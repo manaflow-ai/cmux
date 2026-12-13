@@ -21,8 +21,37 @@ struct VerticalTabPress: Equatable {
 /// A row being dragged to a new place (`VerticalTabDrop`).
 struct VerticalTabDrag: Equatable {
     var id: TabID
+    var originIndex: Int?
     var isActive = true
-    var slot: VerticalTabListLayout.Slot?
+    var slot: VerticalTabListLayout.Slot? {
+        didSet { haptics.update(effectiveSlot(slot)) }
+    }
+    /// The trackpad tick each time the insertion mark moves (the first slot of the drag is quiet).
+    var haptics: DragReorderHaptics<TabDragSlot>
+
+    init(
+        id: TabID,
+        originIndex: Int? = nil,
+        perform: @escaping @MainActor (NSHapticFeedbackManager.FeedbackPattern) -> Void = { $0.playForDragReorder() }
+    ) {
+        self.id = id
+        self.originIndex = originIndex
+        self.haptics = DragReorderHaptics<TabDragSlot>(
+            pattern: { $0.group == $1.group ? .alignment : .levelChange },
+            perform: perform
+        )
+    }
+
+    func effectiveSlot(_ slot: VerticalTabListLayout.Slot?) -> TabDragSlot? {
+        guard let slot else { return nil }
+        // Crossing the dragged tab's own midline keeps the same final order (no-op).
+        let index = originIndex.map { slot.index > $0 ? slot.index - 1 : slot.index } ?? slot.index
+        return TabDragSlot(index: index, group: slot.group)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.originIndex == rhs.originIndex && lhs.isActive == rhs.isActive && lhs.slot == rhs.slot
+    }
 }
 
 // Hover, clicks, the context menus, drag reorder and wheel scrolling.
@@ -129,7 +158,15 @@ extension VerticalTabListView {
         case .tab(let id):
             if drag == nil {
                 guard hypot(point.x - press.start.x, point.y - press.start.y) > TabTunables.dragStartDistance.value else { return }
-                drag = VerticalTabDrag(id: id)
+                let originIndex = model.orderedTabs.firstIndex { $0.id == id }
+                var started = VerticalTabDrag(id: id, originIndex: originIndex) { [weak self] pattern in
+                    self?.performReorderHaptic(pattern)
+                }
+                if let item = model.tab(id) {
+                    let origin = listLayout.slot(at: contentPoint(press.start), dragging: item)
+                    started.haptics.update(started.effectiveSlot(origin))
+                }
+                drag = started
                 hoverTimer.cancel()
             }
             autoscroll(toward: point)
@@ -227,7 +264,7 @@ extension VerticalTabListView {
     }
 
     /// A menu from a widened list keeps it wide while open: the pointer leaves the list for it.
-    private func trackMenu(_ menu: NSMenu) {
+    func trackMenu(_ menu: NSMenu) {
         let menus = MenuTracking()
         menus.subscribe { [weak self, weak menu] change in
             guard case .ended(let ended) = change, ended === menu, let self else { return }

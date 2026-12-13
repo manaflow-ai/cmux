@@ -40,7 +40,7 @@ struct PageWebViewDebugHoverTests {
     @Test func hoverMovesTheMouseToTheElementsCenter() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (view, page) = try await chromiumPage(center: #"{"x":120.5,"y":40,"hit":true}"#)
-        let result = await view.debugHover(".chief-pet-card")
+        let result = await view.debugHover(".chiefs-card")
         let moves = page.calls.filter { $0.method == "Input.dispatchMouseEvent" }
         #expect(moves.count == 1)
         let move = try #require(moves.first)
@@ -50,7 +50,7 @@ struct PageWebViewDebugHoverTests {
         #expect(move.params["button"] as? String == "none")
         #expect(result == ["hovered": true, "native": true, "x": 120.5, "y": 40])
         let call = try #require(page.calls.first { ($0.params["expression"] as? String)?.contains("getBoundingClientRect") == true })
-        #expect((call.params["expression"] as? String)?.contains(#"[true,".chief-pet-card"]"#) == true)
+        #expect((call.params["expression"] as? String)?.contains(#"[true,".chiefs-card"]"#) == true)
         view.close()
     }
 
@@ -58,7 +58,7 @@ struct PageWebViewDebugHoverTests {
     @Test func hoverReportsTheElementsSize() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (view, _) = try await chromiumPage(center: #"{"x":120.5,"y":40,"w":81,"h":30,"hit":true}"#)
-        let result = await view.debugHover(".chief-pet-card")
+        let result = await view.debugHover(".chiefs-card")
         #expect(result == ["hovered": true, "native": true, "x": 120.5, "y": 40, "width": 81, "height": 30])
         view.close()
     }
@@ -70,7 +70,7 @@ struct PageWebViewDebugHoverTests {
         let (view, page) = try await chromiumPage(center: #"{"x":120.5,"y":40,"hit":true}"#)
         view.additionalZoom = 2
         #expect(view.pageZoom != 1)
-        let result = await view.debugHover(".chief-pet-card")
+        let result = await view.debugHover(".chiefs-card")
         let move = try #require(page.calls.first { $0.method == "Input.dispatchMouseEvent" })
         #expect(move.params["x"] as? Double == 120.5)
         #expect(move.params["y"] as? Double == 40)
@@ -83,7 +83,7 @@ struct PageWebViewDebugHoverTests {
     @Test func aMoveThatMissedIsNotAHover() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (view, page) = try await chromiumPage(center: #"{"x":120.5,"y":40,"hit":true}"#, hoveredAfter: false)
-        let result = await view.debugHover(".chief-pet-card")
+        let result = await view.debugHover(".chiefs-card")
         #expect(page.calls.contains { $0.method == "Input.dispatchMouseEvent" })
         #expect(result["hovered"] == false)
         view.close()
@@ -92,7 +92,7 @@ struct PageWebViewDebugHoverTests {
     @Test func hoverOfACoveredElementSendsNothing() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (view, page) = try await chromiumPage(center: #"{"x":120.5,"y":40,"hit":false}"#)
-        let result = await view.debugHover(".chief-pet-card")
+        let result = await view.debugHover(".chiefs-card")
         #expect(!page.calls.contains { $0.method == "Input.dispatchMouseEvent" })
         #expect(result["hovered"] == false)
         view.close()

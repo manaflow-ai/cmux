@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use cmux_chief::acp::AcpmuxEvent;
+use optchat_core::Kind;
 use optchat_host::{NewMessage, OptChat};
 use serde_json::Value;
 
@@ -54,6 +56,12 @@ pub struct Interrupt {
     /// A person's message joined the running wake run: its cost limit no
     /// longer applies (`Budget`).
     budget_lifted: AtomicBool,
+    /// A tool call of the running turn has started and has no result yet
+    /// (the runner's fold, after each fetch). A person's steer that Claude
+    /// Code has not read by the deadline waits while this holds: Claude Code
+    /// reads it when the call ends, and cutting the turn would kill the call
+    /// (issue 74440: a `gh issue create` cut mid-run filed a duplicate).
+    tool_running: AtomicBool,
     /// The running acpmux turn's signals, woken on a request.
     wake: Mutex<Option<Sender<TurnSignal>>>,
     /// Wakes [`Interrupt::wait`] on a request.
@@ -124,8 +132,25 @@ impl Interrupt {
         self.signal();
     }
 
-    /// Whether a cancel this interrupt caused leaves a session the next turn
-    /// may take.
+    /// `request`, but the session may serve the next turn, and a running
+    /// tool call finishes first: a person's newer message that cannot reach
+    /// the turn. The runner cancels once no tool call runs (as for the
+    /// owner's `chief.stop`), so the message never kills in-flight work.
+    pub fn request_resumable(&self) {
+        self.keeps_session.store(true, Ordering::SeqCst);
+        self.signal();
+    }
+
+    /// The runner's fold says whether a tool call runs now.
+    pub fn set_tool_running(&self, running: bool) {
+        self.tool_running.store(running, Ordering::SeqCst);
+    }
+
+    /// Whether the running turn has a tool call without a result.
+    pub fn tool_running(&self) -> bool {
+        self.tool_running.load(Ordering::SeqCst)
+    }
+
     /// The turn's running work moved to the background (`steer.rs`).
     pub fn set_moved_work(&self) {
         self.moved_work.store(true, Ordering::SeqCst);
@@ -747,8 +772,13 @@ pub fn run_with_drafts(
     {
         gateway.mark_healthy();
     }
-    // A kept session's earlier turns are in the log already.
-    let after = reused.map_or(0, |r| r.kept.after);
+    // A kept session's earlier turns are in the log already. What it did
+    // since, outside any turn (an agent's report acpmux prompted it with),
+    // is logged now and is never this turn's reply (issue 74440).
+    let after = match reused {
+        Some(r) => fold_between_turns(agents, chat, &session, r.kept.after, &start.key, log),
+        None => 0,
+    };
     let mut fold = TurnFold::after(after);
     // acpmux resolves a name that is also a family through its preference
     // list: the session's own harness is what answers.
@@ -902,6 +932,9 @@ pub fn run_with_drafts(
         for event in agents.events(&session, fold.seq())? {
             entries.extend(fold.apply(&event));
         }
+        // The brain reads it when a person's steer is past its deadline: a
+        // running call is never cut for a message (`brain/steer.rs`).
+        interrupt.set_tool_running(fold.tool_running());
         crate::trace::tools(trace, &scope, fold.take_tool_traces());
         if fold.seq() != before {
             // The entries and the position they reach, in one transaction.
@@ -1276,8 +1309,16 @@ pub fn run_with_drafts(
         (Some(e), Some(m)) => Some(format!("{e}; {m}")),
         (e, m) => e.or(m),
     };
+    // Keep the cancellation for session retirement and supersession. A
+    // restricted Codex turn can end at a denial without a final answer.
+    // Its earlier progress text is not a reply and must not be replayed.
+    let (reply, error) = if !refused && orphan.is_none() {
+        turn_reply(&fold, admitted.family, interrupt, error)
+    } else {
+        (fold.final_text(), error)
+    };
     TurnOutcome {
-        reply: fold.final_text(),
+        reply,
         budget_stopped: over_budget.get(),
         done_draft,
         cancelled,
@@ -1299,6 +1340,25 @@ pub fn run_with_drafts(
             headers_ms: requests.first().and_then(|r| r.headers_ms),
         },
     }
+}
+
+fn turn_reply(
+    fold: &TurnFold,
+    family: crate::acpmux::Family,
+    interrupt: &Interrupt,
+    error: Option<String>,
+) -> (Option<String>, Option<String>) {
+    if family == crate::acpmux::Family::Codex
+        && interrupt.gated()
+        && !interrupt.is_set()
+        && fold.ended_on_denial()
+    {
+        return (
+            Some("I couldn’t finish that request. This turn doesn’t have permission to run that action.".into()),
+            None,
+        );
+    }
+    (fold.final_text(), error)
 }
 
 /// What a prompt's answer says it cost (Claude Code's `_meta.claude.cost_usd`).
@@ -1364,6 +1424,88 @@ fn append_folded(
             kinds.join(", ")
         ));
     }
+}
+
+/// Logs what a kept turn session did after its turn's last folded event
+/// `after` and before the next turn's prompt; the seq the next turn folds
+/// after. acpmux prompts a session with a message for it while no Chief turn
+/// runs (a `cmux agents chat` child's report goes back to the turn session
+/// that started it), and Claude Code answers there; before, the next turn
+/// folded those events as its own, posted that stale answer as its reply to
+/// an unrelated message, and ended on the stale `turn_end` (issue 74440).
+/// The answer was never posted, so it is logged as a note, not as `talk`;
+/// its tool calls ran and are logged as such (section 7).
+fn fold_between_turns(
+    agents: &dyn AgentPort,
+    chat: &OptChat,
+    session: &str,
+    after: u64,
+    key: &str,
+    log: &dyn Fn(&str),
+) -> u64 {
+    let events = match agents.events(session, after) {
+        Ok(events) => events,
+        Err(e) => {
+            log(&format!(
+                "turn {key}: reading the kept session's events since its last turn: {e}"
+            ));
+            return after;
+        }
+    };
+    let Some(last) = events.iter().map(|e| e.seq).max().filter(|s| *s > after) else {
+        return after;
+    };
+    let entries = between_turn_entries(&events, after);
+    log(&format!(
+        "turn {key}: the kept session {session} ran outside a turn (events {}..={last}); logged, not posted",
+        after + 1
+    ));
+    append_folded(chat, Some(session), &entries, last, log);
+    last
+}
+
+/// The log entries of a kept session's events after `after` that no turn
+/// prompted: each prompt as a note naming where it came from, each answer
+/// as a note saying it was not posted, tool calls and results as they are.
+pub fn between_turn_entries(events: &[AcpmuxEvent], after: u64) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut fold = TurnFold::after(after);
+    let push = |out: &mut Vec<Entry>, entries: Vec<Entry>| {
+        for e in entries {
+            out.push(match e.kind {
+                Kind::Talk => Entry {
+                    kind: Kind::Note,
+                    text: format!(
+                        "[between turns] The turn session answered this outside a turn; it was not posted: {}",
+                        e.text
+                    ),
+                },
+                _ => e,
+            });
+        }
+    };
+    for event in events.iter().filter(|e| e.seq > after) {
+        if event.dir == "mux" && event.kind == "user_message" {
+            let entries = fold.finish(None);
+            push(&mut out, entries);
+            fold = TurnFold::after(event.seq);
+            let text = crate::agent_chat::prompt_text(&event.msg);
+            if !text.is_empty() {
+                out.push(Entry {
+                    kind: Kind::Note,
+                    text: format!(
+                        "[between turns] The turn session got this outside a turn: {text}"
+                    ),
+                });
+            }
+            continue;
+        }
+        let entries = fold.apply(event);
+        push(&mut out, entries);
+    }
+    let entries = fold.finish(None);
+    push(&mut out, entries);
+    out
 }
 
 /// Folds the rest of an orphaned turn into the log, then removes its
@@ -1541,4 +1683,88 @@ pub fn idle_error(limit: Duration) -> String {
 /// Whether `error` is the idle watchdog's.
 pub fn is_idle_error(error: &str) -> bool {
     error.contains("the turn made no progress for")
+}
+
+#[cfg(test)]
+mod restricted_reply_tests {
+    use super::{Interrupt, TurnFold, turn_reply};
+    use crate::acpmux::Family;
+    use serde_json::json;
+
+    fn cancelled_after_command(option: &str, continued: bool) -> TurnFold {
+        let mut fold = TurnFold::new();
+        let mut seq = 0;
+        let mut push = |kind: &str, msg: serde_json::Value| {
+            seq += 1;
+            fold.apply(
+                &serde_json::from_value(json!({
+                    "seq": seq, "at": 1000 + seq, "dir": "mux", "kind": kind, "msg": msg
+                }))
+                .unwrap(),
+            );
+        };
+        push(
+            "agent_message_chunk",
+            json!({"params":{"update":{
+                "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking."}
+            }}}),
+        );
+        push(
+            "tool_call",
+            json!({"params":{"update":{
+                "sessionUpdate":"tool_call","toolCallId":"cmd","title":"Command"
+            }}}),
+        );
+        push(
+            "permission_request",
+            json!({"permissionId":"p","request":{
+                "toolCall":{"toolCallId":"cmd"},"options":[{"kind":"reject_once","optionId":"no"}]
+            }}),
+        );
+        push(
+            "permission_decision",
+            json!({"permissionId":"p","outcome":{
+                "outcome":"selected","optionId":option
+            }}),
+        );
+        push(
+            "tool_call_update",
+            json!({"params":{"update":{
+                "sessionUpdate":"tool_call_update","toolCallId":"cmd","status":"failed"
+            }}}),
+        );
+        if continued {
+            push(
+                "agent_message_chunk",
+                json!({"params":{"update":{
+                    "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Continuing."}
+                }}}),
+            );
+        }
+        push("turn_end", json!({"stopReason":"cancelled"}));
+        fold
+    }
+
+    #[test]
+    fn a_failed_command_or_an_earlier_denial_does_not_explain_a_later_cancel() {
+        assert!(!cancelled_after_command("yes", false).ended_on_denial());
+        assert!(!cancelled_after_command("no", true).ended_on_denial());
+    }
+
+    #[test]
+    fn codex_cancellation_after_denial_replaces_progress_only_on_restricted_turns() {
+        let fold = cancelled_after_command("no", false);
+        let interrupt = Interrupt::new();
+        let error = fold.ended().unwrap().error.clone();
+        let original = (Some("Checking.".to_owned()), error.clone());
+        let reply = |family| turn_reply(&fold, family, &interrupt, error.clone());
+        assert_eq!(reply(Family::Codex), original);
+        interrupt.set_gate(true);
+        let (text, failure) = reply(Family::Codex);
+        assert_eq!(failure, None);
+        assert!(text.unwrap().contains("permission"));
+        assert_eq!(reply(Family::Claude), original);
+        interrupt.request_hard();
+        assert_eq!(reply(Family::Codex), original);
+    }
 }

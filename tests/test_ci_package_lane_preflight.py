@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +32,7 @@ class SuiteOutcomeSignalTests(unittest.TestCase):
             ('compile', 1, '/w/Foo.swift:6:15: \x1b[1;31merror: \x1b[1;39mactor cannot conform\x1b[0;0m\nerror: Build failed', True),
             ('compile', 1, 'macro expansion #expect:1:1: \x1b[1;31merror: \x1b[1;39munable to type-check\x1b[0;0m\nerror: Build failed', True),
             ('compile', 1, '/w/shim.c:3:1: \x1b[0;1;31merror: \x1b[0munknown type name', True),
-            # A build plugin that fails on one host (no Python 3.10 on aws-m4pro-1) says nothing about the commit.
+            # A build plugin that fails on one host (no Python 3.10 on a cloud Mac) says nothing about the commit.
             ('compile', 1, 'error: failed: PrebuildCommand(...)\nerror: DaemonWireTypesPlugin needs Python 3.10+\nerror: Build failed', False),
             # SwiftPM's echo of a failed prebuild command quotes the old inline script, error text and all, mid-line;
             # the commit's own compile error after it is still the commit's (bb23166636a, 2026-11-28).

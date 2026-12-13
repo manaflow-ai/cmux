@@ -19,6 +19,8 @@ use crate::request_origin::RequestOrigin;
 use crate::resource::ResourceOperation;
 use crate::{AgentState, MuxEvent};
 
+pub(crate) mod input_signal;
+
 pub(crate) const CAPABILITY: &str = "vm-activity-v1";
 /// Advertised with [`CAPABILITY`] by a daemon whose activity also carries the wake-to-first-echo marks
 /// (`last_person_attach_at_ms`, `echo_input_at_ms`, `echo_at_ms`): the Cloud agent's resume timing
@@ -93,6 +95,8 @@ impl Shared {
 #[derive(Default)]
 pub(crate) struct ActivityStream {
     shared: Arc<Shared>,
+    /// `terminal.input` for extensions: the same person's keys, counted per terminal and throttled.
+    pub(crate) input: input_signal::InputSignal,
     /// The mux's stage S1 switch: a person's key notes its input time with no lock.
     lock_free: AtomicBool,
 }
@@ -104,7 +108,11 @@ fn now_ms() -> u64 {
 impl ActivityStream {
     /// A stream whose person input notes take no lock when `lock_free` (the mux's stage S1 switch).
     pub(crate) fn new(lock_free: bool) -> Self {
-        Self { shared: Arc::default(), lock_free: AtomicBool::new(lock_free) }
+        Self {
+            shared: Arc::default(),
+            input: Default::default(),
+            lock_free: AtomicBool::new(lock_free),
+        }
     }
 
     /// Turns stage S1 on or off (tests).
@@ -343,6 +351,34 @@ pub(super) fn note_resource_input(
     );
     if input && response["ok"] == true {
         note_person_input(mux, client);
+    }
+}
+
+/// The terminal id a v2 `terminal.input.write` or `terminal.input.keys` names (`term_…`), the only
+/// typing `terminal.input` counts on this path; a selector such as `current` names none.
+pub(super) fn typed_terminal(
+    operation: ResourceOperation,
+    selectors: &crate::ResourceSelectors,
+) -> Option<String> {
+    matches!(
+        operation,
+        ResourceOperation::TerminalInputWrite | ResourceOperation::TerminalInputKeys
+    )
+    .then(|| selectors.terminal.clone())
+    .flatten()
+    .filter(|terminal| terminal.starts_with("term_"))
+}
+
+/// A person's v2 typing that succeeded counts toward its terminal's next `terminal.input` event
+/// (`server/activity/input_signal.rs`); an agent's or a script's never does.
+pub(super) fn note_resource_typing(
+    mux: &Mux,
+    client: u64,
+    terminal: Option<&str>,
+    response: &Value,
+) {
+    if terminal.is_some() && response["ok"] == true && is_person(mux, client) {
+        mux.activity.input.note(terminal);
     }
 }
 

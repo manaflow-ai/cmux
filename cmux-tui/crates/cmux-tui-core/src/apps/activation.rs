@@ -146,7 +146,8 @@ impl Supervisor {
                         && host.state != HostState::Stopping
                         && host.runs.is_empty()
                         && host.queued_runs.is_empty()
-                        && host.inflight == 0;
+                        && host.inflight == 0
+                        && host.streams.is_empty();
                     if idle {
                         outs.extend(self.stop_host_locked(inner, &key));
                     }

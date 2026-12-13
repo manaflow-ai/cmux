@@ -1,10 +1,11 @@
 import CmuxMobileTransport
+import CmuxSurfaceLatency
 import Foundation
 
 /// Reads artifacts from the Mac over the link's `file-preview` service (PROTOCOL.md):
 /// one channel per file, opened with `{"path": <absolute path>}`, a size header then data frames
-/// until the Mac closes it with `eof`. The Mac confines reads to workspace
-/// roots and refuses folders, so folders and paths outside a root explain why.
+/// until the Mac closes it with `eof`. The phone limits no path of its own (T45, Aziz: "Everything
+/// should be allowed by default."): the Mac decides each read, and its refusal shows as it comes.
 /// A file of any size opens: its bytes go to a local copy in the temporary
 /// folder as they arrive, and the preview reads that copy.
 public struct LinkFileArtifactSource: ArtifactSource {
@@ -49,8 +50,21 @@ public struct LinkFileArtifactSource: ArtifactSource {
             throw ArtifactUnavailable("Connect to \(macName) to open \(artifact.name).")
         }
         let file = try await Self.read(path: path, over: link, macName: macName, for: artifact,
-                                       capacity: availableCapacity, store: fileStore)
+                                       capacity: availableCapacity, store: fileStore, keptFor: thumbnailCacheScope)
         return try Self.content(for: artifact, file: file)
+    }
+
+    /// A movie of the Mac's (`path`, absolute) read to a local copy for a Chief message, only when the Mac's size
+    /// header says it is at most `maximumBytes` (a larger one is never downloaded on its own: it stays a link).
+    /// The Mac serves it to an approved phone as it serves any file the Mac app can read (SECURITY.md, T45).
+    public func loadMovie(path: String, maximumBytes: Int64) async throws -> ManagedPreviewFile {
+        guard path.hasPrefix("/") else { throw ArtifactUnavailable("\(path) isn't an absolute path on \(macName).") }
+        guard let link = await link() else {
+            throw ArtifactUnavailable("Connect to \(macName) to open \((path as NSString).lastPathComponent).")
+        }
+        let artifact = TerminalArtifact(reference: path, kind: .video)
+        return try await Self.read(path: path, over: link, macName: macName, for: artifact,
+                                   capacity: availableCapacity, store: fileStore, maximumBytes: maximumBytes)
     }
 
     /// Absolute path for a reference: absolute stays, `./x` and `x/y` join the base; `~` can't be resolved here.
@@ -65,13 +79,41 @@ public struct LinkFileArtifactSource: ArtifactSource {
     /// another viewer is using. Only a completed part file is published to its URL.
     static func read(path: String, over link: any MacLink, macName: String, for artifact: TerminalArtifact,
                      capacity: PreviewStorage.Capacity = PreviewStorage.availableCapacity,
-                     store: PreviewFileStore = .shared) async throws -> ManagedPreviewFile {
+                     store: PreviewFileStore = .shared, maximumBytes: Int64? = nil,
+                     keptFor scope: String? = nil, kept: PreviewCopyCache = .shared,
+                     latency: SurfaceLatencyReporter = .shared) async throws -> ManagedPreviewFile {
+        // The `download` latency surface (OBSERVABILITY.md): the whole read, from opening the
+        // `file-preview` channel to the finished local copy, with its bytes when it succeeded.
+        let token = latency.begin()
+        do {
+            let (file, bytes) = try await fetch(path: path, over: link, macName: macName, for: artifact, capacity: capacity, store: store,
+                                             maximumBytes: maximumBytes, scope: scope, kept: kept)
+            latency.finish(token, surface: .download, op: "file_preview", outcome: .ok, bytes: Int(clamping: bytes))
+            return file
+        } catch {
+            // A cancelled preview is a person's choice, not the link's.
+            if let outcome = LatencyOutcome.of(error) { latency.finish(token, surface: .download, op: "file_preview", outcome: outcome) }
+            throw error
+        }
+    }
+
+    private static func fetch(path: String, over link: any MacLink, macName: String, for artifact: TerminalArtifact,
+                              capacity: PreviewStorage.Capacity, store: PreviewFileStore,
+                              maximumBytes: Int64?, scope: String?, kept: PreviewCopyCache) async throws -> (ManagedPreviewFile, Int64) {
         let file = try store.make(name: ArtifactLocalCopy.safeName(artifact.name,
             defaultExtension: artifact.kind == .video ? "mp4" : nil))
         // Keep the owner registered across awaits, including cancellation/failure.
         defer { withExtendedLifetime(file) {} }
         let url = file.url
         let part = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).part")
+        // A copy kept from an earlier read opens when the Mac says the file is still that one:
+        // one small header each way instead of the file.
+        if let scope, let copy = kept.kept(scope: scope, path: path),
+           maximumBytes.map({ copy.size <= $0 }) ?? true,
+           await isCurrent(copy, path: path, over: link, macName: macName),
+           (try? kept.copy(copy, to: url)) != nil {
+            return (file, 0)
+        }
         let channel: any LinkChannel
         do {
             // New service negotiates the size header explicitly. Old hosts refuse the
@@ -80,11 +122,17 @@ public struct LinkFileArtifactSource: ArtifactSource {
         } catch let error as LinkError {
             throw Self.unavailable(error, path: path, macName: macName)
         }
+        var downloaded: Int64 = 0
         try await withTaskCancellationHandler {
             do {
-                let size = try await previewSize(channel, path: path, macName: macName)
-                _ = try await download(channel, to: part, path: path, macName: macName, expectedSize: size, capacity: capacity)
+                let header = try await previewHeader(channel, path: path, macName: macName)
+                let size = header.size
+                if let maximumBytes, size > maximumBytes {
+                    throw ArtifactUnavailable("\((path as NSString).lastPathComponent) is too large to load on its own.")
+                }
+                downloaded = try await download(channel, to: part, path: path, macName: macName, expectedSize: size, capacity: capacity)
                 try FileManager.default.moveItem(at: part, to: url)
+                if let scope, let tag = header.tag { kept.keep(scope: scope, path: path, size: size, tag: tag, from: url) }
             } catch {
                 await channel.close(code: "cancelled", reason: "preview ended")
                 throw error
@@ -92,11 +140,35 @@ public struct LinkFileArtifactSource: ArtifactSource {
         } onCancel: {
             Task { await channel.close(code: "cancelled", reason: "preview cancelled") }
         }
-        return file
+        return (file, downloaded)
+    }
+
+    /// Whether the Mac's file at `path` is still the one `copy` was read from: a read of no bytes
+    /// (`length` 0) whose header carries the same size and tag. Any doubt (an older Mac, which
+    /// sends no tag and starts on the whole file; a refusal; no answer) is "no", and the file is
+    /// read again.
+    static func isCurrent(_ copy: PreviewCopyCache.Kept, path: String, over link: any MacLink, macName: String) async -> Bool {
+        guard let channel = try? await link.openChannel(service: "file-preview", args: ["path": path, "length": "0"]) else {
+            return false
+        }
+        let header = try? await previewHeader(channel, path: path, macName: macName)
+        await channel.close(code: "eof", reason: "checked")
+        return header?.tag == copy.tag && header?.size == copy.size
+    }
+
+    /// A read's first frame: the file's size and, from a Mac that sends it, the tag a kept copy
+    /// is checked against.
+    struct PreviewHeader: Decodable, Equatable {
+        let size: Int64
+        var tag: String?
     }
 
     static func previewSize(_ channel: any LinkChannel, path: String, macName: String) async throws -> Int64 {
-        struct Metadata: Decodable { let size: Int64 }
+        try await previewHeader(channel, path: path, macName: macName).size
+    }
+
+    static func previewHeader(_ channel: any LinkChannel, path: String, macName: String) async throws -> PreviewHeader {
+        typealias Metadata = PreviewHeader
         guard let header = try await receive(channel, within: idleTimeout, macName: macName) else {
             if let closed = channel.closedBy { throw unavailable(closed, path: path, macName: macName) }
             throw ArtifactUnavailable("Couldn't read the file size from \(macName).")
@@ -105,7 +177,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
               metadata.size >= 0 else {
             throw ArtifactUnavailable("Couldn't read the file size from \(macName).")
         }
-        return metadata.size
+        return metadata
     }
 
     /// Writes one bounded message at a time. Capacity is checked before creating the
@@ -189,19 +261,10 @@ public struct LinkFileArtifactSource: ArtifactSource {
         var value: Bool { lock.withLock { fired } }
     }
 
-    /// Where the person shares a folder: a workspace open on the Mac in that folder, or the Mac's
-    /// Chat Folders setting (cmux-mobile-host's file roots and the Mac's workspace folders).
-    static let shareHint = "Open a workspace in that folder on the Mac, or add it in Settings › General › Chats › Chat Folders."
-
     static func unavailable(_ error: LinkError, path: String, macName: String) -> ArtifactUnavailable {
         let name = (path as NSString).lastPathComponent
         return switch error.code {
         case "not_found": ArtifactUnavailable("\(name) isn't on \(macName) anymore.")
-        case "forbidden" where error.message.contains("no workspace roots"):
-            // cmux-mobile-host shares no folder at all (CMUX_MOBILE_FILE_ROOTS empty).
-            // The Mac shares its Chat Folders (Settings › Chats): say where to add one.
-            ArtifactUnavailable("\(macName) isn't sharing folders with this phone. \(Self.shareHint)")
-        case "forbidden": ArtifactUnavailable("\(name) is outside the folders \(macName) shares with this phone. \(Self.shareHint)")
         case "bad_request": ArtifactUnavailable("\(name) isn't a regular file.")
         case "unknown_service": ArtifactUnavailable("Update cmux on \(macName) to preview this file.")
         default: ArtifactUnavailable(error.message.isEmpty ? "Couldn't read \(name) from \(macName)." : error.message)
