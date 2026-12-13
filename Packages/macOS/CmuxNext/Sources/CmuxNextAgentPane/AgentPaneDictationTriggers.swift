@@ -58,9 +58,16 @@ extension AgentPaneDictationHandoff {
             guard let url = URL(string: Self.superwhisperRecordURLString) else { return .badShortcut }
             return .trigger(.url(url))
         case .chatgpt:
-            return await resolveChatGPTTrigger()
+            return await Self.resolveChatGPTTrigger(
+                home: homeDirectory(),
+                environment: environment(),
+                readConfigFile: readConfigFile,
+            )
         case .claude:
-            return await resolveClaudeTrigger()
+            return await Self.resolveClaudeTrigger(
+                home: homeDirectory(),
+                readConfigFile: readConfigFile,
+            )
         case .wisprFlow, .gemini:
             guard let chord = AgentPaneDictationShortcut(app.shortcut),
                   let keyCode = Self.keyCode(chord.key) else { return .badShortcut }
@@ -70,16 +77,21 @@ extension AgentPaneDictationHandoff {
         }
     }
 
-    /// Reads ChatGPT's non-sensitive shortcut config (`keybindings.json`, then `.codex-global-state.json`
-    /// for `globalDictation*` keys only): prefers Global Dictation (which pastes straight into cmux),
-    /// then Quick Chat (`openAvatarOverlay`), then ChatGPT's default `opt+space`.
-    @MainActor
-    private func resolveChatGPTTrigger() async -> TriggerResolution {
+    /// Reads and parses ChatGPT's non-sensitive shortcut config completely off the main actor
+    /// (`keybindings.json`, then `globalDictation*` keys in `.codex-global-state.json`): prefers
+    /// Global Dictation (which pastes straight into cmux), then Quick Chat (`openAvatarOverlay`),
+    /// then ChatGPT's default `opt+space`.
+    @concurrent
+    static func resolveChatGPTTrigger(
+        home: URL,
+        environment: [String: String],
+        readConfigFile: @Sendable (URL) async -> Data?,
+    ) async -> TriggerResolution {
         let codexHome: URL = {
-            if let env = environment()["CODEX_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines), !env.isEmpty {
+            if let env = environment["CODEX_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines), !env.isEmpty {
                 return URL(fileURLWithPath: env, isDirectory: true)
             }
-            return homeDirectory().appendingPathComponent(".codex", isDirectory: true)
+            return home.appendingPathComponent(".codex", isDirectory: true)
         }()
         var avatarBinding: (present: Bool, key: String?) = (false, nil)
         let keybindingsURL = codexHome.appendingPathComponent("keybindings.json", isDirectory: false)
@@ -123,12 +135,16 @@ extension AgentPaneDictationHandoff {
         return .trigger(.chord(keyCode: CGKeyCode(kVK_Space), modifiers: .option))
     }
 
-    /// Reads Claude Desktop's non-sensitive shortcut preferences (`preferences.quickEntryDictationShortcut`
-    /// and `preferences.quickEntryShortcut` in `~/Library/Application Support/Claude/config.json`):
-    /// prefers Quick Entry Voice Dictation when enabled, else Quick Entry (built-in default: double-tap Option).
-    @MainActor
-    private func resolveClaudeTrigger() async -> TriggerResolution {
-        let configURL = homeDirectory()
+    /// Reads and parses Claude Desktop's non-sensitive shortcut preferences completely off the main
+    /// actor (`preferences.quickEntryDictationShortcut` and `preferences.quickEntryShortcut` in
+    /// `~/Library/Application Support/Claude/config.json`): prefers Quick Entry Voice Dictation
+    /// when enabled, else Quick Entry (built-in default: double-tap Option).
+    @concurrent
+    static func resolveClaudeTrigger(
+        home: URL,
+        readConfigFile: @Sendable (URL) async -> Data?,
+    ) async -> TriggerResolution {
+        let configURL = home
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Application Support", isDirectory: true)
             .appendingPathComponent("Claude", isDirectory: true)
@@ -149,7 +165,7 @@ extension AgentPaneDictationHandoff {
         return .trigger(.doubleTapModifier(keyCode: CGKeyCode(kVK_Option), flag: .maskAlternate))
     }
 
-    private static func parseClaudePreference(_ value: Any) -> Trigger? {
+    nonisolated private static func parseClaudePreference(_ value: Any) -> Trigger? {
         if let text = value as? String {
             switch text.lowercased() {
             case "off", "": return nil
@@ -168,7 +184,7 @@ extension AgentPaneDictationHandoff {
     /// Parses shortcuts written by third-party desktop apps (Electron accelerators such as
     /// `Alt+Space`, `CmdOrCtrl+Shift+D`, `Control+Shift+D`, plus macOS bare/double modifiers such
     /// as `Fn`, `RightOption`, `DoubleOption`, `DoubleCommand`, `CapsLock`).
-    static func parseExternalShortcut(_ raw: String) -> Trigger? {
+    nonisolated static func parseExternalShortcut(_ raw: String) -> Trigger? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let compact = trimmed.lowercased()
@@ -216,7 +232,7 @@ extension AgentPaneDictationHandoff {
         return .chord(keyCode: keyCode, modifiers: chord.modifiers)
     }
 
-    static func flags(_ modifiers: AgentPaneDictationShortcut.Modifiers) -> CGEventFlags {
+    nonisolated static func flags(_ modifiers: AgentPaneDictationShortcut.Modifiers) -> CGEventFlags {
         var flags = CGEventFlags()
         if modifiers.contains(.command) { flags.insert(.maskCommand) }
         if modifiers.contains(.control) { flags.insert(.maskControl) }
@@ -307,7 +323,7 @@ extension AgentPaneDictationHandoff {
     }
 
     /// The virtual key of a key name ``AgentPaneDictationShortcut`` accepts (ANSI positions).
-    static func keyCode(_ key: String) -> CGKeyCode? {
+    nonisolated static func keyCode(_ key: String) -> CGKeyCode? {
         let named: [String: Int] = [
             "space": kVK_Space, "return": kVK_Return, "tab": kVK_Tab,
             "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F,
