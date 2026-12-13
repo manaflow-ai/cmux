@@ -30,6 +30,17 @@ final class ConversationEffectLabel: UILabel {
         didSet { setNeedsLayout() }
     }
 
+    /// A transcript row's text waits its turn to be drawn while the
+    /// transcript moves (`ConversationTextDrawPacer`). Nil: it draws when asked.
+    var drawPacer: ConversationTextDrawPacer?
+
+    override func drawText(in rect: CGRect) {
+        // Put off: nothing is drawn in this frame, and the pacer asks for
+        // the drawing again in the next display frame.
+        if let drawPacer, !drawPacer.admits(self) { return }
+        super.drawText(in: rect)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         refreshEffects(restart: false)
