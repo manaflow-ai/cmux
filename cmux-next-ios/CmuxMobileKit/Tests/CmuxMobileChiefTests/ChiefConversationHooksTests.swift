@@ -235,6 +235,10 @@ struct ChiefConversationHooksTests {
             ConversationThemeOwners.disappeared(zoomed)
             zoomed.store.stop(); window.isHidden = true
         }
+        // The owners are the whole process's (`ConversationThemeOwners`), and `loaded` awaits: another suite's
+        // conversation that appeared meanwhile was the front one, so this one's size changed nothing ("textSizeTraits
+        // → nil", kit runs 49112511159 and step 05574d973ed8). It is the front one from here, and nothing below awaits.
+        ConversationThemeOwners.appeared(zoomed)
         zoomed.textSize = .accessibilityLarge
         #expect(ConversationTheme.textSizeTraits?.preferredContentSizeCategory == .accessibilityLarge)
         let sheet = ConversationViewController(store: ConversationStore(backend: HooksBackend(messages: [])), options: .chief)
