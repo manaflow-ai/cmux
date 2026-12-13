@@ -2595,10 +2595,18 @@ class MergedHeadChecksRegression(unittest.TestCase):
         return work, head, directory / "bin"
 
     def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None,
-                  partial=False, **kwargs):
+                  partial=False, no_local_git=False, **kwargs):
         global HEAD
         work, head, bin_dir = self.fixture(directory, pr_files, **kwargs)
         lazy = os.environ.get("GIT_NO_LAZY_FETCH")
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if no_local_git:
+            # A host marked as one whose disk and CPU are not for git work (Leo's own Mac): 2026-12-13, a merged-tree
+            # fetch there ran at 91% CPU on a saturated machine.
+            config = Path(directory) / "config"
+            (config / "gh-merge-green").mkdir(parents=True)
+            (config / "gh-merge-green/no-local-git").write_text("the owner's own machine\n")
+            os.environ["XDG_CONFIG_HOME"] = str(config)
         if partial:
             # A blob:none clone, as the helper checkouts are, whose lazy fetch never answers: GIT_NO_LAZY_FETCH
             # makes each one-blob-at-a-time fetch fail at once instead of stalling the way it did on a Mac.
@@ -2629,7 +2637,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
         finally:
             HEAD = saved[0]
             os.environ["PATH"] = saved[2]
-            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("GIT_NO_LAZY_FETCH", lazy)):
+            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("GIT_NO_LAZY_FETCH", lazy), ("XDG_CONFIG_HOME", xdg)):
                 if value is None:
                     os.environ.pop(name, None)
                 else:
@@ -2767,6 +2775,18 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertIn("god", result.stderr)
             self.assertNotIn("cannot materialize", result.stderr)
+
+    def test_a_no_local_git_host_refuses_the_merged_tree_checks_without_fetching(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"}, no_local_git=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual(log, "")
+            self.assertIn("fleet", result.stderr)
+            self.assertIn("the owner's own machine", result.stderr)
+            refs = subprocess.run(["git", "for-each-ref", "refs/gh-merge-green"], cwd=Path(directory) / "work",
+                                  capture_output=True, text=True).stdout
+            self.assertEqual(refs, "", "fetched on a no-local-git host")
 
     def test_a_merged_head_that_grows_a_god_type_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
