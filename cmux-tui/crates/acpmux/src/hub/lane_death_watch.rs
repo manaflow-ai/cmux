@@ -58,6 +58,24 @@ fn local_idents(sessions: &[Arc<Session>], hosts: &[String]) -> HashMap<String, 
     out
 }
 
+impl Session {
+    pub(crate) fn turn_progress_at(&self, now: u64) -> Option<u64> {
+        if self.has_pending_permissions() || self.waits_below() {
+            return None;
+        }
+        let guard = self.turn.lock().unwrap_or_else(|error| error.into_inner());
+        let turn = guard.as_ref().filter(|turn| turn.started_at > 0)?;
+        let mut latest = turn
+            .started_at
+            .max(self.last_model_at.load(Ordering::Relaxed))
+            .max(self.last_progress_at.load(Ordering::SeqCst));
+        if turn.doing.tool_in_flight() {
+            latest = latest.max(turn.doing.past_bound_since(now)?);
+        }
+        Some(latest)
+    }
+}
+
 impl Hub {
     /// Starts the watch once per daemon (module docs).
     pub(crate) fn start_lane_death_watch(self: &Arc<Self>) {
