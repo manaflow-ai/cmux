@@ -301,6 +301,7 @@ fn start_facts() -> TerminalStartFacts {
             cwd: Some("~/r".into()),
         }),
         local: true,
+        room_on_daemon: None,
         daemon_default: Some("/d".into()),
         workspace: "0123456789abcdef0123456789abcdef".into(),
         terminal: "fedcba98-7654-3210-fedc-ba9876543210".into(),
