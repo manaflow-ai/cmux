@@ -126,4 +126,25 @@ mod tests {
         faults.clear(RELAY);
         assert!(!faults.due(RELAY));
     }
+
+    /// datapacket-1, 2026-12-13: every refusal counted was "relay circuit became unavailable
+    /// (peer-disconnected)", a dialer that hung up during the handshake, while other circuits
+    /// joined the same slot between them. Five such hang-ups in 120 s dropped a slot that was
+    /// carrying circuits (21 registrations again in 2 h), and each drop cut the kept circuits
+    /// riding it: lane-gh calls from hetzner-1 lost their answer ("the broker sent no answer").
+    /// A circuit that joins proves the slot carries circuits in, so the count starts again.
+    #[test]
+    fn a_circuit_that_joins_the_slot_starts_the_count_again() {
+        let faults = SlotFaults::default();
+        for _ in 0..FAULTS_TO_REREGISTER - 1 {
+            faults.fault(VIA);
+        }
+        faults.joined(VIA);
+        faults.fault(VIA);
+        assert!(!faults.due(RELAY), "a slot that carried a circuit in was dropped");
+        for _ in 0..FAULTS_TO_REREGISTER - 1 {
+            faults.fault(VIA);
+        }
+        assert!(faults.due(RELAY), "a slot no circuit joins is still registered again");
+    }
 }
