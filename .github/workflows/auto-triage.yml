@@ -54,6 +54,11 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      # Outsider issues skip ci-infra-overlay, so use the public stable copy on that path.
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
         if: needs.ci-infra-overlay.result == 'success'
