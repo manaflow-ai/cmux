@@ -357,6 +357,25 @@ struct PageWebViewChromiumTests {
         view.close()
     }
 
+    @Test func aShiftMiddleClickDoesNotSynthesizeCommand() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let opened: URL? = await PageTestWait.value("open") { done in
+            view.onOpenExternal = { done($0) }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageChromiumDocumentScripts.navigateHandler,
+                "body": ["url": "https://example.com/shift-middle", "command": false, "shift": true],
+            ])))
+        }
+        #expect(opened == URL(string: "https://example.com/shift-middle"))
+        #expect(view.externalLinkModifiers.intersection(.deviceIndependentFlagsMask) == [.shift])
+        view.close()
+    }
+
     /// A video in a Chromium page asks one byte range at a time: a ranged source gets the request's
     /// Range header and its 206 reaches Chromium with only Content-Range and Accept-Ranges (#34726).
     @Test func aChromiumPageGetsByteRangesFromARangedSource() async throws {
