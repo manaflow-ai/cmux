@@ -737,6 +737,11 @@ SHARED_TOKEN_ONLY = {
     ("build-nightly-app", "Stop when the run can no longer publish (before the compile)"),
     ("build-nightly-app", "Bundle the cmux-tui client"),
     ("build-nightly-app", "Stop when the run can no longer publish (before the upload)"),
+    # Git fetches with the job token as an http extraheader, not gh or REST: anonymous fetches got 403s and 429s
+    # from the fleet's shared address (#57611 tail 45725593921; #57931 nightlies 45744507889..45763487534).
+    # Neither wrapper sees git, and the release App token has no reason to replace the job's read here.
+    ("published-in", "Fetch the published span"),
+    ("build-nightly-app", "Checkout build ref (warm nightly-next builder)"),
 }
 
 

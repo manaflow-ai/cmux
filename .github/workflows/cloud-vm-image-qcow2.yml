@@ -33,7 +33,7 @@ concurrency:
 
 # Loads the gh-call log in every job (tests/test_ci_api_call_log_bootstrap.py; the value is ci.yml's).
 env:
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # RFD 0284: this workflow also starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
@@ -43,8 +43,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-qcow2
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The roll's promote succeeded (so the roll ran, baked and kept a candidate): read its candidate from the bake's
   # uploaded record; the revision is the bake tag (ci-<run id>-<attempt>), the same one the roll used.
@@ -53,6 +52,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository_owner == 'manaflow-ai'
     runs-on: cmux-need-secret-deploy
     timeout-minutes: 10
+    # The job reads the cmux-bot App key in a dispatchable workflow, so the key stays behind an environment whose
+    # branch policy allows feat-cmux-next only, as the roll's qcow2-dispatch (tests/test_supplychain_security.py).
+    environment: cmux-vm-production
     permissions:
       actions: read
       contents: read
@@ -60,10 +62,27 @@ jobs:
       candidate: ${{ steps.read.outputs.candidate }}
       revision: ${{ steps.read.outputs.revision }}
     steps:
+      # The reads go out on the cmux-bot App's token, as cloud-vm-image-roll.yml's qcow2-dispatch does: the job's
+      # GITHUB_TOKEN draws on the repository's shared REST budget, which was at 0 at this step twice on 2026-12-12
+      # (runs 48939380942 07:45Z and 48959175316 11:43Z: "API rate limit exceeded for installation"), so a promoted
+      # roll's export went red before it started. The GITHUB_TOKEN stays the fallback when the App is not set up or
+      # minting fails.
+      - name: Mint the read token
+        id: read-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
       - name: Read the promoted roll's candidate
         id: read
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.read-token.outputs.token || github.token }}
           RUN: ${{ inputs.run_id }}
           ATTEMPT: ${{ inputs.run_attempt }}
           REPO: ${{ github.repository }}
@@ -120,6 +139,7 @@ jobs:
             scripts/ci/r2-ephemeral-token.py
             scripts/ci/r2-presign.py
             scripts/ci/deadline_http.py
+            scripts/ci/pool-token-pick.sh
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -152,9 +172,19 @@ jobs:
             urls="$(jq -c --arg k "$pair" --arg v "$url" '.[$k] = $v' <<<"$urls")"
           done
           printf '%s\n' "$urls" > "$RUNNER_TEMP/qcow2-urls.json"
+      # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
+      # not the repository's shared job-token hour; github.token only when no pool token has headroom.
+      - name: Pick a CI pool token for the artifact wait
+        id: pubkey-wait-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "500"
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Encrypt the URLs to the qcow2 job's one-time public key
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.pubkey-wait-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -294,10 +324,20 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
+      # not the repository's shared job-token hour; github.token only when no pool token has headroom.
+      - name: Pick a CI pool token for the artifact wait
+        id: urls-wait-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "500"
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Receive the presigned URLs from qcow2-grant
         working-directory: ${{ runner.temp }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.urls-wait-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail

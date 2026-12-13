@@ -45,6 +45,9 @@
   "workflows": {
     "nightly.yml": {
       "check-nightly-app-store-shelf": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -311,7 +314,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Take a CI pool token over the routing App (golden-shadow-token)": {
@@ -349,6 +352,10 @@
           "note": "split into a start and a finish step around the other build steps (#56668)"
         },
         "Restore pinned Bun 1.4.4 from the CI cache bucket": {
+          "plumbing": true,
+          "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
+        },
+        "Restore pinned Bun 1.4.4 for the one-job webview check": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
         },
@@ -423,6 +430,9 @@
         },
         "Fetch the resolved cmux-tui tree companions": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+        },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
         },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
@@ -557,9 +567,15 @@
         },
         "Require the Chromium engine for every RC architecture": {
           "nightly_only": "checks the RC track's universal Release app carries the Chromium engine for every compiled architecture (require-cef-archs.sh); a pull request builds no RC universal app"
+        },
+        "Look up nightly-next arm64 app for RC reuse": {
+          "nightly_only": "reuses a published nightly-next arm64 app for an RC build; pull requests publish no nightly product and the lookup is covered by tests/test_nightly_release_product_reuse.py"
         }
       },
       "build-nightly-remote-daemon": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -595,14 +611,17 @@
         "Bring the mirror-checkout action from the host's git mirror": {
           "plumbing": true
         },
-        "Check out RC inputs from the host's git mirror": {
+        "Check out shared inputs from the host's git mirror": {
           "plumbing": true
         },
-        "Confirm the exact RC input source": {
+        "Confirm the exact shared input source": {
           "plumbing": true,
-          "note": "Only suppresses the source transport after verifying the checked-out HEAD against the resolved build commit"
+          "note": "Only suppresses source transport after matching the mirror receipt and checked-out HEAD to the exact resolved build commit"
         },
         "Drop the mirror-borrowing git store": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
@@ -644,6 +663,9 @@
         }
       },
       "check-nightly-webviews": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -740,6 +762,9 @@
         "Build the tip while its tree publishes": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
         "Resolve cmux-tui client commit": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
         },
@@ -770,6 +795,9 @@
         }
       },
       "prepare-nightly-variant-primary": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -835,6 +863,9 @@
         }
       },
       "prepare-nightly-variant": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -907,6 +938,9 @@
           "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
         },
         "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
@@ -1019,6 +1053,9 @@
         }
       },
       "verify-signed-nightly": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1073,6 +1110,9 @@
         "Restore RC DMG alias for verification": {
           "plumbing": true
         },
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1100,6 +1140,9 @@
         },
         "Bundle size budget": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+        },
+        "Detach the final DMG": {
+          "nightly_only": "unmounts the notarized final DMG that only a release run mounts"
         }
       },
       "republish-nightly-next": {
@@ -1589,6 +1632,12 @@
         "Use local cmux-infra scripts/ci (zero network)": {
           "plumbing": true,
           "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
+        },
+        "Mint the Intel RC xl-pick token": {
+          "nightly_only": "mints the routing App token for an Intel RC builder pick; pull requests never route an RC build and the selection guard is covered by tests/test_nightly_build_runner.py"
+        },
+        "Pick an idle xl builder for an Intel RC": {
+          "nightly_only": "selects an idle xl builder only for an Intel RC run; pull requests do not reserve nightly builders and the route is covered by tests/test_nightly_build_runner.py"
         }
       },
       "supersede-queued-nightly-next": {
@@ -1987,6 +2036,9 @@
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
           "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
@@ -2038,6 +2090,9 @@
         },
         "Build nightly app (Release)": {
           "nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"
+        },
+        "Hold the whole Mac before any credential": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         }
       },
       "nightly-next-build": {
@@ -2047,7 +2102,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
@@ -2152,6 +2207,9 @@
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
           "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
@@ -2250,6 +2308,17 @@
         "Seed the direct LAN handoff": {
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+        },
+        "Start the bash 3.2 parse of the signing and notarize scripts": {
+          "plumbing": true,
+          "note": "starts check-bash32-parse.sh in the background; its verdict is 'Parse signing and notarize scripts with /bin/bash 3.2', which has its own entry"
+        },
+        "Reuse the validated on-host Ghostty CLI helper": {
+          "plumbing": true,
+          "note": "restores the on-host Ghostty CLI helper cache (helper-build.sh --cache-only); continue-on-error"
+        },
+        "Record arm64 product for RC reuse": {
+          "nightly_only": "records the nightly-next arm64 product for a later RC build; pull requests publish no nightly product and the reuse path is covered by tests/test_nightly_release_product_reuse.py"
         }
       },
       "release-unadopted-nightly-next-source": {
@@ -2282,7 +2351,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
@@ -2387,6 +2456,9 @@
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
           "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
@@ -2485,6 +2557,17 @@
         "Seed the direct LAN handoff": {
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+        },
+        "Start the bash 3.2 parse of the signing and notarize scripts": {
+          "plumbing": true,
+          "note": "starts check-bash32-parse.sh in the background; its verdict is 'Parse signing and notarize scripts with /bin/bash 3.2', which has its own entry"
+        },
+        "Reuse the validated on-host Ghostty CLI helper": {
+          "plumbing": true,
+          "note": "restores the on-host Ghostty CLI helper cache (helper-build.sh --cache-only); continue-on-error"
+        },
+        "Record arm64 product for RC reuse": {
+          "nightly_only": "records the nightly-next arm64 product for a later RC build; pull requests publish no nightly product and the reuse path is covered by tests/test_nightly_release_product_reuse.py"
         }
       },
       "place-nightly-next-hedge": {
@@ -2528,13 +2611,19 @@
         }
       },
       "nightly-next-one": {
+        "Compare the signer shadow with the live signed app": {
+          "nightly_only": "compares the fleet signer shadow's per-Mach-O manifest with the live signed app (RFD 0217); a pull request signs nothing; continue-on-error"
+        },
+        "Finish signer shadow upload before secrets": {
+          "nightly_only": "joins the background signer shadow upload before refuse_stray_processes.py; a pull request starts no shadow upload"
+        },
         "Resolve the iPhone host build identity": {
           "plumbing": true
         },
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Claim the whole Mac for signing (before the publication tooling)": {
@@ -2566,7 +2655,7 @@
           "pr": "cmux-next-guards.yml:tooling-tests:cmux NEXT installer package and its pre-warm postinstall",
           "note": "the tail job's next-pkg.sh run on the local DMG (docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md); signing, notarization and the upload need release-next secrets only the nightly holds"
         },
-        "Restore pinned Bun 1.4.4 from the CI cache bucket": {
+        "Restore pinned Bun 1.4.4 for the one-job webview check": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check (#58009)"
         },
@@ -2716,6 +2805,9 @@
         },
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
+        },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
         },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
@@ -2964,14 +3056,14 @@
         "Verify final DMG artifact": {
           "nightly_only": "statically verifies the notarized stapled final DMG and records its exact digest without launching app code"
         },
-        "Start the bundle size budget": {
-          "nightly_only": "starts the size budget over the nightly's built app bundle in the background; continue-on-error, and a pull request builds no Release bundle"
+        "Finish verifying the final DMG": {
+          "nightly_only": "joins the nightly-only final DMG verification started before the macOS matrix handoff"
         },
         "Launch smoke from a fresh home": {
           "nightly_only": "launches the final notarized DMG from a fresh home in the console session; only a release run has one (gate tested by tests/test_nightly_next_launch_smoke.py)"
         },
         "Bundle size budget": {
-          "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+          "nightly_only": "reports on the signed nightly DMG after the feed write, package signing, and reservation release; tests/test_nightly_next_pkg_in_one.py checks its foreground placement"
         },
         "Wait for the build commit's tree-commit marker": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
@@ -3084,6 +3176,12 @@
         },
         "Start the language packs beside the download publish": {
           "nightly_only": "starts publishing the language packs to R2 (publish-language-packs.sh; language-packs.py is tested by tests/test_cmux_next_language_packs.py)"
+        },
+        "Finish the bundle size budget before the stray-process check": {
+          "nightly_only": "waits for the size budget started over the nightly's built app bundle; continue-on-error, and a pull request builds no Release bundle"
+        },
+        "Finish verifying the final DMG": {
+          "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
         }
       },
       "published-build": {
@@ -3403,6 +3501,11 @@
       "report-nightly-shelf-red": {
         "Open or update the App Store shelf issue": {
           "nightly_only": "opens or updates the NIGHTLY App Store shelf issue with an issues: write token after the nightly shelf check fails; a pull request files no issue"
+        }
+      },
+      "nightly-shipping-summary": {
+        "Summarize this attempt's shipping result": {
+          "nightly_only": "summarizes publication outputs from the release-only publish-nightly job and its prerequisite jobs; pull requests do not publish nightly artifacts"
         }
       }
     },

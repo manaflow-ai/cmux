@@ -58,22 +58,6 @@ public struct CloudDiagnosticsReport {
         account.email ?? account.teamName ?? account.teamID ?? ""
     }
 
-    /// What a machine's daemon said in its handshake (`identify`), which the
-    /// text report carried before #23109 and the `cloud.machines` row leaves
-    /// out: its build and ghostty commits, every capability it serves (the row
-    /// lists only the missing ones), its pid, registry id and generation. The
-    /// connected daemon's identity, else the last one that answered; null
-    /// before any did. `daemon_reason` is why the link is down.
-    public static func daemonDetails(_ state: DaemonConnectionState, last: DaemonIdentity?) -> [String: JSONValue] {
-        var identity = last, reason: String?
-        switch state {
-        case .connected(let current): identity = current
-        case .connecting: break
-        case .disconnected(let why), .failed(let why): reason = why
-        }
-        return ["daemon_reason": jsonText(reason), "daemon_identity": identity.map { JSONValue.object(identityFields($0)) } ?? .null]
-    }
-
     /// Every field of `identify`, under its wire name.
     public static func identityFields(_ identity: DaemonIdentity) -> [String: JSONValue] {
         let names = { (list: [String]) in JSONValue.array(list.map(JSONValue.string)) }
