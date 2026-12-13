@@ -92,9 +92,13 @@ SCRIPT = Path(__file__).resolve()
 # It is set up on the live code seat (the one a Swift edit switches a Debug slot to) and drops the other seat at once:
 # a lean slot's first edit built a second 15 GB DerivedData beside setup's and took a 228 GB Mac from 23 to 9 GB free.
 HOST_ENV = Path.home() / ".config/cmux-loop/env"
+# A lean slot's cargo profile (`try`) is 9-14 GiB at its smallest real build: a 6 GiB profile cap dropped 12-13 GiB at
+# every keep-warm pass and push ("cargo try over 6 GiB: 391 least recently written entries"), so each next build was
+# a cold cargo of 400-915 s (a lean Mac's slot-a history, 2026-12-12). The profile regrows to that size during every
+# build anyway, so the cap only decides whether the next build starts warm.
 SIZES = {
     "full": {},
-    "lean": {"LOOP_DISK_FLOOR_GB": "40", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
+    "lean": {"LOOP_DISK_FLOOR_GB": "40", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "24", "LOOP_PROFILE_CAP_GB": "16",
              "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
 }
 
@@ -3252,6 +3256,73 @@ def entry_bytes(path: Path) -> int:
     return total
 
 
+RCGU_STALE_S = 900
+
+
+def prune_stale_objects(prof: Path, report: list) -> int:
+    """Drop codegen objects (`<crate>-<hash>.<cgu>.rcgu.o`) older builds of a unit left in deps/. macOS keeps debug
+    info unpacked, so each incremental rebuild of a local crate writes new objects under the same unit hash and never
+    removes the old ones; touch_live_units marks a live unit by hash, so every stale object of it read as live too and
+    budget_profile could free nothing (a slot Mac 2026-12-13: try/deps 24.4 GiB, 19.0 GiB of .rcgu.o in 168171 files,
+    16.6 GiB of them stale). Birth time survives the live mark's utime: an object born more than RCGU_STALE_S before
+    the unit's newest rlib/rmeta/binary, with no hard link left in incremental/, is from an older build and no link
+    reads it. Skipped while a cargo build holds
+    the profile lock, and where the filesystem reports no birth time. Returns the bytes freed."""
+    deps = prof / "deps"
+    if not deps.is_dir():
+        return 0
+    try:
+        lock = os.open(prof / ".cargo-lock", os.O_RDWR)
+    except OSError:
+        lock = None
+    try:
+        if lock is not None:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return 0
+        anchors: dict[str, float] = {}
+        objects: list[tuple[str, float, int, int, str]] = []
+        for e in os.scandir(deps):
+            m = re.match(r"^(?:lib)?(.+?-[0-9a-f]{16})(\..*)?$", e.name)
+            if not m:
+                continue
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            born = getattr(st, "st_birthtime", None)
+            if born is None:
+                return 0
+            unit = m.group(1)
+            if e.name.endswith(".rcgu.o"):
+                objects.append((unit, born, st.st_blocks * 512, st.st_nlink, e.path))
+            elif e.name.endswith(".d"):
+                continue
+            else:
+                anchors[unit] = max(anchors.get(unit, 0.0), born)
+        # A current object rustc reused from incremental/ is a hard link (nlink > 1) whose birth time is the build that
+        # first wrote it: never stale. On the slot Mac every old object had nlink 1.
+        stale = [(b, path) for unit, born, b, nlink, path in objects
+                 if nlink == 1 and unit in anchors and born < anchors[unit] - RCGU_STALE_S]
+        if not stale:
+            return 0
+        aside = prof / f".stale-objects-{os.getpid()}"
+        aside.mkdir(exist_ok=True)
+        moved = 0
+        for b, path in stale:
+            try:
+                os.rename(path, aside / os.path.basename(path))
+                moved += b
+            except OSError:
+                continue
+        drop(aside, f"{len(stale)} codegen objects older builds left in deps/", report)
+        return moved
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
 def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     """The loop's own cargo profile (`try`) under a byte budget, least recently written first. Run at the start of
     every cargo build and by keep-warm. LOOP_CARGO_CAP_GB bounds the whole target at 40 GiB and trim_stale_deps
@@ -3267,6 +3338,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     prof = cargo_out(p)
     if cap <= 0 or not prof.is_dir():
         return 0
+    freed_objects = prune_stale_objects(prof, report)
     entries = []
     for sub in PROFILE_CACHES:
         d = prof / sub
@@ -3282,7 +3354,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     total = sum(b for _, _, b in sized) + sum(
         f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
     if total <= cap:
-        return 0
+        return freed_objects
     goal = cap * 0.8
     live = live_since(prof)
     if live is None:
@@ -3337,7 +3409,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
             f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
-    return freed
+    return freed + freed_objects
 
 
 def trim_snapshots(p, report: list) -> None:
@@ -3662,6 +3734,9 @@ def remote_keep_warm(args) -> int:
         own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh") or \
             str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
+        # A built app a disk prune removed is rebuilt now: no idle gate, no gap, and refresh_slot's "at latest-ish"
+        # (built_sha unchanged) does not apply, since the sha is built but its product is not there.
+        forced = forced or bool(product_missing(state))
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
             continue
@@ -3741,7 +3816,7 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
     slot = state["slot"]
     target = resolve_target(p, exact_tip)
     sha = target["sha"]
-    if not sha or sha == state.get("built_sha"):
+    if not sha or (sha == state.get("built_sha") and not product_missing(state)):
         return {"slot": slot, "skipped": "at latest-ish", **target}
     # A target that already failed here fails again: retrying it every 10 minutes only adds incremental sessions.
     # An asked-for `refresh` tries again.
@@ -3849,10 +3924,20 @@ def capture_refusal() -> str | None:
     return module.capture_refusal()
 
 
+def product_missing(state: dict) -> str | None:
+    """The slot's built app path when its file is gone (a disk prune of DerivedData took it; a disk prune
+    left slots reading `free` and every lease died in `side-instance make`: no app at ...),
+    else None. A slot never built, or one whose app path is unknown, is not read as missing."""
+    app = state.get("app")
+    return str(app) if state.get("ready") and app and not Path(str(app)).exists() else None
+
+
 def slot_unmet(p, state: dict) -> list[str]:
     """What a lease of this slot needs and this Mac lacks. A ready slot with any reads `unhealthy` in status, never
     free, and `lease` refuses it before taking the lease or building (exit 4: the caller tries the next slot)."""
     unmet = []
+    if gone := product_missing(state):
+        unmet.append(f"built app is gone ({gone}); keep-warm rebuilds it")
     if not (p["checkout"] / "scripts/cmux-next/side-instance.sh").is_file():
         unmet.append(f"no scripts/cmux-next/side-instance.sh in {p['checkout']}")
     try:
@@ -4545,8 +4630,29 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+SHIPPED_COPY = re.compile(r"^loop-[0-9a-f]{16}\.py$")
+
+
+def refresh_stable_from_shipped(args, script: Path | None = None) -> str | None:
+    """A remote op run from a caller's shipped copy (loop-HASH.py) also refreshes the keep-warm agent's loop.py.
+    Only keep-warm called refresh_stable_script, so a Mac whose loop.py predates that function never ran it: its
+    agent kept the 2026-12-12 09:24 copy, without budget_profile's keep-newest pass, and the slot's cargo try/ sat at
+    25.8 GiB over a 6 GiB budget, every tick logging "kept" while the volume was 20 GiB free (a slot Mac, 2026-12-13).
+    Every lease and push runs a shipped copy, so the next one fixes it. Never fails the op."""
+    script = script or SCRIPT
+    if getattr(args, "verb", None) != "remote" or not SHIPPED_COPY.match(script.name):
+        return None
+    try:
+        return refresh_stable_script()
+    except Exception as e:  # noqa: BLE001 - the op the caller asked for still runs
+        log(f"stable loop.py refresh failed: {e}")
+        return None
+
+
 def main() -> int:
     args = build_parser().parse_args()
+    if refreshed := refresh_stable_from_shipped(args):
+        log(refreshed)
     try:
         return args.fn(args)
     except SlotBusy as e:
