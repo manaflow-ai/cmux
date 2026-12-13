@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import fnmatch
 import json
@@ -4770,13 +4771,33 @@ def admission_helper():
         sys.path[:] = original_path
 
 
+@contextlib.contextmanager
+def patched_admission_gh(admission, **mock_kwargs):
+    """Stands in for the one call find_admitted_build makes to run `gh api`, and yields the mock that answers it.
+
+    The tree's copy calls subprocess.check_output; ci-stable's copy (laid over scripts/ci by the RFD 0284 overlay)
+    calls ci_process_tree.run_bounded, which stops gh's whole tree on a timeout. Patching only check_output left
+    the stable copy running the real gh, so these tests read the CLI's exit status instead of the budget. Either
+    way the mock gets check_output's arguments (command, text, timeout) and answers with gh's stdout or raises."""
+    from unittest.mock import MagicMock, patch
+    request = MagicMock(**mock_kwargs)
+    if hasattr(admission, "run_bounded"):
+        def bounded(command, *, timeout, text=False, **_popen):
+            return subprocess.CompletedProcess(command, 0, stdout=request(command, text=text, timeout=timeout))
+        target = patch.object(admission, "run_bounded", side_effect=bounded)
+    else:
+        target = patch.object(admission.subprocess, "check_output", side_effect=lambda *a, **k: request(*a, **k))
+    with target:
+        yield request
+
+
 def test_admission_api_limits_each_request_to_the_remaining_budget() -> None:
     from unittest.mock import patch
     admission = admission_helper()
 
     for remaining, expected in ((30, 10), (3, 3)):
         with patch.object(admission.time, "monotonic", return_value=100), \
-                patch.object(admission.subprocess, "check_output", return_value="{}") as request:
+                patched_admission_gh(admission, return_value="{}") as request:
             assert admission.gh_api("example", deadline=100 + remaining) == {}
             assert request.call_args.kwargs["timeout"] == expected
 
@@ -4786,7 +4807,7 @@ def test_admission_api_never_starts_after_the_overall_deadline() -> None:
     admission = admission_helper()
 
     with patch.object(admission.time, "monotonic", return_value=100), \
-            patch.object(admission.subprocess, "check_output") as request:
+            patched_admission_gh(admission) as request:
         try:
             admission.gh_api("example", deadline=100)
         except TimeoutError:
@@ -4801,7 +4822,7 @@ def test_admission_api_discards_a_response_arriving_after_the_deadline() -> None
     admission = admission_helper()
 
     with patch.object(admission.time, "monotonic", side_effect=[100, 130]), \
-            patch.object(admission.subprocess, "check_output", return_value="{}"):
+            patched_admission_gh(admission, return_value="{}"):
         try:
             admission.gh_api("example", deadline=130)
         except TimeoutError:
@@ -4817,7 +4838,7 @@ def test_admission_lookup_timeout_or_missing_cli_falls_back_to_compiling() -> No
     for error in (subprocess.TimeoutExpired(["gh", "api"], 10), FileNotFoundError("gh")):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "output"
-            with patch.object(admission.subprocess, "check_output", side_effect=error):
+            with patched_admission_gh(admission, side_effect=error):
                 result = admission.main([
                     "--repository", "manaflow-ai/cmux", "--branch", "feature",
                     "--fingerprint", "abc", "--current-run-id", "9",
@@ -4849,7 +4870,7 @@ def test_admission_lookup_shares_one_deadline_across_successive_requests() -> No
     with tempfile.TemporaryDirectory() as temporary:
         output = Path(temporary) / "output"
         with patch.object(admission.time, "monotonic", side_effect=lambda: clock[0]), \
-                patch.object(admission.subprocess, "check_output", side_effect=request):
+                patched_admission_gh(admission, side_effect=request):
             assert admission.main([
                 "--repository", "manaflow-ai/cmux", "--branch", "feature",
                 "--fingerprint", "abc", "--current-run-id", "9",
