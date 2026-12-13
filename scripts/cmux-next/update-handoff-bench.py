@@ -89,11 +89,18 @@ def show_scene(bench, want):
     """A fresh profile opens on Home or on workspace-1 (its New Tab, a Chromium page) by chance: each round brings
     the scene it measures to the front, `browser` (workspace-1's New Tab) or `home` (Home's Chief page). The scene
     the round had, from `debug.focus`."""
-    listed = bench.rpc("workspace.list", timeout=10)
-    rows = [w for w in ((listed.get("workspaces") if isinstance(listed, dict) else listed) or []) if isinstance(w, dict)]
-    is_home = lambda w: w.get("kind") == "home"
-    target = next((w for w in rows if is_home(w) == (want == "home")
-                   and (want == "home" or not str(w.get("title") or w.get("name") or "").lower().startswith("chief"))), None)
+    # The app socket has no `workspace.list`: `snapshot.get` publishes the window's workspaces (ControlTopology+JSON:
+    # `id` the public id action targets take, `key` the durable key debug.focus reports, screens, panes, tabs).
+    rows = [w for w in ((bench.rpc("snapshot.get", timeout=10) or {}).get("workspaces") or []) if isinstance(w, dict)]
+    def tabs(w):
+        return [t for s in w.get("screens") or [] for p in s.get("panes") or [] for t in p.get("tabs") or [] if isinstance(t, dict)]
+    def label(w):
+        return str(w.get("title") or w.get("name") or "")
+    # Home draws as its page, never as panes; a browser scene is a workspace with a non-terminal tab (New Tab's page).
+    is_home = lambda w: w.get("kind") == "home" or label(w).lower() in ("home", "chief") or not tabs(w)
+    is_browser = lambda w: not is_home(w) and any(t.get("kind") != "terminal" for t in tabs(w))
+    target = next((w for w in rows if (is_home(w) if want == "home" else is_browser(w))), None)
+    candidates = [{"id": w.get("id"), "key": w.get("key"), "label": label(w), "tabs": [t.get("kind") for t in tabs(w)]} for w in rows]
     if target and target.get("id"):
         bench.rpc("action.run", {"action": "workspace.select", "origin": "script", "focus": True,
                                  "target": f"workspace:{target['id']}", "args": {}}, timeout=30)
@@ -101,13 +108,13 @@ def show_scene(bench, want):
     while True:
         windows = (bench.rpc("debug.focus", timeout=10) or {}).get("windows") or []
         front = next((w.get("workspace") for w in windows if w.get("is_key")), None) or (windows[0].get("workspace") if windows else None)
-        if not target or front == target.get("id") or time.time() > deadline:
+        if not target or front in (target.get("id"), target.get("key")) or time.time() > deadline:
             break
         time.sleep(0.2)
     time.sleep(1.5)  # the page paints and its picture saver has a frame
-    shown = bool(target) and front == target.get("id")
+    shown = bool(target) and front in (target.get("id"), target.get("key"))
     return {"want": want, "workspace": front, "shown": shown, "browser": shown and want == "browser",
-            "title": (target or {}).get("title") or (target or {}).get("name")}
+            "title": label(target) if target else None, "candidates": candidates[:8]}
 
 
 def build_sampler(out):
