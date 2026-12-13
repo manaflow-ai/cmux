@@ -77,7 +77,7 @@ ALLOWED_LISTENERS = {
     "the page hides, so they don't replay on return; reads no data",
     (f"{ACPMUX}/list/useListArrivals.ts", "visibilitychange"): "forgets the rows still entering when "
     "the page hides, so they don't replay on return, as VirtualTranscript.tsx does; reads no data",
-    (f"{ACPMUX}/list/useListFolds.tsx", "visibilitychange"): "settles a fold in flight and removes its "
+    (f"{ACPMUX}/list/useListFolds.ts", "visibilitychange"): "settles a fold in flight and removes its "
     "copies as the page hides, so none stays frozen over the rows; reads no data",
     (f"{ACPMUX}/list/TanStackTranscript.tsx", "visibilitychange"): "re-runs deferred cold-open scroll "
     "positioning and re-pins bottom when a following tab shows again; reads no data",
