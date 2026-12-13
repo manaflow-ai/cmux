@@ -375,14 +375,12 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
         # Both tries failed: the step above failed the job, so this never lays into an uncleaned directory.
-        if: steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success'
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true

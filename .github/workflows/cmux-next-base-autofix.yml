@@ -1987,7 +1987,7 @@ jobs:
           # --ignore-submodules: ghostty-next, initialized for cargo clippy --fix, may hold build output
           # (zig-pkg/, .zig-cache/); a repair never writes a submodule.
           # The laid ci-stable scripts/ci (RFD 0284) is never part of the repair (tests/test_ci_overlay_not_committed.py).
-          if [[ -z "$(git status --porcelain --ignore-submodules=all -- . ':(exclude)scripts/ci')" ]]; then
+          if [[ -z "$(git status --porcelain -- . ':(exclude)scripts/ci')" ]]; then
             echo "Nothing to repair at ${HEAD_SHA:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0

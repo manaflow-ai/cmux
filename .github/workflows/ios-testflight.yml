@@ -480,7 +480,6 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.decide.outputs.should_build == 'true' && github.event_name == 'schedule' && steps.decide.outputs.variant == 'internal' && steps.decide.outputs.last_uploaded_sha != ''"
         timeout-minutes: 5
         if: "(steps.decide.outputs.should_build == 'true' && github.event_name == 'schedule' && steps.decide.outputs.variant == 'internal' && steps.decide.outputs.last_uploaded_sha != '') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: ./.github/actions/ci-infra-lay
