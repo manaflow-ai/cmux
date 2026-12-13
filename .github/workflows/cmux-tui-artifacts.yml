@@ -294,6 +294,7 @@ jobs:
       reuse_run_url: ${{ steps.reuse.outputs.run_url }}
       reuse_sha: ${{ steps.reuse.outputs.sha }}
       rc_build_mode: ${{ steps.inspect.outputs.rc_build_mode }}
+      rc_version_ref: ${{ steps.rc-version.outputs.versioned }}
       rc_target_set: ${{ steps.inspect.outputs.rc_target_set }}
       rc_supplement_manifest: ${{ steps.inspect.outputs.rc_supplement_manifest }}
       rc_reuse_commit: ${{ steps.inspect.outputs.rc_reuse_commit }}
@@ -586,6 +587,14 @@ jobs:
         run: |
           echo "::notice title=cmux-tui artifacts reused::$RUN_URL passed on the same inputs (${SHA:0:12})"
           echo "Reused $RUN_URL: it passed on \`${SHA:0:12}\` with the same inputs (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Identify versioned RC branches
+        id: rc-version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" =~ ^refs/heads/rc/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo 'versioned=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Check the branch head and tree publication
         id: inspect
@@ -6677,8 +6686,8 @@ jobs:
   # cmux-tui/channels/mac-live.json (--commit-only below).
   point-mac-live-channel:
     name: publish the Mac live update
-    needs: [publish, verify-publish, adopt-commit-manifest]
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') && (github.event_name == 'workflow_dispatch' || !startsWith(github.ref, 'refs/heads/lane/')))) && (needs.verify-publish.result == 'success' || (needs.adopt-commit-manifest.result == 'success' && (needs.adopt-commit-manifest.outputs.state == 'adopted' || needs.adopt-commit-manifest.outputs.state == 'present'))) && inputs.rc_dry != 'intel' && !startsWith(github.ref, 'refs/heads/rc-dry/') && !startsWith(github.ref, 'refs/heads/rc/dry/') }}
+    needs: [tree-preflight, publish, verify-publish, adopt-commit-manifest]
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') && (github.event_name == 'workflow_dispatch' || !startsWith(github.ref, 'refs/heads/lane/')))) && (needs.verify-publish.result == 'success' || (needs.adopt-commit-manifest.result == 'success' && (needs.adopt-commit-manifest.outputs.state == 'adopted' || needs.adopt-commit-manifest.outputs.state == 'present'))) && inputs.rc_dry != 'intel' && !startsWith(github.ref, 'refs/heads/rc-dry/') && (!startsWith(github.ref, 'refs/heads/rc/') || needs.tree-preflight.outputs.rc_version_ref == 'true') }}
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -6895,7 +6904,7 @@ jobs:
     # is often the branch run of the same tree.
     # After mark-tree-commits (whatever its result): the request needs the marker.
     needs: [tree-preflight, tree-owner-wait, publish-tree-tested, mark-tree-commits]
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.tree-preflight.result == 'success' && ((github.ref == 'refs/heads/feat-cmux-next' && (needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.takeover == 'false' || needs.publish-tree-tested.result == 'success')) || (github.ref != 'refs/heads/feat-cmux-next' && needs.publish-tree-tested.result == 'success')) && !(startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel' || startsWith(github.ref, 'refs/heads/rc/dry/')) }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.tree-preflight.result == 'success' && ((github.ref == 'refs/heads/feat-cmux-next' && (needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.takeover == 'false' || needs.publish-tree-tested.result == 'success')) || (github.ref != 'refs/heads/feat-cmux-next' && needs.publish-tree-tested.result == 'success')) && inputs.rc_dry != 'intel' && !startsWith(github.ref, 'refs/heads/rc-dry/') && (!startsWith(github.ref, 'refs/heads/rc/') || needs.tree-preflight.outputs.rc_version_ref == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # One fetch of the branch's recent history plus a jobs lookup per candidate.
     timeout-minutes: 15
