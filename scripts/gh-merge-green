@@ -456,7 +456,8 @@ gate_pending() { # MESSAGE FIX
   # 2026-12-13: cmuxterm-hq#56754 refused after 37 s of --wait 2400 "(after waiting 2400s)": the
   # waiter had ended early (on a failed check) and the final pass named a check still running.
   # A wait that ended before --wait says how long it ran and why, not that --wait ran out.
-  if [ -n "$waiter_rc" ] && [ "$waiter_rc" -ne 0 ] && [ "$waited_seconds" -lt "$full_wait" ]; then
+  # Within 2 s of --wait it ran out (the waiter's own --timeout exit), whatever it exited.
+  if [ -n "$waiter_rc" ] && [ "$waiter_rc" -ne 0 ] && [ $(( waited_seconds + 2 )) -lt "$full_wait" ]; then
     gate_checked="the wait ended after ${waited_seconds}s of --wait ${full_wait}s with ${1#not green: }"
     refuse "$1 (the wait ended after ${waited_seconds}s of --wait ${full_wait}s: the waiter exited $waiter_rc)" "$2"
   fi
