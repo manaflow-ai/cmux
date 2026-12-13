@@ -24,9 +24,9 @@ final class RemoteLayerStatusView: NSView {
     private let banner = NSTextField(labelWithString: "")
     /// The Preview strip, along the pane's top over the helper's picture: cmux's own view, which the helper cannot
     /// draw over or hide.
-    private let previewStrip = NSStackView()
-    private let previewLabel = NSTextField(labelWithString: "")
-    private let previewUse = NSButton(title: "", target: nil, action: nil)
+    let previewStrip = NSStackView()
+    let previewLabel = NSTextField(wrappingLabelWithString: "")
+    let previewUse = NSButton(title: "", target: nil, action: nil)
     private var dims = false
     private var primaryAction: (() -> Void)?
     private(set) var shownState = "running"
@@ -62,7 +62,8 @@ final class RemoteLayerStatusView: NSView {
         addSubview(banner)
         previewLabel.stringValue = RemoteLayerStrings.previewNotice
         previewLabel.font = Typography.system(size: TypeScale.caption, weight: TypeScale.emphasis)
-        previewLabel.lineBreakMode = .byTruncatingTail
+        // A narrow pane wraps the notice (it says what Preview withholds), never cuts it; the button keeps its title.
+        previewLabel.maximumNumberOfLines = 3
         previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         previewUse.title = RemoteLayerStrings.previewUse
         previewUse.bezelStyle = .push
@@ -70,6 +71,7 @@ final class RemoteLayerStatusView: NSView {
         previewUse.target = self
         previewUse.action = #selector(usePressed)
         previewUse.setAccessibilityIdentifier("cmux.remote-layer.preview.use")
+        previewUse.setContentCompressionResistancePriority(.required, for: .horizontal)
         previewStrip.orientation = .horizontal
         previewStrip.spacing = 8
         previewStrip.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 6)
@@ -81,6 +83,9 @@ final class RemoteLayerStatusView: NSView {
         previewStrip.isHidden = true
         previewStrip.setAccessibilityIdentifier("cmux.remote-layer.preview")
         previewLabel.textColor = .black
+        // The strip is yellow with black text in either theme, so its button draws as on a light ground: a dark
+        // theme's button would sit faint on the yellow.
+        previewStrip.appearance = NSAppearance(named: .aqua)
         addSubview(previewStrip)
         NSLayoutConstraint.activate([
             previewStrip.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -105,6 +110,17 @@ final class RemoteLayerStatusView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         if !previewStrip.isHidden { return super.hitTest(point) ?? self }
         return card.isHidden ? nil : super.hitTest(point)
+    }
+
+    /// The notice wraps at the room the strip leaves it beside the button.
+    override func layout() {
+        let insets = previewStrip.edgeInsets
+        let room = max(0, bounds.width - insets.left - insets.right - previewStrip.spacing - previewUse.intrinsicContentSize.width)
+        if previewLabel.preferredMaxLayoutWidth != room {
+            previewLabel.preferredMaxLayoutWidth = room
+            previewLabel.invalidateIntrinsicContentSize()
+        }
+        super.layout()
     }
 
     /// Shows or hides the Preview strip.

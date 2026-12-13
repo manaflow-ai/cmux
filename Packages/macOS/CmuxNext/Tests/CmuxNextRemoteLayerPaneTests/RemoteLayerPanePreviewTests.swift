@@ -17,6 +17,23 @@ struct RemoteLayerPanePreviewTests {
         helper.messages.filter { $0.type == "text" || $0.type == "key" }.count
     }
 
+    /// The strip's notice says what Preview withholds, so a narrow pane wraps it rather than cutting it short, and
+    /// its button keeps its whole title, drawn as on the strip's light ground in a dark theme too.
+    @Test(arguments: [CGFloat(300), 520, 1100])
+    func theStripsNoticeShowsWholeAtEveryWidth(width: CGFloat) throws {
+        let status = RemoteLayerStatusView(frame: NSRect(x: 0, y: 0, width: width, height: 300))
+        status.appearance = NSAppearance(named: .darkAqua)
+        status.showPreview(true)
+        status.layoutSubtreeIfNeeded()
+        let label = status.previewLabel
+        let needed = try #require(label.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: 10_000)).height
+        #expect(label.frame.height + 0.5 >= needed)
+        #expect(label.frame.maxX <= status.previewUse.frame.minX)
+        #expect(status.previewUse.frame.width + 0.5 >= status.previewUse.intrinsicContentSize.width)
+        #expect(status.previewStrip.frame.maxX <= width + 0.5)
+        #expect(status.previewUse.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+    }
+
     @Test func thePersonsInputNeverReachesABuildInPreview() async throws {
         let launcher = Session.StandInLauncher(preview: Self.build)
         let (session, helper, window) = try await Session.running(launcher)
