@@ -9,9 +9,8 @@ Reads KeyboardMotionBenchUITests' output: per surface, the app's keyboard-pin
 trace (`kbm-trace SURFACE LINE` in the console, or the attached
 kbm-trace-SURFACE.txt) and the test's step marks (`kbm-mark T SURFACE
 METHOD.DIRECTION.ROUND`, T on the trace's clock once its `epoch=` line is
-subtracted). The trace is parsed by cmux-next-ios/verify/scripts/kbd_pin_trace.py
-(its keyboard reading during drags included). Per step (from its mark to the
-next):
+subtracted). During a drag the analyzer uses the keyboard layout or dock guide
+when the placeholder stops moving. Per step (from its mark to the next):
 
   kb_notif_ms      the keyboard notification's own duration (`dur`, will-show /
                    will-hide / will-change-frame), ms
@@ -39,24 +38,79 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import statistics
 import sys
 from pathlib import Path
-
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent / "cmux-next-ios" / "verify" / "scripts"))
-try:
-    import kbd_pin_trace  # noqa: E402
-except ImportError as error:  # pragma: no cover
-    sys.exit(f"ios_keyboard_motion.py: needs cmux-next-ios/verify/scripts/kbd_pin_trace.py ({error})")
 
 MARK = re.compile(r"kbm-mark (\d+\.\d+) (\S+) (\w+)\.(\w+)\.(\d+)")
 TRACE = re.compile(r"kbm-trace (\S+) (.*)$")
 NOTE = re.compile(r"kbm-notes (\S+) (.*)$")
 PAIR = re.compile(r"(\w+)=(\S+)")
 SCHEMA = "cmux-mobile-bench/keyboard-motion/v1"
+
+
+def parse_trace(path: Path):
+    frames, events = [], []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        kv = dict(PAIR.findall(line))
+        if "t" not in kv:
+            continue
+        t = float(kv["t"])
+        if "ev" in kv:
+            events.append({"t": t, "ev": kv["ev"], "end": kv.get("end"), "dur": float(kv.get("dur", 0))})
+            continue
+        if "win" not in kv:
+            continue
+        f = {"t": t}
+        w, h = (float(x) for x in kv["win"].split("x"))
+        f["winw"], f["winh"] = w, h
+        f["kb"] = None if kv.get("kb", "-") == "-" else float(kv["kb"])
+        f["kbw"] = float(kv["kbw"]) if "kbw" in kv else 0.0
+        f["field"] = kv.get("field", "-")
+        for k in ("fb", "cb", "kg", "kgh", "dg"):
+            f[k] = float(kv[k]) if k in kv else None
+        frames.append(f)
+    # UIKit can report a stationary placeholder during an interactive dismissal.
+    # The placeholder reports its final frame for one frame before its show
+    # animation attaches (verify/keyboard.md, "placeholder spikes"); drop it.
+    for i in range(1, len(frames) - 1):
+        a, b, c = frames[i - 1], frames[i], frames[i + 1]
+        if a["kb"] is None and b["kb"] is not None and c["kb"] is not None and c["kb"] > b["kb"] + 50:
+            b["kb"] = None
+    # One frame where the field reads far from both neighbours, which agree:
+    # its ancestors' presentation layers mid-hand-off as it becomes first
+    # responder (the recordings show no such frame); drop it.
+    for i in range(1, len(frames) - 1):
+        a, b, c = frames[i - 1], frames[i], frames[i + 1]
+        if None not in (a["fb"], b["fb"], c["fb"]) and abs(a["fb"] - c["fb"]) < 5 and abs(b["fb"] - a["fb"]) > 100:
+            b["fb"] = None
+    rest_kg = [f["kg"] for f in frames if f["kb"] is None and f["kg"] is not None]
+    kg_rest = statistics.median(rest_kg) if rest_kg else None
+    raw = [f["kb"] for f in frames]
+    for i in range(1, len(frames)):
+        b = frames[i]
+        if (raw[i] is not None and raw[i - 1] is not None and abs(raw[i] - raw[i - 1]) < 0.01
+                and b["kg"] is not None and (b["kgh"] or 0) > 0.5 and abs(b["kg"] - b["kb"]) > 0.5
+                and (kg_rest is None or b["kg"] < kg_rest - 0.5)):
+            b["kb"] = b["kg"]
+    # In iOS 27's stalled state neither the placeholder nor kg moves during a
+    # drag; the composer's dock guide (dg, placed from the finger the way
+    # UIKit places the keyboard) is the only live reading. Pixel measurements
+    # of the recordings (kbtop.py) agree with it; use it on those frames.
+    for i in range(1, len(frames)):
+        b = frames[i]
+        ahead = raw[i:i + 4]
+        if (raw[i] is not None and raw[i - 1] is not None and abs(raw[i] - raw[i - 1]) < 0.01
+                and len(ahead) == 4 and all(v is not None and abs(v - raw[i]) < 0.01 for v in ahead)
+                and b["kb"] == raw[i] and b["dg"] is not None and b["dg"] > b["kb"] + 0.5
+                and b["kg"] is not None and (b["kgh"] or 0) < 0.5):
+            b["kb"] = b["dg"]
+    return frames, events
+
+
+def docked(f):
+    return f["kb"] is not None and f["kbw"] >= f["winw"] - 1 and f["kb"] < f["winh"] - 1
 
 
 def attached_traces(folder: Path, kind: str = "trace"):
@@ -101,7 +155,7 @@ def read_console(path: Path):
 
 
 def side_channel(path: Path):
-    """epoch, per-frame rz=, touch and key events: lines kbd_pin_trace.parse skips or folds."""
+    """epoch, per-frame rz=, touch and key events: lines parse_trace skips or folds."""
     epoch, rz, touches, keys = None, [], [], []
     for line in path.read_text(errors="replace").splitlines():
         if line.startswith("epoch="):
@@ -149,7 +203,7 @@ def resting(frames):
     rest_cb = [f["cb"] for f in frames if f["kb"] is None and f["cb"] is not None]
     gap_fb, gap_cb = [], []
     for a, b in zip(frames, frames[1:]):
-        if a["kb"] is None or b["kb"] is None or abs(a["kb"] - b["kb"]) > 0.01 or not kbd_pin_trace.docked(b):
+        if a["kb"] is None or b["kb"] is None or abs(a["kb"] - b["kb"]) > 0.01 or not docked(b):
             continue
         if a["fb"] is not None and b["fb"] is not None and abs(a["fb"] - b["fb"]) < 0.01:
             gap_fb.append(b["kb"] - b["fb"])
@@ -169,7 +223,7 @@ def off_frames(frames, key, rest, gap, lo, hi):
     for f in frames:
         if not (lo <= f["t"] <= hi) or f.get(key) is None:
             continue
-        target = min(kb_top(f) - gap, rest) if (f["kb"] is None or kbd_pin_trace.docked(f)) else rest
+        target = min(kb_top(f) - gap, rest) if (f["kb"] is None or docked(f)) else rest
         off = abs(f[key] - target)
         if off > 1.0:
             count += 1
@@ -234,7 +288,7 @@ def summarize(steps):
 
 
 def analyze_surface(name, trace_path: Path, marks):
-    frames, events = kbd_pin_trace.parse(str(trace_path))
+    frames, events = parse_trace(trace_path)
     frames = [f for f in frames if f["winw"] > 0]
     side = side_channel(trace_path)
     epoch = side[0]
@@ -244,6 +298,9 @@ def analyze_surface(name, trace_path: Path, marks):
         return out
     if not frames:
         out["error"] = "no frames in the trace"
+        return out
+    if not marks:
+        out["error"] = "no test marks for this trace"
         return out
     ts = [f["t"] for f in frames]
     nominal = statistics.median([b - a for a, b in zip(ts, ts[1:])]) if len(ts) > 1 else 1 / 60
@@ -338,7 +395,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--meta", action="append", default=[], help="KEY=VALUE for the report's run block")
     a = ap.parse_args()
-    marks, traces, notes = read_console(a.console)
+    marks, traces, notes = read_console(a.console) if a.console.is_file() else ({}, {}, {})
     # kbm-marks-SURFACE.txt attachments: the same mark and note lines, for a console export that came back empty.
     if a.attachments and a.attachments.is_dir():
         for name, path in attached_traces(a.attachments, "marks").items():
@@ -374,8 +431,9 @@ def main() -> int:
     for line in netcond_lines(report):
         print(line)
     print(report["table_md"])
-    print(f"IOS-KEYBOARD-MOTION report={a.out} surfaces={len(report['surfaces'])}")
-    return 0
+    surfaces = report["surfaces"]
+    print(f"IOS-KEYBOARD-MOTION report={a.out} surfaces={len(surfaces)}")
+    return int(not surfaces or any("error" in surface for surface in surfaces.values()))
 
 
 if __name__ == "__main__":

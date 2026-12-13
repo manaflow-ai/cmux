@@ -122,6 +122,8 @@ struct CmuxMobileApp: App {
         TerminalFeedFixture.shared.startIfRequested()
         // `-cmux-mobile-sheet-trace`: every presented sheet's top edge as drawn, per frame (PhotosPickerSlideUITests).
         SheetSlideTrace.startIfRequested()
+        // The keyboard motion suite also drives the standalone TerminalDemoRoot.
+        if TerminalDemoRoot.isRequested { KeyboardPinTrace.startIfRequested() }
         #endif
     }
 

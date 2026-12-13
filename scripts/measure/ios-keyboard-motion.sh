@@ -4,8 +4,9 @@
 # collapses and things shrink is not fast enough. percieved time and time to
 # interactive are not prioritized enough.").
 #
-#   cmux-ci run --class simulator --label measure --script scripts/measure/ios-keyboard-motion.sh \
-#     --ref SHA --artifact .build/ios-keyboard-motion/report.json --timeout 7200
+#   cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
+#     --arg test --arg ui=KeyboardMotionBenchUITests --arg slim \
+#     --artifact artifacts/ios-sim/evidence.zip --timeout 7200
 #
 # Runs KeyboardMotionBenchUITests (cmux-next-ios/UITests) through
 # scripts/ci/cmux-next-ios-sim.sh `test ui=`, on one iPhone simulator, with the
@@ -37,7 +38,7 @@ trap 'echo "ios-keyboard-motion.sh: line $LINENO exited $? ($BASH_COMMAND)" >&2'
 # shellcheck source-path=SCRIPTDIR source=../cmux-next/lib/fleet-only.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../cmux-next/lib/fleet-only.sh"
 cmux_next_require_fleet ios-keyboard-motion.sh "xcodebuild and an iOS simulator" "none (a measurement)" \
-  "cmux-ci run --class simulator --label measure --script scripts/measure/ios-keyboard-motion.sh --ref SHA --artifact .build/ios-keyboard-motion/report.json"
+  "cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA --arg test --arg ui=KeyboardMotionBenchUITests --arg slim --artifact artifacts/ios-sim/evidence.zip"
 
 suite=KeyboardMotionBenchUITests only=""
 for kv in "$@"; do
@@ -73,14 +74,9 @@ sim="$root/artifacts/ios-sim"
 for f in SUMMARY.md ui-tests.json ui-tests-failures.txt ui-console.txt; do
   [[ -f "$sim/$f" ]] && cp "$sim/$f" "$out/" || true
 done
-if [[ ! -s "$sim/ui-console.txt" ]]; then
-  echo "ios-keyboard-motion.sh: no UI test console log at $sim/ui-console.txt; nothing to read" >&2
-  printf '{"schema":"cmux-mobile-bench/keyboard-motion/v1","error":"no UI test console log","ui_exit":%d,"surfaces":{}}\n' \
-    "$ui_status" > "$out/report.json"
-  exit "$(( ui_status == 0 ? 1 : ui_status ))"
-fi
+report_status=0
 python3 -I scripts/measure/ios_keyboard_motion.py --console "$sim/ui-console.txt" \
   --attachments "$sim/ui-attachments" --traces "$out/traces" --out "$out/report.json" \
   --meta "sha=$(git rev-parse HEAD)" --meta "suite=$sel" --meta "ui_exit=$ui_status" \
-  --meta "worker=${CMUX_CI_WORKER:-$(hostname -s)}" --meta "runtime=${CMUX_CI_IOS_SIM_RUNTIME:-default}"
-exit "$ui_status"
+  --meta "worker=${CMUX_CI_WORKER:-$(hostname -s)}" --meta "runtime=${CMUX_CI_IOS_SIM_RUNTIME:-default}" || report_status=$?
+exit "$(( ui_status != 0 ? ui_status : report_status ))"
