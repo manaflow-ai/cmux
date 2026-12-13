@@ -20,6 +20,7 @@ import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 LABEL = "'cmux-lane-host-linux'"
+SPILL = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}"
 SWITCH = "|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 RERUN_RUNG = "|| github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
 MOVED_RERUN_JOBS = {
@@ -38,6 +39,9 @@ MOVED_CREDENTIALED_JOBS = {
     ("cmux-next-hot-verify.yml", "plan"),
     ("cmux-next-hot-verify.yml", "target"),
     ("cmux-next-hot-verify.yml", "web"),
+}
+LEGACY_RERUN_JOBS = {
+    ("ci-guards.yml", "guard-status"),
 }
 # Pending retirement in cmux#81355 (acpmux spec jobs); no other workflow may use cmux-lane-host-linux.
 IN_FLIGHT_RETIREMENT = {"cmux-tui-spec.yml"}
@@ -72,8 +76,16 @@ class LaneHostAttemptSpill(unittest.TestCase):
                 self.assertTrue(credentialed(job))
                 self.assertTrue(runs_on.rstrip().endswith(RERUN_RUNG), runs_on)
 
+    def test_legacy_lane_host_jobs_keep_the_vendor_rerun_rung(self):
+        found = [(f, n, r) for f, n, _, r in all_jobs() if (f, n) in LEGACY_RERUN_JOBS]
+        self.assertEqual({(f, n) for f, n, _ in found}, LEGACY_RERUN_JOBS)
+        for f, n, runs_on in found:
+            with self.subTest(job=f"{f}:{n}"):
+                self.assertTrue(runs_on.rstrip().endswith(SPILL), runs_on)
+
     def test_no_retired_workflow_remains_on_cmux_lane_host_linux(self):
-        left = [(f, n) for f, n, _, r in all_jobs() if LABEL in r and f not in IN_FLIGHT_RETIREMENT]
+        left = [(f, n) for f, n, _, r in all_jobs()
+                if LABEL in r and f not in IN_FLIGHT_RETIREMENT and (f, n) not in LEGACY_RERUN_JOBS]
         self.assertEqual(left, [], f"jobs still naming retired {LABEL}: {left}")
 
 
