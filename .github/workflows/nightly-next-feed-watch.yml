@@ -14,6 +14,7 @@ name: nightly-next feed watch
 # publication when no promotion request is active and the newest tree-ready
 # commit is not already building. Older nightlies keep running beside the new
 # tip. The guard covers classic NIGHTLY too.
+# This scheduled copy is mirrored to main by #81870 because GitHub runs schedules from the default branch.
 on:
   schedule:
     # Five-minute checks keep the 25-minute starvation threshold below the
