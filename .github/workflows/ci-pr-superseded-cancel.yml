@@ -30,13 +30,13 @@ jobs:
       actions: write
       contents: read
     steps:
-      # Three files over HTTP, not actions/checkout: a checkout of this repository, sparse or not, ran past the
+      # Its files over HTTP (each scripts/ci module it imports), not actions/checkout: a checkout of this repository, sparse or not, ran past the
       # job's 3 minutes on fsr and hetzner runners, and the cancelled check then held the pull request's land
       # (cmux#63869; tests/test_cancel_superseded_pr_runs.py names the runs).
       - name: Fetch the cancel script
         run: |
           mkdir -p scripts/ci
-          for name in cancel_superseded_pr_runs.py shed_superseded_runs.py deadline_http.py; do
+          for name in cancel_superseded_pr_runs.py shed_superseded_runs.py deadline_http.py ci_process_tree.py; do
             curl -fsSL --retry 3 --retry-all-errors --max-time 20 -o "scripts/ci/$name" \
               "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/$name"
           done

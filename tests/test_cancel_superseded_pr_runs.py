@@ -109,6 +109,30 @@ class Workflow(unittest.TestCase):
         self.assertIn("$GITHUB_SHA", fetch)
         self.assertIn("--max-time", fetch)
 
+    def test_fetches_every_scripts_ci_module_the_script_imports(self):
+        # The job has no checkout, so a scripts/ci module the cancel script imports, directly or through another,
+        # must be in the fetch list. shed_superseded_runs.py started importing ci_process_tree, and the job died
+        # with ModuleNotFoundError (run 48998369907); the land queue then stopped the pull request on that red.
+        import ast
+
+        ci = ROOT / "scripts" / "ci"
+        need, todo = set(), ["cancel_superseded_pr_runs"]
+        while todo:
+            name = todo.pop()
+            if name in need:
+                continue
+            need.add(name)
+            for node in ast.walk(ast.parse((ci / f"{name}.py").read_text())):
+                if isinstance(node, ast.Import):
+                    mods = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    mods = [node.module]
+                else:
+                    mods = []
+                todo += [m for m in mods if (ci / f"{m}.py").is_file()]
+        fetch = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)["jobs"]["cancel"]["steps"][0]["run"]
+        self.assertEqual(sorted(n for n in need if f"{n}.py" not in fetch), [])
+
 
 class TokenPools(unittest.TestCase):
     """The pass spends the CI pool Apps' hours first and stops at each token's floor, so the repository's
