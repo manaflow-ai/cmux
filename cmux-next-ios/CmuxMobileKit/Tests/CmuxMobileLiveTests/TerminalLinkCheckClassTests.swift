@@ -4,6 +4,7 @@ import Testing
 @testable import CmuxMobileLive
 @testable import CmuxMobileTransport
 
+#if os(iOS)
 /// What a terminal's link check (`TerminalLinkCheck`) is wired to, on a real coordinator.
 ///
 /// The check exists to tell a stuck attach channel from a link whose data is slow. The link's own
@@ -53,3 +54,4 @@ extension MultiMacLinkTests {
         #expect(await checkAnswers(PerMacDialer()) == true)
     }
 }
+#endif
