@@ -104,4 +104,24 @@ import Testing
             #expect(Self.fade(view) == nil, "the \(name) button fades under Reduce Motion")
         }
     }
+
+    @Test
+    func motionKeepsHeaderMarksHiddenAcrossTheActionFade() throws {
+        let (header, window) = try Self.header()
+        defer { window.close() }
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let badge = try #require(header.subviews.compactMap { $0 as? UnreadBadgeView }.first)
+        badge.configure(.count(3))
+
+        Self.hover(header, true)
+        CATransaction.flush()
+        #expect(badge.alphaValue == 0, "the unread count was visible while actions faded in")
+        #expect(HoverSwapTestSupport.violations(in: header, owner: header.hoverSwap).isEmpty)
+
+        Self.hover(header, false)
+        CATransaction.flush()
+        #expect(badge.alphaValue == 0, "the unread count returned while actions faded out")
+        #expect(HoverSwapTestSupport.violations(in: header, owner: header.hoverSwap).isEmpty)
+    }
 }

@@ -12,6 +12,7 @@ import CmuxNextIcons
 /// stays on the column.
 @MainActor
 final class WorkspaceTabHoverCardRow: NSView {
+    private let hoverSwap = HoverSwap()
     /// How far the row (and its hover fill) reaches past the list's leading and trailing edges, in whole points: a
     /// half point put the list's scroll view off the pixel grid and its rows a point and a half off the icon column.
     static var fillOutset: CGFloat { HoverCardRowView.iconGap }
@@ -74,8 +75,8 @@ final class WorkspaceTabHoverCardRow: NSView {
         closeButton.isHidden = true
         closeButton.onPress = { [weak self] in self?.onClose?() }
         for view in [icon, title, detail, trailingLabel, activity, unreadDot, closeButton] { addSubview(view) }
-        HoverSwap.tag([closeButton], .action, in: self)
-        HoverSwap.tag([unreadDot, activity], .mark, in: self)
+        hoverSwap.tag([closeButton], .action, in: self)
+        hoverSwap.tag([unreadDot, activity], .mark, in: self)
         addTrackingArea()
         setAccessibilityElement(true)
         setAccessibilityRole(.button)

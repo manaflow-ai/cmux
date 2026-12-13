@@ -26,13 +26,13 @@ final class RowControlSlot<Host: NSView, Control: NSView> {
     nonisolated deinit {}
 
     /// The control, made hidden at `frame` and added to `host` on its first use.
-    func control(in host: Host) -> Control {
+    func control(in host: Host, hoverSwap: HoverSwap? = nil) -> Control {
         if let made { return made }
         let control = make(host)
         control.isHidden = true
         control.frame = frame
         host.addSubview(control)
-        if let swapRole { HoverSwap.tag([control], swapRole, in: host) }
+        if let swapRole, let hoverSwap { hoverSwap.tag([control], swapRole, in: host) }
         made = control
         return control
     }
@@ -43,7 +43,7 @@ extension WorkspaceRowView {
     /// does nothing. A made control stays in the tree; a hover changes its opacity only (HOVER COMMIT).
     func setHoverShown<Control: NSView>(_ slot: RowControlSlot<WorkspaceRowView, Control>, _ shown: Bool, fades: Bool) {
         if shown {
-            setHoverPainted(slot.control(in: self), true, fades: fades)
+            setHoverPainted(slot.control(in: self, hoverSwap: hoverSwap), true, fades: fades)
         } else if let made = slot.made {
             setHoverPainted(made, false, fades: fades)
         }

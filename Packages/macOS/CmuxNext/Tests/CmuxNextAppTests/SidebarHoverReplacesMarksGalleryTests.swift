@@ -45,7 +45,8 @@ import Testing
         CATransaction.flush()
         // The picture is what the person sees after the display pass: no status mark may draw beside a hover action
         // (Leo 2026-11-22: "the dot shouldnt show up when i hover; the cross should be there instead").
-        #expect(HoverSwap.violations(in: row).isEmpty, "\(marks) \(dark ? "dark" : "light"): \(HoverSwap.violations(in: row))")
+        #expect(HoverSwapTestSupport.violations(in: row, owner: row.hoverSwap).isEmpty,
+                "\(marks) \(dark ? "dark" : "light"): \(HoverSwapTestSupport.violations(in: row, owner: row.hoverSwap))")
         // The hovered row alone, so a column reads rest | hovered per mark set.
         let frame = row.convert(row.bounds, to: root)
         let rep = try #require(root.bitmapImageRepForCachingDisplay(in: frame))
