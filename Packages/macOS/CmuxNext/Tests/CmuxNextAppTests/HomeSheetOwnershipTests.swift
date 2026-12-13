@@ -56,6 +56,25 @@ import Testing
         #expect(WindowOverlayHost.existingHost(for: window)?.presentedHandles.isEmpty ?? true, "Cancel left the dialog up")
     }
 
+    @Test func aSheetNobodyHoldsCancelsWithEscape() async throws {
+        let window = Self.window()
+        defer { Self.close(window) }
+        let (_, ask) = AsyncStream<(String, ChiefBackend)>.makeStream()
+        let (finishes, finish) = AsyncStream<ConversationID?>.makeStream()
+        _ = Self.presentNewChief(over: window, ask: ask, finish: finish) { _ in }
+
+        let panel = try #require(WindowOverlayHost.existingHost(for: window)?.panel)
+        let escape = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        panel.sendEvent(escape)
+
+        var iterator = finishes.makeAsyncIterator()
+        let finished = await iterator.next()
+        #expect(finished == .some(nil))
+        #expect(WindowOverlayHost.existingHost(for: window)?.presentedHandles.isEmpty ?? true, "Escape left the dialog up")
+    }
+
     /// Presents New Chief as `TopHomePageView.presentNewChief` does: the sheet is a local that
     /// goes out of scope here. The autorelease pool drains before this returns, as the app's run
     /// loop does after the menu action, so only what really owns the sheet keeps it (without it,
