@@ -1612,7 +1612,7 @@ def ensure_deps(repo: Path, directory: str, force: bool = False) -> Result | Non
     if command is None:
         return None
     if shutil.which(command[0]) is None:  # a relative PATH entry (node_modules/.bin/bun) is a real bun
-        return Result(directory, "bun install", 127, "bun is not on PATH; install bun 1.4 to run the web lint.", 0)
+        return Result(directory, "bun install", 127, f"{NO_BUN}; install bun 1.4 to run the web lint.", 0)
     started = time.monotonic()
     with phase(f"{directory}: bun install"):
         result = run_leaving_no_lockfile(command, repo / directory)
@@ -1678,12 +1678,15 @@ def setup_steps(repo: Path, plan: Plan, state: TreeState | None = None) -> list[
         stale = package is not None and any(state.installed(directory, build) != digests[build]
                                             for build in package.builds)
         command = deps_command(repo, directory, force=stale, state=state)
-        if command:
+        if command and shutil.which(command[0]) is None:  # ensure_deps() refuses it and the run stops after setup
+            steps.append((directory, f"{NO_BUN}: refused, no check runs"))
+        elif command:
             steps.append((directory, command))
     return steps
 
 
 NO_BUILD_TOOL = "neither npm nor bun is on PATH"
+NO_BUN = "bun is not on PATH"
 
 
 def ensure_build(repo: Path, build: LocalBuild, dependents: list[str]) -> tuple[str | None, Result | None]:
@@ -1853,7 +1856,7 @@ def plan_steps(repo: Path, plan: Plan, fix: bool, cache: bool, heavy: bool, mode
         setup = setup_steps(repo, plan, state)
     else:
         plan, setup = light_plan(repo, plan, mode, state.has_modules), []
-    if any(isinstance(step[1], str) for step in setup):  # a build that can't run stops the run (ensure_build)
+    if any(isinstance(step[1], str) for step in setup):  # a refused build or install stops the run before checks
         return plan, setup, [], []
     fixes = check_jobs(repo, plan, "check:fix", True, cache, heavy, mode, read) if fix else []
     return plan, setup, fixes, check_jobs(repo, plan, "check", False, cache, heavy, mode, read)
@@ -2266,9 +2269,12 @@ def shares_deps(repo: Path, sha: str, directory: str) -> bool:
 def load_compare():
     import importlib.util  # noqa: PLC0415  (only --new-only needs it; the hook's trusted copy never does)
     path = Path(__file__).resolve().parent / "ci" / "fast_gate_webviews_checks.py"
-    spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = sys.modules.get("fast_gate_webviews_checks")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+    if module is None:
+        spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["fast_gate_webviews_checks"] = module
+        spec.loader.exec_module(module)
     return module
 
 

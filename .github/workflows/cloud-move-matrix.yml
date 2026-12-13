@@ -101,11 +101,10 @@ jobs:
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    permissions:
-      contents: read
-      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
-    container: ubuntu:24.04
+    # Not on a packed cmux-ctl-linux-x64 slot (#78954, 2026-12-11): that slot submits by OIDC on the controller's
+    # public route, which admits only listed ci-step scripts and carries no sign-in delivery, so this unlisted
+    # scripts/measure step with --sign-in agent was refused ("script is not a ci-step script", run 48909984354).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     # Bounded at 2x the measured p95 of this job (110 min over 14 runs, 2026-12): a hung step stops here, not at 290 min.
     timeout-minutes: 220
     steps:

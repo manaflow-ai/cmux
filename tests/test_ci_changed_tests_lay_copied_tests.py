@@ -38,6 +38,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LAY_SCRIPTS = "Lay ci-stable scripts/ci (RFD 0284)"
 LAY_TESTS = "Lay ci-stable copied tests (RFD 0284)"
 RERUN = "A rerun lays ci-infra/stable as it is now (RFD 0284)"
+EXEMPT_WORKFLOWS = {"changed-tests.yml"}
 
 
 def load(path: Path) -> dict:
@@ -112,6 +113,8 @@ def rerun_misses(doc: dict, wf: str) -> list[str]:
 
 def run_misses(doc: dict, wf: str) -> list[str]:
     """Jobs that run changed tests with no copied-tests lay after the last checkout and scripts/ci lay."""
+    if wf in EXEMPT_WORKFLOWS:
+        return []
     out = []
     for name, job in (doc.get("jobs") or {}).items():
         steps = job.get("steps") or []
@@ -152,6 +155,14 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
         for wf in sorted(WORKFLOWS.glob("*.yml")):
             misses += run_misses(load(wf), wf.name)
         self.assertEqual(misses, [])
+
+    def test_changed_tests_runs_the_pr_checkout_without_an_overlay(self) -> None:
+        text = (WORKFLOWS / "changed-tests.yml").read_text(encoding="utf-8")
+        doc = load(WORKFLOWS / "changed-tests.yml")
+        job = doc["jobs"]["changed-tests"]
+        self.assertNotIn("ci-infra-overlay", text)
+        self.assertNotIn("actions/download-artifact", text)
+        self.assertNotIn("needs", job)
 
     def test_the_guard_sees_each_miss(self) -> None:
         checkout = {"uses": "actions/checkout@abc"}
