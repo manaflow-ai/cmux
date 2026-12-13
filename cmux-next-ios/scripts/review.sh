@@ -354,15 +354,17 @@ fleet_submit_mac() {
   # Macs, and failed there when its headers changed (job cb3e5fa3159ea9806ae980fe); with FFI commits
   # every half hour the pin is behind nearly always. cmux-next needs no shared dev backend (AGENTS.md):
   # the tag's own local mode.
-  local ref reuse=()
+  local ref
   ref="$(mac_build_ref)"
   # --build always: the hand-off pairs the phone with a tagged Mac app, which a swap into a copy of the
   # NIGHTLY is not. Since the fleet client's swap-first default (an agent's submission of a change it can
   # swap queues nothing), a head that changes only Rust the app links queued no Mac build, and every such
-  # hand-off ended "printed no job id" (vfix1125, 2026-11-25). The base's build: any tag's equal build
-  # answers at once (--any-tag).
-  if [[ "$ref" == "$SHA" ]]; then reuse=(--build); else reuse=(--any-tag --build); fi
-  out="$(cmux_ci build cmux --ref "$ref" "${reuse[@]}" --tag "$SLUG" --workspace "$WORKSPACE" --backend-mode local)" ||
+  # hand-off ended "printed no job id" (vfix1125, 2026-11-25). Always under this task's tag, the base's build
+  # too: the tag is built into the Mac app (its bundle id and its cloud build space `dev:<tag>`), and the phone
+  # app's space is `dev:<tag>`. Another tag's equal build (`--any-tag`, a build-ahead `ahead-<sha>-...`)
+  # answered at once, but its Mac listed the phone none of its devices, and every phone ended "BLOCKED: the
+  # app's build space is 'dev:<tag>', not the tagged Mac's 'dev:ahead-...'" (cmux#81162, 2026-12-12).
+  out="$(cmux_ci build cmux --ref "$ref" --build --tag "$SLUG" --workspace "$WORKSPACE" --backend-mode local)" ||
     { REPORT_MAC="BLOCKED: cmux-ci build cmux was refused"; return 1; }
   MAC_JOB="$(printf '%s' "$out" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null)" ||
     { REPORT_MAC="BLOCKED: cmux-ci build cmux queued no job: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"; return 1; }
@@ -373,9 +375,9 @@ fleet_submit_mac() {
 
 # The commit the Mac build is made from: this head, or its feat-cmux-next merge base when
 # scripts/cmux-next/build_select.py says the head changes nothing the Mac app builds or bundles (an
-# iPhone-only change, review.sh's own scripts): the base's Mac app is this head's, and a build of it the fleet
-# already made (build-ahead, another tag) answers with no Mac minutes. Before 2026-11-24 every hand-off built
-# the head, so an iPhone-only PR queued a full Mac build (#53007: 3+ h queued for 7 CmuxMobileKit files).
+# iPhone-only change, review.sh's own scripts): the base's Mac app is this head's, built under this task's tag.
+# Before 2026-11-24 every hand-off built the head, so an iPhone-only PR queued a full Mac build (#53007: 3+ h
+# queued for 7 CmuxMobileKit files).
 # CNX_REVIEW_MAC_BUILD=head builds the head anyway. Saved per head in $STATE/mac-ref, so a rerun resumes it.
 mac_build_ref() {
   if [[ -s "$STATE/mac-ref" ]]; then
@@ -616,28 +618,31 @@ mac_py() { /usr/bin/python3 -I "$SCRIPT_DIR/review_mac.py" "$@"; }
 
 # Install the fleet Mac app at the tag's path (ios-reload.py's install_mac, verify-iphone-auth.sh).
 # The tag's install record ($TAG_STATE/mac-installed: "<head> <job>") says this tool put the app
-# there. The same head reuses it; an earlier head of this tool is quit and replaced; an app this tool
-# did not install (another workflow's build of the tag) is never touched.
+# there. The same head from the same fleet job reuses it; an earlier head, or the same head from another
+# job (a rerun whose Mac build changed: cmux#81162's first run installed another tag's build of the base, and
+# the rerun at the same head kept it), is quit and replaced; an app this tool did not install (another
+# workflow's build of the tag) is never touched.
 mac_install() {
   local why
   why="$(safe_unzip "$STATE/cmux.zip" "$STATE/mac" 2>&1)" ||
     { REPORT_MAC="BLOCKED: the Mac artifact of job $MAC_JOB is not a safe zip (${why##*$'\n'})"; return 1; }
-  local built record recorded_sha=""
+  local built record recorded_sha="" recorded_job=""
   built="$(find "$STATE/mac" -maxdepth 3 -name 'cmux DEV *.app' -type d | head -n 1)"
   [[ -n "$built" ]] || { REPORT_MAC="BLOCKED: fleet job $MAC_JOB has no cmux DEV app"; return 1; }
   MAC_APP="$(cmux_attach_mac_app_path "$SLUG")"
   record="$TAG_STATE/mac-installed"
   [[ -f "$record" ]] && recorded_sha="$(awk '{ print $1; exit }' "$record")"
+  [[ -f "$record" ]] && recorded_job="$(awk '{ print $2; exit }' "$record")"
   if [[ -d "$MAC_APP" ]]; then
     if [[ -z "$recorded_sha" ]]; then
       REPORT_MAC="BLOCKED: $SLUG already has a build this tool did not install; choose a new tag"
       return 1
     fi
-    if [[ "$recorded_sha" == "$SHA" ]]; then
+    if [[ "$recorded_sha" == "$SHA" && "$recorded_job" == "$MAC_JOB" ]]; then
       MAC_SOCKET="$(mac_py socket "$MAC_APP")" || MAC_SOCKET="$(cmux_attach_socket_path "$SLUG")"
       return 0
     fi
-    echo "==> replacing this tool's install of $SLUG at ${recorded_sha:0:12} with $SHA"
+    echo "==> replacing this tool's install of $SLUG at ${recorded_sha:0:12} (job ${recorded_job:-unknown}) with $SHA (job $MAC_JOB)"
     mac_quit_installed || { REPORT_MAC="BLOCKED: the tag's earlier build (${recorded_sha:0:12}) did not quit"; return 1; }
   fi
   # The new app is copied beside the old one and swapped in by renames. macOS App Management may refuse

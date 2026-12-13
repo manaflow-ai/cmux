@@ -1004,7 +1004,8 @@ fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci), 'CNX_REVIEW_FFI_P
     def test_a_head_that_changes_nothing_in_the_mac_app_builds_its_base(self):
         # Leo, 2026-11-24: "examine if his recent prs have actually needed dev builds". #53007 changed 7
         # CmuxMobileKit files and queued a full Mac build of its head for 3+ hours. build_select.py says when the
-        # Mac app is the base's: the tag gets the base's build, which --any-tag answers from one the fleet made.
+        # Mac app is the base's: the tag gets the base's build, under its own tag. Never --any-tag: another tag's
+        # build is in another build space, and no phone of this tag pairs with it (cmux#81162, 2026-12-12).
         for mac, want_base in (('none', True), ('build', False)):
             with self.subTest(mac=mac), tempfile.TemporaryDirectory() as temp:
                 repo = Path(temp) / 'repo'
@@ -1030,7 +1031,8 @@ fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci), 'CNX_REVIEW_BUILD
                 args = (Path(temp) / 'args').read_text().splitlines()
                 ref = args[args.index('--ref') + 1]
                 self.assertEqual(ref, base if want_base else head)
-                self.assertEqual('--any-tag' in args, want_base)
+                self.assertNotIn('--any-tag', args)
+                self.assertEqual(args[args.index('--tag') + 1], TAG)
                 # The fleet client's swap-first default queues nothing for a change it can swap; the hand-off
                 # needs the tagged Mac app itself, for its head as for its base (vfix1125, 2026-11-25).
                 self.assertIn('--build', args)
@@ -1723,6 +1725,16 @@ find "{root}" -type d -exec chmod u+w {{}} + 2>/dev/null"""
         out = self.install(f'{SHA} job2\n')
         self.assertNotIn('QUIT_CALLED', out)
         self.assertIn('old', out)
+
+    def test_the_same_head_from_another_job_is_replaced(self):
+        # cmux#81162: the first run installed another tag's build of the base (job1); the rerun at the same
+        # head built the tag's own (job2) and kept the old app, so every phone was still in another build space.
+        out = self.install(f'{SHA} job1\n')
+        self.assertIn('QUIT_CALLED', out)
+        self.assertIn('OK', out)
+        self.assertIn('new', out)
+        self.assertNotIn('old', out)
+        self.assertIn(f'{SHA} job2', out)
 
     def test_an_install_this_tool_did_not_make_is_refused(self):
         out = self.install(None)
