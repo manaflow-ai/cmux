@@ -9,7 +9,7 @@
 //! folder, which the profile also denies: "operation not permitted". So a remote chain never
 //! runs the launcher: it runs what the launcher would, Claude Code on the deployment's route
 //! env (`Gateway::route_env`), whose gateway authenticates the caller and ignores the client
-//! token, as `subrouter_plan` does for `sr claude proxy`.
+//! token.
 
 use super::*;
 

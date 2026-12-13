@@ -106,7 +106,7 @@ private struct Timeline {
                 pending.append(standbyOutcome(generation: generation, world: world))
             case .promoteStandby:
                 resumed += 1
-            case .close, .probe, .quickProbe, .closeStandby:
+            case .close, .probe, .quickProbe, .closeStandby, .handOver:
                 break
             }
         }
@@ -485,7 +485,12 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
     /// gone): minting a token fails with 401. The person must be asked to
     /// sign in again, not shown "Reconnecting…" forever.
     @MainActor @Test func cellPairingRevokedToken() async throws {
+        #if os(Linux)
+        struct RefusedToken: LinkServiceFailure { let status = 401 }
+        let failure = RefusedToken()
+        #else
         let failure = LiveAPI.Failure(status: 401, code: "unauthorized", message: "refresh token revoked")
+        #endif
         let dialer = ScriptedDialer(outcomes: [.connect])
         let controller = ScriptedDialer.controller(dialer) { _ in throw failure }
         defer { controller.send(.target(nil)) }
@@ -602,9 +607,7 @@ private final class ScriptedDialer: MacLinkDialer, @unchecked Sendable {
 }
 
 @MainActor
-private func eventually(_ condition: () -> Bool, within: Duration = .seconds(20),
+private func eventually(_ condition: @MainActor () -> Bool,
                         sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    var deadline = AwakeDeadline(within)
-    while !condition(), deadline.hasTimeLeft() { try await Task.sleep(for: .milliseconds(5)) }
-    try #require(condition(), "timed out", sourceLocation: sourceLocation)
+    try await waitUntil("the condition", sourceLocation: sourceLocation, condition)
 }

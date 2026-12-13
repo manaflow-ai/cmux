@@ -61,7 +61,7 @@ import Testing
 
     @Test func thePickerListsWireGuardFirstAsRecommended() {
         #expect(TransportKind.allCases == [.wireguard, .webrtc, .tailscale])
-        #expect(TransportKind.wireguard.pickerTitle == "WireGuard (recommended)")
+        #expect(TransportKind.wireguard.pickerTitle == "Built-in (recommended)")
         #expect(TransportKind.webrtc.pickerTitle == "WebRTC only")
         #expect(TransportKind.webrtc.title == "WebRTC only")
     }
@@ -73,9 +73,9 @@ import Testing
         #expect(TransportKind.webrtc.settingsValue(blockUDP: true, relayOnly: false) == "WebRTC only")
         #expect(TransportKind.webrtc.settingsValue(blockUDP: true, relayOnly: true) == "WebRTC only, relay only")
         #expect(TransportKind.webrtc.settingsValue(blockUDP: false, relayOnly: true) == "WebRTC only, relay only")
-        #expect(TransportKind.wireguard.settingsValue(blockUDP: true, relayOnly: false) == "WireGuard, UDP blocked")
-        #expect(TransportKind.wireguard.settingsValue(blockUDP: true, relayOnly: true) == "WireGuard, UDP blocked")
-        #expect(TransportKind.wireguard.settingsValue(blockUDP: false, relayOnly: true) == "WireGuard, relay only")
-        #expect(TransportKind.wireguard.settingsValue(blockUDP: false, relayOnly: false) == "WireGuard")
+        #expect(TransportKind.wireguard.settingsValue(blockUDP: true, relayOnly: false) == "Built-in, UDP blocked")
+        #expect(TransportKind.wireguard.settingsValue(blockUDP: true, relayOnly: true) == "Built-in, UDP blocked")
+        #expect(TransportKind.wireguard.settingsValue(blockUDP: false, relayOnly: true) == "Built-in, relay only")
+        #expect(TransportKind.wireguard.settingsValue(blockUDP: false, relayOnly: false) == "Built-in")
     }
 }

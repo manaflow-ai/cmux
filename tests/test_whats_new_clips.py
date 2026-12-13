@@ -1407,8 +1407,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(on, {"push": {"branches": ["nightly-next"]}})
         jobs = doc["jobs"]
         self.assertIn("plan --app iphone", next(s for s in jobs["plan"]["steps"] if s.get("id") == "plan")["run"])
-        self.assertEqual(jobs["record"]["needs"], "plan")
-        self.assertEqual(jobs["record"]["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}")
+        # record lays cmux-infra's ci-stable scripts/ci (RFD 0284, #78543), so it waits for the overlay job too.
+        needs = jobs["record"]["needs"]
+        self.assertEqual(sorted([needs] if isinstance(needs, str) else needs), ["ci-infra-overlay", "plan"])
+        # A thin gateway client: a packed controller slot since #78954 (RFD 0030), never a whole gateway Mac.
+        self.assertEqual(jobs["record"]["runs-on"],
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}")
         run = next(s for s in jobs["record"]["steps"] if s.get("id") == "record")["run"]
         self.assertTrue(run.startswith("set +e\n"))
         self.assertIn("--class simulator --script scripts/ci/cmux-next-ios-sim.sh", run)

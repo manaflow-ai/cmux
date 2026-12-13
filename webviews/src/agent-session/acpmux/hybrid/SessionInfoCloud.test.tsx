@@ -71,6 +71,7 @@ function machineRow(
   const picks: HybridPin[] = [];
   const html = renderToStaticMarkup(
     <EnvironmentSection
+      machineMoves
       summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
       machineName="Studio Mac"
       cloud={{
@@ -129,6 +130,7 @@ function machineArea(
 ) {
   const html = renderToStaticMarkup(
     <EnvironmentSection
+      machineMoves
       summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
       machinePlaceLook={look}
       machineName="Studio Mac"
@@ -210,6 +212,7 @@ test("a Cloud machine whose name is a raw id reads as its record's name, else it
 test("the row on a Cloud chat never shows the raw id: the name is Cloud, the id only in its tooltip", () => {
   const html = renderToStaticMarkup(
     <EnvironmentSection
+      machineMoves
       summary={{ sessionId: "s", hostKind: "cloud", host: "chat-9e1847ba4db343bc", cwd: "/root/atlas" }}
       machineName="Studio Mac"
     />,
@@ -315,4 +318,39 @@ test("the native row's menu names a move's destination and says why the last mov
   expect(failed.map((entry) => entry.id)).toEqual(["failed", "retry"]);
   expect(failed[0]?.label).toBe(translate("machineChip.lastFailed", { reason: "the folder did not copy" }));
   expect(failed[0]?.disabled).toBe(true);
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76198: for now Session Info's machine row moves nothing. It names the
+// machine and says where the chat runs (This Mac or Cloud), with no dropdown, no Runs On and no gate line.
+test("the shipped machine row is no dropdown: the machine's name and This Mac or Cloud at its end", () => {
+  const local = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+        cloud={{
+          view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
+          setPin: () => undefined,
+          modes: ["local", "cloud", "auto"],
+          blocked: { why: "no-plan" },
+        }}
+      />,
+    ),
+  ).window.document;
+  expect(local.querySelector('[data-menu="Machine"], [data-menu="MachinePlace"], [aria-haspopup="menu"]')).toBeNull();
+  expect(local.querySelector('[data-testid="session-info-runs-on"]')).toBeNull();
+  expect(local.querySelector(".acpmux-machine-place-gate")).toBeNull();
+  expect(local.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
+  expect(local.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
+  const onCloud = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "cloud", host: "swift-otter", cwd: "/root/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(onCloud.querySelector('[data-menu="Machine"]')).toBeNull();
+  expect(onCloud.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("swift-otter");
+  expect(onCloud.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.cloud"));
 });

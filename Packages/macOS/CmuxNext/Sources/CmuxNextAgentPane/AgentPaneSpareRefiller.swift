@@ -47,11 +47,11 @@ public final class AgentPaneSpareRefiller {
     /// runs after `AfterFrameCommit` + tab-strip `whenStill` + `afterNextFrame`, so the make never lands
     /// in the open's own frames or tab-strip animation, while refilling fast enough for burst opens/splits.
     public static let settle: Duration = .milliseconds(80)
-    /// The same wait after an adopted page drew its chat: past its reveal fade (at most 150 ms, the page's
-    /// CHAT_OPEN_FADE_MS), so the make lands in none of its frames, and sooner than ``settle`` so the next spare
-    /// is loading when a person opens another chat (`cmux app chat perf --page-source`, 2026-12-01: 11 of 11 chat
-    /// opens that asked for the spare found none parked or none ready).
-    public static let chatSettle: Duration = .milliseconds(160)
+    /// The same wait after an adopted page drew its chat: matches ``settle`` after `whenPainted` +
+    /// `AfterFrameCommit` so the replacement spare begins loading sooner for consecutive chat opens
+    /// (`cmux app chat perf --page-source`, 2026-12-01: 11 of 11 chat opens that asked for the spare
+    /// found none parked or none ready).
+    public static let chatSettle: Duration = .milliseconds(80)
 
     /// What the refill's make tasks did since launch (tests read it).
     public struct Counts: Equatable, Sendable {

@@ -57,11 +57,15 @@ import json
 import os
 import re
 import shlex
+import selectors
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 # Tests load this file through importlib, which does not add its directory
@@ -725,40 +729,107 @@ def registry_findings(root: Path, base_sha: str = "") -> tuple[list[str], list[s
     )
 
 
-def shallow_boundary(root: Path) -> set[str]:
-    """The commits a shallow clone cut its history at: each looks as if it added every file."""
+# Attribution is optional presentation after validation, including in pre-commit. Give the
+# entire history lookup one budget, even when a partial clone's Git never produces a byte.
+ATTRIBUTION_TIMEOUT_SECONDS = 2.0
+_ATTRIBUTION_TOKEN_BYTES = 65536
+
+
+def attribution_chunks(command: list[str], root: Path, deadline: float):
+    """Read optional Git output within one deadline; own and reap its entire helper group."""
+    if time.monotonic() >= deadline:
+        return
     try:
-        name = subprocess.check_output(["git", "rev-parse", "--git-path", "shallow"], cwd=root, text=True).strip()
+        history = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                   start_new_session=True,
+                                   env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"})
+    except OSError:
+        return
+    try:
+        assert history.stdout is not None
+        with selectors.DefaultSelector() as selector:
+            selector.register(history.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    break
+                chunk = os.read(history.stdout.fileno(), _ATTRIBUTION_TOKEN_BYTES)
+                if not chunk:
+                    break
+                yield chunk
+    except OSError:
+        pass  # Validation findings remain valid when optional history cannot be read.
+    finally:
+        # Closing the pipe alone leaves a stalled git running. Kill before wait/reap so
+        # the PID cannot be reused, and include helpers that inherited Git's output pipe.
+        try:
+            os.killpg(history.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        history.wait()
+        if history.stdout is not None:
+            history.stdout.close()
+
+
+def shallow_boundary(root: Path, *, deadline: float | None = None) -> set[str]:
+    """The commits a shallow clone cut its history at: each looks as if it added every file."""
+    if deadline is None:
+        deadline = time.monotonic() + ATTRIBUTION_TIMEOUT_SECONDS
+    output = b""
+    with closing(attribution_chunks(["git", "rev-parse", "--git-path", "shallow"], root, deadline)) as chunks:
+        for chunk in chunks:
+            output += chunk
+            if len(output) > _ATTRIBUTION_TOKEN_BYTES:
+                return set()
+    try:
+        name = output.decode("utf-8").strip()
         return set((root / name).read_text(encoding="utf-8").split())
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, UnicodeError):
         return set()
 
 
-def added_by_each(paths: set[str], root: Path, boundary: set[str]) -> dict[str, str]:
-    """`<sha> (<subject>)` of the commit that added each path; a path the history here lacks is absent.
+def added_by_each(paths: set[str], root: Path, boundary: set[str], *,
+                  deadline: float | None = None) -> dict[str, str]:
+    """Stream the newest addition of each path, stopping at completion or the shared deadline.
 
-    One newest-first walk names them all: a `git log` per path walked the whole history each time
-    (138 walks, 12 s of the check's 20).
+    Never collect the full log before parsing: the requested paths can all be found in its
+    first commit. Keep complete results on timeout, and bound memory even for a huge subject.
     """
     if not paths:
         return {}
-    try:
-        out = subprocess.check_output(
-            ["git", "log", "--diff-filter=A", "--no-renames", "--name-only", "-z",
-             "--format=%x01%H%x09%s", "HEAD", "--", *sorted(paths)],
-            cwd=root, text=True, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.CalledProcessError):
-        return {}
+    if deadline is None:
+        deadline = time.monotonic() + ATTRIBUTION_TIMEOUT_SECONDS
     found: dict[str, str] = {}
-    for record in out.split("\x01")[1:]:
-        header, _, names = record.partition("\n")
-        sha, _, subject = header.strip("\0\n").partition("\t")
-        for name in names.split("\0"):
-            name = name.strip("\n")
-            if name in paths and name not in found:
-                found[name] = "" if sha in boundary else f"{sha[:12]} ({subject})"
-        if len(found) == len(paths):
-            break
+    command = ["git", "log", "--diff-filter=A", "--no-renames", "--name-only", "-z",
+               "--format=%x01%H%x09%s", "HEAD", "--", *sorted(paths)]
+    pending = b""
+    dropping = False
+    sha = subject = ""
+    with closing(attribution_chunks(command, root, deadline)) as chunks:
+        for chunk in chunks:
+            tokens = (pending + chunk).split(b"\0")
+            pending = tokens.pop()
+            for token in tokens:
+                if dropping:
+                    dropping = False
+                    continue
+                if len(token) > _ATTRIBUTION_TOKEN_BYTES:
+                    sha = subject = ""
+                    continue
+                text = token.decode("utf-8", errors="replace").strip("\n")
+                if text.startswith("\x01"):
+                    sha, _, subject = text[1:].partition("\t")
+                elif sha and text in paths and text not in found:
+                    found[text] = "" if sha in boundary else f"{sha[:12]} ({subject})"
+                if len(found) == len(paths):
+                    break
+            if len(pending) > _ATTRIBUTION_TOKEN_BYTES:
+                pending = b""
+                dropping = True
+                sha = subject = ""
+            if len(found) == len(paths):
+                break
     return {path: commit for path, commit in found.items() if commit}
 
 
@@ -766,8 +837,10 @@ def attribute(warnings: list[str], root: Path) -> list[str]:
     """Each warning about a test file, with the commit that added the file in its first line."""
     split = [warning.partition("\n") for warning in warnings]
     paths = {headline.split(":", 1)[0] for headline, _, _ in split}
-    commits = added_by_each({path for path in paths if TEST_PATH_RE.fullmatch(path)}, root,
-                            shallow_boundary(root))
+    paths = {path for path in paths if TEST_PATH_RE.fullmatch(path)}
+    deadline = time.monotonic() + ATTRIBUTION_TIMEOUT_SECONDS
+    commits = (added_by_each(paths, root, shallow_boundary(root, deadline=deadline), deadline=deadline)
+               if paths else {})
     out = []
     for warning, (headline, newline, rest) in zip(warnings, split):
         commit = commits.get(headline.split(":", 1)[0])

@@ -14,7 +14,7 @@ tree-preflight's stale step finds only once it has that runner.
 2. It runs only for lane-branch pushes: trunk and integration refs, which the check
    never supersedes, skip it; feat-cmux-next-* heads take it for the branch-inputs step.
 3. UNASKED_PUSH_NO_RUNNER (2026-12-04): an ordinary branch push with no Cmux-Daemon-Tests trailer, on its
-   first attempt, skips push-gate and tree-preflight from the push event alone, so the run takes no runner.
+   first attempt, skips the CI overlay fetch, push-gate and tree-preflight from the push event alone.
 4. tree-preflight needs push-gate, still runs when the gate is skipped or failed
    (!cancelled()), and stops only on the gate's stale=true. Every other job hangs off
    tree-preflight, so a superseded push takes no Blacksmith runner at all.
@@ -53,13 +53,13 @@ def step(job: dict, step_id: str) -> dict:
     return found[0]
 
 
-NAMES = re.compile(r"\b(?:github|vars|needs)\.[\w.-]+")
+NAMES = re.compile(r"\b(?:github|vars|needs|inputs)\.[\w.-]+")
 
 
 def evaluate(condition: str, values: dict) -> bool:
-    """Evaluate a job's `if:` (==, !=, &&, ||, !, parentheses, startsWith, contains, cancelled) over VALUES.
+    """Evaluate a job's `if:` (==, !=, &&, ||, !, parentheses, startsWith, contains, format, cancelled) over VALUES.
 
-    A vars or needs name VALUES does not hold reads as '' (an unset repository variable, a skipped job's output)."""
+    Missing values read as '' (an unset repository variable, a skipped job's output)."""
     body = condition.strip()
     body = body[3:-2].strip() if body.startswith("${{") else body
     unknown = sorted(n for n in set(NAMES.findall(body)) if n not in values and n.startswith("github."))
@@ -74,6 +74,7 @@ def evaluate(condition: str, values: dict) -> bool:
     py = NAMES.sub(lambda m: f"_val[{m.group(0)!r}]", py)
     py = re.sub(r"\bstartsWith\(", "_starts(", py)
     py = re.sub(r"\bcontains\(", "_contains(", py)
+    py = re.sub(r"\bformat\(", "_format(", py)
     py = py.replace("cancelled()", "False").replace("&&", " and ").replace("||", " or ")
     py = re.sub(r"!(?!=)", " not ", py)
     scope = {
@@ -81,6 +82,10 @@ def evaluate(condition: str, values: dict) -> bool:
         "_val": {n: values.get(n, "") for n in NAMES.findall(body)},
         "_starts": lambda a, b: str(a).lower().startswith(str(b).lower()),
         "_contains": lambda a, b: str(b).lower() in str(a).lower(),
+        # format('{0}', vars.NAME) is how a switch reads unset as unset: a bare vars.NAME == '0' is true when NAME is
+        # unset on GitHub (null coerces to 0), which this evaluator's '' does not show (test_ci_ios_fast_verdict.py
+        # test_no_new_switch_reads_unset_as_zero refuses the bare form).
+        "_format": lambda fmt, *args: re.sub(r"\{(\d+)\}", lambda m: str(args[int(m.group(1))]), fmt),
     }
     # GitHub compares a number with a string as numbers: github.run_attempt != 1.
     py = re.sub(r"(_val\['github\.run_attempt'\]) (==|!=) (\d+)", r"int(\1) \2 \3", py)
@@ -105,16 +110,16 @@ class SupersededGateTest(unittest.TestCase):
         # The one Linux label (scripts/ci/one_linux_label.py), never GitHub-hosted for an own-branch push (its
         # queue waited hours on 2026-11-18).
         self.assertEqual(gate["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && "
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
-                         "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == "
+                         "github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || 'cmux-linux' }}")
+                         "'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertNotIn("environment", gate, "the gate must hold no secret")
         self.assertEqual(gate.get("continue-on-error"), "true", "a failed gate must not fail the run")
         mine, theirs = step(gate, "stale"), step(preflight, "stale")
         self.assertIn(SCRIPT, mine["run"])
-        # tree-preflight's step adds the coalescing-window arguments (#51879); the gate asks the same question.
+        # tree-preflight asks the gate's question (run to completion dropped its coalescing-window arguments).
         self.assertTrue(theirs["run"].startswith(mine["run"]), (mine["run"], theirs["run"]))
         # Same inputs, but tree-preflight's REST reads go out on a CI pool token first (the gate holds no secret).
         token_keys = {"GH_TOKEN", "GH_TOKEN_SPARES"}
@@ -151,41 +156,48 @@ class SupersededGateTest(unittest.TestCase):
         self.assertNotIn("needs.push-gate.result", condition, "a failed gate must not skip preflight")
 
     def test_an_unasked_branch_push_takes_no_runner(self) -> None:
-        """UNASKED_PUSH_NO_RUNNER: the gate's own on-request rule, read from the push event, skips both jobs."""
         all_jobs = jobs()
         gate, preflight = all_jobs["push-gate"]["if"], all_jobs["tree-preflight"]["if"]
+        overlay = all_jobs["ci-infra-overlay"]["with"]["enabled"]
         for ref in ("refs/heads/lane/fix-thing", "refs/heads/ios/x", "refs/heads/scratch/probe", "refs/heads/leo/y"):
             with self.subTest(ref=ref):
-                self.assertFalse(gate_runs(gate, "push", ref))
-                self.assertFalse(evaluate(preflight, context("push", ref)))
-                # A deleted branch's push has no head commit.
-                self.assertFalse(evaluate(preflight, context("push", ref, message="")))
-                for kw in ({"message": "x\n\nCmux-Daemon-Tests: run"}, {"attempt": 2},
-                           {"vars.CMUX_TUI_BRANCH_ON_REQUEST": "0"}, {"vars.CMUX_TUI_UNASKED_PUSH_NO_RUNNER": "0"}):
-                    with self.subTest(kw=kw):
-                        self.assertTrue(evaluate(gate, context("push", ref, **kw)))
-                        self.assertTrue(evaluate(preflight, context("push", ref, **kw)))
+                for condition in (overlay, gate, preflight):
+                    self.assertFalse(evaluate(condition, context("push", ref)))
+                    # A deleted branch's push has no head commit.
+                    self.assertFalse(evaluate(condition, context("push", ref, message="")))
+                    for kw in ({"message": "x\n\nCmux-Daemon-Tests: run"}, {"attempt": 2},
+                               {"vars.CMUX_TUI_BRANCH_ON_REQUEST": "0"}, {"vars.CMUX_TUI_UNASKED_PUSH_NO_RUNNER": "0"}):
+                        with self.subTest(kw=kw):
+                            self.assertTrue(evaluate(condition, context("push", ref, **kw)))
         # Integration heads keep the gate (branch inputs); trunk refs and dispatches keep the preflight.
         self.assertTrue(gate_runs(gate, "push", "refs/heads/feat-cmux-next-cloud-dev-stack"))
         for ref in ("refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next",
                     "refs/heads/release-next", "refs/heads/next-batch/42", "refs/heads/rc/0.70",
                     "refs/heads/feat-cmux-next-cloud-dev-stack"):
             with self.subTest(ref=ref):
+                self.assertTrue(evaluate(overlay, context("push", ref)))
                 self.assertTrue(evaluate(preflight, context("push", ref)))
+        self.assertFalse(evaluate(overlay, context("push", "refs/heads/cmux-tui-pin-abc", attempt=2)))
+        self.assertTrue(evaluate(overlay, context("workflow_dispatch", "refs/heads/lane/fix-thing")))
         self.assertTrue(evaluate(preflight, context("workflow_dispatch", "refs/heads/lane/fix-thing")))
         # A stale answer from the gate still stops the preflight.
         self.assertFalse(evaluate(preflight, context("push", "refs/heads/lane/x", attempt=2,
                                                      **{"needs.push-gate.outputs.stale": "true"})))
 
+    def test_the_disabled_overlay_skips_both_fetch_jobs(self) -> None:
+        overlay_yaml = WORKFLOW.with_name("ci-infra-overlay.yml").read_text(encoding="utf-8")
+        fetch_jobs = yaml.load(overlay_yaml, Loader=yaml.BaseLoader)["jobs"]
+        for name, event in (("fetch", "push"), ("fetch-public", "pull_request")):
+            with self.subTest(name=name):
+                condition = fetch_jobs[name]["if"]
+                self.assertFalse(evaluate(condition, {"github.event_name": event, "inputs.enabled": False}))
+                self.assertTrue(evaluate(condition, {"github.event_name": event, "inputs.enabled": True}))
+
     def test_no_other_job_starts_before_preflight(self) -> None:
         for name, job in jobs().items():
-            # supersede-feat-runs is a gate of the same kind for feat-cmux-next pushes: it runs beside the
-            # preflight on the one-minute control pool and only cancels older never-started runs
-            # (tests/test_cmux_tui_feat_latest_wins.py). coalesce (base-coalesce.yml) is the other upfront gate.
-            # keep-feat-channel (#62425) is independent of coalesce on purpose: it advances the feat-cmux-next channel to
-            # an earlier run's tested tree while this window's publisher still builds; its concurrency group keeps
-            # one job running and one pending.
-            if name in ("push-gate", "coalesce", "tree-preflight", "reject-untrusted-pin-ref", "supersede-feat-runs",
+            # The overlay must be ready for the gate. keep-feat-channel can advance the channel to an
+            # earlier run's tested tree while this run's publisher builds.
+            if name in ("ci-infra-overlay", "push-gate", "tree-preflight", "reject-untrusted-pin-ref",
                         "keep-feat-channel"):
                 continue
             with self.subTest(job=name):

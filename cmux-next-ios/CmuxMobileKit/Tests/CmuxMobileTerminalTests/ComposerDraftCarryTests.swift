@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileTerminal
 
-/// Leo, 2026-11-21: the link lagged "and my drafted message on ios in the f***ing round composer got
+/// Leo, 2026-11-21: the link lagged "and my drafted message on ios in the round composer got
 /// lost". A reconnect replaces the terminal's model (the placeholder or the dropped session gives
 /// way to a new one): the draft, and a send the Mac never got, come along.
 @MainActor

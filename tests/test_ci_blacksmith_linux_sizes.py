@@ -2,7 +2,7 @@
 """No runs-on reaches Blacksmith 32 vCPU without a measured reason in .github/runners.json `linux_sizes`.
 
 Leo, 2026-11-01, on 1,531 jobs queued on blacksmith-32vcpu-ubuntu-2404: "ok. we clearly are not able to use
-them. so we should have resized a long-ass time ago." and "(im pretty sure blacksmith trimmed us off a bit just
+them. so we should have resized a long time ago." and "(im pretty sure blacksmith trimmed us off a bit just
 cuz we were allegedly costing like $10k a day) so we need to figure out solulus". Blacksmith caps concurrency in
 vCPUs: one 32 vCPU job holds the room of eight 4 vCPU jobs, and on 2026-10-31 the 32 vCPU size billed about
 193,000 minutes ($12.4k at $0.064 a minute).

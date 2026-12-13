@@ -6,10 +6,13 @@ fn machine(id: &str) -> PlaceMode {
 
 /// A chat with no pin made before the cutoff is pinned where it is; one made after, Auto.
 #[test]
-fn no_pin_reads_pinned_when_older_than_the_cutoff_and_auto_after() {
+fn no_pin_reads_pinned_here_old_or_new_and_auto_only_when_picked() {
     assert_eq!(effective(None, "mac", 10, 20), machine("mac"));
-    assert_eq!(effective(None, "mac", 20, 20), PlaceMode::Auto);
-    assert_eq!(effective(None, "mac", 10, 0), PlaceMode::Auto, "no cutoff: Auto");
+    // A new chat with no pick starts Local, never Auto (Leo: "IT JUST SIMPLY MUST BE AN OPTION.").
+    assert_eq!(effective(None, "mac", 20, 20), machine("mac"), "new: this machine");
+    assert_eq!(effective(None, "mac", 10, 0), machine("mac"), "no cutoff: this machine");
+    // Auto stays a real pick.
+    assert_eq!(effective(Some(PlaceMode::Auto), "mac", 30, 20), PlaceMode::Auto);
     assert_eq!(effective(Some(PlaceMode::Cloud), "mac", 10, 20), PlaceMode::Cloud);
     assert_eq!(effective(Some(machine("studio")), "mac", 30, 20), machine("studio"));
 }

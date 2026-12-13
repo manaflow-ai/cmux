@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "The iPhone opens on Chief: a message goes to the Mac's Chief from the first tab, and its reply comes in above the tab bar.",
+  "launch_args": ["-cmux-mobile-demo", "chief"],
+  "steps": [
+    {"title": "The app opens on the Chief tab, in the conversation", "wait": 2.4},
+    {"title": "A message to Chief and its reply", "wait": 7, "clip": true}
+  ],
+  "crop": [0, 0.35, 1, 0.65]
+}

@@ -4,6 +4,8 @@ import type { MachineLink } from "../machineLink";
 import {
   LIVE_LINK_DEADLINE_MS,
   liveLinkLine,
+  liveLinkRetryWords,
+  liveLinkShows,
   liveLinkWords,
   liveReconnectingWords,
   liveTurnDownCause,
@@ -142,6 +144,22 @@ test("a link on its way reconnects until the deadline, then says it cannot reach
   expect(liveLinkLine(state, LIVE_LINK_DEADLINE_MS)).toEqual({ kind: "failed" });
   // An offline link the app still redials on its own (no ended status) is not ended at once either.
   expect(liveLinkLine({ ...down, machineLink: cloud("offline", "offline") }, 0)?.kind).toBe("reconnecting");
+});
+
+// A link the app ended is no person's to fix (the app connects it again itself, `retryAt`), so it waits out the
+// shared bound as a link on its way does: one the app ends and connects again within it never shows. Past the
+// bound the line says it cannot reach the machine and counts down to the app's own retry.
+test("an ended link waits out the shared bound like a link on its way; a waking machine shows at once", () => {
+  const ended = liveLinkLine({ ...down, machineLink: cloud("offline", "failed") }, 0);
+  expect(ended?.kind).toBe("failed");
+  expect(liveLinkShows(ended, false)).toBe(false);
+  expect(liveLinkShows(ended, true)).toBe(true);
+  expect(liveLinkShows({ kind: "reconnecting", cause: "linkLost" }, false)).toBe(false);
+  expect(liveLinkShows({ kind: "reconnecting", cause: "linkLost" }, true)).toBe(true);
+  expect(liveLinkShows({ kind: "waking" }, false)).toBe(true);
+  expect(liveLinkShows(undefined, true)).toBe(false);
+  expect(liveLinkRetryWords(25_400, translate)).toBe("Retrying in 25s");
+  expect(liveLinkRetryWords(999, translate)).toBe("Retrying…");
 });
 
 test("an asleep machine says nothing at rest and that it wakes once a send woke it", () => {

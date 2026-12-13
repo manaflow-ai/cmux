@@ -2,7 +2,7 @@ use super::*;
 use crate::session_identity::SessionReceipt;
 
 pub(super) fn test_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -240,4 +240,43 @@ fn several_live_sessions_are_refused_with_each_host_and_name() {
     let e = pick("review", &many).unwrap_err();
     assert!(e.message.contains("h9/review, and 2 more"), "{}", e.message);
     assert_eq!(e.data.unwrap()["choices"].as_array().unwrap().len(), 12);
+}
+
+fn reply_to(hub: &Hub, s: &Session, target: &str) {
+    let mut set = serde_json::Map::new();
+    set.insert(crate::reply_to::TAG.into(), Value::String(target.into()));
+    hub.set_tags_answered(s, Some(&set), &[], None).unwrap();
+}
+
+/// A session here tagged `session.reply_to=NAME` stands in for `NAME` when no live session here
+/// has that name (`locate.rs`, `standing_in`): `send NAME` reaches it as `resolve NAME` does,
+/// though peers list their own `NAME`. With the stand-in missing, its name's own session here
+/// live, or another host named, the usual rules stand.
+#[test]
+fn a_reply_to_stand_in_here_is_its_names_route_ahead_of_peers() {
+    use super::super::former_names::tests::{chat, hub};
+    let hub = hub();
+    list(&hub, "pa", "0199aaaa-1111", "chief", "idle");
+    list(&hub, "pb", "0199bbbb-2222", "chief", "idle");
+    let tie = |hub: &Hub| hub.key_route("chief").unwrap_err().data.unwrap()["reason"].clone();
+    assert_eq!(tie(&hub), AMBIGUOUS, "no stand-in here: the peers' tie stands");
+    let seat = chat(&hub, "0199cccc-seat", "seat");
+    reply_to(&hub, &seat, "chief");
+    assert_eq!(hub.key_route("chief").unwrap().as_deref(), Some("0199cccc-seat"));
+    let own = crate::pairing::machine_name();
+    assert_eq!(hub.key_route(&format!("{own}/chief")).unwrap().as_deref(), Some("0199cccc-seat"));
+    assert_eq!(hub.key_route("pa/chief").unwrap().as_deref(), Some("pa/0199aaaa-1111"));
+    // A gone turn's name, kept in the table, names its answering name's stand-in.
+    let turn = chat(&hub, "0199dddd-turn", "turn-1");
+    reply_to(&hub, &turn, "chief");
+    hub.keep_reply_to(&turn);
+    hub.sessions.lock().unwrap().remove("0199dddd-turn");
+    hub.remove_live_session_index("0199dddd-turn");
+    assert_eq!(hub.key_route("turn-1").unwrap().as_deref(), Some("0199cccc-seat"));
+    assert_eq!(hub.key_route("turn-2").unwrap(), None, "an unknown name is still nothing");
+    // A live session here named `chief` is the name's own session: the tie with peers stands.
+    let named = chat(&hub, "0199eeee-chief", "chief");
+    assert_eq!(tie(&hub), AMBIGUOUS);
+    named.edit_meta_for_test(|m| m.status = SessionStatus::Closed);
+    assert_eq!(hub.key_route("chief").unwrap().as_deref(), Some("0199cccc-seat"));
 }

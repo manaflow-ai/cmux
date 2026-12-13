@@ -435,6 +435,69 @@ class PlanAndJudgeTest(unittest.TestCase):
             older[r["id"]] = ({}, True)
         self.assertEqual(pmb.stuck_reds("a" * 40, verdicts, again + [probe] + runs, lambda rid: older[rid], self.suites, start), [])
 
+    def rebisected(self):
+        """stuck_setup's red after MAX_REBISECTS finished bisects of d..c with no revert."""
+        verdicts, runs, older = self.stuck_setup()
+        spent = [run(5 + i, "c" * 40, f"2026-11-21T09:{i:02d}:00Z", title=f"probe rust test at {'c' * 40}")
+                 for i in range(pmb.MAX_REBISECTS)]
+        for r in spent:
+            older[r["id"]] = ({}, True)
+        return verdicts, spent + runs, older
+
+    def test_a_red_no_rebisect_could_pin_gallops_back_from_its_green_not_to_a_person(self) -> None:
+        # Judge 46576709060 (12-01 04:34Z): five reds "2 bisects ... already ran with no revert; a person should read
+        # them". Their confirm's green side was red at the bisect's own green (tooling-tests at f2bec31e92f).
+        verdicts, runs, older = self.rebisected()
+        start = lambda good, bad: "c" * 40 if good == "d" * 40 else "e" * 40
+        back = lambda sha, n: f"{n:040x}" if sha == "d" * 40 and n == 1 else ""  # one commit of history before d
+        name = "rust / test (linux, 1)"
+
+        def judge(extra=(), **env):
+            gallops: list = []
+            skipped: dict = {}
+            with mock.patch.dict(os.environ, env):
+                got = pmb.stuck_reds("a" * 40, verdicts, list(extra) + runs, lambda rid: older[rid], self.suites, start,
+                                     skipped=skipped, back=back, gallops=gallops)
+            return got, gallops, skipped
+        got, gallops, skipped = judge()
+        self.assertEqual(got, [])
+        self.assertEqual(gallops, [(name, "rust", f"{1:040x}", "d" * 40, 1)])
+        self.assertIn("red at its green `ddddddddddd` too; galloping back 1 commits", skipped[name])
+        self.assertNotIn("person", skipped[name])
+        # Green one commit before the old green: bisected again over the wider range, a new chain.
+        green = run(40, "9" * 40, "2026-11-21T09:30:00Z", title=f"probe rust test at {1:040x}")
+        older[40] = ({name: ("rust", "success")}, True)
+        got, gallops, _ = judge([green])
+        self.assertEqual((got, gallops), ([(name, "rust", f"{1:040x}", "c" * 40)], []))
+        # Red there too, and back runs out: named only, still no person.
+        older[40] = ({name: ("rust", "failure")}, True)
+        got, gallops, skipped = judge([green])
+        self.assertEqual((got, gallops), ([], []))
+        self.assertIn("no green galloping back", skipped[name])
+        # vars.POST_MERGE_REBISECT_GALLOP=0: named only, as before, with no gallop.
+        got, gallops, skipped = judge(POST_MERGE_REBISECT_GALLOP="0")
+        self.assertEqual((got, gallops), ([], []))
+        self.assertTrue(skipped[name].endswith("already ran with no revert; named only"), skipped[name])
+
+    def test_a_rebisect_gallop_whose_wider_bisect_also_failed_gallops_further_once_per_judge_pass(self) -> None:
+        verdicts, runs, older = self.rebisected()
+        name = "rust / test (linux, 1)"
+        one = f"{1:040x}"
+        # Two finished bisects from the gallop green too (chain start e): it gallops back from that green next.
+        start = lambda good, bad: {"d" * 40: "c" * 40, one: "e" * 40}.get(good, "f" * 40)
+        back = lambda sha, n: {"d" * 40: one, one: f"{2:040x}"}.get(sha, "") if n == 1 else ""
+        green = run(40, "9" * 40, "2026-11-21T09:30:00Z", title=f"probe rust test at {one}")
+        older[40] = ({name: ("rust", "success")}, True)
+        wide = [run(41 + i, "e" * 40, f"2026-11-21T09:4{i}:00Z", title=f"probe rust test at {'e' * 40}")
+                for i in range(pmb.MAX_REBISECTS)]
+        for r in wide:
+            older[r["id"]] = ({}, True)
+        gallops: list = []
+        got = pmb.stuck_reds("a" * 40, verdicts, wide + [green] + runs, lambda rid: older[rid], self.suites, start,
+                             skipped={}, back=back, gallops=gallops)
+        self.assertEqual(got, [])
+        self.assertEqual(gallops, [(name, "rust", f"{2:040x}", one, 1)])
+
     def test_a_bisect_whose_judge_died_is_not_a_rebisect(self) -> None:
         # 2026-11-27: web-typecheck and five more reds were capped after chains whose judge hit the rate limit
         # (cmux#60709); red batch runs were counted, not finished bisects.
@@ -774,7 +837,8 @@ class WiringTest(unittest.TestCase):
 
     def test_each_suite_has_its_caller_job(self) -> None:
         jobs = self.workflow["jobs"]
-        callers = {k for k, v in jobs.items() if "uses" in v}
+        # ci-infra-overlay lays scripts/ci from cmux-infra for the other jobs (RFD 0284); it is no suite.
+        callers = {k for k, v in jobs.items() if "uses" in v and k != "ci-infra-overlay"}
         self.assertEqual(callers, set(self.suites))
         for key, suite in self.suites.items():
             job = jobs[key]
@@ -823,7 +887,7 @@ class WiringTest(unittest.TestCase):
         callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
         jobs = callee["jobs"]
         self.assertIn("inputs.only == 'ios-macos'", jobs["ios-macos"]["if"])
-        for other in ("ios-runner", "ios", "kit-sim-fleet"):
+        for other in ("ios", "kit-sim-fleet"):
             self.assertNotIn("'ios-macos'", jobs[other]["if"], other)
 
     def test_each_callee_takes_sha_and_only_and_gates_its_jobs(self) -> None:
@@ -837,6 +901,12 @@ class WiringTest(unittest.TestCase):
                 callee_id = job_id if job_id in callee["jobs"] else f"{job_id}-fleet"
                 gate = str(callee["jobs"][callee_id].get("if", ""))
                 self.assertIn(f"inputs.only == '{job_id}'", gate, f"{key}/{job_id}")
+            for job_id, job in callee["jobs"].items():
+                display = job.get("name", job_id)
+                if "${{" in display or f"inputs.only == '{job_id}'" not in str(job.get("if", "")):
+                    continue
+                # A static job with its own selector must have a manifest route from its display name.
+                self.assertEqual(suite.job_id(display), job_id, f"{key}/{display}")
             self.assertIn("inputs.sha", (WORKFLOW.parent / suite.workflow).read_text(), key)
 
     def test_tui_spec_probes_target_each_selectable_job(self) -> None:
@@ -958,7 +1028,7 @@ class GuardTest(unittest.TestCase):
         # Goal base-batch-reverts-culprit: "reverts it with no person". The label is next_autoland's hand-off.
         calls = []
         line = pmb.hand_off("o/r", 12, "", api=lambda path, **kw: calls.append((path, kw)))
-        self.assertEqual(calls, [("repos/o/r/issues/12/labels", {"method": "POST", "fields": {"labels": ["ready-to-land"]}})])
+        self.assertEqual(calls, [("repos/o/r/issues/12/labels", {"method": "POST", "fields": {"labels": ["ready-to-land", "nightly-blocker"]}})])
         self.assertIn("ready-to-land", line)
         calls.clear()
         self.assertIn("Held for lucasr1b", pmb.hand_off("o/r", 12, "lucasr1b", api=lambda path, **kw: calls.append(path)))
@@ -1200,6 +1270,55 @@ class DispatchProbeRetryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError), unittest.mock.patch("sys.stderr"):
             pmb.dispatch_probe("o/r", "feat-cmux-next", self.probe, api=api, sleep=lambda s: None)
         self.assertEqual(calls.count("POST"), 3)
+
+
+class DispatchBudgetTests(unittest.TestCase):
+    def test_dispatch_with_job_quota_spent(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        dispatches = (
+            ("judge-early", "post_merge_batch.py judge", "probe"),
+            ("judge", "post_merge_batch.py judge", "probe"),
+            ("judge", "post_merge_batch.py tick", "batch"),
+            ("revert", "post_merge_batch.py revert", "probe"),
+        )
+        for job, command, mode in dispatches:
+            with self.subTest(job=job, mode=mode):
+                steps = jobs[job]["steps"]
+                dispatch = next(step for step in steps if command in step.get("run", ""))
+                mint = next((step for step in steps if step.get("id") == "dispatch-token"), {})
+                tokens = {
+                    "${{ github.token }}": "job",
+                    "${{ steps.app-token.outputs.token || github.token }}": "revert",
+                    "${{ steps.dispatch-token.outputs.token || github.token }}": "app" if mint else "job",
+                }
+                env = {name: tokens[expr] for name, expr in dispatch["env"].items()
+                       if name in {"DISPATCH_TOKEN", "GH_TOKEN"}}
+                sent: list[str] = []
+
+                def run_api(argv, *, env, **_):
+                    self.assertEqual(argv[2:5], ["-X", "POST", f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches"])
+                    token = env["GH_TOKEN"]
+                    sent.append(token)
+                    if token == "job":
+                        return subprocess.CompletedProcess(argv, 1, "", "API rate limit exceeded for installation")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+
+                def api(*args, **kwargs):
+                    return pmb.gh_api(*args, **kwargs, run=run_api, clock=lambda: 1000.0, reset_at=lambda: 1400.0)
+
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.dict(pmb.API_WAIT_BUDGET, seconds=900), \
+                        mock.patch.dict(pmb.JUDGE_DEFER, seconds=180):
+                    if mode == "probe":
+                        pmb.dispatch_probe("o/r", "feat-cmux-next", DispatchProbeRetryTests.probe, api=api)
+                    else:
+                        api(f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches", method="POST")
+                self.assertEqual(sent, ["app"])
+                self.assertEqual(mint["with"]["repositories"], "${{ github.event.repository.name }}")
+                self.assertEqual({key: value for key, value in mint["with"].items() if key.startswith("permission-")},
+                                 {"permission-actions": "write"})
+                self.assertIn("github.ref_name == 'feat-cmux-next'", mint["if"])
+                self.assertTrue(mint["continue-on-error"])
 
 
 class EarlyJudgeTest(unittest.TestCase):
@@ -1594,7 +1713,9 @@ class DeeperReachTest(unittest.TestCase):
         self.assertEqual([g[0] for g in gallops], legs, skipped)
         # Once the first leg's gallop is green, it bisects and the next leg gallops: no leg waits on another's bisect.
         self.jobs[71] = ({legs[0]: ("pr-pipeline-linux", "success")}, True)
-        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")
+        # A Linux probe's title carries the checkout version (pmb.probe_prefix): one without it predates the pool
+        # mirror honoring the requested SHA and is not read as this gallop's green.
+        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=pmb.probe_prefix("pr-pipeline-linux", "linux-1") + f"{1:040x}")
         gallops, skipped = go([green])
         self.assertEqual([g[0] for g in gallops], [legs[1]])
         self.assertIn(legs[2], skipped)
@@ -2501,19 +2622,21 @@ class JudgeDeferTest(unittest.TestCase):
         self.assertEqual(pmb.defer_seconds("x"), pmb.DEFER_DEFAULT_SECONDS)
 
     def test_main_marks_the_deferral_for_the_workflow_step(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(Path(tmp, "env"))}), \
                 mock.patch("sys.stdout"):
             self.assertEqual(pmb.defer_judge(pmb.RateLimitDeferred("x", 1832.0)), pmb.DEFER_EXIT)
             self.assertTrue(Path(tmp, pmb.DEFER_MARK).exists())
+            self.assertEqual(Path(tmp, "env").read_text(), "POST_MERGE_JUDGE_DEFERRED=1\n")
 
     def test_the_workflow_step_names_the_deferral(self) -> None:
         doc = yaml.safe_load(WORKFLOW.read_text())
         steps = doc["jobs"]["judge"]["steps"]
         names = [st.get("name") for st in steps]
         self.assertIn(pmb.DEFER_STEP, names)
-        step = steps[names.index(pmb.DEFER_STEP)]
-        self.assertIn(pmb.DEFER_MARK, step["run"])
+        self.assertIn(pmb.FAIL_STEP, names)
         judge = next(st for st in steps if st.get("id") == "judge")
+        self.assertTrue(judge["continue-on-error"])
+        self.assertIn("POST_MERGE_JUDGE_DEFERRED", steps[names.index(pmb.DEFER_STEP)]["if"])
         self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
 
     def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:

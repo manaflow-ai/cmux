@@ -4,7 +4,7 @@ import XCTest
 /// involved. so that the user gets the feeling that something was attempted".
 ///
 /// Every pull to refresh in the app shares one pacer (`RefreshPacer`): the refresh turns for at least
-/// its minimum (0.7 s) even when the reload answers at once, and a pull arms with one light haptic
+/// its minimum (0.9 s, Mail's) even when the reload answers at once, and a pull arms with one light haptic
 /// (the app's own wheel plays it; SwiftUI's `.refreshable` and the Feed's `UIRefreshControl` play the
 /// system's). A simulator plays no haptics, so each test reads the DEBUG readout `refresh.ledger`
 /// (`CMUX_MOBILE_REFRESH_LEDGER=1`): refreshes begun and ended, how long the shortest ran, the wheel's
@@ -16,7 +16,7 @@ import XCTest
 /// pull, the turning wheel and the end, and checks that the rows did not jump.
 final class RefreshHapticUITests: XCTestCase {
     /// `RefreshPacer.minimumVisible`, less a frame for the readout's rounding.
-    static let minimumMs = 680
+    static let minimumMs = 880
 
     override func setUp() {
         continueAfterFailure = false

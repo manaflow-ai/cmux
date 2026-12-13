@@ -2,7 +2,7 @@ import XCTest
 
 /// The whole first run in one launch, paced for a recording (`simctl io recordVideo`):
 /// Welcome, sign-in, the intro's strip (a swipe, then Continue page by page), the space choice, Connect your
-/// Mac (the Mac asks, then allows this iPhone), notifications, then Home. Dark, then light.
+/// Mac (the Mac asks, then allows this iPhone), notifications, then the Chief tab. Dark, then light.
 /// Each stop is attached as `walk~~<look>~~<step>`.
 final class OnboardingWalkUITests: XCTestCase {
     override func setUp() {
@@ -79,7 +79,7 @@ final class OnboardingWalkUITests: XCTestCase {
             shot("10-notifications")
             notNow.tap()
         }
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "setup ends on Home\n\(app.debugDescription)")
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertFalse(label(app, "Start your first agent").exists, "no first agent page")
         pause(2.5)
         shot("11-home")

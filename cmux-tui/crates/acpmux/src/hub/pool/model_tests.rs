@@ -44,6 +44,7 @@ fn key_for(profile: &HarnessProfile, model: Option<&str>) -> PoolKey {
         model,
         effort,
         binding: None,
+        session_rules: None,
     }
 }
 

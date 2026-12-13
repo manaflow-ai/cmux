@@ -2,7 +2,7 @@
 // What lexing a streaming reply's open block costs the transcript's height estimate (model.ts
 // markdownBlocks, which lexIncrementally calls on every token for the text after the last block
 // boundary), against marked's lexer as it was called before (Leo, 2026-11-25: "idk we've measured
-// tons of shit already you guys should all be trying to optimize the fuck outta things"). Under
+// tons of stuff already you guys should all be trying to really optimize things"). Under
 // JavaScriptCore (WKWebView, and bun here) marked's setext-heading regex (`lheading`), tried on every
 // paragraph and nearly always failing, costs ~0.07 ms per 1,000 characters up to about 10,000 and then
 // ~6 ms per 1,000 (its JIT gives up past a backtracking limit): a 12,000-character open paragraph cost

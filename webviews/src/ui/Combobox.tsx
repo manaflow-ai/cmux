@@ -103,7 +103,7 @@ export interface ComboboxProps {
    * or the pointer moved it, so callers can treat a passing pointer as less deliberate. */
   onHighlight?(value: string | undefined, by: "keyboard" | "pointer" | "none"): void;
   /** Only scrolling rows near the viewport are in the DOM (TanStack Virtual over the list's scroller),
-   * so thousands of rows (Projects picker, Leo 2026-11-04: "opening the project picker lags like shit
+   * so thousands of rows (Projects picker, Leo 2026-11-04: "opening the project picker lags like stuff
    * since we have so many") open in a frame. With `pinnedSuggestions` it windows at any length;
    * without, past COMBOBOX_VIRTUAL_AFTER rows. `estimate` is a row's pre-measure height in px
    * (default 28). `sizeKey` differs whenever a row's outer size can change without its border box (a

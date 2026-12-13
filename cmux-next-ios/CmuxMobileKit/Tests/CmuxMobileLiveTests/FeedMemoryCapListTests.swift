@@ -71,7 +71,7 @@ import UIKit
         #expect(rig.place(of: before.id).map { abs($0 - before.y) <= 0.5 } == true, "the head's insert moved the reader's row")
         // The insert's table update ends (a turn or two later): the reader's row is still where it was.
         for _ in 0..<2 {
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(16)) // test: a window in which the reader's row must not move; load only shortens it
             rig.window.layoutIfNeeded()
         }
         #expect(rig.place(of: before.id).map { abs($0 - before.y) <= 0.5 } == true,
@@ -91,7 +91,7 @@ import UIKit
             }
             rig.update()
             rig.window.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame of UIKit's scroll, played by the test
             if abs(table.contentOffset.y - y) > 0.5 { moved.append("\(frame): \(Int(y))->\(Int(table.contentOffset.y))") }
             // UIKit's own offset again (as its next frame sets it), so one move does not end the scroll.
             table.contentOffset.y = y
@@ -100,10 +100,10 @@ import UIKit
         #expect(moved.isEmpty, "the list moved the offset under UIKit's scroll: \(moved.prefix(5))")
         rig.list.scrollViewDidScrollToTop(table)
         rig.list.scrollViewDidEndScrollingAnimation(table)
-        let deadline = Date().addingTimeInterval(20)
-        while Date() < deadline, !(rig.atOffsetTop && rig.store.newerOnDisk == 0 && !rig.store.isLoadingNewer && !rig.list.hasPendingWork) {
+        var deadline = AwakeDeadline(.seconds(60))
+        while !(rig.atOffsetTop && rig.store.newerOnDisk == 0 && !rig.store.isLoadingNewer && !rig.list.hasPendingWork), deadline.hasTimeLeft() {
             rig.update()
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the list to lay out
             rig.window.layoutIfNeeded()
         }
         await rig.quiet()
@@ -167,7 +167,7 @@ import UIKit
         try await rig.jump(newest: "e3004") { rig.control.scrollToTop() }
         // A few more frames at the top: nothing reads a page for rows the return took away.
         for _ in 0..<30 {
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(16)) // test: a window for a page read that must not come; load only shortens it
             rig.window.layoutIfNeeded()
             rig.update()
         }
@@ -232,7 +232,9 @@ import UIKit
             // Between this frame and the next only the list acts: a page landing in motion moves no row on screen.
             let reader = rig.reader()
             let landed = rig.list.pagesLandedInMotion
-            try? await Task.sleep(for: .milliseconds(16))
+            // The page reads race these frames in real time, so a starved simulator can count more stalls than
+            // shipped: the list's clock is media time, which a test cannot move yet (T38 left it).
+            try? await Task.sleep(for: .milliseconds(16)) // test: a frame of the fling the test plays (iOS simulator only)
             rig.window.layoutIfNeeded()
             if let reader, rig.list.pagesLandedInMotion != landed {
                 let moved = rig.place(of: reader.id).map { abs($0 - reader.y) } ?? .infinity
@@ -359,16 +361,15 @@ import UIKit
                     "the head's insert moved the reader's row \(before.id) from \(before.y) to \(kept.map { "\($0)" } ?? "gone")",
                     sourceLocation: sourceLocation)
             // The jump starts (the status bar's net starts it a few frames after a scroll that does not move).
-            var waited = 0
-            while !control.jumpingToTop, waited < 60 {
-                waited += 1
-                try? await Task.sleep(for: .milliseconds(16))
+            var waited = AwakeDeadline(.seconds(60))
+            while !control.jumpingToTop, waited.hasTimeLeft() {
+                try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the jump to start
                 window.layoutIfNeeded()
             }
             #expect(control.jumpingToTop, "the jump never started", sourceLocation: sourceLocation)
             // Left to itself for a few frames, the list stays where it was: an animated scroll, not a cut.
             for _ in 0..<3 {
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(16)) // test: a window in which the list must not cut to the top; load only shortens it
                 window.layoutIfNeeded()
             }
             let trace = table.accessibilityValue ?? ""
@@ -396,7 +397,7 @@ import UIKit
                 table.contentOffset.y = y
                 window.layoutIfNeeded()
                 update()
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(16)) // test: one display frame of UIKit's scroll, played by the test
                 window.layoutIfNeeded()
                 lookAtTop()
                 if y == top {
@@ -406,11 +407,11 @@ import UIKit
             }
             // Then at rest until the return to the newest is in: the store's writes reach the list, the list applies
             // them in the frame's turn, then the frame is looked at.
-            let deadline = Date().addingTimeInterval(20)
+            var deadline = AwakeDeadline(.seconds(60))
             var calm = 0
-            while calm < 20, Date() < deadline {
+            while calm < 20, deadline.hasTimeLeft() {
                 update()
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the list to lay out
                 window.layoutIfNeeded()
                 lookAtTop()
                 let rests = atOffsetTop && store.newerOnDisk == 0 && !store.isLoadingNewer && !list.hasPendingWork && !control.jumpingToTop
@@ -430,12 +431,12 @@ import UIKit
 
         /// Until nothing is on its way for six frames: no page load, no apply, no held change.
         func quiet() async {
-            let deadline = Date().addingTimeInterval(30)
+            var deadline = AwakeDeadline(.seconds(60))
             var calm = 0
-            while calm < 6, Date() < deadline {
+            while calm < 6, deadline.hasTimeLeft() {
                 update()
                 window.layoutIfNeeded()
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the list to lay out
                 calm = list.hasPendingWork || store.isLoadingOlder || store.isLoadingNewer ? 0 : calm + 1
             }
         }

@@ -24,6 +24,23 @@ struct SidebarSeedTests {
         for _ in 0..<4 { await Task.yield() }
     }
 
+    /// Field hang a2c77fb9fe: every sidebar show sent `seed_merge` through `cmux_layout_reducer_json` on the main
+    /// thread. The rule is pure, so an unchanged request reuses its plan; a changed one still asks Rust.
+    @Test func anUnchangedMergeAsksRustOnce() {
+        let local = MachineID("local")
+        let machine = SidebarMachine(id: local, name: "This Mac", kind: .local, status: .connected)
+        let row = SidebarWorkspace(id: WorkspaceID("w1"), machineID: local, title: "w1", rowState: .stale)
+        let saved = SidebarSection(kind: .machine(machine), nodes: [.workspace(row)])
+        var seed = SidebarSeed(sections: [saved])
+        let empty = SidebarSection(kind: .machine(machine), nodes: [])
+        let first = seed.merge([empty], launching: false)
+        let calls = seed.seedRustCalls
+        for _ in 0..<100 { #expect(seed.merge([empty], launching: false).map(\.id) == first.map(\.id)) }
+        #expect(seed.seedRustCalls <= calls + 1, "an unchanged request reached Rust \(seed.seedRustCalls - calls) more times")
+        _ = seed.merge([saved], launching: false)
+        #expect(seed.seedRustCalls > calls, "a changed request asks Rust again")
+    }
+
     @Test func connectingMachineGetsBarsOnlyDuringLaunch() async {
         let grace = SidebarPlaceholderGrace(clock: ImmediateClock())
         var seed = SidebarSeed(grace: grace)

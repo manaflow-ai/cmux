@@ -135,10 +135,15 @@ import Testing
         await hub.restOfList?.value
     }
 
-    /// Waits up to 15 s of real time for `done` (the hub's reads by id run in their own task).
+    /// Waits for `done` (the hub's reads by id run in their own task). The bound counts only time
+    /// the test process was awake (``AwakeDeadline``) and only ends a wait that would hang; the
+    /// checks after it decide. It was 15 s of wall clock: on a busy runner the 600 changes of
+    /// `lettingChatsGoIsNoChangeOfThem` were still arriving when it ran out (T38).
     static func waitUntil(_ done: () -> Bool) async {
-        let end = ContinuousClock.now + .seconds(15)
-        while !done(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(10)) }
+        var deadline = AwakeDeadline(.seconds(60))
+        while !done(), deadline.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(10)) // test: the poll interval of a watchdog wait, not a timing
+        }
     }
 
     /// The chats that wait on an ask among `count` chats, one in each `every`.
@@ -179,10 +184,17 @@ import Testing
 
     /// Resident memory stays flat: holding the list of a Mac with 10,000 chats costs about what
     /// 1,000 do. Each run's growth is read with its hub alive, and every hub stays alive to the end,
-    /// so no run reuses what another held; the smaller of two runs counts, so another suite
-    /// allocating meanwhile does not. Without the cap, the 9,000 more summaries held cost about
-    /// 14 MB.
-    @Test func residentMemoryStaysFlatFrom1000To10000Chats() async throws {
+    /// so no run reuses what another held; the smaller of two runs counts. Without the cap, the
+    /// 9,000 more summaries held cost about 14 MB.
+    ///
+    /// It reads the process's footprint, so it runs only in a run of its own
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, the kit's serial pass in ci/steps.toml and
+    /// cmux-next-ios-kit.yml): among the kit's other suites the smaller of two runs still counted
+    /// what they allocated meanwhile (7.0 to 10.9 MB against its 6 MB bound on loaded runners, T38). The cap
+    /// itself is `tenThousandChatsHoldAtMostTheCap`, which runs everywhere.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "reads the process footprint: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func residentMemoryStaysFlatFrom1000To10000Chats() async throws {
         var alive: [AcpmuxHub] = []
         var runs: [String] = []
         func held(_ count: Int) async -> (bytes: Int, rows: Int) {

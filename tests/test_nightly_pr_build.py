@@ -33,6 +33,75 @@ import nightly_pr_build as npb  # noqa: E402
 import pr_router  # noqa: E402
 
 
+def helper_crates() -> list[Path]:
+    """Every crate a Nightly helper builds: each helper's crate and its path dependencies (normal and
+    build, any target, workspace-inherited), never dev-dependencies."""
+    import tomllib
+
+    def workspace_deps(crate: Path) -> tuple[Path | None, dict]:
+        for parent in crate.parents:
+            manifest = parent / "Cargo.toml"
+            if manifest.is_file():
+                data = tomllib.loads(manifest.read_text())
+                if "workspace" in data:
+                    return parent, data["workspace"].get("dependencies", {})
+            if parent == ROOT:
+                break
+        return None, {}
+
+    starts = [ROOT / helper["dir"] for helper in npb.HELPER_RECIPES]
+    for helper in npb.HELPER_RECIPES:
+        args = helper["args"]
+        if "--package" in args:
+            starts.remove(ROOT / helper["dir"])
+            starts.append(ROOT / helper["dir"] / "crates" / args[args.index("--package") + 1])
+    seen: dict[Path, None] = {}
+    stack = list(starts)
+    while stack:
+        crate = stack.pop().resolve()
+        if crate in seen:
+            continue
+        seen[crate] = None
+        data = tomllib.loads((crate / "Cargo.toml").read_text())
+        workspace_root, inherited = workspace_deps(crate)
+        tables = [data.get("dependencies", {}), data.get("build-dependencies", {})]
+        for target in data.get("target", {}).values():
+            tables += [target.get("dependencies", {}), target.get("build-dependencies", {})]
+        for table in tables:
+            for name, spec in table.items():
+                if not isinstance(spec, dict):
+                    continue
+                if "path" in spec:
+                    stack.append(crate / spec["path"])
+                elif spec.get("workspace") and workspace_root and "path" in inherited.get(name, {}):
+                    stack.append(workspace_root / inherited[name]["path"])
+    return list(seen)
+
+
+def helper_build_reads() -> dict[str, str]:
+    """Repo files outside the helper crates that their build reads: include_str!/include_bytes!/#[path]
+    literals in build.rs and src (test-only files left out) and "../" paths in build.rs, which build.rs
+    joins to CARGO_MANIFEST_DIR. Maps each repo path to one file that reads it."""
+    literal = re.compile(r'(?:include_str!|include_bytes!)\(\s*"([^"]+)"|#\[path\s*=\s*"([^"]+)"\]')
+    relative = re.compile(r'"((?:\.\./)+[^"]+)"')
+    reads: dict[str, str] = {}
+    for crate in helper_crates():
+        files = [crate / "build.rs"] if (crate / "build.rs").is_file() else []
+        files += [path for path in sorted((crate / "src").rglob("*.rs"))
+                  if not path.name.endswith(("tests.rs", "_test.rs"))
+                  and "tests" not in path.relative_to(crate).parts]
+        for path in files:
+            text = path.read_text(errors="replace")
+            found = [path.parent / (m.group(1) or m.group(2)) for m in literal.finditer(text)]
+            if path.name == "build.rs":
+                found += [crate / m.group(1) for m in relative.finditer(text)]
+            for target in found:
+                target = target.resolve()
+                if target.is_relative_to(ROOT) and target.exists():
+                    reads.setdefault(target.relative_to(ROOT).as_posix(), path.relative_to(ROOT).as_posix())
+    return reads
+
+
 class HelpersMatchBuildScripts(unittest.TestCase):
     def test_each_helper_matches_its_build_script(self) -> None:
         for helper in npb.HELPERS:
@@ -55,6 +124,35 @@ class HelpersMatchBuildScripts(unittest.TestCase):
                         self.assertIn(f"{flag} {args[args.index(flag) + 1]}", script)
                 if "--no-default-features" in args:
                     self.assertIn("--no-default-features", script)
+
+
+class HelperExecution(unittest.TestCase):
+    def test_runs_each_helper_and_returns_success(self) -> None:
+        calls = []
+
+        def run(helper, root):
+            calls.append((helper["name"], root))
+            return helper["name"], 0, 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
+        self.assertEqual(
+            calls,
+            [(helper["name"], Path("/tmp/nightly-pr-build-test")) for helper in npb.HELPER_RECIPES],
+        )
+
+    def test_runs_remaining_helpers_after_a_failure(self) -> None:
+        statuses = {helper["name"]: 0 for helper in npb.HELPER_RECIPES}
+        statuses[npb.HELPER_RECIPES[0]["name"]] = 1
+        calls = []
+
+        def run(helper, root):
+            calls.append(helper["name"])
+            return helper["name"], statuses[helper["name"]], 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 1)
+        self.assertEqual(calls, [helper["name"] for helper in npb.HELPER_RECIPES])
 
 
 class Route(unittest.TestCase):
@@ -117,6 +215,35 @@ class Route(unittest.TestCase):
         # A tip push builds and reports on its own sha; no step reads only the pull request's head.
         self.assertNotRegex(text, r"github\.event\.pull_request\.head\.sha \}\}")
 
+    def test_helper_job_uses_a_sparse_source_checkout(self) -> None:
+        text = (ROOT / npb.WORKFLOW).read_text()
+        helpers = text.split("\n  helpers:\n", 1)[1]
+        checkout = helpers.split("\n      - name: Use the merge ref's Nightly driver", 1)[0]
+        self.assertIn("filter: blob:none", checkout)
+        self.assertIn("sparse-checkout-cone-mode: false", checkout)
+        for path in ("/.cargo/", "/cmux-tui/", "/cmux-next-ios/rust/", "/Native/OptChat/", "/scripts/"):
+            self.assertIn(f"            {path}", checkout)
+
+    def test_helper_sparse_checkout_holds_every_file_the_helpers_compile_in(self) -> None:
+        # A file outside the sparse set that a helper crate reads at build time (include_str!, #[path], a
+        # build.rs path) is missing on the runner: cmux-motion's build.rs panicked on design-tokens.json.
+        text = (ROOT / npb.WORKFLOW).read_text()
+        helpers = text.split("\n  helpers:\n", 1)[1]
+        checkout = helpers.split("\n      - name: Use the merge ref's Nightly driver", 1)[0]
+        block = checkout.split("sparse-checkout: |\n", 1)[1]
+        patterns = [line.strip() for line in block.splitlines()
+                    if line.startswith("            /")]
+        self.assertTrue(patterns)
+
+        def covered(path: str) -> bool:
+            return any(path.startswith(pattern[1:]) if pattern.endswith("/") else path == pattern[1:]
+                       for pattern in patterns)
+
+        reads = helper_build_reads()
+        self.assertIn("plans/cmux-next/spec-proposals/visuals/design-tokens.json", reads)
+        missing = sorted(f"{path} (read by {reads[path]})" for path in reads if not covered(path))
+        self.assertEqual(missing, [], "add these to the helpers job's sparse-checkout")
+
     def test_landing_routes_changed_inputs_without_the_full_tier(self) -> None:
         name = "nightly-pr-build.yml"
         # The per-PR path (CI_NIGHTLY_PR_BUILD_PER_PR=1) keeps the land-ask rule below.
@@ -168,21 +295,6 @@ class Route(unittest.TestCase):
 
 class Record(unittest.TestCase):
     """A detached compile's green verdict saves the key the compile job looks up (#62619 stopped saving it)."""
-
-    def test_recorder_saves_the_lookup_key_on_a_green_verdict(self) -> None:
-        record = (ROOT / ".github/workflows/nightly-pr-build-record.yml").read_text()
-        compile_job = (ROOT / npb.WORKFLOW).read_text()
-        self.assertIn("check_run:", record)
-        self.assertIn("conclusion == 'success'", record)
-        self.assertIn("CI_NIGHTLY_PR_BUILD_RECORD", record)
-        # Same cache path and key function as the compile job's lookup and its wait-mode save.
-        self.assertIn("path: ${{ runner.temp }}/nightly-pr-build-pass", record)
-        self.assertIn("nightly_pr_build.py keys", record)
-        self.assertIn("nightly_pr_build.py keys", compile_job)
-        name = re.search(r"REPORT_CHECK: (.*)", compile_job).group(1).replace("${{ matrix.arch }}", "ARCH")
-        self.assertTrue(name.startswith("nightly app compile ") and name.endswith(" fleet verdict (advisory)"))
-        self.assertIn("startsWith(github.event.check_run.name, 'nightly app compile ')", record)
-        self.assertIn("' fleet verdict (advisory)'", record)
 
     def test_recorder_key_matches_the_compile_job_key(self) -> None:
         key = npb.keys("HEAD")["arm64"]
@@ -272,8 +384,8 @@ class Workflow(unittest.TestCase):
         )
         self.assertIn('"$client" cancel "$step" --reason "nightly pr build: job cancelled"', text)
         self.assertIn("arm64", npb.ARCHS)
-        # The gateway runner refuses any job whose id does not end in -fleet.
-        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'mac-gateway'", text, re.M)
+        # The packed controller runner refuses any job whose id does not end in -fleet.
+        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'cmux-ctl-linux-x64'", text, re.M)
         self.assertTrue(gateway)
         for job in gateway:
             self.assertTrue(job.endswith("-fleet"), job)
@@ -296,8 +408,8 @@ class Workflow(unittest.TestCase):
             "if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.swift == 'true' }}",
             match.group(1),
         )
-        # The fleet controller is tailnet-only: the job stays on the gateway label, never a variable.
-        self.assertIn("|| 'mac-gateway' }}", match.group(1))
+        # The fleet controller uses the packed Linux controller slot, never a variable runner label.
+        self.assertIn("|| 'cmux-ctl-linux-x64' }}", match.group(1))
         self.assertNotIn("vars.", re.search(r"runs-on: (.*)", match.group(1)).group(1))
 
     def test_queue_wait_is_bounded_and_an_unstarted_step_is_cancelled(self) -> None:

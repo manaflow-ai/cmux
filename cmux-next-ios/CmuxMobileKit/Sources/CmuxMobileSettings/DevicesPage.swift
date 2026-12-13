@@ -308,10 +308,11 @@ struct DevicesPage: View {
         let presence: String
         if device.online == true {
             presence = device.ids.lazy.compactMap { store.macLinkStatus[$0] }.first ?? status(device)?.text ?? "Online"
-        } else if let seen = device.lastSeenAt {
-            // The formatter and clock Workspaces uses ("Last seen 2h ago"); reading
+        } else if device.lastSeenAt != nil || device.offlineReason != nil {
+            // The formatter and clock Workspaces uses ("Asleep · Last seen 2h ago"); reading
             // the clock redraws the page on each minute tick.
-            presence = RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: seen)
+            presence = RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: device.lastSeenAt,
+                                                                            reason: device.offlineReason)
         } else {
             presence = "Offline"
         }
@@ -363,7 +364,6 @@ struct DevicesPage: View {
         }
     }
 }
-#endif
 
 /// A device row's long-press Remove (hidden for v1 with Settings' other long-press menus,
 /// UnfinishedFeature.longPressMenus): no menu at all while it is off.
@@ -382,3 +382,4 @@ private struct DeviceRemoveMenu: ViewModifier {
         }
     }
 }
+#endif

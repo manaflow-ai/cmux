@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (sample lanes, messages and commands), not shipped UI.
-// Leo, 2026-11-21: "the spacing is just insanely shit here. way too close. no way. we can measure all of these."
+// Leo, 2026-11-21: "the spacing is just insanely stuff here. way too close. no way. we can measure all of these."
 // His two captures of one coordinator chat: a "Sent to ..." row running straight into another agent's chip row and
 // "Worked for" with no gap, and a blank band between a closed group and the run under it; then the same group
 // opened, with uneven bands above its first child and between children. test/chat-row-spacing.test.ts measures each

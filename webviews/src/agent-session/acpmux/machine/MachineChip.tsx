@@ -354,6 +354,9 @@ export function MachineChipView({
       )}
       <MenuPopup
         label={label}
+        // Session Info's row: the menu opens at the row and covers the rows under it (Share screen, the folder, the
+        // branch) on purpose. Leo, 2026-12-05: 'you guys saying "waah overlap" well that's the whole point' /
+        // "you might as well just leave it overlapped". Never re-anchor it under the panel or to the left.
         side={row ? "bottom" : "top"}
         align={row ? "end" : "center"}
         {...(!row ? { boundary: CHAT_COLUMN } : {})}

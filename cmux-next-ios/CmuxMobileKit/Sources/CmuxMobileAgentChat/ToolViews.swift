@@ -32,11 +32,14 @@ struct ToolRowView: View {
     private let wording = ToolWording()
 
     /// Kept by the transcript when it has a store (its rows are reused cells), else here.
-    private var expanded: Bool { disclosures?.isOpen("tool-\(call.id)") ?? localExpanded }
+    private var expanded: Bool { opens && (disclosures?.isOpen("tool-\(call.id)") ?? localExpanded) }
+    /// Nothing to open to: no chevron, no tap (`DisclosureContent`).
+    private var opens: Bool { DisclosureContent.opens(call) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: "tool-\(call.id)", in: disclosures) {
                     if let disclosures { disclosures.set("tool-\(call.id)", !expanded) } else { localExpanded.toggle() }
                 }
@@ -44,6 +47,7 @@ struct ToolRowView: View {
                 header
             }
             .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             // The 44 pt target overlaps the gaps between rows (a 32 pt row in the layout).
             .padding(.vertical, -6)
             if expanded {
@@ -100,6 +104,9 @@ struct ToolRowView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
+                    // Its place stays when the call has nothing to open to: the words do not move.
+                    .opacity(opens ? 1 : 0)
+                    .accessibilityHidden(!opens)
             }
         }
         // 44 pt hit target; the Button's container pulls the row back to 32 pt of layout.
@@ -177,11 +184,13 @@ struct ToolGroupView: View {
     private let wording = ToolWording()
 
     private var key: String { "group-\(calls.first?.id ?? "")" }
-    private var expanded: Bool { (disclosures.map { $0.isOpen(key) } ?? userExpanded) ?? false }
+    private var expanded: Bool { opens && ((disclosures.map { $0.isOpen(key) } ?? userExpanded) ?? false) }
+    private var opens: Bool { DisclosureContent.opens(group: calls) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: key, in: disclosures) {
                     if let disclosures { disclosures.set(key, !expanded) } else { userExpanded = !expanded }
                 }
@@ -206,12 +215,15 @@ struct ToolGroupView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .opacity(opens ? 1 : 0)
+                        .accessibilityHidden(!opens)
                 }
                 // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             .padding(.vertical, -6)
             // The header's 44 pt target overlaps the first call's: the header
             // wins, so a tap on it always closes the group.
@@ -232,7 +244,8 @@ struct ToolGroupView: View {
                     // Each running call is its own row: one call's expansion
                     // does not carry over to the next.
                     .id(live.id)
-                    .padding(.leading, 12)
+                    // On the summary's own leading edge: indented with no rail beside it, the
+                    // live call read as out of line with every other row.
                     .transition(.opacity)
             }
         }
@@ -267,11 +280,15 @@ struct ThoughtRow: View {
     }
     @Environment(\.transcriptFoldHold) private var holdFold
 
-    private var expanded: Bool { choice.isOpen(automatic: isLive) }
+    private var expanded: Bool { opens && choice.isOpen(automatic: isLive) }
+    /// No words yet (the agent just began to think) or none at all: no chevron, no tap; the
+    /// chevron shows in its reserved place when the first words arrive.
+    private var opens: Bool { DisclosureContent.opens(thought: text) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: id.map { "thought-\($0)" }, in: disclosures) { choice.toggle(automatic: isLive) }
             } label: {
                 HStack(spacing: 8) {
@@ -286,12 +303,15 @@ struct ThoughtRow: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .opacity(opens ? 1 : 0)
+                        .accessibilityHidden(!opens)
                 }
                 // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             .padding(.vertical, -6)
             if expanded {
                 // Opened by the person: all of it. Opened because it is live: its newest
@@ -387,7 +407,7 @@ struct DiffSnippet: View {
             }
             .buttonStyle(.cmuxPressFill)
             .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff"))
-            ScrollView(.horizontal) {
+            HorizontalScroll(fillsWidth: wrapCode) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -406,7 +426,7 @@ struct DiffSnippet: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, preview.remaining > 0 ? 4 : 16)
                 // Wrapping: as wide as the card, so lines break instead of scrolling.
-                .containerRelativeFrame(wrapCode ? .horizontal : [], alignment: .leading)
+                .scrollContentFrame(fills: wrapCode, alignment: .leading)
             }
             .scrollIndicators(.hidden)
             .trailingOverflowFade()
@@ -593,6 +613,66 @@ struct NoticeLine: View {
         .frame(minHeight: 32)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat.notice")
+    }
+}
+
+/// A turn the agent ran for a background command's end, as the Mac's `BackgroundTurnLine` draws
+/// it: the clock and one quiet line, "Background task finished: <task>" (a failure's clock in
+/// red). While the turn runs its words shimmer, as a running tool row's do; one that holds the
+/// turn's rows (an acknowledgement) opens them under it with a tap, as "Worked for" does.
+struct BackgroundTaskLine: View {
+    let line: ChatRow.BackgroundLine
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.cmuxMobileDrawsStill) private var still
+
+    var body: some View {
+        if line.opens {
+            Button {
+                toggleDisclosure(holdFold, key: line.id, in: disclosures) { disclosures?.set(line.id, !line.open) }
+            } label: {
+                words
+                    // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .padding(.vertical, -6)
+            .accessibilityLabel(line.end.text)
+            .accessibilityValue(line.open ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("chat.backgroundTask")
+        } else {
+            // Nothing to open (a failure, a report, which draw under it): a line, no button.
+            words
+                .frame(minHeight: 32)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(line.end.text)
+                .accessibilityIdentifier("chat.backgroundTask")
+        }
+    }
+
+    private var words: some View {
+        HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
+            Image(systemName: "clock")
+                .font(.system(size: 14))
+                .foregroundStyle(line.end.failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                .frame(width: 18)
+            Shimmer(active: line.running && !reduceMotion && !still) {
+                Text(line.end.text)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if line.opens {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(line.open ? 90 : 0))
+            }
+            Spacer(minLength: 0)
+        }
     }
 }
 #endif
