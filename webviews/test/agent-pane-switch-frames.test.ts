@@ -10,7 +10,9 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
+import { installFeelProbe, record } from "./feel/probe";
 import { installPaintedFrames } from "./support/paintedFrames";
+import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -82,6 +84,32 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
   };
   const A = chat("0190a000-0000-7000-8000-0000000000f1", "Uploader retry", "Retry added.", "bypassPermissions");
   const B = chat("0190a000-0000-7000-8000-0000000000f2", "Docs pass", "Docs updated.", "default");
+  const finished = chat("0190a000-0000-7000-8000-0000000000f3", "Check the files", "Both files checked.", "default");
+  const tools = ["first.ts", "second.ts"].map((file, index) => ({
+    sessionId: finished.listed.sessionId,
+    seq: index + 3,
+    at: START + (index + 2) * 1000,
+    dir: "in",
+    kind: "tool_call",
+    msg: {
+      method: "session/update",
+      params: {
+        sessionId: finished.listed.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: file,
+          title: `Read ${file}`,
+          kind: "read",
+          status: "completed",
+        },
+      },
+    },
+  }));
+  finished.events.splice(2, 0, ...tools);
+  finished.events.forEach((event, index) => {
+    event.seq = index + 1;
+    event.at = START + index * 1000;
+  });
   const chats = new Map([A, B].map((entry) => [entry.listed.sessionId, entry]));
 
   let attaches = 0;
@@ -273,6 +301,75 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
     );
     expect(firstNew).toBeGreaterThanOrEqual(0);
     expect(between).toEqual([]);
+  });
+
+  test("a cached finished chat paints its tool calls folded before attach completes", async () => {
+    const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
+    chats.set(finished.listed.sessionId, finished);
+    try {
+      await installRenderedFrames(page);
+      await installFeelProbe(page);
+      await page.goto(url(A.listed.sessionId));
+      await page.getByText("Retry added.").waitFor();
+      const frames = await page.evaluate(
+        ({ sessionId, tail }) => {
+          const actions = window.cmuxAcpmuxActions!;
+          actions["chat.tail.get"] = async (params) => (params.sessionId === sessionId ? tail : null);
+          const samples: { at: number; answer: boolean; folded: boolean; tools: number }[] = [];
+          const start = performance.now();
+          return new Promise<typeof samples>((resolve, reject) => {
+            window.cmuxFrameSnapshots(
+              () => {
+                const text = document.body.innerText;
+                if (!text.includes("Check the files") || text.includes("Retry added.")) return;
+                return {
+                  at: Math.round(performance.now() - start),
+                  answer: text.includes("Both files checked."),
+                  folded: !!document.querySelector('button.cv-worked[aria-expanded="false"]'),
+                  tools: document.querySelectorAll(".cv-tool").length,
+                };
+              },
+              (frame) => {
+                if (frame) samples.push(frame);
+                if (!frame?.answer) return true;
+                resolve(samples);
+                return false;
+              },
+            );
+            void actions["chat.select"]!({ sessionId }).catch(reject);
+          });
+        },
+        {
+          sessionId: finished.listed.sessionId,
+          tail: {
+            events: tools,
+            turnOpener: finished.events[0],
+            summary: { ...finished.listed, status: "running" },
+            historyExhausted: false,
+          },
+        },
+      );
+      const before = frames.filter((frame) => !frame.answer);
+      const exposed = frames.filter((frame) => !frame.folded || frame.tools > 0);
+      console.log(
+        `cached-finished: ${before.length} before attach, ${exposed.length} exposed, ` +
+          `first at ${frames[0]?.at} ms, answer at ${frames.at(-1)?.at} ms`,
+      );
+      expect(before.length).toBeGreaterThan(0);
+      expect(exposed).toEqual([]);
+      const fold = page.locator("button.cv-worked").last();
+      const trace = await record(page, { states: { tool: { selector: ".cv-tool" } } }, async () => {
+        await fold.click();
+        await page.locator(".cv-tool").first().waitFor();
+      });
+      const click = trace.events.find((event) => event.type === "click")!;
+      const firstTool = trace.frames.find((frame) => frame.states.tool)!;
+      console.log(`cached-finished: click to first tool ${Math.round(firstTool.t - click.t)} ms`);
+      expect(await fold.getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      chats.delete(finished.listed.sessionId);
+      await page.close();
+    }
   });
 
   test("opening an old chat from New Tab does not flash its new-chat hero", async () => {
