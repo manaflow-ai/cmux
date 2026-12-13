@@ -35,9 +35,14 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-interaction-latency
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
+  # The benches on an exclusive build-fleet Linux worker (scripts/measure/interaction-latency-linux.sh). The fleet
+  # controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route to the
+  # controller"), so this job, which only drives the fleet client, runs on the gateway runner. That runner's
+  # job-started hook takes a job id ending in -fleet and refuses any other: the 2026-11-28 10:07Z run's `benches` was
+  # refused at "Set up runner" and measured nothing. tests/test_ci_gateway_jobs_on_linux.py fails a gateway job the
+  # hook would refuse.
   benches-fleet:
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64

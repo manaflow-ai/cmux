@@ -43,8 +43,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-qcow2
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The roll's promote succeeded (so the roll ran, baked and kept a candidate): read its candidate from the bake's
   # uploaded record; the revision is the bake tag (ci-<run id>-<attempt>), the same one the roll used.
