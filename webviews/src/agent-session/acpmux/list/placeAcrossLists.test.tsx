@@ -17,6 +17,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
 import { actTurn, until } from "../../../../test/support/until";
 import type { AcpmuxRow } from "../model";
+import { LANDING_OFFSET } from "../threadMinimap/model";
 import type { ScrollAnchor, VirtualTranscriptProps } from "../VirtualTranscript";
 
 const VIEW = 600;
@@ -366,6 +367,36 @@ async function opensTheSame(left: Mounted, right: Mounted, rows: readonly Acpmux
   expect(right.told).toEqual([]);
   expect(samePlace(right.now(), place)).toBe(true);
 }
+
+test("a rail jump stays on its prompt as the reply above measures shorter, until the reader scrolls", async () => {
+  const observer = dom.window.ResizeObserver;
+  dom.window.ResizeObserver = ResizeObserver;
+  const previous = "reply-21";
+  const height = drawnHeight(previous);
+  try {
+    heights.set(previous, height + 100);
+    const view = mount("anchored");
+    await view.render(chat(TURNS));
+    expect(view.y("user-22")).toBeUndefined();
+    const tick = view.host.querySelector<HTMLElement>('.acpmux-minimap__tick[data-tick="22"]')!;
+    await act(async () => tick.click());
+    const reply = view.host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${previous}"]`)!;
+    const initialTop = view.y(previous)!;
+    expect(Math.abs(view.y("user-22")! - LANDING_OFFSET)).toBeLessThanOrEqual(1);
+    await act(async () => {
+      heights.set(previous, height);
+      for (const notify of watchers.get(reply)!) notify([sizeOf(reply)]);
+    });
+    await view.settle();
+    expect(Math.abs(view.y(previous)! - initialTop - 100)).toBeLessThanOrEqual(1);
+    expect(Math.abs(view.y("user-22")! - LANDING_OFFSET)).toBeLessThanOrEqual(1);
+    await view.wheel(-80);
+    expect(Math.abs(view.y("user-22")! - LANDING_OFFSET - 80)).toBeLessThanOrEqual(1);
+  } finally {
+    dom.window.ResizeObserver = observer;
+    heights.set(previous, height);
+  }
+});
 
 describe("both lists tell a view's place in the same form", () => {
   for (const { name, id, within, props } of RESTS)
