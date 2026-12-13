@@ -1,0 +1,2 @@
+# Base CI split: fast guards, static preflight and Linux preflight select their per-job or control-pool labels.
+3

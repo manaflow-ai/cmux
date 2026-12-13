@@ -1,0 +1,2 @@
+# Base CI split: guard jobs select their per-job Linux labels before the overflow switch fallback.
+3
