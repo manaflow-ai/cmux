@@ -71,6 +71,14 @@ pidfile = os.path.join(home, "daemon.pid")
 assert not any(k.startswith("CMUX_") for k in os.environ), "the caller's cmux variables reach the daemon"
 if args[:1] == ["--version"]:
     print("acpmux 0 (stub)"); sys.exit(0)
+if mode == "ok" and args[:2] == ["daemon", "start"]:
+    # Observe the real temporary home before every daemon start, including restarts.
+    choice = os.path.join(home, "harness-auto-update.json")
+    with open(sys.argv[0] + ".choices", "a") as record:
+        with open(os.path.join(home, "config.json")) as cfg:
+            ids = list(json.load(cfg)["harnesses"])
+        with open(choice if os.path.isfile(choice) else os.devnull) as settings:
+            print(json.dumps([ids, json.loads(settings.read() or "{}")]), file=record)
 if args[:2] in (["daemon", "start"], ["daemon", "status"]):
     if mode == "down":
         sys.exit(1)
@@ -126,6 +134,11 @@ class AcpmuxSoakTests(unittest.TestCase):
         done = subprocess.run([sys.executable, "-I", str(SOAK), "--acpmux", str(stub), "--out", str(out),
                                "--chats", "2", "--rounds", "1", "--load", "0", "--call-seconds", "2"],
                               env=env, capture_output=True, text=True, timeout=120)
+        if mode == "ok":
+            rows = (tmp / "acpmux.choices").read_text().splitlines()
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertEqual(json.loads(row), [["soak"], {"off": ["soak"]}])
         report = json.loads((out / "report.json").read_text())
         self.stderr = done.stderr
         return done.returncode, report, out

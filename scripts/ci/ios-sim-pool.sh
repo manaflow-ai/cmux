@@ -165,6 +165,9 @@ submit)
     touch "$dir/submitted"
     exit 0
   fi
+  # upload chose the route in its own process (pick_route then returns early here), so the client it fetched is
+  # named again: unset, `set -u` killed this submit and the Mac ran the simulator tests itself.
+  client="$dir/fleet-client"
   args=()
   for s in "${skips[@]}"; do args+=(--arg "skip=$s"); done
   CMUX_CI_CONTROLLER="$CONTROLLER" nohup bash -c '

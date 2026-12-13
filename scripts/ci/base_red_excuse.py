@@ -4571,6 +4571,26 @@ def workflow_edit_base_verdict(repo: str, name: str, sha: str, changed, text: st
                   f"fails at the merge-base {merge_base[:12]} on cmux-ci too ({why})")
 
 
+def prefetch_run_jobs(repo: str, runs: list[dict], github) -> dict:
+    """{run id: a call answering base_run_jobs(REPO, run, GITHUB) or raising its error} for RUNS, read side by side.
+    Each read is the judgement's own (its memo and job_budget: contextvars copied into each thread), and the side by
+    side reads never take more of the budget than is left (the rest are read by their caller, one at a time, as
+    before). other_pr_peer_verdict read its peers' job lists one after another, each a second or more through a loaded
+    gh chain: cmux#71931 (2026-12-13) spent most of its classifier's time there and its land missed the merge deadline
+    round after round (Leo: "if it's slow, it's not good enough.")."""
+    budget = job_budget()
+    room = len(runs) if budget is None else (0 if budget["spent"] else CALL_JOB_READS - len(budget["read"]))
+    runs = runs[:max(0, room)]
+    if len(runs) < 2:
+        return {}
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(max_workers=len(runs), thread_name_prefix="peer-jobs")
+    futures = {run["id"]: pool.submit(contextvars.copy_context().run, base_run_jobs, repo, run, github)
+               for run in runs}
+    pool.shutdown(wait=False)
+    return {run_id: future.result for run_id, future in futures.items()}
+
+
 def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_info: dict, workflow: int,
                           github, seen: dict | None = None, *, text: str | None = None,
                           evidence: "Evidence | None" = None, read=None) -> tuple[bool, str]:
@@ -4610,10 +4630,8 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
     pending: list[tuple[str, str]] = []  # (PR number, head) matched on its job list, its compares not read yet
     aside: Counter = Counter()  # why a matching head was no witness
     seen: set[str] = set()
-    reads = 0
+    peers: list[tuple[dict, str, str]] = []  # (run, its PR's number, its head): the runs read below, in order
     for run in runs[:PR_ONLY_PEER_RUNS]:
-        if len(matched) >= PR_ONLY_PEERS or reads >= PR_ONLY_PEER_READS:
-            break
         if str(run.get("conclusion") or "").lower() in PR_ONLY_NO_VERDICT_RUN:
             continue  # no verdict: no read spent, and the PR's newest run with one still stands for it
         theirs = [str(pull.get("number")) for pull in run.get("pull_requests") or [] if isinstance(pull, dict)
@@ -4624,13 +4642,26 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
                 or theirs[0] in seen or not re.fullmatch(r"[0-9a-f]{40}", tested)):
             continue  # this PR's own run, one into another base or naming no PR, or a PR already read
         seen.add(theirs[0])  # each PR's newest run alone
+        peers.append((run, theirs[0], tested))
+    reads = 0
+    ahead: dict = {}
+    for at, (run, number, tested) in enumerate(peers):
+        if len(matched) >= PR_ONLY_PEERS or reads >= PR_ONLY_PEER_READS:
+            break
         reads += 1
-        found = [other for other in base_run_jobs(repo, run, github) if other.get("name") == name]
+        if run["id"] not in ahead:
+            # The witnesses still missing are read side by side (prefetch_run_jobs): the loop reads at least that many
+            # more job lists before it can stop, so no read is added and the same ones are read.
+            need = min(PR_ONLY_PEERS - len(matched) - len(pending), PR_ONLY_PEER_READS - reads + 1)
+            ahead = prefetch_run_jobs(repo, [peer for peer, _n, _t in peers[at:at + max(1, need)]], github)
+        take = ahead.pop(run["id"], None)
+        found = [other for other in (take() if take is not None else base_run_jobs(repo, run, github))
+                 if other.get("name") == name]
         if (len(found) != 1 or str(found[0].get("conclusion") or "").lower() not in PR_ONLY_RED
                 or first_red_step(found[0]) != step or (when := completed(found[0])) is None
                 or now - when > window):
             continue
-        pending.append((theirs[0], tested))
+        pending.append((number, tested))
         while pending and len(matched) < PR_ONLY_PEERS <= len(matched) + len(pending):
             number, other = pending.pop(0)
             try:

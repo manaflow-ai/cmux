@@ -557,6 +557,27 @@ class EvaluateTests(unittest.TestCase):
             self.assertEqual(chosen[0], SIGNER_A, chosen[2])
             self.assertIn("after 1 earlier pick", chosen[2])
 
+    def test_log_read_retries_transient_failure_without_forwarding_or_logging_secrets(self):
+        import io
+        seen = []
+
+        def transport(request, timeout, **kwargs):
+            self.assertTrue(kwargs["follow_redirects"])
+            self.assertNotIn("Authorization", request.headers)
+            self.assertEqual(kwargs["max_bytes"], pick_mod.LOG_MAX_BYTES)
+            self.assertLessEqual(timeout, pick_mod.READ_TIMEOUT)
+            seen.append(request.get_header("Authorization"))
+            if len(seen) == 1:
+                raise OSError("redirect with signed-query")
+            return (403, b"forbidden", {}) if len(seen) == 2 else (200, b"verdict", {})
+
+        with mock.patch.object(pick_mod.deadline_http, "request", side_effect=transport), \
+                mock.patch.object(pick_mod.gh_http, "BACKOFF_S", (0.0,)), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertEqual(pick_mod.api_log("owner/repo", ["spare", "second"])(11), "verdict")
+        self.assertNotIn("signed-query", errors.getvalue())
+        self.assertEqual(seen, ["Bearer spare", "Bearer spare", "Bearer second"])
+
     def test_earlier_verdict_refuses_a_pin_without_the_signer_label(self):
         self.assertIsNone(pick_mod.earlier_verdict('nightly-next signer: host=x pin=["self-hosted"] (y)'))
         self.assertIsNone(pick_mod.earlier_verdict("nothing"))

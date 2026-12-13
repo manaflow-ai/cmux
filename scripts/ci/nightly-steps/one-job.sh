@@ -173,7 +173,13 @@ case "${1:-}" in
     # BUILD_SHA is local to this step. Give wipe the exact SHA selected for publication.
     echo "CMUX_NIGHTLY_PRODUCT_SHA=$BUILD_SHA" >> "$GITHUB_ENV"
     # nightly-out (and cef-runtime, language-packs): what publish-nightly downloads, from this workspace.
-    mkdir -p nightly-out
+    mkdir -p nightly-out publish-handoff
+    # RFD 0217 (Leo, 2026-12-11: "signer only signs, compile anywhere"): nightly-next-one-publish publishes on a pool
+    # runner from the hand-off artifact. It gets these outputs and the build's NIGHTLY_*/CHANNEL_* job environment
+    # (one line each, no key, token or secret names) from here.
+    env | LC_ALL=C sort | grep -E '^(NIGHTLY|CHANNEL)_[A-Z0-9_]*=' \
+      | grep -vE '^[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|P12)[A-Z0-9_]*=' \
+      | grep -vE '^(NIGHTLY_NEXT_PREBUILT|CHANNEL_APP_PATH)=' > publish-handoff/publish.env || true
     cp -c final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/ 2>/dev/null || \
       cp final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/
     if [ "$CEF" = true ]; then cp -R "$RUNNER_TEMP/cef-runtime" cef-runtime; fi
@@ -190,7 +196,7 @@ case "${1:-}" in
     printf '%s\n' source=own "build=$NIGHTLY_BUILD" "build_sha=$BUILD_SHA" "build_short_sha=${BUILD_SHA:0:7}" \
       "tip_sha=$TIP_SHA" "behind=$BEHIND" "behind_hours=$BEHIND_HOURS" "variant_pattern=cmux-nightly-variant-*" \
       "tested_pattern=cmux-nightly-tested-*" run_id= "cef=$CEF" "language_packs=${LANGUAGE_PACKS:-false}" \
-      language_packs_run= "source_archive=$SOURCE_ARCHIVE" >> "$GITHUB_OUTPUT"
+      language_packs_run= "source_archive=$SOURCE_ARCHIVE" | tee -a "$GITHUB_OUTPUT" > publish-handoff/source-outputs
     ;;
   wipe)
     tmp="${RUNNER_TEMP:-}"
@@ -218,7 +224,7 @@ case "${1:-}" in
     if [ "$preserve_products" = false ]; then
       rm -rf signed final-dmg nightly-out tested
     fi
-    rm -rf signed-app-handoff nightly-deltas cef-runtime language-packs
+    rm -rf signed-app-handoff nightly-deltas cef-runtime language-packs publish-handoff
     rm -f "${CHANNEL_DMG_PREFIX:-cmux-nightly-next-macos}"-*.delta
     python3 "$(dirname "$0")/../nightly_build_state.py" release || true
     ;;

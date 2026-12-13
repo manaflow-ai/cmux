@@ -19603,6 +19603,38 @@ class OtherPrPeerVerdict(unittest.TestCase):
                       f"{'1' * 12}, #44002 at {'2' * 12}, #44003 at {'3' * 12}", said)
         self.assertIn(f"change none of the workflow's 17 file(s) ({self.PATH} and the paths it names)", said)
 
+    @staticmethod
+    def side_by_side(github, runs):
+        """GITHUB, where each of RUNS' job lists waits until all of them are asked at once: read one after another,
+        the first waits out the barrier and the judgement fails."""
+        import threading
+        barrier, real = threading.Barrier(len(runs), timeout=10), github.json
+
+        def json(route, *, paginate=False):
+            found = re.search(r"/actions/runs/(\d+)/jobs\?", route)
+            if found and int(found[1]) in runs:
+                barrier.wait()
+            return real(route, paginate=paginate)
+        github.json = json
+        return github
+
+    def peer_job_reads(self, github):
+        return sorted(int(found[1]) - 50000 for route in github.routes
+                      if (found := re.search(r"/actions/runs/(5\d{4})/jobs\?", route)))
+
+    def test_peer_job_lists_are_read_side_by_side(self):
+        # cmux#71931, 2026-12-13: the peers' job lists were read one after another, each a second or more through a
+        # loaded gh chain, and the land missed its merge deadline. Leo: "if it's slow, it's not good enough."
+        github = self.side_by_side(self.github([self.peer(i) for i in (1, 2, 3, 4)]), {50001, 50002, 50003})
+        self.assertIn("excused 'backend'", self.judge(github))
+        self.assertEqual(self.peer_job_reads(github), [1, 2, 3])  # no read added: the fourth is never asked
+
+    def test_a_missing_witness_reads_only_the_ones_still_needed(self):
+        github = self.github([self.peer(1), self.peer(2), self.peer(3, step="Start per-run backend"), self.peer(4),
+                              self.peer(5)])
+        self.assertIn("excused 'backend'", self.judge(github))
+        self.assertEqual(self.peer_job_reads(github), [1, 2, 3, 4])
+
     def test_two_matching_peers_do_not(self):
         with self.assertRaisesRegex(excuse.Refused, f"{self.REFUSED}.*not the workflow's red on other PRs: 'backend' "
                                     "failed at step 'Join tailnet' the same way on 2 other PR head\\(s\\) "

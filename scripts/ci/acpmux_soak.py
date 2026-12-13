@@ -185,6 +185,11 @@ class Soak:
             "harnesses": {"soak": {"argv": [sys.executable, "-I", str(agent)]}},
             "store": {"mode": "local"},
         }))
+        # Only this synthetic harness uses the runner's Python as its agent. Its default
+        # updater ran brew upgrade python@3.13 past the Sparkle fence (run 49140538771).
+        choice = self.home / "harness-auto-update.json"
+        choice.write_text(json.dumps({"off": ["soak"]}))
+        choice.chmod(0o600)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ACPMUX_", "CMUX_"))}
         env.update(ACPMUX_HOME=str(self.home), ACPMUX_SOCKET=str(self.home / "acpmux.sock"),
                    HOME=str(root / "home"), XDG_CONFIG_HOME=str(root / "xdg"))
