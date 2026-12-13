@@ -750,14 +750,27 @@ def referrer_role(path: str) -> Optional[str]:
     return None
 
 
+def _is_nested_script(path: str) -> bool:
+    """Whether `path` is a script in a `scripts/` directory below the root (cmux-next-ios/scripts/review.sh and the
+    review_mac.py it runs), which referrer_role() does not place: the walk follows it by what runs it by its path."""
+    parts = Path(path).parts
+    return len(parts) > 2 and "scripts" in parts[1:-1] and path.endswith(_WALKABLE_SCRIPT_SUFFIXES)
+
+
 def cmux_tui_source_areas(path: str) -> Optional[ChangeAreas]:
     """The areas a cmux-tui Rust source selects as a change of its own, or None for any other file.
 
     cmux-tui/ is the standalone Rust project its own workflow gates; ci.yml routes a change to one of
     its sources by is_macos_change() and is_web_change() (cmux-tui/crates/cmux-git/ feeds ci-web.yml),
     as _classify_paths() does. A helper such a file names runs in those jobs at most.
+
+    A JSON table under a crate's src/ is compiled into it (`include_str!`) and runs nothing of its own:
+    cmux-tui's ui_goto/routes.json names scripts/cmux-next/hot-verify.py in its prose, which made
+    scripts/ci/owned_build_state.py every area (cmux#81709, 2026-12-13). It routes like the crate's sources.
     """
-    if not (path.startswith("cmux-tui/") and path.endswith(".rs")):
+    if not path.startswith("cmux-tui/"):
+        return None
+    if not (path.endswith(".rs") or (path.endswith(".json") and "/src/" in path)):
         return None
     macos = is_macos_change(path, None)
     return ChangeAreas(
@@ -1155,6 +1168,24 @@ def _names_script_file(text: str, token: str, suffixes: set[str], directories: O
         if directories and "" not in directories else ""
     )
     return bool(re.search(rf"{directory}/{re.escape(token)}(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])", text))
+
+
+# Files no interpreter runs: a table or a list some program reads. Such a file can hand a script to its reader only as a
+# path the reader resolves, never by a bare file name in its prose.
+_DATA_FORMAT_SUFFIXES = (".json", ".jsonc", ".toml", ".yml", ".yaml", ".txt", ".csv", ".tsv")
+
+
+def _names_script_path(text: str, token: str, suffixes: set[str], directories: Optional[set[str]] = None) -> bool:
+    """Whether `text` names the script `token` is the stem of by a path through its directory or `./`
+    (`scripts/cmux-next/hot-verify.py`, `./hot-verify.py`), the only way a data file hands a script to the program that
+    reads it. A bare `hot-verify.py` in a table's prose runs nothing: cmux-tui's ui_goto/routes.json says "hot-verify.py
+    look opens it", which made scripts/ci/owned_build_state.py every area (cmux#81709, 2026-12-13). With no directory
+    known (a script at the root), any naming counts (fails open)."""
+    if not directories or "" in directories:
+        return True
+    directory = rf"(?:(?<![A-Za-z0-9_-])\.|(?<![A-Za-z0-9_.-])(?:{'|'.join(re.escape(d) for d in sorted(directories))}))"
+    ends = "|".join(re.escape(suffix) for suffix in sorted(suffixes))
+    return bool(re.search(rf"{directory}/{re.escape(token)}(?:{ends})?(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])", text))
 
 
 def _without_dotted_uses(text: str, token: str) -> str:
@@ -1707,6 +1738,9 @@ def ci_helper_areas(
                 if not _names_script_file(text, token, script_suffixes[token],
                                              {Path(p).parent.name for p in script_paths.get(token, ())}):
                     continue
+                if referrer.endswith(_DATA_FORMAT_SUFFIXES) and not _names_script_path(
+                        text, token, script_suffixes[token], {Path(p).parent.name for p in script_paths.get(token, ())}):
+                    continue
                 if not _reaches_script(root, referrer, text, script_paths.get(token)):
                     continue
             tui_areas = cmux_tui_source_areas(referrer) if role is None else None
@@ -1820,6 +1854,21 @@ def ci_helper_areas(
                 if Path(referrer).suffix:
                     script_paths.setdefault(Path(referrer).stem, set()).add(referrer)
                 tokens.append(Path(referrer).stem if Path(referrer).suffix else referrer)
+                continue
+            if _is_nested_script(referrer):
+                # A script in a scripts/ directory below the root (cmux-next-ios/scripts/review.sh, the iPhone
+                # hand-off people run by hand) runs only where the files that run it by its path run: judged as a
+                # script under scripts/ is, and dropped when nothing in the tree runs it, as for a runner people start
+                # by hand. review.sh runs scripts/cmux-next/build_select.py, which made scripts/ci/owned_build_state.py
+                # every area (cmux#81709, 2026-12-13).
+                runners = _files_naming(root, Path(referrer).name)
+                if runners is None:
+                    return every_area(f"could not search for {Path(referrer).name}")
+                if not [runner for runner in runners if runner != referrer and _may_run(root, runner, referrer)]:
+                    continue
+                script_suffixes.setdefault(Path(referrer).stem, set()).add(Path(referrer).suffix)
+                script_paths.setdefault(Path(referrer).stem, set()).add(referrer)
+                tokens.append(Path(referrer).stem)
                 continue
             return every_area(f"{referrer} names {token}")
     return selected if referenced else every_area(f"nothing names {Path(path).stem}")

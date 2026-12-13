@@ -121,7 +121,7 @@ LANE_EVENTS = ("push", "pull_request", "workflow_run")
 # predating the move, ahead of every newer job on that label. Shedding one stops only jobs that never started; the
 # PR's next head (a push or land's base update) runs the new route. Leo, 2026-11-25: "do not catch-22 yourselves".
 RETIRED_PR_ROUTES = {".github/workflows/cmux-next.yml": "2026-11-25T00:59:59Z"}
-SHED_VERDICTS = ("superseded", "superseded-base", "branch-gone", "retired-route")
+SHED_VERDICTS = ("superseded", "superseded-base", "superseded-base-stuck", "branch-gone", "retired-route")
 
 
 class WindowTooDense(RuntimeError):
@@ -154,6 +154,32 @@ def base_started(jobs: list[dict[str, Any]] | None) -> bool:
                for job in jobs or [])
 
 
+# A started base push run that then waits on a runner holds its concurrency group. Base refs never cancel a started
+# run (cmux#75047, lint_base_cancel.py), so the newest push waits behind it, and GitHub drops a job queued for a
+# runner only after 24 h. Past this many minutes, with every unfinished job still queued unclaimed (each created at
+# least that long ago) and a newer push run of the same workflow listed, the run is shed (superseded-base-stuck):
+# only its never-started jobs stop, its finished jobs keep their results, and the newest push takes the group.
+# SHED_BASE_STUCK_MINUTES=0 turns it off.
+BASE_STUCK_MINUTES = float(os.environ.get("SHED_BASE_STUCK_MINUTES") or 120)
+
+
+def _time(value: Any) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def base_stuck(jobs: list[dict[str, Any]] | None, now: dt.datetime | None) -> bool:
+    """True when nothing of the run runs and every job still waiting was created BASE_STUCK_MINUTES or more ago."""
+    if not jobs or now is None or BASE_STUCK_MINUTES <= 0 or not unstarted(jobs):
+        return False
+    waiting = [_time(job.get("created_at")) for job in jobs if job.get("status") != "completed"]
+    if not waiting or any(t is None for t in waiting):
+        return False
+    return (now - max(waiting)).total_seconds() >= BASE_STUCK_MINUTES * 60
+
+
 def run_order(run: dict[str, Any]) -> tuple[str, int]:
     return (run.get("created_at") or "", int(run.get("id") or 0))
 
@@ -173,7 +199,8 @@ def newest_base_runs(runs: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[
 
 def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
             jobs: dict[int, list[dict[str, Any]]] | None = None,
-            newest: dict[tuple[str, str], tuple[str, int]] | None = None) -> str:
+            newest: dict[tuple[str, str], tuple[str, int]] | None = None,
+            now: dt.datetime | None = None) -> str:
     """Why RUN is kept ("keep:...") or cancelled (one of SHED_VERDICTS). Pure: no I/O.
 
     tips maps branch name -> tip sha from `git ls-remote --heads`. jobs maps run id -> its latest attempt's jobs,
@@ -213,9 +240,11 @@ def verdict(run: dict[str, Any], repo: str, tips: dict[str, str],
     if tip != run.get("head_sha"):
         if not base:
             return "superseded"
-        if base_started((jobs or {}).get(run.get("id"))):
-            return "keep:base-started"
-        if (newest or {}).get((branch, run.get("path") or ""), ("", 0)) > run_order(run):
+        newer = (newest or {}).get((branch, run.get("path") or ""), ("", 0)) > run_order(run)
+        listed = (jobs or {}).get(run.get("id"))
+        if base_started(listed):
+            return "superseded-base-stuck" if newer and base_stuck(listed, now) else "keep:base-started"
+        if newer:
             return "superseded-base"
         return "keep:newest-of-workflow"
     retired = RETIRED_PR_ROUTES.get(run.get("path") or "")
@@ -237,7 +266,7 @@ def needs_jobs(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], cap:
 
 
 def plan(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], max_cancels: int,
-         jobs: dict[int, list[dict[str, Any]]] | None = None
+         jobs: dict[int, list[dict[str, Any]]] | None = None, now: dt.datetime | None = None
          ) -> tuple[list[tuple[dict[str, Any], str]], dict[str, int]]:
     """Cancels for this sweep, oldest first and at most max_cancels, plus a count per verdict."""
     unique = {run["id"]: run for run in runs}
@@ -245,7 +274,7 @@ def plan(runs: list[dict[str, Any]], repo: str, tips: dict[str, str], max_cancel
     picks: list[tuple[dict[str, Any], str]] = []
     newest = newest_base_runs(list(unique.values()))
     for run in sorted(unique.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
-        why = verdict(run, repo, tips, jobs, newest)
+        why = verdict(run, repo, tips, jobs, newest, now)
         counts[why] = counts.get(why, 0) + 1
         if why in SHED_VERDICTS:
             picks.append((run, why))
@@ -422,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
             jobs[run["id"]] = listed
     runs += active
     failed_pages += failed_active
-    picks, counts = plan(runs, repo, tips, args.max, jobs)
+    picks, counts = plan(runs, repo, tips, args.max, jobs, now)
     eligible = sum(n for why, n in counts.items() if why in SHED_VERDICTS)
     if failed_pages:
         # A failed page leaves the listing incomplete.  Keep the evidence in the summary, but do not
@@ -448,7 +477,8 @@ def main(argv: list[str] | None = None) -> int:
             # drills ran mid-move on runners, and this sweep cancelled it as superseded (as hq stale-runs did run
             # 45896711769 at 22:28Z): the drills uploaded nothing.
             fresh = gh.run_jobs(run["id"])
-            if fresh is None or not unstarted(fresh) or (why == "superseded-base" and base_started(fresh)):
+            if (fresh is None or not unstarted(fresh) or (why == "superseded-base" and base_started(fresh))
+                    or (why == "superseded-base-stuck" and not base_stuck(fresh, dt.datetime.now(dt.timezone.utc)))):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a job started since the first read |")
                 continue
         if not args.dry_run:

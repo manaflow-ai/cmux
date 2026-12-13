@@ -69,6 +69,9 @@ class TuiRustReferrer(unittest.TestCase):
     def test_the_mapping_matches_a_change_to_the_file(self):
         self.assertEqual(module.cmux_tui_source_areas("cmux-tui/crates/cmux-tui-core/src/lib.rs"), module.NO_AREAS)
         self.assertIsNone(module.cmux_tui_source_areas("cmux-tui/Cargo.toml"))
+        # A JSON table compiled into a crate (ui_goto/routes.json) routes like the crate's sources; one outside src/ does not.
+        self.assertEqual(module.cmux_tui_source_areas("cmux-tui/crates/cmux-tui-core/src/table.json"), module.NO_AREAS)
+        self.assertIsNone(module.cmux_tui_source_areas("cmux-tui/crates/cmux-tui-core/fixtures/table.json"))
         self.assertIsNone(module.cmux_tui_source_areas("Sources/App.rs"))
 
 

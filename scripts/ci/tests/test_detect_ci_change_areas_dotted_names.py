@@ -166,6 +166,32 @@ class DottedNames(unittest.TestCase):
         areas, why = self.walk({"Resources/markdown-viewer/mermaid.min.js": 'var sim=function(t){return t};sim("x");\n'})
         self.assertEqual(areas, module.NO_AREAS, why)
 
+    def test_a_nested_script_nothing_runs_is_a_hand_run_dead_end(self):
+        # cmux#81709: cmux-next-ios/scripts/review.sh, the hand-off people run by hand, runs a helper by its path.
+        review = "cmux-next-ios/scripts/review.sh"
+        areas, why = self.walk({review: f'#!/bin/bash\npython3 "$ROOT/{HELPER}" --json\n'})
+        self.assertEqual(areas, module.NO_AREAS, why)
+        # A prose mention of it runs nothing either.
+        areas, why = self.walk({review: f'#!/bin/bash\npython3 "$ROOT/{HELPER}"\n',
+                                "docs/handoff.md": f"Run {review} --tag T.\n"})
+        self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_nested_script_something_runs_is_followed_through_it(self):
+        review = "cmux-next-ios/scripts/review.sh"
+        areas, why = self.walk({review: f'#!/bin/bash\npython3 "$ROOT/{HELPER}"\n',
+                                "Packages/Runner/run.sh": f"#!/bin/bash\nbash {review} --tag T\n"})
+        self.assertIsNone(areas, why)
+
+    def test_a_data_file_hands_a_script_to_its_reader_only_by_a_path(self):
+        # cmux#81709: ui_goto/routes.json's prose says "hot-verify.py look opens it"; no reader runs that.
+        table = "Packages/Gallery/routes.json"
+        areas, why = self.walk({table: '{"about": "sim.py look opens it before its shots"}\n'})
+        self.assertEqual(areas, module.NO_AREAS, why)
+        for text in ('{"run": "python3 scripts/nightly-sim/sim.py"}\n', '{"run": "./sim.py --stream"}\n'):
+            with self.subTest(text=text):
+                areas, why = self.walk({table: text})
+                self.assertIsNone(areas, why)
+
     def test_the_strip_keeps_script_extensions_and_paths(self):
         strip = module._without_dotted_uses
         self.assertEqual(strip('"sim.stream" sim.state', "sim"), '"" ')
