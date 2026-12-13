@@ -1304,7 +1304,7 @@ jobs:
   pick-nightly-build-runner:
     # Why: 2026-11-28-pick-nightly-build-runner-comments.md
     # Why: 2026-11-26-pick-nightly-build-runner-1.md
-    needs: [runner-preflight, decide]
+    needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client]
     if: ${{ !cancelled() && needs.runner-preflight.result == 'success' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && (needs.decide.outputs.one_job != 'true' || vars.NIGHTLY_NEXT_PREBUILD == 'on') }}
     continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
     runs-on: *nightly-control-runner
@@ -1333,7 +1333,7 @@ jobs:
         uses: *a-checkout
         with: &publish-tooling-scripts-ci
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           path: .publish-tooling
           sparse-checkout: |
             /scripts/ci-infra-local-overlay
@@ -5103,7 +5103,6 @@ jobs:
           sparse-checkout: |
             .gitmodules
             scripts/ci/macos_matrix_gate.py
-            scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
             scripts/ci/nightly-steps/macos-matrix-gate.sh
             scripts/ci/nightly-steps/toolchain-verify.sh
@@ -7379,6 +7378,7 @@ jobs:
       - *x40
       - *x44
       - *x45
+      - *tree-read-pool
       - *x46-mint
       - *x46
       - *x47
@@ -8515,7 +8515,7 @@ jobs:
 
   # Why: 2026-12-13-live-code-variant-signer-split.md
   prepare-live-code-variant:
-    needs: [decide, build-live-code-variant]
+    needs: [decide, resolve-nightly-cmux-tui-client, build-live-code-variant]
     if: "!cancelled() && needs.build-live-code-variant.outputs.built == 'true'"
     continue-on-error: true
     runs-on: *shared-runs-on-10
