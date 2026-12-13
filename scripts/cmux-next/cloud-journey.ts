@@ -551,10 +551,14 @@ export function modelRouteUnresolved(output: string): boolean {
   return MODEL_ROUTE_UNRESOLVED.test(output);
 }
 
-/** A step's error the platform marked safe to ask again: `"retryable":true` in its answer, or acpmux's own restart. */
+/**
+ * A step's error the platform marked safe to ask again: `"retryable":true` in its answer, acpmux's own restart, or the
+ * VM provider's own outage code `cloud.provider.unavailable` (a step's error often keeps only the code: gateway E2E run
+ * 48977956213's client-session mint, HTTP 502).
+ */
 export function stepErrorRetryable(error: unknown): boolean {
   const m = String((error as Error)?.message ?? error);
-  return /"retryable"\s*:\s*true|\bretryable[ =:]+true\b|acpmux is restarting/i.test(m) && !/"retryable"\s*:\s*false/i.test(m);
+  return /"retryable"\s*:\s*true|\bretryable[ =:]+true\b|acpmux is restarting|\bcloud\.provider\.unavailable\b/i.test(m) && !/"retryable"\s*:\s*false/i.test(m);
 }
 /** A retryable step runs once more; a run retries at most this many steps, so a broken platform stays bounded. */
 export const STEP_RETRY_CAP = Number(process.env.CLOUD_JOURNEY_STEP_RETRY_CAP ?? 3);

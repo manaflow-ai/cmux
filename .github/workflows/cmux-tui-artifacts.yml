@@ -4611,6 +4611,8 @@ jobs:
             scripts/ci/upload-r2-object.py
             scripts/ci/gh_budget_wait.sh
             scripts/ci/ensure-gh-attestation.sh
+            scripts/ci/ensure-setup-node.sh
+            scripts/ci/nightly-steps/attest-store.sh
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
             .node-version
@@ -4625,6 +4627,8 @@ jobs:
             scripts/ci/upload-r2-object.py
             scripts/ci/gh_budget_wait.sh
             scripts/ci/ensure-gh-attestation.sh
+            scripts/ci/ensure-setup-node.sh
+            scripts/ci/nightly-steps/attest-store.sh
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
             .node-version
