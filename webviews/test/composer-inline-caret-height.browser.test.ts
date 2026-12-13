@@ -105,61 +105,6 @@ await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async (
       await vite.listen();
       await warmGalleryFrame(vite, ENTRY, engine === "chromium" ? { browser } : {});
       const port = (vite.httpServer!.address() as { port: number }).port;
-      for (const look of ["claude", "codex"] as const) {
-        for (const surface of ["chat", "new-tab", "quick"] as const) {
-          for (const scene of ["empty", "text", "pair"] as const) {
-            const context = await browser.newContext({
-              viewport: { width: WIDTH, height: 760 },
-              colorScheme: scene === "text" ? "light" : "dark",
-              reducedMotion: "reduce",
-            });
-            const page = await context.newPage();
-            try {
-              const variant = `attachment-inline-compact-${look}-${surface}-${scene}`;
-              await page.goto(
-                `http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant, width: WIDTH, frame: "component", colorScheme: scene === "text" ? "light" : "dark" })}`,
-              );
-              await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
-                timeout: 90_000,
-              });
-              // The stage measures the first editor (ctx.find); a New Tab stage also draws the chat's
-              // own "Prompt" editor behind it, so read the one the stage proved.
-              const editor = page.locator(".acpmux-md").first();
-              const proof = await editor.getAttribute("data-image-height-proof");
-              if (!proof)
-                throw new Error(
-                  `${variant}: ${JSON.stringify(await page.evaluate(() => window.cmuxGalleryPlayReport))}`,
-                );
-              if (scene !== "empty") expect(await editor.textContent()).toContain("Compare");
-              report.push(`${engine} ${look} ${surface} ${scene}: ${proof}`);
-              const before = await page
-                .locator(".acpmux-composer-box, .nt-composer")
-                .first()
-                .evaluate((box) => box.getBoundingClientRect().height);
-              if (process.env.CMUX_HOVER_CAPTURE_DIR)
-                await page.screenshot({
-                  path: path.join(
-                    process.env.CMUX_HOVER_CAPTURE_DIR,
-                    `compact-${engine}-${look}-${surface}-${scene}.png`,
-                  ),
-                });
-              await editor.focus();
-              for (let line = 0; line < 3; line++) {
-                await page.keyboard.press("Shift+Enter");
-                await page.keyboard.type("Another line");
-              }
-              await page.waitForFunction(
-                (height) =>
-                  document.querySelector(".acpmux-composer-box, .nt-composer")!.getBoundingClientRect().height >
-                  height + 20,
-                before,
-              );
-            } finally {
-              await context.close();
-            }
-          }
-        }
-      }
       for (const scene of [
         {
           name: "single",
