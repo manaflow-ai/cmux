@@ -173,7 +173,7 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
       own.__stopRowTops = window.cmuxAfterPaint(() => {
         tops.push(at());
       });
-    }, TRANSCRIPT_ROW);
+    }, rowSelector);
   const rowTops = (page: Page) =>
     page.evaluate(() => {
       const own = window as unknown as { __rowTops: (number | null)[]; __stopRowTops: () => void };
