@@ -158,7 +158,8 @@ jobs:
           else
             # --report-check keeps the queued step past this run's end (orphan_drop.go skips it); its verdict
             # lands as a check run on this commit.
-            "$client" run --class exclusive --measurement --label bench \
+            # Prefer the bench Mac for ten minutes. After that another eligible Mac can take the exclusive run.
+            "$client" run --class exclusive --measurement --label bench --deadline 10m \
               --script scripts/measure/rivals.sh --ref "$GITHUB_SHA" \
               --artifact artifacts/rivals/results.json \
               --arg="apps=$APPS" --arg="soak=$SOAK" \

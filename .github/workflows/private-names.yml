@@ -19,6 +19,11 @@ on:
 
 permissions: {}
 
+concurrency:
+  # A newer push or edit of the pull request reads what the older run would have; it supersedes it.
+  group: private-names-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 # No concurrency group. One with cancel-in-progress ended runs as cancelled, not failed, whenever a pull request
 # got two or more events inside a run's ~10 s: opening one and then editing its body twice is the usual shape. The
 # cancelled check run stays on the head commit beside the newer run's success, and anything that reads the head's

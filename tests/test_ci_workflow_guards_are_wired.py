@@ -241,9 +241,6 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that nightly-next-one's Release compile has its own step bound;
     # run it by hand after changing that step or the job's timeout.
     "tests/test_nightly_next_build_step_bound.py",
-    # lane = "manual" for the same rule. It runs decide's browser-import block from nightly.yml in node and
-    # checks the outputs the build and publish jobs read; run it by hand after changing that block.
-    "tests/test_nightly_next_notary_full_import.py",
     # lane = "manual" for the same rule (their tests/test-execution.toml entries say so: wiring them as
     # linux-guard reddened tooling-tests on every pull request). Run each by hand after changing what it reads:
     # .github/runners.json linux_sizes or a Blacksmith Linux runs-on (#30360);
@@ -428,8 +425,12 @@ def test_generated_manual_reasons_are_not_exemptions() -> None:
             assert registered_manual() == expected, (lane, reason)
 
 
+def unwired_guards() -> set[str]:
+    return workflow_guards() - invoked_by_workflows() - UNWIRED - registered_manual()
+
+
 def test_every_workflow_guard_is_run_by_a_workflow() -> None:
-    unwired = sorted(workflow_guards() - invoked_by_workflows() - UNWIRED - registered_manual())
+    unwired = sorted(unwired_guards())
     assert not unwired, (
         "these tests read .github/workflows/ but no workflow runs them, so the "
         "invariants they assert are not enforced:\n  "
@@ -450,7 +451,50 @@ def test_allowlist_does_not_outlive_its_entries() -> None:
         assert entry not in invoked, f"{entry} is wired now; drop it from UNWIRED"
 
 
+# A pull request that adds or changes a test fails here, on its own pull request: changed-tests.yml runs
+# `--changed PATHS_FILE` with the pull request's diff. The whole check above runs only in the CI guard group, which a
+# feat-cmux-next pull request does not start (cmux-next-guards.yml: full-ci and CI_GUARD_GROUP_ON_FULL_CI), so 57
+# unwired guards reached feat-cmux-next one pull request at a time and turned its push run red (cmux#80061).
+CHANGED_WORKFLOW = ROOT / ".github" / "workflows" / "changed-tests.yml"
+CHANGED_COMMAND = 'python3 tests/test_ci_workflow_guards_are_wired.py --changed "$RUNNER_TEMP/changed-tests-paths"'
+
+
+def changed_unwired(changed: list[str], unwired: set[str]) -> list[str]:
+    """The pull request's own unwired guards: the changed paths the whole check would name."""
+    return sorted({path.strip() for path in changed if path.strip()} & unwired)
+
+
+def test_changed_names_only_the_changes_own_guards() -> None:
+    unwired = {"tests/test_new_guard.py", "tests/test_base_debt.py"}
+    assert changed_unwired(["tests/test_new_guard.py\n", "README.md", ""], unwired) == ["tests/test_new_guard.py"]
+    assert changed_unwired(["tests/test_wired.py"], unwired) == []
+
+
+def test_pull_requests_run_the_changed_check() -> None:
+    text = CHANGED_WORKFLOW.read_text(encoding="utf-8")
+    assert CHANGED_COMMAND in text, f"{CHANGED_WORKFLOW.relative_to(ROOT)} must run: {CHANGED_COMMAND}"
+
+
+def check_changed(paths_file: str) -> int:
+    changed = Path(paths_file).read_text(encoding="utf-8").splitlines()
+    own = changed_unwired(changed, unwired_guards())
+    if own:
+        print("this change adds or edits tests that read .github/workflows/ but no workflow runs them:\n  "
+              + "\n  ".join(own)
+              + "\n\nAdd it to ci-guards.yml's \"Validate the workflow guards no step ran\" step (or ci/steps.toml), "
+              "or register it in tests/test-execution.d/ with lane = \"manual\" and a reason naming why.",
+              file=sys.stderr)
+        return 1
+    print("no test this change touches is an unwired workflow guard")
+    return 0
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--changed"] and len(sys.argv) == 3:
+    raise SystemExit(check_changed(sys.argv[2]))
+
 if __name__ == "__main__":
+    test_changed_names_only_the_changes_own_guards()
+    test_pull_requests_run_the_changed_check()
     test_background_manifest_discovery_keeps_registry_lanes()
     test_generated_manual_reasons_are_not_exemptions()
     test_every_workflow_guard_is_run_by_a_workflow()

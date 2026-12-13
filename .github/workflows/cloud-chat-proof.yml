@@ -1173,10 +1173,13 @@ jobs:
       # with its own floor (6 h, paused or idle only, the account's own machines), runs as the first thing the proof
       # does there, as the start matrix runs its sweep before its first row (cmuxterm-hq probe-leaks-what-it-creates).
       # A delete it could not do is a warning here and a red in the sweep's own workflow, never the proof's verdict.
+      # TOOLCHAIN_R2_ALL: proof-prod runs on the self-hosted Macs, which the restore skips by default (as proof-staging).
       - name: Restore pinned Bun 1.4.4 for the probe account sweep
         if: inputs.cleanup_machine == ''
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
       - name: Set up Bun for the probe account sweep
         if: inputs.cleanup_machine == ''

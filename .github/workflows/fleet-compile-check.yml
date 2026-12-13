@@ -56,13 +56,16 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 1
+          # Its own path, so a sparse tree never turns a reused full checkout in the workspace sparse
+          # (tests/test_ci_sparse_checkout_own_path.py).
+          path: fleet-client
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/deadline_http.py
       - name: Fetch the fleet client
-        uses: ./.github/actions/fleet-client
+        uses: ./fleet-client/.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       # Exit 0 is a pass, 1 a compile failure, anything else no verdict; only
