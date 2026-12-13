@@ -35,7 +35,7 @@ jobs:
             .github/actions/ci-infra-lay
             .github/actions/ci-infra-stable
       - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
-        uses: ./.github/actions/ci-infra-stable
+        uses: ./lay/.github/actions/ci-infra-stable
         with:
           pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
