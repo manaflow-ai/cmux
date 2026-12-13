@@ -30,7 +30,7 @@ test("Cloud release off keeps SSH targets and filters only the Cloud/local direc
   ];
   expect(moveTargetsForCloudRelease(targets, "local", false).map((target) => target.id)).toEqual(["local", "studio"]);
   expect(moveTargetsForCloudRelease(targets, "cloud", false).map((target) => target.id)).toEqual(["studio", "cloud-1"]);
-  expect(moveTargetsForCloudRelease(targets, "ssh", false)).toEqual(targets);
+  expect(moveTargetsForCloudRelease(targets, "ssh", false).map((target) => target.id)).toEqual(["local", "studio"]);
   expect(moveTargetsForCloudRelease(targets, "local", true)).toEqual(targets);
 });
 

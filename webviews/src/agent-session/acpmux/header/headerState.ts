@@ -68,8 +68,8 @@ export function moveTargetsForCloudRelease(
   chatKind: HeaderMoveTargetKind | undefined,
   cloudOn: boolean,
 ): readonly HeaderMoveTarget[] {
-  if (cloudOn || chatKind === undefined || chatKind === "ssh") return targets;
-  return targets.filter((target) => (chatKind === "local" ? target.kind !== "cloud" : target.kind !== "local"));
+  if (cloudOn || chatKind === undefined) return targets;
+  return targets.filter((target) => (chatKind === "cloud" ? target.kind !== "local" : target.kind !== "cloud"));
 }
 
 export interface HeaderWorkspace {
