@@ -238,7 +238,7 @@ export function CustomizeChecklistView({
                   data-customize-active-item={item.id}
                   aria-pressed="true"
                   disabled={locked}
-                  title={item.locked ?? item.detail ?? item.help ?? undefined}
+                  title={item.locked ?? (item.detail || item.help || undefined)}
                   key={item.id}
                   onClick={() => onToggle(item, false)}
                 >

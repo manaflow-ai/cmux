@@ -111,6 +111,25 @@ test("a library entry's switch runs `customize library off`", async () => {
   expect(toggle("library:night").getAttribute("aria-checked")).toBe("false");
 });
 
+test("active library and code overview chips turn their layers off", async () => {
+  const { mockLibraryWithExperiments } = await import("./mockLibrary");
+  await open({ library: mockLibraryWithExperiments() });
+  expect(active()).toContain("library:night");
+  expect(active()).toContain("library:pr-43543");
+
+  await click(card().querySelector('[data-customize-active-item="library:night"]')!);
+  await settle();
+  await click(card().querySelector('[data-customize-active-item="library:pr-43543"]')!);
+  await settle();
+
+  expect(page!.provider.libraryRuns).toEqual([
+    { verb: "off", name: "night" },
+    { verb: "off", name: "pr-43543" },
+  ]);
+  expect(active()).not.toContain("library:night");
+  expect(active()).not.toContain("library:pr-43543");
+});
+
 test("every other switch is collapsed under All Switches; opening it shows the managed key locked", async () => {
   await open();
   const opener = group("all")!.querySelector<HTMLButtonElement>(".checklist-toggle-all")!;
