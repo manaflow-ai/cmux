@@ -230,6 +230,8 @@ extension WorkspaceSync {
     ///
     /// The changes made while the pages were read come after them, as one catch-up from the cursor
     /// the first page gave (`since: {epoch, seq}`), merged into the joined tree (``mergeCatchUp(joined:catchUp:snapshotRevision:)``).
+    /// With `catchUpLater` (a bind's read, which a refresh follows at once) the read ends at its last
+    /// page instead, and the joined tree keeps that cursor for the refresh's catch-up.
     ///
     /// A daemon keeps a snapshot for a short while after its last page: a page it no longer holds
     /// (`snapshot_expired`) starts the read again from a new snapshot, at most `wholeListAttempts`
@@ -375,6 +377,12 @@ extension WorkspaceSync {
             // catch-up says nothing changed since.
             let joined: Data = start.joined(rows)
             guard let epoch = start.epoch, let seq = start.seq else { return joined }
+            // A bind's read ends here: the tree keeps the place the snapshot's first page gave, and the
+            // refresh that follows the bind asks what changed past it (`WorkspaceSync.catchUp`). Asked
+            // here, a large catch-up held every row back: after the Mac's daemon restarted, 254 KB of
+            // rows that changed while it restored them took 18 to 46 s on the bound channel, after 7 s
+            // of pages (2026-12-13).
+            if catchUpLater { return start.joined(rows, place: (epoch, seq)) }
             let since: [String: Any] = ["epoch": epoch, "seq": seq]
             let asked: [String: Any] = ["since": since, "limit": wholeListPageLimit]
             let catchUpParams: Data = try JSONSerialization.data(withJSONObject: asked)
@@ -661,7 +669,9 @@ extension WorkspaceSync {
 
         /// This page's reply holding `rows`, each workspace once (by `key`, else `id`), as a whole
         /// tree: with `treeRevision` when the pages were all read at it, else with none.
-        func joined(_ rows: [[String: Any]], treeRevision: String? = nil) -> Data {
+        /// With `place` (the snapshot's cursor, its first page's `epoch` and `seq`), the tree keeps it:
+        /// the rows are the Mac's as of that place, and the next catch-up starts from it.
+        func joined(_ rows: [[String: Any]], treeRevision: String? = nil, place: (epoch: String, seq: Int)? = nil) -> Data {
             var seen: Set<String> = []
             var unique: [[String: Any]] = []
             unique.reserveCapacity(rows.count)
@@ -674,6 +684,10 @@ extension WorkspaceSync {
             fields["workspaces"] = unique
             for key in ["next", "total", "tree_revision", "page_tree_revision", "snapshot", "epoch", "seq"] { fields.removeValue(forKey: key) }
             if let treeRevision { fields["tree_revision"] = treeRevision }
+            if let place {
+                fields["epoch"] = place.epoch
+                fields["seq"] = place.seq
+            }
             var whole = object
             if wrapped { whole["data"] = fields } else { whole = fields }
             return (try? JSONSerialization.data(withJSONObject: whole)) ?? Data()
