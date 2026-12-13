@@ -765,6 +765,7 @@ test("a pick and a Retry send the queue and draft the page holds then", async ()
 
 test("Cloud release off blocks transfer actions but keeps Cancel available", () => {
   setExperimentSwitches({ cloudRelease: false });
+  setHeaderState({ place: { ...PLACES.moving, move: MOVES.failed } });
   installDom();
   const calls: unknown[] = [];
   (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
@@ -783,6 +784,26 @@ test("Cloud release off blocks transfer actions but keeps Cancel available", () 
   list.cancelEvacuate();
   list.setMode("s-1", "local");
   expect(calls).toEqual([{ id: "chatMove.cancel", session: "s-1" }, { id: "cloudEvacuate.cancel" }]);
+});
+
+test("Cloud release off keeps no-op Local and Auto place picks available", () => {
+  setExperimentSwitches({ cloudRelease: false });
+  setHeaderState({ place: PLACES.local });
+  installDom();
+  const calls: unknown[] = [];
+  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
+    "action.run": (params: unknown) => {
+      calls.push(params);
+      return Promise.resolve();
+    },
+  };
+  const place = placeActions("s-1");
+  place.setMode("local");
+  place.setMode("auto");
+  expect(calls).toEqual([
+    { id: "chatPlace.set", mode: "local", session: "s-1" },
+    { id: "chatPlace.set", mode: "auto", session: "s-1" },
+  ]);
 });
 
 test("place.autosize is Rust's rows, oldest first, a malformed row dropped and none at all undefined", () => {

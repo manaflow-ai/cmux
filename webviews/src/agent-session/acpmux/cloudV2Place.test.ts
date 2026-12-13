@@ -51,8 +51,8 @@ test("Cloud release off blocks bridge place and retry operations", async () => {
   setExperimentSwitches({ cloudRelease: false });
   setCloudV2Chat("c1", { onBridge: false });
   setCloudV2Move("c1", { kind: "move", state: "failed", startedMs: 1 });
-  expect(await cloudV2SetMode("c1", "cloud")).toBe(false);
-  expect(await cloudV2Retry("c1")).toBe(false);
+  expect(await cloudV2SetMode("c1", "cloud")).toBe(true);
+  expect(await cloudV2Retry("c1")).toBe(true);
   expect(moved).toEqual([]);
 });
 

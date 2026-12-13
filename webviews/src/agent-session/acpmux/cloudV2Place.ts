@@ -211,15 +211,21 @@ export function cloudV2PlaceOf(
 /// A place pick as the bridge's: Local brings the chat back, Cloud moves it, Auto is the moved chat's AutoCloud.
 /// False when Cloud v2 is off or the move is not its own; the caller then asks the app.
 export async function cloudV2SetMode(session: string, mode: PlaceMode): Promise<boolean> {
-  if (!releaseFlagOn("cloudRelease")) return false;
   const v2 = cloudV2Mover();
   if (!v2) return false;
+  const chat = chats.get(session);
+  if (
+    !releaseFlagOn("cloudRelease") &&
+    mode !== "auto" &&
+    ((chat?.onBridge !== true && mode === "cloud") ||
+      (chat?.onBridge === true && (chat.moved?.place ?? "cloud") !== mode))
+  )
+    return true;
   if (mode === "auto") {
     if (!chats.get(session)?.onBridge) return false;
     await v2.policy(session, "auto");
     return true;
   }
-  const chat = chats.get(session);
   // Leaving AutoCloud for a fixed place is the policy's; the bridge brings the chat back itself when it must.
   if (chat?.onBridge && chat.moved?.policy === "auto") {
     await v2.policy(session, mode === "local" ? "here" : "cloud");
@@ -230,9 +236,9 @@ export async function cloudV2SetMode(session: string, mode: PlaceMode): Promise<
 
 /// Retry of the page's failed move; false when there is none (the app's Retry runs then).
 export async function cloudV2Retry(session: string): Promise<boolean> {
-  if (!releaseFlagOn("cloudRelease")) return false;
   const v2 = cloudV2Mover();
   const move = moves.get(session);
   if (!v2 || move?.state !== "failed") return false;
+  if (!releaseFlagOn("cloudRelease")) return true;
   return v2.move(move.kind, session);
 }

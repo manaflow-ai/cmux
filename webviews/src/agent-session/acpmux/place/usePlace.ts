@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { callNative } from "../callNative";
-import { cloudV2Mover, cloudV2Retry, cloudV2SetMode } from "../cloudV2Place";
+import { cloudV2Mover, cloudV2PlaceOf, cloudV2Retry, cloudV2SetMode } from "../cloudV2Place";
 import { sayActionRefusal } from "../actionRefusal";
-import { useHeaderState } from "../header/headerState";
+import { cloudReleaseAllowsMove, headerState, useHeaderState } from "../header/headerState";
 import { translate } from "../i18n";
 import type { PlaceMode } from "./placeModel";
 import { releaseFlagOn } from "../../../experiments/releaseFlags";
@@ -41,6 +41,14 @@ export interface PlaceClaims {
   readonly hasDraft: boolean;
 }
 
+function placeKind(place: ReturnType<typeof cloudV2PlaceOf>): "local" | "cloud" | undefined {
+  return place?.at === "local" || place?.at === "cloud" ? place.at : undefined;
+}
+
+function modeKind(mode: PlaceMode): "local" | "cloud" | undefined {
+  return mode === "local" || mode === "cloud" ? mode : undefined;
+}
+
 /// The calls bound to `session`: the app runs them only while its tab still shows that chat. A place
 /// pick and a Retry send `claims()` (chatPlace.set, chatMove.retry take `queued` and `hasDraft`).
 export function placeActions(session: string, say?: (text: string) => void, claims?: () => PlaceClaims): PlaceActions {
@@ -50,6 +58,7 @@ export function placeActions(session: string, say?: (text: string) => void, clai
   };
   const run = (payload: Record<string, unknown>) => void callNative("action.run", { ...payload, session }).catch(fail);
   const carried = () => (claims ? { ...claims() } : {});
+  const currentPlace = () => cloudV2PlaceOf(headerState().place, session, false);
   // Cloud v2 (cloudV2Place.ts): the bridge moves chats, so a pick or a Retry is asked of it first; one that is not
   // its own (Cloud v2 off, the app's own Cloud chat) is the app's as before.
   // `payload` is read at the pick (the queue and draft as they are then), and with Cloud v2 off the app is asked
@@ -65,7 +74,7 @@ export function placeActions(session: string, say?: (text: string) => void, clai
   };
   return {
     setMode: (mode) => {
-      if (!releaseFlagOn("cloudRelease")) {
+      if (!cloudReleaseAllowsMove(placeKind(currentPlace()), modeKind(mode), releaseFlagOn("cloudRelease"))) {
         blocked();
         return;
       }
@@ -74,7 +83,8 @@ export function placeActions(session: string, say?: (text: string) => void, clai
     setPriority: (priority) => run({ id: "chatPriority.set", priority }),
     cancel: () => run({ id: "chatMove.cancel" }),
     retry: () => {
-      if (!releaseFlagOn("cloudRelease")) {
+      const move = currentPlace()?.move;
+      if (!releaseFlagOn("cloudRelease") && (move?.direction === "toCloud" || move?.direction === "toLocal")) {
         blocked();
         return;
       }
