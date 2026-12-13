@@ -155,7 +155,7 @@ const { JUMP_LATEST } = await import("../transcriptSelectors");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { FIELD_GROWTH_EVENT, markGrowthPending } = await import("../composer/fieldGrowthEvent");
 const { foldMotion, foldMs } = await import("../conversation/fold");
-const { HELD_RISE_QUIET_MS } = await import("./listDockMotion");
+const { HELD_RISE_QUIET_MS, watchDockMotion } = await import("./listDockMotion");
 const { pageLanes } = await import("../schedule");
 
 afterAll(async () => {
@@ -402,16 +402,19 @@ describe("growth that needs the room rendered", () => {
     };
   }
   const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const nextGrowthTask = async () => {
+    await nextFrame();
+    await nextTask();
+  };
 
   for (const follows of [true, false]) {
     test(`${follows ? "a short followed chat" : "a scrolled-up chat"} renders after the growth observer yields`, async () => {
       const chat = watch(follows);
       try {
         fieldGrows(chat.stack.field, 62);
-        await Promise.resolve();
         chat.motion.resized();
         expect(chat.measured).toEqual([]);
-        await nextTask();
+        await nextGrowthTask();
         expect(chat.measured).toEqual([22]);
       } finally {
         chat.stop();
@@ -424,10 +427,9 @@ describe("growth that needs the room rendered", () => {
     try {
       fieldGrows(chat.stack.field, 62);
       fieldGrows(chat.stack.field, 84);
-      await Promise.resolve();
       fieldGrows(chat.stack.field, 106);
       expect(chat.measured).toEqual([]);
-      await nextTask();
+      await nextGrowthTask();
       expect(chat.measured).toEqual([66]);
     } finally {
       chat.stop();
@@ -439,7 +441,7 @@ describe("growth that needs the room rendered", () => {
       const chat = watch();
       try {
         fieldGrows(chat.stack.field, 62);
-        if (!beforeFrame) await nextTask();
+        if (!beforeFrame) await nextFrame();
         chat.motion.stop();
         await nextTask();
         expect(chat.measured).toEqual([]);
@@ -552,7 +554,6 @@ for (const list of ["shipped", "anchored", "tanstack"] as const) {
           fieldGrows(field, 62);
           fieldGrows(field, 84);
           chat.stack.hear();
-          await Promise.resolve();
           expect(reads).toBe(0);
           expect(plays.list).toEqual([]);
           // The field's animation advances before the deferred callback. Its original start still
