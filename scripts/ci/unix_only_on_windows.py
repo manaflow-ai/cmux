@@ -780,9 +780,7 @@ def _path_groups(code: str, at: int) -> list[list[str]]:
         while k < len(code) and code[k].isspace():
             k += 1
         if k < len(code) and code[k] == "{":
-            # The closing brace itself (_match_brace returns just past it), so the last entry
-            # ends before it: `{self, tree}` reads `tree`, not `tree}`.
-            close = _match_brace(code, k) - 1
+            close = _match_brace(code, k)
             out = []
             depth = 0
             start = k + 1

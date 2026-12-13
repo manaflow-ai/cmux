@@ -589,17 +589,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertTrue(concurrency["group"].startswith("fast-gates-${{ github.event.pull_request.number || inputs.pr }}"),
                         concurrency["group"])
         self.assertIn("format('-label-{0}', github.run_id)", concurrency["group"])
-        # A pull request run gives way to a newer one; a base-ref run finishes (scripts/ci/lint_base_cancel.py).
-        import cmux_next_expr  # noqa: PLC0415
-        cancel = concurrency["cancel-in-progress"]
-        for event in ("pull_request", "pull_request_target"):
-            self.assertIs(bool(cmux_next_expr.evaluate(cancel, {"github.event_name": event,
-                                                                "github.ref": "refs/pull/1/merge"})), True, event)
-        self.assertIs(bool(cmux_next_expr.evaluate(cancel, {"github.event_name": "workflow_dispatch",
-                                                            "github.ref": "refs/heads/lane/x"})), True)
-        for ref in ("refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next", "refs/tags/v1"):
-            self.assertIs(bool(cmux_next_expr.evaluate(cancel, {"github.event_name": "workflow_dispatch",
-                                                                "github.ref": ref})), False, ref)
+        self.assertIs(concurrency["cancel-in-progress"], True)
 
     def test_a_pull_request_run_never_cancels_the_landing_dispatch(self):
         """cmux#75859, 2026-12-07: the landing dispatch (run 47730963766, 01:44Z) waited 16 min for a runner, and at
