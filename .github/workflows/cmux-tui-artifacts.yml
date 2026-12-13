@@ -1173,12 +1173,9 @@ jobs:
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - *repair-sparse-checkout-step
 
-      # Both checkouts above run only for an owner (owner_run_id), so with none there is no
-      # .github/actions/ci-infra-lay to run and the wait step reads no scripts/ci: run 49117885839's
-      # job failed here ("Can't find 'action.yml'") and the feat-cmux-next publisher went red.
+      # The owner observation also runs when there is no owner_run_id and both checkouts skip.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: needs.tree-preflight.outputs.owner_run_id != ''
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: scripts/ci
       - name: Wait for the owning tree publisher
