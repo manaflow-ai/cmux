@@ -148,7 +148,7 @@ struct PageFactory {
             ?? PageWebView(descriptor: .settings, routes: routes, route: route, options: Self.settingsEngineOptions,
                            surface: .settings, dynamicResources: dynamicResources) else { return nil }
         native.anchor = { [weak page] in page }
-        page.onOpenExternal = { [weak services, weak page] url in
+        page.onOpenExternal = { [weak services, weak page] (url: URL) in
             guard let page else { return }
             if SettingsModelKeyPages.contains(url), let services {
                 _ = DefaultBrowserSignIn.open(url) { services.linkOpener.openSignInPage(url, beside: page) }
