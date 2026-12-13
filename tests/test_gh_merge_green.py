@@ -171,6 +171,14 @@ class FakeGitHub:
         self.logs[30] = test_log() if same_base else test_log(ISSUE.replace("Timeout waiting for load", "Unexpected result"))
 
 
+class ScriptSyntaxRegression(unittest.TestCase):
+    def test_gh_merge_green_parses(self):
+        # 2026-12-13: three merges died on "syntax error near unexpected token `('" from an edited gh-merge-green;
+        # no test parsed the script, so a broken copy could ship. bash -n reads it without running it.
+        result = subprocess.run(["bash", "-n", str(ROOT / "scripts/gh-merge-green")], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class MainFixEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.gh = FakeGitHub()
