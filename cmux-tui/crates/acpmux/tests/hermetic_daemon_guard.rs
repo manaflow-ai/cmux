@@ -35,7 +35,7 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
     let bin = "daemon_env::bin()";
     let allowed = [
         // Compares the daemon's own directory; starts nothing.
-        ("stand_in_tests/chief_builtin_presets.rs", "std::fs::canonicalize(daemon_env::bin())"),
+        ("stand_in_harnesses/chief_builtin_presets.rs", "std::fs::canonicalize(daemon_env::bin())"),
         // The agent host launcher: its stand-in child gets the hermetic
         // `SpawnSpec.env` (the host process itself only runs that child).
         ("agent_host.rs", "HostLauncher { exe: daemon_env::bin().into()"),
@@ -73,7 +73,7 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         // Machine A's send relay scripts: the hermetic daemon A (started by `cli`, which calls
         // `apply`) runs them, so the acpmux they start inherits its environment.
         (
-            "stand_in_tests/cross_host_send_cli.rs",
+            "stand_in_remote/cross_host_send_cli.rs",
             "let exe = daemon_env::sh_quote(daemon_env::bin().display());",
         ),
         // The session tail's default binary, or a base build for a before/after; it starts
