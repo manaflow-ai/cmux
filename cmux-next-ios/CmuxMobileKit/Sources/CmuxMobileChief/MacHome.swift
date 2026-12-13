@@ -461,7 +461,7 @@ public final class MacHomeFeed {
             let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
                                              movies: .over(files),
                                              keptScope: ChiefAttachmentBytes.scope(accountID: accountID(), macID: macID),
-                                             bytesChannel: ChiefDaemonBackend.bytesChannel(on: link))
+                                             bytesChannel: ChiefDaemonBackend.bytesChannel(on: link), shown: .on(link))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.
