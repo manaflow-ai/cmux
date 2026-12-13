@@ -129,6 +129,78 @@ import Testing
         #expect(opener.tabs.count == StreamedBrowserModel.maxStallReconnects + 2)
     }
 
+    /// One decoded picture reaches the model, as the decoder reports it.
+    func picture(_ model: StreamedBrowserModel) async {
+        let frames = model.meter.frames
+        model.decoder.shown(.init(frame: 1, latencyMicros: nil, decodeMicros: 900, bytes: 4_000, width: 804, height: 1_328))
+        await until { model.meter.frames > frames }
+    }
+
+    /// The rig's 2026-12-13 freeze (reports/latency-20261211/verify/T3/FINDING-mirror-frozen-after-20s-stalls.txt):
+    /// the Mac was unreachable for 20 s four times, 12 s apart. Each time the stream opened again
+    /// and drew; the fourth time the page gave up for good ("This page stopped responding."),
+    /// because a reconnect was forgiven only after 20 s of picture. A reconnect that brought the
+    /// picture back worked: it is the link that stalled, not the page.
+    @Test func aPageWhoseReconnectsBringThePictureBackKeepsReconnecting() async throws {
+        let (model, opener) = try await shownPage()
+        await picture(model)
+        let rounds = StreamedBrowserModel.maxStallReconnects + 3
+        for round in 1...rounds {
+            opener.sink("s7")?.browserClosed(code: "stalled", reason: "")
+            await until { opener.tabs.count == round + 1 }
+            try #require(opener.tabs.count == round + 1, "stall \(round) opens the stream again")
+            #expect(model.phase == .waiting(StreamedBrowserModel.reconnectingText))
+            #expect(!model.canReopen)
+            await settle()
+            opener.sink("s7")?.browserMessage(Data(#"{"t":"welcome","caps":["input.service"]}"#.utf8))
+            await settle()
+            await picture(model)
+            #expect(model.phase == .live)
+        }
+    }
+
+    /// The watchdog's own reopen (no picture 16 s after the last one) is the same reconnect.
+    @Test func theWatchdogsReopenIsForgivenByThePictureItBrings() async throws {
+        let (model, opener) = try await shownPage()
+        await picture(model)
+        var now = ContinuousClock.now
+        let rounds = StreamedBrowserModel.maxStallReconnects + 2
+        for round in 1...rounds {
+            model.checkStall(at: now + .seconds(11))
+            model.checkStall(at: now + .seconds(15))
+            model.checkStall(at: now + .seconds(18))
+            await until { opener.tabs.count == round + 1 }
+            try #require(opener.tabs.count == round + 1, "stall \(round) opens the stream again")
+            await settle()
+            opener.sink("s7")?.browserMessage(Data(#"{"t":"welcome","caps":["input.service"]}"#.utf8))
+            await settle()
+            await picture(model)
+            #expect(model.phase == .live)
+            now = ContinuousClock.now
+        }
+    }
+
+    /// A stream that ended shows no rate: the overlay's last second of numbers is not a live one.
+    @Test func aPageThatGaveUpShowsNoFrameRate() async throws {
+        let (model, opener) = try await shownPage()
+        await picture(model)
+        #expect(model.meter.fps == 1)
+        for round in 1...StreamedBrowserModel.maxStallReconnects {
+            opener.sink("s7")?.browserClosed(code: "stalled", reason: "")
+            await until { opener.tabs.count == round + 1 }
+            #expect(model.meter.fps == 0, "a stream being opened again draws nothing")
+            await settle()
+            opener.sink("s7")?.browserMessage(Data(#"{"t":"welcome","caps":["input.service"]}"#.utf8))
+            await settle()
+        }
+        opener.sink("s7")?.browserClosed(code: "stalled", reason: "")
+        await settle()
+        #expect(model.canReopen)
+        #expect(model.meter.fps == 0)
+        #expect(model.meter.kbps == 0)
+        #expect(model.meter.width == 804, "the picture's size stays: the held frame is still that size")
+    }
+
     /// The rig's 05:02:31 hang: the Mac's browser host crashed, hostd ended
     /// the stream (`eof`) while the link stayed up, and the shown page waited
     /// for a new link that never came ("Reconnecting to the Mac…" for good).
