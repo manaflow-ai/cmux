@@ -44,6 +44,9 @@
 //!   ([`end_hold`]). None waits for a class deadline, so a job's end wakes its owner within
 //!   seconds.
 
+#[path = "bg_task_watch.rs"]
+pub(super) mod task_watch;
+
 use super::bg_tasks::{bg_generation, bg_view};
 use super::*;
 use crate::bg_run::{self, Record};
@@ -92,37 +95,6 @@ impl Hub {
                 .map_or(0, |at| u64::try_from(at.as_millis()).unwrap_or(u64::MAX));
             end.saturating_sub(sent) < POLL_WINDOW_MS
         })
-    }
-
-    /// Watches task `record` of folder `dir` and, once its runner is gone, logs its ended row in
-    /// the process registry (`bg_registry.rs`) and sends its end to its chat ([`Hub::bg_notify`],
-    /// a task with `notify`). Outside a runtime it watches nothing.
-    pub(super) fn bg_watch(self: &Arc<Self>, dir: &Path, record: &Record) {
-        let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
-        let lock = bg_run::lock_path(dir, &record.id);
-        let (dir, id) = (dir.to_owned(), record.id.clone());
-        let session = record.session_id.clone();
-        // Weak: a watch never keeps a dropped hub alive, and a dropped hub sends nothing.
-        let hub = Arc::downgrade(self);
-        let owner = Arc::as_ptr(self) as usize;
-        // A stopping hub sends nothing (`bg_notify`), so it no longer holds the watch.
-        let alive = hub.clone();
-        let alive = move || alive.upgrade().is_some_and(|h| !h.stopping.load(Ordering::SeqCst));
-        watcher().watch(lock, owner, record.session_id.clone(), alive, move || {
-            handle.spawn(async move {
-                if let Some(hub) = hub.upgrade() {
-                    // Off the runtime's workers: a publish takes its chat's lock, writes the log,
-                    // and waits to try again when the log refused the end (`bg_registry.rs`).
-                    let ended = hub.clone();
-                    let (d, s, i) = (dir.clone(), session.clone(), id.clone());
-                    let _ = tokio::task::spawn_blocking(move || {
-                        ended.bg_ended_until_logged(&d, &s, &i)
-                    })
-                    .await;
-                    hub.bg_notify(&dir, &session, &id).await;
-                }
-            });
-        });
     }
 
     /// Stops watching the tasks of chat `session_id` (it is purged): their ends go nowhere, and
@@ -562,6 +534,48 @@ fn orphan_display(orphan: bool, wrote: bool, notice: &Value) -> Option<&'static 
     Some(if ok && !wrote { "none" } else { "line" })
 }
 
+/// The command sends its stdout to a file: an unquoted `>` or `>>` (also `1>`, `&>`), not an fd
+/// copy (`2>&1`, `>&2`) and not stderr alone (`2>`). Read, never run; a quoted `>` is text.
+fn stdout_to_file(command: &str) -> bool {
+    let cs: Vec<char> = command.chars().collect();
+    let mut quote: Option<char> = None;
+    let mut i = 0;
+    while let Some(&c) = cs.get(i) {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' {
+                    i += 1;
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '\\' => i += 1,
+                '>' => {
+                    let before = i.checked_sub(1).and_then(|j| cs.get(j)).copied();
+                    let after = cs.get(i + 1).copied();
+                    let after2 = if after == Some('>') { cs.get(i + 2).copied() } else { after };
+                    let other_fd = before.is_some_and(|b| b.is_ascii_digit() && b != '1')
+                        && i.checked_sub(2)
+                            .and_then(|j| cs.get(j))
+                            .is_none_or(|p| p.is_whitespace());
+                    if after2 != Some('&')
+                        && !other_fd
+                        && before != Some('>')
+                        && before != Some('<')
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The message's body: the task's id and command, and its last [`NOTICE_LINES`] lines; and
 /// whether the task wrote any output.
 fn notice_body(dir: &Path, record: &Record) -> (String, bool) {
@@ -576,7 +590,11 @@ fn notice_body(dir: &Path, record: &Record) -> (String, bool) {
     let tail = lines.get(from..).unwrap_or_default();
     let mut body = format!("Task {}: {}", record.id, bg_run::label(None, &record.command));
     if tail.is_empty() {
-        body.push_str("\nIt wrote no output.");
+        // A command that sent its stdout to a file wrote its output there: "wrote no output"
+        // says the opposite of what it did, and the command line in this body already shows where.
+        if !stdout_to_file(&record.command) {
+            body.push_str("\nIt wrote no output.");
+        }
     } else {
         body.push_str(&format!("\nLast {} lines of its output:\n", tail.len()));
         body.push_str(&tail.join("\n"));
@@ -643,6 +661,8 @@ struct Watch {
     /// Whether the hub that watched still runs (not dropped, not stopping).
     alive: Box<dyn Fn() -> bool + Send>,
     end: Box<dyn FnOnce() + Send>,
+    /// Created only for a task with a waiting tool call. Dropped when its watch ends.
+    completion: Option<tokio::sync::watch::Sender<()>>,
     /// Its close watch; none: the thread probes it each tick.
     #[cfg(target_os = "linux")]
     close: Option<inotify::WatchDescriptor>,
@@ -743,6 +763,12 @@ fn wait_for_close(
 }
 
 impl Watcher {
+    fn subscribe(&self, path: &Path, owner: usize) -> Option<tokio::sync::watch::Receiver<()>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let watch = state.watches.get_mut(path).filter(|watch| watch.owner == owner)?;
+        Some(watch.completion.get_or_insert_with(|| tokio::sync::watch::channel(()).0).subscribe())
+    }
+
     /// Calls `end` once nothing holds the lock at `path` (a missing file holds nothing: at once).
     fn watch(
         &self,
@@ -784,6 +810,7 @@ impl Watcher {
                 session,
                 alive: Box::new(alive),
                 end: Box::new(end),
+                completion: None,
                 #[cfg(target_os = "linux")]
                 close,
             };
@@ -913,6 +940,15 @@ mod tests {
         let (body, wrote) = notice_body(dir.path(), &quiet);
         assert!(!wrote);
         assert!(body.ends_with("It wrote no output."));
+        assert!(stdout_to_file("make test > log 2>&1; echo done"));
+        assert!(stdout_to_file("make test >> log"));
+        assert!(stdout_to_file("make test &> log"));
+        assert!(stdout_to_file("make test 1> log"));
+        assert!(!stdout_to_file("make test 2>&1"));
+        assert!(!stdout_to_file("make test 2> err.log"));
+        assert!(!stdout_to_file("make test >&2"));
+        assert!(!stdout_to_file("echo 'a > b'"));
+        assert!(!stdout_to_file("sleep 5"));
     }
 
     /// A task end whose subagent ended draws nothing when it went well with no output, one quiet

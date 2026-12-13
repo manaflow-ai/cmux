@@ -338,10 +338,15 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
 
     /// Printable keys typed before a page could take them, and the page
     /// (focus, readiness id) they wait for and one delivering now.
-    var typeAhead = TypeAheadQueue()
+    /// How long keys typed into a page that cannot take them yet wait for it (its queue and its park). A new tab's
+    /// field reports ready in one render when the machine is idle, but takes seconds while it is busy, and the keys
+    /// typed meanwhile were dropped at 2 s (Leo, 2026-12-12: "when i open a new tab under load sometimes my first
+    /// typed characters get lost").
+    nonisolated static let typeAheadWait: Duration = .seconds(8)
+    var typeAhead = TypeAheadQueue(maxAge: KeyRouter.typeAheadWait)
     var typeAheadFocus: TypeAheadWait?
     var deliveringTypeAhead: String?
-    lazy var parkedTyping = ParkedTyping(router: self) // text for a New Tab page that its pane no longer shows
+    lazy var parkedTyping = ParkedTyping(router: self, limit: KeyRouter.typeAheadWait) // text for a New Tab page that its pane no longer shows
     var typeAheadTail = TypeAheadTail<HeldTypeAheadKey>() // Return and the keys after it, waiting behind a page's queued text
     /// The New Tab action owns this buffer before a cold page has a readiness object.
     lazy var newTabInputCoordinator = NewTabInputCoordinator(router: self)

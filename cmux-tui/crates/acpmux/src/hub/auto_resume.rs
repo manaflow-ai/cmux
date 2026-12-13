@@ -379,6 +379,8 @@ pub(super) struct CutTurn<'a> {
     pub prompt_id: &'a str,
     pub turn_id: &'a str,
     pub control: Control,
+    /// The phone served as the app that sent its Local prompt, whose continuation it is; else None.
+    pub device: Option<&'a str>,
     pub trust_gate: bool,
     pub error: &'a str,
     pub not_before: Option<u64>,
@@ -970,7 +972,7 @@ impl Hub {
         let (root, turn_id, error) =
             (root.to_owned(), cut.turn_id.to_owned(), cut.error.to_owned());
         let (control, trust_gate, not_before) = (cut.control, cut.trust_gate, cut.not_before);
-        let from = cut.from.map(str::to_owned);
+        let (from, device) = (cut.from.map(str::to_owned), cut.device.map(str::to_owned));
         let slash = cut.slash.map(str::to_owned);
         let (hub, session) = (self.clone(), session.clone());
         // Off the turn's path: the turn lock is still held here.
@@ -1041,6 +1043,7 @@ impl Hub {
             msg.set("delayMs", json!(delay));
             msg.set("error", json!(error));
             msg.set("control", json!(control.as_str()));
+            msg.set("phoneAsApp", hub.phone_record(control, device.as_deref()));
             msg.set("trustGate", json!(trust_gate));
             msg.set("notBefore", json!(not_before));
             if parked {
@@ -1074,28 +1077,18 @@ impl Hub {
                 return;
             };
             if set {
-                // Its wait may shorten the chat's idle period (`idle_governor.rs`): the reaper
-                // takes the new deadline.
+                // Its wait may shorten the chat's idle period: the reaper takes the new deadline
+                // (`idle_governor.rs`). Its phone's Full access ending ends it (`phone_sweep.rs`).
                 hub.idle_wake.notify_one();
+                hub.phone_wait(&session, control, device.as_deref(), &wake);
                 hub.wait_retry(&session, &turn_id, reason, next_at, &wake).await;
-                let cut = CutTurn {
-                    from: from.as_deref(),
-                    prompt_id: &root,
-                    turn_id: &turn_id,
-                    control,
-                    trust_gate,
-                    error: &error,
-                    not_before: None,
-                    slash: slash.as_deref(),
-                };
-                hub.resume_or_compact(&session, cut, attempt, Some((wake, reason))).await;
-                return;
             }
             let cut = CutTurn {
                 from: from.as_deref(),
                 prompt_id: &root,
                 turn_id: &turn_id,
                 control,
+                device: device.as_deref(),
                 trust_gate,
                 error: &error,
                 not_before: None,
@@ -1867,6 +1860,10 @@ impl Hub {
                 self.lift_rate_hold(session, why);
             }
         };
+        // Again: a compaction's continuation comes here straight, and nothing awaits to the fold.
+        if let Some(e) = self.phone_as_app_ended(cut.control, cut.device) {
+            return self.phone_continuation_ended(session, &cut, attempt, &e, rate);
+        }
         let fired_gen = match self.fire_pending(session, cut_turn) {
             Ok(fired_gen) => fired_gen,
             // Stop or close took it, or a newer turn replaced it.
@@ -1926,6 +1923,7 @@ impl Hub {
             resend: true,
             control: cut.control,
             trust_gate: cut.trust_gate,
+            full_access_device: cut.device.map(str::to_owned),
             provenance: Some(provenance),
             after_turn: Some(cut_turn.to_owned()),
             fired: Some(fired_gen),

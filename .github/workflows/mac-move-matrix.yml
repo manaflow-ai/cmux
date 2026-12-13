@@ -80,7 +80,11 @@ jobs:
   # client, named so (cloud-move-matrix.yml).
   matrix-fleet:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 220
     steps:
       - name: Start from a clean checkout
@@ -96,6 +100,8 @@ jobs:
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
+            /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -103,6 +109,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Move a stub session Mac to Mac and back
+        id: matrix
         env:
           CLIENT_AT: ${{ inputs.client_at }}
           BUILD: ${{ inputs.build }}
@@ -218,6 +225,14 @@ jobs:
           status="$(cat "$out/driver/status")"
           md="$(find "$out/driver" -name matrix.md | head -1)"
           if [[ -n "$md" ]]; then cat "$md" >> "$GITHUB_STEP_SUMMARY"; else grep -E '^MMM ' "$out"/*/step.log >> "$GITHUB_STEP_SUMMARY" || true; fi
+          # A step whose worker went away (lease lost, worker lost) failed on the machine, not the commit: the
+          # client exits 1 for it too. It ends this step green and fails the infra fault step below, so it is
+          # never counted as a product failure (run 48796016727 called a lost lease "a product step failed").
+          if [[ "$status" != 0 ]] && fault="$(python3 -I scripts/measure/fleet_step_verdict.py "$out"/*/step.log)"; then
+            echo "Mac to Mac move matrix: infra fault, $fault" >> "$GITHUB_STEP_SUMMARY"
+            echo "host_fault=$fault" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$status" in
             0) echo "Mac to Mac move matrix passed" >> "$GITHUB_STEP_SUMMARY" ;;
             1) echo "::error::Mac to Mac move matrix: a move or a reply failed (exit 1)" ;;
@@ -225,6 +240,14 @@ jobs:
             *) echo "::error::Mac to Mac move matrix: the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
+
+      - name: "infra fault: a fleet host lost the step"
+        if: steps.matrix.outputs.host_fault != ''
+        env:
+          FAULT: ${{ steps.matrix.outputs.host_fault }}
+        run: |
+          echo "::error title=infra fault::Mac to Mac move matrix: $FAULT"
+          exit 3
 
       - name: Upload the report
         if: always()

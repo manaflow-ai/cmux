@@ -6,6 +6,7 @@
 
 use super::checkpoint::{Checkpoint, FoldInputs, Folds, UNSTARTED};
 use super::*;
+use crate::hub::{stalled_turn::TurnProgress, tap};
 use crate::store::RecordHead;
 use crate::subagents::SubagentTree;
 use std::collections::{HashMap, HashSet};
@@ -821,7 +822,7 @@ impl WorkFold {
                 let field =
                     |k: &str| e.msg.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
                 // A carried turn raised to Web before its start was logged keeps it.
-                let raised = work.carry_next.as_ref().is_some_and(|(_, next)| {
+                let raised = work.carry_next.as_ref().is_some_and(|(_, next, _)| {
                     next.get("turnId") == e.msg.get("turnId")
                         && next.get("control").and_then(Value::as_str) == Some("web")
                 });
@@ -848,7 +849,7 @@ impl WorkFold {
                 work.turn_carried = e.msg.get("carried").is_some_and(|c| !c.is_null());
                 work.carry_next = None;
                 work.next_raised = false;
-                work.heard_at = 0;
+                work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
                 work.prompt_request = None;
                 work.prompt_response = None;
@@ -867,7 +868,7 @@ impl WorkFold {
                     }
                 }
                 // A Web steer into a carried turn not started yet (`carried_turn.rs`).
-                if let Some((_, next)) = work.carry_next.as_mut()
+                if let Some((_, next, _)) = work.carry_next.as_mut()
                     && e.msg.get("turnId") == next.get("turnId")
                 {
                     next.set("control", json!(Control::Web.as_str()));
@@ -878,7 +879,7 @@ impl WorkFold {
                     let from = work.turn.as_ref().map(|t| t.1.clone());
                     let from = from
                         .or_else(|| e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned));
-                    (from.unwrap_or_default(), c.clone())
+                    (from.unwrap_or_default(), c.clone(), e.at)
                 });
                 work.turn = None;
                 work.turn_device = None;
@@ -889,7 +890,7 @@ impl WorkFold {
                 work.compacting = false;
                 // No turn, no turn state: an ended turn's records are not read
                 // (`open_work_reads`), so none of them may outlive it here.
-                work.heard_at = 0;
+                work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
                 work.prompt_request = None;
                 work.prompt_response = None;
@@ -1033,23 +1034,33 @@ impl WorkFold {
             work.last_host_seq = h;
             self.host_seq_at = None;
         }
-        // The signs the live hub heard that its log keeps only as its own records: `turn_heard`
-        // (after a silence), `turn_alive` (every `ALIVE_EVERY` it hears the model) and a retry
-        // the model API answered (`turn_retry.rs`). Read back, an adopted turn's stalled count
-        // starts where the live one was, not at its last logged chunk.
-        let mux_sign = e.dir == "mux"
-            && (matches!(e.kind.as_str(), "turn_heard" | "turn_alive")
-                || (e.kind == "turn_retrying"
-                    && e.msg.get("errorStatus").and_then(Value::as_u64).is_some()));
-        if work.turn.is_some() && mux_sign {
-            work.heard_at = work.heard_at.max(e.at);
+        let Some((_, turn_id, ..)) = work.turn.as_ref() else { return };
+        if e.dir == "mux"
+            && e.msg.get("turnId").and_then(Value::as_str).is_some_and(|id| id != turn_id)
+        {
+            return;
         }
-        if work.turn.is_some() && super::super::tap::logged_alive_sign(&e) {
-            work.heard_at = e.at;
-            if let Some(update) = e.msg.pointer("/params/update") {
-                super::super::stalled_turn::track_tool(&mut work.open_tools, update);
+        // Old heartbeats carry no answer marker. Keep their request window unless the log
+        // independently proves a model answer. New heartbeats preserve the live deadline class.
+        let progress = match (e.dir.as_str(), e.kind.as_str()) {
+            ("mux", "turn_heard") => TurnProgress::ModelAnswered,
+            ("mux", "turn_alive") => e
+                .msg
+                .get("progress")
+                .cloned()
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or(TurnProgress::RequestStarted),
+            _ if tap::logged_harness_beat(&e) => TurnProgress::RequestStarted,
+            _ if tap::logged_from_the_model(&e) => {
+                if let Some(update) = e.msg.pointer("/params/update") {
+                    super::super::stalled_turn::track_tool(&mut work.open_tools, update);
+                }
+                TurnProgress::ModelAnswered
             }
-        }
+            _ => return,
+        };
+        work.turn_activity.at = work.turn_activity.at.max(e.at);
+        work.turn_activity.progress = work.turn_activity.progress.max(progress);
     }
 
     /// The work recovered, once every record is folded (`scan_failed`: the log could not be read
@@ -1102,7 +1113,7 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
     match head.dir {
         "mux" => {
             OPEN_WORK_MUX_KINDS.contains(&head.kind)
-                // An open turn's signs the hub logged for it (`open_work`'s `mux_sign`).
+                // An open turn's signs the hub logged for it.
                 || (turn_open && OPEN_TURN_SIGN_KINDS.contains(&head.kind))
         }
         "out" => {

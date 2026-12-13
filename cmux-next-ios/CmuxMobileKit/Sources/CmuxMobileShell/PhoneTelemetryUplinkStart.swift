@@ -17,7 +17,13 @@ enum PhoneTelemetryUplinkStart {
             let api = LiveAPI(baseURL: base, buildSpace: auth.buildSpace) { [auth] in try await auth.serviceAccessToken(forceRefresh: $0) }
             TelemetryUplink.shared.startOnPhone(api: api)
         }
-        TelemetryUplink.shared.followAccount(isSignedIn: auth.isResolved && auth.isSignedIn && !auth.isMock)
+        let signedIn = auth.isResolved && auth.isSignedIn && !auth.isMock
+        TelemetryUplink.shared.followAccount(isSignedIn: signedIn)
+        // The verbose session timeline: the service says whether this account records one (manaflow.ai only).
+        let api = auth.apiBaseURL.map { base in
+            LiveAPI(baseURL: base, buildSpace: auth.buildSpace) { [auth] in try await auth.serviceAccessToken(forceRefresh: $0) }
+        }
+        PhoneSessionTimeline.follow(api: api, userID: signedIn ? auth.user?.id : nil)
     }
 }
 #endif

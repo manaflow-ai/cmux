@@ -66,23 +66,22 @@ shipped). You need no other checkout to use them.
    ([TESTING-ON-YOUR-IPHONE.md](TESTING-ON-YOUR-IPHONE.md)). Report that build's number when you say a
    fix is out.
 
-## Try a PR on the person's phone: cmux Dev
+## An iPhone dev build to hand over: review.sh, only
 
-The person's own page for every way onto their phone, cmux INTERNAL and iPhone YOLO included: [TESTING-ON-YOUR-IPHONE.md](TESTING-ON-YOUR-IPHONE.md).
+When a task needs an iPhone build in the person's hands, the one command is the [hand-off](#hand-off-command),
+run from the task's worktree on the Mac the phone is attached to:
 
-`cmux-next-ios/scripts/try.sh <PR|branch|sha|.>`, from the Mac the phone is attached to, puts that commit on every
-connected iPhone as **cmux Dev** (`dev.cmux.mobile.dev`): the iPhone twin of `cmux app try PR`. One app that
-every try replaces in place, so its sign-in and its pairing with the person's NIGHTLY Mac stay; it has no dev tag,
-so it shows their real data (the Demo build's rule). A build step makes only the unsigned device app
-(`cmux-next-ios-sim.sh try`, keyed by the commit, cached on the Mac); the Mac signs, installs and launches it.
-`--sign-in` signs it in with the `personal` profile (first install), `--backend ORIGIN` points it at another
-Cloud backend, `try.sh status` lists the last tries and their times.
+```bash
+cmux-next-ios/scripts/review.sh --tag <task-slug>
+```
 
-A pull request does not build the cmux Dev device app. `try.sh N` asks the fleet for that commit when someone
-runs it, then downloads, signs and installs. In cmux Dev, Settings > Developer > Try a Pull Request lists the
-open iPhone PRs (`try.sh list`) with their build state and installs one through the Mac's hostd (`try-pr`,
-PROTOCOL.md). That Mac needs the script linked once: `ln -s <checkout>/cmux-next-ios/scripts/try.sh ~/.config/cmux/try.sh`
-(or `CMUX_MOBILE_TRY_SH`), with gh signed in and the cmux-ci client installed.
+It installs the task's own tagged app (`dev.cmux.mobile.<task-slug>`, "cmux <task-slug>") on every connected
+iPhone, signed in and paired with the same-tag Mac build. Never hand over a shared, untagged app instead: the
+old `try.sh` route that installed one ("cmux Dev", `dev.cmux.mobile.dev`) was removed on 2026-12-08, after an
+agent used it in place of a tagged build. `ios/scripts/reload.sh` builds the retired classic app, not this one.
+A Mac that refuses local builds (`sim-lease`) is no reason to look for another route: `review.sh` builds on the
+fleet. The person's own page for every way onto their phone, cmux INTERNAL and iPhone YOLO included:
+[TESTING-ON-YOUR-IPHONE.md](TESTING-ON-YOUR-IPHONE.md).
 
 ## Developer switches: two variants in one build
 
