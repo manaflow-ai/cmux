@@ -314,6 +314,23 @@ async fn selected_path(pc: &RTCPeerConnection) -> LinkPath {
     }
 }
 
+/// Closes `pc` to the end, on a task of its own.
+///
+/// webrtc-rs marks a peer connection closed before it closes anything, so a
+/// `close` cut short (its task aborted, its future dropped) leaves the ICE
+/// agent and its UDP sockets open, and a later `close` returns at once
+/// without finishing it. The guards abort the task that follows the peer's
+/// signals; when that task was closing on the peer's `bye`, the Mac kept 9
+/// UDP sockets per ended media session. Waiting here may be cancelled; the
+/// close itself is not.
+async fn close_whole(pc: &Arc<RTCPeerConnection>) {
+    let pc = Arc::clone(pc);
+    let _ = tokio::spawn(async move {
+        let _ = pc.close().await;
+    })
+    .await;
+}
+
 /// Holds the peer connection and the post-connect signal task.
 struct Guard {
     pc: Arc<RTCPeerConnection>,
@@ -382,7 +399,7 @@ fn follow(
                 Some(SessionEvent::Disconnected) | None => return,
             }
         }
-        let _ = pc.close().await;
+        close_whole(&pc).await;
     })
 }
 
@@ -547,7 +564,7 @@ impl Dialer for WebRtcDialer {
                     opened = &mut open_rx => break opened.map_err(|_| DialError::Transport("data channel never opened".into()))?,
                     () = &mut answer_deadline, if !answered => {
                         timeline.mark("answer_timeout");
-                        let _ = pc.close().await;
+                        close_whole(&pc).await;
                         return Err(DialError::Timeout);
                     }
                     event = events.next(), if signaling_up => {
@@ -742,7 +759,7 @@ impl MediaSession {
     /// measurement support: the path died).
     #[doc(hidden)]
     pub async fn kill(&self) {
-        let _ = self.pc.close().await;
+        close_whole(&self.pc).await;
     }
 }
 
@@ -855,7 +872,7 @@ fn media_follow(
                 Some(SessionEvent::Signal(envelope)) => match envelope.payload {
                     SignalPayload::Bye { reason } => {
                         signals_ended.send_replace(Some(format!("bye: {reason}")));
-                        let _ = signals_pc.close().await;
+                        close_whole(&signals_pc).await;
                         return;
                     }
                     payload => {
@@ -961,7 +978,7 @@ pub async fn dial_media(
     let (receiver, remote) = match result {
         Ok(parts) => parts,
         Err(error) => {
-            let _ = pc.close().await;
+            close_whole(&pc).await;
             media_refused(signaling, mac, &session_id, &error);
             return Err(error);
         }
@@ -1051,7 +1068,7 @@ pub async fn answer_media(
     let (carrier, remote) = match result {
         Ok(parts) => parts,
         Err(error) => {
-            let _ = pc.close().await;
+            close_whole(&pc).await;
             media_refused(signaling, &peer, &session_id, &error);
             return Err(error);
         }
