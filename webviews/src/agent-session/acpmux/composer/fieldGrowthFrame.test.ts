@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { deferFieldGrowth } from "./fieldGrowthFrame";
+
+let frames: FrameRequestCallback[] = [];
+const savedRequestAnimationFrame = globalThis.requestAnimationFrame;
+const savedCancelAnimationFrame = globalThis.cancelAnimationFrame;
+
+beforeEach(() => {
+  frames = [];
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.push(callback);
+    return frames.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+});
+
+afterEach(() => {
+  if (savedRequestAnimationFrame) globalThis.requestAnimationFrame = savedRequestAnimationFrame;
+  else delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+  if (savedCancelAnimationFrame) globalThis.cancelAnimationFrame = savedCancelAnimationFrame;
+  else delete (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
+});
+
+const growth = (from: number) => ({
+  target: {} as HTMLElement,
+  detail: { from, to: from + 1, easing: "linear", duration: 1, animation: {} as Animation },
+});
+
+const nextFrame = () => {
+  const callbacks = frames.splice(0);
+  for (const callback of callbacks) callback(0);
+};
+
+test("a growth scheduled during run is flushed after the release callback", () => {
+  const seen: number[] = [];
+  let controller!: ReturnType<typeof deferFieldGrowth>;
+  controller = deferFieldGrowth(
+    ({ detail }) => {
+      seen.push(detail.from);
+      if (detail.from === 1) controller.schedule(growth(2));
+    },
+    () => {},
+  );
+
+  controller.schedule(growth(1));
+  nextFrame();
+  expect(seen).toEqual([1]);
+  nextFrame();
+  expect(seen).toEqual([1, 2]);
+});
+
+test("the latest growth is coalesced and a held resize replays once", () => {
+  let seen = 0;
+  let resized = 0;
+  const controller = deferFieldGrowth(
+    () => {
+      seen++;
+    },
+    () => {
+      resized++;
+    },
+  );
+
+  controller.schedule(growth(1));
+  controller.schedule(growth(2));
+  expect(controller.holdResize()).toBe(true);
+  nextFrame();
+  expect(seen).toBe(1);
+  expect(resized).toBe(0);
+  nextFrame();
+  expect(resized).toBe(1);
+  nextFrame();
+  expect(resized).toBe(1);
+});
+
+test("stop cancels pending growth and held-release callbacks", () => {
+  let seen = 0;
+  let resized = 0;
+  const controller = deferFieldGrowth(
+    () => {
+      seen++;
+    },
+    () => {
+      resized++;
+    },
+  );
+
+  controller.schedule(growth(1));
+  controller.holdResize();
+  controller.stop();
+  nextFrame();
+  nextFrame();
+  expect(seen).toBe(0);
+  expect(resized).toBe(0);
+});
