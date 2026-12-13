@@ -83,7 +83,7 @@ describe("environments", () => {
     expect(bakeWf.jobs.bake!.needs).toBe("prod-gate");
     // #79726: a fork's pull_request_target starts no bake; the prod gate rule follows it unchanged.
     expect(bakeWf.jobs.bake!.if).toBe("${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}");
-    expect(bakeWf.jobs["prod-gate"]!.if).toBe("inputs.mode == 'prod-copy'");
+    expect(bakeWf.jobs["prod-gate"]!.if).toBe("${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.mode == 'prod-copy' }}");
   });
 
   test("no job names the production environment except the two gated ones", () => {
