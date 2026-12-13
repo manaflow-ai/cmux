@@ -477,6 +477,7 @@ mod tests {
     /// An initialized connection whose loop took its capture up (`conn_capture::capture`).
     fn capturing(server: &tokio::net::UnixStream) -> Watched {
         let watched = watch(server).unwrap();
+        watched.movable.saw(Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#));
         watched.movable.note_hello(serde_json::json!({"protocolVersion": 1}));
         watched.movable.capture_ok.store(true, Ordering::SeqCst);
         assert!(watched.movable.settle(true), "the reader parks for the capture");
