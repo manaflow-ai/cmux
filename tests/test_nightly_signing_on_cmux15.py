@@ -14,12 +14,13 @@ there (teamleaderleo/glaeda scripts/glaeda-cmux-runner-hook TRUSTED_NEXT_SIGNING
    so a stale or drifted CI_NIGHTLY_SIGN_RUNNER cannot move them.
 2. Any other event or ref (a dispatch, main's schedule) takes the same route: glaeda admits only the exact
    nightly-next push on the signer, so such a job is refused and fails closed rather than reaching a shared mini.
-   republish-nightly-deltas is the exception (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED): on any ref
-   but nightly-next (classic, RC) it takes the owned one-job JIT VM label cmux-gcp-nightly-jit-x64 (GitHub-hosted
-   Ubuntu until 2026-11-21, which starts nothing in manaflow-ai: Leo, "the ci must flow"), so their rate-limit waits
-   never hold the signer. A one-job JIT VM is deleted after its job, so it is no shared or persistent runner.
+   republish-nightly-deltas is the exception: on every ref and attempt it takes the nightly's reserved Linux
+   label cmux-need-xl, which no pull request job may name,
+   so its rate-limit waits never hold the signer. #75070 folded its signer arm (vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER,
+   set nowhere) out, and #75351 moved the JIT label it took (offline under the cost ceiling) to the reserved one.
 3. One-mini mode (vars.CI_NIGHTLY_MINI set, tests/test_nightly_one_mini.py) overrides 2: Lawrence,
-   2026-11-04, the whole nightly builds on one Mac mini, so every event signs on the signer's label.
+   2026-11-04, the whole nightly builds on one Mac mini, so every event signs on the signer's label. The delta
+   republisher still takes reserved Linux.
 4. No signing job ever resolves to a shared label (a nightly slot, side, root or std pool, the nightly-only pool)
    on any event or attempt: those run on minis whose other runners take pull request jobs as the same user.
    promote-nightly-next keeps its earlier route: it runs only on a dispatch of main, which the signer's hook
@@ -27,7 +28,7 @@ there (teamleaderleo/glaeda scripts/glaeda-cmux-runner-hook TRUSTED_NEXT_SIGNING
 5. The GitHub-release upload (publish-nightly-next-github) is no signing job: it holds the release App key and
    signs nothing, and on the signer it held cmux15 whole while the next signs waited (run 41900945757; 289-406 s a
    build in runs 42547726872-42563930397). Leo, 2026-11-08: "no. if this is still a good idea, we can still do
-   it." It runs on an ephemeral one-job JIT VM (cmux-gcp-nightly-jit-x64, every attempt; GitHub-hosted Ubuntu until
+   it." It runs on an ephemeral one-job JIT VM (cmux-need-secret-nightly, every attempt; GitHub-hosted Ubuntu until
    2026-11-21) in release-next, as publish-release-notes does with the same key, and never on a mini, shared or not.
 """
 
@@ -41,32 +42,30 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
-from test_nightly_trusted_routing import JIT_ARM, JIT_LABEL, evaluate  # noqa: E402
+try:  # the readers' new home once the cmux-infra pin carries it; the retired guard's file until then
+    from fork_runner_routing import parse_expression  # noqa: E402
+except ModuleNotFoundError:
+    from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from test_nightly_trusted_routing import JIT_ARM, RESERVED_LINUX, evaluate  # noqa: E402
 import test_nightly_never_blacksmith as never_blacksmith  # noqa: E402
 from test_nightly_never_blacksmith import manaflow_route  # noqa: E402
-from test_nightly_owned_minis_only import NIGHTLY_NEXT_ONLY_OWNED  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 from signing_runner import SIGNING_JOBS  # noqa: E402
 
 DRIFTED = ("glaeda-nightly-std-xcode-26.6", "glaeda-side-std-xcode-26.6")
 LABEL = "glaeda-trusted-next-signing"
-# Upload-only publisher: it holds the release App key and signs nothing, so it runs on the JIT VM, off the signer (5).
+# Upload-only publisher: it holds the release App key and signs nothing, so it runs on the nightly's reserved Linux
+# label, off the signer (5; #75351 moved it there from the JIT label).
 UPLOADS = ("publish-nightly-next-github",)
+# The delta republisher uploads to R2 and the feed. Its route stays on reserved Linux across test categories.
+REPUBLISH = "republish-nightly-deltas"
 # signing_runner.SIGNING_JOBS names the keychain jobs; promote-nightly-next keeps its earlier route
 # (test_promote_keeps_its_earlier_route)
 JOBS = tuple(SIGNING_JOBS["nightly.yml"])
 # The push branch these routes had: it came before the pick, so a push never used the pick's pin.
 PREFIX = "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
 PIN = '["glaeda-trusted-next-signing","glaeda-runner-cmux15-glaeda-2"]'
-
-
-def off_signer(name: str, context: dict) -> bool:
-    """republish-nightly-deltas leaves the signer for the one-job JIT VM on every track but nightly-next, and on
-    nightly-next too unless vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on' (#69145; it only uploads to R2 and the feed)."""
-    return name in NIGHTLY_NEXT_ONLY_OWNED and (context.get("github.ref") != "refs/heads/nightly-next"
-                                                or context.get("vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER") != "on")
 
 
 def route(name: str, context: dict) -> object:
@@ -78,8 +77,15 @@ class SigningOnCmux15Test(unittest.TestCase):
     def test_a_nightly_next_push_takes_the_pick_then_the_signer(self) -> None:
         # Ten since #57000 moved post-feed deltas into their own signing job; nine since #62030 moved
         # keep-published-dsyms off the signer to the one-job JIT VM;
-        # ten again since #63757 added nightly-next-hedge.
-        self.assertEqual(len(JOBS), 10)
+        # ten again since #63757 added nightly-next-hedge; seven since #78425 moved generate-nightly-deltas,
+        # republish-nightly-deltas and nightly-next-deltas off the signers to the shared Mac nightly pool;
+        # seven (eight less the hedge) since #78479, when the hedge left the signers (signing_runner.SIGNING_JOBS from the cmux-infra pin).
+        # Eight: #79999 returned generate-nightly-deltas and nightly-next-deltas to the signer; #78479 moved nightly-next-hedge off it.
+        # Seven since cmux#80769: publish-nightly publishes from the one-job secret Linux VM, off the signer.
+        self.assertEqual(len(JOBS), 7)
+        self.assertNotIn("publish-nightly", JOBS)
+        self.assertNotIn(REPUBLISH, JOBS)
+        self.assertNotIn("nightly-next-hedge", JOBS)
         rng = random.Random(15)
         for name in JOBS:
             source = manaflow_route(name)
@@ -89,8 +95,12 @@ class SigningOnCmux15Test(unittest.TestCase):
                 context.update({"github.event_name": "push", "github.ref": "refs/heads/nightly-next",
                                 "github.ref_name": "nightly-next", "vars.CI_NIGHTLY_MINI": "",
                                 "vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice((LABEL, "", *DRIFTED)), "github.run_attempt": 1,
-                                # The signer route behind republish's off-signer switch (off_signer).
+                                # The folded switch (#75070) must not bring republish back to the signer.
                                 "vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": "on"})
+                if name == REPUBLISH:
+                    with self.subTest(job=name, off_signer=True):
+                        self.assertEqual(route(name, context), RESERVED_LINUX)
+                    continue
                 outputs = [ref for ref in context if ref.endswith((".outputs.sign_owned", ".outputs.sign_owned_pool",
                                                                    ".outputs.pin"))]
                 for ref in context:
@@ -130,10 +140,8 @@ class SigningOnCmux15Test(unittest.TestCase):
                     # One-mini mode: every event signs on the one nightly mini.
                     context.update({"vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice((LABEL, "", *DRIFTED)),
                                     "vars.CI_NIGHTLY_MINI": "glaeda-nightly-mini"})
-                    # Except a nightly-next-only job on another track: the one-job JIT VM (NIGHTLY_NEXT_ONLY_OWNED).
-                    other_track = off_signer(name, context)
                     with self.subTest(job=name, event=event, ref=ref, mode="one-mini"):
-                        expected = JIT_LABEL if other_track else LABEL
+                        expected = RESERVED_LINUX if name == REPUBLISH else LABEL
                         self.assertEqual(route(name, context), expected)
 
     def test_the_release_uploads_leave_the_signer(self) -> None:
@@ -141,8 +149,8 @@ class SigningOnCmux15Test(unittest.TestCase):
             source = manaflow_route(name)
             with self.subTest(job=name):
                 self.assertNotIn(name, SIGNING_JOBS["nightly.yml"])
-                # Every attempt takes the ephemeral one-job JIT label: never hosted, never Blacksmith, never a mini.
-                self.assertEqual(source.strip(), "${{  '" + JIT_LABEL + "' }}")
+                # Every attempt takes the nightly's reserved Linux label: never hosted, never Blacksmith, never a mini.
+                self.assertEqual(source.strip(), "${{  '" + RESERVED_LINUX + "' }}")
                 self.assertNotIn(JIT_ARM.strip(), source)
                 self.assertNotRegex(source, r"ubuntu-|blacksmith")
                 self.assertNotIn(LABEL, source)
@@ -177,11 +185,11 @@ class SigningOnCmux15Test(unittest.TestCase):
                                 "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-26.6",
                                 "vars.CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro"})
                 value = route(name, context)
-                if off_signer(name, context):
-                    # Classic and RC: the one-job JIT VM (deleted after the job, so not shared), never a shared mini,
-                    # so their rate-limit waits never hold the signer (NIGHTLY_NEXT_ONLY_OWNED has the reason).
+                if name == REPUBLISH:
+                    # The nightly's reserved Linux label, which no pull request job may name, never a shared mini,
+                    # so its rate-limit waits stay off the signer.
                     with self.subTest(job=name, context=context):
-                        self.assertEqual(value, JIT_LABEL)
+                        self.assertEqual(value, RESERVED_LINUX)
                     continue
                 labels = value if isinstance(value, list) else [value]
                 with self.subTest(job=name, context=context):
@@ -193,27 +201,32 @@ class SigningOnCmux15Test(unittest.TestCase):
                         self.assertTrue(label == LABEL or str(label).startswith(("glaeda-runner-cmux15-",
                                                                                   "glaeda-runner-ultra1-")), label)
 
-    def test_nightly_next_one_takes_the_signer_pick_on_its_attempt(self) -> None:
-        """One build per signer Mac (docs/ci/nightly-workflow-notes.md#note-33): the pick's pin (the signer label plus
-        one signer runner) on the attempt that made it; no pick, the label-only fallback or an older attempt's pick:
-        the signer label alone."""
-        source = manaflow_route("nightly-next-one")
+    def test_nightly_next_and_deltas_use_only_the_current_trusted_signer_pick(self) -> None:
         pick = "needs.pick-nightly-next-signer.outputs"
         ultra1 = '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
-        base = {"github.repository_owner": "manaflow-ai", "vars.CI_NIGHTLY_MINI": "", "github.run_attempt": 1}
-        for pin, attempt, want in ((ultra1, 1, json.loads(ultra1)), ("", "", LABEL), ('["glaeda-trusted-next-signing"]', 1,
-                                   [LABEL]), (ultra1, 2, LABEL)):
-            context = {**base, f"{pick}.pin": pin, f"{pick}.attempt": attempt}
-            if attempt == 2:
-                context.update({f"{pick}.attempt": 1, "github.run_attempt": 2})
-            with self.subTest(pin=pin, attempt=attempt):
-                self.assertEqual(evaluate(parse_expression(source.strip().removeprefix("${{").removesuffix("}}").strip()),
-                                          context), want)
+        cases = (
+            ("current trusted pick", ultra1, 2, json.loads(ultra1)),
+            ("stale trusted pick", ultra1, 1, LABEL),
+            ("missing pick", "", 2, LABEL),
+            ("signer label alone", '["glaeda-trusted-next-signing"]', 2, LABEL),
+            ("foreign label", '["glaeda-side-std-xcode-26.6"]', 2, LABEL),
+        )
+        for case, pin, attempt, expected in cases:
+            context = {"github.repository_owner": "manaflow-ai", "github.run_attempt": 2,
+                       f"{pick}.pin": pin, f"{pick}.attempt": attempt}
+            for job in ("nightly-next-one", "nightly-next-deltas"):
+                with self.subTest(case=case, job=job):
+                    self.assertEqual(route(job, context), expected)
 
     def test_promote_keeps_its_earlier_route(self) -> None:
+        # #75070 folded the one-mini arm (vars.CI_NIGHTLY_MINI, set nowhere) out; the rest is the earlier route.
+        # #80049 added the leading rc-dry arm: an rc-dry/** run signs and publishes nothing, so it takes the general
+        # mac-std pool, never the signer (tests/test_nightly_rc_dry_publishes_nothing.py guards that). #80173: an
+        # rc_dry=intel dispatch is the same dry run on any branch, so the arm reads that input too. The signer
+        # arm (CI_NIGHTLY_SIGN_RUNNER on nightly-next pushes) and the mac-nightly fallback are unchanged.
         self.assertEqual(manaflow_route("promote-nightly-next").strip(),
-                         "${{  vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_SIGN_RUNNER || "
-                         "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
+                         "${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && "
+                         "'mac-std' ||  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                          "vars.CI_NIGHTLY_SIGN_RUNNER || "
                          "'mac-nightly' }}")
 

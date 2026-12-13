@@ -16,6 +16,11 @@ struct ScreenSwitchOneFrameTests {
     final class Follower: NSView, PaneResizeGestureFollowing {
         var heard: [Bool] = []
         func paneResizeGestureDidChange(active: Bool) { heard.append(active) }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            paneResizeGestureFollowerWillMove(toWindow: newWindow)
+        }
     }
 
     final class Panes: LayoutPaneContentProvider {

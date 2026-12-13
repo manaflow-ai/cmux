@@ -162,10 +162,12 @@ describe("cloud-vm-image-bake.yml", () => {
       const work = path.join(dir, "work");
       mkdirSync(path.join(work, "images/cmux-vm/guest"), { recursive: true });
       mkdirSync(path.join(work, "web/scripts/cmux-vm-image"), { recursive: true });
+      mkdirSync(path.join(work, "web/services/vms/images/devbox"), { recursive: true });
       writeFileSync(path.join(work, "images/cmux-vm/inputs.lock.json"), '{"v":1}\n');
       writeFileSync(path.join(work, "images/cmux-vm/guest/clean.py"), "base\n");
       writeFileSync(path.join(work, "images/cmux-vm/guest/gone.py"), "base\n");
       writeFileSync(path.join(work, "web/scripts/cmux-vm-image/bake.ts"), "base\n");
+      writeFileSync(path.join(work, "web/services/vms/images/devbox/Dockerfile"), "ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.299\n");
       await git(dir, "init", "-q", "work");
       await git(work, "add", "-A");
       await git(work, "commit", "-q", "-m", "base");
@@ -208,6 +210,8 @@ describe("cloud-vm-image-bake.yml", () => {
         writeFileSync(path.join(head, "images/cmux-vm/chief-not-payload"), "outside\n");
         mkdirSync(path.join(head, "images/cmux-vm/net-baseline"), { recursive: true });
         writeFileSync(path.join(head, "images/cmux-vm/net-baseline/new.sh"), "added\n");
+        mkdirSync(path.join(head, "web/services/vms/images/devbox"), { recursive: true });
+        writeFileSync(path.join(head, "web/services/vms/images/devbox/Dockerfile"), "ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.335\n");
       });
       const r = await run(work, { HEAD_SHA: sha });
       expect(r.status).toBe(0);
@@ -217,6 +221,7 @@ describe("cloud-vm-image-bake.yml", () => {
       expect(await git(work, "ls-files", "images/cmux-vm/guest")).toBe("images/cmux-vm/guest/clean.py");
       expect(readFileSync(path.join(work, "web/scripts/cmux-vm-image/bake.ts"), "utf8")).toBe("base\n");
       expect(readFileSync(path.join(work, "images/cmux-vm/net-baseline/new.sh"), "utf8")).toBe("added\n");
+      expect(readFileSync(path.join(work, "web/services/vms/images/devbox/Dockerfile"), "utf8")).toBe("ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.335\n");
       expect(existsSync(path.join(work, "images/cmux-vm/chief-not-payload"))).toBe(false);
       expect(await git(work, "status", "--porcelain")).toBe("");
     });

@@ -43,8 +43,9 @@ pub struct Meter {
 struct MeterState {
     /// When the last verdict was made, and it.
     cached: Option<(Instant, Verdict)>,
-    /// The swap-out counter at the last sample that had one.
-    swap: Option<(Instant, u64)>,
+    /// The swap reading at the last sample that had one: when, bytes, and whether it was swap
+    /// in use (true) or the swap-out counter (false). A rate is taken only between two of a kind.
+    swap: Option<(Instant, u64, bool)>,
     /// The readings the last verdict was made from: RFD 0072's signals (CPU busy, thermal, HID
     /// idle, timer lateness) are read into the sample but not into the verdict.
     sample: Option<Sample>,
@@ -225,8 +226,15 @@ impl Meter {
         let budget = (self.budget)(&self.host);
         let sample = self.probe.sample();
         let mut state = self.lock();
-        let rate = match (sample.swapout_bytes, state.swap) {
-            (Some(bytes), Some((at, before))) => {
+        // Swap in use, where read: its rise is growth (floored at 0: swap freed is no growth).
+        // The swap-out counter counts traffic, so it is the fallback only.
+        let reading = match (sample.swap_used_bytes, sample.swapout_bytes) {
+            (Some(used), _) => Some((used, true)),
+            (None, Some(out)) => Some((out, false)),
+            (None, None) => None,
+        };
+        let rate = match (reading, state.swap) {
+            (Some((bytes, kind)), Some((at, before, was))) if kind == was => {
                 let elapsed = now.saturating_duration_since(at);
                 (elapsed.as_secs_f64() >= budget.formula.sample_seconds && elapsed <= SWAP_WINDOW)
                     .then(|| {
@@ -235,8 +243,8 @@ impl Meter {
             }
             _ => None,
         };
-        if let Some(bytes) = sample.swapout_bytes {
-            state.swap = Some((now, bytes));
+        if let Some((bytes, kind)) = reading {
+            state.swap = Some((now, bytes, kind));
         }
         let mut v = evaluate(&self.host, &sample, rate, &budget);
         if let (Some(at), Some(pct)) = (state.last_sample, v.cpu_busy_pct) {

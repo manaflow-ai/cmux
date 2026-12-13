@@ -43,6 +43,8 @@ describe("projectCatalog", () => {
       ["cursor", "Cursor", "cursor", "probe"],
       ["hermes", "Hermes Agent", "hermes", "probe"],
       ["deepseek", "DeepSeek", "deepseek", "probe"],
+      ["openclaw", "OpenClaw", "openclaw", "probe"],
+      ["kiro", "Kiro", "kiro", "probe"],
     ]);
     expect(catalog).toMatchObject({ schemaVersion: 1, generatedAt: NOW.toISOString(), source: "live" });
   });
@@ -127,10 +129,9 @@ describe("projectCatalog", () => {
     expect(ids).toEqual(["claude-opus-5-5", "claude-sonnet-5", "claude-haiku-4-5"]);
   });
 
-  // acpmux reads the public feed itself every hour (catalog/feed.rs) and adds what these rules
-  // select, so a model shows the day the feed lists it (user 2026-11-19: "gemini neon didn't
-  // automatically appear in model picker for us").
-  test("a catalog harness carries the feed rules a client applies itself", () => {
+  // acpmux builds before 2026-12-06 read the public feed themselves and add what these rules select;
+  // the catalog keeps sending the rules for them.
+  test("a catalog harness carries the feed rules older clients apply themselves", () => {
     const gemini = harness(catalog, "gemini");
     expect(gemini.runsAnyModel).toBe(true);
     expect(gemini.feed?.sources).toEqual([expect.objectContaining({ provider: "google", include: ["gemini-"] })]);
@@ -216,6 +217,10 @@ describe("validateCatalog", () => {
       (c) => void (c.harnesses[0]!.docsUrl = "https://evil.example/install.sh"),
       (c) => void c.harnesses[0]!.models.push(c.harnesses[0]!.models[0]!),
       (c) => void ((c.models as Record<string, unknown>)["anthropic/x"] = { name: 5 }),
+      // The app's search words: known tables of single lowercase words only.
+      (c) => void (c.searchWords = { efforts: { high: ["two words"] } }),
+      (c) => void (c.searchWords = { efforts: { high: ["HI"] } }),
+      (c) => void (c.searchWords = { guesses: {} } as never),
     ];
     for (const breakIt of cases) {
       const catalog = good();
@@ -242,6 +247,8 @@ describe("the checked-in catalog", () => {
       "cursor",
       "hermes",
       "deepseek",
+      "openclaw",
+      "kiro",
     ]);
     expect(harness(catalog, "claude").models.length).toBeGreaterThan(0);
     expect(Buffer.byteLength(JSON.stringify(catalog))).toBeLessThan(MAX_CATALOG_BYTES);
@@ -318,6 +325,31 @@ describe("catalog pipeline", () => {
     expect(repo.versions).toHaveLength(1);
     // The seed is overrides.ts: the first version equals the projection of the repo file.
     expect(repo.versions[0]!.catalog).toEqual(JSON.parse(JSON.stringify(projectCatalog(feed, at("2026-10-07T00:00:00Z")))));
+  });
+
+  // acpmux reads no model feed itself (user 2026-12-06: "ensure we don't talk directly to models.dev but
+  // we talk to cmux.com which should wrap models.dev"), so a model the harness rules select reaches the
+  // pickers only through a publish: the next models.dev snapshot's publish must list it.
+  test("a model models.dev adds after a publish leads its family in the next publish", async () => {
+    const repo = seeded();
+    await ingestFeed(repo, feed, at("2026-10-07T00:00:00Z"));
+    await publishCatalog(repo, "cron");
+    const next = structuredClone(feed) as Record<string, { models: Record<string, Record<string, unknown>> }>;
+    next.anthropic!.models["claude-opus-9"] = {
+      id: "claude-opus-9", name: "Claude Opus 9", family: "claude-opus", release_date: "2026-10-07", tool_call: true,
+    };
+    expect((await ingestFeed(repo, next, at("2026-10-07T01:00:00Z"))).inserted).toBe(true);
+    expect(await publishCatalog(repo, "cron")).toMatchObject({ ok: true, published: true });
+    const claude = harness(repo.versions.at(-1)!.catalog as ModelCatalog, "claude");
+    expect(claude.models.map((model) => model.id)).toEqual([
+      "claude-opus-9",
+      "claude-opus-5-5",
+      "claude-opus-4-8",
+      "claude-sonnet-5",
+      "claude-haiku-4-5",
+    ]);
+    expect(claude.models[0]).toMatchObject({ ref: "anthropic/claude-opus-9", shortName: "Opus 9", family: "Opus", aliases: ["opus"] });
+    expect(claude.defaultModel).toBe("claude-opus-5-5");
   });
 
   test("an override row hides a model, another renames one, and a publish serves both", async () => {

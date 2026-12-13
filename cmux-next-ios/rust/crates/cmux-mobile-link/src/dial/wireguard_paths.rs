@@ -16,12 +16,6 @@
 //! it is suspect: the underlay sends on every route until it answers or
 //! dies, instead of waiting out the route rules' 14 s silence.
 //!
-//! A direct path the session left for a relay (it went suspect while the
-//! relay answered, or died) takes the session back only after
-//! [`REGAIN_ANSWERS`] answers in a row, doubling per drop back (the
-//! selector's regain rule): on weak LTE a path that answers one probe in
-//! two no longer flips the session between Direct and TURN every second.
-//!
 //! Until a path is alive (the dial, right after a roam, or a peer whose
 //! tunnel never answers probes) the selector chooses nothing and the
 //! underlay's own route rules decide, as before.
@@ -31,95 +25,60 @@ use cmux_transport::{
     LocalNetwork, Medium, PathId, PathKind, PathState, ProbeOutcome, Selector, SelectorConfig,
     local_networks, medium_of,
 };
-use cmux_wg::{DueProbes, PathWatch, ProbeConfig};
-use std::sync::atomic::{AtomicBool, Ordering};
+use cmux_wg::{DueProbes, PathWatch, ProbeConfig, silence_window};
+use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::time::Instant;
 
 use super::{Carrier, Route};
 
-/// While the session rides a relay and carries data, every dead direct path
-/// is probed this often, not at a dead path's 30 s turn: the direct path
-/// that starts working (the one WebRTC media just found, a NAT mapping that
-/// opened) carries the session within about this long plus a round trip.
-/// Both sides do it, so their probes open each other's NAT filters.
-pub(super) const UPGRADE_PROBE_EVERY: Duration = Duration::from_millis(750);
-/// Answers in a row a direct path the session left for a relay needs to
-/// take it back, doubling per further drop back up to 8 times. Probed every
-/// [`UPGRADE_PROBE_EVERY`] while the session carries data, that is about
-/// 4.5 s after the first drop and at most about 36 s (Leo's phone on weak
-/// LTE, 2026-11-25, flipped Direct/TURN a dozen times in two minutes).
-pub(super) const REGAIN_ANSWERS: u8 = 6;
-
-/// The current direct path counts as quiet once a send on it has gone
-/// unanswered this many smoothed round trips, at least [`QUIET_FLOOR`]
-/// ([`Paths::current_quiet`]). The probe that makes it suspect is judged
-/// two silence windows later (about 2.4 s at a 300 ms round trip), and on a
-/// path that drops for 1.5 s at a time (Leo's phone, 2026-11-27) everything
-/// sent in between was lost: a 2.3 s freeze per drop.
-const QUIET_RTTS: u32 = 2;
-/// The shortest quiet bound: below it, scheduling jitter alone would look
-/// quiet.
-const QUIET_FLOOR: Duration = Duration::from_millis(200);
-
-/// How long after the last data datagram the session counts as carrying
-/// data. An idle relayed link (keepalives only) keeps the 30 s turn, so a
-/// phone on cellular does not wake its radio every second for nothing.
-pub(super) const UPGRADE_BUSY: Duration = Duration::from_secs(3);
-
-/// How often a path that is not the current one is probed while the app is
-/// in front: each standby (the TURN allocation over UDP or TLS, the other
-/// direct routes) stays warm, its NAT mapping, TURN permission and stream
-/// under the common 30 s idle cut, so a failover from the current path
-/// finds a route that answered within this and costs one packet. (The
-/// shared schedule's 30 s sits on that cut.)
-pub(super) const WARM_EVERY: Duration = Duration::from_secs(25);
-
-/// The shortest bound of a quiet TURN route's server check. The route's
-/// RTT is the peer's round trip, not the server's, and a fresh allocation's
-/// route has none yet: from it alone the bound was 200 ms (a resend at
-/// 100 ms), and a live server behind a slower cellular leg was declared
-/// dead, the session took a new allocation whose routes had no RTT either,
-/// and the label flipped Direct and Turn every few seconds (Leo's phone,
-/// 2026-11-27). A dead server is still found within this, not the link's
-/// 45 s keepalive timeout; it is the TURN dial's own UDP answer wait.
-pub(super) const TURN_SERVER_CHECK_FLOOR: Duration = Duration::from_secs(2);
-
-/// The phone app is in the background ([`set_app_backgrounded`]). False
-/// until it says (and always on the Mac), so nothing changes for a side
-/// that never calls it.
-static APP_BACKGROUNDED: AtomicBool = AtomicBool::new(false);
-
-/// The phone app went to (`true`) or came back from (`false`) the
-/// background. While it is there no session sends upgrade probes
-/// ([`UPGRADE_PROBE_EVERY`]) nor keeps its standbys warm ([`WARM_EVERY`]):
-/// while the current path answers only it is probed, so a backgrounded
-/// phone (a call, a background task) does not wake its radio for routes it
-/// is not using. Once the current path goes quiet every route is probed
-/// again, and back in front each standby's overdue probe goes at once. The same app state as the Link's
-/// foreground probe (`Link::set_foreground_probe`, off whenever the app is
-/// backgrounded).
-pub fn set_app_backgrounded(backgrounded: bool) {
-    APP_BACKGROUNDED.store(backgrounded, Ordering::Relaxed);
-    // No second socket on cell while backgrounded.
-    super::apply_multipath_to_live_sessions();
-}
-
-/// The last value [`set_app_backgrounded`] stored.
-pub fn app_backgrounded() -> bool {
-    APP_BACKGROUNDED.load(Ordering::Relaxed)
-}
-
 /// Selector path ids start here: below are the receive origins
 /// (`UDP_PATH`, `TURN_PATH`), which a peer's probe answer names.
 const FIRST_ID: u16 = 16;
+
+/// While the session rides a relay, a direct route that died is probed again
+/// this often, instead of at a path's 30 s `other_interval`: a phone and a Mac
+/// on one Wi-Fi whose LAN path missed three probes (a radio asleep, a busy
+/// access point) came back to it only 30 s later, so a same-network link spent
+/// most of its time on TURN (I29: path=Turn on 20 of 24 links in a day, each
+/// direct stint ending in a 34 s TURN stint).
+pub(super) const DIRECT_RETRY: Duration = Duration::from_secs(2);
+/// The retry doubles per further recent drop from direct back to a relay, up to this
+/// (the old interval), so a path that flaps does not thrash the session.
+pub(super) const DIRECT_RETRY_MAX: Duration = Duration::from_secs(30);
+/// Drops from direct back to a relay count toward the retry's backoff this long.
+const DROP_MEMORY: Duration = Duration::from_secs(300);
+/// A direct route that received anything (terminal output, a keepalive, a late
+/// pong) this recently loses no probe: its lost probes wait, and count only once
+/// the route has been silent this long. An iPhone's Wi-Fi power save holds
+/// packets for hundreds of ms, past a probe's 1 s timeout now and then, while
+/// the route still carries the session; three such probes declared the LAN dead
+/// and sent a same-network link to TURN (I29). A route that is really cut still
+/// goes: about this long plus one probe after its last packet.
+pub(super) const DIRECT_LIVENESS: Duration = Duration::from_millis(2500);
+/// A probe on a dead route at least this old (or two of its round trips) is
+/// replaced by a fresh one when the route is heard again: it most likely went
+/// out into the cut. Bounds the fresh probes to one per this long, however
+/// much arrives; the replaced probe's answer still counts if it comes.
+const FRESH_PROBE_MIN_AGE: Duration = Duration::from_millis(50);
 
 struct Entry {
     id: PathId,
     route: Route,
     watch: PathWatch,
-    /// When this (dead, direct) path may get its next upgrade probe.
-    upgrade_probe_at: Option<Instant>,
+    /// When this dead direct route is probed again while the session rides a relay.
+    retry_at: Option<Instant>,
+    /// When anything authenticated last arrived on this route.
+    last_heard: Option<Instant>,
+    /// Probes this direct route lost while it still received traffic
+    /// ([`DIRECT_LIVENESS`]): reported together once it goes silent.
+    deferred_losses: u8,
+    /// The probe out on this route and when it left, until it is answered or lost.
+    probe_out: Option<(u64, Instant)>,
+    /// The probe a fresh one replaced (the route was heard while dead): its
+    /// answer, if it comes after all, still counts, so a route slower than
+    /// [`FRESH_PROBE_MIN_AGE`] that keeps receiving is not probed forever.
+    given_up: Option<(u64, Instant)>,
 }
 
 /// One route the underlay may use, and whether it rides a TURN server.
@@ -137,35 +96,24 @@ pub(super) struct Paths {
     networks: Vec<LocalNetwork>,
     probes: ProbeConfig,
     last_probe_id: u64,
-    /// Until when the session counts as carrying data ([`UPGRADE_BUSY`]).
-    busy_until: Option<Instant>,
-    /// Where the app's background state is read ([`APP_BACKGROUNDED`]; a
-    /// test's own flag in unit tests, which run side by side).
-    backgrounded: &'static AtomicBool,
-    /// A TURN route that went quiet or lost a probe since the last
-    /// [`Self::take_turn_quiet`], and its smoothed RTT then.
-    turn_quiet: Option<Option<u64>>,
-    /// The chosen route went quiet or lost its standing since the last
-    /// [`Self::take_chosen_quiet`].
-    chosen_quiet: Option<Route>,
+    /// When the session last left a direct path for a relay (inside [`DROP_MEMORY`]).
+    drops: VecDeque<Instant>,
+    /// Whether the last route the session had was direct: a silence passes through no route
+    /// (direct, then none, then the relay), and that is still a drop to the relay.
+    last_direct: Option<bool>,
 }
 
 impl Paths {
     pub fn new() -> Self {
         Self {
-            selector: Selector::new(SelectorConfig {
-                regain_streak: REGAIN_ANSWERS,
-                ..SelectorConfig::default()
-            }),
+            selector: Selector::new(SelectorConfig::default()),
             entries: Vec::new(),
             next_id: FIRST_ID,
             networks: local_networks(),
-            probes: ProbeConfig { other_interval: WARM_EVERY, ..ProbeConfig::default() },
+            probes: ProbeConfig::default(),
             last_probe_id: 0,
-            busy_until: None,
-            backgrounded: &APP_BACKGROUNDED,
-            turn_quiet: None,
-            chosen_quiet: None,
+            drops: VecDeque::new(),
+            last_direct: None,
         }
     }
 
@@ -222,7 +170,11 @@ impl Paths {
                         id,
                         route: want.route,
                         watch: PathWatch::default(),
-                        upgrade_probe_at: None,
+                        retry_at: None,
+                        last_heard: None,
+                        deferred_losses: 0,
+                        probe_out: None,
+                        given_up: None,
                     });
                     break;
                 }
@@ -282,65 +234,27 @@ impl Paths {
         self.entries.iter().find(|entry| entry.id == id).map(|entry| entry.route)
     }
 
-    // Keep a proven direct path first. Among relays a live hop leg repairs
-    // losses locally. Use the same choice for traffic and its silence watch.
-    fn current_id(&self) -> Option<PathId> {
-        let current = self.selector.current();
-        if current.and_then(|id| self.selector.path(id)).is_some_and(|p| p.kind.class().is_direct()) {
-            return current;
-        }
-        self.entries
-            .iter()
-            .find(|entry| {
-                entry.route.carrier == Carrier::Hop
-                    && self.selector.path(entry.id).is_some_and(|p| p.state == PathState::Alive)
-            })
-            .map(|entry| entry.id)
-            .or(current)
-    }
-
     /// The route the selector sends on: an alive path.
     pub fn current(&self) -> Option<Route> {
-        self.route_of_id(self.current_id())
-    }
-
-    /// The fastest other alive path that does not share the current one's
-    /// way out (RFD 0229 Next 2): a relay, TURN or hop path beside a direct
-    /// one, or the other way round. Plain UDP to a second address of the
-    /// peer leaves through the same socket and network, so it is no second
-    /// path. `None` without a current path.
-    pub fn second_live(&self) -> Option<Route> {
-        let current = self.current_id()?;
-        let current_direct = self.selector.path(current)?.kind.class().is_direct();
-        let current_carrier = self.route_of_id(Some(current))?.carrier;
-        self.entries
-            .iter()
-            .filter(|entry| entry.id != current)
-            .filter_map(|entry| {
-                let view = self.selector.path(entry.id)?;
-                let independent =
-                    entry.route.carrier != current_carrier || view.kind.class().is_direct() != current_direct;
-                (view.state == PathState::Alive && independent)
-                    .then_some((view.rtt_us.unwrap_or(u64::MAX), entry.route))
-            })
-            .min_by_key(|(rtt_us, _)| *rtt_us)
-            .map(|(_, route)| route)
-    }
-
-    /// The path the selector sends on has a send unanswered for
-    /// [`QUIET_RTTS`] of its round trips: the underlay sends through the
-    /// relays too until it answers or the selector judges it.
-    pub fn current_quiet(&self, now: Instant) -> bool {
-        let Some(id) = self.current_id() else { return false };
-        let Some(entry) = self.entries.iter().find(|entry| entry.id == id) else { return false };
-        let Some(rtt_us) = self.selector.path(id).and_then(|view| view.rtt_us) else { return false };
-        let bound = Duration::from_micros(rtt_us).saturating_mul(QUIET_RTTS).max(QUIET_FLOOR);
-        entry.watch.quiet_for(now).is_some_and(|quiet| quiet >= bound)
+        self.route_of_id(self.selector.current())
     }
 
     /// The chosen path went quiet: datagrams go on every route.
     pub fn suspect(&self) -> bool {
-        self.selector.chosen().is_some() && self.current_id().is_none()
+        self.selector.chosen().is_some() && self.selector.current().is_none()
+    }
+
+    /// When the chosen route counts as silent: one silence window after the
+    /// last authenticated datagram on it. Until then it still delivers,
+    /// suspect or not. A probe answered late (behind a queue, or lost by
+    /// itself) makes a route suspect while the session's own datagrams keep
+    /// coming back on it. `None`: no route is chosen, or nothing ever
+    /// arrived on it.
+    pub fn chosen_silent_at(&self) -> Option<Instant> {
+        let id = self.selector.chosen()?;
+        let window = silence_window(self.selector.path(id).and_then(|view| view.rtt_us));
+        let heard = self.entries.iter().find(|entry| entry.id == id)?.last_heard?;
+        Some(heard + window)
     }
 
     /// The selector holds a path, alive or suspect: it decides the route,
@@ -361,58 +275,6 @@ impl Paths {
         }
     }
 
-    /// A data datagram (not a keepalive or handshake) went out: while the
-    /// session is relayed its dead direct paths are probed every
-    /// [`UPGRADE_PROBE_EVERY`] for the next [`UPGRADE_BUSY`].
-    pub fn sent_data(&mut self, now: Instant) {
-        self.busy_until = Some(now + UPGRADE_BUSY);
-    }
-
-    /// The session rides a relay: the alive path it sends on is not direct.
-    fn relayed(&self) -> bool {
-        self.selector
-            .current()
-            .and_then(|id| self.selector.path(id))
-            .is_some_and(|view| !view.kind.class().is_direct())
-    }
-
-    /// While relayed and busy: each dead direct path, and each the selector
-    /// still holds back from its regain streak, whose upgrade probe is due
-    /// gets one now. Returns when the next is due.
-    fn upgrade_probes(&mut self, now: Instant) -> Option<Instant> {
-        // Stops when the session goes direct, when no data went out for
-        // UPGRADE_BUSY, or while the phone app is in the background.
-        if !self.relayed()
-            || self.busy_until.is_none_or(|until| now >= until)
-            || self.backgrounded.load(Ordering::Relaxed)
-        {
-            for entry in &mut self.entries {
-                entry.upgrade_probe_at = None;
-            }
-            return None;
-        }
-        let mut next: Option<Instant> = None;
-        for entry in &mut self.entries {
-            let Some(view) = self.selector.path(entry.id) else { continue };
-            let waiting = view.state == PathState::Dead || self.selector.held_back(entry.id);
-            if !view.kind.class().is_direct() || !waiting {
-                entry.upgrade_probe_at = None;
-                continue;
-            }
-            let at = *entry.upgrade_probe_at.get_or_insert(now);
-            let at = if now >= at {
-                entry.watch.probe_now(now);
-                let again = now + UPGRADE_PROBE_EVERY;
-                entry.upgrade_probe_at = Some(again);
-                again
-            } else {
-                at
-            };
-            next = Some(next.map_or(at, |next| next.min(at)));
-        }
-        next
-    }
-
     /// A datagram went out on every route (the chosen one is suspect).
     pub fn sent_everywhere(&mut self, now: Instant) {
         for entry in &mut self.entries {
@@ -422,93 +284,148 @@ impl Paths {
 
     /// An authenticated datagram arrived on `route`. On a dead path that
     /// is a sign it works again (the peer's upgrade spray, a network that
-    /// came back): probe it now rather than at the dead path's 30 s turn.
-    /// So on a path that never answered (relay-first: the session rode the
-    /// relay before the direct race settled). The probe that went out while
-    /// the path was black-holed is given up rather than waited out (its 1 s
-    /// timeout), at most once per [`ProbeConfig::dial_interval`]: the peer's
-    /// datagram is the call-me-maybe, and the next probe's answer moves the
-    /// session one round trip later (RFD 0142 R1).
+    /// came back): probe it now rather than at the dead path's 30 s turn,
+    /// and give up a probe still out on it that went into the cut, rather
+    /// than wait out its 1 s timeout ([`FRESH_PROBE_MIN_AGE`]).
     pub fn heard(&mut self, route: Route, now: Instant) {
-        let relayed = self.relayed();
+        let timeout = self.probes.timeout;
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.route == route) else { return };
         entry.watch.heard();
-        // Dead, or (riding a relay) never answered yet: the peer reaching
-        // us on it is the call-me-maybe, so the probe goes now.
-        if self.selector.path(entry.id).is_some_and(|view| {
-            view.state == PathState::Dead || (relayed && view.state == PathState::Probing)
-        }) {
-            entry.watch.probe_now_fresh(now, self.probes.dial_interval);
+        entry.last_heard = Some(now);
+        entry.deferred_losses = 0;
+        let Some(view) = self.selector.path(entry.id).filter(|view| view.state == PathState::Dead) else {
+            return;
+        };
+        // One probe given up per probe timeout: the fresh one then has its
+        // whole timeout to be answered, however slow the route.
+        if entry.given_up.is_some_and(|(_, sent)| now.saturating_duration_since(sent) < timeout) {
+            entry.watch.probe_now(now);
+            return;
         }
+        entry.given_up = None;
+        let rtt = Duration::from_micros(view.rtt_us.unwrap_or(0));
+        let min_age = FRESH_PROBE_MIN_AGE.max(rtt.saturating_mul(2));
+        // The watch gives up the same probe (same send time, same test); one
+        // past the timeout is no longer out (the watch never holds one longer).
+        let age = |sent: Instant| now.saturating_duration_since(sent);
+        if entry.probe_out.is_some_and(|(_, sent)| age(sent) >= min_age && age(sent) < timeout) {
+            entry.given_up = entry.probe_out.take();
+        }
+        entry.watch.probe_now_fresh(now, min_age);
     }
 
     /// The answer to probe `probe` of path `id` arrived.
     pub fn on_pong(&mut self, id: PathId, probe: u64, now: Instant) {
         let config = self.probes;
+        let timeout = config.timeout;
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else { return };
-        if let Some(rtt_us) = entry.watch.answer(&config, probe, now) {
-            // `answer` also says the path is not silent.
+        let rtt_us = match entry.watch.answer(&config, probe, now) {
+            Some(rtt_us) => {
+                entry.probe_out = None;
+                Some(rtt_us)
+            }
+            None => match entry.given_up {
+                // Like any answer, it counts within the probe timeout.
+                Some((given_up, sent))
+                    if given_up == probe && now.saturating_duration_since(sent) < timeout =>
+                {
+                    entry.given_up = None;
+                    Some(u64::try_from(now.saturating_duration_since(sent).as_micros()).unwrap_or(u64::MAX))
+                }
+                _ => None,
+            },
+        };
+        if let Some(rtt_us) = rtt_us {
+            // An answer also says the path is not silent.
+            entry.watch.heard();
+            entry.last_heard = Some(now);
+            entry.deferred_losses = 0;
+            let before = self.selector.current();
             let _ = self.selector.on_probe(id, ProbeOutcome::Answered { rtt_us });
+            self.note_switch(before, "a probe answered", now);
         }
     }
 
-    /// A route through our TURN allocation went quiet (a probe left
-    /// unanswered past its silence window, or lost): the largest smoothed
-    /// RTT of such routes, once per report.
-    pub fn take_turn_quiet(&mut self) -> Option<Option<u64>> {
-        self.turn_quiet.take()
+    /// How long a dead direct route waits for its next probe while the
+    /// session rides a relay: [`DIRECT_RETRY`], doubled per recent drop.
+    pub fn direct_retry(&self) -> Duration {
+        // The first drop is the cut that sent the session to the relay; each further one is a flap.
+        let drops = u32::try_from(self.drops.len().saturating_sub(1)).unwrap_or(u32::MAX).min(8);
+        DIRECT_RETRY.saturating_mul(1 << drops).min(DIRECT_RETRY_MAX)
     }
 
-    /// The bound of the TURN server check a quiet TURN route starts
-    /// ([`super::turn::TurnCarrier::check_server`]): two silence windows of
-    /// that route's smoothed RTT ([`Self::take_turn_quiet`]), the server's
-    /// leg being part of that round trip, and never under
-    /// [`TURN_SERVER_CHECK_FLOOR`].
-    pub fn turn_server_bound(rtt_us: Option<u64>) -> Duration {
-        (cmux_wg::silence_window(rtt_us) * 2).max(TURN_SERVER_CHECK_FLOOR)
+    fn is_direct_id(&self, id: Option<PathId>) -> Option<bool> {
+        id.and_then(|id| self.selector.path(id)).map(|view| view.kind.class().is_direct())
     }
 
-    /// The route the selector held went quiet (silent past its window, or
-    /// it lost its standing by a lost probe), once per report.
-    pub fn take_chosen_quiet(&mut self) -> Option<Route> {
-        self.chosen_quiet.take()
+    /// Logs a change of the selector's route (the person's "why is it on
+    /// TURN?"), and counts a drop from direct to a relay for the retry's backoff.
+    fn note_switch(&mut self, before: Option<PathId>, why: &str, now: Instant) {
+        let after = self.selector.current();
+        if after == before {
+            return;
+        }
+        let kind = |paths: &Self, id: Option<PathId>| {
+            id.and_then(|id| paths.selector.path(id)).map(|view| (view.kind, view.state))
+        };
+        tracing::info!(
+            from = ?self.route_of_id(before),
+            from_kind = ?kind(self, before),
+            to = ?self.route_of_id(after),
+            to_kind = ?kind(self, after),
+            why,
+            "WireGuard path selector switched route"
+        );
+        let was_direct = self.is_direct_id(before).or(self.last_direct);
+        let is_direct = self.is_direct_id(after);
+        if was_direct == Some(true) && is_direct == Some(false) {
+            self.drops.push_back(now);
+        }
+        if is_direct.is_some() {
+            self.last_direct = is_direct;
+        }
     }
 
     /// The probes due at `now`, after applying lost probes and silences.
-    /// Hold every path's routine pings until `floor` (`PathWatch::hold_routine`).
-    pub fn hold_routine(&mut self, floor: Option<Instant>) {
-        for entry in &mut self.entries {
-            entry.watch.hold_routine(floor);
-        }
-    }
-
     pub fn poll(&mut self, now: Instant) -> DueProbes {
-        let upgrade_next = self.upgrade_probes(now);
-        let current = self.current_id();
-        let chosen = current.or(self.selector.chosen());
+        let current = self.selector.current();
+        let chosen = self.selector.chosen();
         let mut due = DueProbes::default();
         let mut lost = Vec::new();
         let mut silent = Vec::new();
         let config = self.probes;
-        // Backgrounded with a current path that answers: the standbys rest
-        // (their probes come due again in front, or when it goes quiet).
-        let standbys_rest = self.backgrounded.load(Ordering::Relaxed)
-            && current
-                .and_then(|id| self.selector.path(id))
-                .is_some_and(|view| view.state == PathState::Alive);
+        while self.drops.front().is_some_and(|at| now.saturating_duration_since(*at) > DROP_MEMORY) {
+            self.drops.pop_front();
+        }
+        let on_relay = self.is_direct_id(current) == Some(false);
+        let retry = self.direct_retry();
         for entry in &mut self.entries {
             let Some(view) = self.selector.path(entry.id) else { continue };
-            let roles = (current == Some(entry.id), chosen == Some(entry.id));
-            if standbys_rest
-                && !roles.0
-                && !roles.1
-                && !matches!(view.state, PathState::Probing | PathState::Suspect)
-            {
-                continue;
+            if on_relay && view.kind.class().is_direct() && view.state == PathState::Dead {
+                // Riding a relay: try the dead direct route again soon, not at its 30 s turn.
+                match entry.retry_at {
+                    Some(at) if now >= at => {
+                        entry.watch.probe_now(now);
+                        entry.retry_at = Some(now + retry);
+                    }
+                    Some(_) => {}
+                    None => entry.retry_at = Some(now + retry),
+                }
+                due.next = match (due.next, entry.retry_at) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            } else {
+                entry.retry_at = None;
             }
+            let roles = (current == Some(entry.id), chosen == Some(entry.id));
             let step = entry.watch.step(&config, &view, roles, &mut self.last_probe_id, now);
             if step.lost {
+                entry.probe_out = None;
                 lost.push(entry.id);
+            }
+            if let Some(probe) = step.ping {
+                entry.probe_out = Some((probe, now));
             }
             if step.silent {
                 silent.push(entry.id);
@@ -521,28 +438,38 @@ impl Paths {
                 (a, b) => a.or(b),
             };
         }
-        for &id in lost.iter().chain(&silent) {
-            if self.route_of(id).is_some_and(|route| route.carrier == Carrier::Turn) {
-                let rtt = self.selector.path(id).and_then(|view| view.rtt_us);
-                self.turn_quiet = Some(self.turn_quiet.flatten().max(rtt));
-            }
-        }
         for id in lost {
-            let _ = self.selector.on_probe(id, ProbeOutcome::Lost);
+            let direct = self.is_direct_id(Some(id)) == Some(true);
+            let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else { continue };
+            let live = entry.last_heard.is_some_and(|at| now.saturating_duration_since(at) < DIRECT_LIVENESS);
+            if direct && live {
+                // Still carrying traffic: a late or dropped pong, not a dead route.
+                entry.deferred_losses = entry.deferred_losses.saturating_add(1);
+                tracing::debug!(route = ?entry.route, deferred = entry.deferred_losses,
+                    "WireGuard direct route lost a probe but still receives; not counted yet");
+                continue;
+            }
+            let losses = 1 + std::mem::take(&mut entry.deferred_losses);
+            let before = self.selector.current();
+            for _ in 0..losses {
+                let _ = self.selector.on_probe(id, ProbeOutcome::Lost);
+            }
+            self.note_switch(before, "a probe was lost", now);
         }
         let chosen_quiet = chosen.is_some_and(|id| silent.contains(&id));
         for id in silent {
             tracing::debug!(route = ?self.route_of(id), "WireGuard route went quiet; sending on every route");
+            let before = self.selector.current();
             let _ = self.selector.on_silence(id);
+            self.note_switch(before, "the route went quiet", now);
         }
         // The path we sent on lost its standing in this poll, by silence or
         // by a lost probe. Above about 250 ms of RTT the probe's 1 s timeout
         // comes before the silence deadline (four round trips and an
         // unanswered probe), so a lost probe is how such a path turns
         // suspect, and the fallback needs the same fresh answers.
-        let left_current = current.is_some() && self.current_id() != current;
+        let left_current = current.is_some() && self.selector.current() != current;
         if chosen_quiet || left_current {
-            self.chosen_quiet = self.route_of_id(chosen.or(current));
             // The other paths were last heard up to a 30 s probe ago, and the
             // cut that silenced the chosen one may have taken them too (one
             // Wi-Fi carries the LAN and the routed address): probe them all
@@ -553,9 +480,6 @@ impl Paths {
                 }
             }
             due.next = Some(now);
-        }
-        if let Some(at) = upgrade_next {
-            due.next = Some(due.next.map_or(at, |next| next.min(at)));
         }
         due
     }
@@ -597,176 +521,6 @@ mod tests {
         at + rtt
     }
 
-    /// The relay answers, the LAN path never does: it dies, the relay carries.
-    /// Returns when, and the LAN path's id.
-    fn relayed_with_a_dead_lan(paths: &mut Paths, lan: Route, relay: Route) -> (Instant, PathId) {
-        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
-        let mut now = Instant::now();
-        for _ in 0..80 {
-            let due = paths.poll(now);
-            for (id, probe) in due.pings {
-                if paths.route_of(id) == Some(relay) {
-                    paths.on_pong(id, probe, now + std::time::Duration::from_millis(20));
-                }
-            }
-            now += std::time::Duration::from_millis(100);
-        }
-        let id = paths.entries.iter().find(|entry| entry.route == lan).unwrap().id;
-        assert_eq!(paths.current(), Some(relay));
-        assert_eq!(paths.selector.path(id).unwrap().state, PathState::Dead);
-        (now, id)
-    }
-
-    /// Pings for `id` over `span` in 50 ms steps (the others answered), `busy`
-    /// marking data sent at every step.
-    fn pings_for(
-        paths: &mut Paths,
-        id: PathId,
-        from: Instant,
-        span: std::time::Duration,
-        busy: bool,
-    ) -> usize {
-        let mut now = from;
-        let mut count = 0;
-        while now < from + span {
-            if busy {
-                paths.sent_data(now);
-            }
-            // The relay answers; the dead path does not.
-            for (ping, probe) in paths.poll(now).pings {
-                if ping == id {
-                    count += 1;
-                } else {
-                    paths.on_pong(ping, probe, now + std::time::Duration::from_millis(20));
-                }
-            }
-            now += std::time::Duration::from_millis(50);
-        }
-        count
-    }
-
-    #[test]
-    fn a_dead_direct_path_is_probed_often_while_a_busy_session_rides_the_relay() {
-        let mut paths = paths_on(lan_table());
-        let (lan, relay) = (udp("192.168.1.30:4100"), turn("203.0.113.9:4100"));
-        let (now, id) = relayed_with_a_dead_lan(&mut paths, lan, relay);
-        // Idle (keepalives only): the dead path keeps its 30 s turn.
-        let idle = pings_for(&mut paths, id, now, std::time::Duration::from_secs(6), false);
-        assert!(idle <= 1, "idle: {idle} probes in 6 s");
-        // Busy: about one probe per UPGRADE_PROBE_EVERY.
-        let later = now + std::time::Duration::from_secs(6);
-        let busy = pings_for(&mut paths, id, later, std::time::Duration::from_secs(6), true);
-        assert!((6..=9).contains(&busy), "busy: {busy} probes in 6 s");
-    }
-
-    #[test]
-    fn a_backgrounded_phone_sends_no_upgrade_probes() {
-        static BACKGROUNDED: AtomicBool = AtomicBool::new(false);
-        let mut paths = paths_on(lan_table());
-        paths.backgrounded = &BACKGROUNDED;
-        let (lan, relay) = (udp("192.168.1.30:4100"), turn("203.0.113.9:4100"));
-        let (now, id) = relayed_with_a_dead_lan(&mut paths, lan, relay);
-        BACKGROUNDED.store(true, Ordering::Relaxed);
-        // Busy but backgrounded: the dead path keeps its 30 s turn.
-        let background = pings_for(&mut paths, id, now, std::time::Duration::from_secs(6), true);
-        assert!(background <= 1, "backgrounded: {background} probes in 6 s");
-        // Back in front: the upgrade probes resume at once.
-        BACKGROUNDED.store(false, Ordering::Relaxed);
-        let later = now + std::time::Duration::from_secs(6);
-        let front = pings_for(&mut paths, id, later, std::time::Duration::from_secs(6), true);
-        assert!((6..=9).contains(&front), "foreground: {front} probes in 6 s");
-    }
-
-    /// Probes for `id` over `span` in 100 ms steps; every path answers but
-    /// the ones in `quiet`.
-    fn probes_to(
-        paths: &mut Paths,
-        id: PathId,
-        from: Instant,
-        span: std::time::Duration,
-        quiet: &[PathId],
-    ) -> usize {
-        let mut now = from;
-        let mut count = 0;
-        while now < from + span {
-            for (ping, probe) in paths.poll(now).pings {
-                count += usize::from(ping == id);
-                if !quiet.contains(&ping) {
-                    paths.on_pong(ping, probe, now + std::time::Duration::from_millis(20));
-                }
-            }
-            now += std::time::Duration::from_millis(100);
-        }
-        count
-    }
-
-    #[test]
-    fn standbys_stay_warm_in_front_and_rest_in_the_background() {
-        static BACKGROUNDED: AtomicBool = AtomicBool::new(false);
-        let mut paths = paths_on(lan_table());
-        paths.backgrounded = &BACKGROUNDED;
-        let (lan, relay) = (udp("192.168.1.30:4100"), turn("203.0.113.9:4100"));
-        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
-        let start = Instant::now();
-        let id = |paths: &Paths, route| paths.entries.iter().find(|entry| entry.route == route).unwrap().id;
-        let (lan_id, relay_id) = (id(&paths, lan), id(&paths, relay));
-        probes_to(&mut paths, relay_id, start, std::time::Duration::from_secs(2), &[]);
-        assert_eq!(paths.current(), Some(lan));
-        // In front: the relay standby hears a probe every WARM_EVERY.
-        let minute = std::time::Duration::from_secs(60);
-        let warm = probes_to(&mut paths, relay_id, start + std::time::Duration::from_secs(2), minute, &[]);
-        assert!((2..=3).contains(&warm), "in front: {warm} standby probes in 60 s");
-        // Backgrounded, the LAN answering: the standby rests.
-        BACKGROUNDED.store(true, Ordering::Relaxed);
-        let at = start + std::time::Duration::from_secs(62);
-        let resting = probes_to(&mut paths, relay_id, at, minute, &[]);
-        assert_eq!(resting, 0, "backgrounded: {resting} standby probes in 60 s");
-        // The LAN goes quiet: the relay is probed again and takes over.
-        let at = at + minute;
-        let failover = probes_to(&mut paths, relay_id, at, std::time::Duration::from_secs(10), &[lan_id]);
-        assert!(failover >= 1, "no probe to the standby after the current path went quiet");
-        // It answered, so the spray that follows the quiet path reaches the
-        // peer through it.
-        assert_eq!(paths.selector.path(relay_id).unwrap().state, PathState::Alive);
-        assert_ne!(paths.current(), Some(lan));
-        BACKGROUNDED.store(false, Ordering::Relaxed);
-    }
-
-    #[test]
-    fn the_first_answer_of_a_dead_direct_path_takes_the_session_from_the_relay() {
-        let mut paths = paths_on(lan_table());
-        let (lan, relay) = (udp("192.168.1.30:4100"), turn("203.0.113.9:4100"));
-        let (now, id) = relayed_with_a_dead_lan(&mut paths, lan, relay);
-        paths.sent_data(now);
-        let due = paths.poll(now);
-        let (_, probe) = *due.pings.iter().find(|(ping, _)| *ping == id).expect("an upgrade probe at once");
-        paths.on_pong(id, probe, now + std::time::Duration::from_millis(3));
-        assert_eq!(paths.current(), Some(lan));
-    }
-
-    #[test]
-    fn answered_hop_precedes_turn_and_yields_to_direct() {
-        let mut paths = paths_on(lan_table());
-        let relay = Wanted { route: turn("203.0.113.9:4100"), relayed: true };
-        let hop = Wanted {
-            route: Route { carrier: Carrier::Hop, addr: "203.0.113.10:4100".parse().unwrap() },
-            relayed: true,
-        };
-        let lan = Wanted { route: udp("192.168.1.30:4100"), relayed: false };
-        paths.sync(&[relay, hop]);
-        let now = Instant::now();
-        for (id, probe) in paths.poll(now).pings {
-            let delay = if paths.route_of(id) == Some(hop.route) { 30 } else { 2 };
-            paths.on_pong(id, probe, now + std::time::Duration::from_millis(delay));
-        }
-        assert_eq!(paths.current(), Some(hop.route));
-        paths.sync(&[relay, hop, lan]);
-        answer_all(&mut paths, now + std::time::Duration::from_secs(1), std::time::Duration::from_millis(5));
-        assert_eq!(paths.current(), Some(lan.route));
-        paths.sync(&[relay]);
-        assert_eq!(paths.current(), Some(relay.route));
-    }
-
     #[test]
     fn the_lan_address_wins_over_the_tailnet_and_the_relay() {
         let mut paths = paths_on(lan_table());
@@ -785,100 +539,8 @@ mod tests {
         assert!(paths.drives());
     }
 
-    /// The side that reaches the peer through the peer's TURN server sees
-    /// that route go quiet first (it has data to send); the underlay hears
-    /// of it once, within the route's silence window, to nudge the peer
-    /// (an idle peer would otherwise find out at its next 5 s probe).
     #[test]
-    fn a_quiet_chosen_route_is_reported_once_within_its_window() {
-        let ms = std::time::Duration::from_millis;
-        let mut paths = paths_on(lan_table());
-        let relayed = udp("203.0.113.9:4100");
-        paths.sync(&[Wanted { route: relayed, relayed: true }]);
-        let cut = answer_all(&mut paths, Instant::now(), ms(2));
-        assert_eq!(paths.current(), Some(relayed));
-        assert_eq!(paths.take_chosen_quiet(), None);
-        paths.sent(relayed, cut);
-        let mut now = cut;
-        let mut reported = Vec::new();
-        while now < cut + ms(1000) {
-            now += ms(10);
-            let _ = paths.poll(now);
-            if let Some(route) = paths.take_chosen_quiet() {
-                reported.push((route, now - cut));
-            }
-        }
-        let (route, at) = *reported.first().expect("the quiet route is reported");
-        assert_eq!(route, relayed);
-        // Silence window (100 ms floor at this RTT) for the unanswered send,
-        // then the probe it triggers gets the same window.
-        assert!(at <= ms(250), "reported at {at:?}");
-        assert_eq!(reported.len(), 1, "once per quiet spell: {reported:?}");
-    }
-
-    /// RFD 0142 R1: the session rides a relay and its direct path is dead,
-    /// one probe sent into the black hole and outstanding. The peer's direct
-    /// datagram arrives (its spray, the call-me-maybe): a new probe goes at
-    /// once, not after the old one's 1 s timeout, and its answer takes the
-    /// session direct one round trip later. A flood of such datagrams sends
-    /// at most one probe per dial interval.
-    #[test]
-    fn a_dead_direct_path_the_peer_reaches_is_probed_at_once_despite_an_outstanding_probe() {
-        let ms = std::time::Duration::from_millis;
-        let mut paths = paths_on(lan_table());
-        let lan = udp("192.168.1.30:4100");
-        let relay = turn("203.0.113.9:4100");
-        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
-        // Only the relay answers until the LAN is dead.
-        let mut now = Instant::now();
-        let mut lan_probe_at = None;
-        for _ in 0..1000 {
-            now += ms(10);
-            paths.sent_data(now);
-            let due = paths.poll(now);
-            for (id, probe) in due.pings {
-                if paths.route_of(id) == Some(relay) {
-                    paths.on_pong(id, probe, now);
-                } else if paths.route_of(id) == Some(lan) {
-                    lan_probe_at = Some(now);
-                }
-            }
-            let dead = paths.entries.iter().any(|entry| {
-                entry.route == lan
-                    && paths.selector.path(entry.id).is_some_and(|view| view.state == PathState::Dead)
-            });
-            if dead && paths.current() == Some(relay) && lan_probe_at.is_some_and(|at| now - at >= ms(200)) {
-                // An upgrade probe toward the LAN is outstanding (sent 200 ms+ ago).
-                break;
-            }
-        }
-        assert_eq!(paths.current(), Some(relay), "rides the relay");
-        let heard_at = now + ms(10);
-        let mut pings = 0;
-        let mut direct_at = None;
-        let mut t = heard_at;
-        while t < heard_at + ms(300) {
-            // The peer's spray: a datagram on the LAN every 10 ms.
-            paths.heard(lan, t);
-            let due = paths.poll(t);
-            for (id, probe) in due.pings {
-                if paths.route_of(id) == Some(lan) {
-                    pings += 1;
-                    paths.on_pong(id, probe, t + ms(2));
-                }
-            }
-            if direct_at.is_none() && paths.current() == Some(lan) {
-                direct_at = Some(t);
-            }
-            t += ms(10);
-        }
-        let direct = direct_at.expect("the LAN takes the session back").duration_since(heard_at);
-        assert!(direct <= ms(30), "direct {direct:?} after the peer's first direct datagram");
-        assert!(pings <= 4, "{pings} LAN probes in 300 ms of spray");
-    }
-
-    #[test]
-    fn a_quiet_route_hands_the_session_to_the_relay_that_answers() {
+    fn a_quiet_route_sprays_then_falls_back_to_the_relay() {
         let ms = std::time::Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
@@ -899,9 +561,7 @@ mod tests {
                     paths.on_pong(id, probe, now);
                 }
             }
-            // Regain: suspect with a relay that answers is a move to the relay
-            // at once (no spray while it waits to die).
-            if sprayed_at.is_none() && paths.current() != Some(lan) {
+            if sprayed_at.is_none() && paths.suspect() {
                 sprayed_at = Some(now);
             }
             if paths.current() == Some(relay) {
@@ -909,10 +569,10 @@ mod tests {
                 break;
             }
         }
-        let left = sprayed_at.expect("the quiet route is left").duration_since(cut);
-        assert!(left <= ms(250), "left {left:?} after the cut, not at the 14 s silence");
-        let relay = relay_at.expect("the relay takes over").duration_since(cut);
-        assert!(relay <= ms(250), "relay after {relay:?}");
+        let sprayed = sprayed_at.expect("the quiet route turns suspect").duration_since(cut);
+        assert!(sprayed <= ms(250), "sprays {sprayed:?} after the cut, not at the 14 s silence");
+        let relay = relay_at.expect("the relay takes over once the LAN path dies").duration_since(cut);
+        assert!(relay <= std::time::Duration::from_secs(5), "relay after {relay:?}");
     }
 
     #[test]
@@ -977,7 +637,7 @@ mod tests {
         for _ in 0..1000 {
             now += ms(10);
             let due = paths.poll(now);
-            if suspect_at.is_none() && paths.current() != Some(lan) {
+            if suspect_at.is_none() && paths.suspect() {
                 suspect_at = Some(now);
             }
             let others: Vec<_> = due
@@ -1005,62 +665,310 @@ mod tests {
         );
     }
 
-    /// One step of a session that sends data every 10 ms: the relay answers
-    /// every probe, the LAN path only while `lan_up`. Returns the route.
-    fn step_busy(paths: &mut Paths, lan: Route, now: Instant, lan_up: bool) -> Option<Route> {
+    /// Drives `paths` in 10 ms steps from `start` for at most `limit`; `answers(route)` says
+    /// whether a probe on that route is answered (after 2 ms). Returns when `done` holds.
+    fn drive(
+        paths: &mut Paths,
+        start: Instant,
+        limit: std::time::Duration,
+        answers: impl Fn(Route) -> bool,
+        done: impl Fn(&Paths) -> bool,
+    ) -> Option<Instant> {
         let ms = std::time::Duration::from_millis;
-        paths.sent_data(now);
-        match paths.current() {
-            Some(route) => paths.sent(route, now),
-            None => paths.sent_everywhere(now),
-        }
-        for (id, probe) in paths.poll(now).pings {
-            if paths.route_of(id) != Some(lan) || lan_up {
-                paths.on_pong(id, probe, now + ms(20));
+        let mut now = start;
+        while now.duration_since(start) <= limit {
+            now += ms(10);
+            // Traffic flows: the current route carries datagrams.
+            if let Some(route) = paths.current() {
+                paths.sent(route, now);
+            }
+            let due = paths.poll(now);
+            for (id, probe) in due.pings {
+                if paths.route_of(id).is_some_and(&answers) {
+                    paths.on_pong(id, probe, now + ms(2));
+                }
+            }
+            if done(paths) {
+                return Some(now);
             }
         }
-        paths.current()
+        None
     }
 
-    /// Leo's phone on weak LTE (2026-11-25, "I still can't connect to my
-    /// Mac via iOS app right now"): a direct path that answered for a
-    /// second, then went quiet for a second, flipped the session between
-    /// Direct and TURN a dozen times in two minutes. Now the first drop
-    /// hands the session to the relay, which carries it from then on, and
-    /// the flapping path never earns it back while it flaps.
+    /// I29: a same-network link whose LAN path missed a few probes rode TURN
+    /// for 30 s each time before trying the LAN again. Riding a relay, a dead
+    /// direct route is probed again every [`DIRECT_RETRY`].
     #[test]
-    fn an_alternating_direct_path_switches_a_few_times_a_minute_and_the_relay_carries() {
+    fn a_link_on_the_relay_returns_to_the_lan_within_seconds_not_thirty() {
+        let mut paths = paths_on(lan_table());
+        let lan = udp("172.20.21.225:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
+        assert_eq!(paths.current(), Some(lan));
+        // The Wi-Fi drops the LAN path for a moment: only the relay answers until it is dead.
+        let on_relay = drive(
+            &mut paths,
+            start,
+            std::time::Duration::from_secs(10),
+            |route| route == relay,
+            |paths| paths.current() == Some(relay),
+        )
+        .expect("the relay takes over once the LAN path dies");
+        // The LAN works again right away.
+        let back = drive(
+            &mut paths,
+            on_relay,
+            std::time::Duration::from_secs(40),
+            |_| true,
+            |paths| paths.current() == Some(lan),
+        )
+        .expect("the LAN path comes back");
+        let took = back.duration_since(on_relay);
+        assert!(
+            took <= DIRECT_RETRY + std::time::Duration::from_secs(1),
+            "back on the LAN {took:?} after falling to the relay, not at the 30 s turn"
+        );
+    }
+
+    /// I29: an iPhone's Wi-Fi power save holds packets past the 1 s probe
+    /// timeout now and then. Every LAN pong here comes 1.4 s late (each probe
+    /// is lost, its answer still arrives on the route): before, three such
+    /// probes declared the LAN dead and the session rode TURN.
+    #[test]
+    fn a_power_save_delay_past_the_probe_timeout_keeps_the_session_on_the_lan() {
         let ms = std::time::Duration::from_millis;
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
         let relay = turn("203.0.113.9:4100");
         paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
-        let start = answer_all(&mut paths, Instant::now(), ms(20));
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
         assert_eq!(paths.current(), Some(lan));
+        let mut late: Vec<(Instant, PathId, u64)> = Vec::new();
         let mut now = start;
-        let mut last = paths.current();
-        let (mut switches, mut uncarried, mut steps) = (0, 0, 0);
-        while now < start + std::time::Duration::from_secs(60) {
-            let lan_up = (now - start).as_secs().is_multiple_of(2);
-            let route = step_busy(&mut paths, lan, now, lan_up);
-            if route != last {
-                switches += 1;
-                last = route;
+        let mut on_relay = None;
+        while now.duration_since(start) < std::time::Duration::from_secs(30) {
+            now += ms(10);
+            if let Some(route) = paths.current() {
+                paths.sent(route, now);
             }
-            uncarried += usize::from(route.is_none());
-            steps += 1;
-            now += ms(10);
+            for (_, id, probe) in late.iter().filter(|(at, _, _)| *at <= now) {
+                // The held packet arrives: on the route, then as the pong.
+                paths.heard(lan, now);
+                paths.on_pong(*id, *probe, now);
+            }
+            late.retain(|(at, _, _)| *at > now);
+            let due = paths.poll(now);
+            for (id, probe) in due.pings {
+                if paths.route_of(id) == Some(lan) {
+                    late.push((now + ms(1400), id, probe));
+                } else {
+                    paths.on_pong(id, probe, now + ms(2));
+                }
+            }
+            if paths.current() == Some(relay) {
+                on_relay = Some(now.duration_since(start));
+                break;
+            }
         }
-        assert!(switches <= 4, "{switches} switches in a minute");
-        assert!(uncarried * 50 <= steps, "no route chosen for {uncarried} of {steps} steps");
-        // The direct path steadies: it takes the session back within the regain bound.
-        let steady = now;
-        while paths.current() != Some(lan) {
-            assert!(now - steady <= std::time::Duration::from_secs(40), "never regained");
-            step_busy(&mut paths, lan, now, true);
+        assert_eq!(on_relay, None, "a LAN route whose pongs come late is not dropped for TURN");
+    }
+
+    /// A direct route that keeps receiving (terminal output, keepalives) is
+    /// not dropped for probes it loses (the session stays on it, sending on
+    /// every route while its probes go unanswered); once it goes silent its lost probes
+    /// count at once, so a real cut still reaches the relay.
+    #[test]
+    fn a_lan_route_that_still_receives_is_kept_and_a_silent_one_still_goes() {
+        let ms = std::time::Duration::from_millis;
+        let mut paths = paths_on(lan_table());
+        let lan = udp("192.168.1.30:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        let mut now = start;
+        // Ten seconds of output on the LAN route, every LAN probe lost.
+        while now.duration_since(start) < std::time::Duration::from_secs(10) {
             now += ms(10);
+            if let Some(route) = paths.current() {
+                paths.sent(route, now);
+            }
+            if now.duration_since(start).as_millis().is_multiple_of(100) {
+                paths.heard(lan, now);
+            }
+            let due = paths.poll(now);
+            for (id, probe) in due.pings {
+                if paths.route_of(id) == Some(relay) {
+                    paths.on_pong(id, probe, now + ms(2));
+                }
+            }
+            assert_ne!(paths.current(), Some(relay), "kept the LAN while it received");
         }
-        assert!(now - steady >= ms(3000), "regained after {:?}: not on its first answers", now - steady);
+        // Still the LAN's session: held (sending on every route while its probes go
+        // unanswered), never handed to the relay.
+        assert_eq!(paths.selector.chosen().and_then(|id| paths.route_of(id)), Some(lan));
+        // Then the LAN goes silent: the relay takes over within the window and a probe or two.
+        let cut = now;
+        let moved = drive(
+            &mut paths,
+            cut,
+            std::time::Duration::from_secs(10),
+            |route| route == relay,
+            |paths| paths.current() == Some(relay),
+        )
+        .expect("a silent LAN route still falls to the relay");
+        let took = moved.duration_since(cut);
+        assert!(took <= DIRECT_LIVENESS + std::time::Duration::from_millis(2500), "relay after {took:?}");
+    }
+
+    /// I29: back from a real cut, the LAN's peer reaches us while our own
+    /// relay-time retry probe on that route, sent into the cut, still waits
+    /// out its 1 s timeout. That probe was lost: a fresh one goes at once, so
+    /// the session is back on the LAN within a round trip, not after the
+    /// timeout (the bench's real-cut return was 0.3–0.8 s, base 0.1–0.2 s).
+    #[test]
+    fn a_dead_lan_route_heard_again_is_probed_at_once_not_after_the_cut_probe_times_out() {
+        let ms = std::time::Duration::from_millis;
+        let mut paths = paths_on(lan_table());
+        let lan = udp("192.168.1.30:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        let on_relay = drive(
+            &mut paths,
+            start,
+            std::time::Duration::from_secs(10),
+            |route| route == relay,
+            |paths| paths.current() == Some(relay),
+        )
+        .expect("the relay takes over once the LAN path dies");
+        // Ride the relay until a LAN probe goes out into the cut.
+        let mut now = on_relay;
+        let mut probed = None;
+        while probed.is_none() && now.duration_since(on_relay) < std::time::Duration::from_secs(10) {
+            now += ms(10);
+            paths.sent(relay, now);
+            for (id, probe) in paths.poll(now).pings {
+                if paths.route_of(id) == Some(relay) {
+                    paths.on_pong(id, probe, now + ms(2));
+                } else {
+                    probed = Some(now);
+                }
+            }
+        }
+        let probed = probed.expect("the relay retries the LAN route");
+        // 100 ms later the cut ends and the peer's datagram arrives on the LAN.
+        let healed = probed + ms(100);
+        paths.heard(lan, healed);
+        let back = drive(
+            &mut paths,
+            healed,
+            std::time::Duration::from_secs(5),
+            |_| true,
+            |paths| paths.current() == Some(lan),
+        )
+        .expect("the LAN path comes back");
+        let took = back.duration_since(healed);
+        assert!(
+            took < ms(300),
+            "back on the LAN {took:?} after the peer reached us, not after the cut probe's timeout"
+        );
+    }
+
+    /// A dead direct route slower than [`FRESH_PROBE_MIN_AGE`] that the peer
+    /// keeps sending on. Each datagram could replace the probe out on it, and
+    /// a replaced probe's answer was ignored, so the session stayed on the
+    /// relay. One probe is replaced per probe timeout, and the replaced
+    /// probe's answer still counts: back one round trip after the first probe.
+    #[test]
+    fn a_slow_dead_route_the_peer_keeps_sending_on_comes_back_in_one_round_trip() {
+        let ms = std::time::Duration::from_millis;
+        let mut paths = paths_on(lan_table());
+        let direct = udp("198.51.100.7:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: direct, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        assert_eq!(paths.current(), Some(direct));
+        let on_relay = drive(
+            &mut paths,
+            start,
+            std::time::Duration::from_secs(10),
+            |route| route == relay,
+            |paths| paths.current() == Some(relay),
+        )
+        .expect("the relay takes over once the direct path dies");
+        // 1.5 s on the relay: the probe sent into the cut times out.
+        let healed = drive(&mut paths, on_relay, ms(1500), |route| route == relay, |_| false)
+            .map_or(on_relay + ms(1500), |at| at);
+        // The direct path works again, now 200 ms round trip, and the peer sends on it every 10 ms.
+        let mut pending: Vec<(Instant, PathId, u64)> = Vec::new();
+        let mut now = healed;
+        let mut back = None;
+        while now.duration_since(healed) < std::time::Duration::from_secs(10) {
+            now += ms(10);
+            paths.sent(relay, now);
+            paths.heard(direct, now);
+            for (_, id, probe) in pending.iter().filter(|(at, _, _)| *at <= now) {
+                paths.on_pong(*id, *probe, now);
+            }
+            pending.retain(|(at, _, _)| *at > now);
+            for (id, probe) in paths.poll(now).pings {
+                if paths.route_of(id) == Some(direct) {
+                    pending.push((now + ms(200), id, probe));
+                } else {
+                    paths.on_pong(id, probe, now + ms(2));
+                }
+            }
+            if paths.current() == Some(direct) {
+                back = Some(now.duration_since(healed));
+                break;
+            }
+        }
+        let back = back.expect("a slow direct route the peer sends on comes back");
+        assert!(
+            back <= ms(230),
+            "back on the direct path {back:?} after it healed, not one 200 ms round trip"
+        );
+    }
+
+    #[test]
+    fn a_flapping_lan_path_backs_the_retry_off() {
+        let mut paths = paths_on(lan_table());
+        let lan = udp("172.20.21.225:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let mut now = answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
+        assert_eq!(paths.direct_retry(), DIRECT_RETRY);
+        let mut retries = Vec::new();
+        for _ in 0..3 {
+            now = drive(
+                &mut paths,
+                now,
+                std::time::Duration::from_secs(10),
+                |route| route == relay,
+                |paths| paths.current() == Some(relay),
+            )
+            .expect("falls to the relay");
+            retries.push(paths.direct_retry());
+            now = drive(
+                &mut paths,
+                now,
+                std::time::Duration::from_secs(40),
+                |_| true,
+                |paths| paths.current() == Some(lan),
+            )
+            .expect("back on the LAN");
+        }
+        let secs = |n| std::time::Duration::from_secs(n);
+        assert_eq!(retries, vec![secs(2), secs(4), secs(8)], "doubles per further drop back to the relay");
+        // Long after the last drop the retry is quick again.
+        assert_eq!(
+            {
+                paths.poll(now + DROP_MEMORY + secs(1));
+                paths.direct_retry()
+            },
+            DIRECT_RETRY
+        );
     }
 
     #[test]
@@ -1113,104 +1021,192 @@ mod tests {
         answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
         assert_eq!(paths.current(), Some(lan));
     }
+    // ---- I29 bench: a same-Wi-Fi session's time on TURN over a synthetic Wi-Fi trace ----
+    // Appended to wireguard_paths.rs's test module for base, recovery-only and
+    // recovery+liveness; it uses only Paths APIs all three have. Run with
+    // `cargo test -p cmux-mobile-link --lib i29_wifi_trace -- --ignored --nocapture`.
 
-    /// Leo's phone link flipped Direct and Turn every 2-5 s ("so between
-    /// mac and ios connections something broke") although the regain rule
-    /// bounds a flapping direct path to a few switches a minute. A quiet
-    /// TURN route checks its server; the check's bound came from the
-    /// route's RTT, 200 ms when the route has none yet (a fresh allocation
-    /// whose first probe was lost). A cellular leg to the TURN server
-    /// slower than that declared a live server dead, the session took a
-    /// new allocation, its TURN routes started over with no RTT, and the
-    /// next lost probe killed that one too: each death sent the session to
-    /// the direct path and each new allocation back to Turn.
-    #[tokio::test(start_paused = true)]
-    async fn a_live_turn_server_behind_a_slow_leg_is_not_declared_dead_and_the_link_does_not_flip() {
-        let ms = Duration::from_millis;
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn unit(&mut self) -> f64 {
+            (self.next() >> 11) as f64 / (1u64 << 53) as f64
+        }
+        fn range_ms(&mut self, lo: u64, hi: u64) -> u64 {
+            lo + (self.unit() * (hi - lo) as f64) as u64
+        }
+    }
+
+    /// A packet to the phone: when it arrives, on which route, and the pong it carries.
+    type Delivery = (u64, Route, Option<(PathId, u64)>);
+
+    #[derive(Default, Debug)]
+    struct TraceStats {
+        drops: u32,
+        relay_ms: u64,
+        longest_relay_ms: u64,
+        spray_ms: u64,
+    }
+
+    /// One hour of a phone on the same Wi-Fi as the Mac. LAN: 4 ms RTT, with
+    /// power-save holds (all LAN packets to the phone held, then delivered),
+    /// lossy bursts (each LAN packet lost with p=0.6) and outages (all lost).
+    /// The relay answers in 40 ms. Terminal output reaches the phone every 300 ms
+    /// on the session's route (both while none is current).
+    fn wifi_trace(seed: u64) -> TraceStats {
+        let ms = std::time::Duration::from_millis;
+        let mut rng = Rng(seed);
         let mut paths = paths_on(lan_table());
         let lan = udp("192.168.1.30:4100");
         let relay = turn("203.0.113.9:4100");
-        let wanted = |turn_up: bool| {
-            let mut wanted = vec![Wanted { route: lan, relayed: false }];
-            if turn_up {
-                wanted.push(Wanted { route: relay, relayed: true });
-            }
-            wanted
-        };
-        paths.sync(&wanted(true));
-        // A lossy cellular link: 15% of datagrams lost on every route (a
-        // fixed sequence), the direct path out every other second, the
-        // relay's round trip 300 ms of which the leg to the server is 250.
-        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
-        let mut lost = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed % 100 < 15
-        };
-        let server_leg = ms(250);
-        let start = Instant::now();
-        let mut pending: Vec<(Instant, PathId, u64)> = Vec::new();
-        let (mut deaths, mut switches) = (0, 0);
-        let mut realloc_at: Option<Instant> = None;
-        let mut last = None;
-        let kind = |route: Option<Route>| route.map(|route| route.carrier);
-        while Instant::now() < start + Duration::from_secs(60) {
-            let now = Instant::now();
-            let lan_up = (now - start).as_secs().is_multiple_of(2);
-            if realloc_at.is_some_and(|at| now >= at) {
-                realloc_at = None;
-                paths.sync(&wanted(true));
-            }
-            paths.sent_data(now);
-            match paths.current() {
-                Some(route) => paths.sent(route, now),
-                None => paths.sent_everywhere(now),
-            }
-            pending.retain(|&(at, id, probe)| {
-                if at > now {
-                    return true;
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        // Events on the LAN: (from_ms, to_ms, kind) kind 0 hold, 1 lossy, 2 outage.
+        let total_ms: u64 = 3_600_000;
+        let mut events: Vec<(u64, u64, u8)> = Vec::new();
+        for (kind, mean_gap_ms, lo, hi) in [
+            (0u8, 15_000u64, 150u64, 1_500u64),
+            (0, 120_000, 1_500, 4_000),
+            (1, 60_000, 5_000, 20_000),
+            (2, 600_000, 2_000, 8_000),
+        ] {
+            let mut t = 0u64;
+            loop {
+                t += (-(1.0 - rng.unit()).ln() * mean_gap_ms as f64) as u64;
+                if t >= total_ms {
+                    break;
                 }
-                if paths.route_of(id).is_some() {
+                events.push((t, t + rng.range_ms(lo, hi), kind));
+            }
+        }
+        let state = |t: u64| -> Option<(u8, u64)> {
+            events
+                .iter()
+                .filter(|(a, b, _)| *a <= t && t < *b)
+                .map(|(_, b, k)| (*k, *b))
+                .max_by_key(|(k, _)| *k)
+        };
+        // Deliveries to the phone pending: (at_ms, route, pong).
+        let mut pending: Vec<Delivery> = Vec::new();
+        let mut stats = TraceStats::default();
+        let mut on_relay_since: Option<u64> = None;
+        let mut t = 0u64;
+        while t < total_ms {
+            t += 10;
+            let now = start + ms(t);
+            // Due deliveries first.
+            let mut due: Vec<_> = pending.iter().filter(|(at, _, _)| *at <= t).cloned().collect();
+            pending.retain(|(at, _, _)| *at > t);
+            due.sort_by_key(|(at, _, _)| *at);
+            for (_, route, pong) in due {
+                paths.heard(route, now);
+                if let Some((id, probe)) = pong {
                     paths.on_pong(id, probe, now);
                 }
-                false
-            });
-            for (id, probe) in paths.poll(now).pings {
-                let Some(route) = paths.route_of(id) else { continue };
-                let rtt = if route.carrier == Carrier::Turn { ms(300) } else { ms(20) };
-                if (route.carrier == Carrier::Turn || lan_up) && !lost() {
-                    pending.push((now + rtt, id, probe));
+            }
+            // Keystrokes out on the current route, or every route while none is.
+            if t.is_multiple_of(300) {
+                match paths.current() {
+                    Some(route) => paths.sent(route, now),
+                    None => paths.sent_everywhere(now),
                 }
             }
-            if let Some(rtt_us) = paths.take_turn_quiet()
-                && realloc_at.is_none()
-            {
-                // The server answers one of the check's two requests (sent
-                // now and at half the bound) one leg later; nothing by the
-                // bound and the allocation is dead, a new one in a second.
-                let bound = Paths::turn_server_bound(rtt_us);
-                let first = !lost();
-                let answered = (first && server_leg <= bound) || (!lost() && bound / 2 + server_leg <= bound);
-                if !answered {
-                    deaths += 1;
-                    paths.forget_carrier(Carrier::Turn);
-                    paths.sync(&wanted(false));
-                    realloc_at = Some(now + ms(1000));
+            // A LAN packet to the phone sent now: when (if ever) it arrives.
+            let lan_delivery = |rng: &mut Rng, rtt: u64| -> Option<u64> {
+                match state(t) {
+                    Some((0, end)) => Some(end.max(t + rtt)),
+                    Some((1, _)) if rng.unit() < 0.6 => None,
+                    Some((2, _)) => None,
+                    _ => Some(t + rtt),
+                }
+            };
+            // Terminal output every 300 ms on the route the session uses (every route while
+            // none is current): the Mac's own selector mirrors the phone's.
+            if t % 300 == 150 {
+                let current = paths.current();
+                if current != Some(relay)
+                    && let Some(at) = lan_delivery(&mut rng, 2)
+                {
+                    pending.push((at, lan, None));
+                }
+                if current != Some(lan) {
+                    pending.push((t + 20, relay, None));
                 }
             }
-            let held = kind(paths.current());
-            if held != last && held.is_some() && last.is_some() {
-                switches += 1;
+            let due_probes = paths.poll(now);
+            for (id, probe) in due_probes.pings {
+                match paths.route_of(id) {
+                    Some(route) if route == lan => {
+                        // The probe out and its pong back both cross the LAN.
+                        if let Some(at) = lan_delivery(&mut rng, 4) {
+                            pending.push((at, lan, Some((id, probe))));
+                        }
+                    }
+                    Some(route) => pending.push((t + 40, route, Some((id, probe)))),
+                    None => {}
+                }
             }
-            if held.is_some() {
-                last = held;
+            match paths.current() {
+                Some(route) if route == relay => {
+                    if on_relay_since.is_none() {
+                        on_relay_since = Some(t);
+                        stats.drops += 1;
+                    }
+                    stats.relay_ms += 10;
+                }
+                current => {
+                    if let Some(since) = on_relay_since.take() {
+                        stats.longest_relay_ms = stats.longest_relay_ms.max(t - since);
+                    }
+                    if current.is_none() {
+                        stats.spray_ms += 10;
+                    }
+                }
             }
-            tokio::time::advance(ms(10)).await;
         }
-        assert!(
-            deaths == 0 && switches <= 6,
-            "a live TURN server declared dead {deaths} times, {switches} Direct/Turn switches, in a minute"
+        if let Some(since) = on_relay_since {
+            stats.longest_relay_ms = stats.longest_relay_ms.max(total_ms - since);
+        }
+        stats
+    }
+
+    #[test]
+    #[ignore = "I29 bench: prints a Wi-Fi trace's time on TURN"]
+    fn i29_wifi_trace() {
+        let mut total = TraceStats::default();
+        for seed in [
+            0x9e37_79b9_7f4a_7c15u64,
+            0x2545_f491_4f6c_dd1d,
+            0xd1b5_4a32_d192_ed03,
+            0xa076_1d64_78bd_642f,
+            0xe703_7ed1_a0b4_28db,
+        ] {
+            let s = wifi_trace(seed);
+            println!(
+                "I29TRACE seed={seed:x} drops={} relay_s={:.1} relay_pct={:.2} longest_relay_s={:.1} spray_s={:.1}",
+                s.drops,
+                s.relay_ms as f64 / 1000.0,
+                s.relay_ms as f64 / 36_000.0,
+                s.longest_relay_ms as f64 / 1000.0,
+                s.spray_ms as f64 / 1000.0
+            );
+            total.drops += s.drops;
+            total.relay_ms += s.relay_ms;
+            total.longest_relay_ms = total.longest_relay_ms.max(s.longest_relay_ms);
+            total.spray_ms += s.spray_ms;
+        }
+        println!(
+            "I29TRACE total hours=5 drops={} drops_per_hour={:.1} relay_pct={:.2} longest_relay_s={:.1} spray_pct={:.2}",
+            total.drops,
+            total.drops as f64 / 5.0,
+            total.relay_ms as f64 / 180_000.0,
+            total.longest_relay_ms as f64 / 1000.0,
+            total.spray_ms as f64 / 180_000.0
         );
     }
 }

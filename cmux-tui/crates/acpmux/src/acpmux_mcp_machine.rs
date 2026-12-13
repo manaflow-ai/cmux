@@ -15,7 +15,8 @@ use std::sync::Arc;
 pub(super) const TOOLS: &[&str] = &["machine_read", "machine_edit", "machine_exec"];
 
 pub(super) fn tools() -> Vec<Value> {
-    let machine = json!({"type": "string", "description": "Its name, as `cmux machines` or list_machines shows it."});
+    let machine =
+        json!({"type": "string", "description": "As `cmux machines` or list_machines names it."});
     vec![
         json!({
             "name": "machine_read",

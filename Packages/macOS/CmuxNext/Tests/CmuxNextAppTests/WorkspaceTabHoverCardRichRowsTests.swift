@@ -16,7 +16,7 @@ import Testing
         WorkspaceTabHoverCardLine(tab, style: style, now: now, machine: machine).detail
     }
 
-    /// Leo 2026-11-02 23:55Z, on the tab rows: "PLUS THE PLACEMENT LOOKS LIKE SHIT". A row names no machine its
+    /// Leo 2026-11-02 23:55Z, on the tab rows: "Plus the placement looks bad". A row names no machine its
     /// card already names: a Cloud or remote card names its machine in its header, and "This Mac" shows only
     /// when the tab runs somewhere other than this Mac.
     @Test(arguments: [(SidebarMachine.Kind.local, "This Mac"), (.cloud, "Cloud"), (.ssh, "build-box"), (.server, "build-box")])

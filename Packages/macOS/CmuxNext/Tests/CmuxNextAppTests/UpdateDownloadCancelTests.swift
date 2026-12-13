@@ -7,9 +7,9 @@ import CmuxUpdater
 import Foundation
 import Testing
 
-/// Leo 2026-10-31: "AND WHY CAN'T I CANCEL THE DOWNLOAD OPTIONALLY AND WHY IS THE SYMBOL SO
-/// FUCKING SMALL THIS IS SHIT ASS SPACING WHY NOT JUST LEFT ALIGN THE TEXT PUT A BIGGER SYMBOL ON
-/// THE RIGHT" / "ALSO CENTER THE FUCKING BUTTON ON THE RIGHT VERTICALLY". The downloading card's
+/// Leo 2026-10-31: "And why can't I cancel the download optionally and why is the symbol so
+/// small this is bad bad spacing why not just left align the text put a bigger symbol on
+/// THE RIGHT" / "Also center the button on the right vertically". The downloading card's
 /// text starts at the card's padding, a bigger cancel sits on the right, vertically centred, and
 /// the cancel stops the download and puts the found update back on the card. Lawrence 2026-11-07
 /// moved the cancel to a quiet "Cancel" on the title's row, so the bar spans the card

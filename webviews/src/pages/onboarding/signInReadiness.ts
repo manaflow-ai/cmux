@@ -1,13 +1,14 @@
 // The agents step's in-place sign-in (logins done right): the rows AgentsStep draws, built from the
 // host's state. The daemon decides where each provider stands (`signInReadiness`: not installed,
-// sign-in required, ready); the page never re-derives it and only lays its own moments over it:
+// sign-in required, ready), except installed, which is the agents list's (a listed agent is installed);
+// the page never re-derives it and only lays its own moments over it:
 // installing from the agents rows, and a sign-in in progress (starting, the code, expired, failed,
 // signed in) from the shared controller (shared/signIn/useAccountSignIn.ts) that Settings runs too,
 // here over `cmux.onboarding.accounts.run`. A host without `signInReadiness` gets nothing, and the
 // list is as it was.
 import { useMemo } from "react";
 import type { Strings } from "../shared/i18n";
-import type { AccountFamily, AccountRunParams, SignInView } from "../shared/signIn/accountSignIn";
+import type { AccountFamily, AccountRunParams, SignInFamily, SignInView } from "../shared/signIn/accountSignIn";
 import type { ActiveSignIn } from "../shared/signIn/AccountSwitcher";
 import { agentFamily, type ProviderReadinessProps, type ReadinessRow } from "../shared/signIn/ProviderReadiness";
 import { useSignInStrings } from "../shared/signIn/strings";
@@ -24,7 +25,7 @@ function failureReason(strings: Strings, view: SignInView): string {
 }
 
 /** The agent row that installs or signs in to a provider (Claude Code: Claude, Codex: ChatGPT). */
-function agentFor(state: OnboardingState, family: AccountFamily) {
+function agentFor(state: OnboardingState, family: SignInFamily) {
   return state.agents?.rows.find((row) => agentFamily(row.id) === family);
 }
 
@@ -58,8 +59,13 @@ export function readinessRows(
           return { family, state: "failed", reason: failureReason(strings, view) };
       }
     }
-    if (agentFor(state, family)?.install?.state === "installing") return { family, state: "installing" };
+    const agent = agentFor(state, family);
+    if (agent?.install?.state === "installing") return { family, state: "installing" };
     if (provider.state === "ready") return { family, state: "ready", account: shown };
+    // Installed is the agents list's (acpmux's discovery, the model picker's list): a listed agent is never
+    // offered Install (Leo: "i saw "install" for claude and codex and it was a bit weird since they were
+    // already installed").
+    if (provider.state === "notInstalled" && agent && !agent.install) return { family, state: "signInRequired" };
     return { family, state: provider.state };
   });
 }

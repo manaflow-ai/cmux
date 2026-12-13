@@ -12,8 +12,14 @@
  *       --candidate (40 hex; the exact-SHA promote): G1 must prove exactly that commit (its own
  *       green staging deploy, soaked, no red one in its soak window) instead of the newest one.
  *   bun prod-promote.ts recheck --candidate SHA
- *       Right before the deploy: hold released, spacing, and production's changes are in SHA
+ *       Right before the deploy: hold released, and production's changes are in SHA
  *       (strict ancestry or patch-equivalent cherry-picks; a re-run never downgrades). Exit 0 = deploy; 3 = hold.
+ *   bun prod-promote.ts do-tags --base REF [--config FILE] [--approvals FILE]
+ *       G3 before merge (hq#44000, hosted#1677): the Durable Object migration tags the tree's wrangler.jsonc
+ *       adds over REF's, each with its production-approvals.json `do_tags` entry (lawrence: true for a rename,
+ *       delete or transfer), and no tag REF has changed or dropped. Same check as the promote's G3 (doMigrationGate),
+ *       run on the pull request (backend.yml `test`) so a missing approval is red there, not a production hold after
+ *       the merge. Exit 0 = pass, 1 = refused (each tag printed), 2 = error.
  *   bun prod-promote.ts serving
  *       Prints the full source commit of the code production serves (from its version tag).
  *   bun prod-promote.ts rollback [--execute] [--force] [--wrangler BIN]
@@ -111,8 +117,8 @@ export const holdLapsed = (hold: string | undefined, now: number, codeDeployedAt
 }
 /** G1: a candidate's staging deploy must be this old, with no red staging deploy after it in that window. */
 export const SOAK_MINUTES = 60
-/** At most one promotion per this many hours. */
-export const SPACING_HOURS = 6
+/** The source fence's skip step (old and new names): a run that skipped there touched nothing and proves nothing. */
+const FENCE_SKIP_STEPS: ReadonlySet<string> = new Set(["Newer deployment inputs already queued; skip", "Staging already serves this commit or a newer one; skip"])
 export const STALE_HOURS = 24
 export const STALE_COMMITS = 20
 /** G7: production vars whose change spends money, sends messages or opens a service-binding surface (PLATFORM_SURFACES: requests forwarded to cmux-platform); each new value needs an approval. */
@@ -348,17 +354,45 @@ export interface StagingRun { sha: string; at: number; green: boolean }
  */
 export type RunVerdicts = Record<string, { sha: string; run: StagingRun | null }>
 
+/** A deploy-staging job cancelled before any step ran: it never had a runner, so it deployed nothing (REST and GraphQL spellings). */
+export const neverRan = (conclusion: unknown, steps: ReadonlyArray<unknown> | null | undefined): boolean => String(conclusion).toLowerCase() === "cancelled" && (steps ?? []).length === 0
+
+/**
+ * The backend.yml runs that deploy staging: pushes to feat-cmux-next, and a `target=staging` dispatch on it. On
+ * 2026-12-06 every push run for 12 h was shed or source-fenced by a newer push before its staging deploy, so G1
+ * found no evidence while a dispatch had deployed and smoked staging green; production held on a stale commit.
+ */
+export const STAGING_EVENTS: ReadonlySet<string> = new Set(["push", "workflow_dispatch"])
+
+/**
+ * Whether migrations-push-guard admits the run. A push needs it green. A dispatch never runs it (push-only), and its
+ * deploy-staging verifies the staging schema against the commit before any deploy, which refuses the same
+ * out-of-flow migration the guard reports; a dispatch whose guard did run still needs it green.
+ */
+export const guardPassed = (event: unknown, conclusion: unknown): boolean => {
+  const c = String(conclusion ?? "").toLowerCase()
+  return c === "success" || (String(event).toLowerCase() === "workflow_dispatch" && (c === "skipped" || c === ""))
+}
+
+/** Newest staging deploy first (G1's pickCandidate and the staleness check both read it that way). */
+const newestFirst = (runs: Array<StagingRun>): Array<StagingRun> => runs.sort((a, b) => b.at - a.at)
+
 /** One run's verdict from its jobs (one GitHub call). */
-const runVerdict = async (run: { id: number; head_sha: string }): Promise<StagingRun | null> => {
+const runVerdict = async (run: { id: number; head_sha: string; event?: string }): Promise<StagingRun | null> => {
   const jobs = (await gh(`/actions/runs/${run.id}/jobs?per_page=100`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).jobs as Array<any>
   const job = jobs.find((j) => j.name === "deploy-staging")
   if (!job || job.conclusion === "skipped") return null
+  // Cancelled before a runner took it (no step ran): the run was shed or replaced while it waited, so staging was
+  // never touched and it is no evidence, not a red deploy. On 2026-12-06 every push run from 00:33Z to 02:26Z was
+  // shed this way; each would have voided the soak of any green deploy within 60 min before it.
+  if (neverRan(job.conclusion, job.steps)) return null
   // A source-fenced stale run made no staging mutation and contributes no soak evidence.
-  if ((job.steps as Array<any>).some((s) => s.name === "Newer deployment inputs already queued; skip" && s.conclusion === "success")) return null
+  if ((job.steps as Array<any>).some((s) => FENCE_SKIP_STEPS.has(s.name) && s.conclusion === "success")) return null
   const smoke = (job.steps as Array<any>).find((s) => String(s.name).startsWith("Smoke the API Worker"))
-  // G1 proves the tests too: the run's test and migrations-push-guard jobs passed.
+  // G1 proves the tests too: the run's test and migrations-push-guard jobs passed (a dispatch has no push guard).
   const passed = (name: string) => jobs.some((j) => j.name === name && j.conclusion === "success")
-  return { sha: run.head_sha, at: Date.parse(job.completed_at), green: job.conclusion === "success" && smoke?.conclusion === "success" && passed("test") && passed("migrations-push-guard") }
+  const guarded = guardPassed(run.event, jobs.find((j) => j.name === "migrations-push-guard")?.conclusion)
+  return { sha: run.head_sha, at: Date.parse(job.completed_at), green: job.conclusion === "success" && smoke?.conclusion === "success" && passed("test") && guarded }
 }
 
 /**
@@ -510,7 +544,7 @@ const STAGING_RUNS_QUERY = `query($id: ID!, $after: String) {
   } } }
 }`
 
-/** stagingRuns' answer from GraphQL: the same runs (completed feat-cmux-next pushes) and verdicts, each run's latest attempt. */
+/** stagingRuns' answer from GraphQL: the same runs (completed feat-cmux-next pushes and dispatches) and verdicts, each run's latest attempt. */
 export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>> => {
   const out: Array<StagingRun> = []
   let after: string | null = null
@@ -521,25 +555,28 @@ export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>>
     if (!runs) throw new Error("GitHub GraphQL: backend.yml's runs are missing")
     for (const run of runs.nodes as Array<any>) {
       const suite = run?.checkSuite
-      if (run?.event !== "push" || suite?.branch?.name !== "feat-cmux-next" || suite?.status !== "COMPLETED" || listed >= limit) continue
+      if (!STAGING_EVENTS.has(String(run?.event)) || suite?.branch?.name !== "feat-cmux-next" || suite?.status !== "COMPLETED" || listed >= limit) continue
       listed++
       const sha = String(suite.commit?.oid ?? "")
       const job = suite.deploy?.nodes?.[0]
       if (!job || job.conclusion === "SKIPPED") continue
       const steps = (job.steps?.nodes ?? []) as Array<{ name: string; conclusion: string }>
-      if (steps.some((s) => s.name === "Newer deployment inputs already queued; skip" && s.conclusion === "SUCCESS")) continue
+      if (neverRan(job.conclusion, steps)) continue
+      if (steps.some((s) => FENCE_SKIP_STEPS.has(s.name) && s.conclusion === "SUCCESS")) continue
       const smoke = steps.find((s) => String(s.name).startsWith("Smoke the API Worker"))
       const passed = (key: "test" | "guard") => suite[key]?.nodes?.[0]?.conclusion === "SUCCESS"
-      out.push({ sha, at: Date.parse(job.completedAt), green: job.conclusion === "SUCCESS" && smoke?.conclusion === "SUCCESS" && passed("test") && passed("guard") })
+      const guarded = guardPassed(run.event, suite.guard?.nodes?.[0]?.conclusion)
+      out.push({ sha, at: Date.parse(job.completedAt), green: job.conclusion === "SUCCESS" && smoke?.conclusion === "SUCCESS" && passed("test") && guarded })
     }
     if (!runs.pageInfo?.hasNextPage) break
     after = runs.pageInfo.endCursor
   }
-  return out
+  return newestFirst(out)
 }
 
 /**
- * Staging deploys of feat-cmux-next pushes, newest first: green = deploy-staging and its smoke step passed.
+ * Staging deploys of feat-cmux-next pushes and `target=staging` dispatches (STAGING_EVENTS), newest deploy first:
+ * green = deploy-staging and its smoke step passed.
  * One list call, plus one jobs call per run attempt `verdicts` does not already hold; when the REST hour is spent,
  * one GraphQL read instead (stagingRunsGraphql), with no wait for the reset. `verdicts` is updated in
  * place and keeps only the listed attempts, so a caller that saves it (--runs-cache) never reads a run twice.
@@ -555,7 +592,10 @@ export const stagingRuns = async (limit = 30, verdicts: RunVerdicts = {}): Promi
 }
 
 const stagingRunsRest = async (limit: number, verdicts: RunVerdicts): Promise<Array<StagingRun>> => {
-  const runs = (await gh(`/actions/workflows/backend.yml/runs?branch=feat-cmux-next&event=push&status=completed&per_page=${limit}`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).workflow_runs as Array<any>
+  // One list call: backend.yml runs on pull_request, push and workflow_dispatch, and a pull request's run is listed
+  // under its head branch, so this branch's runs are its pushes and dispatches (a promote dispatch skips deploy-staging).
+  const listedRuns = (await gh(`/actions/workflows/backend.yml/runs?branch=feat-cmux-next&status=completed&per_page=${limit}`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).workflow_runs as Array<any>
+  const runs = listedRuns.filter((run) => STAGING_EVENTS.has(String(run.event)))
   const out: Array<StagingRun> = []
   const listed = new Set<string>()
   for (const run of runs) {
@@ -567,7 +607,7 @@ const stagingRunsRest = async (limit: number, verdicts: RunVerdicts): Promise<Ar
     if (verdict) out.push(verdict)
   }
   for (const key of Object.keys(verdicts)) if (!listed.has(key)) delete verdicts[key]
-  return out
+  return newestFirst(out)
 }
 
 /** The verdicts a --runs-cache file holds; anything missing or malformed reads as none (every run is read again). */
@@ -597,9 +637,13 @@ const cachedStagingRuns = async (path: string | undefined): Promise<Array<Stagin
   return runs
 }
 
-/** G1: the newest green staging deploy at least SOAK_MINUTES old with no red staging deploy in its soak window. */
-export const pickCandidate = (runs: ReadonlyArray<StagingRun>, now: number): StagingRun | undefined =>
-  runs.find((r) => r.green && now - r.at >= SOAK_MINUTES * 60_000 && !runs.some((x) => !x.green && x.at > r.at && x.at <= r.at + SOAK_MINUTES * 60_000))
+/**
+ * G1: the newest green staging deploy with no red staging deploy within SOAK_MINUTES after it. The automatic promote
+ * also waits until it is SOAK_MINUTES old; an exact-SHA promote (soak false) takes a green deploy of that commit at once
+ * (Leo: "No soaks: break it fast"), still refused by any red deploy after it.
+ */
+export const pickCandidate = (runs: ReadonlyArray<StagingRun>, now: number, soak = true): StagingRun | undefined =>
+  runs.find((r) => r.green && (!soak || now - r.at >= SOAK_MINUTES * 60_000) && !runs.some((x) => !x.green && x.at > r.at && x.at <= r.at + SOAK_MINUTES * 60_000))
 
 /** Exact SHA (--candidate or a one-shot hold): only that commit's green runs compete; every red run still counts against its soak window. */
 export const candidateRuns = (runs: ReadonlyArray<StagingRun>, want: string | undefined): ReadonlyArray<StagingRun> => (want ? runs.filter((r) => !r.green || r.sha === want) : runs)
@@ -658,6 +702,21 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     const i = rest.indexOf(name)
     return i >= 0 ? rest[i + 1] : undefined
   }
+  if (cmd === "do-tags") {
+    const base = opt("--base")
+    if (!base) {
+      console.error("prod-promote do-tags: --base REF is required")
+      return 2
+    }
+    const approvals = JSON.parse(readFileSync(opt("--approvals") ?? APPROVALS_ON_DISK, "utf8")) as Approvals
+    const g3 = doMigrationGate(productionEnv(fileAt(base, WRANGLER)), productionEnv(readFileSync(opt("--config") ?? WRANGLER, "utf8")), approvals)
+    if (g3.refused.length) {
+      for (const r of g3.refused) console.error(`::error file=${WRANGLER},title=Durable Object migration without a production approval (G3)::${r}. Add its do_tags entry (reviewer, and lawrence: true for a rename, delete or transfer) to ${APPROVALS} in this pull request; the production promote holds on it otherwise.`)
+      return 1
+    }
+    console.log(`prod-promote do-tags: ok; new DO tags over ${base}: ${g3.added.join(", ") || "none"}`)
+    return 0
+  }
   if (cmd === "config") {
     const env = productionEnv(readFileSync(opt("--config") ?? WRANGLER, "utf8"))
     const missing = missingSecrets(env, loadApprovals(), await secretNames(PRODUCTION))
@@ -698,11 +757,13 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     // After the off switch (or a rollback whose removed code is unknown) only an exact-SHA promote (--candidate)
     // moves production forward. After a rollback, a commit newer than the rolled-back one does (checked below).
     if (prod.heldBack && asked === undefined && !prod.rolledBackTag) return hold("rolled-back", `${prod.heldBack}; promote an exact fixed commit with --candidate (target=promote, candidate=<sha>)`)
-    if (prod.codeDeployedAt && now - prod.codeDeployedAt < SPACING_HOURS * 3600_000) return hold("spacing", `production code changed less than ${SPACING_HOURS} h ago`)
+    // No time spacing between promotes (Leo: "No soaks: break it fast"). The same commit never promotes twice: G1
+    // holds a candidate production already has, recheck refuses one that is not strictly newer, and a rolled-back
+    // commit stays held (above and below).
     const prodSha = fullSha(prod.sourceTag)
     const runs = await cachedStagingRuns(opt("--runs-cache"))
-    const cand = pickCandidate(candidateRuns(runs, want), now)
-    if (!cand) return hold("G1", want ? `${want.slice(0, 12)} has no green staging deploy (tests, push guard, deploy and smoke) older than ${SOAK_MINUTES} min without a red one after it, among the last ${runs.length} staging runs` : `no green staging deploy older than ${SOAK_MINUTES} min without a red one after it`)
+    const cand = pickCandidate(candidateRuns(runs, want), now, want === undefined)
+    if (!cand) return hold("G1", want ? `${want.slice(0, 12)} has no green staging deploy (tests, push guard, deploy and smoke) without a red one within ${SOAK_MINUTES} min after it, among the last ${runs.length} staging runs` : `no green staging deploy older than ${SOAK_MINUTES} min without a red one after it`)
     if (cand.sha === prodSha || isAncestor(cand.sha, prodSha)) return hold("none", `production ${prodSha.slice(0, 12)} already has the staging-proven ${cand.sha.slice(0, 12)}`)
     if (prod.heldBack && asked === undefined && prod.rolledBackTag) {
       const bad = fullSha(prod.rolledBackTag)
@@ -738,11 +799,23 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     const prod = await serving(PRODUCTION)
     if (!holdReleases(holdValue, cand) && !holdLapsed(holdValue, Date.now(), prod.codeDeployedAt)) return hold(`hold switch: ${holdText(holdValue)}`)
     if (!prod.sourceTag) return hold(`production version ${prod.version} has no source tag`)
-    if (prod.codeDeployedAt && Date.now() - prod.codeDeployedAt < SPACING_HOURS * 3600_000) return hold(`production code changed less than ${SPACING_HOURS} h ago`)
     const prodSha = fullSha(prod.sourceTag)
-    // Strict ancestor: equal or older candidates (a re-run, a stale job) never deploy.
-    if (prodSha === cand || !isPromotableLineage(prodSha, cand)) return hold(`production ${prodSha.slice(0, 12)} is not a strict ancestor of ${cand.slice(0, 12)}`)
+    // Strict ancestor: equal or older candidates (a re-run, a stale job) never deploy. A candidate production already
+    // has is no hold but nothing to do: the promote jobs queue one at a time on cmux-next-deploy-production, each
+    // with the candidate its gates picked when it was created, so the first deploys it and every later job that
+    // picked the same commit found it served. Those ended red with exit 3 ("production 432eb50b79c9 is not a strict
+    // ancestor of 432eb50b79c9", runs 48332245910, 48373558612, 48405565830, 48411558271, 2026-12-09/10), which read
+    // as a failed deploy while production was current. It now writes deploy=false and exits 0; the job skips the deploy.
+    if (prodSha === cand || isAncestor(cand, prodSha)) {
+      console.log(`prod-promote recheck: nothing to do, production ${prodSha.slice(0, 12)} already has ${cand.slice(0, 12)}`)
+      const out = opt("--github-output")
+      if (out) appendFileSync(out, "deploy=false\n")
+      return 0
+    }
+    if (!isPromotableLineage(prodSha, cand)) return hold(`production ${prodSha.slice(0, 12)} is not a strict ancestor of ${cand.slice(0, 12)}`)
     console.log(`prod-promote recheck: ok, ${prodSha.slice(0, 12)} -> ${cand.slice(0, 12)}`)
+    const out = opt("--github-output")
+    if (out) appendFileSync(out, "deploy=true\n")
     return 0
   }
   if (cmd === "serving") {
@@ -812,7 +885,7 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     }
     return stale ? 1 : state === "unknown" ? 4 : 0
   }
-  console.error("usage: prod-promote.ts config|gates|recheck|serving|rollback|stale (see the header)")
+  console.error("usage: prod-promote.ts config|do-tags|gates|recheck|serving|rollback|stale (see the header)")
   return 2
 }
 

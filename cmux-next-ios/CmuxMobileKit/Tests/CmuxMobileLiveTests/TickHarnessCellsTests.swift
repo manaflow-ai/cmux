@@ -10,7 +10,7 @@ import Testing
 // seeded faults, on virtual time (TickHarness.swift). Each prints one MATRIX
 // line with the virtual time covered and the wall time spent.
 //
-// Leo, 2026-11-10: "[forget] soaks we just slam s*** and artificially tick
+// Leo, 2026-11-10: "[forget] soaks we just slam stuff and artificially tick
 // stuff into oblivion" (connectivity, CPU, RAM, disk).
 
 private let studio = LinkMachine.Target(macID: "m1", name: "Studio", isOnline: true)
@@ -68,12 +68,15 @@ private func runReconnects(drops target: Int, seed: UInt64) -> ReconnectRun {
     func handle(_ event: LinkMachine.Event) {
         let before = machine.phase
         let generation = machine.generation
+        // An earlier dial racing the current one (``LinkMachine/racing``) is not stale: the
+        // first of the two to land is the link.
+        let racing = machine.racing
         let effects = machine.handle(event)
         run.trace.add(clock.now.tickMilliseconds)
         run.trace.add(phaseCode(machine.phase))
         switch event {
         case .dialSucceeded(let gen, _), .dialFailed(let gen, _), .retryDue(let gen), .linkDropped(let gen, _), .probeFailed(let gen, _):
-            if gen != generation {
+            if gen != generation, gen != racing {
                 run.staleIgnored += 1
                 if machine.phase != before { run.staleChangedPhase += 1 }
             }
@@ -91,9 +94,8 @@ private func runReconnects(drops target: Int, seed: UInt64) -> ReconnectRun {
                 run.worst = max(run.worst, took)
                 run.worstOverBound = max(run.worstOverBound, took - (base + slack))
                 backAt = nil
-                // Backoff: an outage of T seconds costs at most T/15 + 25 dials (the first
-                // ~75 s retry every 5 s or sooner, about 20 dials; then 10, 15, 30 s).
-                if Double(dialsThisOutage) > outage.tickSeconds / 15 + 25 { run.excessDials += 1 }
+                // Backoff: an outage of T seconds costs at most T/15 + 10 dials.
+                if Double(dialsThisOutage) > outage.tickSeconds / 15 + 10 { run.excessDials += 1 }
                 if run.drops < target {
                     clock.schedule(.networkDown, after: random.logDuration(Duration.seconds(1)...(.seconds(600))))
                 }
@@ -128,7 +130,7 @@ private func runReconnects(drops target: Int, seed: UInt64) -> ReconnectRun {
                 }
             case .scheduleRetry(let gen, let after):
                 clock.schedule(.machine(.retryDue(generation: gen)), after: after)
-            case .close, .probe, .quickProbe, .keepStandby, .promoteStandby, .closeStandby, .park, .resumeParked:
+            case .close, .probe, .quickProbe, .keepStandby, .promoteStandby, .closeStandby, .handOver:
                 break
             }
         }
@@ -157,8 +159,10 @@ private func runReconnects(drops target: Int, seed: UInt64) -> ReconnectRun {
             // Noise during the outage: the app backgrounds and resumes, presence blips.
             if random.chance(0.2) {
                 let away = random.duration(Duration.zero...outage)
+                let gone = random.duration(Duration.seconds(1)...(.seconds(600)))
                 clock.schedule(.machine(.background), after: away)
-                clock.schedule(.machine(.resume), after: away + random.duration(Duration.seconds(1)...(.seconds(600))))
+                // The coordinator says how long the app was away; a resume without it redials.
+                clock.schedule(.machine(random.chance(0.5) ? .resumed(after: gone) : .resume), after: away + gone)
             }
             if random.chance(0.1) { clock.schedule(.machine(.macSignaled), after: random.duration(Duration.zero...outage)) }
             clock.schedule(.networkUp, after: outage)
@@ -398,8 +402,6 @@ struct TickHarnessCellsTests {
         }
     }
 
-    #if os(iOS)
-    // Bytes on disk: RowSpill writes page files only where Rust's RowSpillPages links.
     /// 10,000 Feed events (1% open asks) at 50 ms to 30 s apart, with a
     /// memory warning every 2 to 20 minutes and the spill's folder refusing
     /// writes (as a full disk does) for 1 to 30 minutes now and then.
@@ -486,15 +488,20 @@ struct TickHarnessCellsTests {
         // The person scrolls to the end until the spill is empty: a page per scroll.
         let before = store.items.count
         var scrolls = 0
+        // The window slides past `memoryCap` (MEM-CAP): every row read back is seen once on the way.
+        var seen = Set(store.items.map(\.id))
+        var overCap = 0
         while store.olderOnDisk > 0, scrolls < 1_000 {
             await store.loadOlderPage()
             scrolls += 1
+            seen.formUnion(store.items.map(\.id))
+            if store.items.count > FeedStore.memoryCap + openAsks.count { overCap += 1 }
         }
         let ids = store.items.map(\.id)
         report.finish(ops: emitted, virtual: clock.now, [
             "warnings": warnings, "disk_refusals": refusals, "events_while_refused": refusedWrites,
             "spill_rows": stored, "disk_bytes_mid": midBytes, "disk_bytes_end": endBytes,
-            "items_after_reload": ids.count, "scrolls": scrolls, "open_asks": openAsks.count,
+            "items_after_reload": ids.count, "rows_seen_on_reload": seen.count, "scrolls": scrolls, "open_asks": openAsks.count,
         ])
         #expect(emitted == events)
         #expect(warnings > 10 && refusals > 2, "seed \(seed): \(warnings) warnings, \(refusals) disk refusals")
@@ -507,7 +514,7 @@ struct TickHarnessCellsTests {
         #expect(midBytes > 0 && Double(endBytes) <= Double(midBytes) * 1.2, "seed \(seed): disk grew past the cap, \(midBytes) to \(endBytes) bytes")
         #expect(Set(ids).count == ids.count, "seed \(seed): reading back the spill duplicated an event")
         // Every row the spill held (pages and the rows short of a page) came back once.
-        #expect(ids.count - before == stored, "seed \(seed): \(ids.count - before) rows came back of \(stored) spilled")
+        #expect(seen.count - before == stored, "seed \(seed): \(seen.count - before) rows came back of \(stored) spilled")
+        #expect(overCap == 0, "seed \(seed): \(overCap) pages left more than \(FeedStore.memoryCap) events in memory")
     }
-    #endif
 }

@@ -26,11 +26,23 @@ struct ChatNativeWidgets {
         switch kind {
         case .prompt(let text, let attachments, _, _):
             // A reply's leading quote draws as a quote (muted, behind a bar) in SwiftUI's `UserBubble`.
-            return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text) : nil
+            return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text, id: id, expanded: expanded) : nil
+        case .steer(let message):
+            // The person's own steered message draws as their prompt does (`UserBubble`, the same
+            // call in `ChatRowView`); another agent's is a card (`devswitch.chat.nativeKinds`).
+            // Its SwiftUI row sizes the bubble against the cell (the column and its two 20 pt
+            // margins: 80% of 402 pt on a phone, where the native prompt's is 80% of the column's
+            // 362), and the row is a whole number of points tall (a measured row's height is
+            // rounded up): both kept, so the row draws where it did.
+            return message.incoming == nil && message.attachments.isEmpty && NextStepAsk.replyQuote(message.text) == nil
+                ? prompt(message.text, id: id, expanded: expanded, container: width + 40, wholePoints: true) : nil
         case .thought(_, let isLive):
-            return isLive ? nil : header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought", key: "thought-\(id)")
+            guard !isLive, case .thought(let words, _) = kind else { return nil }
+            return header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought",
+                          key: DisclosureContent.opens(thought: words) ? "thought-\(id)" : nil)
         case .tool(let call):
-            return call.isRunning ? nil : tool(call)
+            // A call that returned images shows one at its edge: its SwiftUI row draws it.
+            return call.isRunning || call.hasImages ? nil : tool(call)
         case .toolGroup(let calls, _):
             return calls.contains(where: \.isRunning) ? nil : group(calls)
         case .edit(let call, let files):
@@ -38,13 +50,42 @@ struct ChatNativeWidgets {
             return snippet(call, files: files, expanded: expanded)
         case .editedFiles(let changes):
             return editedFiles(changes)
-        case .worked(let fold):
-            return worked(fold.label, key: fold.key)
         case .actions(let turn, let isLast):
             return actions(turn, isLast: isLast)
+        case .worked(let line):
+            return worked(line)
         default:
             return nil
         }
+    }
+
+    /// `WorkedLine`: the fold's label and its chevron (down while open), with the hairline under
+    /// it when the answer follows. Open or closed it keeps one height, so it stays native.
+    private func worked(_ line: MacTurnFold.Line) -> Layout {
+        var drawn = Drawn()
+        let font = styles.font(.subheadline)
+        let label = text(line.label, font, .secondaryLabel, lineBreak: .byWordWrapping)
+        let chevron: Layout.Symbol? = line.empty ? nil : {
+            let font = fixed(11, weight: .semibold)
+            let name = line.open ? "chevron.down" : "chevron.right"
+            return Layout.Symbol(name: name, font: font, color: .tertiaryLabel, frame: CGRect(origin: .zero, size: symbolSize(name, font)))
+        }()
+        let labelSize = size(label, width: width - (chevron.map { $0.frame.width + 4 } ?? 0))
+        let lineHeight = max(44, labelSize.height) - 12
+        drawn.texts.append(.init(text: label, frame: CGRect(x: 0, y: (lineHeight - labelSize.height) / 2, width: labelSize.width, height: labelSize.height)))
+        if var mark = chevron {
+            mark.frame.origin = CGPoint(x: labelSize.width + 4, y: (lineHeight - mark.frame.height) / 2)
+            drawn.symbols.append(mark)
+            drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: lineHeight + 12), hit: .toggle(line.id),
+                                    label: line.label, isDisclosure: true))
+        }
+        var height = lineHeight
+        if !(line.empty || (line.alone && !line.open)) {
+            drawn.separators.append(CGRect(x: 0, y: lineHeight + 4, width: width, height: 1 / 3.0))
+            height += 4 + 1 / 3.0
+        }
+        drawn.accessibilityLabel = line.label
+        return Layout(content: .drawn(drawn), height: height)
     }
 
     // MARK: Pieces
@@ -88,28 +129,48 @@ struct ChatNativeWidgets {
     // MARK: Prompt
 
     /// `UserBubble`: body text with 4 pt line spacing in the bubble color, 16/11 pt padding,
-    /// radius 20, at most 80% of the column (`UserBubble.maxWidth`), on the trailing edge.
-    private func prompt(_ prompt: String) -> Layout {
+    /// radius 20, at most 80% of the column (`UserBubble.maxWidth`), on the trailing edge. Past
+    /// twenty lines it folds (`PromptFold`): those lines, the last faded, and Show more in the
+    /// bubble's bottom; opened (`expanded`), all of it and Show less.
+    private func prompt(_ prompt: String, id: String, expanded: Bool, container: CGFloat? = nil, wholePoints: Bool = false) -> Layout {
         let attributed = text(prompt, styles.font(.body), .cmuxMobileChatBubbleText, lineBreak: .byWordWrapping, lineSpacing: 4)
-        let maxText = UserBubble.maxWidth(in: width) - 32
+        let maxText = min(UserBubble.maxWidth(in: container ?? width), width) - 32
+        let cut = PromptFold.cut(attributed, width: maxText)
+        let shown = cut.map { expanded ? attributed : PromptFold.folded(attributed, at: $0, width: maxText) } ?? attributed
         // The height UILabel draws: n lines 4 pt apart, a fallback font's taller line (emoji, CJK in
         // a pasted log) at its own height, no font leading anywhere (CMUX-54). `measure` adds the
         // body font's 1.7 pt leading to every line, which UILabel does not draw: a 1,300-line prompt
         // got a frame 2,281 pt taller than its text, which UILabel centered in empty bubble.
-        let measured = Layout.measureDrawn(attributed, width: maxText)
+        let measured = Layout.measureDrawn(shown, width: maxText)
         let textHeight = measured.height
-        let bubble = CGSize(width: min(measured.width, maxText) + 32, height: textHeight + 22)
+        // The Show more row takes the bubble's bottom padding as its own (`.cv-user__bubble > .cv-user__more`).
+        let more = cut == nil ? 0 : PromptFold.rowHeight
+        let textWidth = cut == nil ? min(measured.width, maxText) : maxText
+        let bubble = CGSize(width: textWidth + 32, height: textHeight + 22 + more)
         let x = width - bubble.width
         var drawn = Drawn()
         drawn.boxes.append(.init(frame: CGRect(x: x, y: 0, width: bubble.width, height: bubble.height), fill: .cmuxMobileChatBubble, radius: 20))
-        drawn.texts.append(.init(text: attributed, frame: CGRect(x: x + 16, y: 11, width: bubble.width - 32, height: textHeight)))
-        return Layout(content: .drawn(drawn), height: bubble.height)
+        drawn.texts.append(.init(text: shown, frame: CGRect(x: x + 16, y: 11, width: bubble.width - 32, height: textHeight)))
+        if cut != nil {
+            let words = PromptFold.label(open: expanded)
+            let label = text(words, styles.font(.subheadline), .secondaryLabel)
+            let labelSize = size(label)
+            let rowY = 11 + textHeight + 4
+            drawn.texts.append(.init(text: label, frame: CGRect(x: x + 16, y: rowY + (20 - labelSize.height) / 2,
+                                                         width: labelSize.width, height: labelSize.height)))
+            // The row is the bubble's whole bottom, down through its padding.
+            drawn.hits.append(.init(frame: CGRect(x: x, y: rowY - 4, width: bubble.width, height: bubble.height - rowY + 4),
+                                    hit: .toggle(PromptFold.key(rowID: id)), label: words, isDisclosure: !expanded))
+        }
+        return Layout(content: .drawn(drawn), height: wholePoints ? ceil(bubble.height) : bubble.height)
     }
 
     // MARK: Tool rows
 
     /// A disclosure header at rest: an 18 pt symbol column, the title, a trailing chevron, on
     /// a 32 pt row whose 44 pt target reaches into the gaps (`ToolRowView`, `ThoughtRow`).
+    /// No `key`: nothing to open (`DisclosureContent`), so no chevron and no tap; the chevron's
+    /// width stays out of the title's, so the title wraps the same either way.
     private func header(symbol: String, symbolColor: UIColor, title: String, key: String?) -> Layout {
         var drawn = Drawn()
         let font = styles.font(.subheadline)
@@ -120,29 +181,13 @@ struct ChatNativeWidgets {
         let height = max(44, titleSize.height) - 12
         placeSymbol(&drawn, symbol, fixed(14), symbolColor, x: 0, width: 18, midY: height / 2)
         drawn.texts.append(.init(text: titleText, frame: CGRect(x: 26, y: (height - titleSize.height) / 2, width: titleSize.width, height: titleSize.height)))
-        var mark = chevron
-        mark.frame.origin = CGPoint(x: width - mark.frame.width, y: (height - mark.frame.height) / 2)
-        drawn.symbols.append(mark)
         if let key {
+            var mark = chevron
+            mark.frame.origin = CGPoint(x: width - mark.frame.width, y: (height - mark.frame.height) / 2)
+            drawn.symbols.append(mark)
             drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle(key), label: title, isDisclosure: true))
         }
         drawn.accessibilityLabel = title
-        return Layout(content: .drawn(drawn), height: height)
-    }
-
-    /// `WorkedForRow` closed: "Worked for 1m 9s" and its chevron after the words, as the Mac draws it.
-    private func worked(_ label: String, key: String) -> Layout {
-        var drawn = Drawn()
-        let titleText = text(label, styles.font(.subheadline), .secondaryLabel, lineBreak: .byWordWrapping)
-        let chevron = chevronSymbol()
-        let titleSize = size(titleText, width: width - 6 - chevron.frame.width)
-        let height = max(44, titleSize.height) - 12
-        drawn.texts.append(.init(text: titleText, frame: CGRect(x: 0, y: (height - titleSize.height) / 2, width: titleSize.width, height: titleSize.height)))
-        var mark = chevron
-        mark.frame.origin = CGPoint(x: titleSize.width + 6, y: (height - mark.frame.height) / 2)
-        drawn.symbols.append(mark)
-        drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle(key), label: label, isDisclosure: true, identifier: "agent-chat.worked-for"))
-        drawn.accessibilityLabel = label
         return Layout(content: .drawn(drawn), height: height)
     }
 
@@ -190,11 +235,14 @@ struct ChatNativeWidgets {
             let exitSize = size(exit)
             drawn.texts.append(.init(text: exit, frame: CGRect(x: x, y: midY - exitSize.height / 2, width: exitSize.width, height: exitSize.height)))
         }
-        var mark = chevron
-        mark.frame.origin = CGPoint(x: width - mark.frame.width, y: midY - mark.frame.height / 2)
-        drawn.symbols.append(mark)
         let label = ([verb, object].compactMap { $0 } + (exit.map { [$0.string] } ?? [])).joined(separator: " ")
-        drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("tool-\(call.id)"), label: label, isDisclosure: true))
+        // A call with nothing to open to: no chevron, no tap (its place stays reserved above).
+        if DisclosureContent.opens(call) {
+            var mark = chevron
+            mark.frame.origin = CGPoint(x: width - mark.frame.width, y: midY - mark.frame.height / 2)
+            drawn.symbols.append(mark)
+            drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("tool-\(call.id)"), label: label, isDisclosure: true))
+        }
         drawn.accessibilityLabel = label
         return Layout(content: .drawn(drawn), height: height)
     }
@@ -204,7 +252,7 @@ struct ChatNativeWidgets {
         var drawn = Drawn()
         let failed = calls.contains(where: \.isFailed)
         let font = styles.font(.subheadline)
-        let summary = text(wording.summary(calls), font, .secondaryLabel, lineBreak: .byWordWrapping)
+        let summary = text(MacToolRun.label(calls), font, .secondaryLabel, lineBreak: .byWordWrapping)
         let chevron = chevronSymbol()
         var duration: NSAttributedString?
         if let start = calls.compactMap(\.startedAt).min(), let end = calls.compactMap(\.endedAt).max(),
@@ -227,10 +275,12 @@ struct ChatNativeWidgets {
             drawn.texts.append(.init(text: duration, frame: CGRect(x: mark.frame.minX - 8 - durationSize.width, y: midY - durationSize.height / 2,
                                                                     width: durationSize.width, height: durationSize.height)))
         }
-        drawn.symbols.append(mark)
-        let label = [wording.summary(calls), duration?.string].compactMap { $0 }.joined(separator: ", ")
-        drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("group-\(calls.first?.id ?? "")"),
-                                label: label, isDisclosure: true))
+        let label = [MacToolRun.label(calls), duration?.string].compactMap { $0 }.joined(separator: ", ")
+        if DisclosureContent.opens(group: calls) {
+            drawn.symbols.append(mark)
+            drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("group-\(calls.first?.id ?? "")"),
+                                    label: label, isDisclosure: true))
+        }
         drawn.accessibilityLabel = label
         return Layout(content: .drawn(drawn), height: height)
     }
@@ -301,7 +351,7 @@ struct ChatNativeWidgets {
                 drawn.hits.append(.init(frame: CGRect(x: 0, y: y, width: width, height: 44), hit: .toggle("diff-\(call.id)"), label: more.string))
                 y += 44 + 2
             }
-            drawn.boxes.append(.init(frame: CGRect(x: 0, y: top, width: width, height: y - top), fill: CmuxMobileContentSurface.fill(.card), radius: 20, bordered: true))
+            drawn.boxes.append(.init(frame: CGRect(x: 0, y: top, width: width, height: y - top), fill: .cmuxMobileCodeBackground, radius: 20, bordered: true))
         }
         return Layout(content: .drawn(drawn), height: y)
     }
@@ -320,9 +370,14 @@ struct ChatNativeWidgets {
         let titleSize = size(title)
         drawn.texts.append(.init(text: title, frame: CGRect(x: x, y: mid - titleSize.height / 2, width: titleSize.width, height: titleSize.height)))
         x += titleSize.width + 8
-        let countText = counts(additions: changes.additions, deletions: changes.deletions)
+        // A card whose diff is still being made (`ChatTranscriptBuilder.pendingChanges`) has its
+        // files and no line of them: it draws no counts until the diff lands.
+        let pending = changes.subtitle == ChatTranscriptBuilder.pendingSubtitle
+        let countText = pending ? NSAttributedString() : counts(additions: changes.additions, deletions: changes.deletions)
         let countSize = size(countText)
-        drawn.texts.append(.init(text: countText, frame: CGRect(x: x, y: mid - countSize.height / 2, width: countSize.width, height: countSize.height)))
+        if !pending {
+            drawn.texts.append(.init(text: countText, frame: CGRect(x: x, y: mid - countSize.height / 2, width: countSize.width, height: countSize.height)))
+        }
         var chevron = chevronSymbol()
         chevron.frame.origin = CGPoint(x: width - 16 - chevron.frame.width, y: mid - chevron.frame.height / 2)
         drawn.symbols.append(chevron)
@@ -341,8 +396,8 @@ struct ChatNativeWidgets {
             // The viewed mark is drawn by the cell (it changes without the layout).
             drawn.viewedMarks.append((drawn.symbols.count, fileIndex))
             placeSymbol(&drawn, file.status == .added ? "doc.badge.plus" : "doc.text", fixed(13), .secondaryLabel, x: 16, width: 18, midY: rowMid)
-            let rowCounts = counts(additions: file.additions, deletions: file.deletions)
-            let rowCountSize = size(rowCounts)
+            let rowCounts = pending ? NSAttributedString() : counts(additions: file.additions, deletions: file.deletions)
+            let rowCountSize = pending ? size(counts(additions: 0, deletions: 0)) : size(rowCounts)
             let nameX: CGFloat = 16 + 18 + 10
             let available = width - 16 - rowCountSize.width - 4 - 10 - nameX
             let name = text(file.fileName, mono, .label, lineBreak: .byTruncatingMiddle)
@@ -356,13 +411,15 @@ struct ChatNativeWidgets {
                 drawn.texts.append(.init(text: folder, frame: CGRect(x: nameX + widths.name + 10, y: rowMid - folderHeight / 2,
                                                                       width: widths.folder, height: folderHeight)))
             }
-            drawn.texts.append(.init(text: rowCounts, frame: CGRect(x: width - 16 - rowCountSize.width, y: rowMid - rowCountSize.height / 2,
-                                                                     width: rowCountSize.width, height: rowCountSize.height)))
+            if !pending {
+                drawn.texts.append(.init(text: rowCounts, frame: CGRect(x: width - 16 - rowCountSize.width, y: rowMid - rowCountSize.height / 2,
+                                                                         width: rowCountSize.width, height: rowCountSize.height)))
+            }
             drawn.hits.append(.init(frame: CGRect(x: 0, y: y, width: width, height: 44), hit: .openDiff(fileID: file.id),
                                     label: "\(file.fileName), \(file.additions) additions, \(file.deletions) deletions", file: fileIndex))
             y += 44
         }
-        drawn.boxes.insert(.init(frame: CGRect(x: 0, y: 0, width: width, height: y), fill: CmuxMobileContentSurface.fill(.card), radius: 20, bordered: true), at: 0)
+        drawn.boxes.insert(.init(frame: CGRect(x: 0, y: 0, width: width, height: y), fill: .cmuxMobileCard, radius: 20), at: 0)
         return Layout(content: .drawn(drawn), height: y)
     }
 
@@ -381,7 +438,6 @@ struct ChatNativeWidgets {
         for (index, name) in names.enumerated() {
             placeSymbol(&drawn, name, glyphFont, .secondaryLabel, x: x, width: target, midY: target / 2)
             let hit: ChatNativeLayout.Hit = index == 0 ? .copyAnswer(symbol: drawn.symbols.count - 1) : (index == 1 ? .shareAnswer : .retry)
-            // retry-prompt-ok: the answer row's Retry re-runs the turn (spends tokens); the person chooses
             drawn.hits.append(.init(frame: CGRect(x: x, y: 0, width: target, height: target), hit: hit, label: ["Copy", "Share", "Retry"][index]))
             x += target
         }

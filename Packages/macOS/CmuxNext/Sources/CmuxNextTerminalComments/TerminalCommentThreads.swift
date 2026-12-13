@@ -11,7 +11,8 @@ import Foundation
 @MainActor
 public final class TerminalCommentThreads {
     private var models: [String: CommentThreadsModel] = [:]
-    private let popup = TerminalCommentsPopup()
+    /// Made at the first card, not with the threads: its panel is a window, and a binding that never shows a card (every test of `AppActions.bind`) would leave one open.
+    private lazy var popup = TerminalCommentsPopup()
     /// Threads whose answer the card has shown, so one reply reopens it once.
     private var shownAnswers: Set<String> = []
     /// Per terminal: reopens its card when a reply comes while it is closed.

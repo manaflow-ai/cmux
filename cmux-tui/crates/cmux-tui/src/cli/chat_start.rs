@@ -86,6 +86,9 @@ const TAKES_VALUE: &[&str] = &[
     "--done-readback",
     "--account",
     "--topic",
+    "--size",
+    "--snapshot",
+    "--team",
 ];
 
 /// `--wait` and `--no-wait` take no value in `cmux chat …` and `cloud start-chat` (unlike
@@ -134,8 +137,9 @@ pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
 
 /// The list spellings acpmux answers, typed to cmux (ask-cbd4994acf), rewritten in place before
 /// dispatch; true when one was. `chat ls …` is `chats ls …` (it started a chat whose prompt was
-/// "ls"); `agents ls|list …`, `sessions ls|list …` and a bare `sessions` are `agent ls …`, the
-/// engine's session list (`acpmux ls`). `session ls` stays the mux daemon's.
+/// "ls"); `agents ls|list …` is `agent ls …`, the engine's session list (`acpmux ls`).
+/// `session ls` stays the mux daemon's, and `sessions …` is the agent session ledger
+/// (sessions_cli.rs, docs/program-resume.md).
 pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
     let at = raw_args.iter().take_while(|word| word.starts_with("--") && *word != "--").count();
     let word = |i: usize| raw_args.get(i).map(String::as_str);
@@ -143,13 +147,9 @@ pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
     let listed = matches!(next, Some("ls" | "list"));
     match head {
         Some("chat") if next == Some("ls") => put(raw_args, at, "chats"),
-        Some("agents" | "sessions") if listed => {
+        Some("agents") if listed => {
             put(raw_args, at, "agent");
             put(raw_args, at + 1, "ls");
-        }
-        Some("sessions") if next.is_none_or(|w| w.starts_with('-')) => {
-            put(raw_args, at, "agent");
-            raw_args.insert(at + 1, "ls".to_owned());
         }
         _ => return false,
     }
@@ -194,7 +194,7 @@ const LIST_DEVICES: &str = "run `cmux machine list` for your devices and their i
 const LIST_VMS: &str = "run `cmux vm ls` for your VMs, or use --on vm:new";
 
 /// `--account` and `--make-room` refused for a chat that does not start a Cloud machine.
-const CLOUD_START_ONLY: &str = "--account and --make-room pick and make room for a Cloud machine: \
+const CLOUD_START_ONLY: &str = "--account, --make-room, --size, --snapshot and --team pick, size and make room for a Cloud machine: \
      use them with --on cloud, vm, vm:new, vm:new:NAME or vm:ID|NAME";
 
 /// `cmux chat --help` (chat_start/usage.txt).
@@ -254,6 +254,12 @@ pub(super) struct Start {
     pub make_room: bool,
     /// `--topic T`: the role address `topic:T` the chat claims, on every route (topic.rs).
     pub topic: Option<String>,
+    /// `--size sm|md|lg|xl|2xl`: a Cloud chat's new machine at that ladder size (`cloud start-chat --size`).
+    pub size: Option<String>,
+    /// `--snapshot ID`: a Cloud chat on a new machine restored from that snapshot (`cloud start-chat --snapshot`).
+    pub snapshot: Option<String>,
+    /// `--team ID`: a Cloud chat starts only while the app's active team is that team (`cloud start-chat --team`).
+    pub team: Option<String>,
 }
 
 // Parsed once per `cmux chat` run and matched at once: the size of `Run` costs nothing, and a
@@ -429,6 +435,9 @@ pub(super) fn parse_with(
         no_focus: false,
         account: None,
         make_room: false,
+        size: None,
+        snapshot: None,
+        team: None,
         topic: None,
     };
     let mut index = 0;
@@ -519,6 +528,11 @@ pub(super) fn parse_with(
             "--no-focus" => start.no_focus = true,
             "--make-room" => start.make_room = true,
             "--topic" => start.topic = Some(topic::address(&value()?)?),
+            "--size" => start.size = Some(cloud_start_chat::size_word(&value()?)?),
+            "--snapshot" => {
+                start.snapshot = Some(cloud_start_chat::option_id("--snapshot", &value()?)?);
+            }
+            "--team" => start.team = Some(cloud_start_chat::option_id("--team", &value()?)?),
             "--account" => {
                 let account = value()?.trim().to_owned();
                 if account.is_empty() {
@@ -695,7 +709,9 @@ where
             return Err(refused(&refusal));
         }
         let listed = (reads.cloud_machines)()?;
-        return if on == "cloud" { cloud_vm(&listed) } else { my_vm(&listed) }.map(Route::Cloud);
+        let auto_cloud = acpmux::placement::auto_cloud_on();
+        return if on == "cloud" { cloud_vm(&listed, auto_cloud) } else { my_vm(&listed) }
+            .map(Route::Cloud);
     }
     if let Some(vm) = on.strip_prefix("vm:") {
         if vm == "new" {
@@ -846,10 +862,11 @@ where
 
 /// A retryable refusal when the app has not loaded its VM list yet (`loaded: false`).
 fn not_loaded(listed: &Value) -> Option<Value> {
-    (listed.get("loaded") == Some(&Value::Bool(false))).then(|| {
+    // A list with the app's `last_error` is as unread as an unloaded one (cloud_machines::Lookup).
+    super::cloud_machines::unread_why(listed).map(|why| {
         retryable(refusal(
             "chat_target.unavailable",
-            "the cmux app has not loaded your Cloud VMs yet".to_owned(),
+            format!("can't read your Cloud VMs yet: {why}"),
             "run this command again in a moment",
             json!({}),
         ))
@@ -1014,7 +1031,13 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     if start.no_folder && !matches!(route, Route::Cloud(_)) {
         return usage_failure(&UsageError::new(NO_FOLDER_CLOUD_ONLY), global.output);
     }
-    if (start.account.is_some() || start.make_room) && !matches!(route, Route::Cloud(_)) {
+    if (start.account.is_some()
+        || start.make_room
+        || start.size.is_some()
+        || start.snapshot.is_some()
+        || start.team.is_some())
+        && !matches!(route, Route::Cloud(_))
+    {
         return usage_failure(&UsageError::new(CLOUD_START_ONLY), global.output);
     }
     if matches!(route, Route::Cloud(_))
@@ -1420,6 +1443,9 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
         ("--timeout", &start.timeout),
         ("--account", &start.account),
         ("--topic", &start.topic),
+        ("--size", &start.size),
+        ("--snapshot", &start.snapshot),
+        ("--team", &start.team),
     ] {
         words.extend(value.iter().flat_map(|value| [flag.to_owned(), value.clone()]));
     }
