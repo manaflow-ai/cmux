@@ -53,6 +53,7 @@ extension SidebarView {
         guard let variant = activeBottomControls, let row = footerBand.bandFirstRow else {
             bottomControls.apply(nil, avatar: nil)
             tile?.alphaValue = 1
+            tile?.setAccessibilityElement(true)
             return
         }
         let geometry = SidebarBottomControlsGeometry.layout(
@@ -61,6 +62,7 @@ extension SidebarView {
         bottomControls.apply(geometry, avatar: model.profileAvatar)
         // The shipped tile keeps its place in the region (its id, drag and menu paths) but draws nothing.
         tile?.alphaValue = 0
+        tile?.setAccessibilityElement(false)
         if design.sidebarSections.showSearchButton {
             searchButton.isHidden = geometry.search == nil
             if let search = geometry.search { searchButton.frame = search }
