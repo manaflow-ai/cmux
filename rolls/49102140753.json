@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49102140753",
+  "recorded_at": "2026-12-13T11:22:25Z",
+  "reason": "cmux-tui 790fc317671f changes the image's cmux-tui (pinned 89300fd844c1)",
+  "dry_run": false,
+  "cmux_tui": "790fc317671fcece3f6a2ae115458f46bc726a52",
+  "fixes": [
+    {
+      "sha": "790fc317671fcece3f6a2ae115458f46bc726a52",
+      "mergedAt": "2026-12-13T02:46:36-08:00",
+      "subject": "CmuxNext: feature flags go through the daemon's cloud.owner.flags (#80223)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T11:22:25Z",
+    "snapshot_id": "sh-ba6be39bd039487e8b25e1f731be17c7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49102140753): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7e690942ecb09303c6fd2e28f454ac0f02469c77",
+    "image": "cloud-native-auto-790fc317-49102140753-1",
+    "revision": "ci-49102140753-1",
+    "at": "2026-12-13T11:22:25Z"
+  },
+  "rolled_back": false
+}
