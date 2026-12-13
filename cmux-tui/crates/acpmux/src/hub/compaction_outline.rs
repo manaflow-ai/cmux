@@ -143,15 +143,19 @@ impl Hub {
     }
 
     /// The chat's pack, packed through its newest records when it has none (or `fresh`).
-    fn current_pack(&self, session: &Session, fresh: bool) -> anyhow::Result<pack::Pack> {
+    fn current_pack(
+        &self,
+        session: &Session,
+        fresh: bool,
+    ) -> anyhow::Result<(pack::Pack, PackTurn)> {
+        let turn = PackTurn::take(&session.id);
         let store = self.pack_store(&session.id)?;
         if !fresh && let Some(m) = pack::Manifest::load(&store, &session.id).map_err(pack_error)? {
-            return Ok(pack::Pack::with_manifest(&store, m));
+            return Ok((pack::Pack::with_manifest(&store, m), turn));
         }
-        let _turn = PackTurn::take(&session.id);
         // Another reader may have packed while this one waited for its turn.
         if !fresh && let Some(m) = pack::Manifest::load(&store, &session.id).map_err(pack_error)? {
-            return Ok(pack::Pack::with_manifest(&store, m));
+            return Ok((pack::Pack::with_manifest(&store, m), turn));
         }
         let work = scratch_dir("history-read");
         let newest = session.seq.load(Ordering::SeqCst);
@@ -161,7 +165,7 @@ impl Hub {
             match self.pack_through(session, through, &store, &work) {
                 Ok((manifest, _, _)) => {
                     let _ = crate::home_fs::remove_dir_all(&work);
-                    return Ok(pack::Pack::with_manifest(&store, manifest));
+                    return Ok((pack::Pack::with_manifest(&store, manifest), turn));
                 }
                 Err(e) => last_error = e,
             }
@@ -189,7 +193,8 @@ impl Hub {
         let started = std::time::Instant::now();
         let num = |k: &str| params.get(k).and_then(Value::as_u64);
         let fresh = params.get("fresh").and_then(Value::as_bool) == Some(true);
-        let pack = self.current_pack(session, fresh).map_err(|e| fail(&format!("{e:#}")))?;
+        let (pack, _pack_turn) =
+            self.current_pack(session, fresh).map_err(|e| fail(&format!("{e:#}")))?;
         let through = packed_through(&pack.manifest);
         let mut answer = if let Some(range) = params.get("range").and_then(Value::as_str) {
             let mut r = pack::RangeId::parse(range).map_err(|e| bad(e.to_string()))?;

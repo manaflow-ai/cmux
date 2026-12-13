@@ -174,6 +174,37 @@
           ]
         },
         {
+          "key": "agents.chats.coldArchiveClosedAfterDays",
+          "name": "coldArchiveClosedAfterDays",
+          "note": "Compress Old Chats compresses closed chats after 1 day by default, capped at coldArchiveAfterDays.",
+          "title": {
+            "key": "settings.chats.coldArchiveClosedAfterDays",
+            "text": "Compress Closed Chats Idle For"
+          },
+          "help": {
+            "key": "settings.chats.coldArchiveClosedAfterDays.help",
+            "text": "Days unused before a closed chat is compressed. The value cannot exceed the idle-chat threshold."
+          },
+          "kind": "number",
+          "range": {
+            "min": 1,
+            "max": 3650,
+            "step": 1,
+            "unit": "days"
+          },
+          "default": 1,
+          "keywords": [
+            "agents",
+            "chats",
+            "archive",
+            "cold",
+            "compress",
+            "closed",
+            "disk",
+            "days"
+          ]
+        },
+        {
           "key": "agents.chats.deleteHistoryAfterDays",
           "name": "deleteHistoryAfterDays",
           "note": "0 (never) by default: nothing is deleted, as before. The customization matrix row history-retention (Claude Code cleanupPeriodDays, Codex history.persistence). A number of days: the acpmux daemon's retention worker deletes every closed chat (or cold-archived idle one) with no record and no change for that long, as `acpmux session rm` does; never one that is open, pinned, running, attached or busy. Irreversible. Read from the settings file at each pass (cmux-tui acpmux hub/history_delete.rs).",
