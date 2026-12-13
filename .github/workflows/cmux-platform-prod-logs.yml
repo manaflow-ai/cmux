@@ -33,7 +33,7 @@ on:
         required: false
         default: "7"
       needles:
-        description: "Required comma-separated search terms within the exact id scope; stored hashed"
+        description: "Required comma-separated search terms within the exact id scope; use the fixed literal `gaps` with id `gaps`; stored hashed"
         required: true
         default: ""
 

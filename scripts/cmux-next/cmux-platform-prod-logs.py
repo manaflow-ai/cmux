@@ -38,6 +38,7 @@ import argparse
 import datetime
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
@@ -2242,33 +2243,44 @@ GAPS = "gaps"
 # `gaps`: each machine's pauses and wakes over whole days, for the RFD 0017 pause-policy replay (Leo, 2026-12-04: "say
 # like some sort of exponential or whtaever good timing heuristics for how paused and how resumed things go"). Each
 # machine is a row named only by its index in the run; its events are seconds since the previous one and a one-letter
-# kind, so no id, team or clock time leaves the run. The needles are fixed: every pause (CloudCore tells its pausing
-# notice before each pause call), each wake the platform logs with the machine, a person's first reply after a start,
-# and the provider's failed start calls (a capacity refusal is one).
+# kind, so no id, team or clock time leaves the run. A wake with `paused_for_ms` uses that logged pause duration even
+# when failed starts were interleaved. The needles are fixed: every pause (CloudCore tells its pausing notice before
+# each pause call), each wake the platform logs with the machine, a person's first reply after a start, and the
+# provider's failed start calls (a capacity refusal is one).
 GAP_KINDS = {
     "cloud.machine.pausing_told": "p",
     "cloud.machine.woken_behind_ledger": "i",
     "cloud.machine.ledger_wake": "l",
     "cloud.machine.exec_wake": "e",
     "cloud.parked_wake": "k",
+    "cloud.parked_wake_failed": "K",
     "cloud.start.first_reply": "s",
     "cloud.machine.person_pause_rewoken": "r",
     "cloud provider call failed": "f",
 }
 GAPS_EVENTS_PER_ROW = 2500
-CAPACITY_TEXT = re.compile(r"capacity|HTTP 429|QueueFull|no_room|startVm \\(no response\\)")
+CAPACITY_TEXT = re.compile(
+    r"capacity|HTTP\s+429|QueueFull|queue[ _-]*full|no[ _-]+room|provider[._ -]+unavailable|"
+    r"startVm\s+\(\s*no response\s*\)", re.IGNORECASE)
 
 
 def gap_event(e, needle):
-    """(machine id, ms, kind) of one event of `needle`, or None when its line is not that msg or names no machine."""
+    """(machine id, ms, kind, pause_ms) of one event, or None when it is ambiguous or malformed."""
     j = base.console_line(e)
     if not isinstance(j, dict) or j.get("msg") != needle:
         return None
-    machine = j.get("machine")
-    ts = base.dig(e, "timestamp") or base.dig(e, "$metadata", "timestamp")
-    if not isinstance(machine, str) or not machine or not isinstance(ts, (int, float)) or isinstance(ts, bool):
+    machine_values = identity_values(e, ID_KEYS["vm"])
+    if (not machine_values or any(value != machine_values[0] for value in machine_values[1:]) or
+            not isinstance(machine_values[0], str) or id_kind(machine_values[0]) != "vm"):
+        return None
+    machine = machine_values[0]
+    ts = base.dig(e, "timestamp")
+    if ts is None:
+        ts = base.dig(e, "$metadata", "timestamp")
+    if (not isinstance(ts, (int, float)) or isinstance(ts, bool) or not math.isfinite(ts) or ts < 0):
         return None
     kind = GAP_KINDS[needle]
+    pause_ms = None
     if kind == "f":
         if j.get("op") != "start":
             return None
@@ -2278,12 +2290,13 @@ def gap_event(e, needle):
         code, error = j.get("code"), j.get("error")
         text = f"{code if isinstance(code, str) else ''} {error if isinstance(error, str) else ''}"
         kind = "F" if CAPACITY_TEXT.search(text) else "f"
-    elif kind == "i":
-        # The wake's own pause length (paused_for_ms) is implied by the pause before it; only the kind is kept.
-        pass
-    elif kind == "l" and j.get("ok") is False:
-        kind = "L"
-    return machine, int(ts), kind
+    elif kind in ("i", "l", "e", "k") and j.get("ok") is False:
+        kind = kind.upper()
+    if kind == "i":
+        value = j.get("paused_for_ms")
+        if (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0):
+            pause_ms = int(value)
+    return machine, int(ts), kind, pause_ms
 
 
 def gap_rows(by_needle):
@@ -2301,18 +2314,18 @@ def gap_rows(by_needle):
             if g is None:
                 continue
             kept += 1
-            timelines.setdefault(g[0], []).append((g[1], g[2]))
+            timelines.setdefault(g[0], []).append((g[1], g[2], g[3]))
         per[needle] = {"events": kept, "reads": reads, "chunks_cut": cut}
     rows = []
-    for index, (_, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _ in kv[1]))):
+    for index, (_, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _, _ in kv[1]))):
         evs.sort()
-        first, prev, toks = evs[0][0], evs[0][0], []
-        for t, k in evs:
-            toks.append(f"{(t - prev) // 1000}{k}")
+        prev, toks = evs[0][0], []
+        for t, k, pause_ms in evs:
+            delta = pause_ms if pause_ms is not None else t - prev
+            toks.append(f"{delta // 1000}{k}")
             prev = t
         for part in range(0, len(toks), GAPS_EVENTS_PER_ROW):
-            rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW]),
-                         **({"start_s": first // 1000 % 86_400} if part == 0 else {})})
+            rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW])})
     return per, rows
 
 
@@ -2378,20 +2391,22 @@ def main():
     ident = given(args.ident, "id")
     team_of = TEAM_OF.fullmatch(ident) if isinstance(ident, str) else None
     resolve_from = team_of.group(1) if team_of else None
+    needles = [n.strip() for n in given(args.needles, "needles").split(",") if n.strip()]
+    if not needles:
+        sys.exit("needles: at least one search term is required")
+    if any(not base.NEEDLE_OK.match(n) for n in needles):
+        sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
     if ident == GAPS:
         if service in VM_SERVICES:
             sys.exit("id: `gaps` reads cmux-platform's own lines")
+        if needles != [GAPS]:
+            sys.exit("needles: `gaps` requires the fixed literal `gaps`")
         return count_main(args, service, [], gaps=True)
     kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
     if service in VM_SERVICES and kind not in (WINDOW, COUNT):
         sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
     if kind is None:
         sys.exit("id: an exact vm_, m_ or team_ id, team_of:vm_..., `window` or `count`, is required")
-    needles = [n.strip() for n in given(args.needles, "needles").split(",") if n.strip()]
-    if not needles:
-        sys.exit("needles: at least one search term is required")
-    if any(not base.NEEDLE_OK.match(n) for n in needles):
-        sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
     if kind == COUNT:
         if len(needles) > COUNT_NEEDLES_MAX or not all(count_needle_ok(n) for n in needles):
             sys.exit(f"needles: a count takes 1-{COUNT_NEEDLES_MAX} of the reader's own msg literals")
