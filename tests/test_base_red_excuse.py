@@ -18436,6 +18436,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-react-doctor.yml",
             # Changed test files (#75390): runs the test files a pull request changes; a red is the PR's own tests.
             "changed-tests.yml",
+            # The cmux-tui Linux bench (cmux#81828 gives it a path-filtered pull_request trigger): a measurement of
+            # product code, never a guard.
+            "cmux-tui-linux-bench.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
             "cmux-next-tab-switch.yml",
             # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).
