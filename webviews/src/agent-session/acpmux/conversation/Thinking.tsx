@@ -1,5 +1,5 @@
 // "Thinking 4s": a running turn before its first output, with the time since the prompt (`since`),
-// ticking each second. No mark blinks before it (Leo, 2026-10-20: "wtf have we removed this yet");
+// ticking each second. No mark blinks before it (Leo, 2026-10-20: "have we removed this yet");
 // the word carries the motion: a theme-accent light band sweeps across it (`is-shimmer`,
 // conversation.css), still under Reduce Motion and the static status look. Before the turn, while
 // the prompt waits for its agent, the line already reads "Thinking" with no start status and no
@@ -19,6 +19,7 @@ import {
   useEffect,
   useReducer,
 } from "react";
+import { Tooltip } from "../../../ui/Tooltip";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { experimentArm } from "../../../experiments/experiment";
 import { usePaneLanguage, useT } from "../i18n";
@@ -41,6 +42,7 @@ import { thinkingIndicatorSlot, type ThinkingIndicatorProps } from "../../../slo
 import { DefaultThinkingIndicator } from "../../../slots/thinkingIndicator/DefaultThinkingIndicator";
 import { formatDuration, spanDuration } from "./turns";
 import { WaitingOnContext } from "./waitingOn";
+import { LiveLinkLine } from "./LiveLinkLine";
 import { LiveReconnectingContext } from "./reconnectingLine";
 import { usePageNow as useTicking } from "../../../ui/pageClock";
 import { WorkingCountsContext, workingParts } from "./workingForModel";
@@ -56,7 +58,6 @@ import type { LiveLinePulse } from "./liveLinePulse";
 import { useAgentSignature } from "./agentSignatureModel";
 import { AgentSignature } from "./AgentSignature";
 import { type LiveWait, subagentsLabel, waitingLabel } from "./liveWait";
-import { LiveCount } from "../summary/LiveCount";
 import { useLiveLineTokens } from "./liveLineTokens";
 import { TurnTokens } from "./TurnTokens";
 import { workingTokens } from "./turnTokensModel";
@@ -705,9 +706,10 @@ function ThinkingLine({
           ? waitingLabel(t, liveWait)
           : (turnVerb ??
             (statusVerbConfig.mode === "custom" ? statusVerbAt(elapsedMs, { mode: "custom", verbs }) : t("thinking")));
-  // A subagent wait needs no words (Leo, 2026-11-23: ""running"
-  // doesn't need text. it can usually just be. you can put symbols for state."): the line draws the mark and count (summary/LiveCount.tsx); words stay for hover and VoiceOver.
-  const agentsMark = doing === undefined && !compacting && waitsOnAgents;
+  const agentsTooltip =
+    doing === undefined && !compacting && waitsOnAgents && liveAgentNames?.length
+      ? liveAgentNames.join(", ")
+      : undefined;
   const label =
     doing === undefined
       ? idleLabel
@@ -814,13 +816,7 @@ function ThinkingLine({
   ]
     .filter(Boolean)
     .join(" · ");
-  // The mark appears and disappears at once, never rolls: Leo wants the swap-in gone (2026-11-23, on "running a command").
-  const roll = useRoll(
-    away || agentsMark ? undefined : decorative ? "" : sameCall ? `\u0000${call}` : label,
-    label,
-    lead,
-    tail,
-  );
+  const roll = useRoll(away ? undefined : decorative ? "" : sameCall ? `\u0000${call}` : label, label, lead, tail);
   const lineRef = useRef<HTMLDivElement>(null);
   // Every status here shimmers like "Thinking", waits and compaction looks too, no white special case (Leo, 2026-11-22: "the "waiting" also
   // shouldnt be special cased as white. all in the "thinking" spot should glimmer like that").
@@ -860,11 +856,7 @@ function ThinkingLine({
         data-lead-slot
         data-reconnecting=""
       >
-        <output className={`cv-thinking ${SHIMMER_CLASS}`}>
-          <span className="cv-shimmer__row">
-            <LiveShimmer label={reconnecting} />
-          </span>
-        </output>
+        <LiveLinkLine label={reconnecting} className="cv-thinking" />
       </div>
     );
   }
@@ -941,15 +933,14 @@ function ThinkingLine({
             />
           )}
           {signature && <AgentSignature glyph={signature} />}
-          <output
-            className={`cv-thinking ${SHIMMER_CLASS}`}
-            data-roll={roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
-            aria-label={decorative ? t("thinking") : undefined}
-            aria-live={decorative ? "off" : undefined}
-          >
-            {agentsMark ? (
-              <LiveCount n={liveAgents} label={label} />
-            ) : (
+          {/* tooltip-allow: names the subagents when the line summarizes their count. */}
+          <Tooltip label={agentsTooltip} disabled={!agentsTooltip}>
+            <output
+              className={`cv-thinking ${SHIMMER_CLASS}`}
+              data-roll={roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
+              aria-label={decorative ? t("thinking") : undefined}
+              aria-live={decorative ? "off" : undefined}
+            >
               <LiveWords
                 decorative={decorative}
                 label={label}
@@ -958,8 +949,8 @@ function ThinkingLine({
                 elapsed={elapsed}
                 elapsedMs={elapsedMs}
               />
-            )}
-          </output>
+            </output>
+          </Tooltip>
           {elapsed && (
             // tooltip-allow: a time; the tooltip is the one place the whole turn's time shows.
             <span className={own ? "cv-worked__own" : "cv-worked__time"} title={turnTitle}>

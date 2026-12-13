@@ -25,6 +25,7 @@ mod update_prepare;
 pub(crate) use update_prepare::UPDATE_PREPARE_FEATURE;
 pub mod latest;
 pub mod probe;
+pub mod verdict;
 
 use channel::{Channel, UpdatePlan};
 use serde::{Deserialize, Serialize};
@@ -96,6 +97,8 @@ pub struct Subject {
     pub id: String,
     pub program: String,
     pub family: String,
+    /// A verified Copilot CLI launch, including the registry's npx wrapper.
+    pub copilot_cli: bool,
     /// The profile's `auth.check` command.
     pub check: Vec<String>,
     /// The profile's env for the check (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`);
@@ -120,13 +123,15 @@ impl Subject {
     ) -> Option<Self> {
         let (resolved, unresolved): (Vec<_>, Vec<_>) =
             profile.env.iter().partition(|(_, v)| !v.contains("${"));
+        let copilot = crate::registry::copilot_login(id, &profile.argv);
         Some(Self {
+            copilot_cli: copilot.is_some(),
             id: id.to_owned(),
             program: profile.argv.first()?.clone(),
             family: crate::config::derive_family(id, profile),
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            login: auth.and_then(|a| a.login.clone()),
+            login: auth.and_then(|a| a.login.clone()).or(copilot),
             unresolved: unresolved.into_iter().map(|(k, _)| k.clone()).collect(),
             probe_error: None,
         })
@@ -186,6 +191,7 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "codex" => "codex login",
         "claude" => "claude auth login",
         "gemini" => "gemini",
+        "copilot" => "copilot login",
         // Muse's official CLI owns browser/API-key sign-in. The ACP adapter
         // starts that CLI, so keep the same command available to both health
         // cards and `cmux harness login muse`.
@@ -198,6 +204,7 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "unii" => crate::uniichat_endpoint::LOGIN,
         "hermes" => "hermes model",
         "openclaw" => "openclaw onboard",
+        "kiro" => "kiro-cli login",
         // oh-my-pi's terminal counterpart of `/login` (can1357/oh-my-pi
         // `docs/cli-reference.md`, `commands/login.ts`).
         "omp" => "omp login",
@@ -233,6 +240,13 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
     }
     let program = Path::new(&s.program).file_name()?.to_string_lossy().to_lowercase();
     let home_named = |key: &str| !s.unresolved.iter().any(|k| k == key);
+    if s.copilot_cli {
+        if !home_named("COPILOT_HOME") || !home_named("HOME") {
+            return None;
+        }
+        let env = crate::login_env::effective_for(Some("copilot"), &s.env);
+        return agent_files::file_auth("copilot", "copilot", &env);
+    }
     match s.family.as_str() {
         "codex" if program.contains("codex") && home_named("CODEX_HOME") => {
             let env = crate::login_env::effective_for(Some("codex"), &s.env);
@@ -253,10 +267,26 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
                 }
                 codex_provider::ProviderAuth::OpenAiLogin => {}
             }
+            // A wrapper that routes Codex (sr2) works with no ChatGPT login (cmux#79890).
+            if let Some(detail) = codex_wrapper_route(&s.program) {
+                return Some((Auth::SignedIn, Some(detail)));
+            }
             if !codex_login_in_file(&env) {
                 return None;
             }
-            match probe::codex_login_status(&s.env)? {
+            // A harness whose program is `codex` itself is asked; an adapter (codex-acp) runs the
+            // `codex` on its PATH, so that one is. A bare `codex` for the harness itself asked
+            // another install's sign-in: a signed-out npm Codex beside python3 in /usr/local/bin
+            // read a working Codex as signed out (the agent pane on Freestyle runners, 2026-11-24).
+            let status = if program == "codex" {
+                probe::codex_login_status_argv(
+                    &[s.program.clone(), "login".into(), "status".into()],
+                    &s.env,
+                )
+            } else {
+                probe::codex_login_status(&s.env)
+            };
+            match status? {
                 true => Some((Auth::SignedIn, Some("`codex login status` passed".into()))),
                 false => {
                     Some((Auth::SignedOut, Some("`codex login status`: not logged in".into())))
@@ -321,6 +351,41 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
             agent_files::file_auth(family, &program, &env)
         }
     }
+}
+
+/// A working Codex route other than the ChatGPT sign-in, for a harness that runs `program` with
+/// `profile_env` (cmux#79890): a selected `model_provider` with its credential
+/// (`codex_provider::provider_auth`), else a wrapper or gateway that routes Codex
+/// ([`codex_wrapper_route`]). None: Codex signs in with `codex login`, or its provider lacks
+/// what it names. The one rule the harness check (picker, chat start) and
+/// `_acpmux/account/readiness` (first run, Chief) share. Reads files only; runs nothing.
+pub(crate) fn codex_route(program: &str, profile_env: &BTreeMap<String, String>) -> Option<String> {
+    let env = crate::login_env::effective_for(Some("codex"), profile_env);
+    match codex_provider::provider_auth(&env) {
+        codex_provider::ProviderAuth::Configured(detail) => Some(detail),
+        codex_provider::ProviderAuth::Missing(_) => None,
+        codex_provider::ProviderAuth::OpenAiLogin => codex_wrapper_route(program),
+    }
+}
+
+/// `codex_provider::wrapper_route` for the harness's own `program`, else (an adapter such as
+/// codex-acp runs the `codex` on its PATH) for that `codex`.
+fn codex_wrapper_route(program: &str) -> Option<String> {
+    let own = Path::new(program).file_name().and_then(|n| n.to_str()) == Some("codex");
+    let found = |bin: &str| {
+        crate::config::which(bin).is_some()
+            || dirs::home_dir().is_some_and(|home| home.join(".local/bin").join(bin).is_file())
+    };
+    std::iter::once(program)
+        .chain((!own).then_some("codex"))
+        .filter_map(|bin| {
+            if Path::new(bin).is_absolute() {
+                Path::new(bin).is_file().then(|| bin.to_owned())
+            } else {
+                crate::config::which(bin)
+            }
+        })
+        .find_map(|path| codex_provider::wrapper_route(Path::new(&path), found))
 }
 
 /// Whether a Codex launch can inherit a project configuration from `cwd` or

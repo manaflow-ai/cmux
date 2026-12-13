@@ -151,11 +151,16 @@ await requireBrowserLane("transcript-scroll-no-blank.test.ts", async () => {
     });
     try {
       const page = await ordinary.open({ width: 1100, height: 800 });
-      // The last finished turn's "Worked for", then the first of its tool runs with steps, opened by hand.
-      const worked = page.locator('.acpmux-row .cv-worked[aria-expanded="false"]').last();
-      await worked.click();
+      // The "Worked for" of the last finished turn that ran tools, then the first of its tool runs with steps,
+      // opened by hand. The chat's own last turn (papercutChat.ts, `turns: 1`) is an answer alone: its
+      // "Worked for" opens on no tool run, so the one before it is tried next.
       const toggles = ".acpmux-row .cv-tools > .cv-tool.is-toggle";
       const run = page.locator(`${toggles}[aria-expanded="false"]`, { hasText: /^(Read|Ran) / }).first();
+      const worked = page.locator('.acpmux-row .cv-worked[aria-expanded="false"]');
+      for (let tries = 0; tries < 3 && (await run.count()) === 0; tries++) {
+        await worked.last().click();
+        for (let frame = 0; frame < 20; frame++) await page.evaluate(() => window.cmuxPaintFrame());
+      }
       await run.waitFor();
       const runText = (await run.textContent()) ?? "";
       const openBefore = await page.locator(`${toggles}[aria-expanded="true"]`).count();

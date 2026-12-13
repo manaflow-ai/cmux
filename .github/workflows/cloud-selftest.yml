@@ -1,0 +1,101 @@
+name: Cloud self-test (stub accounts on staging)
+
+# The Cloud self-test (scripts/cmux-next/cloud-selftest.ts) as throwaway stub accounts: each run makes its own
+# selftest-<run>-<actor>@selftest.cmux.invalid users and team in the dev sign-in project (the `stack` fixture provider),
+# drives staging's backend routes as each of them (owner, admin, member, guest, outsider), and deletes every user, team
+# and machine it made. Agents and lanes hold no sign-in server key, so this workflow is how they run it: dispatch it,
+# read summary.md in the run's artifact.
+#
+# Leo, 2026-12-01 (ask-7cbb676167): "you guys can test out the stub accouts, which largely reflect all real
+# rfunctionality needed, and expand their capabilities/coverage if you want to model more behaviour". The default
+# selection is what AutoCloud does past sign-in (autocloud, billing) plus the fast identity and team checks.
+#
+#   gh workflow run cloud-selftest.yml --repo manaflow-ai/cmux --ref feat-cmux-next [-f scenarios=autocloud.lifecycle]
+#
+# The model is the shared stub on each machine's loopback (no provider login). Production is refused by the script.
+
+on:
+  # GitHub dispatches a workflow only once it is registered: from the default branch (main), or by a run of it.
+  # This file is only on feat-cmux-next, so `gh workflow run cloud-selftest.yml` answered HTTP 404 (GET
+  # /actions/workflows/cloud-selftest.yml: Not Found, 2026-12-06). A push of this file registers it; the job skips on
+  # push (tests/test_ci_workflows_registered.py; cloud-move-matrix.yml registers the same way).
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/cloud-selftest.yml
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: "Scenario names (comma separated) or `all`; empty runs the tags below"
+        required: false
+        default: ""
+      tags:
+        description: "Tags to run when no scenarios are named (comma separated)"
+        required: false
+        default: "autocloud,billing,fast"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-selftest-${{ github.ref }}
+  cancel-in-progress: false
+
+# Every job loads the API call log (tests/test_ci_api_call_log_bootstrap.py); the value is ci.yml's.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  selftest:
+    # The dev project's server key goes only to feat-cmux-next's own reviewed code.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
+    runs-on: cmux-linux # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    environment: cloud-vm-staging
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # The repository's bun: webviews/package.json devEngines (tests/test_ci_bun_pin.py).
+          bun-version: "1.4.4"
+
+      - name: Run the self-test as stub accounts
+        env:
+          STACK_SECRET_SERVER_KEY: ${{ secrets.STACK_SECRET_SERVER_KEY }}
+          SCENARIOS: ${{ inputs.scenarios }}
+          TAGS: ${{ inputs.tags || 'autocloud,billing,fast' }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/cloud-selftest"
+          sel=()
+          if [ -n "${SCENARIOS:-}" ]; then
+            sel=(--scenario "$SCENARIOS")
+          else
+            names=$(bun scripts/cmux-next/cloud-selftest.ts list --json | bun -e '
+              const want = new Set(process.env.TAGS.split(",").map((t) => t.trim()).filter(Boolean));
+              const all = JSON.parse(await Bun.stdin.text());
+              const rows = Array.isArray(all) ? all : (all.scenarios ?? []);
+              console.log(rows.filter((s) => (s.tags ?? []).some((t) => want.has(t))).map((s) => s.name).join(","));')
+            sel=(--scenario "$names")
+          fi
+          bun scripts/cmux-next/cloud-selftest.ts run --backend staging --fixtures stack --driver api ${sel[@]+"${sel[@]}"} --out "$out"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          f="$RUNNER_TEMP/cloud-selftest/summary.md"
+          [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY" || echo "no summary written" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the journey
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cloud-selftest-${{ github.run_id }}
+          path: ${{ runner.temp }}/cloud-selftest
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report

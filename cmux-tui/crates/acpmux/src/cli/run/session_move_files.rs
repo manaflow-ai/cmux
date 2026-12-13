@@ -76,8 +76,8 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     let input = format!("{}\n{MAX_BYTES}\n", dir.display());
     let out = match ssh {
         None => run_here(PACK_SCRIPT, input.as_bytes())?,
-        Some(ssh) => crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(ssh),
+        Some(ssh) => crate::hosts::Remote::exec(
+            &crate::hosts::SshRemote(ssh),
             PACK_SCRIPT,
             Some(input.as_bytes()),
         )?,
@@ -102,21 +102,45 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(lines.next().unwrap_or_default().trim())?;
+    eprintln!(
+        "move: the folder's files are packed: {}",
+        super::progress::megabytes(bytes.len() as u64)
+    );
     Ok(Packed::Files(bytes))
 }
 
 /// [`UNPACK_SCRIPT`] on the ssh host `host` (this machine when empty); the folder there.
 pub(crate) fn unpack_folder(host: &str, cwd: &str, pack: &[u8]) -> Result<String> {
+    unpack_with(UNPACK_SCRIPT, host, cwd, pack)
+}
+
+/// Unpacks a pack into the folder the move was told to use (`--cwd`): the chat's files and
+/// their uncommitted edits land in it, over what a seed or an earlier, cancelled try put there.
+/// Nothing in it is deleted.
+pub(crate) const UNPACK_INTO_SCRIPT: &str = r#"read -r d || exit 2
+case "$d" in /*) ;; *) exit 2;; esac
+mkdir -p -- "$d" || exit 1
+b=$(mktemp) || exit 1
+trap 'rm -f -- "$b"' EXIT
+cat >"$b" || exit 1
+tar -xzf "$b" -C "$d" || exit 1
+cd -- "$d" && pwd -P"#;
+
+/// [`unpack_folder`] into the named folder `cwd` itself ([`UNPACK_INTO_SCRIPT`]).
+pub(crate) fn unpack_into(host: &str, cwd: &str, pack: &[u8]) -> Result<String> {
+    unpack_with(UNPACK_INTO_SCRIPT, host, cwd, pack)
+}
+
+fn unpack_with(script: &str, host: &str, cwd: &str, pack: &[u8]) -> Result<String> {
     let mut input = format!("{cwd}\n").into_bytes();
     input.extend_from_slice(pack);
     let out = if host.is_empty() {
-        run_here(UNPACK_SCRIPT, &input)?
+        run_here(script, &input)?
     } else {
-        crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(host),
-            UNPACK_SCRIPT,
-            Some(&input),
-        )?
+        super::progress::begin("the folder's files", input.len() as u64);
+        let out = crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input));
+        super::progress::end();
+        out?
     };
     let host = if host.is_empty() { "this machine" } else { host };
     if !out.ok {
@@ -126,7 +150,7 @@ pub(crate) fn unpack_folder(host: &str, cwd: &str, pack: &[u8]) -> Result<String
         eprintln!("move: {host}: {}", note.trim());
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("{host} answered no plain folder path for the chat");
     }
     Ok(path)

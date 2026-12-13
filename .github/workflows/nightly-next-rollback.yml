@@ -123,13 +123,15 @@ jobs:
     permissions:
       contents: read
     # A literal ephemeral label: this job holds the feed's write token.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
       changed: ${{ steps.plan.outputs.changed }}
       serving: ${{ steps.plan.outputs.serving }}
       pulled: ${{ steps.plan.outputs.pulled }}
       record: ${{ steps.plan.outputs.record }}
+      # success when this job already wrote pulled.json; job pulled-json then has nothing to do.
+      pulled_json: ${{ steps.record.outcome }}
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -159,7 +161,6 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
-
       - name: Plan the pull from the live feed
         id: plan
         env:
@@ -228,6 +229,33 @@ jobs:
           fi
           exit "$status"
 
+      - name: Record the pulled builds (pulled.json)
+        # The same runner writes pulled.json right after the feed, so the pull
+        # and the app's pulled-build list land together. As its own job it
+        # waited for a second runner and a fresh checkout: 13:27:09Z order,
+        # feed 13:29:35Z, pulled.json 13:34:17Z (drill 2026-12-11, 430 s,
+        # over the 5 min rollback bound). A failure here leaves the job green
+        # so the fix-forward still starts; job pulled-json then writes it.
+        id: record
+        if: steps.plan.outputs.record != '' && !inputs.dry_run
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          REASON: ${{ inputs.reason }}
+          RECORD: ${{ steps.plan.outputs.record }}
+          SERVING: ${{ steps.plan.outputs.serving }}
+        run: |
+          set -euo pipefail
+          key="${NIGHTLY_NEXT_PULLED_PREFIX}pulled.json"
+          python3 scripts/ci/nightly-next-guard.py r2-key "$NIGHTLY_NEXT_R2_BUCKET" "$key"
+          mkdir -p rollback/pulled
+          python3 scripts/ci/nightly_next_feed_rollback.py reconcile --record "$RECORD" --serve "$SERVING" \
+            --reason "$REASON" --at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --endpoint-url "$R2_ENDPOINT" --bucket "$NIGHTLY_NEXT_R2_BUCKET" --key "$key" --work rollback/pulled
+
       - name: Read the feed back
         if: steps.plan.outputs.changed == 'true' && !inputs.dry_run
         env:
@@ -281,9 +309,11 @@ jobs:
 
   # pulled.json, the list the app reads next to the appcast with each update
   # check: a Mac on a listed build offers its kept build ("Roll Back to ...")
-  # or waiting for the fix-forward build. Its own job, beside the fix-forward,
-  # which never waits on it. A write that still fails after the retries leaves
-  # the run red, and "Re-run failed jobs" runs only this job again, with the
+  # or waiting for the fix-forward build. Job rollback writes it on its own
+  # runner right after the feed; this job runs only when that write failed,
+  # beside the fix-forward, which never waits on it. A write that still fails
+  # after the retries leaves the run red, and "Re-run failed jobs" runs only
+  # this job again, with the
   # rollback's outputs. A run that pulls nothing because the named build is
   # already off the feed still reconciles it: the condition reads `record`,
   # never `changed`. A list that already has every build is not written again.
@@ -296,12 +326,13 @@ jobs:
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   pulled-json:
     needs: rollback
-    if: needs.rollback.result == 'success' && needs.rollback.outputs.record != '' && !inputs.dry_run
+    # Only when job rollback could not write pulled.json itself (and on Re-run failed jobs).
+    if: needs.rollback.result == 'success' && needs.rollback.outputs.record != '' && needs.rollback.outputs.pulled_json != 'success' && !inputs.dry_run
     # The feed's R2 token, as in job rollback.
     environment: release-next
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
@@ -332,7 +363,6 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
-
       - name: Record the pulled builds (pulled.json)
         id: record
         env:
@@ -385,7 +415,7 @@ jobs:
   fix-forward:
     needs: rollback
     if: needs.rollback.result == 'success' && needs.rollback.outputs.changed == 'true' && !inputs.dry_run && !inputs.drill
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: write # dispatch nightly-next-train.yml
@@ -428,7 +458,6 @@ jobs:
             scripts/ci/nightly_next_fix_forward.py
             .gitmodules
           sparse-checkout-cone-mode: false
-
       - name: Start the fix-forward
         env:
           GH_TOKEN: ${{ github.token }}

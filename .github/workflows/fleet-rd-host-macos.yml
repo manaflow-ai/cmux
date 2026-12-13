@@ -69,6 +69,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: fleet-rd-host-macos
+      public: true
+
   coalesce:
     if: github.repository == 'manaflow-ai/cmux'
     # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
@@ -81,12 +87,12 @@ jobs:
       no_coalesce: ${{ format('{0}', vars.CI_RD_HOST_COALESCE) == '0' }}
 
   check:
-    needs: coalesce
+    needs: [ci-infra-overlay, coalesce]
     name: fleet/rd-host-macos (advisory)
     # The fleet takes this repository's own refs only; a push a window's earlier run covers skips (no runner).
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' }}
     # A Linux runner that only reads the controller's public verdict (the Mac is the fleet worker, not this runner).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     # Longer than the read's wait (4800 s) and its no-record window: a job timeout concludes as a failure, which
@@ -95,12 +101,30 @@ jobs:
     steps:
       # The trusted reader at this run's commit, not the tree's code: the fleet fetches the tip commit itself.
       - name: Check out the verdict reader
+        id: checkout-first
         continue-on-error: true
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
+      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
+      - name: Retry the checkout, so the Lay below never lands in a stale directory
+        id: checkout-retry
+        if: steps.checkout-first.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # pass: the step exited 0. fail: a FAIL row for `rd-host fmt`, `rd-host clippy` or `rd-host test` in the
       # script's summary table, whatever the exit. Anything else (pending past the wait, no record, the controller
       # down or not yet deployed, a fleet fault, setup) is no verdict: a warning, and this check stays green.

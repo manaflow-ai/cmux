@@ -314,6 +314,8 @@ impl Engine {
         let Some(after) = self.window_ids_over_target(window_id) else { return Vec::new() };
         let mut lines = Vec::new();
         for id in after.iter().filter(|id| !before.contains(id)) {
+            // A window the call opened is its session's ([`crate::leases`]).
+            crate::leases::adopt(id);
             let title = self.desktop.window(id).ok().flatten().map(|w| w.title).unwrap_or_default();
             let title = if title.is_empty() {
                 String::new()

@@ -28,41 +28,6 @@ pub(super) struct SteerNow {
     pub(super) successors: std::collections::VecDeque<(String, String)>,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct PreparedTurn {
-    pub(super) prompt_id: String,
-    pub(super) turn_id: String,
-    pub(super) queued: bool,
-    pub(super) abandoned: bool,
-    pub(super) attempt_id: String,
-    pub(super) generation: u64,
-    pub(super) connection_id: String,
-}
-
-/// Dropping a waiting prepare future (deadline, cancel, disconnect) releases only that attempt.
-/// Once ready is returned, the caller owns explicit abandonment; snapshot latency is unbounded.
-struct PreparationWait<'a> {
-    session: &'a Session,
-    prompt: &'a str,
-    generation: u64,
-    attempt: &'a str,
-    connection: &'a str,
-    ready: bool,
-}
-
-impl Drop for PreparationWait<'_> {
-    fn drop(&mut self) {
-        if !self.ready {
-            self.session.abandon_prepared(
-                self.prompt,
-                self.generation,
-                self.attempt,
-                self.connection,
-            );
-        }
-    }
-}
-
 pub struct Session {
     pub id: String,
     pub(super) meta: MetaCell,
@@ -93,6 +58,9 @@ pub struct Session {
     /// message acceptance/recovery touches this, never streamed tokens.
     /// Dedupe key is message id plus the target session for sender copies.
     pub(super) message_ids: StdMutex<Option<std::collections::HashSet<String>>>,
+    /// Prompt and inbox records joined by their prompt, digest, and turn ids. Loaded once from
+    /// the journal so resend dedupe never rescans cold segments.
+    pub(super) prompt_index: StdMutex<Option<super::prompt_dedupe_index::PromptDedupeIndex>>,
     /// Tool output snapshots held back from the log while a newer one may replace them
     /// (`store/deferred.rs`); taken only under `append_lock`.
     pub(super) log_deferral: StdMutex<crate::store::Deferral>,
@@ -200,8 +168,6 @@ pub struct Session {
     pub(super) turn: StdMutex<Option<TurnInfo>>,
     /// When the person left it and the recap made meanwhile (`away_recap.rs`).
     pub(super) away: StdMutex<super::away_recap::Away>,
-    /// The person's corrections and the prompt coach's offer (`prompt_coach.rs`).
-    pub(super) coach: OnFirstUse<StdMutex<crate::prompt_coach::Coach>>,
     /// The turn `finish_turn` took and has not ended yet: a shutdown settles it if its end does
     /// not land within the grace (`shutdown.rs` `settle_ends`).
     pub(super) ending: StdMutex<Option<TurnInfo>>,
@@ -210,11 +176,6 @@ pub struct Session {
     pub(super) detaching: AtomicBool,
     pub(super) queued: AtomicU64,
     pub(super) queue: StdMutex<Vec<QueuedPrompt>>,
-    /// Cloud owner capture reservations. Pending reservations serialize prepare calls; accepted
-    /// reservations are retained briefly so a retried prepare can replay its stable turn id.
-    pub(super) prepared: StdMutex<std::collections::VecDeque<PreparedTurn>>,
-    pub(super) prepared_done: StdMutex<std::collections::VecDeque<PreparedTurn>>,
-    pub(super) cloud_generation: AtomicU64,
     /// Durable team notices, indexed once per session; receiving one never queues a turn.
     pub(super) team_information: OnFirstUse<StdMutex<Option<super::team_information::State>>>,
     /// Fired when the queue's head may have changed (a prompt left the queue,
@@ -446,6 +407,9 @@ pub struct Session {
     /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
     /// that turn's prompt, failing as its process ends, answers as the forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,
+    /// Who asked to stop the running turn, by its turn id (`stop_cause.rs`): its cancelled
+    /// `turn_result` names it as `stopCause`, so the chat says "You stopped" only for the person.
+    pub(super) stop_cause: StdMutex<Option<(String, super::stop_cause::StopCause)>>,
     /// The generation of the agent a Stop ended that way: what it still had in flight is
     /// not the next turn's (`permissions.rs` inbound loop). 0: none.
     pub(super) stopped_agent: AtomicU64,
@@ -528,6 +492,9 @@ pub struct Session {
     /// the first run's end: every redelivery of an inbox message timed out, forever (2026-11-25).
     pub(super) accepted_prompts:
         StdMutex<std::collections::VecDeque<(String, usize, serde_json::Value)>>,
+    /// The turn the chat's log has open, as records are stored (`turn_terminal.rs`): a record
+    /// that opens another ends this one first.
+    pub(super) open_turns: StdMutex<super::turn_terminal::OpenTurns>,
     /// Pending first-run acceptances that fell out of the bounded receipt ring. They live only
     /// while the matching prompt outcome is pending, so a burst cannot evict a live inbox receipt
     /// and cannot grow this map after the prompt settles (`turns.rs`).
@@ -556,6 +523,9 @@ pub struct Session {
     /// be before this daemon started (negative). A turn that hears nothing for `stalledTurnEndMs`
     /// from it ends (`stalled_turn.rs`).
     pub(super) heard_at: std::sync::atomic::AtomicI64,
+    /// The hub clock's time this daemon last logged `turn_alive` for the running turn
+    /// (`stalled_turn.rs` `log_alive`); 0 for never.
+    pub(super) alive_logged_at: std::sync::atomic::AtomicI64,
     /// The hub clock's time before which a turn held at its stalled deadline is not looked at
     /// again (`stalled_turn.rs`); 0 for none.
     pub(super) stalled_recheck: AtomicU64,
@@ -567,6 +537,14 @@ pub struct Session {
     /// (`unread_records.rs`), as a cut turn's continuation counts it ended (`restart_resume.rs`).
     /// Unlike [`Self::open_tools`], a new agent for the turn keeps them.
     pub(super) unclosed_tools: StdMutex<std::collections::HashSet<String>>,
+    /// What the running load replayed of the conversation's past, while a load collects it
+    /// (`load_history.rs` `collect`): the log keeps none of it (`unread_records.rs`). None when
+    /// no load collects.
+    pub(super) loaded_replay: StdMutex<Option<super::load_history::Replayed>>,
+    /// A terminal had this chat's conversation since the chat's last load (`watch.rs`
+    /// `watch_take_over` of a chat that could not follow it): the next load's replay holds turns
+    /// the chat does not show yet (`load_history.rs`).
+    pub(super) terminal_ran: AtomicBool,
     /// Bounded completed tool attempts used to identify a repeated failing call
     /// (`loop_detector.rs`).
     pub(super) loop_detector: OnFirstUse<StdMutex<super::loop_detector::LoopDetector>>,
@@ -587,6 +565,9 @@ pub struct Session {
     /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
     /// that never answered): its later retries schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
+    /// Why acpmux, not the person, ended the last turn, until the next prompt says it
+    /// (`cut_cause.rs`).
+    pub(super) cut_cause: StdMutex<Option<String>>,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
     pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,
     /// Unix ms of the agent's last sign of its model at work (as `heard`); 0: none since load.
@@ -930,246 +911,6 @@ impl Session {
         self.queue_moved.notified().await;
     }
 
-    /// Call only after backend preparation authorization for this exact scope succeeds.
-    /// `prepared` is also the generation lock; no cloud generation writer may bypass it.
-    pub(crate) async fn prepare_turn(
-        &self,
-        prompt_id: &str,
-        generation: u64,
-        attempt_id: &str,
-        connection_id: &str,
-    ) -> anyhow::Result<(String, bool, bool, u64, String)> {
-        anyhow::ensure!(
-            !prompt_id.is_empty() && !attempt_id.is_empty() && !connection_id.is_empty(),
-            "preparation identity is empty"
-        );
-        {
-            let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-            let current = self.cloud_generation.load(Ordering::SeqCst);
-            anyhow::ensure!(generation >= current, "cloud generation is stale");
-            if generation > current {
-                // A prompt can hold turn_lock before `turn` is populated. Refuse that handoff
-                // too; restoring a generation must never silently replace an active harness.
-                let _idle = self.turn_lock.try_lock().map_err(|_| {
-                    anyhow::anyhow!("cannot replace generation during prompt handoff")
-                })?;
-                anyhow::ensure!(
-                    self.turn().is_none() && !self.harness_turn.load(Ordering::SeqCst),
-                    "cannot replace generation during active turn"
-                );
-                self.cloud_generation.store(generation, Ordering::SeqCst);
-                pending.clear();
-                self.prepared_done.lock().unwrap_or_else(|e| e.into_inner()).clear();
-                self.queue_moved.notify_waiters();
-            }
-        }
-        let mut wait = PreparationWait {
-            session: self,
-            prompt: prompt_id,
-            generation,
-            attempt: attempt_id,
-            connection: connection_id,
-            ready: false,
-        };
-        let mut registered = false;
-        loop {
-            let notified = self.queue_moved.notified();
-            tokio::pin!(notified);
-            // Register before checking state so notify_waiters cannot be lost between the
-            // locked check and the await below.
-            notified.as_mut().enable();
-            let mut handoff_busy = false;
-            {
-                let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-                anyhow::ensure!(
-                    self.cloud_generation.load(Ordering::SeqCst) == generation,
-                    "cloud generation changed while preparing turn"
-                );
-                if let Some(done) = self
-                    .prepared_done
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter()
-                    .find(|p| p.prompt_id == prompt_id)
-                    .cloned()
-                {
-                    anyhow::ensure!(
-                        done.generation == generation,
-                        "accepted preparation generation mismatch"
-                    );
-                    wait.ready = true;
-                    // Reauthorization has a fresh attempt; the accepted prompt is immutable.
-                    return Ok((
-                        done.turn_id,
-                        done.queued,
-                        true,
-                        generation,
-                        attempt_id.to_owned(),
-                    ));
-                }
-                if registered {
-                    anyhow::ensure!(
-                        pending.iter().any(|p| p.prompt_id == prompt_id
-                            && !p.abandoned
-                            && p.generation == generation
-                            && p.attempt_id == attempt_id
-                            && p.connection_id == connection_id),
-                        "preparation attempt was abandoned or replaced"
-                    );
-                } else {
-                    // Turn identity is deterministic, so abandoned slots need no allocation.
-                    // A retry rejoins the tail instead of overtaking another live turn.
-                    pending.retain(|p| !p.abandoned);
-                    if let Some(existing) = pending.iter().find(|p| p.prompt_id == prompt_id) {
-                        anyhow::ensure!(
-                            existing.generation == generation
-                                && existing.attempt_id == attempt_id
-                                && existing.connection_id == connection_id,
-                            "preparation is owned by another attempt"
-                        );
-                        registered = true;
-                    }
-                    if !registered {
-                        let queued = self.turn().is_some()
-                            || self.queued() != 0
-                            || self.queue().iter().any(|q| !q.held)
-                            || pending.iter().any(|p| !p.abandoned);
-                        pending.push_back(PreparedTurn {
-                            prompt_id: prompt_id.to_owned(),
-                            turn_id: prompt_id.to_owned(),
-                            queued,
-                            abandoned: false,
-                            attempt_id: attempt_id.to_owned(),
-                            generation,
-                            connection_id: connection_id.to_owned(),
-                        });
-                        registered = true;
-                    }
-                }
-                if let Some(first) = pending.iter().find(|p| !p.abandoned)
-                    && first.prompt_id == prompt_id
-                    && self.turn().is_none()
-                    && self.queue().iter().all(|q| q.held)
-                    && self.queued() == 0
-                {
-                    match self.turn_lock.try_lock() {
-                        Ok(_idle) => {
-                            wait.ready = true;
-                            return Ok((
-                                first.turn_id.clone(),
-                                first.queued,
-                                false,
-                                generation,
-                                attempt_id.to_owned(),
-                            ));
-                        }
-                        Err(_) => handoff_busy = true,
-                    }
-                }
-            }
-            if handoff_busy {
-                // Turn completion may notify just before releasing turn_lock. Also wake on
-                // the release itself, rather than losing the only completion notification.
-                tokio::select! {
-                    _ = &mut notified => {},
-                    _ = self.turn_lock.lock() => {},
-                }
-            } else {
-                notified.await;
-            }
-        }
-    }
-
-    pub(super) fn prepared_turn_id(&self, prompt_id: &str) -> Option<String> {
-        self.prepared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .find(|p| p.prompt_id == prompt_id && !p.abandoned)
-            .map(|p| p.turn_id.clone())
-    }
-
-    /// Validate an execute envelope against a live or just-accepted reservation. The caller
-    /// still claims the external capability immediately before harness dispatch.
-    pub(crate) fn validate_prepared(
-        &self,
-        prompt_id: &str,
-        turn_id: &str,
-        generation: u64,
-        attempt_id: &str,
-        connection_id: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-        anyhow::ensure!(
-            self.cloud_generation.load(Ordering::SeqCst) == generation,
-            "cloud generation is stale"
-        );
-        let done = self.prepared_done.lock().unwrap_or_else(|e| e.into_inner());
-        anyhow::ensure!(
-            pending.iter().chain(done.iter()).any(|p| !p.abandoned
-                && p.prompt_id == prompt_id
-                && p.turn_id == turn_id
-                && p.generation == generation
-                && p.attempt_id == attempt_id
-                && connection_id.is_none_or(|connection| p.connection_id == connection)),
-            "execution does not match prepared attempt"
-        );
-        Ok(())
-    }
-
-    pub(crate) fn abandon_prepared(
-        &self,
-        prompt_id: &str,
-        generation: u64,
-        attempt_id: &str,
-        connection_id: &str,
-    ) -> bool {
-        let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-        if self.cloud_generation.load(Ordering::SeqCst) != generation {
-            return false;
-        }
-        let Some(item) = pending.iter_mut().find(|p| {
-            p.prompt_id == prompt_id
-                && !p.abandoned
-                && p.generation == generation
-                && p.attempt_id == attempt_id
-                && p.connection_id == connection_id
-        }) else {
-            return false;
-        };
-        item.abandoned = true;
-        self.queue_moved.notify_waiters();
-        true
-    }
-
-    pub(crate) fn abandon_prepared_connection(&self, connection_id: &str) {
-        let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-        for item in pending.iter_mut().filter(|p| p.connection_id == connection_id) {
-            item.abandoned = true;
-        }
-        self.queue_moved.notify_waiters();
-    }
-
-    pub(super) fn accept_prepared(&self, prompt_id: &str, turn_id: &str) {
-        let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(pos) = pending.iter().position(|p| {
-            p.prompt_id == prompt_id
-                && !p.abandoned
-                && p.turn_id == turn_id
-                && p.generation == self.cloud_generation.load(Ordering::SeqCst)
-        }) else {
-            return;
-        };
-        let Some(item) = pending.remove(pos) else {
-            return;
-        };
-        let mut done = self.prepared_done.lock().unwrap_or_else(|e| e.into_inner());
-        done.push_back(item);
-        while done.len() > 64 {
-            done.pop_front();
-        }
-        self.queue_moved.notify_waiters();
-    }
     pub fn moving(&self) -> Option<String> {
         self.moving.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }

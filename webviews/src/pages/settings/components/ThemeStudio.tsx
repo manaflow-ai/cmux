@@ -34,6 +34,7 @@ import {
   fallbackThemeName,
   terminalThemeColors,
 } from "../themeDefaults";
+import { namesForSide } from "../themeSides";
 import { formatThemeSpec, parseThemeSpec, themeFor, type ThemeSpec } from "../themeSpec";
 import { AccentPicker } from "./AccentPicker";
 import { ScopeOverrides } from "./ScopeOverrides";
@@ -257,10 +258,16 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   };
   const paired = spec?.kind === "pair";
   const current = (side: "light" | "dark") => (spec ? themeFor(spec, side, fallbackName) : null);
-  const picker = (id: string, value: string | null, onPick: (name: string | null) => void | Promise<unknown>) => (
+  // A side's picker lists that side's schemes only (themeSides.ts); the single picker lists all.
+  const picker = (
+    id: string,
+    value: string | null,
+    onPick: (name: string | null) => void | Promise<unknown>,
+    side?: "light" | "dark",
+  ) => (
     <ThemePicker
       value={value}
-      names={names}
+      names={side ? namesForSide(names, side) : names}
       colors={colors}
       labelId={id}
       disabled={disabled}
@@ -362,7 +369,7 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
                     title={side === "light" ? t("settingsPage.theme.light") : t("settingsPage.theme.dark")}
                     menu={themeMenu}
                   >
-                    {picker(ids[side], current(side), pickSide(side))}
+                    {picker(ids[side], current(side), pickSide(side), side)}
                   </StudioRow>
                 ))
               ) : (
@@ -477,8 +484,8 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
           {highlightRow && <SettingRow row={highlightRow} focused={focused === HIGHLIGHT_COLOR_KEY} />}
           {themeFileRow && <SettingRow row={themeFileRow} focused={focused === THEME_FILE_KEY} />}
           {themeFileRow && (
-            // Open Theme File: the host opens the active theme file in the person's editor, writing
-            // one from the current look first when none is active (`cmux theme export`).
+            // Open Theme File: the host opens the active theme file in cmux's editor on the Settings
+            // tab's right, writing one from the current look first when none is active (`cmux theme export`).
             <StudioRow
               kind="themeFileOpen"
               settingKey={THEME_FILE_KEY}
