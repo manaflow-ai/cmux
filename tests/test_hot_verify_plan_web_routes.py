@@ -10,6 +10,8 @@ asks the router itself, so the two never keep two lists.
 """
 from __future__ import annotations
 
+import os
+import importlib
 import importlib.util
 import subprocess
 import sys
@@ -27,12 +29,22 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("hot_verify_under_test", ROOT / "scripts/cmux-next/hot-verify.py")
-hv = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(hv)
+hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if hv is None:
+    hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if hv is None:
+        _hv_spec = importlib.util.spec_from_file_location('hot_verify', ROOT / "scripts/cmux-next/hot-verify.py")
+        hv = importlib.util.module_from_spec(_hv_spec)
+        sys.modules['hot_verify'] = hv
+        _hv_spec.loader.exec_module(hv)
 
 SCHEMA = "schemas/settings/source/machines.json"
 RUST = "cmux-tui/crates/acpmux/src/lib.rs"
+# A docs path no webviews file names. The router routes every repository path a webviews file names as a quoted
+# literal (web-bundle-key.py read_inputs, cmux#65643), so a common name is not docs-only: "docs/notes.md" is a
+# fixture string in webviews/test/agent-pane-write-row-label.test.tsx and agent-session-refs.test.tsx, and the
+# router rightly sent it to the webviews. This one is named only here, outside webviews/.
+DOCS = "docs/hot-verify-plan-web-routes-docs-only.md"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -69,7 +81,7 @@ class PlanWebRoutes(unittest.TestCase):
                 return hv.plan(repo, f"sha:{head}", base=base)
 
     def test_router_routes_the_settings_schema(self) -> None:
-        self.assertEqual(hv.webview_routed(ROOT, [SCHEMA, RUST, "docs/x.md"]), [SCHEMA])
+        self.assertEqual(hv.webview_routed(ROOT, [SCHEMA, RUST, DOCS]), [SCHEMA])
 
     def test_settings_schema_plans_the_web_layer(self) -> None:
         planned = self.plan([SCHEMA, RUST], ["rust"])
@@ -82,7 +94,9 @@ class PlanWebRoutes(unittest.TestCase):
         self.assertEqual(planned["layers"], ["rust"])
 
     def test_docs_only_change_plans_no_layer(self) -> None:
-        self.assertEqual(self.plan(["docs/notes.md"], [])["layers"], [])
+        # The fixture must stay a path the router leaves alone, or this test would check the fixture, not the plan.
+        self.assertEqual(hv.webview_routed(ROOT, [DOCS]), [], f"a webviews file names {DOCS}: pick another")
+        self.assertEqual(self.plan([DOCS], [])["layers"], [])
 
     def test_router_loads_on_a_python_with_no_tomllib(self) -> None:
         """`cmux app try` runs hot-verify.py on the Mac's own python3 (3.9 on macOS), which has no tomllib: the
@@ -90,7 +104,7 @@ class PlanWebRoutes(unittest.TestCase):
         ModuleNotFoundError at web_subareas.py:15). The router still routes; acpmux's crates just go unread."""
         with mock.patch.dict(sys.modules, {"tomllib": None, "hot_verify_web_subareas": None}):
             sys.modules.pop("hot_verify_web_subareas")
-            self.assertEqual(hv.webview_routed(ROOT, [SCHEMA, RUST, "docs/x.md"]), [SCHEMA])
+            self.assertEqual(hv.webview_routed(ROOT, [SCHEMA, RUST, DOCS]), [SCHEMA])
             router = sys.modules["hot_verify_web_subareas"]
             self.assertIsNone(router.tomllib)
             self.assertIsNone(router.acpmux_build_crates.__wrapped__(str(ROOT)))

@@ -99,6 +99,7 @@ on:
       - "schemas/type-scale/scene-type.json"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift"
       - "schemas/composer-status/peek-pin.json"
+      - "schemas/theme/theme-sides.json"
   workflow_dispatch:
     inputs:
       pr:
@@ -134,6 +135,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' && !inputs.pr && !inputs.ref) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-web-bundle-publish
@@ -177,6 +179,9 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /*
             !/*/
             /.github/actions/cache-restore/
@@ -190,7 +195,6 @@ jobs:
             /Resources/markdown-viewer/
             /release-notes/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
-            /cmux-tui/crates/*/spec/
       # Every input the key hashes, followed until none is left out (an input outside the dirs above can import
       # another). source_key skips a file the worktree lacks, so a missing input would publish under a key no app
       # asks for: a run with one still left out fails here instead.
@@ -225,6 +229,12 @@ jobs:
           echo "::error::the sparse checkout still lacks source key inputs; set vars.NEXT_WEB_BUNDLE_SPARSE=0 for the full tree"
           git ls-files -t -- "${inputs[@]}" | grep '^S ' | head -20
           exit 1
+      # build-web-bundles.sh builds githubRefsStore.ts's wasm with cargo from cmux-tui crate cmux-github-refs (#79065),
+      # and cargo loads every member and path dependency of the workspace: without them every push failed at "Build
+      # the web bundles" (run 48623994795). The generator reads the manifests, so a new path dependency needs no edit.
+      - name: Add the cmux-tui workspace cargo loads
+        if: ${{ !inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0' }}
+        run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
       - name: Check out the whole tree
         if: ${{ inputs.pr || inputs.ref || format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) == '0' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -261,7 +271,9 @@ jobs:
             if info="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.head.repo.full_name, .head.sha, .base.ref, .title, .state] | @tsv')"; then
               IFS=$'\t' read -r head_repo head base_ref title state <<<"$info"
               [[ "$head_repo" == "$GITHUB_REPOSITORY" ]] || { echo "::error::#$PR comes from $head_repo; only same-repo PRs get a published layer"; exit 1; }
-              git fetch --no-recurse-submodules -q --filter=blob:none origin "+refs/pull/$PR/head:refs/remotes/pr/head"
+              # An open PR GitHub left with no refs/pull/N/head (5 of 9097 on 2026-12-09) is fetched by the head the API named.
+              git fetch --no-recurse-submodules -q --filter=blob:none origin "+refs/pull/$PR/head:refs/remotes/pr/head" \
+                || git fetch --no-recurse-submodules -q --filter=blob:none origin "+$head:refs/remotes/pr/head"
               [[ "$(git rev-parse refs/remotes/pr/head)" == "$head" ]] || head="$(git rev-parse refs/remotes/pr/head)"
             else
               # The API refused (13 of 18 failed layer runs on 2026-11-22 were "API rate limit

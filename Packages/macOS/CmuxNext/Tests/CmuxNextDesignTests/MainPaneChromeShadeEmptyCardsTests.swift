@@ -1,12 +1,13 @@
 import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Under floating panes (`Metrics.floatingPanes`), a loading or empty workspace whose `paneCardsInWindow`
 /// is still empty must keep the main pane card unshaded rather than washing the whole content area in
 /// `chromeFrameInk` until its panes finish their first layout.
-@MainActor @Suite(.serialized) struct MainPaneChromeShadeEmptyCardsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct MainPaneChromeShadeEmptyCardsTests {
     private final class EmptyPaneCards: PaneCardSource {
         var paneCardsInWindow: [PaneCard] = []
         func observePaneCards(_ block: @escaping () -> Void) -> AnyObject { NSObject() }

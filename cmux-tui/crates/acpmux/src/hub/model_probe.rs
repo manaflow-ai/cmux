@@ -398,15 +398,18 @@ impl Hub {
     }
 
     /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
-    /// present.
+    /// present. A successful probe also proves that the configured launcher can start, so clear
+    /// a stale launcher refusal left by an earlier startup PATH check. This matters when a CLI is
+    /// installed or becomes visible after the daemon starts (for example `agy` in ~/.local/bin).
     pub(super) async fn clear_probe_error(&self, harness: &str) {
-        let removed = self
+        let probe_removed = self
             .probe_errors
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(harness)
             .is_some();
-        if removed {
+        let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
+        if probe_removed || launcher_removed {
             self.announce_harnesses().await;
         }
     }
@@ -521,6 +524,8 @@ impl Hub {
             self.probe_bound(&latch, &profile.argv).map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         let mut resolved = profile.clone();
         resolved.argv = self.resolved_launcher_argv(resolved.argv);
+        // Nobody asked it to sign in: no Touch ID or keychain credential helper (LAUNCH-NO-CREDENTIAL-PROMPTS).
+        resolved.env = crate::unattended_credentials::guarded(&resolved.env);
         // Snapshot the binary and auth-file identities before spawning: an upgrade or sign-in
         // after this point will be detected on the next `_acpmux/models` read.
         let program = resolved.argv.first().map(std::path::PathBuf::from);

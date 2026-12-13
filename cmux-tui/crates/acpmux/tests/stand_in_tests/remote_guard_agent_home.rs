@@ -4,7 +4,6 @@
 //! folder is made by the guard (owner-only, marked made by cmux) and admitted outside the Web
 //! roots; any other folder outside them is still refused.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};
