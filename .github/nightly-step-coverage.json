@@ -355,6 +355,10 @@
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
         },
+        "Restore pinned Bun 1.4.4 for the one-job webview check": {
+          "plumbing": true,
+          "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
+        },
         "Restore pinned Node from the CI cache bucket": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
@@ -2593,7 +2597,7 @@
           "pr": "cmux-next-guards.yml:tooling-tests:cmux NEXT installer package and its pre-warm postinstall",
           "note": "the tail job's next-pkg.sh run on the local DMG (docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md); signing, notarization and the upload need release-next secrets only the nightly holds"
         },
-        "Restore pinned Bun 1.4.4 from the CI cache bucket": {
+        "Restore pinned Bun 1.4.4 for the one-job webview check": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check (#58009)"
         },
