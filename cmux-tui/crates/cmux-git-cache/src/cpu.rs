@@ -7,13 +7,19 @@ pub type Ticks = [u64; 8];
 
 /// CPU busy % and iowait % between two readings, or None when no tick passed.
 pub fn split(a: &Ticks, b: &Ticks) -> Option<(f64, f64)> {
-    let d: Vec<u64> = a.iter().zip(b).map(|(x, y)| y.saturating_sub(*x)).collect();
-    let total: u64 = d.iter().sum();
+    let mut d: Ticks = [0; 8];
+    for (slot, (x, y)) in d.iter_mut().zip(a.iter().zip(b)) {
+        *slot = y.saturating_sub(*x);
+    }
+    let [user, nice, system, idle, iowait, irq, softirq, steal] = d;
+    let total = [user, nice, system, idle, iowait, irq, softirq, steal]
+        .iter()
+        .fold(0u64, |s, v| s.saturating_add(*v));
     if total == 0 {
         return None;
     }
-    let busy = d[0] + d[1] + d[2] + d[5] + d[6];
-    Some((busy as f64 * 100.0 / total as f64, d[4] as f64 * 100.0 / total as f64))
+    let busy = [user, nice, system, irq, softirq].iter().fold(0u64, |s, v| s.saturating_add(*v));
+    Some((busy as f64 * 100.0 / total as f64, iowait as f64 * 100.0 / total as f64))
 }
 
 /// The aggregate `cpu` line of a /proc/stat text.
