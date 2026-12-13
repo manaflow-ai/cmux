@@ -38,8 +38,8 @@ jobs:
       # owned ones (<box>-oc-<n> containers, <box>-el-<n> elastic runners)
       # take one job and are gone after it. Refuse any other runner, and any
       # persistent owned host (glaeda), except the controller's disposable-container slots,
-      # whose names are cmux-ctl-<host>-ctl-linux-<slot> and whose container
-      # hook starts a fresh container for every job.
+      # controller slots use need-gate or ctl-linux suffixes and their hook
+      # starts a fresh container for every job.
       - name: Require GitHub-hosted, Blacksmith, gate JIT, one-job container or persistent controller runner
         if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-') && !(startsWith(runner.name, 'cmux-ctl-') && contains(runner.name, '-ctl-linux-'))) || contains(runner.name, 'glaeda')
         run: |
