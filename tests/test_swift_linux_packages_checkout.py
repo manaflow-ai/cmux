@@ -63,7 +63,7 @@ class SwiftLinuxPackagesCheckout(unittest.TestCase):
         for group in groups:
             context = {"matrix.group": group, "env.REACHED": "1",
                        "env.SHARED_SPARSE_CHECKOUT": job["env"]["SHARED_SPARSE_CHECKOUT"],
-                       "steps.checkout.outcome": "success"}
+                       "steps.checkout.outcome": "success", "steps.checkout-shared.outcome": "success"}
             got = patterns(first_checkout(job, context), context)
             with self.subTest(group=group):
                 if group == "shared":

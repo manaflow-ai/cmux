@@ -216,23 +216,36 @@ jobs:
       # The listed group's fleet client reads the head commit's test sources from this checkout to tell which
       # suites need a display (below); a pull request's checkout is its merge commit, so depth 2 brings the head
       # (the merge's second parent) too.
+      # Every other group builds from the whole tree: no sparse list at all. An empty expression branch with the lay
+      # action appended after it is a sparse set of that one directory (cmux#82199: every group's swift build found
+      # no Package.swift, run 49111515620), so the shared group's sparse checkout is a step of its own
+      # (tests/test_swift_linux_packages_checkout.py).
       - name: Checkout
         id: checkout
-        if: env.REACHED == '1'
+        if: env.REACHED == '1' && matrix.group != 'shared'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
-          sparse-checkout: "${{ matrix.group == 'shared' && env.SHARED_SPARSE_CHECKOUT || '' }}\n.github/actions/ci-infra-lay"
-          sparse-checkout-cone-mode: ${{ matrix.group != 'shared' }}
+
+      - name: Checkout (shared, sparse)
+        id: checkout-shared
+        if: env.REACHED == '1' && matrix.group == 'shared'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: "${{ env.SHARED_SPARSE_CHECKOUT }}\n.github/actions/ci-infra-lay"
+          sparse-checkout-cone-mode: false
 
       - name: Discard the workspace repository after a failed checkout
-        if: steps.checkout.outcome == 'failure'
+        if: steps.checkout.outcome == 'failure' || steps.checkout-shared.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 
       - name: Retry checkout in a fresh repository
-        if: steps.checkout.outcome == 'failure'
+        if: steps.checkout.outcome == 'failure' || steps.checkout-shared.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -565,10 +578,17 @@ jobs:
     steps:
       - name: Job clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # The fleet route needs only scripts/ci and the lay action; a fork's Mac runs select-ci-xcode.sh and swift test
+      # on the whole tree, so it gets no sparse list (tests/test_swift_linux_packages_checkout.py).
+      - if: env.VIA_STEP == '1'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: "${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}\n.github/actions/ci-infra-lay"
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
+      - if: env.VIA_STEP != '1'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: linux-fallback-*
