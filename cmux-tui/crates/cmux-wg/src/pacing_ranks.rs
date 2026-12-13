@@ -32,6 +32,17 @@ pub const UNRANKED: u8 = 100;
 /// How long a connection a better rank holds goes without sending data
 /// before it sends one packet anyway (about 38 kbit/s at 1200 bytes).
 pub(crate) const STARVE_AFTER: Duration = Duration::from_millis(250);
+/// How long the last strict rank ([`STRICT_RANKS`], the Workspaces list) goes on holding the
+/// weighted ranks after it last had a backlog here, while it still has data unacknowledged.
+/// A bulk read has nothing queued here between two windows while it waits for
+/// acknowledgements, most of all in its first seconds when the window is small; measured (a
+/// 2000 KB list, 8 background chats, no tab open) 144 KB of background left through those
+/// gaps and the list's window grew more slowly behind them. Longer than a relay's round
+/// trip (300 ms measured), so the hold lasts from one window to the next; short enough
+/// that a list that stalls frees the rest in half a second. Only that rank lingers: a tab
+/// on screen (a better strict rank) sends as its program writes, and its gaps are idle time
+/// the list and the background use. The starve rule still gives each held stream its packet.
+pub(crate) const LINGER: Duration = Duration::from_millis(500);
 /// Ranks up to this one are strict; the ranks past it share by weight.
 pub const STRICT_RANKS: u8 = 50;
 /// Strict ranks up to this one hold every worse rank outright. A strict rank past it leaves
@@ -93,6 +104,8 @@ pub(super) struct Holders {
     pub(super) strict_waits: bool,
     /// The best strict rank with a backlog.
     pub(super) strict: Option<u8>,
+    /// The last strict rank is between two windows ([`LINGER`]): it holds the weighted ranks.
+    pub(super) lingers: bool,
     /// The least virtual time among the weighted connections with a backlog that could send.
     pub(super) vtime: Option<u64>,
 }
@@ -105,7 +118,17 @@ impl Connection {
             return !self.on_guard(holders);
         }
         self.rank > STRICT_RANKS
-            && holders.vtime.is_some_and(|least| self.vtime > least.saturating_add(VTIME_SLACK))
+            && (holders.lingers
+                || holders
+                    .vtime
+                    .is_some_and(|least| self.vtime > least.saturating_add(VTIME_SLACK)))
+    }
+
+    /// Whether this is the last strict rank between two windows of a read ([`LINGER`]).
+    fn lingers(&self, now: Instant) -> bool {
+        self.rank == STRICT_RANKS
+            && self.flight() > 0
+            && self.backlog.is_some_and(|at| now.saturating_duration_since(at) < LINGER)
     }
 
     /// Whether the guard lets this one's head leave although a better strict rank has a
@@ -148,7 +171,7 @@ impl Pacer {
     }
 
     /// What holds connections for rank now; nothing when no rank is set.
-    pub(super) fn holders(&self) -> Holders {
+    pub(super) fn holders(&self, now: Instant) -> Holders {
         let mut holders = Holders { guard: self.guard, ..Holders::default() };
         if self.port_ranks.is_empty() {
             return holders;
@@ -156,6 +179,7 @@ impl Pacer {
         let mut worst = None::<u8>;
         for connection in self.connections.values() {
             if connection.queue.is_empty() || connection.interactive() {
+                holders.lingers |= connection.lingers(now);
                 continue;
             }
             if connection.rank <= STRICT_RANKS {
