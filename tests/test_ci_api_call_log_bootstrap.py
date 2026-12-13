@@ -6,8 +6,8 @@ samples), and the `gh-call` lines of every job that finished in 22:15-22:30Z nam
 those 294 runs, 307 set BASH_ENV to ${GITHUB_WORKSPACE}/scripts/ci/api_call_log/env.sh, but 149 checked out a sparse
 tree without that file and 46 checked out nothing, so bash read no file and their calls went unnamed (only 112 jobs,
 22%, could log). Every workflow now sets BASH_ENV to one command substitution, which bash expands when each step's
-shell starts: the checkout's env.sh when it is there; else the same files at a fixed commit, fetched once a job from
-raw.githubusercontent.com at the job's own commit (GITHUB_SHA; no API call, no token); else a file that unsets BASH_ENV, so a step that appends to
+shell starts: the checkout's env.sh when it is there; else the public ci-infra/stable copy, fetched once per job
+from raw.githubusercontent.com (no API call or token); else a file that unsets BASH_ENV, so a step that appends to
 "$BASH_ENV" (scripts/install-rust-ci.sh) skips it, as it does when env.sh switches off.
 
 This test runs each distinct BASH_ENV value the workflows set, in bash -e steps, with a fake curl that serves the
@@ -155,9 +155,10 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual((first.returncode, second.returncode), (0, 0), first.stderr + second.stderr)
             named = [c for c in self.lines(first, second) if "gh-bucket" not in c[-1]]
             self.assertEqual(len(named), 2, first.stderr + second.stderr)
-            self.assertEqual(len(self.fetches()), 4, self.fetches())
-            self.assertTrue(all("/manaflow-ai/cmux/0123456789abcdef0123456789abcdef01234567/" in url
-                                for url in self.fetches()), self.fetches())
+            prefix = "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/"
+            self.assertCountEqual(self.fetches(), [
+                prefix + name for name in ("env.sh", "gh", "sitecustomize.py", "isolated.py", "fetch_hook.cjs")
+            ])
         self.each_value(check)
 
     def test_a_full_checkout_uses_its_own_copy_and_fetches_nothing(self) -> None:

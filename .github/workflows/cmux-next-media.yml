@@ -1046,6 +1046,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
             scripts/ci/apt-retry.sh
             scripts/ci/timeout.sh
@@ -1270,6 +1271,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
             scripts/ci/apt-retry.sh
             scripts/ci/timeout.sh

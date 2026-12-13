@@ -199,15 +199,7 @@
         "Drop the mirror-borrowing git store": {
           "plumbing": true
         },
-        "Use local cmux-infra scripts/ci before mirror checkout (zero network)": {
-          "plumbing": true,
-          "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
-        },
-        "Use local cmux-infra scripts/ci after mirror checkout (zero network)": {
-          "plumbing": true,
-          "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
-        },
-        "Use local cmux-infra scripts/ci after decision checkout (zero network)": {
+        "Use local cmux-infra scripts/ci (zero network)": {
           "plumbing": true,
           "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
         }
@@ -940,6 +932,10 @@
         "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
           "plumbing": true,
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
+        },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "prepare-nightly-variant": {
@@ -955,10 +951,6 @@
         "Add the workflow commit's new step scripts to an older build tree": {
           "plumbing": true,
           "note": "only runs when the build tree predates the step scripts it calls"
-        },
-        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
-          "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
@@ -1200,6 +1192,10 @@
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        },
+        "Empty the signed app and daemon asset download directories": {
+          "plumbing": true,
+          "note": "clears download directories before artifacts are fetched on a persistent runner"
         }
       },
       "verify-final-dmg-nightly": {
@@ -1242,8 +1238,11 @@
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Detach the final DMG": {
-          "plumbing": true,
           "nightly_only": "unmounts the notarized final DMG that only a release run mounts"
+        },
+        "Empty the final DMG download directory": {
+          "plumbing": true,
+          "note": "clears download directories before artifacts are fetched on a persistent runner"
         }
       },
       "republish-nightly-next": {
@@ -2544,6 +2543,10 @@
         "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
           "plumbing": true,
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, after warm checkout": {
+          "plumbing": true,
+          "note": "lays scripts/ci over the warm checkout before the build reads them"
         }
       },
       "release-unadopted-nightly-next-source": {
@@ -3313,9 +3316,6 @@
         "Verify final DMG artifact": {
           "nightly_only": "statically verifies the notarized stapled final DMG and records its exact digest without launching app code"
         },
-        "Finish verifying the final DMG": {
-          "nightly_only": "joins the nightly-only final DMG verification started before the macOS matrix handoff"
-        },
         "Launch smoke from a fresh home": {
           "nightly_only": "launches the final notarized DMG from a fresh home in the console session; only a release run has one (gate tested by tests/test_nightly_next_launch_smoke.py)"
         },
@@ -3442,7 +3442,6 @@
           "nightly_only": "waits for the size budget started over the nightly's built app bundle; continue-on-error, and a pull request builds no Release bundle"
         },
         "Finish verifying the final DMG": {
-          "plumbing": true,
           "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
         }
       },
