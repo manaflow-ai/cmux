@@ -3,8 +3,9 @@
 
 On 2026-12-12 the cmux job-token hour ran dry about 43 minutes after each reset while the logged calls of the
 jobs explained under a twentieth of it: the gh shim, sitecustomize.py and the curl function name only bash, Python
-and gh callers, and every `node`, `bun` or `bunx` script a step ran spent the hour with no line. env.sh now puts
-fetch_hook.cjs in NODE_OPTIONS and BUN_OPTIONS. These tests stub fetch, so they make no network call.
+and gh callers, and every `node`, `bun` or `bunx` script a step ran spent the hour with no line. env.sh now copies
+fetch_hook.cjs to $RUNNER_TEMP/api-call-log/js, where each workflow's NODE_OPTIONS loader loads it into JavaScript
+action steps, and leaves a bash step's NODE_OPTIONS and BUN_OPTIONS as it had them (cmux#81676). These tests stub fetch, so they make no network call.
 
 Run: python3 tests/test_ci_api_call_log_js.py
 """
@@ -110,22 +111,74 @@ class FetchHookTest(unittest.TestCase):
                 self.assertIn(f"[{exe}-fetch:calls.js tok=", lines[0])
                 self.assertNotIn("secret-value", done.stderr)
 
-    def test_env_sh_loads_the_hook_for_node_and_bun_and_keeps_their_own_options(self) -> None:
+    def test_env_sh_copies_the_hook_and_leaves_node_and_bun_options_alone(self) -> None:
+        # A --require in a bash step's NODE_OPTIONS reached the campfire and omp session-start hooks, which persisted
+        # it as the agent's resume environment (cmux#81676): the step's own options stay as the step had them.
         runner_temp = self.tmp / "rt"
         runner_temp.mkdir()
         step = runner_temp / "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.sh"
-        step.write_text('printf "%s\\n%s\\n" "$NODE_OPTIONS" "$BUN_OPTIONS"\n')
+        step.write_text('printf "[%s][%s]\\n" "${NODE_OPTIONS-unset}" "${BUN_OPTIONS-unset}"\n')
         done = subprocess.run(
             ["bash", "-e", str(step)],
             env=self.env(RUNNER_OS="Linux", RUNNER_TEMP=str(runner_temp), BASH_ENV=str(LOG / "env.sh"),
                          NODE_OPTIONS="--experimental-websocket"),
             capture_output=True, text=True, timeout=60,
         )
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((done.returncode, done.stdout), (0, "[--experimental-websocket][unset]\n"), done.stderr)
         hook = runner_temp / "api-call-log" / "js" / "fetch_hook.cjs"
-        self.assertEqual(done.stdout.splitlines(),
-                         [f"--require={hook} --experimental-websocket", f"--preload={hook}"])
         self.assertEqual(hook.read_bytes(), HOOK.read_bytes())
+
+    def run_step(self, script: str, tag: str, **env: str) -> subprocess.CompletedProcess:
+        runner_temp = self.tmp / tag
+        runner_temp.mkdir()
+        step = runner_temp / "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.sh"
+        step.write_text(script)
+        return subprocess.run(
+            ["bash", "-e", str(step)],
+            env=self.env(RUNNER_OS="Linux", RUNNER_TEMP=str(runner_temp), BASH_ENV=str(LOG / "env.sh"), **env),
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_loader_is_dropped_wherever_it_sits_in_node_options(self) -> None:
+        loader = "--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;if(e(1))import(2)"
+        cases = {
+            f"--foo {loader} --bar": "[--foo --bar]",
+            f"{loader} --bar": "[--bar]",
+            f"--foo {loader}": "[--foo]",
+            loader: "[unset]",
+            "--foo --bar": "[--foo --bar]",
+            f'--title="a  b" {loader}': '[--title="a  b"]',
+        }
+        for i, (given, want) in enumerate(cases.items()):
+            with self.subTest(given=given):
+                done = self.run_step('printf "[%s]\\n" "${NODE_OPTIONS-unset}"\n', f"loader{i}", NODE_OPTIONS=given)
+                self.assertEqual((done.returncode, done.stdout), (0, want + "\n"), done.stderr)
+
+    def test_a_nested_bash_keeps_the_path_executables_and_sets_no_debug_trap(self) -> None:
+        # The step shell wraps python3 and curl; a bash a script starts inside it must see the PATH executables and
+        # carry no trap of ours (scripts/install-git-hooks.sh refuses a function named python3).
+        done = self.run_step(
+            'python3 -c pass\nbash -c \'printf "%s|%s|[%s]\\n" "$(command -v python3)" "$(command -v curl)" "$(trap -p DEBUG)"\'\n',
+            "nested")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        py, curl, trap = done.stdout.strip().split("|")
+        self.assertTrue(py.startswith("/") and curl.startswith("/"), done.stdout)
+        self.assertEqual(trap, "[]", done.stdout)
+
+    def test_the_loader_strip_is_not_traced_by_bash_x(self) -> None:
+        loader = "--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;if(e(1))import(2)"
+        runner_temp = self.tmp / "xtrace"
+        runner_temp.mkdir()
+        step = runner_temp / "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.sh"
+        step.write_text("true\n")
+        done = subprocess.run(
+            ["bash", "-x", str(step)],
+            env=self.env(RUNNER_OS="Linux", RUNNER_TEMP=str(runner_temp), BASH_ENV=str(LOG / "env.sh"),
+                         NODE_OPTIONS=loader),
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("import=data", done.stderr)
 
     def test_env_sh_without_the_hook_leaves_node_options_alone(self) -> None:
         # A job that fetched the older file list (env.sh, gh, sitecustomize.py, isolated.py) has no fetch_hook.cjs.

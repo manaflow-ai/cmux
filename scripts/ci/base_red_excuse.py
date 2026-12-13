@@ -5707,6 +5707,11 @@ FAST_GATES_STATUS = "cmux-next/fast-gates"
 # the fleet's look queue was full"), never a CI job's red the base can share. A red one is refused as the head's own,
 # naming the act that clears it, before any run lookup (the run behind it is a dispatch: DISPATCH_TARGET).
 UI_PROOF_STATUS = "cmux/ui-proof"
+# tools/tip_compile_watch.py's advisory, never-required warm compile of a PR head merged onto feat-cmux-next. Its
+# "error" with this description is no verdict at all: the warm lane could not build. cmux#82598 (base main, no Swift,
+# 2026-12-13) carried one and was refused red_not_excused because no main commit has the status to compare with.
+WARM_COMPILE_STATUS = "cmux-next/warm-compile"
+WARM_COMPILE_NO_VERDICT = re.compile(r"no verdict \(the warm lane could not build")
 # The cmux-next-fast-gates.yml jobs behind that status: `fast gates` runs the checks on the merge with the base and
 # compares every red with the base itself (fast_gate_webviews_checks.py: a red the base has too passes), and `post`
 # posts FAST_GATES_STATUS. When `post` could not post (a rate limit), no status exists, so the status rule above never
@@ -6270,6 +6275,11 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         return (f"excused '{name}': its newest status on {sha} is success "
                 f"({status.get('description') or 'no description'}, {status.get('target_url') or 'no link'}), "
                 "posted by the pool with no Actions job behind it")
+    if name == WARM_COMPILE_STATUS and state == "error" and WARM_COMPILE_NO_VERDICT.match(
+            str(status.get("description") or "")):
+        # A failure is a real compile verdict and is judged below; this error never compiled anything.
+        return (f"ignored '{name}': error at {sha[:12]} is no verdict (the warm lane could not build), an advisory "
+                "status that is never required, so no red to excuse")
     if name == UI_PROOF_STATUS and state in ("failure", "error"):
         description = str(status.get("description") or "no description")
         raise Refused(f"'{name}': {state} at {sha[:12]} ({description[:200]}) is a look's verdict or no look, never a "

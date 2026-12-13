@@ -124,6 +124,7 @@ class Bootstrap(unittest.TestCase):
             done
             echo "$url" >> {self.curl_log}
             [ -z "${{CURL_FAIL:-}}" ] || exit 22
+            [ -z "${{CURL_MISSING:-}}" ] || [ "${{url##*/}}" != "$CURL_MISSING" ] || exit 22
             case "$url" in
               https://raw.githubusercontent.com/manaflow-ai/cmux/*/scripts/ci/api_call_log/*) ;;
               *) exit 22 ;;
@@ -183,10 +184,22 @@ class Bootstrap(unittest.TestCase):
             self.assertIn(listed, [FILES, FILES + ["fetch_hook.cjs"]])
             self.assertEqual([url.rsplit("/", 1)[1] for url in self.fetches()], listed, self.fetches())
             if "fetch_hook.cjs" in listed:
-                opts = self.step(value, 'printf "%s\\n" "$NODE_OPTIONS"')
+                # Where each workflow's NODE_OPTIONS loader looks for it; the step's own NODE_OPTIONS names nothing.
+                opts = self.step(value, 'printf "%s\\n" "$NODE_OPTIONS"; ls "$RUNNER_TEMP/api-call-log/js"')
+                self.assertNotIn("--require", opts.stdout, opts.stderr)
                 self.assertIn("fetch_hook.cjs", opts.stdout, opts.stderr)
             self.assertTrue(all(any(f"/manaflow-ai/cmux/{ref}/scripts/ci/api_call_log/" in url for ref in FETCH_REFS)
                                 for url in self.fetches()), self.fetches())
+        self.each_value(check)
+
+    def test_a_ci_stable_without_fetch_hook_still_bootstraps(self) -> None:
+        # cmux#81676 lists fetch_hook.cjs in every workflow's download; a ci-stable that does not carry the file yet
+        # (curl -f gets a 404 for it) must not cost a job its API call log: the hook is last in the list, the four
+        # files before it are already in place, so the bootstrap keeps them and the step goes on.
+        def check(value: str) -> None:
+            done = self.step(value, "gh api repos/o/r/pulls/1 >/dev/null", extra_env={"CURL_MISSING": "fetch_hook.cjs"})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(len([c for c in self.lines(done) if "pulls" in c[-1]]), 1, done.stderr)
         self.each_value(check)
 
     def test_a_full_checkout_uses_its_own_copy_and_fetches_nothing(self) -> None:

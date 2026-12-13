@@ -1608,8 +1608,14 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def test_computer_use_permission_missing_passes_but_a_reason_naming_remote_fails_the_seeded_arm(self):
         args = ("--seconds", "0", "--startup-timeout", "10", "--arms", "empty,seeded", "--seeded-seconds", "0", "--daemon")
         denied = [1, {"code": "computer_use_unavailable", "message": "Screen Recording permission is not granted"}]
-        status, output, report = self.run_smoke("healthy", *args, computer_use={"empty": denied})
+        # As on Darwin, the spawn helper execs the app in place but Popen.args still starts with Python.
+        # Exercise that shape on Linux too, in both homes and without changing the daemon ownership check.
+        wrapper = """smoke.self_responsible = lambda argv: [
+            sys.executable, "-I", "-S", "-c", "import os,sys; os.execv(sys.argv[1], sys.argv[1:])", *argv]"""
+        status, output, report = self.run_smoke("healthy", *args, setup=wrapper, computer_use={"empty": denied})
         self.assertEqual(status, smoke.PASS, output)
+        self.assertEqual(report["daemon"], [self.CONNECTED], output)
+        self.assertEqual(report["arms"]["seeded"]["daemon"], [self.CONNECTED], output)
         self.assertEqual(report["computer_use"], {"state": "unavailable", "reason": denied[1]["message"]})
         self.assertEqual(report["arms"]["seeded"]["computer_use"]["state"], "ready")
         self.assertEqual(report["empty_home_sync"], "ready")

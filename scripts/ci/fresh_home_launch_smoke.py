@@ -1456,13 +1456,14 @@ def wait_for_marks(marks_fd: int | None, seconds: float) -> None:
 
 def watch(process: subprocess.Popen, marks_fd: int, marks_path: Path, socket_path: Path,
           seconds: float, startup_timeout: float, seed: dict | None = None, scan_wait: float = 0.0,
-          daemon: bool = False, env: dict[str, str] | None = None) -> dict:
+          daemon_app: Path | None = None, env: dict[str, str] | None = None) -> dict:
     """Until SECONDS have passed with Home rendered (or STARTUP_TIMEOUT without it), or the app exits.
 
     SEED (the seeded arm): the callers' READY does not apply, and once Home rendered the watch also goes on until
     the app's cookie sync saved its baseline of the seeded store, at most SCAN_WAIT seconds after launch.
 
-    DAEMON: with Home rendered and the app up, daemon_at_end; not with a caller's READY, which is not Home.
+    DAEMON_APP is the exact app copy to check once Home renders and the app is up, without a caller's READY.
+    Popen.args[0] still names Python after self_responsible execs the app on macOS.
 
     `host` in what it returns: the count of CPUs and the host's load at the launch and when Home rendered, so that
     a reader can tell a slow launch on a loaded host from a slow app. It changes no verdict."""
@@ -1509,15 +1510,15 @@ def watch(process: subprocess.Popen, marks_fd: int, marks_path: Path, socket_pat
                     break
             # Until Home: a new mark ends the wait at once. After it the marks are only kept.
             wait_for_marks(None if marks_ended or rendered_at is not None else marks_fd, WATCH_TICK)
-    reads, app = None, Path(process.args[0]).parents[2]  # the launch's app copy
-    computer_use = None
-    if daemon and status is None and rendered_at is not None and ready is None:
-        reads = daemon_at_end(socket_path, app)
+    reads = computer_use = down = None
+    if daemon_app is not None and status is None and rendered_at is not None and ready is None:
+        reads = daemon_at_end(socket_path, daemon_app)
         if env is not None and reads[-1]["state"] == "connected" and reads[-1].get("of_launch", True):
-            computer_use = computer_use_at_end(app, env)
+            computer_use = computer_use_at_end(daemon_app, env)
         status = process.poll()
+        down = daemon_down(reads, daemon_app)
     seen = {"snapshot": snap, "rendered_at": rendered_at, "exit": status, "daemon": reads,
-            "daemon_down": daemon_down(reads, app), "computer_use": computer_use,
+            "daemon_down": down, "computer_use": computer_use,
             "seconds_up": round(time.monotonic() - started, 1), "host": host}
     if seed is not None:
         seen["cookie_sync"] = {**seed, "scanned_at": scanned_at, "scanned_hosts": (scan or {}).get("hosts")}
@@ -1664,7 +1665,8 @@ def launch_seeded(args: argparse.Namespace, root: Path, launch: dict, arm: dict,
                 startup = min(max(args.seeded_seconds, args.startup_timeout), SEEDED_STARTUP_LIMIT)
                 scan_wait = float(os.environ.get("CMUX_FRESH_SMOKE_SEEDED_SCAN_WAIT_SECONDS", SEEDED_SCAN_WAIT))
                 seen.update(watch(process, marks_read, marks_path, socket_path, args.seeded_seconds, startup,
-                                  seed=seed, scan_wait=max(args.seeded_seconds, scan_wait), daemon=args.daemon, env=env))
+                                  seed=seed, scan_wait=max(args.seeded_seconds, scan_wait),
+                                  daemon_app=app if args.daemon else None, env=env))
             finally:
                 stop_child(process)
                 stop(own_pids(root))
@@ -1881,7 +1883,7 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         os.close(marks_write)
         try:
             seen = watch(process, marks_read, marks_path, socket_path, args.seconds,
-                         max(args.seconds, args.startup_timeout), daemon=args.daemon, env=env)
+                         max(args.seconds, args.startup_timeout), daemon_app=app if args.daemon else None, env=env)
         finally:
             os.close(marks_read)
         report.update(seen)

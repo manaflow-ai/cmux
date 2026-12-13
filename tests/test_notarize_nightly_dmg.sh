@@ -6,6 +6,13 @@ SCRIPT="$ROOT_DIR/scripts/ci/notarize-nightly-dmg.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+# Actions derives a keychain name from the runner and job. The fixture uses
+# build.keychain for both the recorded commands and the password file.
+export CMUX_SIGNING_KEYCHAIN=build.keychain
+export CMUX_KEYCHAIN_DIR="$TMP_DIR/keychains"
+export CMUX_SIGNING_KEYCHAIN_STATE_DIR="$TMP_DIR/keychain-state"
+export CMUX_SIGNING_LEASE_DIR="$TMP_DIR/leases"
+
 if [ ! -x "$SCRIPT" ]; then
   echo "FAIL: executable nightly notarization helper is required" >&2
   exit 1
@@ -176,7 +183,7 @@ case "${1:-}" in
     ;;
   attach)
     mount_dir="${@: -1}"
-    # Mounting an image preserves the packaged modes even under umask 077.
+    # A real mount exposes the packaged modes regardless of the caller's umask.
     if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ] && [ -d "$CMUX_TEST_DMG_APP_SNAPSHOT" ]; then
       cp -pR "$CMUX_TEST_DMG_APP_SNAPSHOT" "$mount_dir/cmux NIGHTLY.app"
     else
@@ -240,7 +247,11 @@ run_helper() {
   "$SCRIPT" "$app" "$dmg" "$immutable"
 }
 
-run_helper
+# The mounted app must be readable even on a runner with a private umask.
+(
+  umask 077
+  run_helper
+)
 
 if ! grep -q '^notary-key ' "$LOG"; then
   echo "FAIL: notarytool did not authenticate with the team API key" >&2
