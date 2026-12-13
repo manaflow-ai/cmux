@@ -61,6 +61,43 @@ import Testing
         #expect(store.entries(for: "k").map(\.id) == ["m3", "m4", "m5"])
     }
 
+    /// Aziz, 2026-12-11: the room is "for each chief". One Chief filling its own never takes
+    /// another Chief's photo or message.
+    @Test func eachChiefHasItsOwnRoom() {
+        let store = store(messages: 3, bytes: 1000)
+        store.keep(id: "s1", key: "mac:studio", payload: Data("s1".utf8), media: [("a", bytes(600))])
+        store.keep(id: "l1", key: "mac:laptop", payload: Data("l1".utf8), media: [("a", bytes(600))])
+        #expect(store.entries(for: "mac:studio").map(\.lostMedia) == [false], "the laptop's photo fits its own room")
+        #expect(store.entries(for: "mac:laptop").map(\.lostMedia) == [false])
+        #expect(store.usage.bytes == 1200)
+        // The laptop's Chief runs past its bytes: its own oldest photo goes, the studio's stays.
+        store.keep(id: "l2", key: "mac:laptop", payload: Data("l2".utf8), media: [("a", bytes(500))])
+        #expect(store.entries(for: "mac:laptop").map(\.lostMedia) == [true, false])
+        #expect(store.entries(for: "mac:studio").map(\.lostMedia) == [false])
+        // And past its messages: its own oldest leaves, the studio's stay.
+        for id in ["s2", "s3"] { store.keep(id: id, key: "mac:studio", payload: Data(), media: []) }
+        for id in ["l3", "l4"] { store.keep(id: id, key: "mac:laptop", payload: Data(), media: []) }
+        #expect(store.entries(for: "mac:studio").map(\.id) == ["s1", "s2", "s3"])
+        #expect(store.entries(for: "mac:laptop").map(\.id) == ["l2", "l3", "l4"])
+        #expect(store.usage(for: "mac:laptop").messages == 3 && store.usage(for: "mac:laptop").bytes == 500)
+    }
+
+    /// A relaunch finds a Chief's messages in the order they were sent, whatever another Chief
+    /// kept between them: they go out again oldest first.
+    @Test func aRelaunchKeepsEachChiefsOrder() {
+        let first = store()
+        for (id, key) in [("a1", "mac:1"), ("b1", "mac:2"), ("a2", "mac:1"), ("a3", "mac:1"), ("b2", "mac:2")] {
+            first.keep(id: id, key: key, payload: Data(id.utf8), media: [])
+        }
+        // Kept again (a resend) and failed: neither moves it.
+        first.keep(id: "a1", key: "mac:1", payload: Data("a1".utf8), media: [])
+        first.setFailure("a2", "timed out")
+        first.flush()
+        let second = store()
+        #expect(second.entries(for: "mac:1").map(\.id) == ["a1", "a2", "a3"])
+        #expect(second.entries(for: "mac:2").map(\.id) == ["b1", "b2"])
+    }
+
     @Test func keptAgainClearsItsFailureAndWritesItsMediaOnce() {
         let store = store()
         store.keep(id: "m", key: "k", payload: Data("v1".utf8), media: [("a", bytes(100))])

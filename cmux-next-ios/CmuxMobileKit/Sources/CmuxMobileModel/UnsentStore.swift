@@ -98,6 +98,14 @@ public final class UnsentStore: @unchecked Sendable {
         lock.withLock { (entries.count, Self.bytes(entries)) }
     }
 
+    /// How many messages are kept for `key`, and the bytes of their media.
+    public func usage(for key: String) -> (messages: Int, bytes: Int) {
+        lock.withLock {
+            let own = entries.filter { $0.key == key }
+            return (own.count, Self.bytes(own))
+        }
+    }
+
     /// A kept blob's bytes (mapped, not copied, where the system can), or nil when it is gone.
     public func data(of blob: Blob) -> Data? {
         guard let folder = lock.withLock({ account.map(folder(of:)) }) else { return nil }
