@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import UIKit
 
 /// The scroll view the proxy indicator belongs to: empty, and it takes a finger only on the strip

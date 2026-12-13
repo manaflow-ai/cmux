@@ -9,11 +9,17 @@
 #
 # Usage: scripts/cmux-next/base-autofix-propose.sh REMOTE BRANCH BASE_SHA
 # TOKEN: the push token (unset: the caller's git credentials). PR_TOKEN: for gh pr (default: TOKEN, then gh's own).
+# SOURCES_TOKEN: the proposal branch's pushes (default: TOKEN). A new branch is compared with main's workflow files,
+# which the contents-only push App cannot pass ("Unable to determine if workflow can be created or updated due to
+# timeout; `workflows` scope may be required", runs 48967888928 and 48970924789): cmux-bot's token holds workflows,
+# as for base-autofix-land.sh's sources branch.
 # RUN_URL: named in the pull request. Prints "proposed=<number>" on its last line when a pull request waits.
 set -uo pipefail
 remote="${1:?remote}" branch="${2:?branch}" base_sha="${3:?base sha}"
 proposal="${PROPOSAL_BRANCH:-base-autofix-repair}"
 token="${TOKEN:-}" pr_token="${PR_TOKEN:-$token}"
+token="${SOURCES_TOKEN:-$token}"
+unset SOURCES_TOKEN
 
 with_token() {
   if [[ -n "$token" ]]; then

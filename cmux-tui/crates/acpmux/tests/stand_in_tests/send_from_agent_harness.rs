@@ -20,7 +20,7 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-ah-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    crate::daemon_env::make_chat_folder(&dir);
     // The daemon refuses a state folder others may write to.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -37,7 +37,10 @@ fn scratch(tag: &str) -> PathBuf {
 
 fn cli(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
+    cmd.args(args)
+        .env("ACPMUX_HOME", dir)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .current_dir(crate::daemon_env::chat_folder(&dir));
     cmd.envs(env.iter().copied());
     cmd.output().unwrap()
 }

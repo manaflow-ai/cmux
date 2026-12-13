@@ -25,10 +25,11 @@ import CmuxNextWakeups
 /// rest the page's material is the card's one glass (Leo 2026-11-27: "there's a glass
 /// back that shouldnt be there").
 ///
-/// Resting on the card opens a hover preview in the card itself, a scrollable list of the update's
-/// changes in the same glass (Leo 2026-11-07: "a quick access scroll through of what's new. Right
-/// in that bottom left of the sidebar area"). The beside popover remains available as a Debug
-/// choice (``UpdatedCardPreviewMode/beside``). The page decides
+/// Resting on the card opens its changes beside the sidebar, in the app's one hover card window
+/// (``SidebarUpdatedNotesPopover``). The in-card look, kept as a Debug choice
+/// (``UpdatedCardPreviewMode/above``), opens a hover preview in the card itself, a scrollable list
+/// of the update's changes in the same glass (Leo 2026-11-07: "a quick access scroll through of
+/// what's new. Right in that bottom left of the sidebar area"). The page decides
 /// when (it hears the pointer from this view's tracking area,
 /// ``SidebarSurfaceIsland/setPointerInside(_:)``) and asks for the room above the
 /// card (``overlayHeight``); the view then grows upward over the sidebar's list,
@@ -87,7 +88,7 @@ final class SidebarUpdatedCardHost: NSView {
             isHidden = card == nil || island == nil
         }
     }
-    /// The card's changes beside the sidebar (``UpdatedCardPreviewMode/beside``, a Debug look).
+    /// The card's changes beside the sidebar (``UpdatedCardPreviewMode/beside``, the shipped look).
     let notes = SidebarUpdatedNotesPopover()
     /// Where the card shows its changes, read when the card shows (Debug Settings
     /// `sidebar.updatedCard.preview`; the page reads the same look from the theme).

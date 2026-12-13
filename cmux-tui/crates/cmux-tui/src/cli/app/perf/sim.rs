@@ -111,7 +111,9 @@ impl Default for Shape {
 pub(super) fn builtin_profiles() -> Vec<String> {
     serde_json::from_str::<Value>(BUILTIN)
         .ok()
-        .and_then(|v| v["profiles"].as_object().map(|p| p.keys().cloned().collect()))
+        .and_then(|v| {
+            v.get("profiles").and_then(Value::as_object).map(|p| p.keys().cloned().collect())
+        })
         .unwrap_or_default()
 }
 
@@ -261,7 +263,7 @@ fn builtin_capture(name: &str) -> Option<Capture> {
 /// A capture takes the built-in `profile` (else baseline) for its timings and commands.
 pub(super) fn parse_shape(text: &str, profile: &str) -> Option<Shape> {
     let value: Value = serde_json::from_str(text).ok()?;
-    if value["schema"] == CAPTURE_SCHEMA {
+    if value.get("schema").and_then(Value::as_str) == Some(CAPTURE_SCHEMA) {
         let capture: Capture = serde_json::from_value(value).ok()?;
         let mut base =
             parse_shape(BUILTIN, profile).or_else(|| parse_shape(BUILTIN, DEFAULT_PROFILE))?;
@@ -448,15 +450,19 @@ impl Sim<'_> {
     fn action(&mut self, name: &str, args: Value, target: Option<String>, focus: bool) -> bool {
         let mut params =
             json!({ "action": name, "args": args, "focus": focus, "origin": "script" });
-        if let Some(target) = target {
-            params["target"] = json!(target);
+        if let Some(target) = target
+            && let Some(obj) = params.as_object_mut()
+        {
+            obj.insert("target".into(), json!(target));
         }
         self.actions += 1;
         match super::super::exchange(&mut self.stream, "action.run", params, TIMEOUT) {
             Ok(Ok(_)) => true,
             Ok(Err(error)) => {
-                self.refusals
-                    .push(format!("{name}: {}", error["message"].as_str().unwrap_or("refused")));
+                self.refusals.push(format!(
+                    "{name}: {}",
+                    error.get("message").and_then(Value::as_str).unwrap_or("refused")
+                ));
                 false
             }
             Err(error) => {
@@ -468,7 +474,7 @@ impl Sim<'_> {
 
     fn topology(&mut self) -> Value {
         super::call(&mut self.stream, "snapshot.get", json!({}))
-            .map(|s| s["topology"].clone())
+            .map(|s| s.get("topology").cloned().unwrap_or(Value::Null))
             .unwrap_or(Value::Null)
     }
 
@@ -576,7 +582,9 @@ impl Sim<'_> {
                     return !interrupted();
                 }
                 let verb = if split % 2 == 0 { "splitRight" } else { "splitDown" };
-                let at = ws_panes[ws_panes.len() - 1].clone();
+                let Some(at) = ws_panes.last().cloned() else {
+                    break;
+                };
                 if let Some(pane) = self.split(&workspace, &at, verb) {
                     ws_panes.push(pane);
                 }
@@ -674,14 +682,17 @@ impl Sim<'_> {
                 );
             }
             "workspace" if !workspaces.is_empty() => {
-                let workspace = &workspaces[tick % workspaces.len()];
-                self.action("goToWorkspace", json!({ "workspace": workspace }), None, true);
+                if let Some(workspace) = workspaces.get(tick % workspaces.len()) {
+                    self.action("goToWorkspace", json!({ "workspace": workspace }), None, true);
+                }
             }
             "sidebar" if self.action("toggleSidebar", json!({}), None, true) => {
                 self.sidebar_toggles += 1;
             }
             "split" if !panes_made.is_empty() => {
-                let (workspace, pane) = &panes_made[tick % panes_made.len()];
+                let Some((workspace, pane)) = panes_made.get(tick % panes_made.len()) else {
+                    return;
+                };
                 let count = panes(&self.topology(), workspace).len();
                 let at_cap = self
                     .terminal_cap
@@ -703,9 +714,15 @@ impl Sim<'_> {
                 self.action("equalizeSplits", json!({}), None, true);
             }
             "resize" if !panes_made.is_empty() => {
-                let (_, pane) = &panes_made[tick % panes_made.len()];
-                let verb = ["resizePaneRight", "resizePaneLeft", "resizePaneDown", "resizePaneUp"]
-                    [tick % 4];
+                let Some((_, pane)) = panes_made.get(tick % panes_made.len()) else {
+                    return;
+                };
+                let verb = match tick % 4 {
+                    0 => "resizePaneRight",
+                    1 => "resizePaneLeft",
+                    2 => "resizePaneDown",
+                    _ => "resizePaneUp",
+                };
                 self.action(verb, json!({}), Some(format!("pane:{pane}")), false);
             }
             _ => {}
@@ -732,34 +749,37 @@ impl Sim<'_> {
 }
 
 fn workspace_ids(topology: &Value) -> BTreeSet<String> {
-    topology["workspaces"]
-        .as_array()
+    topology
+        .get("workspaces")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|w| w["id"].as_str().map(str::to_owned))
+        .filter_map(|w| w.get("id").and_then(Value::as_str).map(str::to_owned))
         .collect()
 }
 
 /// `workspace`'s panes (not docks): id and (tab id, kind) pairs.
 pub(super) fn panes(topology: &Value, workspace: &str) -> Vec<(String, Vec<(String, String)>)> {
-    topology["workspaces"]
-        .as_array()
+    topology
+        .get("workspaces")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|w| w["id"] == workspace)
-        .flat_map(|w| w["screens"].as_array().into_iter().flatten())
-        .flat_map(|s| s["panes"].as_array().into_iter().flatten())
-        .filter(|p| p["dock"].is_null() || p["dock"] == false)
+        .filter(|w| w.get("id").and_then(Value::as_str) == Some(workspace))
+        .flat_map(|w| w.get("screens").and_then(Value::as_array).into_iter().flatten())
+        .flat_map(|s| s.get("panes").and_then(Value::as_array).into_iter().flatten())
+        .filter(|p| p.get("dock").is_none_or(|d| d.is_null() || d == false))
         .filter_map(|p| {
-            let id = p["id"].as_str()?.to_owned();
-            let tabs = p["tabs"]
-                .as_array()
+            let id = p.get("id").and_then(Value::as_str)?.to_owned();
+            let tabs = p
+                .get("tabs")
+                .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
                 .filter_map(|t| {
                     Some((
-                        t["id"].as_str()?.to_owned(),
-                        t["kind"].as_str().unwrap_or("").to_owned(),
+                        t.get("id").and_then(Value::as_str)?.to_owned(),
+                        t.get("kind").and_then(Value::as_str).unwrap_or("").to_owned(),
                     ))
                 })
                 .collect();

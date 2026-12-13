@@ -33,6 +33,8 @@ import Observation
     private var observed: ObservedItems<Model, Item>?
     /// The models listed last; nil while there is no list.
     private var models: [Model]?
+    /// The models of the items handed out last (`last`), for the next list change to splice; nil with no list.
+    private var mapped: [Model]?
     /// The items handed out last; nil until the baseline after a list. Each change of them moves `revision`.
     private var last: [Item]?
     private let revision = ObservedItemsRevision()
@@ -100,18 +102,29 @@ import Observation
     /// The list ended: there are no models and no items, and a tracked reader of the items hears it.
     private func clear() {
         models = nil
+        mapped = nil
         guard last != nil else { return }
         last = nil
         revision.move()
     }
 
     /// A pass over the list, for the first read and a change of the list: compares the items now with the last
-    /// ones; only new models are mapped (``ObservedItems`` keeps the rest).
+    /// ones; only new models are mapped (``ObservedItems`` keeps the rest). A change that inserts or removes a few
+    /// models visits only those (``ObservedItems/splicedItems(_:previous:last:id:most:)``).
     private func settle() {
         guard let observed, let models else { return }
-        let items = observed.items(for: models, id: id)
         let before = last
-        guard before != items else { return }
+        let items: [Item]
+        // An insert or a remove of a few models (a Cmd-N) visits those models only: no pass over a session-sized list.
+        if let previous = mapped, let before, let spliced = observed.splicedItems(models, previous: previous, last: before, id: id) {
+            mapped = models
+            guard spliced.changed else { return }
+            items = spliced.items
+        } else {
+            items = observed.items(for: models, id: id)
+            mapped = models
+            guard before != items else { return }
+        }
         last = items
         revision.move()
         update?(.items(items))

@@ -73,6 +73,7 @@ It ends only the processes it started, by their PIDs; it never ends a process fo
 from __future__ import annotations
 
 import argparse, importlib.util, json, os, shutil, subprocess, sys, threading, time, uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))

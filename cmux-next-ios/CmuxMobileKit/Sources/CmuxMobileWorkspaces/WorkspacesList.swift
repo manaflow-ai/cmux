@@ -110,8 +110,12 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
+    /// This list's name to its minute clock (`SurfaceMinuteClock.setShowing`).
+    @State private var clockHold = UUID().uuidString
     /// A Mac's "Starting cmux on …" waits the shared quiet bound (`WorkspacesList+MacStarting.swift`).
     @State var startingNotice = QuietStatusGate()
+    /// Whether the page is covered (`WorkspacesCover`); only `devswitch.workspaces.coveredPause` reads it.
+    @State var cover = WorkspacesCover()
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
@@ -139,7 +143,7 @@ public struct WorkspacesList: View {
     }
 
     /// The listed Macs: every cmux build as its own Mac (`MacRoster`).
-    var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    var macs: [MacDevice] { macText.roster(store.activeTeam, connection: store.macConnection).visible }
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
@@ -247,8 +251,21 @@ public struct WorkspacesList: View {
     public var body: some View {
         #if DEBUG
         let _ = ListApplyProbe.shared.count("ws.list.body")
+        let _ = WorkspacesPageWhy.note(store)
         #endif
-        groupDialogs(page)
+        // The list's minute clock moves only while the list shows (`SurfaceMinuteClock`): not
+        // in a tab that is not selected, nor under a pushed workspace page, where a tick
+        // rebuilt these rows inside a frame of what was on screen.
+        let shown = groupDialogs(page)
+            .onAppear { SurfaceMinuteClock.workspaces.setShowing(true, by: clockHold) }
+            .onDisappear { SurfaceMinuteClock.workspaces.setShowing(false, by: clockHold) }
+        if WorkspacesCover.pauses {
+            CoveredFreeze(cover: cover, name: "page") { shown }
+                .background { WorkspacesCoverProbe(cover: cover) }
+                .background { CoveredLinkFollower(host: self) }
+        } else {
+            shown
+        }
     }
 
     private var page: some View {
@@ -367,7 +384,7 @@ public struct WorkspacesList: View {
            let refusal = store.workspacesRefusalNow(mac.id) {
             return refusal.subtitle(macName: displayName(mac))
         }
-        if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: MinuteClock.shared.now) }
+        if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: SurfaceMinuteClock.workspaces.now) }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
         if case .content(refreshFailed: true) = launchState, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
             return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
@@ -389,11 +406,11 @@ public struct WorkspacesList: View {
 
     private var unavailableTitle: String {
         Self.unavailableAlert(unavailable.flatMap { mac($0.macID) }, name: unavailable.flatMap { mac($0.macID) }.map(displayName),
-                              workspace: unavailable, now: MinuteClock.shared.now).title
+                              workspace: unavailable, now: SurfaceMinuteClock.workspaces.now).title
     }
 
     private func unavailableMessage(_ ws: Workspace) -> String {
-        Self.unavailableAlert(mac(ws.macID), name: mac(ws.macID).map(displayName), workspace: ws, now: MinuteClock.shared.now).message
+        Self.unavailableAlert(mac(ws.macID), name: mac(ws.macID).map(displayName), workspace: ws, now: SurfaceMinuteClock.workspaces.now).message
     }
 
     /// The alert a tap on an offline Mac's workspace shows. A Mac that said why: its own words
@@ -411,7 +428,7 @@ public struct WorkspacesList: View {
 
     /// An offline Mac in this tab's words (``MacOfflineCopy``).
     func offlineCopy(_ mac: MacDevice, lastSeen: Bool = true) -> MacOfflineCopy {
-        Self.offlineCopy(mac, name: displayName(mac), now: MinuteClock.shared.now, lastSeen: lastSeen)
+        Self.offlineCopy(mac, name: displayName(mac), now: SurfaceMinuteClock.workspaces.now, lastSeen: lastSeen)
     }
 
     /// An offline Mac in Workspaces' words (``MacOfflineCopy``): why it went, when it said, and when
@@ -1316,7 +1333,7 @@ public struct WorkspacesList: View {
 
     func allOfflineNote(_ inbox: WorkspaceInbox, overRows: Bool) -> AllOfflineNote {
         Self.allOfflineNote(only: inbox.onlyOfflineMac, name: inbox.onlyOfflineMac.map(displayName), overRows: overRows,
-                            now: MinuteClock.shared.now)
+                            now: SurfaceMinuteClock.workspaces.now)
     }
 
     /// `only`: the one Mac in scope (``WorkspaceInbox/onlyOfflineMac``), `name` as the list names it.
@@ -1482,7 +1499,7 @@ public struct WorkspacesList: View {
         let macs = macs
         let entries = macs.count > 1 ? macText.entries(MacFilterMemo.Input(macs: macs, accountMacs: accountMacs, connection: store.macConnection,
                                                                            linkStatus: store.macLinkStatus, live: store.tracksMacData,
-                                                                           now: MinuteClock.shared.now)) : []
+                                                                           now: SurfaceMinuteClock.workspaces.now)) : []
         let filterValue = scopedMac.map { mac in
             [displayName(mac), entries.first { $0.id == mac.id }?.detail].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
         } ?? "All Macs"
@@ -1533,7 +1550,7 @@ struct WorkspacesListRows: View {
         #if DEBUG
         let _ = ListApplyProbe.shared.count("ws.rows.body")
         #endif
-        host.rows()
+        host.frozen("rows") { host.rows() }
     }
 }
 
@@ -1542,7 +1559,7 @@ struct WorkspacesSkeletonHost: View {
     let host: WorkspacesList
 
     // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
-    var body: some View { host.skeletonHost() }
+    var body: some View { host.frozen("skeleton") { host.skeletonHost() } }
 }
 
 /// The page's slow-refresh watch (`WorkspacesList.updatesOverRows`): "Updating…" shows in the
@@ -1555,8 +1572,16 @@ struct WorkspacesRefreshWatch: View {
     let shows: Binding<Bool>?
 
     var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.watch.body")
+        #endif
+        // Covered and waiting (`devswitch.workspaces.coveredPause`): no refresh runs over rows
+        // nobody sees, and nothing of the store is read.
+        let covered = host.waitsCovered
+        let over = covered ? false : host.updatesOverRows
+        let partial = covered ? false : host.showsPartialList
         Color.clear
-            .onChange(of: host.updatesOverRows, initial: true) { was, on in
+            .onChange(of: over, initial: true) { was, on in
                 // Why "Updating…" would show, for the session timeline: what is still being read.
                 if on, SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", ["trigger": "list_refresh", "rule": host.updatingRule]) }
                 gate.update(down: on)
@@ -1564,8 +1589,8 @@ struct WorkspacesRefreshWatch: View {
                 // its quiet bound), the end of each Mac's list load (`WorkspaceListLoad`).
                 if was, !on { WorkspaceListLoadRecorder.shared.updatingCleared() }
             }
-            .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: host.updatesOverRows,
-                                                       partial: host.showsPartialList), initial: true) { _, shown in
+            .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: over,
+                                                       partial: partial), initial: true) { _, shown in
                 if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }
             }
     }
@@ -1576,7 +1601,12 @@ struct WorkspacesRefreshWatch: View {
 struct WorkspacesToolbarHost: View {
     let host: WorkspacesList
 
-    var body: some View { host.toolbarHost() }
+    var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.toolbar.body")
+        #endif
+        host.frozen("toolbar") { host.toolbarHost() }
+    }
 }
 
 /// A row's inputs as plain values: SwiftUI compares them and skips the row
@@ -2211,7 +2241,7 @@ struct WorkspaceRow: View {
     /// seen since the phone connected.
     @ViewBuilder private var time: some View {
         if workspace.hasActivityTime {
-            Text(RelativeStamp(now: MinuteClock.shared.now).string(for: workspace.lastActivityAt))
+            Text(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).string(for: workspace.lastActivityAt))
                 .font(theme.type.meta)
                 .monospacedDigit()
                 .foregroundStyle(status == .needsYou ? theme.colors.label : theme.colors.label2)
@@ -2248,7 +2278,7 @@ struct WorkspaceRow: View {
         let line = StatusLine.words(workspace, status: status, macName: macName)
         parts.append(contentsOf: line)
         if workspace.hasActivityTime, status != .creating {
-            parts.append(RelativeStamp(now: MinuteClock.shared.now).spoken(for: workspace.lastActivityAt))
+            parts.append(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).spoken(for: workspace.lastActivityAt))
         }
         return parts.joined(separator: ", ")
     }
@@ -2552,4 +2582,41 @@ final class DebugLaunch {
 }
 #endif
 
+#endif
+
+#if os(iOS) && DEBUG
+/// The rest bench's question (`CMUX_MOBILE_REST_WHY=1`): which of the values the Workspaces page's
+/// body reads had changed each time it ran. Counted by name (`ws.why.<what>`) in the list probe.
+@MainActor
+enum WorkspacesPageWhy {
+    static let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_REST_WHY"] == "1"
+    private static var last: [String: String] = [:]
+
+    static func note(_ store: AppStore) {
+        guard asked else { return }
+        var now: [String: String] = [
+            "teamDataState": "\(store.teamDataState)", "hasActiveWorkspaces": "\(store.hasActiveWorkspaces)",
+            "isOffline": "\(store.isOffline)", "teams.count": "\(store.teams.count)",
+        ]
+        if let team = store.activeTeam {
+            for child in Mirror(reflecting: team).children {
+                guard let label = child.label, label != "macs" else { continue }
+                now["team.\(label)"] = "\(child.value)"
+            }
+            for mac in team.macs {
+                for child in Mirror(reflecting: mac).children {
+                    guard let label = child.label else { continue }
+                    now["mac.\(label)", default: ""] += "\(child.value);"
+                }
+            }
+        }
+        var changed = 0
+        for (name, value) in now where last[name] != value {
+            if !last.isEmpty { ListApplyProbe.shared.count("ws.why.\(name)") }
+            changed += 1
+        }
+        if changed == 0 { ListApplyProbe.shared.count("ws.why.none") }
+        last = now
+    }
+}
 #endif
