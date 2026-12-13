@@ -1037,6 +1037,16 @@ struct MacScreenDevicesSettingsTests {
         #expect(settings.stateRevision == initialRevision + 1, "the watched state should invalidate once after its configured input changes")
         #expect(settings.state.available)
 
+        let configuredState = settings.state
+        let configuredRevision = settings.stateRevision
+        pages.hub = testHub()
+        let hubDeadline = ContinuousClock.now + .seconds(2)
+        while settings.stateRevision == configuredRevision, ContinuousClock.now < hubDeadline {
+            await Task.yield()
+        }
+        #expect(settings.stateRevision == configuredRevision + 1, "the watched state should invalidate when the hub arrives")
+        #expect(settings.state.status.text != configuredState.status.text, "hub arrival should refresh the rendered status")
+
         settings.endWatching()
         watching = false
         #expect(!settings.isWatching)
