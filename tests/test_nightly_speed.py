@@ -25,6 +25,10 @@ FIX = os.path.join(ROOT, "tests", "fixtures", "nightly-speed")
 spec = importlib.util.spec_from_file_location("nightly_speed", os.path.join(ROOT, "scripts", "ci", "nightly_speed.py"))
 ns = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ns)
+# The synthetic records here were written against the first budget (30 min); they keep it so each one stays on the
+# side of the line it was written for. ShippedBudget checks the value nightly_speed.py ships (15 min).
+SHIPPED_BUDGET_MIN = ns.BUDGET_MIN
+ns.BUDGET_MIN = 30.0
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _gspec = importlib.util.spec_from_file_location("git_fixture_env", os.path.join(ROOT, "tests", "git_fixture_env.py"))
 git_fixture_env = importlib.util.module_from_spec(_gspec)
@@ -683,6 +687,12 @@ class OneJob(unittest.TestCase):
 
 
 BASE = {"promote": 2.0, "c_build": 15.0, "g_sign": 20.0, "tiny": 0.07}
+
+
+class ShippedBudget(unittest.TestCase):
+    def test_the_budget_is_fifteen_minutes(self):
+        # Leo, 2026-12-13: the nightly target is 15 minutes, merge to feed.
+        self.assertEqual(SHIPPED_BUDGET_MIN, 15.0)
 
 
 class Check(unittest.TestCase):
