@@ -39,7 +39,7 @@ env:
 jobs:
   cargo:
     name: fast tier (cargo and script entries)
-    if: "${{ (((inputs.only == '' || inputs.only == 'cargo') && github.repository == 'manaflow-ai/cmux') || ((inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && github.repository == 'manaflow-ai/cmux' && vars.CI_COMPILE_CHECK_GATEWAY != '')) && ((inputs.only == '' || inputs.only == 'cargo') && github.repository == 'manaflow-ai/cmux') }}"
+    if: ${{ (inputs.only == '' || inputs.only == 'cargo') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
@@ -79,7 +79,7 @@ jobs:
 
   swift-results:
     name: Read the fleet's Swift suite results
-    if: "${{ (((inputs.only == '' || inputs.only == 'cargo') && github.repository == 'manaflow-ai/cmux') || ((inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && github.repository == 'manaflow-ai/cmux' && vars.CI_COMPILE_CHECK_GATEWAY != '')) && ((inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && github.repository == 'manaflow-ai/cmux' && vars.CI_COMPILE_CHECK_GATEWAY != '') }}"
+    if: ${{ (inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && github.repository == 'manaflow-ai/cmux' && vars.CI_COMPILE_CHECK_GATEWAY != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read

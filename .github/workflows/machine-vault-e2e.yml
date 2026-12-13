@@ -95,7 +95,7 @@ env:
 
 jobs:
   e2e:
-    if: "${{ ((github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault') || (github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-join')) && (github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault') }}"
+    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault'
     concurrency:
       group: machine-vault-e2e
       cancel-in-progress: false
@@ -501,7 +501,7 @@ jobs:
           { echo '```json'; cat "$RUNNER_TEMP/e2e.log" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   machine_join:
-    if: "${{ ((github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault') || (github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-join')) && (github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-join') }}"
+    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-join'
     # A secret-reading dispatch job runs in an environment (tests/test_supplychain_security.py). This
     # existing one is limited to feat-cmux-next by GitHub's branch policy; its own secret is never read here
     # (tests/test_machine_join_e2e_workflow.py pins the job's four secret references).
