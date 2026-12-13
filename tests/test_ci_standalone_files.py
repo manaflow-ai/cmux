@@ -66,10 +66,8 @@ MAX_COPY_FILES = 1500
 # What a set runs, unless it says: each file it names by exact path with one of these suffixes.
 RUN_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".cjs", ".ts")
 
-_spec = importlib.util.spec_from_file_location(
-    "sparse_imports", Path(__file__).resolve().parent / "test_ci_sparse_checkout_imports.py")
-sparse_imports = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(sparse_imports)
+sys.path.insert(0, os.path.dirname(str(Path(__file__).resolve().parent / "test_ci_sparse_checkout_imports.py")))
+import test_ci_sparse_checkout_imports as sparse_imports  # by name: one module object per file (tests/test_script_module_loads.py)
 sys.path.insert(0, str(ROOT / "scripts" / "nightly-sim"))
 import sim as nightly_sim  # noqa: E402
 
@@ -151,6 +149,12 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
                     and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)
                 )
                 run = str(step.get("run") or "") if isinstance(step, dict) else ""
+                # A step whose overlay body moved into a script it runs (nightly.yml's
+                # scripts/ci/nightly-steps/use-local-cmux-infra.sh) is read through that script.
+                for script in re.findall(r"scripts/ci/[\w./-]+\.sh", run):
+                    script_path = root / script
+                    if script_path.is_file():
+                        run += "\n" + script_path.read_text(encoding="utf-8", errors="replace")
                 inline_overlay = (
                     ("ci-infra/stable" in run or "CI_INFRA_PIN" in run)
                     and OVERLAY_DIR in run

@@ -2511,11 +2511,17 @@ export class AcpmuxDirectClient {
     };
   }
 
-  /// Ends `fed`: no draws, even queued frames.
+  /// Ends `fed`: no draws, even queued frames. Its row store's host leaves the document's chat-rows
+  /// receiver too: the constructor added it (`ChatSource`), and a host left there kept the whole client,
+  /// its folded rows and records alive for the page's life. `warmRows` folds one fed client per idle
+  /// slot for each listed chat that ran on, so a New Tab page or warm spare beside busy chats grew its
+  /// renderer without bound (about 130 KB a warm on the state-growth probe; GBs within the hour on a
+  /// host with dozens of running agents), and every row change was routed past every leaked host.
   dispose(): void {
     this.disposed = true;
     this.frameSnapshot = undefined;
     this.stopPageListeners();
+    this.chatRows.dispose();
   }
 
   /// Folds `fed` records. `snapshot` replaces; `older` prepends, refolds; `live` folds newer, one
@@ -12757,6 +12763,11 @@ export class AcpmuxDirectClient {
   /** The session this pane shows, if any. */
   get selectedSession(): string | undefined {
     return this.selectedSessionId;
+  }
+  /// A held send must still own the selected chat and the chat the pane acts on.
+  /// During an attach hold these can differ, so neither is sufficient alone.
+  matchesForkSource(sessionId: string): boolean {
+    return this.selectedSessionId === sessionId && this.actingSessionId === sessionId;
   }
   /** `send`'s `shown`; none mid-start. */
   get startedSession(): string | undefined {

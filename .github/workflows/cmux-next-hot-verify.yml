@@ -135,7 +135,8 @@ permissions: {}
 # own group per head: it never cancels a newer head's request run, nor one that one cancels it.
 concurrency:
   group: cmux-next-hot-verify-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr || github.sha }}${{ (github.event.action == 'closed' || inputs.kind == 'merge') && '-merge' || '' }}${{ inputs.look_result != '' && format('-result-{0}', inputs.head) || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 env:
   # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh). It
@@ -149,8 +150,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-hot-verify
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The pull request half: the engine's plan, on the PR head, with no secret. Drafts wait until they are ready,
   # forks never run, and CI_QUOTA_HOLD=1 pauses it while the GITHUB_TOKEN budget is held for the nightly.
@@ -525,6 +525,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -544,6 +545,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -668,6 +670,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -761,6 +764,7 @@ jobs:
             /scripts/ci/cmux_tui_tree_key.py
             /scripts/cmux-next/cmux-tui-tree-inputs.txt
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -778,6 +782,7 @@ jobs:
             /scripts/ci/cmux_tui_tree_key.py
             /scripts/cmux-next/cmux-tui-tree-inputs.txt
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -953,6 +958,7 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -984,6 +990,7 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: "Pool mirror: checkout the publisher"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}

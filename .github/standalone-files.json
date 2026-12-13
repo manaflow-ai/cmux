@@ -50,6 +50,7 @@
       "consumer": "cmuxterm-hq scripts/pr-preview/acpmux-bin.sh (git show)",
       "files": [
         "scripts/ci/cmux_tui_tree_key.py",
+        "scripts/ci/ci_process_tree.py",
         "scripts/cmux-next/cmux-tui-tree-inputs.txt"
       ]
     },
@@ -108,7 +109,8 @@
         "scripts/ci/frame-pacing/console-session.sh",
         "scripts/ci/lib/signing-runtime-guard.sh",
         "cmux-tui/crates/acpmux/tests/fake_agent.py",
-        "scripts/ci/nightly_next_fix_forward.py"
+        "scripts/ci/nightly_next_fix_forward.py",
+        "scripts/ci/ci_process_tree.py"
       ]
     },
     {
@@ -126,7 +128,8 @@
         "scripts/ci/lib/signing-runtime-guard.sh",
         "scripts/cmux-next/safe_log.py",
         "cmux-tui/crates/acpmux/tests/fake_agent.py",
-        "scripts/ci/nightly_next_fix_forward.py"
+        "scripts/ci/nightly_next_fix_forward.py",
+        "scripts/ci/ci_process_tree.py"
       ]
     },
     {

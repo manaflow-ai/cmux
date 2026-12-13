@@ -76,11 +76,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-beta-testflight
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:
@@ -120,8 +120,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
@@ -224,6 +230,7 @@ jobs:
       fallback: ${{ steps.pick.outputs.fallback }}
     steps:
       - name: Checkout the picker at the workflow commit
+        id: checkout-first
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         continue-on-error: true
         timeout-minutes: 2
@@ -231,7 +238,19 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
+      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
+      - name: Retry the checkout, so the Lay below never lands in a stale directory
+        id: checkout-retry
+        if: steps.checkout-first.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -290,8 +309,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
@@ -612,8 +637,15 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
+            scripts/ci/fetch_branch_history.sh
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
@@ -773,8 +805,15 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
+            scripts/select-ci-xcode.sh
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
@@ -1063,8 +1102,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.

@@ -90,6 +90,13 @@ def changed_since(base: str) -> set[str] | None:
     return {path for path in os.fsdecode(out.stdout).split("\0") if path}
 
 
+# RFD 0284 step 3 deleted the pin and manifest: cmux CI reads cmux-infra scripts/ci at ci-stable through the
+# ci-infra-overlay workflow. This file stays because cmux-infra's fast_gate COPY_GUARD runs it by path and its own
+# test drives it in a fixture repo that still carries a manifest: there the old guard runs, here CopyRetired does.
+OVERLAY = ROOT / ".github" / "workflows" / "ci-infra-overlay.yml"
+
+
+@unittest.skipUnless(MANIFEST.is_file(), "no pinned copy: RFD 0284 retired it (CopyRetired checks that)")
 class CopyOfCmuxInfra(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -141,6 +148,14 @@ class CopyOfCmuxInfra(unittest.TestCase):
         self.listed = {"scripts/ci/example.py": "0" * 64, "tests/test_ci_example.py": "0" * 64}
         with self.assertRaises(AssertionError):
             self.test_manifest_lists_only_ci_paths()
+
+
+@unittest.skipIf(MANIFEST.is_file(), "a pinned copy is here: CopyOfCmuxInfra guards it")
+class CopyRetired(unittest.TestCase):
+    def test_ci_reads_ci_stable_and_no_pinned_copy_remains(self) -> None:
+        pins = sorted(p.name for p in (ROOT / ".github").glob("*.pin"))
+        self.assertEqual(pins, [], f"{GUARD} a pin under .github is back: RFD 0284 removed the pin and manifest")
+        self.assertTrue(OVERLAY.is_file(), f"{GUARD} {OVERLAY.relative_to(ROOT)} lays ci-stable scripts/ci now the pin is gone")
 
 
 class ChangedSince(unittest.TestCase):
