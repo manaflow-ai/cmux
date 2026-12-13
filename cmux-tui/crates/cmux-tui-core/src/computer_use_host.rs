@@ -696,7 +696,7 @@ impl Inner {
                 "ask" => Self::asked(&inner, link, &message),
                 "replaced" => link.replaced.store(true, Ordering::SeqCst),
                 "activity" if current => Self::activity_line(&inner, &message),
-                "approvals" | "session" => {
+                "approvals" | "session" | "iphone-mirroring" | "iphone-bluetooth" => {
                     if let Some(id) = message.get("id").and_then(Value::as_u64)
                         && let Some(waiting) = lock(&inner.replies).remove(&id)
                     {
@@ -943,6 +943,10 @@ fn hostname() -> String {
         std::env::var("COMPUTERNAME").unwrap_or_default()
     }
 }
+
+#[path = "computer_use_host/iphone.rs"]
+mod iphone;
+pub(crate) use iphone::{IPHONE_BLUETOOTH_WAIT, IPHONE_MIRRORING_WAIT};
 
 #[cfg(all(test, unix))]
 #[path = "computer_use_host/tests.rs"]

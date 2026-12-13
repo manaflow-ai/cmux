@@ -1,0 +1,444 @@
+//! The Mac as a classic Bluetooth HID device (keyboard and pointer) for iPhone Use's `bluetooth`
+//! driver ([`crate::iphone_bluetooth`]), through CoreBluetooth's private `CBClassicManager`: it
+//! publishes the HID service record (cmux-phone-core's, in bluetoothd's own form), connects to a
+//! paired iPhone, opens the HID control (PSM 0x11) and interrupt (PSM 0x13) channels at once (the
+//! phone drops an ACL link that opens no profile within about a second), answers the control
+//! channel's transactions and writes input reports to the interrupt channel. iOS takes it as a
+//! Bluetooth keyboard and pointer; with AssistiveTouch on, the pointer drives the touch screen.
+//! `CBPeripheralManager` refuses the HID-over-GATT service, which is why this is the classic
+//! profile.
+//!
+//! The same calls as cmux Remote's Swift `ClassicHIDDevice` (CmuxRemoteComputerUse). CoreBluetooth
+//! is loaded at run time (the classes are private and the helper links no Bluetooth framework), so
+//! a Mac without them answers `bluetooth_unavailable`. The Bluetooth grant is this process's own
+//! (the Screen Sharing helper's, started with responsibility disclaimed), asked once.
+//!
+//! Every CoreBluetooth call runs on one private dispatch queue, the one its callbacks arrive on.
+//! No pairing or connection status handler is installed: their second argument is a status code,
+//! not an object, and treating it as one crashed the prototype on the first link change. The
+//! first pairing is the person's, in the phone's Bluetooth settings.
+
+use std::ffi::{CStr, c_char, c_void};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use block2::RcBlock;
+use objc2::msg_send;
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::{AnyClass, AnyObject, Bool};
+
+use crate::iphone_bluetooth::{Backend, StartError, WriteError, control_reply};
+
+const CORE_BLUETOOTH: &CStr = c"/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth";
+/// HID control and interrupt channels.
+const PSM_CONTROL: u16 = 0x11;
+const PSM_INTERRUPT: u16 = 0x13;
+/// The phone accepts the interrupt channel once the control channel is up (the HID profile's
+/// order).
+const INTERRUPT_AFTER: Duration = Duration::from_millis(200);
+/// bluetoothd reports the classic manager powered on a moment after check-in.
+const POWER_TRIES: u32 = 40;
+const POWER_POLL: Duration = Duration::from_millis(100);
+
+/// CBManagerState.
+const STATE_UNSUPPORTED: isize = 2;
+const STATE_UNAUTHORIZED: isize = 3;
+const STATE_POWERED_ON: isize = 5;
+
+unsafe extern "C" {
+    fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
+    fn dispatch_sync_f(queue: *mut c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    fn dispatch_after_f(
+        when: u64,
+        queue: *mut c_void,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
+    fn dispatch_time(when: u64, delta: i64) -> u64;
+}
+
+/// An Objective-C object shared with the queue's callbacks. CoreBluetooth's objects are touched on
+/// the queue only (`on_queue`, the callbacks); the worker thread only moves them around.
+struct Obj(Retained<AnyObject>);
+// SAFETY: see the type's comment: every message is sent on the one dispatch queue.
+unsafe impl Send for Obj {}
+// SAFETY: as above.
+unsafe impl Sync for Obj {}
+
+/// The queue CoreBluetooth calls back on, as a raw `dispatch_queue_t` (never released: the device
+/// lives as long as the worker).
+#[derive(Clone, Copy)]
+struct Queue(*mut c_void);
+// SAFETY: a dispatch queue is thread-safe.
+unsafe impl Send for Queue {}
+// SAFETY: as above.
+unsafe impl Sync for Queue {}
+
+impl Queue {
+    fn new() -> Queue {
+        // SAFETY: a serial queue with a static label.
+        Queue(unsafe { dispatch_queue_create(c"cmux.iphone.bluetooth".as_ptr(), std::ptr::null()) })
+    }
+
+    /// Runs `work` on the queue and returns its result (never called from the queue itself); None
+    /// only if the queue did not run it.
+    fn sync<R, W: FnOnce() -> R>(&self, work: W) -> Option<R> {
+        struct Job<F, R> {
+            work: Option<F>,
+            result: Option<R>,
+        }
+        extern "C" fn run<F: FnOnce() -> R, R>(context: *mut c_void) {
+            // SAFETY: `context` is the `Job` below, alive until dispatch_sync_f returns.
+            let job = unsafe { &mut *context.cast::<Job<F, R>>() };
+            if let Some(work) = job.work.take() {
+                job.result = Some(autoreleasepool(|_| work()));
+            }
+        }
+        let mut job = Job { work: Some(work), result: None };
+        // SAFETY: dispatch_sync_f runs `run` once before it returns.
+        unsafe { dispatch_sync_f(self.0, (&raw mut job).cast(), run::<W, R>) };
+        job.result
+    }
+
+    /// Runs `work` on the queue after `delay`.
+    fn after(&self, delay: Duration, work: impl FnOnce() + Send + 'static) {
+        extern "C" fn run(context: *mut c_void) {
+            // SAFETY: `context` is the box made below, run exactly once.
+            let work = unsafe { Box::from_raw(context.cast::<Box<dyn FnOnce() + Send>>()) };
+            autoreleasepool(|_| work());
+        }
+        let boxed: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(work));
+        let nanos = i64::try_from(delay.as_nanos()).unwrap_or(i64::MAX);
+        // SAFETY: DISPATCH_TIME_NOW is 0; the queue runs `run` once with the box.
+        unsafe {
+            dispatch_after_f(dispatch_time(0, nanos), self.0, Box::into_raw(boxed).cast(), run);
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    manager: Option<Obj>,
+    /// The phone being connected, kept alive while its channels open.
+    _peer: Option<Obj>,
+    control: Option<Obj>,
+    interrupt: Option<Obj>,
+    /// The interrupt channel's socket, written from the worker thread.
+    interrupt_fd: Option<i32>,
+}
+
+/// The Mac's classic Bluetooth HID device.
+pub struct MacBluetooth {
+    queue: Queue,
+    state: Arc<Mutex<State>>,
+}
+
+impl MacBluetooth {
+    pub fn new() -> Self {
+        Self { queue: Queue::new(), state: Arc::new(Mutex::new(State::default())) }
+    }
+}
+
+impl Default for MacBluetooth {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// CBClassicManager, once CoreBluetooth is loaded.
+fn classic_manager_class() -> Option<&'static AnyClass> {
+    static LOADED: OnceLock<bool> = OnceLock::new();
+    LOADED.get_or_init(|| {
+        // SAFETY: dlopen of a system framework path; it stays loaded.
+        !unsafe { libc::dlopen(CORE_BLUETOOTH.as_ptr(), libc::RTLD_LAZY) }.is_null()
+    });
+    AnyClass::get(c"CBClassicManager")
+}
+
+fn responds(object: &AnyObject, selector: objc2::runtime::Sel) -> bool {
+    // SAFETY: -respondsToSelector: is NSObject's.
+    unsafe { msg_send![object, respondsToSelector: selector] }
+}
+
+fn ns_string(text: &str) -> Option<Retained<AnyObject>> {
+    let text = std::ffi::CString::new(text).ok()?;
+    let class = AnyClass::get(c"NSString")?;
+    // SAFETY: +stringWithUTF8String: copies a NUL-terminated UTF-8 string.
+    unsafe { msg_send![class, stringWithUTF8String: text.as_ptr()] }
+}
+
+fn ns_data(bytes: &[u8]) -> Option<Retained<AnyObject>> {
+    let class = AnyClass::get(c"NSData")?;
+    // SAFETY: +dataWithBytes:length: copies the bytes.
+    unsafe { msg_send![class, dataWithBytes: bytes.as_ptr().cast::<c_void>(), length: bytes.len()] }
+}
+
+fn empty_dictionary() -> Option<Retained<AnyObject>> {
+    let class = AnyClass::get(c"NSDictionary")?;
+    // SAFETY: +dictionary returns an empty, autoreleased dictionary.
+    unsafe { msg_send![class, dictionary] }
+}
+
+/// Keeps `object` (a callback's argument, alive for the call).
+fn retain(object: *mut AnyObject) -> Option<Obj> {
+    // SAFETY: a live object for the duration of the callback; retaining keeps it.
+    unsafe { Retained::retain(object) }.map(Obj)
+}
+
+impl MacBluetooth {
+    /// Makes the manager on the queue and installs the link callbacks; its state is read later.
+    fn make_manager(&self) -> Result<(), StartError> {
+        let class = classic_manager_class().ok_or(StartError::Unavailable)?;
+        let state = Arc::clone(&self.state);
+        let queue = self.queue;
+        self.queue
+            .sync(move || {
+                // SAFETY: -[CBClassicManager initWithQueue:options:] takes a dispatch queue and nil.
+                let manager: Option<Retained<AnyObject>> = unsafe {
+                    let allocated: objc2::rc::Allocated<AnyObject> = msg_send![class, alloc];
+                    let none: *mut AnyObject = std::ptr::null_mut();
+                    msg_send![allocated, initWithQueue: queue.0.cast::<AnyObject>(), options: none]
+                };
+                let manager = manager.ok_or(StartError::Unavailable)?;
+                install_manager_callbacks(&manager, &state, queue);
+                lock(&state).manager = Some(Obj(manager));
+                Ok(())
+            })
+            .unwrap_or(Err(StartError::Unavailable))
+    }
+
+    fn manager_state(&self) -> isize {
+        let state = Arc::clone(&self.state);
+        self.queue
+            .sync(move || {
+                let guard = lock(&state);
+                let Some(manager) = guard.manager.as_ref() else { return 0 };
+                // SAFETY: CBManager's -state is an NSInteger.
+                unsafe { msg_send![&*manager.0, state] }
+            })
+            .unwrap_or(0)
+    }
+}
+
+/// The manager's connect and disconnect callbacks: a phone that connects gets its HID channels
+/// opened; a link that drops closes them.
+fn install_manager_callbacks(manager: &AnyObject, state: &Arc<Mutex<State>>, queue: Queue) {
+    let on_connect = Arc::clone(state);
+    let connected = RcBlock::new(move |peer: *mut AnyObject, error: *mut AnyObject| {
+        if peer.is_null() || !error.is_null() {
+            return;
+        }
+        let Some(peer) = retain(peer) else { return };
+        attach(&peer.0, &on_connect);
+        open_channels(peer, queue);
+    });
+    let on_disconnect = Arc::clone(state);
+    let disconnected = RcBlock::new(move |_peer: *mut AnyObject, _error: *mut AnyObject| {
+        let mut guard = lock(&on_disconnect);
+        guard.interrupt = None;
+        guard.interrupt_fd = None;
+        guard.control = None;
+    });
+    // SAFETY: both setters take a block `void (^)(CBClassicPeer *, NSError *)` and copy it.
+    unsafe {
+        if responds(manager, objc2::sel!(setConnectCallback:)) {
+            let _: () = msg_send![manager, setConnectCallback: &*connected];
+        }
+        if responds(manager, objc2::sel!(setDisconnectCallback:)) {
+            let _: () = msg_send![manager, setDisconnectCallback: &*disconnected];
+        }
+    }
+}
+
+/// Watches `peer`'s L2CAP channels: control gets its transactions answered, interrupt carries the
+/// reports.
+fn attach(peer: &AnyObject, state: &Arc<Mutex<State>>) {
+    let on_open = Arc::clone(state);
+    let opened = RcBlock::new(move |channel: *mut AnyObject, error: *mut AnyObject| {
+        if channel.is_null() || !error.is_null() {
+            return;
+        }
+        let Some(channel) = retain(channel) else { return };
+        // SAFETY: CBL2CAPChannel's -PSM is a uint16 and its private -socketFD an int.
+        let (psm, fd): (u16, i32) =
+            unsafe { (msg_send![&*channel.0, PSM], msg_send![&*channel.0, socketFD]) };
+        let mut guard = lock(&on_open);
+        match psm {
+            PSM_CONTROL => {
+                answer_control(fd);
+                guard.control = Some(channel);
+            }
+            PSM_INTERRUPT => {
+                guard.interrupt_fd = Some(fd);
+                guard.interrupt = Some(channel);
+            }
+            _ => {}
+        }
+    });
+    let on_close = Arc::clone(state);
+    let closed = RcBlock::new(move |channel: *mut AnyObject, _error: *mut AnyObject| {
+        let mut guard = lock(&on_close);
+        let is = |held: &Option<Obj>| {
+            held.as_ref().is_some_and(|held| std::ptr::eq(&*held.0, channel.cast_const()))
+        };
+        if is(&guard.interrupt) {
+            guard.interrupt = None;
+            guard.interrupt_fd = None;
+        }
+        if is(&guard.control) {
+            guard.control = None;
+        }
+    });
+    // SAFETY: both setters take a block `void (^)(CBL2CAPChannel *, NSError *)` and copy it.
+    unsafe {
+        if responds(peer, objc2::sel!(setConnectL2CAPCallback:)) {
+            let _: () = msg_send![peer, setConnectL2CAPCallback: &*opened];
+        }
+        if responds(peer, objc2::sel!(setDisconnectL2CAPCallback:)) {
+            let _: () = msg_send![peer, setDisconnectL2CAPCallback: &*closed];
+        }
+    }
+    lock(state)._peer = retain((peer as *const AnyObject).cast_mut());
+}
+
+/// Opens control, then interrupt (HID profile order). Runs on the queue.
+fn open_channels(peer: Obj, queue: Queue) {
+    open_channel(&peer.0, PSM_CONTROL);
+    queue.after(INTERRUPT_AFTER, move || {
+        // The whole `Obj` moves in (it is the Send one), not just its field.
+        let peer = peer;
+        open_channel(&peer.0, PSM_INTERRUPT);
+    });
+}
+
+fn open_channel(peer: &AnyObject, psm: u16) {
+    if responds(peer, objc2::sel!(openL2CAPChannel:)) {
+        // SAFETY: -[CBClassicPeer openL2CAPChannel:] takes a uint16 PSM.
+        let _: () = unsafe { msg_send![peer, openL2CAPChannel: psm] };
+    }
+}
+
+/// Answers the control channel's HIDP transactions on its own thread until the channel closes.
+fn answer_control(fd: i32) {
+    let _ = std::thread::Builder::new().name("cmux-cu-hid-control".into()).spawn(move || {
+        let mut buffer = [0u8; 512];
+        loop {
+            // SAFETY: reads into a buffer of the given size from the channel's socket.
+            let count = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+            let Ok(count) = usize::try_from(count) else { return };
+            if count == 0 {
+                return;
+            }
+            let reply = control_reply(buffer[0], (count > 1).then(|| buffer[1]));
+            if !reply.is_empty() {
+                // SAFETY: writes the reply's bytes to the same socket.
+                unsafe { libc::write(fd, reply.as_ptr().cast(), reply.len()) };
+            }
+        }
+    });
+}
+
+impl Backend for MacBluetooth {
+    fn start(&self, record: &[u8]) -> Result<(), StartError> {
+        if lock(&self.state).manager.is_none() {
+            self.make_manager()?;
+        }
+        let mut current = self.manager_state();
+        for _ in 0..POWER_TRIES {
+            if matches!(current, STATE_POWERED_ON | STATE_UNSUPPORTED | STATE_UNAUTHORIZED) {
+                break;
+            }
+            std::thread::sleep(POWER_POLL);
+            current = self.manager_state();
+        }
+        match current {
+            STATE_POWERED_ON => {}
+            STATE_UNAUTHORIZED => return Err(StartError::Unauthorized),
+            _ => return Err(StartError::Unavailable),
+        }
+        let record = record.to_vec();
+        let state = Arc::clone(&self.state);
+        self.queue
+            .sync(move || {
+                let guard = lock(&state);
+                let Some(manager) = guard.manager.as_ref() else {
+                    return Err(StartError::Unavailable);
+                };
+                let manager: &AnyObject = &manager.0;
+                let data = ns_data(&record).ok_or(StartError::Refused)?;
+                // SAFETY: the classic manager's private setters take a BOOL, -addServiceWithData:
+                // an NSData and answers the record's handle (0: refused). The classic manager never
+                // runs CBManager's TCC check itself; bluetoothd already did (it refuses an unapproved
+                // session), so the client-side flag only gates the messages.
+                let handle: u32 = unsafe {
+                    if responds(manager, objc2::sel!(setTccApproved:)) {
+                        let _: () = msg_send![manager, setTccApproved: Bool::YES];
+                    }
+                    if !responds(manager, objc2::sel!(addServiceWithData:)) {
+                        return Err(StartError::Unavailable);
+                    }
+                    msg_send![manager, addServiceWithData: &*data]
+                };
+                if handle == 0 {
+                    return Err(StartError::Refused);
+                }
+                // SAFETY: as above.
+                unsafe {
+                    if responds(manager, objc2::sel!(setBTConnectable:)) {
+                        let _: () = msg_send![manager, setBTConnectable: Bool::YES];
+                    }
+                }
+                Ok(())
+            })
+            .unwrap_or(Err(StartError::Unavailable))
+    }
+
+    fn connect(&self, address: &str) {
+        let Some(address) = ns_string(address).map(Obj) else { return };
+        let state = Arc::clone(&self.state);
+        self.queue.sync(move || {
+            let manager = {
+                let guard = lock(&state);
+                let Some(manager) = guard.manager.as_ref() else { return };
+                Obj(manager.0.clone())
+            };
+            let manager: &AnyObject = &manager.0;
+            if !responds(manager, objc2::sel!(retrievePeerWithAddress:)) {
+                return;
+            }
+            // SAFETY: -retrievePeerWithAddress: takes an NSString and answers a CBClassicPeer or
+            // nil; -connectPeer:options: takes the peer and a dictionary.
+            let peer: Option<Retained<AnyObject>> =
+                unsafe { msg_send![manager, retrievePeerWithAddress: &*address.0] };
+            let Some(peer) = peer else { return };
+            attach(&peer, &state);
+            let Some(options) = empty_dictionary() else { return };
+            // SAFETY: as above.
+            unsafe {
+                if responds(manager, objc2::sel!(connectPeer:options:)) {
+                    let _: () = msg_send![manager, connectPeer: &*peer, options: &*options];
+                }
+            }
+        });
+    }
+
+    fn is_connected(&self) -> bool {
+        lock(&self.state).interrupt_fd.is_some()
+    }
+
+    fn write(&self, report: &[u8]) -> Result<(), WriteError> {
+        let fd = lock(&self.state).interrupt_fd.ok_or(WriteError::NotConnected)?;
+        // SAFETY: writes the report's bytes to the interrupt channel's socket, which the held
+        // channel keeps open.
+        let written = unsafe { libc::write(fd, report.as_ptr().cast(), report.len()) };
+        if usize::try_from(written).ok() == Some(report.len()) {
+            Ok(())
+        } else {
+            Err(WriteError::Failed(std::io::Error::last_os_error().to_string()))
+        }
+    }
+}

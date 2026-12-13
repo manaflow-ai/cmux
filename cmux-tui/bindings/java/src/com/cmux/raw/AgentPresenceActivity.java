@@ -10,6 +10,7 @@ public enum AgentPresenceActivity implements WireEnum {
     RUNNING("running"),
     BROWSING("browsing"),
     COMPUTER_USE("computer_use"),
+    PHONE_USE("phone_use"),
     WAITING("waiting");
 
     private final Object wireValue;

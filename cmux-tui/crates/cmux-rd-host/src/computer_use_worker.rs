@@ -43,11 +43,17 @@ pub fn run_with(host: Option<Arc<dyn HostServices>>) -> i32 {
     })
 }
 
-/// The Mac desktop over `host`, with the agent cursor (`macos/overlay.rs`) and the takeover
-/// watch (`macos/idle.rs`, the person's HID input).
+/// The Mac desktop over `host`, with the agent cursor (`macos/overlay.rs`), the takeover
+/// watch (`macos/idle.rs`, the person's HID input) and iPhone Use's iPhone Mirroring
+/// (`computer_use.iphone_mirroring` where no cmux Remote runs), captured through the same host,
+/// and its Bluetooth keyboard and pointer (`computer_use.iphone_bluetooth`), whose Bluetooth
+/// grant is this helper's.
 fn platform(host: Option<Arc<dyn HostServices>>) -> Platform {
+    let desktop: Arc<dyn cmux_computer_use::desktop::Desktop> = Arc::new(MacDesktop::new(host));
     Platform {
-        desktop: Arc::new(MacDesktop::new(host)),
+        iphone_mirroring: cmux_computer_use::platform::iphone_mirroring(&desktop),
+        iphone_bluetooth: cmux_computer_use::platform::iphone_bluetooth(),
+        desktop,
         cursor: cmux_computer_use::platform::cursor_overlay(),
         takeover: cmux_computer_use::platform::person_activity(),
     }

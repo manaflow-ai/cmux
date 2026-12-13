@@ -79,3 +79,32 @@ pub fn cursor_overlay() -> Arc<dyn CursorSink> {
         Arc::new(crate::cursor::NoCursor)
     }
 }
+
+/// iPhone Use's iPhone Mirroring over `desktop` (its capture): a Mac's; None elsewhere.
+pub fn iphone_mirroring(
+    desktop: &Arc<dyn Desktop>,
+) -> Option<Arc<dyn crate::iphone_mirroring::Backend>> {
+    #[cfg(target_os = "macos")]
+    {
+        let mirroring: Arc<dyn crate::iphone_mirroring::Backend> =
+            Arc::new(macos::MacMirroring::new(Arc::clone(desktop)));
+        Some(mirroring)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = desktop;
+        None
+    }
+}
+
+/// iPhone Use's Bluetooth keyboard and pointer (a Mac's classic HID device); None elsewhere.
+pub fn iphone_bluetooth() -> Option<Arc<dyn crate::iphone_bluetooth::Backend>> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(Arc::new(macos::iphone_bluetooth::MacBluetooth::new()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}

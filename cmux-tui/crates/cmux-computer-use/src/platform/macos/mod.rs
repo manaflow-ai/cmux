@@ -16,6 +16,8 @@ mod cgwindows;
 mod displays;
 mod idle;
 mod input;
+pub mod iphone_bluetooth;
+pub mod iphone_mirroring;
 mod key_focus;
 mod keymap;
 mod locked_keys;
@@ -39,6 +41,7 @@ use ax::{Ax, ElementCache};
 use cgwindows::CgWindow;
 
 pub use idle::person_activity;
+pub use iphone_mirroring::MacMirroring;
 pub use overlay::{cursor_overlay, run_with_app};
 
 pub struct MacDesktop {

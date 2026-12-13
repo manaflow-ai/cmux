@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+pub const ir_sha256 = "1e3c7bbeb3aa711c9d4a5ffa3b3ed2a33a7f929baaec67b74a8d35ae2cfeaf4d";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -30,6 +30,7 @@ pub const AgentPresenceActivity = enum {
     running,
     browsing,
     computer_use,
+    phone_use,
     waiting,
 
     pub fn fromWire(value: []const u8) !@This() {
@@ -39,6 +40,7 @@ pub const AgentPresenceActivity = enum {
         if (std.mem.eql(u8, value, "running")) return .running;
         if (std.mem.eql(u8, value, "browsing")) return .browsing;
         if (std.mem.eql(u8, value, "computer_use")) return .computer_use;
+        if (std.mem.eql(u8, value, "phone_use")) return .phone_use;
         if (std.mem.eql(u8, value, "waiting")) return .waiting;
         return error.UnknownEnumValue;
     }
@@ -51,6 +53,7 @@ pub const AgentPresenceActivity = enum {
             .running => "running",
             .browsing => "browsing",
             .computer_use => "computer_use",
+            .phone_use => "phone_use",
             .waiting => "waiting",
         };
     }

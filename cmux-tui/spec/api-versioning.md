@@ -59,6 +59,7 @@ both is allowed when they name the same revision.
 | Version | Revision | What changed |
 | --- | --- | --- |
 | `2026-11-24` | 12 | The first dated version: the protocol as of this promise. |
+| `2026-12-10` | 13 | `agent-presence-changed` `activity` can be `phone_use` (an agent driving a phone); a client pinned earlier gets `computer_use` there. |
 
 ## Adding a version
 
