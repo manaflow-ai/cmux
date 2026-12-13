@@ -102,14 +102,34 @@ struct SidebarBackgroundChangeCalmTests {
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = nil }
 
-        // Move to Top from the sidebar: the direct intent marks the sidebar, its daemon change arrives after.
+        // Move to Top from the palette: the user's run marks the sidebar, its change arrives after.
+        model.noteUserIntent()
+        model.sections = Self.reordered(start, [3, 0, 1, 2])
+        sidebar.renderNow()
+
+        #expect(!Self.rowMotion(in: sidebar.list).isEmpty, "the user's own Move to Top did not move its rows")
+    }
+
+    @Test(.enabled("needs an awake display and animations on, or every change snaps anyway") {
+        await SidebarInsertWhileDisplayAsleepTests.animatesHere()
+    })
+    func aDirectSidebarReorderTheUserAskedForStillMoves() throws {
+        let start = Self.sections([1, 2, 3, 4])
+        let model = SidebarModel(sections: start)
+        let (sidebar, window) = Self.sidebar(model, onScreen: true)
+        defer { window.close() }
+        try #require(window.screen != nil)
+        sidebar.list.pointerIsOverList = { _ in false }
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+
         model.onIntent = { _ in }
         let moved = try #require(start[0].workspaces.last?.id)
         model.send(.reorder([moved], to: DropPosition(section: start[0].id, index: 0)))
         model.sections = Self.reordered(start, [3, 0, 1, 2])
         sidebar.renderNow()
 
-        #expect(!Self.rowMotion(in: sidebar.list).isEmpty, "the user's own Move to Top did not move its rows")
+        #expect(!Self.rowMotion(in: sidebar.list).isEmpty, "the direct sidebar Move to Top did not move its rows")
     }
 
     @Test func aChangeNobodyAskedForWaitsWhileThePointerIsOverTheRows() throws {
