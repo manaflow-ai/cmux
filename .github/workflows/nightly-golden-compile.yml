@@ -64,6 +64,9 @@ jobs:
       result: ${{ steps.compile.outcome }}
       diagnostic: ${{ steps.diagnostic.outputs.line }}
     env:
+      CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+      CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+      CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       GH_TOKEN: ${{ github.token }}
@@ -211,7 +214,7 @@ jobs:
           name: golden-release-manifest
           path: ${{ runner.temp }}/golden-release-manifest.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7  # retention-class: publish
       # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
       # controller prefers the Mac whose kept golden tree is nearest the next job's commit (12 s at most).
       - name: Mark the warm golden tree
@@ -270,7 +273,42 @@ jobs:
             echo "::error title=Invalid golden compile commit::The compile output must match the requested commit SHA"
             exit 1
           fi
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out scripts/ci from the host's git mirror
+        id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          sparse: scripts/ci
+          keep-git: true
+          persist-credentials: false
+      - name: Drop a partial mirror checkout before falling back
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror.outputs.served != 'true'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -326,3 +364,9 @@ jobs:
           # push_ref and its PATCH fallback write the ref as the App first (Workflows write), github.token second.
           GH_APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
         run: python3 -I scripts/ci/nightly_golden.py advance-ref --sha "$BUILD_SHA"
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi

@@ -531,6 +531,38 @@ finally: os.close(fd)
 PY
 }
 
+# side_manifest PID: ROOT/NAME/side-copy.json, what launched the copy: the checkout it serves, the agent session that
+# launched it, its pid and its dev server port, so a cleanup pass can quit a copy whose checkout is gone and whose
+# session has ended: without it, copies with no web-slot/dev-server.tree ran for hours after their checkouts were
+# removed. The checkout is CMUX_SIDE_CHECKOUT, else the
+# try_repo `cmux app try` recorded in hot-verify.json, else the git top level of the caller's folder.
+side_manifest() {
+  local checkout="${CMUX_SIDE_CHECKOUT:-}"
+  [[ -n "$checkout" ]] || checkout="$(python3 -I -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("try_repo") or "")
+except Exception: print("")' "$dir/hot-verify.json" 2>/dev/null || true)"
+  [[ -n "$checkout" ]] || checkout="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  python3 -I - "$dir/side-copy.json" "$name" "$1" "$checkout" "$dir/web-slot/dev-server.tree" <<'PY' 2>/dev/null || true
+import json, os, sys, time
+path, name, pid, checkout, tree = sys.argv[1:6]
+session = next((os.environ[k] for k in ("CMUX_AGENT_ID", "ACPMUX_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
+                if os.environ.get(k)), "")
+port = None
+try:
+    t, _, p = open(tree, encoding="utf-8").read().strip().rpartition(":")
+    port = int(p) if p.isdigit() else None
+    checkout = checkout or t
+except OSError:
+    pass
+doc = {"schema": 1, "instance": name, "pid": int(pid), "checkout": os.path.realpath(checkout) if checkout else "",
+       "session": session, "port": port, "launched_at": int(time.time())}
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write(json.dumps(doc, sort_keys=True) + "\n")
+os.replace(tmp, path)
+PY
+}
+
 # Ends this copy's park display: the pid park_start recorded, only while it is still a park display.
 park_stop() {
   local pid
@@ -854,6 +886,7 @@ PY
     [[ -n "$launched" ]] || { park_stop; die "$name did not start"; }
     echo "$launched" >"$dir/pid"
     side_log launch "pid=$launched" "placement=$placement"
+    side_manifest "$launched"
     if [[ -n "$budget" ]]; then
       "$budget" record --name "$name" --kind side --app "$app" --pid "$launched" \
         --stop-argv "[\"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")\", \"stop\", \"$name\"]" \
