@@ -75,6 +75,16 @@ class NodeOptions(unittest.TestCase):
                 # The loader of the job's JavaScript action steps finds its copy.
                 self.assertEqual(hook.read_bytes(), (LOG / "fetch_hook.cjs").read_bytes())
 
+    def test_bootstrap_download_list_carries_the_hook(self) -> None:
+        # A job whose checkout lacks env.sh (a workflow's BASH_ENV fetches the files at GITHUB_SHA) must fetch the
+        # hook too, or its JavaScript action steps find no file where the loader looks (cmux#81676 review F2).
+        bad = []
+        for wf in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            text = wf.read_text()
+            if "api_call_log/$x" in text and "fetch_hook.cjs" not in text.split("api_call_log/$x")[0].rsplit("for x in", 1)[-1]:
+                bad.append(wf.name)
+        self.assertEqual(bad, [], "BASH_ENV download list lacks fetch_hook.cjs")
+
     def test_step_children_inherit_no_ci_hook(self) -> None:
         # cmux#81676: a --require of the CI hook in a bash step's NODE_OPTIONS reached the campfire and omp
         # session-start hooks, which persisted it as the agent's resume environment.
