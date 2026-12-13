@@ -184,7 +184,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
             : null;
         const topLevelTool =
           chevron.matches(".cv-tool__chevron") &&
-          tool?.matches(".cv-tool") === true &&
+          tool?.matches(".cv-tool[data-tool-id]") === true &&
           tools?.matches(".cv-tools") === true &&
           tools.parentElement?.matches(".acpmux-row") === true;
         let row: Element = chevron;
