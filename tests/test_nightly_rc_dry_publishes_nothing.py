@@ -458,6 +458,16 @@ class RcVersionLookingTestLanePublishesNothing(RcDryRunPublishesNothing):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcVersionBranchStillPublishes(unittest.TestCase):
+    def test_intel_dry_input_takes_precedence_over_a_publishing_ref(self) -> None:
+        for branch in ("main", "nightly-next", "rc/v2.0.1"):
+            with self.subTest(branch=branch):
+                out = decide_outputs(f"refs/heads/{branch}", "intel")
+                self.assertEqual(out["track"], "rc")
+                self.assertEqual(out["rc_dry_run"], "true")
+                self.assertEqual(out["should_publish"], "false")
+                self.assertEqual(out["environment"], "")
+                self.assertIn("x86_64", json.loads(out["variants"]))
+
     def test_rc_version_branches_publish_the_rc_channel(self) -> None:
         for ref in ("refs/heads/rc/v2.0.1", "refs/heads/rc/v2.1.0-beta.1"):
             with self.subTest(ref=ref):
@@ -533,12 +543,37 @@ class RcTuiDispatchConcurrencyTests(unittest.TestCase):
         for branch, event, dry in (("feat-cmux-next", "workflow_dispatch", "intel"),
                                    ("lane/example", "workflow_dispatch", "intel"),
                                    ("rc-dry/intel-check", "workflow_dispatch", ""),
-                                   ("rc-dry/intel-check", "push", ""), ("rc/dry/test", "push", "")):
+                                   ("rc-dry/intel-check", "push", ""), ("rc/dry/test", "push", ""),
+                                   ("rc/tui-reuse-x86-64-only", "push", ""), ("rc/v2-test", "workflow_dispatch", ""),
+                                   ("rc/v2.0.1", "workflow_dispatch", "intel")):
             context = {"github.ref": f"refs/heads/{branch}", "github.event_name": event, "inputs.rc_dry": dry,
+                       "needs.tree-preflight.outputs.rc_version_ref": "true" if branch == "rc/v2.0.1" else "",
                        "github.repository": "manaflow-ai/cmux"}
             for name, condition in gates.items():
                 with self.subTest(branch=branch, event=event, gate=name):
                     self.assertIs(Evaluator(lambda key: context.get(key, U)).evaluate(strip_expr(condition)), False)
+
+    def test_rc_channel_gates_follow_the_versioned_branch_decision(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        preflight = jobs["tree-preflight"]
+        self.assertEqual(preflight["outputs"]["rc_version_ref"], "${{ steps.rc-version.outputs.versioned }}")
+        script = next(step["run"] for step in preflight["steps"] if step.get("id") == "rc-version")
+        for branch in ("rc/v2.0.1", "rc/v2.1.0-beta.1", "rc/v2-test", "rc/dry/test", "rc/test"):
+            ref = f"refs/heads/{branch}"
+            with self.subTest(branch=branch), tempfile.NamedTemporaryFile() as output:
+                subprocess.run(["bash", "-euc", script], check=True,
+                               env={**os.environ, "GITHUB_REF": ref, "GITHUB_OUTPUT": output.name})
+                versioned = output.read().decode().strip().removeprefix("versioned=")
+                publish = decide_outputs(ref)["should_publish"] == "true"
+                self.assertEqual(versioned == "true", publish)
+                context = {"github.ref": ref, "github.event_name": "push", "inputs.rc_dry": "",
+                           "github.repository": "manaflow-ai/cmux", "needs.tree-preflight.result": "success",
+                           "needs.tree-preflight.outputs.rc_version_ref": versioned,
+                           "needs.verify-publish.result": "success", "needs.publish-tree-tested.result": "success"}
+                for name in ("point-mac-live-channel", "request-nightly-next"):
+                    self.assertIn("tree-preflight", jobs[name]["needs"])
+                    self.assertIs(Evaluator(context.get).evaluate(strip_expr(jobs[name]["if"])), publish, name)
 
     def test_normal_dispatch_can_still_publish_mac_live(self) -> None:
         path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
