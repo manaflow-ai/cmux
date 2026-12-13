@@ -10,6 +10,8 @@ import os
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,6 +105,45 @@ class Allowed(unittest.TestCase):
                        {"GITHUB_WORKFLOW_REF": "x/.github/workflows/stable-next.yml@refs/heads/x"},
                        {"GITHUB_HEAD_REF": "promote-1"}, {"CMUX_OOPS_STRICT": "1"}, {"GITHUB_ACTIONS": ""}):
             self.assertFalse(isolate.allowed({**PR, **change})[0], change)
+
+
+class PageBuilder(unittest.TestCase):
+    def test_strict_build_reaches_bundler_without_the_ci_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            checkout = Path(temp)
+            script = checkout / "scripts/cmux-next/build-pages-web.sh"
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / "scripts/cmux-next/build-pages-web.sh", script)
+            version_check = checkout / "scripts/check-webviews-bun-version.sh"
+            version_check.write_text("#!/bin/sh\nexit 0\n")
+            version_check.chmod(0o755)
+            (checkout / "webviews/node_modules").mkdir(parents=True)
+            (checkout / "webviews/src").symlink_to(ROOT / "webviews/src", target_is_directory=True)
+            bun = checkout / "bun"
+            bun.write_text(
+                '#!/bin/sh\n'
+                'case "$1" in\n'
+                '  scripts/pages/bundle.mjs) echo "bundling $*"; exit 42 ;;\n'
+                '  scripts/gen-github-refs-wasm.mjs) exit 0 ;;\n'
+                '  *) exit 2 ;;\n'
+                'esac\n'
+            )
+            bun.chmod(0o755)
+            env = {**os.environ, "PATH": f"{checkout}{os.pathsep}{os.environ['PATH']}",
+                   "CMUX_WEB_BUNDLES_PREPARED": "1"}
+            for actions, event in (("", ""), ("true", "workflow_dispatch"), ("true", "pull_request")):
+                with self.subTest(actions=actions, event=event):
+                    result = subprocess.run(
+                        ["sh", str(script), "--check"],
+                        env={**env, "GITHUB_ACTIONS": actions, "GITHUB_EVENT_NAME": event},
+                        capture_output=True, text=True, timeout=20,
+                    )
+                    if event == "pull_request":
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn("lay the CI scripts overlay before building pages", result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 42, result.stderr)
+                        self.assertIn("bundling scripts/pages/bundle.mjs", result.stdout)
 
 
 class Attribute(unittest.TestCase):
