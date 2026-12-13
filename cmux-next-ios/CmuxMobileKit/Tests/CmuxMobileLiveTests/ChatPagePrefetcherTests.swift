@@ -84,18 +84,33 @@ import Testing
             return .object(reply)
         }
 
+        /// The read-aheads this rig made: each ends with the rig, so a loop still resting or
+        /// reading when its test returns asks nothing of a rig that is gone.
+        private var made: [ChatPagePrefetcher] = []
+
+        isolated deinit {
+            for ahead in made { ahead.forget() }
+        }
+
         func prefetcher() -> ChatPagePrefetcher {
-            ChatPagePrefetcher(
+            let ahead = ChatPagePrefetcher(
                 cache: cache, readerBytes: 256 * 1024,
-                request: { [unowned self] in try await self.page(before: $0, maxBytes: $1) },
-                conditions: { [unowned self] in self.conditions },
-                rest: { [unowned self] in
-                    self.time += $0
-                    self.rests += 1
-                    self.onRest?(self)
+                request: { [weak self] before, maxBytes in
+                    guard let self else { throw CancellationError() }
+                    return try await self.page(before: before, maxBytes: maxBytes)
+                },
+                conditions: { [weak self] in self?.conditions ?? ChatPrefetchConditions() },
+                rest: { [weak self] duration in
+                    if let self {
+                        self.time += duration
+                        self.rests += 1
+                        self.onRest?(self)
+                    }
                     await Task.yield()
                 },
-                now: { [unowned self] in self.time })
+                now: { [weak self] in self?.time ?? .zero })
+            made.append(ahead)
+            return ahead
         }
 
         /// The wire size of each page asked for, in order (the records each ask returned).
@@ -362,7 +377,8 @@ import Testing
     /// A Mac from before `logStamp`: the chat is never attached here, so the reader's pages come
     /// from the Mac as they always did and nothing is written.
     @Test func anOlderMacIsReadAsBefore() async throws {
-        let rig = Rig(turns: 100)
+        // More than one reader's page (256 KiB) of history, so the page says older records exist.
+        let rig = Rig(turns: 100, answerBytes: 6000)
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         rig.saysStamp = false
         let ahead = rig.prefetcher()
