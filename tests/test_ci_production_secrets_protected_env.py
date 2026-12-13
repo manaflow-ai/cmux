@@ -107,7 +107,8 @@ def main():
                 # release-next only for branch nightly-next, release otherwise. decide's
                 # github-script lives in scripts/ci/nightly-steps/decide.cjs (#73996), so read
                 # the workflow with its moved steps put back inline.
-                nightly_rules = nightly_text()
+                # Line by line without indent: the inlined module sits under its step's `script: |`.
+                nightly_rules = "\n".join(line.strip() for line in nightly_text().splitlines())
                 _check(any(rule in nightly_rules for rule in NIGHTLY_TRACK_ENVIRONMENT_RULES),
                        f"{name} {job} environment is release except release-next for nightly-next")
                 continue
