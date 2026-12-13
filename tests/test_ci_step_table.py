@@ -553,6 +553,15 @@ class NightlyGateTest(unittest.TestCase):
         cls.callees = pr_router.load_manifest()
         cls.affected = ("cheap", head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
 
+    @staticmethod
+    def reading_parts(paths):
+        # python-tests-reading-changes-1..4 route on the reads the laid router derives (scripts/ci/focused_tests.py,
+        # its own detector tests/test_python_tests_reading_changes.py). The tip's router counts the folders a test
+        # lists with `git ls-files -- DIRS` (#81989) and ci-stable's may not yet, so a scripts/ path routes the parts
+        # under one and not the other: these expectations take the parts from the router that is laid, not a copy.
+        t = ci_steps.load()
+        return [n for n in ci_steps.nightly_gate_steps(t, paths) if n.startswith("python-tests-reading-changes-")]
+
     def landing(self, files, decided=None):
         event = {"action": "synchronize", "pull_request": {
             "draft": False, "labels": [{"name": "ready-to-land"}],
@@ -740,9 +749,10 @@ class NightlyGateTest(unittest.TestCase):
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
         # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
-        start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes",
-                 "shell-no-here-strings"]
+        sh = "scripts/cmux-next/generate-third-party-notices.sh"
+        start, why, (jobs, only) = self.landing([sh])
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", *self.reading_parts([sh]),
+                 "shell-guards-reading-changes", "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
 
@@ -869,7 +879,7 @@ class NightlyGateTest(unittest.TestCase):
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["rust-notices", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "shell-guards-reading-changes", "phone-speed-icount"]
-                            }.get(path, ["phone-speed-icount"])
+                            }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
 
     def test_phone_speed_does_not_depend_on_the_nightly_mirror_switch(self) -> None:
@@ -1997,7 +2007,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks", "wire-manifest-current"}  # wire-manifest-current: the manifest snapshot tests on the PR that changes a protocol (#81431 merged a stale spec/wire/acpmux.json); #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks", "wire-manifest-current", "acpmux-protocol-ir-landing"}  # acpmux-protocol-ir-landing: the protocol IR check on the PR that moves a JsonSchema type (#77179 merged a stale spec/acpmux-protocol.json); wire-manifest-current: the manifest snapshot tests on the PR that changes a protocol (#81431 merged a stale spec/wire/acpmux.json); #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
@@ -4351,7 +4361,7 @@ class BaseLinuxShards(unittest.TestCase):
         coalesce = wf["jobs"]["coalesce"]
         self.assertEqual(coalesce["uses"], "./.github/workflows/base-coalesce.yml")
         self.assertEqual(coalesce["with"]["key"], "cmux-next-base-linux")
-        self.assertEqual(coalesce["with"]["hold_minutes"], 30)
+        self.assertEqual(coalesce["with"]["hold_minutes"], 20)
         self.assertIn("CMUX_NEXT_BASE_LINUX_COALESCE", coalesce["with"]["no_coalesce"])
 
         linux = wf["jobs"]["linux"]

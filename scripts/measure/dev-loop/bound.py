@@ -112,6 +112,9 @@ def judge(loop: dict) -> dict:
         **({"first_exec": loop["first_exec"]} if loop.get("first_exec") else {}),
         **({"reload_uncovered_p50_ms": unc} if (unc := (loop.get("summary_p50_ms") or {}).get("reload_uncovered_by_process"))
            else {}),
+        **({"reload_uncovered_cpu_p50_ms": busy, "reload_uncovered_wall_p50_ms": (loop.get("summary_p50_ms") or {}).get("reload_uncovered"),
+            "reload_uncovered_idle_p50_ms": (loop.get("summary_p50_ms") or {}).get("reload_uncovered_idle")}
+           if (busy := (loop.get("summary_p50_ms") or {}).get("reload_uncovered_cpu")) else {}),
     }
 
 
@@ -209,6 +212,11 @@ def main(argv: list[str]) -> int:
             if r.get("reload_uncovered_p50_ms"):
                 print(f"DLC-UNCOVERED {n}: " + json.dumps(dict(list(r["reload_uncovered_p50_ms"].items())[:16]),
                                                           separators=(",", ":")))
+            # The same time by who used CPU in it, and how much of it nothing under reload.sh worked (idle): the
+            # newest-live names above credit a lingering helper or a wrapper's heartbeat subshell with every quiet moment.
+            if r.get("reload_uncovered_cpu_p50_ms"):
+                print(f"DLC-UNCOVERED-CPU {n}: wall {r.get('reload_uncovered_wall_p50_ms')} idle {r.get('reload_uncovered_idle_p50_ms')} "
+                      + json.dumps(dict(list(r["reload_uncovered_cpu_p50_ms"].items())[:16]), separators=(",", ":")))
             if r.get("first_exec"):
                 fe = {k: v for k, v in r["first_exec"].items() if k != "segments"}
                 print(f"DLC-FIRST-EXEC {n}: " + json.dumps(fe, separators=(",", ":")))
