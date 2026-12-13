@@ -124,7 +124,13 @@ fn read_file_with_event(
     prev: Option<&FileState>,
     changed: bool,
 ) -> io::Result<FileRead> {
-    let stamp = FileStamp::of(&fs::metadata(path)?);
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        // No session file remains at this path. Do not open directories, FIFOs, or devices:
+        // an explicit event removes their cached entry without blocking on a special file.
+        return Err(io::Error::new(io::ErrorKind::NotFound, "not a regular session file"));
+    }
+    let stamp = FileStamp::of(&metadata);
     let changed_prev = if changed {
         prev.cloned().map(|mut prev| {
             prev.kept = None;
