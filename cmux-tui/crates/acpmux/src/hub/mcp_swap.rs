@@ -327,6 +327,6 @@ fn end_shadowed(pid: u32, argvs: &[Vec<String>]) -> usize {
     ended
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "mcp_swap_tests.rs"]
 mod tests;
