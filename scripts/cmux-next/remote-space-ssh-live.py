@@ -236,6 +236,13 @@ def note(what, **evidence):
     steps.flush()
 
 
+def link_event(kind, **evidence):
+    """One step that changes the link (an ssh ended, a relaunch, a disconnect, a host daemon ended): trace_summary.py
+    pairs each late reply with the last of these before it."""
+    steps.write(json.dumps({"t": time.time(), "link_event": kind, **evidence}, default=str) + "\n")
+    steps.flush()
+
+
 def rpc(method, params=None, timeout=60):
     try:
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -637,6 +644,7 @@ def launch_app(log_name):
 
 app = launch_app("app.log")
 APP_PIDS = []  # an earlier launch's pid (R13 relaunches): app-unified.log reads every launch
+CARRIER_STATE_DIRS = set()  # each host link carrier's --state-dir (its client.log): carrier-client.log at the end
 RUN_STARTED = time.strftime("%Y-%m-%d %H:%M:%S")  # the start of app-unified.log
 safe_print(f"app pid {app.pid}, port {PORT}, out {opts.out}", flush=True)
 procs = {}
@@ -917,6 +925,7 @@ def link_ssh(tree):
     """The ssh processes of this run's host link in `tree` (children of a `remote connect` carrier of HOST_SESSION),
     with their carrier, as [(carrier, ssh)]: each row is (pid, ppid, args)."""
     carriers = {r[0]: r for r in tree if " remote connect " in f" {r[2]} " and opts.host in r[2] and f" --session {HOST_SESSION} " in f" {r[2]} "}
+    CARRIER_STATE_DIRS.update(m.group(1) for m in (re.search(r" --state-dir (.+?) --[a-z]", r[2]) for r in carriers.values()) if m)
     return [(carriers[r[1]], r) for r in tree if r[1] in carriers and "/ssh" in r[2].split()[0]]
 
 
@@ -993,6 +1002,7 @@ def held_link(label, during):
                     pass
         return bool(found)
     os.kill(ssh_proc[0], 15)
+    link_event("ssh ended", label=label, pid=ssh_proc[0])
     result, holding = None, threading.Event()
 
     def keep_holding():  # every retry the app starts while `during()` runs is held too
@@ -1078,6 +1088,7 @@ def drop_carrier(label, after=None):
         raise RuntimeError(f"{label}: no ssh process of the link under the app")
     dropped = time.time()
     os.kill(ssh_proc[0], 15)
+    link_event("ssh ended", label=label, pid=ssh_proc[0])
     did = after() if after else None
     after_kill = link_state()
     back = probe_back(dropped)
@@ -1150,6 +1161,7 @@ def outage():
     S["chat_working_at_drop"] = chat_state(S["chat_pane"]).get("isWorking") if S.get("chat_pane") else None
     dropped = S["dropped"] = time.time()
     os.kill(ssh_proc[0], 15)
+    link_event("ssh ended", label="T5", pid=ssh_proc[0])
     down = wait(lambda: not linked() and machine(), "the link leaves connected", 20)
     down_at = time.time()
     if S.get("browser"):
@@ -2057,6 +2069,7 @@ def t5_summary():
 def offline():
     row = machine() or {}
     act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
+    link_event("disconnect")
     gone = wait(lambda: not linked(), "offline", 30)
     note("remote.disconnect takes the host offline", ok=bool(gone), machine=machine())
     if S.get("browser"):  # the browser lane ran (not with --lanes reconnect)
@@ -2085,6 +2098,7 @@ def offline():
     if linked():
         note("the refused Cmd-N reconnected the host the person disconnected (daemonOrWait starts the wait)", machine=machine())
         act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
+        link_event("disconnect")
         wait(lambda: not linked(), "offline again", 30)
     all_before = set(workspaces())
     code, out, err = cli(["action", "run", "space.newWorkspace", "--space", S["space"], "--wait"])
@@ -2098,6 +2112,7 @@ def offline():
     if linked():
         note("the CLI's space.newWorkspace reconnected the host the person disconnected", machine=machine())
         act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
+        link_event("disconnect")
         wait(lambda: not linked(), "offline again", 30)
     all_before = set(workspaces())
     in_space = act("space.newWorkspace", {"space": S["space"]})
@@ -2194,10 +2209,12 @@ def relaunch(log_name, windows, between=None):
     except subprocess.TimeoutExpired:
         return "the app did not quit in 60 s"
     APP_PIDS.append(app.pid)
+    link_event("app quit", pid=app.pid)
     if between:
         between()
     app = launch_app(log_name)
     APP_PIDS.append(app.pid)
+    link_event("app launched", pid=app.pid)
     S["app_log"] = log_name
     if not wait(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), "app socket after the relaunch", 180):
         return "no socket after the relaunch"
@@ -2232,6 +2249,7 @@ def relaunch_offline():
     windows = [w.get("id") for w in rpc("debug.windows").get("windows") or [] if w.get("space") == S["space"]]
     row = machine() or {}
     act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
+    link_event("disconnect")
     if not wait(lambda: not linked(), "offline before the quit", 30):
         return record("reconnect", "R13", "UNVERIFIED", why="the host stayed connected after remote.disconnect")
     # rs-int-14 and -15: the host connected again after the relaunch. Its saved connect flag says why (the app's own
@@ -2719,6 +2737,7 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
                 f"t=$(tail -n 1 {shlex.quote(files['truth'])}); kill \"$p\" && echo KILLED && echo \"$t\" && sleep 0.5 && "
                 f"touch {shlex.quote(files['pause'])} && tail -n 1 {shlex.quote(files['truth'])}")
         killed = ssh(f"sh -c {shlex.quote(kill)}", timeout=30).splitlines()
+        link_event("host daemon ended", pid=daemon_pid)
         if not killed or killed[0] != "KILLED" or len(killed) < 3 or not (killed[1].isdigit() and killed[2].isdigit()):
             return record("reconnect", "R15", "UNVERIFIED", why="the daemon was not ended (its argv changed, or the kill failed)",
                           pid=daemon_pid, argv=argv, reply=killed)
@@ -2852,7 +2871,13 @@ finally:
         with open(os.path.join(opts.out, "app-stream-trace.log"), "w") as f:
             f.write(trace)
     with open(os.path.join(opts.out, "host-client.log"), "w") as f:  # the host's link streams (loopback opens, closes)
-        f.write(ssh("tail -n 600 ~/.local/state/cmux-tui/client.log 2>/dev/null; true", timeout=60) + "\n")
+        f.write(ssh("tail -n 4000 ~/.local/state/cmux-tui/client.log 2>/dev/null; true", timeout=60) + "\n")
+    # The host binary the forward ran in: its version and the splice commands it knows (the forward path's evidence).
+    host_exes = sorted({h.get("exe") for h in hop_log() if str(h.get("exe") or "").startswith("/")} or {"$HOME/.local/bin/cmux-tui"})
+    with open(os.path.join(opts.out, "host-binary.txt"), "w") as f:
+        for exe in host_exes:
+            f.write(f"== {exe}\n" + ssh(f"{exe} --version 2>&1 | head -n 2; grep -aoE 'loopback-splice(-v2)?' {exe} | sort | uniq -c; true",
+                                         timeout=60) + "\n")
     with open(os.path.join(opts.out, "host-slow-requests.txt"), "w") as f:
         f.write(ssh("find ~ -maxdepth 7 -name slow-requests.jsonl -mmin -360 "
                     "-exec sh -c 'for f; do echo \"== $f\"; tail -n 120 \"$f\"; done' sh {} + 2>/dev/null; true", timeout=90) + "\n")
@@ -2860,12 +2885,31 @@ finally:
         ssh(f"rm -f {HARNESS_FILE}")
     if not opts.keep_host_files:
         ssh(f"rm -rf {REMOTE_DIR}")
+    link_ssh(descendants(app.pid))  # the carrier still running: its --state-dir
     rpc("action.run", {"action": "quitEndSessions"})
     try:
         app.wait(timeout=30)
     except subprocess.TimeoutExpired:
         app.kill()  # the exact PID this script started
         app.wait()
+    # The carriers' client logs (after the quit, so their last lines are written) and the run's trace summary.
+    with open(os.path.join(opts.out, "carrier-client.log"), "w") as f:
+        for folder in sorted(CARRIER_STATE_DIRS):
+            for name in ("client.log.1", "client.log"):
+                path = os.path.join(folder, name)
+                if os.path.exists(path):
+                    with open(path, errors="replace") as log:
+                        f.write(f"== {path}\n" + log.read())
+    try:
+        sys.path.insert(0, os.path.join(HERE, "remote-space-proof"))
+        import trace_summary
+        summary = trace_summary.summarize(opts.out)
+        with open(os.path.join(opts.out, "trace-summary.json"), "w") as f:
+            json.dump(summary, f, indent=1, default=str)
+        for line in trace_summary.report(summary):
+            safe_print(line, flush=True)
+    except Exception as error:  # noqa: BLE001 - the summary never hides the verdicts below
+        safe_print(f"TRACE summary failed: {error!r}", flush=True)
     teardown.end()
 
 RAN = {"reconnect": {"R15": LANES["reconnect"]["R15"]}} if opts.lanes == "r15" else LANES if opts.lanes == "all" else {  # the checks this run judges
