@@ -58,6 +58,13 @@ test("a Preview follows the stable model of its tier and generation", () => {
   ]);
 });
 
+test("a promoted Gemini model is ranked with the visible rows", () => {
+  expect(newestFirstInPlaces(["Gemini 3 Pro", "Gemini 3 Flash"], ["Gemini 4 Flash"], name)).toEqual({
+    shown: ["Gemini 4 Flash", "Gemini 3 Pro"],
+    more: ["Gemini 3 Flash"],
+  });
+});
+
 test("Claude's and OpenAI's menus keep their order", () => {
   const claude = ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2"];
   const codex = ["GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-6.1 Luna", "GPT-6.2 Astra"];
@@ -65,6 +72,6 @@ test("Claude's and OpenAI's menus keep their order", () => {
   expect(newestFirst(codex, name)).toBe(codex);
   expect(newestFirstInPlaces(codex, ["GPT-5.6", "GPT-6 Sol"], name)).toEqual({
     shown: codex,
-    more: ["GPT-6 Sol", "GPT-5.6"],
+    more: ["GPT-5.6", "GPT-6 Sol"],
   });
 });
