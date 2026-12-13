@@ -492,7 +492,15 @@ def refresh(repo: Path, hook_dir: Path, commit: str) -> str | None:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return "pre-push: an install of the hooks is running; this push runs the checks copy it has."
-        if not stale(repo, hook_dir, commit, tree):  # another push refreshed it while this one waited
+        if ok(repo, "cat-file", "-e", f"{commit}:{OVERLAY_MARKER}"):
+            # A reinstall can move the overlay ref without moving the base commit. Read it again while the
+            # install lock is held so this refresh cannot replace a newer installed copy with its old snapshot.
+            entries = checks_entries(repo, commit, inputs)
+            pairs = copy_pairs(inputs, entries)
+            stamp = stamp_of(commit, pairs, entries)
+            tree = stamp.split()[1]
+            paths = confine_pairs(repo, stage, inputs, pairs)
+        if not stale(repo, hook_dir, commit, tree):
             return None
         # Exactly the pairs the stamp is made from (INPUTS says why each file is there).
         modes = [entries[source][0] for source, _ in pairs]
