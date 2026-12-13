@@ -21,37 +21,39 @@ public enum RemoteLayerUiScene {
     static let developer = RemoteLayerHelperSigner(identifier: "com.example.viewer", teamID: "ABCDE12345", cdhash: String(repeating: "b2", count: 20),
                                                    path: "/Applications/Viewer.app", developer: "Example Software Inc.")
 
-    /// Each pane state, at the size a pane in a split shows it.
+    /// Every pane state, each captioned on the board: the states at the size of a pane in a split, then the new
+    /// states in narrow panes (a three-way split) and in a wide one (a pane alone in a large window).
     private static func states() -> [AnyObject] {
-        let cases: [(String, RemoteLayerPaneSession.Phase, preview: Bool, error: String?)] = [
-            ("Empty: no helper yet", .empty, false, nil),
-            ("Restored: waits for the person", .paused, false, nil),
-            ("Starting", .starting, false, nil),
-            ("Running", .running, false, nil),
-            ("Not responding", .notResponding, false, nil),
-            ("Crashed", .ended(reason: "killed by signal 11 (SIGSEGV)", crashed: true), false, nil),
-            ("Quit", .ended(reason: "exited 0", crashed: false), false, nil),
-            ("Not added", .blocked(.notAdded(local)), false, nil),
-            ("Not signed", .blocked(.notSigned("/Users/you/bin/viewer.sh is a script")), false, nil),
-            ("New build in Preview", .running, true, nil),
-            ("A helper's error", .running, false, "viewer: could not open data.json"),
+        let split = NSSize(width: 520, height: 340), narrow = NSSize(width: 300, height: 280), wide = NSSize(width: 1100, height: 640)
+        let notAdded = RemoteLayerPaneSession.Phase.blocked(.notAdded(local))
+        let notSigned = RemoteLayerPaneSession.Phase.blocked(.notSigned("/Users/you/bin/viewer.sh is a script"))
+        return [
+            board("Every pane state (a pane in a split)", columns: 3, [
+                ("Empty: no helper yet", pane(.empty, size: split)),
+                ("Restored: waits for the person", pane(.paused, size: split)),
+                ("Starting", pane(.starting, size: split)),
+                ("Running", pane(.running, size: split)),
+                ("Not responding", pane(.notResponding, size: split)),
+                ("Crashed", pane(.ended(reason: "killed by signal 11 (SIGSEGV)", crashed: true), size: split)),
+                ("Quit", pane(.ended(reason: "exited 0", crashed: false), size: split)),
+                ("NEW Not added: Add asks on the card", pane(notAdded, size: split)),
+                ("NEW Not signed: nothing to add", pane(notSigned, size: split)),
+                ("NEW A new build in Preview", pane(.running, preview: true, size: split)),
+                ("A helper's error", pane(.running, error: "viewer: could not open data.json", size: split)),
+            ]),
+            board("The new states in narrow panes", columns: 3, [
+                ("Not added", pane(notAdded, size: narrow)),
+                ("Not signed", pane(notSigned, size: narrow)),
+                ("Preview", pane(.running, preview: true, size: narrow)),
+            ]),
+            board("The new states in a wide pane", columns: 1, [
+                ("Not added", pane(notAdded, size: wide)),
+                ("Preview", pane(.running, preview: true, size: wide)),
+            ]),
         ]
-        // The new states in a narrow pane (a three-way split) and a wide one (a pane alone in a large window).
-        let sizes: [(String, RemoteLayerPaneSession.Phase, preview: Bool, NSSize)] = [
-            ("Not added, narrow pane", .blocked(.notAdded(local)), false, NSSize(width: 300, height: 280)),
-            ("Not signed, narrow pane", .blocked(.notSigned("/Users/you/bin/viewer.sh is a script")), false, NSSize(width: 300, height: 280)),
-            ("Preview, narrow pane", .running, true, NSSize(width: 300, height: 280)),
-            ("Not added, wide pane", .blocked(.notAdded(local)), false, NSSize(width: 1100, height: 640)),
-            ("Preview, wide pane", .running, true, NSSize(width: 1100, height: 640)),
-        ]
-        let inSplit: [NSWindow] = cases.map { caption, phase, preview, error in
-            pane(caption, phase, preview: preview, error: error, size: NSSize(width: 560, height: 360))
-        }
-        let sized: [NSWindow] = sizes.map { caption, phase, preview, size in pane(caption, phase, preview: preview, error: nil, size: size) }
-        return inSplit + sized
     }
 
-    private static func pane(_ caption: String, _ phase: RemoteLayerPaneSession.Phase, preview: Bool, error: String?, size: NSSize) -> NSWindow {
+    private static func pane(_ phase: RemoteLayerPaneSession.Phase, preview: Bool = false, error: String? = nil, size: NSSize) -> NSView {
         let pane = RemoteLayerPaneView(frame: NSRect(origin: .zero, size: size))
         // A stand-in for the helper's picture where one would show.
         switch phase {
@@ -61,49 +63,81 @@ public enum RemoteLayerUiScene {
         pane.showPhase(phase, name: "viewer")
         pane.showPreview(preview)
         if let error { pane.showError(error) }
-        return window("Pane: \(caption)", pane)
+        return pane
     }
 
-    /// Each form of the card: who signed the code, who asked, and a new build of an added helper.
+    /// Every form of the card, each over a stand-in of the window it comes in over, at its top trailing corner.
     private static func approvals() -> [AnyObject] {
         let icon = RemoteLayerHelperLook.icon(path: "/System/Applications/Preview.app")
         let cases: [(String, RemoteLayerApprovalRequest)] = [
-            ("A developer's app, you asked", RemoteLayerApprovalRequest(signer: developer, name: "Viewer", changed: false, requester: .person, icon: icon)),
-            ("Built on this Mac, an agent in cmux asked",
+            ("A developer's app (its own icon); you asked", RemoteLayerApprovalRequest(signer: developer, name: "Viewer", changed: false, requester: .person, icon: icon)),
+            ("Built on this Mac; an agent in a cmux terminal asked",
              RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: false, requester: .insideCmux("claude"), icon: nil)),
             ("A program outside cmux asked",
              RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: false, requester: .outsideCmux("node"), icon: nil)),
-            ("A new build of an added helper",
+            ("A new build of an added helper (Show New Build)",
              RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: true, requester: .insideCmux("codex"), icon: nil)),
         ]
-        return cases.map { caption, request in
-            let card = CmuxDialogView(dialog: .standalone(RemoteLayerApprovalPrompt.spec(request), activeLook: CmuxFloatingDialogPanel.appActiveLook,
-                                                          floatsOverApps: true) { _ in })
-            let ground = StandInPicture(frame: .zero)
-            ground.translatesAutoresizingMaskIntoConstraints = false
-            ground.addSubview(card)
-            NSLayoutConstraint.activate([
-                ground.widthAnchor.constraint(equalToConstant: 720),
-                card.topAnchor.constraint(equalTo: ground.topAnchor, constant: 16),
-                card.trailingAnchor.constraint(equalTo: ground.trailingAnchor, constant: -16),
-                card.bottomAnchor.constraint(equalTo: ground.bottomAnchor, constant: -16),
-            ])
-            ground.layoutSubtreeIfNeeded()
-            return window("Approval card: \(caption)", ground)
-        }
+        return [board("The approval card, every form", columns: 2, cases.map { caption, request in (caption, card(request)) })]
     }
 
-    private static func window(_ title: String, _ content: NSView) -> NSWindow {
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    private static func card(_ request: RemoteLayerApprovalRequest) -> NSView {
+        let card = CmuxDialogView(dialog: .standalone(RemoteLayerApprovalPrompt.spec(request), activeLook: CmuxFloatingDialogPanel.appActiveLook,
+                                                      floatsOverApps: true) { _ in })
+        let ground = StandInPicture(frame: .zero)
+        ground.autoresizingMask = []
+        ground.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: ground.topAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: ground.trailingAnchor, constant: -16),
+        ])
+        let size = card.fittingSize
+        ground.frame = NSRect(x: 0, y: 0, width: max(640, size.width + 120), height: size.height + 48)
+        ground.layoutSubtreeIfNeeded()
+        return ground
+    }
+
+    /// One borderless window (the screen never squeezes it) of `items`, each under its caption, `columns` to a row.
+    private static func board(_ title: String, columns: Int, _ items: [(String, NSView)]) -> NSWindow {
+        let pad: CGFloat = 20, gap: CGFloat = 18, captionHeight: CGFloat = 22
+        let rows = stride(from: 0, to: items.count, by: columns).map { Array(items[$0..<min($0 + columns, items.count)]) }
+        let cellWidth = items.map(\.1.frame.width).max() ?? 0
+        let rowHeights = rows.map { row in (row.map(\.1.frame.height).max() ?? 0) + captionHeight }
+        let width = pad * 2 + CGFloat(min(columns, items.count)) * cellWidth + CGFloat(min(columns, items.count) - 1) * gap
+        let height = pad * 2 + captionHeight * 1.5 + rowHeights.reduce(0, +) + CGFloat(rows.count) * gap
+        let content = FlippedBoard(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        content.addSubview(label(title, emphasis: true, frame: NSRect(x: pad, y: pad, width: width - pad * 2, height: captionHeight)))
+        var y = pad + captionHeight * 1.5 + gap / 2
+        for (row, rowHeight) in zip(rows, rowHeights) {
+            for (column, item) in row.enumerated() {
+                let x = pad + CGFloat(column) * (cellWidth + gap)
+                content.addSubview(label(item.0, emphasis: false, frame: NSRect(x: x, y: y, width: cellWidth, height: captionHeight)))
+                item.1.setFrameOrigin(NSPoint(x: x, y: y + captionHeight))
+                content.addSubview(item.1)
+            }
+            y += rowHeight + gap
+        }
+        let window = NSWindow(contentRect: content.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.title = title
         window.isReleasedWhenClosed = false
         window.contentView = content
-        content.layoutSubtreeIfNeeded()
-        window.setContentSize(content.translatesAutoresizingMaskIntoConstraints ? content.frame.size : content.fittingSize)
         window.orderFrontRegardless()
         content.layoutSubtreeIfNeeded()
         return window
     }
+
+    private static func label(_ text: String, emphasis: Bool, frame: NSRect) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = Typography.system(size: emphasis ? TypeScale.title : TypeScale.detail, weight: emphasis ? TypeScale.emphasis : .regular)
+        label.textColor = emphasis ? .labelColor : .secondaryLabelColor
+        label.frame = frame
+        return label
+    }
+}
+
+/// A board laid out from the top.
+private final class FlippedBoard: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// Where a helper's picture would be (a pane's) or the window a card sits over: soft stripes, so states over a
