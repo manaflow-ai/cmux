@@ -3,8 +3,8 @@
 // over the sidebar's rows: "i dont like how it expands upwards, also it looks very bad who keeps on
 // making this bad ? show me variations that it looks better".
 //
-// The shipped card keeps its quick-access list in the card: resting on it opens a scrollable preview
-// over the sidebar's rows, with the full update context available before opening What's New.
+// The in-card preview keeps its quick-access list in the card: resting on it opens a scrollable
+// preview over the sidebar's rows, with the full update context available before opening What's New.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
@@ -92,11 +92,11 @@ describe("the Updated card's changes", () => {
     return host;
   }
 
-  test("the shipped card opens an in-place scrollable preview with the full update context", async () => {
+  test("the in-card preview opens a scrollable preview with the full update context", async () => {
     const { UpdatedCard } = await import("../src/pages/changelog/UpdateSurfaces");
     const { createStrings } = await import("../src/pages/shared/i18n");
     const table = (await import("../src/pages/changelog/generated/strings.json")).default;
-    // Held open, as a full rest on the card would hold it: the shipped look keeps the list in place.
+    // Held open, as a full rest on the card would hold it: opt into the debug in-card look.
     const host = await mount(
       <UpdatedCard
         data={data}
@@ -105,6 +105,7 @@ describe("the Updated card's changes", () => {
         closeButton={false}
         decoration={null}
         hostPointer={true}
+        previewMode="above"
         previewOpen={true}
       />,
     );

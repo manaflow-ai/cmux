@@ -33,7 +33,7 @@ struct UpdatedCardNativeTests {
 
     @Test func theNativeCardScrollsAllChangesInPlaceThenCollapses() async throws {
         _ = NSApplication.shared
-        let restoreLook = UpdatedCardHoverPreviewTests.useShippedPreview()
+        let restoreLook = try UpdatedCardHoverPreviewTests.useInCardPreview()
         defer { restoreLook() }
         let updater = UpdatedCardCurrentBuildNotesTests.updater { _ in nil }
         var notes = UpdatedCardCurrentBuildNotesTests.notes()

@@ -43,16 +43,17 @@ struct UpdatedCardHoverPreviewTests {
 
     static let card = SidebarUpdatedCard(title: "Updated", whatsNewTitle: "What's New", dismissLabel: "Close")
 
-    static func useShippedPreview() -> () -> Void {
+    static func useInCardPreview() throws -> () -> Void {
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register([UpdatedCardPreviewMode.tunable.descriptor])
         let key = UpdatedCardPreviewMode.tunable.key, before = TunableStore.shared.override(key)
-        TunableStore.shared.reset([key])
+        let above = UpdatedCardPreviewMode.above.tunableValue
+        try #require(TunableStore.shared.set(key, above) == above, "the in-card look takes the override")
         return { _ = TunableStore.shared.set(key, before) }
     }
 
     @Test func theOpenPreviewGrowsTheCardUpwardOverTheListWithoutMovingIt() throws {
-        let restoreLook = Self.useShippedPreview()
+        let restoreLook = try Self.useInCardPreview()
         defer { restoreLook() }
         UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightKey)
         UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightsKey)
@@ -135,7 +136,7 @@ struct UpdatedCardHoverPreviewTests {
     /// edge; the rows under that glass light nothing and open no card, and the room the view keeps
     /// past the glass (asked for before the preview opens, or kept while it closes) passes the pointer on.
     @Test func theOpenPreviewsGlassCoversTheRowsUnderItAndOwnsThePointer() throws {
-        let restoreLook = Self.useShippedPreview()
+        let restoreLook = try Self.useInCardPreview()
         defer { restoreLook() }
         UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightKey)
         UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightsKey)
@@ -232,7 +233,7 @@ struct UpdatedCardHoverPreviewTests {
     /// the pointer leave, so it closes the preview and hands the room back, and the card comes back
     /// closed when the slot is its again.
     @Test func aCardHiddenByTheSlotTellsThePageThePointerLeft() throws {
-        let restoreLook = Self.useShippedPreview()
+        let restoreLook = try Self.useInCardPreview()
         defer { restoreLook() }
         UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightKey)
         UserDefaults.standard.removeObject(forKey: SidebarUpdatedCardHost.rememberedHeightsKey)

@@ -806,7 +806,7 @@ async function withSurface(
   try {
     const { mountUpdateSurface } = await import("../src/pages/changelog/surface");
     const host = dom.window.document.getElementById("root")!;
-    expect(dom.window.document.documentElement.hasAttribute("data-cmux-decoration-updated-card-preview")).toBe(false);
+    dom.window.document.documentElement.setAttribute("data-cmux-decoration-updated-card-preview", "above");
     await act(async () => mountUpdateSurface(host, "updated", client));
     await until(() => sizes.length > 0 && pointer !== undefined);
     expect(pointer).toBeDefined();
