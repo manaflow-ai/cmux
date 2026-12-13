@@ -487,8 +487,7 @@ final class CEFPaneHost {
         tab.isCreationPending = true
         add(tab)
         runtime.register(tab, browser: browser)
-        tab.reachedFirstRealPage()
-        tab.settleAdoptedPageBackground()
+        tab.adoptPageBackground()
         tab.replayEarlyEvents()
         // A background window.open's tab has no address yet (its opener's renderer starts the load later): it shows
         // where it goes, loading, from now, so its tab is never made as a blank page ("New Tab", Lawrence 2026-12-02).

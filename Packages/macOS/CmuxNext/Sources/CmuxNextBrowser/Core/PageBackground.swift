@@ -4,7 +4,8 @@ import CmuxNextDesign
 /// The page area of a tab shows the Ghostty theme background
 /// (`Palette.pageBackground`) only before its first real page (a new tab,
 /// loading); after it, a page without a background of its own is white
-/// (the web default), after the document has painted. Chromium starts on
+/// (the web default), popups and moved tabs included (coordinator
+/// decision 2026-09-30, both engines). Chromium starts on
 /// `CefBrowserSettings.background_color` and switches per tab with
 /// `cmux_browser_set_background_color` (fork API 12, which also paints it
 /// in Chromium's contents view, so it survives tab moves and popups).
@@ -22,8 +23,7 @@ nonisolated enum PageBackground {
 
     /// WebKit: whether a new page starts on the theme color: only a tab
     /// cmux opens (a new tab, before its first paint). A page a page opened
-    /// (a popup, target=_blank) takes WebKit's default at once. Chromium
-    /// does the same (`CEFTab.pastFirstRealPage`).
+    /// (a popup, target=_blank) takes WebKit's default at once.
     static func startsWithTheme(openedByPage: Bool) -> Bool { !openedByPage }
 
     /// Chromium's white default, 0xAARRGGBB.

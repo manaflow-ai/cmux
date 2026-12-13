@@ -110,10 +110,7 @@ extension CEFSparePageSuites.CEFSparePageTests {
 nonisolated enum SpareSpy {
     nonisolated(unsafe) static var added: [(anchor: Int32, url: String, activate: Int32, browser: Int32)] = []
     nonisolated(unsafe) static var moved: [(browser: Int32, anchor: Int32)] = []
-    /// Sequence numbers for background setup and window moves. A spare page must be configured before its move can expose a frame.
-    nonisolated(unsafe) static var backgroundSequences: [Int] = []
-    nonisolated(unsafe) static var moveSequences: [Int] = []
-    nonisolated(unsafe) static var sequence = 0
+    nonisolated(unsafe) static var backgroundsBeforeMove: Set<Int32> = []
     nonisolated(unsafe) static var activated: [Int32] = []
     nonisolated(unsafe) static var closed: [Int32] = []
     nonisolated(unsafe) static var loads: [(browser: Int32, url: String)] = []
@@ -152,7 +149,6 @@ nonisolated enum SpareSpy {
         popupAttachAnswer = 1
         windows = [:]
         nextBrowser = 30
-        sequence = 0
         setFrozenAnswer = 1
         moveAnswer = 1
         chromiumTabInNextAdd = nil
@@ -165,8 +161,7 @@ nonisolated enum SpareSpy {
     static func clearRecords() {
         added = []
         moved = []
-        backgroundSequences = []
-        moveSequences = []
+        backgroundsBeforeMove = []
         activated = []
         closed = []
         loads = []
@@ -202,17 +197,16 @@ nonisolated enum SpareSpy {
             return browser
         }
         let tabMove: @convention(c) (Int32, Int32, Int32) -> Int32 = { browser, anchor, _ in
-            SpareSpy.sequence += 1
-            SpareSpy.moveSequences.append(SpareSpy.sequence)
             SpareSpy.moved.append((browser, anchor))
             SpareSpy.log.append("move \(browser)")
             guard SpareSpy.moveAnswer == 1 else { return 0 }
             SpareSpy.windows[browser] = SpareSpy.windows[anchor] ?? 0
             return 1
         }
-        let background: @convention(c) (Int32, UInt32) -> Int32 = { _, _ in
-            SpareSpy.sequence += 1
-            SpareSpy.backgroundSequences.append(SpareSpy.sequence)
+        let background: @convention(c) (Int32, UInt32) -> Int32 = { browser, _ in
+            if !SpareSpy.moved.contains(where: { $0.browser == browser }) {
+                SpareSpy.backgroundsBeforeMove.insert(browser)
+            }
             return 1
         }
         let tabWindowID: @convention(c) (Int32) -> Int32 = { browser in SpareSpy.windows[browser] ?? 0 }

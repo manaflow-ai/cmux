@@ -33,10 +33,7 @@ extension CEFPaneHost {
         // The fork copied the opener's WebAuthn refusal (InheritWebAuthnMode): the person's input takes it back.
         tab.webAuthnRefused = opener?.webAuthnRefused ?? false
         tab.historyActorMarked = opener?.historyActorMarked ?? false // the fork copies it too (API 37)
-        // Chromium may have painted the popup before adoption. Keep the pane
-        // ground until its document background read answers.
-        tab.reachedFirstRealPage()
-        tab.settleAdoptedPageBackground()
+        tab.adoptPageBackground()
         tab.replayEarlyEvents()
         tab.inheritDelegates(from: opener)
         // Chromium made the popup this window's active tab. Show the opener

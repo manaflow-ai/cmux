@@ -85,11 +85,6 @@ extension CEFPaneHost {
                 return
             }
             self.runtime.shim?.loadURL(browser, targetURL)
-            // A URL captured while thawing is already an explicit user load. Its
-            // one-shot retry would issue the same URL twice when the page is slow
-            // to commit, so only the placeholder's own initial load gets a retry.
-            guard deferredURL == nil else { return }
-            let userLoadGeneration = tab.adoptedUserLoadGeneration
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
             // sent to meanwhile: no second load of a page that opened. A one-shot deadline the tab holds, which its
@@ -99,8 +94,7 @@ extension CEFPaneHost {
             check.schedule(after: budget, reason: "adopted page commit check") { @MainActor [weak self, weak tab] in
                 guard let self, let tab, tab.adoptedCommitCheck === check else { return }
                 tab.adoptedCommitCheck = nil
-                guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed,
-                      tab.adoptedUserLoadGeneration == userLoadGeneration, tab.committedURL == nil,
+                guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
                       Self.isSameAddress(tab.state.url, targetURL) else { return }
                 CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
                 self.runtime.shim?.loadURL(browser, targetURL)
