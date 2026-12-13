@@ -1,7 +1,8 @@
 // Name every GitHub API request a Node or Bun process makes, for REST budget attribution (see env.sh).
 //
-// Loaded through NODE_OPTIONS=--require (Node) and BUN_OPTIONS=--preload (Bun) only while env.sh is active, so a
-// `node`, `npx`, `bun` or `bunx` a bash step starts logs its api.github.com calls like Python's (sitecustomize.py) and
+// Loaded into JavaScript action steps (`uses: actions/...`) by the loader in each workflow's NODE_OPTIONS, from
+// $RUNNER_TEMP/api-call-log/js (env.sh copies it there in the first bash step), so those steps log their
+// api.github.com calls like Python's (sitecustomize.py) and
 // gh's (the gh shim) do: one `gh-call` line per response (the format scripts/ci/gh_call_log.py reads) with the method,
 // the path with ids folded and no query string, the X-RateLimit-Resource/Used/Remaining/Reset headers, the script's
 // file name and `tok=`: the first 8 hex digits of the SHA-256 of the credential in the Authorization header, never
