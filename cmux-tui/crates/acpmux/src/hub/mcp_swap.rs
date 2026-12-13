@@ -214,10 +214,12 @@ impl Hub {
             return;
         }
         let errors = answer.get("errors").and_then(Value::as_object);
+        let mut failed = false;
         let mut ends = Vec::new();
         for (name, command, args) in plan.moved {
             if let Some(why) = errors.and_then(|e| e.get(&name)) {
                 tracing::warn!(session = %session.id, server = %name, "mcp_set_servers did not take it: {why}");
+                failed = true;
                 continue;
             }
             tracing::info!(session = %session.id, server = %name, "MCP server moved onto its new registration");
@@ -230,7 +232,9 @@ impl Hub {
             let ended = tokio::task::spawn_blocking(move || end_shadowed(pid, &ends)).await;
             pass.ended += ended.unwrap_or(0);
         }
-        done();
+        if !failed {
+            done();
+        }
     }
 }
 
