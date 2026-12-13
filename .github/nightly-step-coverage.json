@@ -1876,11 +1876,17 @@
         }
       },
       "upload-live-code-modules": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
         "Upload the module outputs beside Apple's wait": {
           "nightly_only": "uploads the module outputs write-once to the nightly-next files from a Linux job while the signer waits on Apple (scripts/ci/publish-nightly-next-r2.py)"
         }
       },
       "publish-live-code-variant": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
         "Publish the variant and its module outputs": {
           "nightly_only": "uploads the notarized variant DMG, the module outputs unless upload-live-code-modules did, and live-code-<commit>.json write-once to the nightly-next files"
         }
