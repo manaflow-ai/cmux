@@ -66,6 +66,11 @@ package nonisolated struct FeedOwnerCall: Sendable {
         return try await Self.read(route, json: text, on: self)
     }
 
+    package func callAndRead(_ route: Route, _ body: [String: Any]) async throws -> [String: Any] {
+        let reply = try await call(route, body)
+        return try Self.read(reply.body)
+    }
+
     @concurrent private static func read(_ route: Route, json text: String, on call: FeedOwnerCall) async throws
         -> sending (status: Int, body: [String: Any]?) {
         let reply = try await call.send(route, json: text)
