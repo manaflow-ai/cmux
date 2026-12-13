@@ -338,6 +338,25 @@ public enum LaneRouting {
     public static var isOn: Bool { UserDefaults.standard.string(forKey: key) == "on" }
 }
 
+/// Where a file's bytes travel (PROTOCOL.md "Lanes", `body`): an attachment on its way up and a
+/// file preview on its way down. With `devswitch.link.bodyRouting` = `on` their channels open
+/// on the lane for large bodies, the last in the tunnel's order: behind keystrokes, the tab on
+/// screen, the Workspaces list and the other chats, and never on the input lane or the tab on
+/// screen's. Off unless set: an ordinary channel on the main stream, as before. A link or a Mac
+/// without the lane opens an ordinary channel either way. Read when a channel opens.
+public enum BodyRouting {
+    public static let key = "devswitch.link.bodyRouting"
+    public static var isOn: Bool { UserDefaults.standard.string(forKey: key) == "on" }
+
+    /// Opens `service`'s channel for a file's bytes on `link`.
+    public static func open(on link: any MacLink, service: String, args: [String: String],
+                            routed: Bool = BodyRouting.isOn) async throws -> any LinkChannel {
+        routed
+            ? try await link.openBodyChannel(service: service, args: args)
+            : try await link.openChannel(service: service, args: args)
+    }
+}
+
 /// A chats channel that gives the open chats an acpmux connection of their own
 /// (``MacLink/openChatsChannel(args:)``). It reads which chats are open from the client's own
 /// `_cmux/open_chats` as it passes.
