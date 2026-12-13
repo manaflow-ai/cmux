@@ -14,6 +14,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -104,7 +105,7 @@ class ProjectChangeBuildsIncrementally(unittest.TestCase):
     def test_no_build_push_does_not_run_disk_admission(self):
         self.changed = [("M", "docs/a.md")]
         loop.start_stopped = lambda p, state, phases: None
-        admission = unittest.mock.Mock()
+        admission = mock.Mock()
         saved = loop.require_disk_room
         loop.require_disk_room = admission
         try:
