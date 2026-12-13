@@ -87,7 +87,8 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
     featureFlags: { pricingWall: false, mobileQR: false },
   });
   const { root, push } = await mount(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  // Splash and Live Tour draw no dot (StepDots, #78786): the dots start at Agents.
+  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(5);
 
   await push(
     makePayload({
@@ -95,13 +96,13 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
     }),
   );
   const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
-  expect(labels.length).toBe(9);
-  expect(labels[4]).toContain("iPhone");
-  expect(labels[7]).toContain("Plans");
+  expect(labels.length).toBe(7);
+  expect(labels[2]).toContain("iPhone");
+  expect(labels[5]).toContain("Plans");
   expect(labels.some((l) => l?.includes("Cloud"))).toBe(false);
 
   await push(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(5);
 });
 
 test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall actions", async () => {

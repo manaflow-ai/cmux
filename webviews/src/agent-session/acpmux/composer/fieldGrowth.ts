@@ -154,6 +154,12 @@ const moving = new WeakMap<HTMLElement, Motion>();
 
 /** Whether `scroller`'s move holds its text on the bottom edge now: the caret's own reveal waits for
  *  it to land (the text is already where it lands). */
+
+/// The computed style from the field's own window, not the global one: a field drawn into another
+/// document (a JSDOM page, a popout) reads its own styles, and a page without a global
+/// `getComputedStyle` (a test that installs only `window`) still grows its field.
+const styleOf = (element: Element): CSSStyleDeclaration =>
+  (element.ownerDocument.defaultView ?? globalThis).getComputedStyle(element);
 export function growthHoldsText(scroller: HTMLElement): boolean {
   const motion = moving.get(scroller);
   return motion !== undefined && !motion.reveal;
@@ -237,7 +243,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
       const attach = () => {
         scroller = view.dom.closest<HTMLElement>(".acpmux-md-field");
         if (!scroller || typeof ResizeObserver !== "function") return;
-        growsDown = getComputedStyle(scroller).getPropertyValue("--acpmux-field-grows").trim() === "down";
+        growsDown = styleOf(scroller).getPropertyValue("--acpmux-field-grows").trim() === "down";
         shown = scroller.getBoundingClientRect().height;
         const field = scroller;
         // Made before the field's observer, so it is told first in a frame both see: `shown` is still
@@ -386,7 +392,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         shown = to;
         // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
         // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
-        const cssHeight = Number.parseFloat(getComputedStyle(field).height);
+        const cssHeight = Number.parseFloat(styleOf(field).height);
         const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
         // Read before the same-end path: an edit after motion went off (or a value set from outside)
         // lands a running growth instead of playing it on.

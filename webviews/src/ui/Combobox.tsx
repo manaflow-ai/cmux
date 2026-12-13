@@ -674,7 +674,11 @@ export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): 
   }
   if (!scroller) return;
   if (scroller.clientHeight === 0) {
-    if (framesLeft > 0) requestAnimationFrame(() => revealRow(row, list, framesLeft - 1));
+    // The row's own window: a retry that outlives its page (a closed popout, a test's torn-down
+    // JSDOM) has no window left and stops, instead of throwing from a global frame callback.
+    const frames = row.ownerDocument.defaultView;
+    if (framesLeft > 0 && typeof frames?.requestAnimationFrame === "function")
+      frames.requestAnimationFrame(() => revealRow(row, list, framesLeft - 1));
     return;
   }
   const view = scroller.getBoundingClientRect();
