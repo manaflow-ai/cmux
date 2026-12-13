@@ -20,8 +20,8 @@ html[data-cmux-page="files"] body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 38px;
-  padding: 0 10px 0 12px;
+  height: 32px;
+  padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--page-separator);
   user-select: none;
   min-width: 0;
@@ -54,7 +54,7 @@ html[data-cmux-page="files"] body {
   justify-content: center;
   padding: 0;
   cursor: default;
-  transition: background-color 90ms var(--cmux-ease-out), color 90ms var(--cmux-ease-out);
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out), color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out);
 }
 .fv-icon-btn:disabled {
   color: var(--page-text-disabled);
@@ -74,11 +74,11 @@ html[data-cmux-page="files"] body {
 .fv-tb-title {
   margin-left: 4px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--page-text);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -97,19 +97,19 @@ html[data-cmux-page="files"] body {
 }
 .fv-tb-crumb-file {
   color: var(--page-text);
-  font-weight: 500;
+  font-weight: 600;
   flex: none;
 }
 
 .fv-save-state {
-  margin-left: 6px;
+  margin-left: 4px;
   font-size: 11.5px;
   color: var(--page-text-3);
   white-space: nowrap;
 }
 .fv-save-chip {
-  margin-left: 6px;
-  height: 22px;
+  margin-left: 4px;
+  height: 20px;
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
@@ -128,21 +128,21 @@ html[data-cmux-page="files"] body {
 .fv-md-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   margin-right: 4px;
 }
 .fv-md-toggle button {
-  height: 26px;
-  padding: 0 11px;
+  height: 24px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--ds-radius-control);
   background: transparent;
   color: var(--page-text-2);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: default;
   white-space: nowrap;
-  transition: background-color 90ms var(--cmux-ease-out), color 90ms var(--cmux-ease-out);
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out), color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-md-toggle button:hover {
@@ -184,23 +184,23 @@ html[data-cmux-page="files"] body {
   width: 100%;
   max-width: 500px;
   height: max-content;
-  padding: 10px 28px 36px;
+  padding: 8px 24px 32px;
   display: flex;
   flex-direction: column;
 }
 
 .fv-search-box {
   flex: none;
-  height: 36px;
-  min-height: 36px;
+  height: 32px;
+  min-height: 32px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--page-text) 14%, transparent);
   background: color-mix(in srgb, var(--page-text) 3.5%, transparent);
   display: flex;
   align-items: center;
-  gap: 9px;
-  transition: border-color 110ms var(--cmux-ease-out), background-color 110ms var(--cmux-ease-out);
+  gap: 8px;
+  transition: border-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out), background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out);
 }
 .fv-search-box:focus-within {
   border-color: color-mix(in srgb, var(--page-text) 28%, transparent);
@@ -226,16 +226,16 @@ html[data-cmux-page="files"] body {
 }
 
 .fv-home-actions {
-  margin-top: 14px;
+  margin-top: 12px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 .fv-home-recents {
-  margin-top: 22px;
+  margin-top: 24px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 .fv-home-section {
   padding: 0 8px 8px;
@@ -248,10 +248,10 @@ html[data-cmux-page="files"] body {
   margin-top: 12px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 .fv-search-empty {
-  padding: 10px 8px;
+  padding: 8px 8px;
   font-size: 12.5px;
   color: var(--page-text-3);
 }
@@ -259,16 +259,16 @@ html[data-cmux-page="files"] body {
 .fv-home-row {
   flex: none;
   width: 100%;
-  height: 34px;
+  height: 32px;
   padding: 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--page-text);
   font-size: 13.5px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-align: left;
   cursor: default;
   transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
@@ -321,7 +321,7 @@ html[data-cmux-page="files"] body {
 
 .fv-sb-resize {
   position: absolute;
-  left: -2px;
+  left: -4px;
   top: 0;
   bottom: 0;
   width: 5px;
@@ -338,19 +338,19 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
 .fv-sb-head {
   position: relative;
   flex: none;
-  height: 36px;
+  height: 32px;
   padding: 0 8px 0 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
 }
 
 .fv-sb-root-btn {
   min-width: 0;
   flex: 1;
-  height: 26px;
-  padding: 0 6px;
+  height: 24px;
+  padding: 0 4px;
   border: 0;
   border-radius: var(--ds-radius-control);
   background: transparent;
@@ -360,7 +360,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   gap: 4px;
   text-align: left;
   cursor: default;
-  transition: background-color 90ms var(--cmux-ease-out);
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-sb-root-btn:hover {
@@ -376,7 +376,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   display: inline-flex;
   align-items: center;
   opacity: 0;
-  transition: opacity 90ms var(--cmux-ease-out);
+  transition: opacity var(--cmux-motion-quick, 80ms) var(--cmux-ease-out);
 }
 .fv-sb-root-btn:hover .fv-sb-root-chevron,
 .fv-sb-root-btn:has([data-popup-open]) .fv-sb-root-chevron,
@@ -386,11 +386,11 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
 .fv-folder-menu {
   left: 8px;
   right: 8px;
-  top: calc(100% + 2px);
+  top: calc(100% + 4px);
   width: auto;
 }
 .fv-folder-menu-label {
-  padding: 4px 9px 2px;
+  padding: 4px 8px 4px;
   font-size: 10.5px;
   font-weight: 600;
   text-transform: uppercase;
@@ -422,10 +422,10 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 110ms var(--cmux-ease-out);
+  transition: opacity var(--cmux-motion-micro, 120ms) var(--cmux-ease-out);
 }
 .fv-sidebar:hover .fv-sb-actions,
 .fv-sidebar:has([data-popup-open]) .fv-sb-actions,
@@ -459,7 +459,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 2px 6px 16px;
+  padding: 4px 4px 16px;
 }
 .fv-tree-virtual {
   position: relative;
@@ -472,15 +472,15 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   width: 100%;
 }
 .fv-tree-note {
-  padding: 8px 10px;
+  padding: 8px 8px;
   font-size: 12px;
   color: var(--page-text-3);
 }
 
 .fv-tree-row {
-  height: 29px;
+  height: 28px;
   padding-right: 8px;
-  border-radius: 7px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -488,7 +488,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   color: var(--page-text-2);
   cursor: default;
   outline: none;
-  transition: background-color 75ms var(--cmux-ease-out), color 75ms var(--cmux-ease-out);
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out), color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-tree-row:hover {
@@ -535,7 +535,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   }
 }
 .fv-chev {
-  transition: transform 110ms var(--cmux-ease-out);
+  transition: transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out);
 }
 .fv-chev.is-open {
   transform: rotate(90deg);
@@ -553,7 +553,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   flex: none;
   display: none;
   align-items: center;
-  gap: 1px;
+  gap: 4px;
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-tree-row.is-dir:hover .fv-row-actions,
@@ -580,8 +580,8 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
 
 /* Inline creation row */
 .fv-tree-create {
-  height: 29px;
-  padding-right: 6px;
+  height: 28px;
+  padding-right: 4px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -590,8 +590,8 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   flex: 1;
   min-width: 0;
   height: 24px;
-  padding: 0 6px;
-  border-radius: 5px;
+  padding: 0 4px;
+  border-radius: 4px;
   border: 1px solid color-mix(in srgb, var(--page-text) 24%, transparent);
   background: color-mix(in srgb, var(--page-text) 6%, transparent);
   color: var(--page-text);
@@ -688,11 +688,11 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   position: absolute;
   left: 8px;
   width: 24px;
-  padding: 8px 6px;
+  padding: 8px 4px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 13px;
+  gap: 12px;
   overflow: hidden;
   border: 0;
   background: transparent;
@@ -702,7 +702,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
 }
 .fv-outline[data-open="hover"] .fv-outline-rail {
   opacity: 0;
-  transition: opacity 0s linear 40ms;
+  transition: opacity 0s linear var(--cmux-motion-quick, 80ms);
 }
 .fv-outline-host[data-pinned="true"] .fv-outline-rail {
   display: none;
@@ -721,10 +721,10 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
 }
 .fv-outline-dash {
   flex: 0 0 auto;
-  height: 1px;
-  border-radius: 0.5px;
+  height: 12px;
+  border-radius: 4px;
   background: color-mix(in srgb, var(--page-text) 22%, transparent);
-  transition: background-color 100ms var(--cmux-ease-out), transform 100ms var(--cmux-ease-out), width 100ms var(--cmux-ease-out);
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out), transform var(--cmux-motion-quick, 80ms) var(--cmux-ease-out), width var(--cmux-motion-quick, 80ms) var(--cmux-ease-out);
 }
 .fv-outline-dash[data-active="true"] {
   transform: scaleY(2);
@@ -763,9 +763,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   visibility: visible;
   pointer-events: auto;
   transition:
-    transform var(--fv-outline-spring-duration) var(--fv-outline-spring) 40ms,
-    opacity var(--cmux-motion-quick, 80ms) linear 40ms,
-    visibility 0s linear 40ms;
+    transform var(--fv-outline-spring-duration) var(--fv-outline-spring) var(--cmux-motion-quick, 80ms), opacity var(--cmux-motion-quick, 80ms) linear var(--cmux-motion-quick, 80ms), visibility 0s linear var(--cmux-motion-quick, 80ms);
 }
 .fv-outline-host[data-pinned="true"] .fv-outline-panel {
   position: static;
@@ -773,7 +771,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   max-width: none;
   max-height: 100% !important;
   height: 100%;
-  padding: 14px 0;
+  padding: 12px 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -801,7 +799,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   display: block;
   width: 100%;
   height: 24px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 0;
   background: transparent;
   color: color-mix(in srgb, var(--page-text) 56%, transparent);
@@ -815,11 +813,11 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   cursor: default;
 }
 .fv-outline-item[data-depth="1"] {
-  padding-left: 22px;
+  padding-left: 24px;
   color: color-mix(in srgb, var(--page-text) 34%, transparent);
 }
 .fv-outline-item[data-depth="2"] {
-  padding-left: 30px;
+  padding-left: 32px;
   color: color-mix(in srgb, var(--page-text) 30%, transparent);
 }
 .fv-outline-item:hover,
@@ -843,7 +841,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px 32px 72px;
+  padding: 32px 32px 32px;
 }
 .fv-image-img {
   max-width: 100%;
@@ -854,22 +852,22 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
 .fv-image-pill {
   position: absolute;
   left: 50%;
-  bottom: 18px;
+  bottom: 16px;
   transform: translateX(-50%);
-  height: 36px;
+  height: 32px;
   padding: 0 12px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--page-text) 14%, transparent);
   background: color-mix(in srgb, var(--page-text) 6%, var(--cmux-surface-solid, #141518));
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
   user-select: none;
 }
 .fv-image-pill-btn {
   width: 26px;
-  height: 26px;
+  height: 24px;
   border: 0;
   border-radius: 999px; /* radius-allow: circular icon button inside capsule zoom pill */
   background: transparent;
@@ -885,14 +883,14 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   color: var(--page-text);
 }
 .fv-image-pill-fit {
-  height: 26px;
+  height: 24px;
   padding: 0 8px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--page-text-2);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: default;
 }
@@ -913,16 +911,16 @@ html[data-cmux-page="files"] .ui-positioner {
 }
 .fv-menu {
   width: 214px;
-  padding: 5px;
-  border-radius: 10px;
+  padding: 4px;
+  border-radius: 8px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 4px;
 }
 .fv-menu-item {
   width: 100%;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -931,7 +929,7 @@ html[data-cmux-page="files"] .ui-positioner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   text-align: left;
   cursor: default;
 }
@@ -948,15 +946,15 @@ html[data-cmux-page="files"] .ui-positioner {
   color: var(--page-text-3);
 }
 .fv-menu-sep {
-  height: 1px;
+  height: 12px;
   margin: 4px 4px;
   background: var(--page-separator);
 }
 .fv-menu-reading {
-  padding: 6px 6px 4px;
+  padding: 4px 4px 4px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .fv-rs-label {
   font-size: 10px;
@@ -977,7 +975,7 @@ html[data-cmux-page="files"] .ui-positioner {
   background: transparent;
   color: var(--page-text-2);
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: default;
 }
 .fv-rs-row button.is-active {
@@ -987,26 +985,26 @@ html[data-cmux-page="files"] .ui-positioner {
 
 .fv-quick-pop {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
   right: 0;
   z-index: var(--layer-dropdown, 100);
   width: 300px;
   padding: 8px;
-  border-radius: 10px;
+  border-radius: 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .fv-quick-input-wrap {
   flex: none;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 7px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
   border: 1px solid var(--page-separator);
   background: color-mix(in srgb, var(--page-text) 4%, transparent);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--page-text-3);
 }
 .fv-quick-input {
@@ -1023,19 +1021,19 @@ html[data-cmux-page="files"] .ui-positioner {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 4px;
 }
 
 /* Empty / Binary / Notice */
 .fv-btn {
-  height: 26px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 8px;
   border-radius: var(--ds-radius-control);
   border: 1px solid var(--page-separator);
   background: transparent;
   color: var(--page-text);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: default;
 }
 .fv-btn:hover {
@@ -1062,7 +1060,7 @@ html[data-cmux-page="files"] .ui-positioner {
 }
 .fv-notice-bar {
   flex: none;
-  padding: 6px 12px;
+  padding: 4px 12px;
   border-top: 1px solid var(--page-separator);
   display: flex;
   align-items: center;
@@ -1099,7 +1097,7 @@ html[data-cmux-page="files"] .ui-positioner {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: clamp(56px, 14vh, 128px) 24px 40px;
+  padding: clamp(32px, 14vh, 32px) 24px 32px;
 }
 .fv-empty-card {
   width: 100%;
@@ -1110,15 +1108,15 @@ html[data-cmux-page="files"] .ui-positioner {
 }
 .fv-empty-mark {
   width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  height: 32px;
+  border-radius: 8px;
   border: 1px solid var(--page-separator);
   background: color-mix(in srgb, var(--page-text) 4%, transparent);
   color: var(--page-text-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .fv-empty-title {
   margin: 0;
@@ -1128,12 +1126,12 @@ html[data-cmux-page="files"] .ui-positioner {
   color: var(--page-text);
 }
 .fv-empty-sub {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   font-size: 13px;
   color: var(--page-text-2);
 }
 .fv-empty-actions {
-  margin-top: 18px;
+  margin-top: 16px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1141,12 +1139,12 @@ html[data-cmux-page="files"] .ui-positioner {
 .fv-empty-btn-primary,
 .fv-empty-btn-secondary {
   height: 32px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: var(--ds-radius-control);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: default;
-  transition: background-color 90ms var(--cmux-ease-out), border-color 90ms var(--cmux-ease-out);
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out), border-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out);
 }
 .fv-empty-btn-primary {
   border: 1px solid color-mix(in srgb, var(--page-text) 18%, transparent);
@@ -1176,21 +1174,21 @@ html[data-cmux-page="files"] .ui-positioner {
 }
 .fv-empty-recents {
   width: 100%;
-  margin-top: 26px;
+  margin-top: 24px;
 }
 .fv-empty-recent-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 .fv-empty-tip {
-  margin: 22px 0 0;
+  margin: 24px 0 0;
   font-size: 12px;
   color: var(--page-text-3);
 }
 .fv-empty-drop {
   position: absolute;
-  inset: 14px;
+  inset: 12px;
   border-radius: 12px;
   border: 1.5px dashed color-mix(in srgb, var(--page-text) 32%, transparent);
   background: color-mix(in srgb, var(--cmux-surface-solid, #111316) 84%, transparent);
@@ -1202,7 +1200,7 @@ html[data-cmux-page="files"] .ui-positioner {
 }
 .fv-empty-drop-label {
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--page-text);
 }
 

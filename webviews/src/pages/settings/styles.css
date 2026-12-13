@@ -435,7 +435,7 @@ mark {
 }
 
 .row-title {
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .row-help,
@@ -2452,7 +2452,7 @@ mark {
 .chiefs-initial {
   color: #ffffff; /* colour-allow: MonogramAvatar white initials */
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
 }
 .chiefs-row-trailing {
@@ -3306,7 +3306,7 @@ button.menu-disclosure {
 .project-setup-quiet-btn {
   color: var(--muted-text);
   font-size: var(--text-detail);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .project-setup-quiet-btn:hover:not(:disabled) {
@@ -3446,7 +3446,7 @@ button.menu-disclosure {
   justify-content: flex-start;
   gap: var(--ds-space-2);
   width: 100%;
-  min-height: 38px;
+  min-height: 32px;
   padding: var(--ds-space-2) var(--ds-space-3);
   border: 0;
   border-bottom: 1px solid var(--border);
@@ -3552,7 +3552,7 @@ button.menu-disclosure {
   display: inline-flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   overflow: hidden;
 }
@@ -3608,7 +3608,7 @@ button.menu-disclosure {
   margin-inline-start: calc(var(--ds-space-2) * -1);
   color: var(--muted-text);
   font-size: var(--text-detail);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .project-setup-back:hover {
@@ -3627,7 +3627,7 @@ button.menu-disclosure {
   flex: none;
   place-items: center;
   width: 36px;
-  height: 36px;
+  height: 32px;
   border: 1px solid var(--border);
   border-radius: var(--ds-radius-md);
   background: var(--input-bg);
@@ -3642,7 +3642,7 @@ button.menu-disclosure {
 .project-setup-hero-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -3686,7 +3686,7 @@ button.menu-disclosure {
 .project-setup-section-copy {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -3725,7 +3725,7 @@ button.menu-disclosure {
   box-sizing: border-box;
   display: block;
   inline-size: 100%;
-  min-height: 112px;
+  min-height: 32px;
   padding: var(--ds-space-3);
   border: 0;
   border-radius: 0;
@@ -3757,7 +3757,7 @@ button.menu-disclosure {
 .project-setup-domains-textarea {
   box-sizing: border-box;
   inline-size: 100%;
-  padding: var(--ds-space-2) 0 2px;
+  padding: var(--ds-space-2) 0 4px;
   border: 0;
   border-top: 1px solid var(--border);
   border-radius: 0;
@@ -3774,7 +3774,7 @@ button.menu-disclosure {
 }
 
 .project-setup-dir-row {
-  padding: 6px var(--ds-space-3);
+  padding: 4px var(--ds-space-3);
   border-bottom: 1px solid var(--border);
 }
 
@@ -3782,7 +3782,7 @@ button.menu-disclosure {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -3795,7 +3795,7 @@ button.menu-disclosure {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   height: 24px;
   padding-inline: 8px;
   border-radius: var(--ds-radius-sm);
@@ -3829,10 +3829,10 @@ button.menu-disclosure {
 }
 
 .project-setup-dir-tab {
-  gap: 5px;
+  gap: 4px;
   font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .project-setup-dir-icon {
@@ -3861,12 +3861,12 @@ button.menu-disclosure {
 
 .project-setup-dir-add {
   gap: 4px;
-  padding-inline: 6px;
+  padding-inline: 4px;
   border-radius: var(--ds-radius-sm);
   color: var(--muted-text);
   font-family: var(--font-ui);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .project-setup-dir-add svg {
@@ -3902,13 +3902,13 @@ button.menu-disclosure {
 }
 
 .project-setup-kv-head {
-  padding: 6px 0;
+  padding: 4px 0;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--input-bg) 45%, transparent);
   color: var(--muted-text);
   font-family: var(--font-ui);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .project-setup-kv-head > span {
@@ -3943,8 +3943,8 @@ button.menu-disclosure {
   box-sizing: border-box;
   inline-size: 100%;
   min-width: 0;
-  min-height: 36px;
-  height: 36px;
+  min-height: 32px;
+  height: 32px;
   padding: 0 var(--ds-space-3);
   border: 0;
   border-radius: 0;
@@ -3955,7 +3955,7 @@ button.menu-disclosure {
 }
 
 .project-setup-kv .project-setup-kv-input-key {
-  font-weight: 500;
+  font-weight: 600;
   border-inline-end: 1px solid var(--border);
 }
 
@@ -4066,7 +4066,7 @@ button.menu-disclosure {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  padding: 6px var(--ds-space-3) var(--ds-space-2);
+  padding: 4px var(--ds-space-3) var(--ds-space-2);
   background: color-mix(in srgb, var(--input-bg) 32%, transparent);
 }
 
@@ -4085,7 +4085,7 @@ button.menu-disclosure {
   flex: none;
   color: var(--text);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .project-setup-secret-label {
@@ -4093,7 +4093,7 @@ button.menu-disclosure {
   color: var(--muted-text);
   font-family: var(--font-ui);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .project-setup-secret-host-input {
@@ -4117,7 +4117,7 @@ button.menu-disclosure {
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  padding: 2px 6px;
+  padding: 4px 4px;
   border: 0;
   border-radius: var(--ds-radius-sm);
   background: transparent;
@@ -5990,7 +5990,7 @@ button.menu-disclosure {
 .models-footer-secondary {
   display: flex;
   justify-content: flex-end;
-  margin-block-start: 6px;
+  margin-block-start: 4px;
 }
 
 .models-link-button {

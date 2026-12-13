@@ -37,10 +37,10 @@
 
   box-sizing: border-box;
   width: 100%;
-  padding: 28px 24px 20px;
+  padding: 24px 24px 16px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 24px;
   color: var(--ds-color-fg);
   font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
@@ -56,7 +56,7 @@
 .acpmux-pricing-studio__head {
   position: relative;
   text-align: center;
-  padding-inline: 36px;
+  padding-inline: 32px;
 }
 
 .acpmux-pricing-studio__title {
@@ -70,7 +70,7 @@
 }
 
 .acpmux-pricing-studio__sub {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   font-size: 13.5px;
   line-height: 19px;
   color: var(--ds-color-muted);
@@ -106,7 +106,7 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  padding: 20px 18px 18px;
+  padding: 16px 16px 16px;
   border-radius: calc(var(--ds-radius-control, 8px) + 6px);
   background: var(--pricing-card-bg);
   box-shadow: inset 0 0 0 var(--cmux-hairline-ring, 1px) var(--pricing-card-border);
@@ -150,26 +150,26 @@
 .acpmux-pricing-card__pill {
   display: inline-flex;
   align-items: center;
-  height: 19px;
-  padding-inline: 7px;
+  height: 20px;
+  padding-inline: 8px;
   border-radius: var(--ds-radius-full);
   background: color-mix(in srgb, var(--ds-color-fg) 8%, transparent);
   box-shadow: inset 0 0 0 var(--cmux-hairline-ring, 1px) color-mix(in srgb, var(--ds-color-fg) 10%, transparent);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
   color: color-mix(in srgb, var(--ds-color-fg) 78%, transparent);
 }
 
 .acpmux-pricing-card__price {
-  margin-block-start: 14px;
+  margin-block-start: 12px;
   font-variant-numeric: tabular-nums;
 }
 
 .acpmux-pricing-card__price bdi {
   display: inline-flex;
   align-items: baseline;
-  gap: 3px;
+  gap: 4px;
 }
 
 .acpmux-pricing-card__price strong {
@@ -187,7 +187,7 @@
 
 .acpmux-pricing-card__tagline {
   margin: 8px 0 0;
-  min-height: 34px;
+  min-height: 32px;
   font-size: 12px;
   line-height: 17px;
   color: color-mix(in srgb, var(--ds-color-fg) 56%, transparent);
@@ -195,7 +195,7 @@
 
 .acpmux-pricing-card__specs {
   list-style: none;
-  margin: 16px 0 20px;
+  margin: 16px 0 16px;
   padding: 16px 0 0;
   border-block-start: var(--cmux-hairline, 1px) solid color-mix(in srgb, var(--ds-color-fg) 8%, transparent);
   display: flex;
@@ -233,10 +233,10 @@
 
 .acpmux-pricing-card__btn.ui-button.ui-btn {
   width: 100%;
-  height: 36px;
+  height: 32px;
   border-radius: var(--ds-radius-control);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .acpmux-pricing-card__btn.ui-button.ui-btn[data-variant="subtle"] {
@@ -259,9 +259,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   padding: 8px 12px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--ds-color-danger) 10%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-color-danger) 24%, transparent);
   color: var(--ds-color-danger);
@@ -291,7 +291,7 @@
   font-size: 12.5px;
   line-height: 1;
   padding-block: 0;
-  padding-inline: 10px;
+  padding-inline: 8px;
 }
 
 .acpmux-pricing-studio__link-label {
@@ -305,7 +305,7 @@
 
 @media (max-width: 600px) {
   .acpmux-pricing-studio {
-    padding: 20px 16px 16px;
+    padding: 16px 16px 16px;
     gap: 16px;
   }
 
