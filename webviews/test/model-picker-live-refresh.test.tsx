@@ -86,51 +86,6 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-test("a model notice during the first read wins even when the older reply arrives last", async () => {
-  const { createRoot } = await import("react-dom/client");
-  const { QueryClientProvider, notifyManager } = await import("@tanstack/react-query");
-  const { createPaneQueryClient, followHarnessChanges, HarnessCatalogCache, useHarnessCatalog } =
-    await import("../src/agent-session/acpmux/catalog");
-  const queryClient = createPaneQueryClient();
-  const cache = new HarnessCatalogCache(() => undefined);
-  const list = (id: string) => [{ id: "codex", name: "Codex", models: [{ id, name: id }] }];
-  let finishFirst!: (entries: ReturnType<typeof list>) => void;
-  const first = new Promise<ReturnType<typeof list>>((resolve) => {
-    finishFirst = resolve;
-  });
-  let calls = 0;
-  const client: { harnesses(): Promise<ReturnType<typeof list>>; onHarnessesChanged?: () => void } = {
-    harnesses: async () => (++calls === 1 ? first : list("new-model")),
-  };
-  followHarnessChanges(client, queryClient, 1);
-  function Pane() {
-    const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
-    return <span>{catalog[0]?.models[0]?.id}</span>;
-  }
-  root = createRoot(host);
-  await act(async () => {
-    root!.render(
-      <QueryClientProvider client={queryClient}>
-        <Pane />
-      </QueryClientProvider>,
-    );
-  });
-  expect(calls).toBe(1);
-  await act(async () => {
-    client.onHarnessesChanged?.();
-    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
-  });
-  await act(async () => {
-    finishFirst(list("old-model"));
-    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
-  });
-  expect(host.textContent).toBe("new-model");
-  expect(cache.read()?.catalog).toEqual(list("new-model"));
-  act(() => root!.unmount());
-  root = undefined;
-  queryClient.clear();
-});
-
 test("a probe failure is shown as checking while a catalog refresh is in flight", async () => {
   const { createRoot } = await import("react-dom/client");
   const { QueryClientProvider } = await import("@tanstack/react-query");

@@ -8,7 +8,6 @@ fn hub(argv: &[&str]) -> Arc<Hub> {
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     Hub::new(cfg, store)
 }
-
 fn listed(ids: &[&str]) -> Value {
     json!({"availableModels": ids.iter().map(|id| json!({"modelId": id, "name": id.to_uppercase()})).collect::<Vec<_>>()})
 }
@@ -1148,4 +1147,3 @@ async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launc
     crate::hub::muse_effort::options(&meta, &mut options);
     assert_eq!(options, original);
 }
-
