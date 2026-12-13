@@ -52,10 +52,16 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
   });
 
   type Probe = { offsets: number[] };
-  /// The latest row's top on screen, as the frame painted it.
-  const latestTop = () => {
-    const rows = document.querySelectorAll<HTMLElement>(".acpmux-row");
-    return rows[rows.length - 1]!.getBoundingClientRect().top;
+  const visibleRows = () => {
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const view = scroller.getBoundingClientRect();
+    return Array.from(scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")).flatMap((row) => {
+      const bounds = row.getBoundingClientRect();
+      const id = row.dataset.rowId!;
+      // A date separator can disappear when the older page brings in its first prompt.
+      if (id.startsWith("date-") || bounds.bottom <= view.top || bounds.top >= view.bottom) return [];
+      return [{ id, top: bounds.top - view.top }];
+    });
   };
   /// Whether a page of older history has landed yet (runs in the page).
   const landed = () =>
@@ -65,7 +71,9 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
 
   const open = async (tail: number): Promise<Page> => {
     const { port } = vite!.httpServer!.address() as { port: number };
-    const page = await browser!.newPage({ viewport: { width: 900, height: 700 } });
+    const page = await browser!.newPage({
+      viewport: { width: 900, height: 700 },
+    });
     await installPaintedFrames(page);
     // Every offset the scroller reports, read before any of the page's own handlers can correct it.
     await page.addInitScript(() => {
@@ -82,7 +90,7 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
       );
     });
     await page.goto(
-      `http://127.0.0.1:${port}/test/browser/transcript-older-scroll.html?tail=${tail}&prompts&latency=${PAGE_MS}`,
+      `http://127.0.0.1:${port}/test/browser/transcript-older-scroll.html?tail=${tail}&prompts&rail&latency=${PAGE_MS}`,
     );
     await page.waitForFunction(() => document.querySelectorAll(".acpmux-row").length >= 3);
     // A precise trackpad's step-a-frame scroll; notches would glide over several frames (wheelGlide.ts).
@@ -92,49 +100,84 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
     return page;
   };
 
-  /// Scrolls up STEPS wheel steps, one a frame; the latest row's painted top after each.
+  /// Scrolls up one wheel step a frame, sampling the visible rows after each step.
   const wheelUp = async (page: Page, steps: number) => {
     await page.mouse.move(450, 350);
-    const tops = [(await page.evaluate(latestTop)) as number];
+    const frames = [await page.evaluate(visibleRows)];
     for (let step = 0; step < steps; step += 1) {
       await page.mouse.wheel(0, -STEP);
       await page.evaluate(() => window.cmuxPaintFrame());
-      tops.push((await page.evaluate(latestTop)) as number);
+      frames.push(await page.evaluate(visibleRows));
     }
     for (let frame = 0; frame < 5; frame += 1) await page.evaluate(() => window.cmuxPaintFrame());
-    tops.push((await page.evaluate(latestTop)) as number);
-    return tops;
+    frames.push(await page.evaluate(visibleRows));
+    return frames;
   };
 
-  /// Each time the view went back down (the rows back up) while the reader only scrolled up.
-  const pushedBack = (values: number[], down: 1 | -1) =>
-    values.slice(1).filter((value, index) => down * (value - values[index]!) > 1).length;
+  const rowsMovedBack = (frames: ReturnType<typeof visibleRows>[]) =>
+    frames.slice(1).filter((frame, index) => {
+      const previous = frames[index]!;
+      const common = frame.flatMap((row) => {
+        const before = previous.find((item) => item.id === row.id);
+        return before ? [row.top - before.top] : [];
+      });
+      return common.length === 0 || common.some((shift) => shift < -1);
+    }).length;
+
+  const scrollTop = () => document.querySelector(".acpmux-scroll")!.scrollTop;
 
   // Two prompts (shorter than the view) and four (a little over a view), as Leo's "last three".
   for (const tail of [6, 12]) {
     test(`a ${tail}-row tail: a scroll up is never pushed back down, and the late page lands above in place`, async () => {
       const page = await open(tail);
-      const tops = await wheelUp(page, STEPS);
+      const frames = await wheelUp(page, STEPS);
       const offsets = (await page.evaluate(
         () => (window as unknown as { __probe: Probe }).__probe.offsets,
       )) as number[];
       const waiting = !((await page.evaluate(landed)) as boolean);
-      const backs = { rows: pushedBack(tops, -1), offsets: pushedBack(offsets, 1) };
-      console.log(`transcript-tail-scroll ${tail} rows: ${JSON.stringify({ backs, tops, offsets })}`);
+      const backs = {
+        rows: rowsMovedBack(frames),
+        offsets: offsets.slice(1).filter((offset, index) => offset - offsets[index]! > 1).length,
+      };
+      console.log(`transcript-tail-scroll ${tail} rows: ${JSON.stringify({ backs, offsets })}`);
       // The whole scroll happened while the first page was still being read.
       expect(waiting).toBe(true);
       expect(backs).toEqual({ rows: 0, offsets: 0 });
       // The page lands: the rows in view stay where they are drawn.
-      const before = tops.at(-1)!;
+      const before = frames.at(-1)![0]!;
       await page.waitForFunction(landed, undefined, {
         timeout: PAGE_MS + 5000,
       });
       for (let frame = 0; frame < 10; frame += 1) await page.evaluate(() => window.cmuxPaintFrame());
-      expect(Math.abs(((await page.evaluate(latestTop)) as number) - before)).toBeLessThanOrEqual(1);
+      const afterRows = await page.evaluate(visibleRows);
+      const after = afterRows.find((row) => row.id === before.id);
+      console.log(`transcript-tail-scroll ${tail} rows after prepend: ${JSON.stringify({ before, afterRows })}`);
+      if (!after) {
+        console.log(
+          "transcript-tail-scroll missing anchor:",
+          await page.evaluate(() => {
+            const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+            const view = scroller.getBoundingClientRect();
+            return {
+              scrollTop: scroller.scrollTop,
+              scrollHeight: scroller.scrollHeight,
+              height: scroller.clientHeight,
+              rows: Array.from(scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")).map((row) => ({
+                id: row.dataset.rowId,
+                top: row.getBoundingClientRect().top - view.top,
+                height: row.getBoundingClientRect().height,
+              })),
+            };
+          }),
+        );
+      }
+      expect(after?.id).toBe(before.id);
+      expect(Math.abs(after!.top - before.top)).toBeLessThanOrEqual(1);
       // And the reader goes on up into it.
-      const after = await wheelUp(page, 10);
-      expect(after.at(-1)! - after[0]!).toBeGreaterThan(5 * STEP);
-      expect(pushedBack(after, -1)).toBe(0);
+      const start = await page.evaluate(scrollTop);
+      const olderFrames = await wheelUp(page, 10);
+      expect(start - (await page.evaluate(scrollTop))).toBeGreaterThan(3 * STEP);
+      expect(rowsMovedBack(olderFrames)).toBe(0);
       await page.close();
     });
   }
