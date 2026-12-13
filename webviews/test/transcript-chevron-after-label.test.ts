@@ -233,39 +233,46 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
       return out;
     }, TRAIL);
 
-  const measured = new Map<string, Chevron[]>();
-  const of = async (scene: (typeof SCENES)[number], width: number, reusablePage?: Page) => {
+  const measured = new Map<string, Promise<Chevron[]>>();
+  const of = (scene: (typeof SCENES)[number], width: number, reusablePage?: Page): Promise<Chevron[]> => {
     const key = `${scene.entry}#${scene.variant}@${width}`;
     const known = measured.get(key);
     if (known) return known;
-    const page =
-      reusablePage ?? (await browser.newPage({ viewport: { width: width + 40, height: 1100 }, deviceScaleFactor: 2 }));
-    try {
-      if (reusablePage) await page.setViewportSize({ width: width + 40, height: 1100 });
-      const port = (vite!.httpServer!.address() as { port: number }).port;
-      await page.goto(
-        `http://127.0.0.1:${port}${galleryFrame(scene.entry, { variant: scene.variant, width, reducedMotion: "true" })}`,
-      );
-      await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
-        timeout: 120_000,
-      });
-      await page.evaluate(() => document.fonts.ready);
-      await page.mouse.move(0, 0);
-      await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
-      const result = await measure(page);
-      // A fast-checks run keeps a still of every scene it measured.
-      const out = process.env.FAST_CHECKS_OUT;
-      if (out)
-        await page.screenshot({
-          path: path.join(out, `chevrons-${key.replace(/[^\w.@-]+/g, "_")}.png`),
-          fullPage: true,
+    const pending = (async () => {
+      const page =
+        reusablePage ??
+        (await browser.newPage({ viewport: { width: width + 40, height: 1100 }, deviceScaleFactor: 2 }));
+      try {
+        if (reusablePage) await page.setViewportSize({ width: width + 40, height: 1100 });
+        const port = (vite!.httpServer!.address() as { port: number }).port;
+        await page.goto(
+          `http://127.0.0.1:${port}${galleryFrame(scene.entry, { variant: scene.variant, width, reducedMotion: "true" })}`,
+        );
+        await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
+          timeout: 120_000,
         });
-      if (LOG) console.log(`CHEVRONS ${key}\n${result.map((each) => JSON.stringify(each)).join("\n")}`);
-      measured.set(key, result);
-      return result;
-    } finally {
-      if (!reusablePage) await page.close();
-    }
+        await page.evaluate(() => document.fonts.ready);
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+        const result = await measure(page);
+        // A fast-checks run keeps a still of every scene it measured.
+        const out = process.env.FAST_CHECKS_OUT;
+        if (out)
+          await page.screenshot({
+            path: path.join(out, `chevrons-${key.replace(/[^\w.@-]+/g, "_")}.png`),
+            fullPage: true,
+          });
+        if (LOG) console.log(`CHEVRONS ${key}\n${result.map((each) => JSON.stringify(each)).join("\n")}`);
+        return result;
+      } finally {
+        if (!reusablePage) await page.close();
+      }
+    })();
+    measured.set(key, pending);
+    pending.catch(() => {
+      if (measured.get(key) === pending) measured.delete(key);
+    });
+    return pending;
   };
 
   beforeAll(async () => {
