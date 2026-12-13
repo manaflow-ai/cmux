@@ -89,10 +89,10 @@ extension ShellModel {
         }
         if let link = route.link { return openLink(link) } // ShellModel+Links.swift
         // The notification's Mac (one link per Mac): its link opens now if it
-        // was idle, so the chat and its answers reach that Mac. Chief follows
-        // the focused Mac, so a Chief notification also moves the focus there.
+        // was idle, so the chat and its answers reach that Mac. Chief runs on
+        // the Mac the person picked, so a Chief notification also picks that Mac.
         if let mac = route.mac, !mac.isEmpty, let live, live.canLink(macID: mac) {
-            if route.kind == "chief", live.focusedMacID != mac { live.select(macID: mac) } else { live.touch(mac) }
+            if route.kind == "chief", live.focusedMacID != mac || live.chiefHomeID != mac { live.select(macID: mac) } else { live.touch(mac) }
         }
         let target = NotificationTarget.decide(
             route,

@@ -424,6 +424,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         installSendGate()
         observeSceneActivation()
         observeAvailability()
+        updateNotConnected()
         installPageMenu()
         installSlashSuggestions()
     }
@@ -538,6 +539,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         withObservationTracking {
             _ = session.barItem
             _ = session.isConnected
+            // What the not-connected state reads beside the store (``updateNotConnected()``).
+            _ = session.isLinkOpening
+            _ = session.macName
+            _ = session.macID
+            _ = session.status
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.updateAvailability()
@@ -566,7 +572,21 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         for recognizer in sendButton?.gestureRecognizers ?? [] where recognizer is UILongPressGestureRecognizer {
             recognizer.isEnabled = sends
         }
+        updateNotConnected()
     }
+
+    /// No Mac connected and none of the conversation kept on this phone: the conversation's place
+    /// says so (``ChiefSession/notConnected``), in the system's content-unavailable look. With
+    /// anything kept, the conversation shows it and nothing is said here.
+    private func updateNotConnected() {
+        let state = session.notConnected
+        guard state != notConnectedShown else { return }
+        notConnectedShown = state
+        conversation.unavailableContent = state?.configuration
+    }
+
+    /// What ``updateNotConnected()`` last applied.
+    private var notConnectedShown: ChiefNotConnected?
 
     /// With the Mac offline (the Mac Chief on its cloud copy), the bar's Ask
     /// Cloud Chief hands the composer's text, or my newest message, to the

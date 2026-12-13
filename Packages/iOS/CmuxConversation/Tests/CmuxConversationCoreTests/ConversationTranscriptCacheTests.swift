@@ -242,3 +242,60 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: files.appending(path: "b").path(percentEncoded: false)))
     }
 }
+
+/// Whether the device's history of a conversation was looked for
+/// (``ConversationStore/hasCheckedKeptTranscript``): a host with nothing else to show waits for
+/// it before it says there is nothing (Chief's "not connected" in the conversation's place).
+@MainActor
+@Suite(.serialized) struct ConversationKeptTranscriptCheckedTests {
+    @Test func aLookThatFindsNothingEndsWithOneConnectionChange() async throws {
+        let cache = ConversationTranscriptCache(directory: ConversationTranscriptCacheTests.directory())
+        defer { cache.removeAll() }
+        let store = ConversationStore(backend: ScriptedBackend(total: 0), pageSize: 30)
+        var changes: [ConversationStoreChange] = []
+        store.onChange = { changes.append($0) }
+        // No cache named: nothing was looked for.
+        #expect(!store.hasCheckedKeptTranscript)
+        store.useTranscriptCache(cache, key: "mac:m1")
+        // The disk read is on its way.
+        #expect(!store.hasCheckedKeptTranscript)
+        #expect(changes.isEmpty)
+        try await waitUntil { store.hasCheckedKeptTranscript }
+        #expect(store.messages.isEmpty)
+        #expect(changes == [.connection])
+
+        // Sign-out: nothing names the device's history any more.
+        store.discardKeptTranscript()
+        #expect(!store.hasCheckedKeptTranscript)
+    }
+
+    @Test func keptRowsAreTheirOwnChange() async throws {
+        let directory = ConversationTranscriptCacheTests.directory()
+        let first = ConversationTranscriptCache(directory: directory)
+        let backend = ScriptedBackend(total: 100)
+        let loaded = try await ConversationTranscriptCacheTests.loadedStore(backend, cache: first, key: "mac:m1")
+        // The server's rows show: nothing is waited for.
+        #expect(loaded.hasCheckedKeptTranscript)
+
+        // The same run: from memory, in the caller's turn.
+        let again = ConversationStore(backend: backend, pageSize: 30)
+        var changes: [ConversationStoreChange] = []
+        again.onChange = { changes.append($0) }
+        again.useTranscriptCache(first, key: "mac:m1")
+        #expect(again.hasCheckedKeptTranscript)
+        #expect(changes == [.reset])
+
+        // A relaunch: from the disk, with the rows as the only change.
+        first.flush()
+        let relaunched = ConversationTranscriptCache(directory: directory)
+        defer { relaunched.removeAll() }
+        let later = ConversationStore(backend: backend, pageSize: 30)
+        var laterChanges: [ConversationStoreChange] = []
+        later.onChange = { laterChanges.append($0) }
+        later.useTranscriptCache(relaunched, key: "mac:m1")
+        #expect(!later.hasCheckedKeptTranscript)
+        try await waitUntil { later.hasCheckedKeptTranscript }
+        #expect(later.messages.count == 30)
+        #expect(laterChanges == [.reset])
+    }
+}

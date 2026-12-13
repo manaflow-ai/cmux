@@ -1123,10 +1123,10 @@ final class ShellModel {
 
     /// Mention in Chief… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
     /// workspace's Mac opens with the link to it in its message box and the keyboard up, as the
-    /// Mac's Home message box gets the link chip. Chief follows the focused Mac, so that Mac
-    /// becomes the focus first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
+    /// Mac's Home message box gets the link chip. Chief runs on the Mac the person picked, so that
+    /// Mac is picked first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
     func messageChief(about subject: ChiefMessageAbout) {
-        if let live, live.canLink(macID: subject.macID), live.focusedMacID != subject.macID {
+        if let live, live.canLink(macID: subject.macID), live.focusedMacID != subject.macID || live.chiefHomeID != subject.macID {
             live.select(macID: subject.macID)
         }
         openChiefComposer(with: subject.mention)

@@ -75,6 +75,18 @@ public final class ConversationViewController: UIViewController {
             updateConnectionStatus()
         }
     }
+    /// What shows in the transcript's place while the host has nothing to show there and nothing
+    /// to wait for (Chief with no Mac connected and none of its messages kept on this phone):
+    /// the system's content-unavailable view between the header and the composer, in place of
+    /// the first-load spinner, which would never end. Nil: the transcript.
+    public var unavailableContent: UIContentUnavailableConfiguration? {
+        didSet {
+            guard isViewLoaded else { return }
+            updateUnavailableContent()
+        }
+    }
+    /// The view that draws ``unavailableContent`` while it shows (ConversationViewController+Unavailable.swift).
+    var unavailableView: UIContentUnavailableView?
     /// The header's bottom edge in this controller's view, below its
     /// "Connecting…" line while that shows (the line hangs under the name
     /// pill, past the header's frame): a host places its pinned row
@@ -466,6 +478,7 @@ public final class ConversationViewController: UIViewController {
             initialSpinner.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             initialSpinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
+        updateUnavailableContent()
         NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.dismissPhotoDrawer() }
         }
@@ -640,6 +653,7 @@ public final class ConversationViewController: UIViewController {
         restoreSideInsetPin()
         layoutReplyOverlay()
         updateComposerBacking()
+        layoutUnavailableContent()
     }
 
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -1259,6 +1273,9 @@ public final class ConversationViewController: UIViewController {
             initialSpinner.stopAnimating()
             initialSpinner.isHidden = true
         }
+        // The host's "nothing to show" never covers messages: it leaves when some arrive (the host
+        // takes it down next) and is back when the transcript is empty again.
+        if unavailableContent != nil, (unavailableView != nil) != store.messages.isEmpty { updateUnavailableContent() }
         var splice = splice
         var generation = generation
         var tail: ConversationTailRows?

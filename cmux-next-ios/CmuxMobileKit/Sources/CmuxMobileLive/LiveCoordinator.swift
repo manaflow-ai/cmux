@@ -267,6 +267,9 @@ public final class LiveCoordinator {
     @ObservationIgnored var chiefLive = false
     /// The Mac whose link Chief runs on.
     @ObservationIgnored var chiefMacID: String?
+    /// The Mac Chief belongs to (``chiefHome()``): its link carries Chief while it is up, and its
+    /// conversation as this phone keeps it shows while it is not.
+    @ObservationIgnored public internal(set) var chiefHomeID: String?
     /// The link Chief runs (or is starting) on.
     @ObservationIgnored var chiefLink: ObjectIdentifier?
     /// A `startChief` is opening the channel (Try Again does not start a second one).
@@ -1036,7 +1039,29 @@ public final class LiveCoordinator {
         // The focused Mac's session exists before the focus moves to it.
         if let next { _ = session(for: next) }
         setFocus(next?.id)
+        // A pick that left the focus where it was (the picked Mac already had it) still moves Chief.
+        chiefFollowsFocus()
         applyLinks()
+    }
+
+    /// The Mac Chief belongs to now (``LinkMachine/chiefMac(current:picked:focused:listed:)``): the
+    /// one the person picked for this team, else the one it is on, else the focused one.
+    func chiefHome() -> String? {
+        guard let team = store.activeTeam, registeredTeamID == team.id else {
+            // The team's Macs are not read yet: Chief stays where it is, or takes the focus.
+            if chiefHomeID == nil { chiefHomeID = focusedMacID }
+            return chiefHomeID
+        }
+        chiefHomeID = LinkMachine.chiefMac(
+            current: chiefHomeID, picked: UserDefaults.standard.string(forKey: "cmuxMobile.live.mac.\(team.id)"),
+            focused: focusedMacID, listed: Set(listedMacs(team).map(\.id)))
+        return chiefHomeID
+    }
+
+    /// The name of a listed Mac, for a Mac this phone holds no session for.
+    func listedMacName(_ id: String) -> String? {
+        guard let team = store.activeTeam else { return nil }
+        return listedMacs(team).first { $0.id == id }?.name
     }
 
     /// The Macs the phone focuses and the screens list: the owner's own, each
@@ -1092,7 +1117,10 @@ public final class LiveCoordinator {
         let macs = dialable ?? dialableMacs(team)
         let now = instants.now()
         // nil (Workspaces, the Feed): every listed Mac.
-        let showing = showingMacs ?? Set(listedMacs(team).map(\.id))
+        var showing = showingMacs ?? Set(listedMacs(team).map(\.id))
+        // Chief's Mac is on screen in the Chief tab whatever the focus is: its link is kept (and
+        // dialed again when it is back), so Chief returns with it.
+        if let home = chiefHomeID { showing.insert(home) }
         for id in showing { lastShown[id] = now }
         // A live link that presence briefly calls offline (a signaling reset) ranks as online:
         // the cap never closes it for that.
@@ -1122,6 +1150,8 @@ public final class LiveCoordinator {
                 self?.applyLinks()
             }
         }
+        // A dial that just began for Chief's Mac is known now, before its phase is published.
+        publishChiefLink()
     }
 
     /// The screens show these Macs' data now (the Workspaces list, the Feed,
@@ -1206,7 +1236,10 @@ public final class LiveCoordinator {
         // The chrome keeps the last Mac's theme (a device look, cached), and no link changes it now.
         appearance.focus(macID: nil)
         pairingState = .idle
+        // Another team or signed out: Chief has no Mac.
+        chiefHomeID = nil
         chiefOffline()
+        publishChiefLink()
         lastShown = [:]
         expiryTask?.cancel()
         expiryTask = nil
@@ -1339,7 +1372,9 @@ public final class LiveCoordinator {
     /// Signs Chief question answers for the linked Mac with this phone's
     /// approval key; nil without pairing keys or a paired Mac.
     public func chiefAnswerSigner() -> ChiefAnswerSigner? {
-        guard let pairing, let macID = link.target?.macID, focused.pairingState == .paired else { return nil }
+        // Chief's Mac, which is the focused one unless the focus fell to another (``chiefHome()``).
+        let owner = chiefHomeID.flatMap { sessions[$0] } ?? focused
+        guard let pairing, let macID = owner.link.target?.macID, owner.pairingState == .paired else { return nil }
         return ChiefAnswerSigner(keys: pairing.keys, macDevice: macID, phoneID: pairing.phoneID)
     }
 

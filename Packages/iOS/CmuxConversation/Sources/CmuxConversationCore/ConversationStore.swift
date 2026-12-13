@@ -243,17 +243,39 @@ public final class ConversationStore {
         if cache !== transcriptCache || key != transcriptCacheKey { transcriptSavedRevision = nil }
         transcriptCache = cache
         transcriptCacheKey = key
-        guard let cache, let key, !hasLoadedNewest else { return }
+        // Nothing names what the device keeps of this conversation: not known.
+        guard let cache, let key else {
+            hasCheckedKeptTranscript = false
+            return
+        }
+        // The server's rows show: what the device keeps is not waited for.
+        hasCheckedKeptTranscript = true
+        guard !hasLoadedNewest else { return }
         if let held = cache.cached(key) {
             showKept(held)
             return
         }
+        hasCheckedKeptTranscript = false
         Task { @MainActor [weak self] in
-            guard let kept = await cache.load(key), let self,
-                  self.transcriptCache === cache, self.transcriptCacheKey == key else { return }
-            self.showKept(kept)
+            let kept = await cache.load(key)
+            guard let self, self.transcriptCache === cache, self.transcriptCacheKey == key else { return }
+            self.hasCheckedKeptTranscript = true
+            let shown = self.isShowingKeptTranscript
+            if let kept { self.showKept(kept) }
+            // The look found nothing to show and no page from the server is in: observers hear
+            // that the wait for the device's history is over (the kept rows, when there are
+            // some, are their own change).
+            if self.isShowingKeptTranscript == shown, !self.hasLoadedNewest { self.notify(.connection) }
         }
     }
+
+    /// Whether the device's history of this conversation was looked for (``useTranscriptCache(_:key:)``):
+    /// true once the kept messages show, or the look found none. While false, a transcript with
+    /// no messages may still fill from the device, so a host does not yet say there is nothing
+    /// (Chief's "not connected" in the conversation's place). A look that ends with nothing to
+    /// show tells observers with `.connection`; the cache or key changing sets it in the caller's
+    /// turn, with no change of its own.
+    public private(set) var hasCheckedKeptTranscript = false
 
     /// What the transcript's scroll indicator reads when the conversation opens: how far back
     /// the phone's history goes, and what an earlier run measured of it. Nil with no history
@@ -292,6 +314,7 @@ public final class ConversationStore {
         transcriptCacheKey = nil
         transcriptSavedRevision = nil
         if isShowingKeptTranscript { dropKeptRows() }
+        hasCheckedKeptTranscript = false
     }
 
     /// Back to no rows from the server: only sends not yet acknowledged stay.
