@@ -88,6 +88,27 @@ class RunnerSetTests(unittest.TestCase):
         # Leo: "overflow on namespace too"; cmux#80361, cmux#80171.
         # A Blacksmith gate value selects the owned small pool, then the configured gate and overflow values are
         # honored before the persistent Linux fallback.
+        # Its App-token body (GitHub API reads, no signing or release secret) takes the persistent
+        # cmux-linux pool on every attempt, with no placement job before it; forks keep Blacksmith.
+        # GitHub-hosted Ubuntu left it queued for hours on 2026-11-18 (cmux#45735).
+        # A same-repo pull request's re-run spills off its one-job cmux-need-secret label to Namespace (2026-12-10,
+        # Leo: "overflow on namespace too"; cmux#80361, cmux#80171).
+        # The push route keeps the owned cmux-linux label on every attempt: the job holds the router's App key and its
+        # runs-on line says `# frozen-label`, so no Namespace rung and no overflow read go on it (cmux#79871,
+        # tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_overflow_holds_no_secret.py allows a frozen line
+        # only the cmux-need-secret re-run spill). If the job stops holding a secret, this has to be revisited.
+        # Before: "A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too";
+        # cmux#80361); the route below is attempt 1's." cmux#80765 asserted that spill for this job. Why it changed:
+        # the job holds a secret and its runs-on line is `# frozen-label`, and secret jobs stay on owned labels
+        # (cmux#79871), so the push route never had the rung and the assertion was red on feat-cmux-next.
+        # Now: it holds a long-lived secret (the router's App key) and its runs-on line says `# frozen-label`, so its push
+        # route keeps the owned cmux-linux label on every attempt: no Namespace rung and no overflow read on it
+        # (cmux#79871, tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_owned_linux_spill.py skips frozen
+        # jobs the same way). Only the same-repo pull request's cmux-need-secret rung re-runs on Namespace (cmux#80171,
+        # that test's BASE_ROUTED); the route below is attempt 1's.
+        # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
+        # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
+        # own one-job secret label and places nothing, so no placement job comes before the router.
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
