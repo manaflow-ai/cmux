@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49152509465",
+  "recorded_at": "2026-12-13T19:36:52Z",
+  "reason": "cmux-tui ed3ed262206e changes the image's cmux-tui (pinned 59d8ee3d2a29)",
+  "dry_run": false,
+  "cmux_tui": "ed3ed262206eee71f35e93489465c67fd3db554f",
+  "fixes": [
+    {
+      "sha": "1ece467782d9e126783c82afe0d0fc0d6131dd88",
+      "mergedAt": "2026-12-13T10:46:39-08:00",
+      "subject": "ios list: after a Mac daemon restart the list is shown at its last page, not after a 250 KB catch-up (#82307)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T19:36:52Z",
+    "snapshot_id": "sh-f562bd13021c4063a985513ece39b5d2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49152509465): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0018b98b566df64dd5194edec0dd08a4a7fdb56b",
+    "image": "cloud-native-auto-ed3ed262-49152509465-1",
+    "revision": "ci-49152509465-1",
+    "at": "2026-12-13T19:36:52Z"
+  },
+  "rolled_back": false
+}
