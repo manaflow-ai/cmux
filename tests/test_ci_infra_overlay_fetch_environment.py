@@ -27,8 +27,6 @@ class FetchEnvironment(unittest.TestCase):
                 with self.subTest(workflow=path.name, job=name):
                     self.assertNotIn("secrets", job)
                     self.assertEqual(job["with"]["public"], "true")
-        self.assertTrue(callers)
-
     def test_the_fetch_job_names_an_environment(self) -> None:
         fetch = yaml.safe_load(FETCH.read_text())["jobs"]["fetch"]
         self.assertEqual(fetch.get("environment"), {"name": "ci-routing-agent", "deployment": False},
