@@ -375,7 +375,7 @@ fn a_browser_toolbar_button_row_toggles_it_in_the_choices_order() {
     assert_eq!(option_titled(&options, "Downloads")["current"], true);
     let bookmarks = option_titled(&options, "Bookmarks");
     assert_eq!(bookmarks["current"], false);
-    assert_eq!(bookmarks["value"], json!(["media", "downloads", "favorites"]));
+    assert_eq!(bookmarks["value"], json!(["media", "favorites", "downloads"]));
 }
 
 #[test]
