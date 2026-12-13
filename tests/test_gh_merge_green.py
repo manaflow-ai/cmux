@@ -407,7 +407,7 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists(), result.stderr)
 
-    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None, ref_args=("manaflow-ai/cmux#42",)):
+    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None, ref_args=("manaflow-ai/cmux#42",), waiter_exit=0):
         """full=True keeps a feat-cmux-next merge on the full gate (--full) these
         tests were written for; full=False runs the default fast gate, whose
         `gh pr view --json statusCheckRollup` read returns rollup. excuse=(status, output)
@@ -577,7 +577,8 @@ class InstalledHelperRegression(unittest.TestCase):
         # The full gate's one event-driven wait (cmux-gh wait pr ... --until landable --sha): logged, and the
         # check-runs reads after it return checks_after.
         waiter = Path(directory) / "waiter"
-        waiter.write_text("#!/bin/sh\nprintf 'waiter %s\\n' \"$*\" >> \"$EVENT_LOG\"\ntouch \"$MERGE_MARKER.waited\"\n")
+        waiter.write_text("#!/bin/sh\nprintf 'waiter %s\\n' \"$*\" >> \"$EVENT_LOG\"\ntouch \"$MERGE_MARKER.waited\"\n"
+                          f"exit {waiter_exit}\n")
         waiter.chmod(0o755)
         argv = [str(helper_script or ROOT / "scripts/gh-merge-green"), *ref_args, *extra_args, "--squash"]
         env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "GATE_READY": str(Path(directory) / "gate-ready"), "EVENT_LOG": str(event_log or Path(directory) / "events"), "MERGE_ARGS_LOG": str(Path(directory) / "merge-args"), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1", "GH_MERGE_GREEN_CHECK_PATHS_INTERVAL": "0",
@@ -1618,6 +1619,25 @@ class InstalledHelperRegression(unittest.TestCase):
             summary = [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
             self.assertEqual(len(summary), 1, result.stderr)
             self.assertIn("--wait 1s ran out with", summary[0])
+
+    def test_a_wait_the_waiter_ends_early_says_how_long_it_waited_not_the_whole_wait(self):
+        """2026-12-13: cmuxterm-hq#56754 under --wait 2400 refused after 37 s, saying "(after waiting
+        2400s, --wait)": `cmux-gh wait --until landable` had ended on a failed check (a sibling job, since
+        rerun), and the final pass named the check still in progress as if the whole wait had run out."""
+        name = "Tooling tests"
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, extra_checks=[(name, "in_progress", "")],
+                                     extra_args=("--wait", "2400"), waiter_exit=1)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertNotIn("after waiting 2400s", result.stderr)
+            self.assertRegex(result.stderr, rf"not green: '{name}' is in_progress/ on {HEAD} "
+                                            r"\(the wait ended after \d+s of --wait 2400s: the waiter exited 1\)")
+            summary = [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
+            self.assertEqual(len(summary), 1, result.stderr)
+            self.assertNotIn("--wait 2400s ran out", summary[0])
+            self.assertRegex(summary[0], r"the wait ended after \d+s of --wait 2400s with ")
 
     def test_a_pr_already_merged_at_the_pinned_head_ends_merged_before_any_gate(self):
         """2026-12-13: cmuxterm-hq#55887 merged at 00:15:36Z; gh-merge-green then ran the full gate on
