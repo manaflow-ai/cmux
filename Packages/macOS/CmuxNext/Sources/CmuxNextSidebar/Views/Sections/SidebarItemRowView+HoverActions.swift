@@ -24,6 +24,7 @@ extension SidebarItemRowView {
             button.onPress = { [weak self] in self?.onClose?() }
             if let workspace = info.workspace { button.setAccessibilityIdentifier("cmux.sidebar.workspace.\(workspace.rawValue).close") }
             addSubview(button)
+            hoverSwap.tag([button], .action, in: self)
             hoverClose = button
         }
         let closes = shown && closable && hoverClose != nil
@@ -31,12 +32,12 @@ extension SidebarItemRowView {
         // Last, shown or not: no two icons share a box (Leo 2026-11-22: "overlapping icons"), whatever the
         // alphas below say.
         defer { clearMarksMeetingIcons(keep: [hoverClose, hoverMore, hoverUnpin], marks: [rowBadge, badge, activity], fades: false) }
+        hoverSwap.tag([rowBadge, badge, activity], .mark, in: self)
         if shown, hoverMore == nil, onMore != nil {
             let button = OverflowButton.rowControl(label: Strings.workspaceMenu)
             button.onPress = { [weak self] in self?.onMore?() }
             addSubview(button)
             hoverSwap.tag([button], .action, in: self)
-            hoverSwap.tag([rowBadge, badge, activity], .mark, in: self)
             hoverMore = button
         }
         hoverMore?.isHidden = !shown
