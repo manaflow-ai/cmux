@@ -186,5 +186,27 @@ class Gh(unittest.TestCase):
         self.assertIn("exited 1", str(ctx.exception))
 
 
+class LagAlarm(unittest.TestCase):
+    """--lag-alarm needs no GitHub call: 2026-12-09 the heal ticks held on the GITHUB_TOKEN floor (0 of 5000 left) and
+    stayed green while the Cloud machine channel sat behind newer cmux-tui builds for about 2 h."""
+
+    BOUNDS = {"Cloud machine": 90.0, "acpmux": 180.0}
+
+    def test_fresh_channels_say_nothing(self):
+        self.assertEqual(heal.lag_alarm_lines({"Cloud machine": 10.0, "acpmux": 0.0}, self.BOUNDS), [])
+
+    def test_cloud_machine_past_its_bound_is_an_error(self):
+        lines = heal.lag_alarm_lines({"Cloud machine": 130.0, "acpmux": 5.0}, self.BOUNDS)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("::error title=Cloud machine channel behind"))
+
+    def test_unknown_lag_warns_not_fails(self):
+        lines = heal.lag_alarm_lines({"Cloud machine": None}, self.BOUNDS)
+        self.assertTrue(lines[0].startswith("::warning"))
+
+    def test_a_zero_bound_turns_a_channel_off(self):
+        self.assertEqual(heal.lag_alarm_lines({"acpmux": 999.0}, {"acpmux": 0.0}), [])
+
+
 if __name__ == "__main__":
     unittest.main()

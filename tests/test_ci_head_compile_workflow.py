@@ -43,6 +43,21 @@ def no_verdict_branch(script: str) -> str:
     return script[start:end]
 
 
+class HeadCompileGatewayCheckout(unittest.TestCase):
+    def test_gateway_checks_out_ci_files_and_routes_from_git_history(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["compile-fleet"]["steps"]
+        _, checkout = step_named(steps, "Checkout the head")
+        _, plan = step_named(steps, "Plan the checks")
+        options = checkout["with"]
+        self.assertIs(options["sparse-checkout-cone-mode"], False)
+        self.assertEqual(options["sparse-checkout"].splitlines(), ["/scripts/ci/", "/.gitmodules"])
+        self.assertIs(options["submodules"], False)
+        self.assertEqual(options["ref"], "${{ inputs.head || github.sha }}")
+        self.assertIn("--filter=blob:none", plan["run"])
+        self.assertIn('git diff --no-renames --name-only "$base" "$HEAD_SHA"', plan["run"])
+        self.assertIn("scripts/ci/head_compile.py plan", plan["run"])
+
+
 class HeadCompileNoVerdictCancel(unittest.TestCase):
     def test_pool_tokens_are_minted_before_the_report_step(self):
         steps = report_steps()
@@ -178,6 +193,77 @@ class MergedUnverifiedSpendsNoSpentHour(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual([c.split()[1].split("/commits/")[1].split("/")[0] for c in pulls_calls], SHAS)
         self.assertEqual(sum(c.startswith("red-checks unverified") for c in calls), len(SHAS))
+
+
+# A stub `gh` shaped like the runner's shim with the job token's hour held (API_CALL_LOG_RESERVE_FLOOR): every call
+# but `gh api graphql` is refused with the shim's message. STUB_GRAPHQL=none|open|rate answers the issue read.
+SHIM_HELD_STUB = r'''#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_LOG"
+if [ "$1 $2" = "api graphql" ]; then
+  case "$STUB_GRAPHQL" in
+    rate) echo "gh: API rate limit exceeded for installation ID 12345. (HTTP 403)" >&2; exit 1 ;;
+    open) printf '7\t%s\n' "$(printf 'body\n<!-- head-compile-culprit pr=9 login=someone -->\n' | base64 | tr -d '\n')"; exit 0 ;;
+    *) exit 0 ;;
+  esac
+fi
+echo "gh: API rate limit exceeded: this token's hour has 0 core calls left, held for NIGHTLY attest and publish until 1 (scripts/ci/api_call_log/gh, API_CALL_LOG_RESERVE_FLOOR=200)" >&2
+exit 1
+'''
+
+
+class HeadCompileReportSpendsNoHeldHour(unittest.TestCase):
+    """2026-12-12 18:58Z-12-13 02:02Z: 17 report jobs went red on the shim's hold of `gh issue list`, verdict in hand."""
+
+    def run_report(self, verdict: str, graphql: str):
+        import base64
+        import os
+        import subprocess
+        import tempfile
+
+        _, report = step_named(report_steps(), "Open, update or close the head's compile issue")
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "bin").mkdir()
+        gh = tmp / "bin" / "gh"
+        gh.write_text(SHIM_HELD_STUB)
+        gh.chmod(0o755)
+        log = tmp / "log"
+        log.write_text("")
+        env = {
+            "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "HOME": os.environ.get("HOME", str(tmp)),
+            "STUB_LOG": str(log), "STUB_GRAPHQL": graphql, "GH_TOKEN": "x", "GH_REPO": "manaflow-ai/cmux",
+            "VERDICT": verdict, "REPORT": base64.b64encode(b"does not compile").decode(), "PR": "9",
+            "BASE": BEFORE_SHA, "HEAD_SHA": HEAD_SHA, "RUN_URL": "https://example.invalid/run",
+            "GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "1",
+        }
+        done = subprocess.run(["bash", "-c", report["run"]], cwd=tmp, env=env, capture_output=True, text=True,
+                              timeout=60)
+        calls = [line for line in log.read_text().splitlines() if line]
+        return done, calls
+
+    def test_a_pass_with_no_open_issue_spends_no_core_call(self):
+        done, calls = self.run_report("pass", "none")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([c for c in calls if not c.startswith("api graphql")], [])
+
+    def test_a_refused_issue_read_never_turns_a_verdict_red(self):
+        for verdict in ("pass", "fail"):
+            with self.subTest(verdict=verdict):
+                done, _ = self.run_report(verdict, "rate")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("::warning", done.stdout)
+
+    def test_refused_issue_writes_never_turn_a_verdict_red(self):
+        for verdict, graphql in (("pass", "open"), ("fail", "open"), ("fail", "none")):
+            with self.subTest(verdict=verdict, graphql=graphql):
+                done, calls = self.run_report(verdict, graphql)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertTrue(any(c.startswith("issue ") for c in calls), calls)
+                self.assertIn("::warning", done.stdout)
+
+    def test_a_no_verdict_run_every_token_refused_is_still_red(self):
+        done, calls = self.run_report("", "none")
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertEqual([c for c in calls if not c.startswith("run cancel")], [])
 
 
 if __name__ == "__main__":

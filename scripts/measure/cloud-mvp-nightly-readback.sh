@@ -71,11 +71,39 @@ if [[ "$proof" == mvp ]]; then
   echo "CMR recorder: $rec_ready"
 fi
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/cloud-mvp-readback.XXXXXX")"
-mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
+work="$(mktemp -d "${TMPDIR:-/tmp}/cloud-mvp-readback.XXXXXX")" || exit 3
+mkdir -p "$work/side" "$work/chat" || exit 3
+CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)" || exit 3
+export CMUX_SIDE_ROOT
+# LaunchServices and the fleet shell can use different homes. Give the copy and its CLI the same state root.
+CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"
+mkdir -m 700 "$CMUX_NEXT_STATE_ROOT" || exit 3
+export CMUX_NEXT_STATE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
+# cmux#79237 (2026-12-10) closed Cloud behind the cloud-environments-release gate in every NIGHTLY until the flag
+# server opens it, so the copy's New Tab picker had no Cloud row ("the composer never showed Cloud", run 48799655116).
+# This read-back proves Cloud itself, so its copy opens that one gate (CMUX_FEATURE_FLAGS overrides in every build).
+# The composer also has a bundle-level visibility flag. side-instance's --bundle-env sets it before the copy is
+# sealed because the bundle's LSEnvironment wins over values passed to `open --env`.
+gate_env=(--env CMUX_FEATURE_FLAGS=cloud-environments-release=true --env CLOUD_ENVIRONMENTS_ENABLED=true)
 name="cloudmvp"
 rec_pid=""
+# The copy's daemons can outlive `side stop` by a moment and keep writing under its state root
+# (state/Library/Application Support/cmux-next/builds), so a single rm -rf answered "Directory not empty" and every
+# signed run ended "isolated copy cleanup failed" (runs 49036782935, 49061035355, 49076594830). Stop what still runs
+# from this run's own folder (its path is in their command lines), then retry the removal for a few seconds.
+remove_work() {
+  local dir="$1" try
+  [[ -n "$dir" && -e "$dir" ]] || return 0
+  for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    pkill -TERM -f -- "$dir/" 2>/dev/null
+    rm -rf "$dir" 2>/dev/null && [[ ! -e "$dir" ]] && return 0
+    sleep 0.5
+  done
+  pkill -KILL -f -- "$dir/" 2>/dev/null
+  sleep 0.5
+  rm -rf "$dir"
+}
 cleanup() {
   local cleanup_status=0
   if [[ -n "$rec_pid" ]]; then
@@ -92,7 +120,7 @@ cleanup() {
   if [[ -n "${mnt:-}" ]]; then
     hdiutil detach "$mnt" >/dev/null 2>&1 || cleanup_status=1
   fi
-  rm -rf "$work" || cleanup_status=1
+  remove_work "$work" || cleanup_status=1
   return "$cleanup_status"
 }
 trap cleanup EXIT
@@ -104,7 +132,10 @@ mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
 hdiutil detach "$mnt" >/dev/null; mnt=""
-"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell >&2 || exit 3
+"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell \
+  --bundle-env CLOUD_ENVIRONMENTS_ENABLED=true \
+  --bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true \
+  --bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT" >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"
 
@@ -152,7 +183,7 @@ python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --con
 if [[ "$proof" != mvp ]]; then
   # source the copy's environment only after prepare consumed the delivered session file
   eval "$("$side" cli-env "$name")"
-  CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
+  CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front "${gate_env[@]}" -- --skip-onboarding >&2 || exit 3
   driver=scripts/measure/cloud-mvp-nightly-readback.py
   python3 "$driver" run --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
     --control-socket "$("$side" socket "$name")" --config "$config" --folder "$folder" --dmg "$dmg" \
@@ -179,7 +210,9 @@ result["status"] = int(sys.argv[3])
 path.write_text(json.dumps(result, indent=2) + "\n")
 print("CLOUD_FIRST_SEND_READBACK " + json.dumps(result))
 PY
-  tar -czf "$out/report.tgz" -C "$out" result.json || exit 3
+  report=(result.json)
+  for kept in "$out"/outline-*.txt; do [[ -e "$kept" ]] && report+=("${kept##*/}"); done
+  tar -czf "$out/report.tgz" -C "$out" "${report[@]}" || exit 3
   exit "$status"
 fi
 
@@ -194,7 +227,7 @@ grep -q '^READY' "$out/rec.log" || { echo "CMR FAIL rig: recorder did not start:
 # The New Tab page, its composer and its Runs On control are a CEF page, which builds no accessibility tree unless
 # the app is launched with CMUX_NEXT_ACCESSIBILITY=1 (run 46142896615 read 0 nodes and called the control missing).
 eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
-CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
+CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front "${gate_env[@]}" -- --skip-onboarding >&2 || exit 3
 # Fail fast when the copy's bundled CLI can't reach the copy's daemon (exit 2: the step's environment, the rig's).
 # A sentinel-only model catalog is also a rig precondition failure: without a usable model, the readback cannot
 # exercise a normal chat and any later UI failure would be misleading. Other app-health failures still go through

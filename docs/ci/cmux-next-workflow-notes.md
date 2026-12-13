@@ -1518,6 +1518,10 @@ Above `macos-placement: GUI_LAST_RESORT` in `.github/workflows/cmux-next.yml`.
 The GUI jobs' last resort when the placement names neither a GUI route nor a GUI overflow (the shell
 below). Fork branch first, as every runs-on here: a fork never names a Blacksmith label.
 
+swift-test and daemon-test take `mac-std` as that last resort, not `mac-gui`: they need no display, and
+they are among the largest disk writers. On a failed placement they fell to `mac-gui`, landed on a mini's only GUI
+listener, were refused there for disk, and the refusal held that listener off while GUI jobs queued (cmux#79844).
+
 ## note-124
 
 Above `macos-placement: Mark a run on the minis` in `.github/workflows/cmux-next.yml`.

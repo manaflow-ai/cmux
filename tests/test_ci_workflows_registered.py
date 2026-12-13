@@ -29,18 +29,21 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DISPATCH_ONLY = {"workflow_dispatch", "workflow_call"}
 
 REGISTERED = frozenset({
-    "accounts-nightly-probe.yml", "acpmux-sim-sweep.yml", "auto-journey.yml", "billing-nightly.yml",
+    "accounts-nightly-probe.yml", "acpmux-sim-sweep.yml", "billing-nightly.yml",
     "build-ghosttykit.yml", "cloud-capture-provision.yml", "cloud-chat-proof.yml",
     "chat-size-ladder.yml", "cloud-vm-dogfood.yml", "cloud-vm-image-bake.yml",
     "cloud-vm-image-promote.yml", "cloud-vm-migrate.yml", "cmux-actions.yml",
     "cmux-api-prod-logs.yml", "cmux-next-agent-conn-chaos.yml", "cmux-next-dev-daily.yml",
-    "cmux-next-fast-gates.yml", "cmux-next-frame-pacing.yml", "cmux-next-perf-bench.yml",
+    "cmux-next-fast-gates.yml", "cmux-next-frame-pacing.yml", "cmux-next-notices.yml", "cmux-next-perf-bench.yml",
     "cmux-next-perf-budgets.yml", "cmux-next-tip-test-compile.yml", "cmux-next-web-bundles.yml",
     "cmux-next-web-pieces.yml", "cmux-next-web.yml", "cmux-platform-prod-logs.yml", "cmux-tui-release-cut.yml",
     "cmux-tui-testbox-warmup.yml", "cmux-tui.yml", "fast-checks.yml",
+    # #81340 left it workflow_call + workflow_dispatch; GitHub lists it (GET /actions/workflows/nightly-sim.yml:
+    # active, 2026-12-12), registered by its earlier pull_request runs, so its dispatch cannot 404.
+    "nightly-sim.yml",
     "first-user-journey-ios.yml", "first-user-journey-web.yml", "fixit-handoff.yml", "fleet-compile-check.yml",
     "fleet-test-compile.yml", "gallery-health.yml", "ios-app-store.yml", "ios-appstore-upload.yml",
-    "ios-screenshots.yml", "iroh-release-gate.yml",
+    "ios-screenshots.yml", "ios-streamed-validate.yml", "iroh-release-gate.yml",
     "machine-vault-e2e.yml", "macos-cross-parity.yml", "main-compile-probe.yml", "nightly-next-rollback.yml",
     "nightly-next-train.yml", "nightly-next-verdict.yml", "nightly-tag-permission-probe.yml", "pr-status.yml",
     "presence.yml", "reload-build.yml", "repair-nightly-appcast-content-types.yml",
@@ -53,11 +56,8 @@ UNREGISTERED = frozenset({
     "cmux-next-fast-tier-batch.yml",
     "cmux-next-pr-pipeline-ios-batch.yml", "cmux-next-pr-pipeline-linux-batch.yml",
     "cmux-next-pr-pipeline-mac-batch.yml", "cmux-next-tooling-tests-batch.yml",
-    "cmux-tui-linux-bench.yml",
     "cmux-web-layer-fork.yml", 
     "ios-asc-subscription-records.yml", "ios-testflight.yml",
-    # #74735 one-shot key handoff; test_ci_signing_owned_mac.py requires workflow_dispatch only.
-    "signer-key-handoff.yml",
 })
 
 
