@@ -295,6 +295,32 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
   expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
 });
 
+test("Copilot uses its product name and opens the terminal without adding an empty route", async () => {
+  const { AddAccountPanel } = await import("./AddAccountDialog");
+  await render("copilot", []);
+  const events: string[] = [];
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel
+        family="copilot"
+        harnessName="GitHub Copilot (copilot)"
+        logIn={async () => (events.push("login"), "opened")}
+        add={async () => {
+          events.push("add");
+        }}
+        onClose={() => events.push("close")}
+        onAdded={() => events.push("added")}
+      />,
+    );
+  });
+  const panel = dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(panel.querySelector("h2")?.textContent).toBe("Add GitHub Copilot");
+  expect(panel.textContent).toContain("Opens GitHub Copilot sign-in in a terminal tab");
+  expect(panel.textContent).not.toContain("(copilot)");
+  await submit(panel);
+  expect(events).toEqual(["login", "close"]);
+});
+
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {
   const none = await render("gemini", [], [], undefined, { harnessName: "Gemini CLI", logIn: async () => "none" });
   await submit(none);

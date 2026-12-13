@@ -22,7 +22,6 @@ advisory: no rule requires its checks.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import hashlib
 import json
@@ -89,10 +88,14 @@ HELPER_RECIPES = (
 HELPERS = tuple({**helper, "profile": helper_profile(ROOT / helper["script"]) if helper["uses_profile"] else {}}
                 for helper in HELPER_RECIPES)
 
-# What the helpers compile from: their trees, the cmux-tui crates they use by path, the toolchain pins
-# and this check itself. The key is these paths' object ids at the commit.
+# What the helpers compile from: their trees, the cmux-tui crates they use by path, the files outside those
+# trees the crates compile in (include_str!, build.rs reads; cmux tests/test_nightly_pr_build.py lists them
+# against the helpers job's sparse checkout), the toolchain pins and this check itself. The key is these
+# paths' object ids at the commit.
 HELPER_INPUTS = (
     "cmux-tui", "cmux-next-ios/rust", "Native/OptChat", "Native/DiffSidecar", ".cargo",
+    "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "Resources/sidebar-looks", "Resources/theme-files",
+    "schemas/chief-profile", "schemas/settings", "schemas/theme", "schemas/transcript-look",
     ".github/actions/setup-cmux-tui-rust", ".github/actions/runner-cargo-home", "scripts/ci/toolchain-r2.sh",
     *(helper["script"] for helper in HELPERS), "scripts/ci/nightly_pr_build.py", WORKFLOW,
 )
@@ -107,6 +110,7 @@ SWIFT_INPUTS = (
     "scripts/cmux-next/check-release-compile.sh", "scripts/cmux-next/lib/*", "scripts/ci/xcode-pins.txt",
     "scripts/select-ci-xcode.sh", "scripts/ci/nightly_pr_build.py", "scripts/ci/job_input_fingerprint.py",
     "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
+    "scripts/ci/lib/compile-output-cache.sh", "scripts/ci/lib/compile-output-execution.py", "scripts/ci/timeout.sh",
     "scripts/ci/cmux_next_route.py", WORKFLOW,
 )
 
@@ -160,8 +164,8 @@ def keys(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> dict[str
 def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]:
     """Run one helper check and return its name, exit status, and elapsed seconds.
 
-    The three helpers live in separate Cargo workspaces and target directories. Running them together
-    shortens the job's critical path while the line prefix keeps concurrent Cargo output attributable.
+    The helpers use separate workspaces and target directories, but Cargo still shares package-cache and
+    repository metadata across them. Running one at a time avoids concurrent metadata access.
     """
     name = str(helper["name"])
     command = ["cargo", "check", "--locked", "--release", *helper["args"]]  # type: ignore[index]
@@ -179,7 +183,7 @@ def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-        )
+         start_new_session=True)
         assert process.stdout is not None
         for line in process.stdout:
             print(f"[{name}] {line}", end="", flush=True)
@@ -194,23 +198,21 @@ def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]
 def run_helpers(root: Path = ROOT) -> int:
     failed = []
     started = time.monotonic()
-    # Each helper has its own Cargo workspace/target directory. Keep all checks running even when one
-    # fails so a single CI run reports every broken Nightly helper and its measured duration.
-    with ThreadPoolExecutor(max_workers=len(HELPER_RECIPES), thread_name_prefix="nightly-helper") as pool:
-        futures = [pool.submit(_run_helper, helper, root) for helper in HELPER_RECIPES]
-        for future in as_completed(futures):
-            name, status, _elapsed = future.result()
-            if status != 0:
-                helper = next(item for item in HELPER_RECIPES if item["name"] == name)
-                failed.append(name)
-                print(f"::error title=nightly helper build::{name} does not build the way the Nightly "
-                      f"builds it ({helper['script']}): cargo exited {status}", flush=True)
+    # Keep all checks running even when one fails so a single CI run reports every broken Nightly
+    # helper and its measured duration. Cargo's package cache and repository metadata are shared
+    # across the workspaces, so concurrent checks can fail before compilation starts.
+    for helper in HELPER_RECIPES:
+        name, status, _elapsed = _run_helper(helper, root)
+        if status != 0:
+            failed.append(name)
+            print(f"::error title=nightly helper build::{name} does not build the way the Nightly "
+                  f"builds it ({helper['script']}): cargo exited {status}", flush=True)
     elapsed = time.monotonic() - started
     if failed:
         print(f"Nightly helper checks failed after {elapsed:.1f}s: {', '.join(sorted(failed))}", flush=True)
         return 1
     print(f"OK: {len(HELPERS)} Nightly Rust helpers build in release with the Nightly's features "
-          f"in {elapsed:.1f}s (parallel critical path).", flush=True)
+          f"in {elapsed:.1f}s (serial helper checks).", flush=True)
     return 0
 
 

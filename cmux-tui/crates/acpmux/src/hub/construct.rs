@@ -172,6 +172,7 @@ impl Hub {
             child_tags: Default::default(),
             peer_leases: StdMutex::new(HashMap::new()),
             peer_cache_writers: StdMutex::new(HashMap::new()),
+            cold_peers: StdMutex::new(HashMap::new()),
             cache_write_gate: Arc::new(StdMutex::new(())),
             #[cfg(test)]
             cache_test_writes: AtomicU64::new(0),
@@ -245,6 +246,7 @@ impl Hub {
             importing: StdMutex::new(std::collections::HashSet::new()),
             pending_forks: Default::default(),
             retention_running: Arc::new(AtomicBool::new(false)),
+            store_pressure_memo: StdMutex::new(Default::default()),
             handoffs,
             agent_hosts: AtomicBool::new(false),
             shutdown_plan: StdMutex::new(shutdown::ShutdownPlan::default()),
