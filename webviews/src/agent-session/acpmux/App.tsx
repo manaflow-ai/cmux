@@ -828,7 +828,7 @@ import {
 import { experimentArm } from "../../experiments/experiment";
 import { usePaneView } from "./paneViewStore";
 import { useExperimentSwitch } from "../../experiments/switches";
-import { useReleaseFlag } from "../../experiments/releaseFlags";
+import { releaseFlagOn, useReleaseFlag } from "../../experiments/releaseFlags";
 import { afterSwapRestored } from "../../pages/shared/swapHandoff";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { useWebSwapHold } from "../../pages/shared/useWebSwapHold";
@@ -4948,6 +4948,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       translate("composer.offloadNotRun", {
         action: translate(kind === "move" ? "composer.moveToCloud" : "composer.bringBackLocal"),
       });
+    if (!releaseFlagOn("cloudRelease")) {
+      notices.transient(notRunText());
+      return;
+    }
     if (session !== undefined && directClient.current?.selectedSession !== session) {
       notices.transient(notRunText());
       return;
@@ -4975,6 +4979,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       translate("composer.offloadNotRun", {
         action: translate("composer.moveToMenu"),
       });
+    if (!releaseFlagOn("cloudRelease")) {
+      notices.transient(notRunText());
+      return;
+    }
     if (!session || directClient.current?.selectedSession !== session) {
       notices.transient(notRunText());
       return;
@@ -9881,6 +9889,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => (["move", "bringBack"] as const).filter((kind) => cloudRelease && moves.includes(CONNECT_ACTIONS[kind])),
     [moves, cloudRelease],
   );
+  const visibleMoveTargets = cloudRelease ? moveTargets : [];
   // Auto's arrival line, for the page it was decided on; its move only while the chat offers it.
   const autoArrivalShown =
     autoArrival?.page === newTabGeneration && (!autoArrival.session || autoArrival.session === snapshot.sessionId)
@@ -10461,7 +10470,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       localCwd,
       markUnread,
       moveChatToMachine,
-      moveTargets,
+      moveTargets: visibleMoveTargets,
       moves,
       newBrowser,
       newTerminal,
@@ -12604,7 +12613,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     offloadChat,
     offloads,
     offloadReasons,
-    moveTargets,
+    moveTargets: visibleMoveTargets,
     moveChatToMachine,
     refreshTabState,
     canMove,

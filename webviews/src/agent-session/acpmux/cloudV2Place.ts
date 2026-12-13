@@ -8,6 +8,7 @@
 import { useSyncExternalStore } from "react";
 import type { OffloadKind } from "./environments";
 import type { MoveView, PlaceMode, PlaceState } from "./place/placeModel";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /// A move the page runs for a chat, or its failed end (kept until the next move of that chat).
 export type CloudV2MoveNow = {
@@ -210,6 +211,7 @@ export function cloudV2PlaceOf(
 /// A place pick as the bridge's: Local brings the chat back, Cloud moves it, Auto is the moved chat's AutoCloud.
 /// False when Cloud v2 is off or the move is not its own; the caller then asks the app.
 export async function cloudV2SetMode(session: string, mode: PlaceMode): Promise<boolean> {
+  if (!releaseFlagOn("cloudRelease")) return false;
   const v2 = cloudV2Mover();
   if (!v2) return false;
   if (mode === "auto") {
@@ -228,6 +230,7 @@ export async function cloudV2SetMode(session: string, mode: PlaceMode): Promise<
 
 /// Retry of the page's failed move; false when there is none (the app's Retry runs then).
 export async function cloudV2Retry(session: string): Promise<boolean> {
+  if (!releaseFlagOn("cloudRelease")) return false;
   const v2 = cloudV2Mover();
   const move = moves.get(session);
   if (!v2 || move?.state !== "failed") return false;

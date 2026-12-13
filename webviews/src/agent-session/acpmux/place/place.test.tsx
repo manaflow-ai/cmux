@@ -75,6 +75,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   resetHeaderStateForTests();
+  setExperimentSwitches({});
   if (root) await act(async () => root!.unmount());
   root = undefined;
   await settleReact();
@@ -759,6 +760,31 @@ test("a pick and a Retry send the queue and draft the page holds then", async ()
     { id: "chatPlace.set", mode: "cloud", queued: 2, hasDraft: true, session: "s-1" },
     { id: "chatMove.retry", queued: 0, hasDraft: false, session: "s-1" },
     { id: "chatMove.cancel", session: "s-1" },
+  ]);
+});
+
+test("Cloud release off blocks transfer actions but keeps Cancel available", () => {
+  setExperimentSwitches({ cloudRelease: false });
+  installDom();
+  const calls: unknown[] = [];
+  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
+    "action.run": (params: unknown) => {
+      calls.push(params);
+      return Promise.resolve();
+    },
+  };
+  const place = placeActions("s-1");
+  place.setMode("cloud");
+  place.retry();
+  place.cancel();
+  const list = evacuateActions();
+  list.evacuate();
+  list.bringBack(["s-1"]);
+  list.cancelEvacuate();
+  list.setMode("s-1", "local");
+  expect(calls).toEqual([
+    { id: "chatMove.cancel", session: "s-1" },
+    { id: "cloudEvacuate.cancel" },
   ]);
 });
 

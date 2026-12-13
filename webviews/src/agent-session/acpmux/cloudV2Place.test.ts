@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { setExperimentSwitches } from "../../experiments/switches";
 import { sessionMachineMoves } from "./machine/sessionMachineMoves";
 import {
   cloudV2MoveOf,
@@ -15,7 +16,10 @@ import {
   type CloudV2Mover,
 } from "./cloudV2Place";
 
-afterEach(resetCloudV2Place);
+afterEach(() => {
+  resetCloudV2Place();
+  setExperimentSwitches({});
+});
 
 function mover(over: Partial<CloudV2Mover> = {}) {
   const moved: [string, string][] = [];
@@ -40,6 +44,16 @@ test("off: no mover answers, and a pick or a Retry is the app's", async () => {
   mover({ on: () => false });
   expect(cloudV2Mover()).toBeUndefined();
   expect(await cloudV2SetMode("c1", "cloud")).toBe(false);
+});
+
+test("Cloud release off blocks bridge place and retry operations", async () => {
+  const { moved } = mover();
+  setExperimentSwitches({ cloudRelease: false });
+  setCloudV2Chat("c1", { onBridge: false });
+  setCloudV2Move("c1", { kind: "move", state: "failed", startedMs: 1 });
+  expect(await cloudV2SetMode("c1", "cloud")).toBe(false);
+  expect(await cloudV2Retry("c1")).toBe(false);
+  expect(moved).toEqual([]);
 });
 
 test("a conflict reads as the bridge's words and its files, the first few by name and the rest as a count", () => {
@@ -186,6 +200,17 @@ test("the machine row's move asks the bridge first, and the app only for a move 
   await Promise.resolve();
   await Promise.resolve();
   expect(app).toEqual([["action.run", "cloudBringBack"]]);
+});
+
+test("Cloud release off blocks direct machine transfers", () => {
+  setExperimentSwitches({ cloudRelease: false });
+  const app: unknown[] = [];
+  const call = async (method: string, params: Record<string, unknown>) => void app.push([method, params]);
+  const moves = sessionMachineMoves("c1", undefined, call);
+  moves.move("move");
+  moves.move("bringBack");
+  moves.moveTo("machine-1");
+  expect(app).toEqual([]);
 });
 
 test("a chat its caller knows is the bridge's never reads the app's place", () => {
