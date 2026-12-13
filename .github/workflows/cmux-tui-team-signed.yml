@@ -61,6 +61,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nightly-next' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-team-signed

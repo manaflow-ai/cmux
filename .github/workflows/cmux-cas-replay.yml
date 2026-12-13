@@ -34,6 +34,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-cas-replay

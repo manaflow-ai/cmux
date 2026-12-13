@@ -38,6 +38,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ ((inputs.only == '' || inputs.only == 'cargo') && github.repository == 'manaflow-ai/cmux') || ((inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && github.repository == 'manaflow-ai/cmux' && vars.CI_COMPILE_CHECK_GATEWAY != '') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-fast-tier-batch
@@ -149,7 +150,9 @@ jobs:
     needs: swift-results
     if: ${{ !cancelled() && (inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && needs.swift-results.result != 'skipped' }}
     # Only a registry or commit the public route cannot serve needs the private gateway.
-    runs-on: ${{ needs.swift-results.outputs.verdict == 'unavailable' && 'cmux-ctl-linux-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # No overflow switch: the job fetches the fleet client, and an overflow VM is no tailnet peer
+    # (tests/test_ci_gateway_jobs_on_linux.py test_no_job_that_needs_the_controller_overflows_off_the_tailnet).
+    runs-on: ${{ needs.swift-results.outputs.verdict == 'unavailable' && 'cmux-ctl-linux-x64' || 'cmux-linux' }}  # owned-only: the controller is tailnet-only
     container: ubuntu:24.04
     permissions:
       contents: read
@@ -184,6 +187,9 @@ jobs:
             scripts/ci/display-suites.txt
             Packages/**/Tests/**/*.swift
             .gitmodules
+            .github/actions/fleet-client/
+            scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -200,6 +206,14 @@ jobs:
           pattern: ci-infra-tests-*
           merge-multiple: true
           path: tests
+      # A packed cmux-ctl-linux-x64 slot has no ~/.local/bin/cmux-ci, so the fallback fetches the fleet client like
+      # every other gateway job (#81805). Without it every post-merge batch failed "cmux-ci is not installed on
+      # gateway cmux-ctl-..." (jobs 150746550679, 150833571378, 150871521271, 2026-12-12/13).
+      - name: Fetch the fleet client
+        if: needs.swift-results.outputs.verdict == 'unavailable'
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Run every Swift entry on the build fleet
         if: needs.swift-results.outputs.verdict == 'unavailable'
         env:

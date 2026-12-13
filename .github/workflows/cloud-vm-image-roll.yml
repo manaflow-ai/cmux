@@ -84,6 +84,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: "${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && !(github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'cmux-vm: image roll ') || startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ') || startsWith(github.event.head_commit.message, 'cmux-vm: image widen '))) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-roll

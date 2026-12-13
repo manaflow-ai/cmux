@@ -61,7 +61,11 @@ public final class LinkRouter {
     public var recorded: [String] = []
     #endif
 
-    public init() {}
+    private let openSystemURL: (URL) -> Void
+
+    public init(openSystemURL: ((URL) -> Void)? = nil) {
+        self.openSystemURL = openSystemURL ?? { NSWorkspace.shared.openInBackground($0) }
+    }
 
     /// How a link was clicked (``open(_:otherTarget:explicit:background:source:)``'s arguments), kept
     /// for an app link whose open falls back to the link's web page.
@@ -149,7 +153,7 @@ public final class LinkRouter {
         }
         if recordsInstead("system:" + url.absoluteString) { return }
         // Never the blocking open: a click handler may hold a renderer lock.
-        NSWorkspace.shared.openInBackground(url)
+        openSystemURL(url)
     }
 
     /// Opens a link a terminal program asked a browser for (`browser.open_link`) in cmux: in a cmux
