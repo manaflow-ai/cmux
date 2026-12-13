@@ -618,12 +618,16 @@ suite() {
     mkdir -p "$bin"
     { cat "$root/acpmux.src"; echo "# a different build"; } >"$bin/acpmux"
     chmod 755 "$bin/acpmux"
-    cp "$(command -v sleep)" "$bin/acpmux.prev"
-    chmod 755 "$bin/acpmux.prev"
-    "$bin/acpmux.prev" 120 &
+    # Multi-call coreutils dispatches sleep by its executable's basename.
+    # Run it as sleep while keeping acpmux.prev linked to the same inode.
+    busy_exe="$d/sleep"
+    cp "$(command -v sleep)" "$busy_exe"
+    chmod 755 "$busy_exe"
+    ln "$busy_exe" "$bin/acpmux.prev"
+    "$busy_exe" 120 &
     busy=$!
     tries=0
-    while [ "$(readlink "/proc/$busy/exe" 2>/dev/null)" != "$bin/acpmux.prev" ] && [ "$tries" -lt 50 ]; do
+    while [ "$(readlink "/proc/$busy/exe" 2>/dev/null)" != "$busy_exe" ] && [ "$tries" -lt 50 ]; do
       sleep 0.1
       tries=$((tries + 1))
     done

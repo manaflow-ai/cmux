@@ -156,7 +156,7 @@ class VerifyPublishedManifestTests(TestCase):
 
     def machine_manifest_calls(self, *, intel_mac: bool) -> list[tuple[str, list[str]]]:
         """Each --machine-manifest call of the publish job as (step, argv), expanded as bash expands it
-        with CMUX_TUI_DARWIN_X86_64 set (main) or empty (every other ref)."""
+        with the default manifest name and CMUX_TUI_DARWIN_X86_64 set or empty."""
         document = yaml.safe_load(ARTIFACT_WORKFLOW.read_text(encoding="utf-8"))
         calls: list[tuple[str, list[str]]] = []
         for step in document["jobs"]["publish"]["steps"]:
@@ -171,6 +171,9 @@ class VerifyPublishedManifestTests(TestCase):
             )
             self.assertNotIn("CMUX_TUI_DARWIN_X86_64", run, step["name"])
             run = run.replace("$GITHUB_SHA", self.COMMIT)
+            if "$manifest_file" in run:
+                self.assertIn('manifest_file="${MANIFEST_FILENAME:-manifest.json}"', run, step["name"])
+                run = run.replace("$manifest_file", "manifest.json")
             for call in run.split("verify_published_manifest.py")[1:]:
                 argv = shlex.split(call.split("\n", 1)[0])
                 if "--machine-manifest" in argv:
@@ -214,7 +217,10 @@ class VerifyPublishedManifestTests(TestCase):
         function = workflow.split("build_machine_manifest() {", 1)[1]
         builder = textwrap.dedent(function.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0])
         self.assertIn("CMUX_TUI_DARWIN_X86_64", builder)
-        environment = {k: v for k, v in os.environ.items() if k != "CMUX_TUI_DARWIN_X86_64"}
+        environment = {
+            k: v for k, v in os.environ.items()
+            if k not in {"CMUX_TUI_DARWIN_X86_64", "MANIFEST_FILENAME"}
+        }
         if intel_mac:
             environment["CMUX_TUI_DARWIN_X86_64"] = "1"
         with tempfile.TemporaryDirectory() as directory:
@@ -607,12 +613,13 @@ class VerifyPublishedManifestTests(TestCase):
         before_upload_run = steps[before_upload]["run"]
         before_latest_run = steps[before_latest]["run"]
         after_publish_run = steps[after_publish]["run"]
-        self.assertIn(f"cmux-tui/$GITHUB_SHA/manifest.json", after_publish_run)
+        self.assertIn('manifest_file="${MANIFEST_FILENAME:-manifest.json}"', after_publish_run)
+        self.assertIn("cmux-tui/$GITHUB_SHA/$manifest_file", after_publish_run)
         self.assertIn("cmux-tui/latest/manifest.json?verify=$GITHUB_SHA", after_publish_run)
         self.assertIn("--artifact-directory assets/cmux-tui", before_upload_run)
         self.assertIn("--artifact-base-url", before_latest_run)
         self.assertIn("--artifact-base-url", after_publish_run)
-        self.assertIn("chatmux-relay/$GITHUB_SHA/manifest.json", after_publish_run)
+        self.assertIn("chatmux-relay/$GITHUB_SHA/$manifest_file", after_publish_run)
         self.assertIn("--machine-manifest", before_upload_run)
         self.assertNotIn("chatmux-relay-x86_64-pc-windows-gnu.exe", before_upload_run)
         self.assertIn("--forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe", before_upload_run)
