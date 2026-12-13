@@ -27,6 +27,9 @@ EXEC_SETTLE_MS = 5000  # a new process's path can still change by exec this long
 # Executables whose own name says little (Python 12.6 s, bash 1.9 s at fa3a6bd6): the watcher reads their argv once
 # (KERN_PROCARGS2) and uncovered_by_process names them by the script they run.
 INTERPRETERS = ("python", "python3", "Python", "bash", "sh", "zsh", "node", "bun", "perl", "ruby", "git", "env")
+# Tools whose CPU uncovered_cpu names with the process that ran them (`grep < bash two-pass.sh`).
+TEXT_TOOLS = ("grep", "egrep", "sed", "awk", "sort", "cut", "tr", "head", "tail", "wc", "find", "cat", "xargs", "uniq",
+              "paste")
 FRONT_WAIT_S = 10  # tab.focus to the seeded terminal tab back in front (front_drift); the app answers in well under 1 s
 LAUNCH_WAIT_S = 180  # LaunchServices' open to the app's process: a few s; 60 s once ran out (step a8b4d181c32ad2c06b3a0126)
 
@@ -673,6 +676,7 @@ def uncovered_cpu(procs, spans, t0, t1, root_pid, top=16, bin_ms=100.0, idle_sha
     19 s, the CI diagnostics wrapper's heartbeat subshell 9.8 s and dev-build.py 6 s. CPU comes from the Watcher's
     samples (at first sight from a 0 at the start, then every 100 ms), so a process's last 100 ms is not counted."""
     parents = dict((r["pid"], r["ppid"]) for r in procs)
+    by_pid = dict((r["pid"], r) for r in procs)
 
     def under(pid):
         for _ in range(64):
@@ -682,6 +686,12 @@ def uncovered_cpu(procs, spans, t0, t1, root_pid, top=16, bin_ms=100.0, idle_sha
             if pid is None:
                 return False
         return False
+
+    def label(r):
+        # A text tool is its caller's cost: step f44df603's 4.2 s of `grep` named no script.
+        name = process_label(r)
+        parent = by_pid.get(r["ppid"])
+        return "%s < %s" % (name, process_label(parent)) if name in TEXT_TOOLS and parent else name
     merged = []
     for _, a, b in sorted(spans, key=lambda s: s[1]):
         a, b = max(a, t0), min(b, t1)
@@ -714,7 +724,7 @@ def uncovered_cpu(procs, spans, t0, t1, root_pid, top=16, bin_ms=100.0, idle_sha
                 continue
             share = overlap(ta, tb)
             if share > 0:
-                total[process_label(r)] = total.get(process_label(r), 0.0) + used * share / (tb - ta)
+                total[label(r)] = total.get(label(r), 0.0) + used * share / (tb - ta)
             lo, hi = max(ta, t0), min(tb, t1)
             i = int((lo - t0) // bin_ms) if hi > lo else nbins
             while i < nbins and t0 + i * bin_ms < hi:
@@ -1454,6 +1464,13 @@ def self_test():
                  {"pid": 32, "ppid": 99, "path": "/bin/other", "name": "other", "start": 0, "end": None,
                   "cpu": [(0, 0.0), (1000, 900.0)]}]
     busy, idle, wall = uncovered_cpu(cpu_procs, [("sign", 200, 300)], 0, 1000, 10)
+    tool_procs = [{"pid": 10, "ppid": 1, "path": "/X/reload.sh", "name": "reload.sh", "start": 0, "end": 1000},
+                  {"pid": 11, "ppid": 10, "path": "/bin/bash", "name": "bash", "start": 0, "end": 1000,
+                   "argv": ["bash", "/r/scripts/live-code/lib/two-pass.sh"], "cpu": [(0, 0.0), (1000, 10.0)]},
+                  {"pid": 12, "ppid": 11, "path": "/usr/bin/grep", "name": "grep", "start": 0, "end": 1000,
+                   "cpu": [(0, 0.0), (1000, 400.0)]}]
+    assert uncovered_cpu(tool_procs, [], 0, 1000, 10)[0].get("grep < bash two-pass.sh") == 400.0, \
+        uncovered_cpu(tool_procs, [], 0, 1000, 10)
     assert wall == 900.0, wall
     assert busy == {"worker": 360.0, "lingers": 0.9}, busy
     assert idle == 500.0, idle  # 500..1000: worker used nothing, lingers 0.1 ms per 100 ms
