@@ -8971,9 +8971,8 @@ export class AcpmuxDirectClient {
       prompts: prompts.slice(-MAX_HELD_PROMPT_HEADS),
       promptTotal:
         priorTotal +
-        heldPrompts.filter(
-          (head) => !head.promptId || !priorPrompts.some((prior) => prior.promptId === head.promptId),
-        ).length,
+        heldPrompts.filter((head) => !head.promptId || !priorPrompts.some((prior) => prior.promptId === head.promptId))
+          .length,
     };
     this.shedPrompts = PromptHeads.EMPTY;
     this.shedSteerByPromptId.clear();
