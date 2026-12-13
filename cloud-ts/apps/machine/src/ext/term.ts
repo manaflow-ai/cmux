@@ -91,15 +91,6 @@ const terms = new Map<string, Term>();
 const byChan = new Map<number, Term>();
 let heal: Timer | null = null;
 
-/** Shell PIDs of live terminals that currently have an attached viewer. */
-export function viewedTermPids(): number[] {
-  const pids: number[] = [];
-  for (const t of terms.values()) {
-    if (!t.exited && t.viewers.size > 0 && t.proc.pid > 0) pids.push(t.proc.pid);
-  }
-  return pids;
-}
-
 function info(t: Term): TermInfo {
   return {
     termId: t.id,

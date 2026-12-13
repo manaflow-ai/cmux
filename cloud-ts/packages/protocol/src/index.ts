@@ -196,7 +196,7 @@ export type FromMachine =
   // The terminals still running a while after a link came up: the control plane closes those nobody holds.
   | { op: "term.have"; termIds: string[] }
   | { op: "exec.result"; reqId: string; code: number | null; stdout: string; stderr: string }
-  | { op: "workload.result"; reqId: string; busy: boolean; ports?: number[]; processes?: string[] }
+  | { op: "workload.result"; reqId: string; busy: boolean; ports?: number[] }
   | { op: "pong"; at: number }
   | Ext;
 

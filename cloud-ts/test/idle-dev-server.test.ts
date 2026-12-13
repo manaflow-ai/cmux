@@ -4,16 +4,15 @@ import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import type { MachineInfo } from "@cloud-ts/protocol";
 import { NET_NS, type NetConnected } from "@cloud-ts/protocol/ext/index";
-import { parseLsofCwds, parseProcStat, parseProcTcpListeners, probeLinuxWorkload, viewedActiveProcesses } from "../apps/machine/src/workload.ts";
+import { parseLsofCwds, parseProcStat, parseProcTcpListeners, probeLinuxWorkload } from "../apps/machine/src/workload.ts";
 import { StreamClient, TermSession } from "../packages/client/src/streams.ts";
 import { netFeature } from "../server/control/src/features/net.ts";
 import { termFeature } from "../server/control/src/features/term.ts";
 import { start } from "../server/control/src/main.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
-// Keep a Cloud machine awake while it runs a dev server (any non-system listening TCP port),
-// while a viewer holds an open `net` tunnel (Cloud browser / port forward), or while a viewed
-// terminal runs an active child process — and pause it once that work stops (cmux#76271).
+// Keep a Cloud machine awake while it runs a dev server (any non-system listening TCP port)
+// or while a viewer holds an open `net` tunnel — and pause it once that work stops (cmux#76271).
 
 const IDLE_PAUSE_MS = 200;
 
@@ -38,7 +37,6 @@ beforeAll(async () => {
     env: { ...process.env, CLOUD_TS_WARM: "", CLOUD_TS_API_TOKEN: undefined },
   });
 });
-
 afterAll(() => {
   externalEcho.close();
   app.stop();
@@ -64,7 +62,7 @@ async function newMachine(): Promise<MachineInfo> {
   });
 }
 
-test("workload parsers handle proc stat, tcp listeners, viewed terminal children and fake /proc fixtures", async () => {
+test("workload parsers handle proc stat, tcp listeners and fake /proc fixtures", async () => {
   expect(parseProcStat(42, "42 (node (dev)) S 10 42 42 0 -1 4194304 0")).toEqual({
     pid: 42,
     ppid: 10,
@@ -86,14 +84,6 @@ test("workload parsers handle proc stat, tcp listeners, viewed terminal children
     { port: 22, inode: 50003 },
   ]);
 
-  const procs = [
-    { pid: 10, ppid: 1, comm: "sh", kthread: false, zombie: false },
-    { pid: 20, ppid: 10, comm: "vite", kthread: false, zombie: false },
-    { pid: 21, ppid: 10, comm: "defunct", kthread: false, zombie: true },
-    { pid: 30, ppid: 1, comm: "bash", kthread: false, zombie: false },
-  ];
-  expect(viewedActiveProcesses(procs, [30])).toEqual([]);
-  expect(viewedActiveProcesses(procs, [10])).toEqual(["vite"]);
   expect(
     [...parseLsofCwds("p100\ncnode\nn/home/m\np200\ncnode\nn/other\np300\ncnode\nn/home/m/project\n", "/home/m")],
   ).toEqual([100, 300]);
@@ -125,12 +115,12 @@ test("workload parsers handle proc stat, tcp listeners, viewed terminal children
     mk(300, 1, "bun", 1004, "/other"); // unrelated host process on 9999
 
     // Real VM mode (no localHome): sees user dev server 3000 and 9999, ignores ownPort 4100 and sshd 22.
-    const vm = await probeLinuxWorkload({ procDir: fakeProc, ownPid: 100, ownPorts: new Set([4100]), viewedShellPids: [] });
-    expect(vm).toEqual({ busy: true, ports: [3000, 9999], processes: [] });
+    const vm = await probeLinuxWorkload({ procDir: fakeProc, ownPid: 100, ownPorts: new Set([4100]) });
+    expect(vm).toEqual({ busy: true, ports: [3000, 9999] });
 
     // LocalDriver mode (localHome = /home/m): sees only this machine's dev server 3000, ignores unrelated host 9999.
-    const local = await probeLinuxWorkload({ procDir: fakeProc, ownPid: 100, ownPorts: new Set([4100]), viewedShellPids: [], localHome: "/home/m" });
-    expect(local).toEqual({ busy: true, ports: [3000], processes: [] });
+    const local = await probeLinuxWorkload({ procDir: fakeProc, ownPid: 100, ownPorts: new Set([4100]), localHome: "/home/m" });
+    expect(local).toEqual({ busy: true, ports: [3000] });
   } finally {
     removeDir(fakeProc);
   }
@@ -194,42 +184,5 @@ test("a machine stays awake while a viewer holds an open net tunnel, and pauses 
     expect(app.control.getMachine(m.id)?.state).toBe("paused");
   } finally {
     c.close();
-  }
-});
-
-test("a viewed terminal running an active child process keeps the machine awake; an idle shell pauses", async () => {
-  const m = await newMachine();
-  const c = new StreamClient({ baseUrl: app.url });
-  let text = "";
-  const term = new TermSession(
-    c,
-    { machineId: m.id, termId: "t-proc", cols: 80, rows: 24, create: { cmd: ["/bin/sh"] } },
-    {
-      data(b, done) {
-        text += new TextDecoder().decode(b);
-        done();
-      },
-      reset() {
-        text = "";
-      },
-      exit() {},
-    },
-  );
-  try {
-    // Run a non-listening foreground child process (`sleep`) with zero output while viewed.
-    term.write("echo START; sleep 60\n");
-    await until(() => text.includes("START"));
-
-    await Bun.sleep(IDLE_PAUSE_MS * 4 + 150);
-    expect(app.control.getMachine(m.id)?.state).toBe("ready");
-
-    // Interrupt the child process so only the idle shell prompt remains viewed -> pauses.
-    term.write("\x03echo IDLE_NOW\n");
-    await until(() => text.includes("IDLE_NOW"));
-    await until(() => app.control.getMachine(m.id)?.state === "paused");
-    expect(app.control.getMachine(m.id)?.state).toBe("paused");
-  } finally {
-    c.close();
-    await fetch(`${app.url}/v1/machines/${m.id}/terminals/t-proc`, { method: "DELETE" }).catch(() => {});
   }
 });
