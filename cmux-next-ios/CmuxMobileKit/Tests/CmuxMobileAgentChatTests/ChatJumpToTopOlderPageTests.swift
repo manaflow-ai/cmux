@@ -25,7 +25,9 @@ import UIKit
         func leaveFirstPage() { left += 1 }
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}
-        func loadEarlierHistory() { asks += 1 }
+        var onAsk: (() -> String)?
+        var askNotes: [String] = []
+        func loadEarlierHistory() { asks += 1; askNotes.append((onAsk?() ?? "none") + " | " + Thread.callStackSymbols.prefix(12).map { String($0.suffix(110)) }.joined(separator: " / ")) }
     }
 
     @MainActor struct Chat {
@@ -114,6 +116,10 @@ import UIKit
         controller.reducesMotion = { false }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
+        source.onAsk = { [weak controller] in
+            guard let controller, let v = controller.view.subviews.lazy.compactMap({ $0 as? ChatTranscriptCollectionView }).first else { return "no view" }
+            return "METRICS size=\(v.contentSize.height) bounds=\(v.bounds.height) off=\(v.contentOffset.y) inset=\(v.adjustedContentInset.top)/\(v.adjustedContentInset.bottom) turns=\(store.shownTurns.count) following=\(controller.surface.following) loading=\(store.isLoadingEarlier)"
+        }
         window.makeKeyAndVisible()
         controller.view.layoutIfNeeded()
         let scroll = try #require(controller.view.subviews.lazy.compactMap { $0 as? ChatTranscriptCollectionView }.first)
@@ -139,7 +145,7 @@ import UIKit
         defer { chat.window.isHidden = true }
         #expect(chat.scroll.contentSize.height > chat.scroll.bounds.height * 6, "content \(chat.scroll.contentSize.height)")
         #expect(chat.following, "the chat opens on its newest row")
-        #expect(chat.source.asks == 0, "no older page is asked for at the open")
+        #expect(chat.source.asks == 0, "DIAG \(chat.source.askNotes)")
         #expect(!chat.store.isLoadingEarlier)
     }
 
@@ -151,7 +157,7 @@ import UIKit
         chat.controller.scrollTranscript(toTop: true, animated: false)
         await chat.frames(6)
         #expect(chat.source.firstPageAsks >= 1, "the jump asks for the chat's first page")
-        #expect(chat.source.asks == 0, "no older page is asked for on the way")
+        #expect(chat.source.asks == 0, "DIAG \(chat.source.askNotes)")
         #expect(chat.store.turns.first?.id == "t60", "the turns held stay until the first page is here")
 
         chat.store.apply(.firstPage((0..<8).flatMap { SmoothChatTests.turn($0) }))
