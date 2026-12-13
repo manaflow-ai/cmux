@@ -524,9 +524,6 @@
         "Look up the nightly app compiled on the same inputs": {
           "nightly_only": "reuses only records of nightly-next push runs; a pull request never reads or writes them (tests/test_nightly_release_product_reuse.py)"
         },
-        "Look up nightly-next arm64 app for RC reuse": {
-          "nightly_only": "reuses the arm64 nightly-next product for an RC build; pull requests do not publish nightly products"
-        },
         "Stop when the run can no longer publish (before the compile)": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly build stops once its run cannot publish"
         },
@@ -605,9 +602,6 @@
         },
         "Sign the SSH daemon provenance offline": {
           "nightly_only": "signs the daemon assets' build provenance with the run's OIDC identity (attest-offline/sign.mjs); a pull request has no id-token to sign with"
-        },
-        "Mint the cmux-bot token for the daemon attestation": {
-          "nightly_only": "mints the GitHub App token used to store the daemon attestation; pull requests write no attestation"
         },
         "Store the daemon attestation (one try, no budget wait)": {
           "nightly_only": "stores the signed bundle through the attestations API with a write token (attest-store.sh); a pull request writes no attestation"
@@ -789,8 +783,8 @@
         "Record pending tree dependency": {
           "nightly_only": "records the selected nightly build's attempt-scoped cmux-tui tree dependency for publication recovery; pull requests do not select or publish a nightly tree"
         },
-        "Select the GitHub App pool for cmux-tui tree reads": {
-          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        "Take a CI pool token over the routing App (choose-read-token)": {
+          "nightly_only": "picks a CI pool token from repository secrets by its remaining rate limit; pull requests read no secrets"
         },
         "Mint the glaeda read token for the build-commit choice": {
           "nightly_only": "mints a GitHub App token with an App key; pull requests hold no App key"
@@ -1623,12 +1617,6 @@
         "Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next build takes an idle owned Mac or a moving Blacksmith label"
         },
-        "Pick an idle xl builder for an Intel RC": {
-          "nightly_only": "selects an idle Intel builder for RC compilation; pull requests do not run the nightly RC route"
-        },
-        "Mint the Intel RC xl-pick token": {
-          "nightly_only": "mints the routing App token used to select an Intel RC builder; pull requests do not run the nightly RC route"
-        },
         "Mint the owned-pool routing token": {
           "nightly_only": "mints a glaeda-route GitHub App token from GLAEDA_ROUTE_APP_KEY, only on nightly-next push and dispatch runs (any attempt) with owned pools on; its guard is checked by tests/test_nightly_build_runner.py"
         },
@@ -2322,11 +2310,12 @@
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
         },
         "Start the bash 3.2 parse of the signing and notarize scripts": {
-          "pr": "signing-keychain-macos.yml:bash32-syntax:Parse every scripts/ci shell script with bash 3.2"
+          "plumbing": true,
+          "note": "starts check-bash32-parse.sh in the background; its verdict is 'Parse signing and notarize scripts with /bin/bash 3.2', which has its own entry"
         },
         "Reuse the validated on-host Ghostty CLI helper": {
           "plumbing": true,
-          "note": "restore-only helper cache reuse on a self-hosted nightly runner; no product check"
+          "note": "restores the on-host Ghostty CLI helper cache (helper-build.sh --cache-only); continue-on-error"
         },
         "Record arm64 product for RC reuse": {
           "nightly_only": "records the nightly-next arm64 product for a later RC build; pull requests publish no nightly product and the reuse path is covered by tests/test_nightly_release_product_reuse.py"
@@ -2570,11 +2559,12 @@
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
         },
         "Start the bash 3.2 parse of the signing and notarize scripts": {
-          "pr": "signing-keychain-macos.yml:bash32-syntax:Parse every scripts/ci shell script with bash 3.2"
+          "plumbing": true,
+          "note": "starts check-bash32-parse.sh in the background; its verdict is 'Parse signing and notarize scripts with /bin/bash 3.2', which has its own entry"
         },
         "Reuse the validated on-host Ghostty CLI helper": {
           "plumbing": true,
-          "note": "restore-only helper cache reuse on a self-hosted nightly runner; no product check"
+          "note": "restores the on-host Ghostty CLI helper cache (helper-build.sh --cache-only); continue-on-error"
         },
         "Record arm64 product for RC reuse": {
           "nightly_only": "records the nightly-next arm64 product for a later RC build; pull requests publish no nightly product and the reuse path is covered by tests/test_nightly_release_product_reuse.py"
