@@ -1140,6 +1140,9 @@
         },
         "Bundle size budget": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+        },
+        "Detach the final DMG": {
+          "nightly_only": "unmounts the notarized final DMG that only a release run mounts"
         }
       },
       "republish-nightly-next": {
@@ -1866,11 +1869,17 @@
         }
       },
       "upload-live-code-modules": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
         "Upload the module outputs beside Apple's wait": {
           "nightly_only": "uploads the module outputs write-once to the nightly-next files from a Linux job while the signer waits on Apple (scripts/ci/publish-nightly-next-r2.py)"
         }
       },
       "publish-live-code-variant": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
         "Publish the variant and its module outputs": {
           "nightly_only": "uploads the notarized variant DMG, the module outputs unless upload-live-code-modules did, and live-code-<commit>.json write-once to the nightly-next files"
         }
@@ -3179,6 +3188,9 @@
         },
         "Finish the bundle size budget before the stray-process check": {
           "nightly_only": "waits for the size budget started over the nightly's built app bundle; continue-on-error, and a pull request builds no Release bundle"
+        },
+        "Finish verifying the final DMG": {
+          "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
         }
       },
       "published-build": {
