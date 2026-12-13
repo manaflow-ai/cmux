@@ -68,8 +68,11 @@ class DaemonRefusal(unittest.TestCase):
                                           "daemon_state": "connecting"}}}
         final = {"result": {"topology": {"daemon_state": "failed",
                                         "daemon_failure": "cmux-tui server ensure failed: private-path"}}}
+        busy = {"result": {"topology": {"daemon_state": "failed", "daemon_failure":
+                'cmux-tui server ensure failed: exit 3: private-path\n{"code":"server.busy","message":"private-path"}'}}}
         refusal = '{"code":"unavailable","data":{"not_run":true,"not_run_waited_ms":45009}}'
-        for reply, expected in ((final, "daemon_state=failed daemon_failure=ensure_failed"),
+        for reply, expected in ((busy, "daemon_state=failed daemon_failure=ensure_failed ensure_code=server.busy"),
+                                (final, "daemon_state=failed daemon_failure=ensure_failed"),
                                 (ConnectionError("private-path"), "snapshot unavailable")):
             errors = StringIO()
             client = mock.Mock()
@@ -88,6 +91,18 @@ class DaemonRefusal(unittest.TestCase):
                 self.assertIn("after New Tab failure: " + expected, errors.getvalue())
                 self.assertIn(refusal, errors.getvalue())
                 self.assertNotIn("private-path", errors.getvalue())
+
+    def test_ensure_code_is_allowlisted_and_not_taken_from_the_message(self):
+        for detail, code in (
+                ('{"code":"server.different_state","message":"private-path"}', "server.different_state"),
+                ('{"code":"private-path","message":"server.busy"}', "other"),
+                ('{"code":["private-path"]}', "other"),
+                ('{"code":"server.busy"}\n{"bad json"', "other"),
+                ('private-path', "other")):
+            with self.subTest(code=code):
+                failure = "cmux-tui server ensure failed: exit 1: " + detail
+                result = CANARY["daemon_status"]({"topology": {"daemon_state": "failed", "daemon_failure": failure}})
+                self.assertEqual(result, "daemon_state=failed daemon_failure=ensure_failed ensure_code=" + code)
 
 
 class AgentCompletion(unittest.TestCase):
