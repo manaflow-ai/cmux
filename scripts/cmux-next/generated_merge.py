@@ -59,6 +59,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = "scripts/ci/generated_files_guard.py"
+CATALOG_FILES = (GUARD, "scripts/ci/ci_process_tree.py", "scripts/ci/generated-files.json",
+                 "scripts/ci/generated-files-baseline.txt")
 SDK_MANIFEST = ".cmux-sdk-manifest.json"
 # The manifest itself, written beside the files it lists, never listed in it.
 SDK_SIDECARS = {SDK_MANIFEST}
@@ -210,6 +212,23 @@ def _load_guard(repo: Path):
     sys.modules[spec.name] = module  # dataclasses look their module up while the class is made
     spec.loader.exec_module(module)
     return module
+
+
+def prepare_catalog(repo: Path) -> None:
+    """Lay CI scripts on a fresh local checkout before reading the generated-file rules."""
+    missing = [path for path in CATALOG_FILES if not (repo / path).is_file()]
+    if missing and not os.environ.get("GITHUB_ACTIONS"):
+        overlay = repo / "scripts/ci-infra-overlay"
+        if overlay.is_file():
+            try:
+                subprocess.run(["bash", str(overlay)], cwd=repo, check=True, timeout=120,
+                               stdout=sys.stderr)
+            except (OSError, subprocess.SubprocessError) as error:
+                raise SystemExit(f"generated_merge: could not lay the CI scripts: {error}") from error
+            missing = [path for path in missing if not (repo / path).is_file()]
+    if missing:
+        raise SystemExit(f"generated_merge: missing CI scripts or rules: {', '.join(missing)}. "
+                         "Lay the ci-infra overlay before running generated_merge.py.")
 
 
 class Catalog:
@@ -475,6 +494,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--stage", action="store_true", help="git add the regenerated files")
     args = parser.parse_args(argv)
     repo = args.repo.resolve()
+    prepare_catalog(repo)
     if args.command == "audit":
         problems = audit(repo)
         for problem in problems:
