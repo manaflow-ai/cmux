@@ -103,7 +103,6 @@ SINGLE_SIZE: dict[str, int] = {
     "cmux-tui-tree-request.yml": 0,
     "cmux-tui.yml": 0,
     "cmux-vm.yml": 0,
-    "docs-deploy-reusable.yml": 0,
     "feature-flag-review-drift.yml": 0,
     "fleet-artifact-cdn.yml": 0,
     "fleet-test-compile.yml": 0,
