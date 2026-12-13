@@ -217,7 +217,7 @@ import { outcomeAsk } from "./outcomeAsk.experiment";
 import { withOutcomeAsk } from "./outcomeAsk";
 import {
   annotationDraft as readAnnotationDraft,
-  clearAnnotations,
+  clearAnnotations as clearResponseAnnotations,
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
@@ -228,6 +228,8 @@ import {
 import { AnnotationChip } from "./annotations/AnnotationChip";
 import type { ComposerEditCommand } from "./composerEditCommand";
 import { ComposerCustomizer } from "./ComposerCustomizer";
+import { AnnotationsCard } from "./conversation/AnnotationsCard";
+import { annotationsOf, annotationsPrompt, clearAnnotations as clearReplyAnnotations, setAnnotationChat } from "./conversation/annotations";
 
 /// Composer copy: English defaults until the host passes localized labels.
 /// How long the Stop button that replaces Send ignores clicks after a send.
@@ -894,6 +896,9 @@ function ComposerFrame({
   acpmuxPerf.render("composer");
   const t = useT();
   const signInCtx = useSignIn();
+  // Comments taken on reply text (SelectionReply.tsx Comment) go to this chat's annotations.
+  const annotationsChat = snapshot.summary?.sessionId || sessionId || "";
+  useEffect(() => setAnnotationChat(annotationsChat), [annotationsChat]);
   // A send held while acpmux starts or reconnects stays in the prompt; this says so (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
   // The chat's peer link for the quiet row, as acpmux reports it; null on this Mac (peerLink.ts).
@@ -2348,9 +2353,12 @@ function ComposerFrame({
       setAttachError(t(command.key, { command: command.name }));
       return false;
     }
-    // Annotations go with a command's words never: they wait for the next prompt.
+    // Comments on reply text (annotations.ts) go before the prompt as quoted context, then clear.
+    const annotations = isCommand ? [] : annotationsOf(annotationsChat);
+    if (annotations.length) placed = { ...placed, text: annotationsPrompt(placed.text, annotations) };
+    // Response annotations go with the prompt as attachment/context data, never with a command.
     const sentAnnotations = isCommand ? [] : annotationsNow();
-    if (!prompt.trim() && placed.attachments.length === 0 && sentAnnotations.length === 0) {
+    if (!prompt.trim() && placed.attachments.length === 0 && !annotations.length && sentAnnotations.length === 0) {
       plusDraft.current = undefined;
       return false;
     }
@@ -2391,7 +2399,7 @@ function ComposerFrame({
       box.current?.sent(went);
       setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
       if (sentAnnotations.length && sessionId)
-        clearAnnotations(sessionId, new Set(sentAnnotations.map((item) => item.id)));
+        clearResponseAnnotations(sessionId, new Set(sentAnnotations.map((item) => item.id)));
       setAttachError(undefined);
       plusDraft.current = undefined;
       if (field.current && rest) field.current.type(rest);
@@ -2402,6 +2410,7 @@ function ComposerFrame({
       sentAt.current = Date.now();
       refocusSend.current = fromSend;
     };
+    if (annotations.length) clearReplyAnnotations(annotationsChat);
     if (!(taken instanceof Promise)) {
       clear();
       return true;
@@ -3537,6 +3546,8 @@ function ComposerFrame({
           />,
           findingFiles,
         )}
+      {/* Comments on reply text waiting for the next send (conversation/annotations.ts). */}
+      <AnnotationsCard chat={snapshot.summary?.sessionId || sessionId || ""} />
       {/* The bottom stack's queue slot (bottomStack.css): above the strip, in the layout flow. */}
       <ComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.

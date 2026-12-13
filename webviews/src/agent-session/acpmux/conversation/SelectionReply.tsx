@@ -19,7 +19,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
+import { Button } from "../../../ui/Button";
 import { Quote } from "./icons";
+import { Icon } from "../icons/Icon";
+import { addAnnotation } from "./annotations";
 import {
   quoteInReply,
   sameReplyTarget,
@@ -81,6 +84,9 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
   const [target, setTarget] = useState<SelectionReplyTarget>();
   const shown = useRef(false);
   shown.current = target !== undefined;
+  // While a comment is typed the selection leaves the transcript (focus is in the field): the
+  // target stays until Add or Esc.
+  const commentingNow = useRef(false);
   const chip = useRef<HTMLButtonElement>(null);
   // Undefined while the chip is measured; null where no spot takes it (it hides).
   const [placed, setPlaced] = useState<SelectionReplyPlace | null>();
@@ -92,18 +98,20 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
     }
     const view = doc.defaultView;
     // A selection's end shows the chip: the pointer let go, or a Shift-arrow key came up.
-    const ended = () => setTarget(selectionReplyTarget(doc));
+    const ended = () => {
+      if (!commentingNow.current) setTarget(selectionReplyTarget(doc));
+    };
     const keyUp = (event: KeyboardEvent) => {
       if (event.shiftKey || event.key === "Shift" || ((event.metaKey || event.ctrlKey) && event.key === "a")) ended();
     };
     // While shown, a collapsed or changed selection hides it now; it never shows mid-drag.
     const changed = () => {
-      if (!shown.current) return;
+      if (!shown.current || commentingNow.current) return;
       const next = selectionReplyTarget(doc);
       if (!next) setTarget(undefined);
     };
     const scrolled = () => {
-      if (shown.current) setTarget(selectionReplyTarget(doc));
+      if (shown.current && !commentingNow.current) setTarget(selectionReplyTarget(doc));
     };
     doc.addEventListener("pointerup", ended);
     doc.addEventListener("keyup", keyUp);
@@ -133,7 +141,7 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
     const selection = doc.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
     const root = transcriptRoot(doc, range?.endContainer ?? null);
-    if (!view?.ResizeObserver || !root) return;
+    if (!view?.ResizeObserver || !root || commentingNow.current) return;
     const place = () =>
       setTarget((previous) => {
         const next = selectionReplyTarget(doc);
@@ -158,6 +166,24 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
     setPlaced(selectionReplyPlace(target, size, pane, transcriptTextProbe(doc)) ?? null);
   }, [doc, target]);
 
+  // Comment (annotations.ts): the chip turns into a small field for a comment on the selected words;
+  // Add (or Return) keeps it in the composer's annotations card, Esc or a click away drops it.
+  const [commenting, setCommenting] = useState<string>();
+  const [comment, setComment] = useState("");
+  commentingNow.current = commenting !== undefined;
+  const startComment = useCallback(() => {
+    if (!target) return;
+    setCommenting(target.text);
+    setComment("");
+  }, [target]);
+  const saveComment = () => {
+    if (commenting !== undefined) addAnnotation(commenting, comment);
+    setCommenting(undefined);
+    setComment("");
+    doc.getSelection()?.removeAllRanges();
+    setTarget(undefined);
+  };
+
   const quote = useCallback(() => {
     if (!target) return;
     // Clear the transcript selection first: quoting focuses the composer with its caret under the
@@ -172,30 +198,92 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
   if (!enabled || !target) return null;
   const label = t("message.quoteReply");
   const hidden = placed === null;
+  const where = placed
+    ? { left: placed.left, top: placed.top }
+    : { visibility: "hidden" as const, pointerEvents: "none" as const, left: 0, top: 0 };
+  if (commenting !== undefined)
+    return createPortal(
+      <form
+        className="cv-annotation-form ui-glass"
+        // Kept inside the window: a selection near the right edge opens the field leftward.
+        style={
+          placed
+            ? {
+                ...where,
+                left: Math.max(8, Math.min(placed.left, (doc.defaultView?.innerWidth ?? 0) - 328)),
+              }
+            : where
+        }
+        onSubmit={(event) => {
+          event.preventDefault();
+          saveComment();
+        }}
+      >
+        <textarea
+          ref={(field) => field?.focus()}
+          rows={2}
+          value={comment}
+          placeholder={t("annotations.placeholder")}
+          aria-label={t("annotations.placeholder")}
+          onChange={(event) => setComment(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              saveComment();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setCommenting(undefined);
+              setTarget(undefined);
+            }
+          }}
+        />
+        <Button bare type="submit" className="cv-annotation-add" disabled={!comment.trim()}>
+          {t("annotations.add")}
+        </Button>
+      </form>,
+      doc.body,
+    );
   return createPortal(
-    <button
-      ref={chip}
-      type="button"
-      className="cv-selection-reply ui-glass"
-      data-look={current}
-      data-hidden={hidden ? "true" : undefined}
-      aria-hidden={hidden ? true : undefined}
-      aria-label={label}
-      // tooltip-allow: only the icon look has a tooltip; the chip look shows its words and has none.
-      title={current === "icon" ? label : undefined}
-      style={
-        placed
-          ? { left: placed.left, top: placed.top }
-          : { visibility: "hidden", pointerEvents: "none", left: 0, top: 0 }
-      }
-      // Pressing the chip keeps the selection it quotes.
-      onPointerDown={(event) => event.preventDefault()}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={quote}
-    >
-      <Quote size={14} />
-      {current === "chip" && <span>{label}</span>}
-    </button>,
+    <>
+      <button
+        ref={chip}
+        style={where}
+        type="button"
+        className="cv-selection-reply ui-glass"
+        data-look={current}
+        data-hidden={hidden ? "true" : undefined}
+        aria-hidden={hidden ? true : undefined}
+        aria-label={label}
+        // tooltip-allow: only the icon look has a tooltip; the chip look shows its words and has none.
+        title={current === "icon" ? label : undefined}
+        // Pressing the chip keeps the selection it quotes.
+        onPointerDown={(event) => event.preventDefault()}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={quote}
+      >
+        <Quote size={14} />
+        {current === "chip" && <span>{label}</span>}
+      </button>
+      <Button
+        bare
+        className="cv-selection-comment ui-glass"
+        data-look={current}
+        data-hidden={hidden ? "true" : undefined}
+        // Beside Reply, at its right edge (the chip's own width, measured with it).
+        style={
+          placed
+            ? { left: placed.left + (chip.current?.offsetWidth ?? 0) + 4, top: placed.top }
+            : { visibility: "hidden", pointerEvents: "none", left: 0, top: 0 }
+        }
+        aria-label={t("annotations.comment")}
+        onPointerDown={(event) => event.preventDefault()}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={startComment}
+      >
+        <Icon name="agent.chat" size={14} />
+        {current === "chip" && <span>{t("annotations.comment")}</span>}
+      </Button>
+    </>,
     doc.body,
   );
 }

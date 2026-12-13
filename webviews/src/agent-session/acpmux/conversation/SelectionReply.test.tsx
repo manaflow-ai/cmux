@@ -17,6 +17,7 @@ import {
   selectionReplyTarget,
   transcriptTextProbe,
 } from "./selectionReplyModel";
+import { annotationsOf, clearAnnotations, setAnnotationChat } from "./annotations";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -97,6 +98,29 @@ test("clicking the chip quotes the selection into the composer through Quote in 
   expect(quoted).toEqual(["> only on 429 and 503\n\n"]);
   expect(quoted[0]).toBe(quoteMarkdown("only on 429 and 503"));
   expect(chip(doc)).toBeNull();
+});
+
+test("Comment beside Reply takes a comment on the selection into the chat's annotations", () => {
+  const doc = mount(REPLY);
+  setAnnotationChat("chat-a");
+  select(doc, "prose", 6, 25);
+  const comment = doc.querySelector<HTMLButtonElement>(".cv-selection-comment")!;
+  expect(comment.textContent).toBe("Comment");
+  act(() => comment.click());
+  const field = doc.querySelector<HTMLTextAreaElement>(".cv-annotation-form textarea")!;
+  expect(field).not.toBeNull();
+  const setter = Object.getOwnPropertyDescriptor(dom!.window.HTMLTextAreaElement.prototype, "value")!.set!;
+  act(() => {
+    setter.call(field, "Why only these?");
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  act(() => doc.querySelector<HTMLButtonElement>(".cv-annotation-add")!.click());
+  expect(annotationsOf("chat-a").map(({ text, comment }) => ({ text, comment }))).toEqual([
+    { text: "only on 429 and 503", comment: "Why only these?" },
+  ]);
+  expect(doc.querySelector(".cv-annotation-form")).toBeNull();
+  clearAnnotations("chat-a");
+  setAnnotationChat("");
 });
 
 test("quoting keeps the caret the composer placed under the quote", () => {
