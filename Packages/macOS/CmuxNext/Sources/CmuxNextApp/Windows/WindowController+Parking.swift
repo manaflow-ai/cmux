@@ -1,6 +1,8 @@
 import AppKit
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextHibernation
 import CmuxNextLayout
 
@@ -32,6 +34,41 @@ extension WindowController {
         }
         let zoomed = screen.zoomedPane.flatMap { handle in screen.panes.first { $0.handle == handle }?.id }
         return HoverWakePanes(panes, zoomed: zoomed).shownTabs()
+    }
+
+    /// The window's half of the warm-up (plans/cmux-next/workspace-prewarm-DESIGN.md): a premounted view is built as the
+    /// next Cmd-N's is, parked off screen; its shown tabs' content is made hidden; terminals attach ahead hidden.
+    var prewarmHooks: WorkspacePrewarmer<WorkspaceContentController>.Hooks {
+        .init(shown: { [weak self] in self?.state.workspaceID }, parked: { [weak self] in self?.parked[$0] },
+              order: { [weak self] in self?.sidebar.container.sidebarView.workspaceListOrder.map(\.rawValue) ?? [] },
+              budget: { [weak self] in .live(pressure: self?.services.memoryPressure.levelForWarming() ?? .normal, lowPower: LowPowerMode.system.isEnabled) }, // the app's level, read again while not normal
+              build: { [weak self] id in
+                  guard let self, let (workspace, daemon) = services.machines.workspace(id: id) else { return nil }
+                  let view = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parked: true, parentThemeScope: themeScope)
+                  view.park(serial: 0) // its panes draw nothing until shown (`unpark` at the show)
+                  view.contentView.setParked(true)
+                  root.contentHost.addPrewarmedSubview(view.contentView) // laid out at the window's size: the show only swaps it in
+                  return view
+              },
+              teardown: { $0.teardown() }, isWaiting: { [weak self] view in view.isParked && self?.content !== view },
+              warmSteps: { view, limit in // the panes in its viewport first; each step makes one shown tab's content
+                  let visible = view.layoutModel.visiblePanes.compactMap { view.panes[$0] }
+                  return (visible.isEmpty ? Array(view.panes.values) : visible).sorted { $0.paneKey < $1.paneKey }.prefix(limit).compactMap { pane in
+                      pane.stripModel.selectedID.map { id -> @MainActor () -> Void in { [weak pane] in _ = pane?.warmAhead(id.rawValue) } }
+                  }
+              },
+              workspaceTabs: { [weak self] id in self?.shownTabsIfSelected(id) ?? [] },
+              screenTabs: { [weak self] screen in
+                  guard let self, let content, let model = content.workspace.screens.first(where: { $0.id == screen }), !model.isActive else { return [] }
+                  return model.panes.compactMap { pane in state.selection.selection(in: pane.id) ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id) }
+              },
+              dropAttach: { [weak self] key in self?.services.cache.attachAhead.drop(key) ?? false },
+              attachTab: { [weak self] key in self.flatMap { w in (w.services.machines.local.store.tab(id: key) != nil ? w.services.machines.local : w.services.machines.firstRemote { $0.store.tab(id: key) != nil }).flatMap { d in d.store.tab(id: key).map { w.services.cache.attachAhead($0, daemon: d, visible: false) } } } ?? false })
+    }
+
+    /// Whether premounted `view` still shows `workspace` on `daemon` as this window would build it (guest or own).
+    func prewarmFits(_ view: WorkspaceContentController, _ workspace: WorkspaceModel, _ daemon: DaemonService) -> Bool {
+        view.workspace === workspace && view.daemon === daemon && view.isGuestView == services.windows.registry.value.isGuest(workspace.id, in: state.id)
     }
 
     /// Critical memory pressure: the parked workspaces leave (views, panes, observations; their

@@ -35,6 +35,8 @@ public final class CmuxDialogButtonView: ClickableButton {
     let keycapStyle: CmuxDialogKeycapStyle
     /// Draws the button in this state whatever the pointer does (the Keycap Playground's hover and pressed rows).
     var previewState: CmuxDialogButtonLook.State? { didSet { refresh() } }
+    /// The button's height constraint (updated by ``setButtonHeight(_:)``).
+    private var heightConstraint: NSLayoutConstraint?
     /// The button's corner: rounder with a keycap, so the plate inside keeps one inset all round.
     private var cornerRadius: CGFloat {
         keycapView == nil ? CmuxDialogMetrics.buttonCornerRadius : CmuxDialogMetrics.keycapButtonCornerRadius
@@ -76,7 +78,9 @@ public final class CmuxDialogButtonView: ClickableButton {
         setAccessibilityLabel(button.title)
         // VoiceOver reads the key after the title; the label stays the title (automation finds it).
         setAccessibilityHelp(hint?.spokenName)
-        heightAnchor.constraint(equalToConstant: keycapView == nil ? CmuxDialogMetrics.buttonHeight : CmuxDialogMetrics.keycapButtonHeight).isActive = true
+        let height = heightAnchor.constraint(equalToConstant: keycapView == nil ? CmuxDialogMetrics.buttonHeight : CmuxDialogMetrics.keycapButtonHeight)
+        height.isActive = true
+        heightConstraint = height
         focusRing.borderWidth = Self.focusRingWidth
         focusRing.isHidden = true
         focusGap.borderWidth = Self.focusGapWidth
@@ -136,20 +140,39 @@ public final class CmuxDialogButtonView: ClickableButton {
         return resigned
     }
 
-    /// Space presses the focused button (Return always presses the default).
+    /// Accessibility presses never activate `personOnly` buttons (only hardware mouse clicks do).
+    public override func accessibilityPerformPress() -> Bool {
+        guard !button.personOnly else { return false }
+        return super.accessibilityPerformPress()
+    }
+
+    /// Space presses the focused button (Return always presses the default), except for
+    /// `personOnly` buttons which require a hardware mouse click by the person.
     public override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == " " { performClick(nil) } else { super.keyDown(with: event) }
+        if event.charactersIgnoringModifiers == " " {
+            if !button.personOnly { performClick(nil) }
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// Overrides the button's height (for example, a 34 pt full-width primary CTA or 30 pt sheet footer button).
+    public func setButtonHeight(_ height: CGFloat) {
+        heightConstraint?.constant = height
+        invalidateIntrinsicContentSize()
     }
 
     public override var intrinsicContentSize: NSSize {
         let size = attributedTitle.size()
+        let defaultHeight = keycapView == nil ? CmuxDialogMetrics.buttonHeight : CmuxDialogMetrics.keycapButtonHeight
+        let height = heightConstraint?.constant ?? defaultHeight
         if keycapView != nil {
             // The title carries the keycap's room as trailing kern (``keycapRoom``): centered, it sits at the leading inset.
             return NSSize(width: max(ceil(size.width) + CmuxDialogMetrics.keycapLeading * 2, CmuxDialogMetrics.buttonMinWidth),
-                          height: CmuxDialogMetrics.keycapButtonHeight)
+                          height: height)
         }
         return NSSize(width: max(ceil(size.width) + Metrics.space4 * 2, CmuxDialogMetrics.buttonMinWidth),
-                      height: CmuxDialogMetrics.buttonHeight)
+                      height: height)
     }
 
     public override func updateTrackingAreas() {
@@ -236,7 +259,7 @@ public final class CmuxDialogButtonView: ClickableButton {
             let onOpaqueCard = enclosingOverlaySurface?.material == .opaque
             focusGap.borderColor = (onOpaqueCard ? look.opaqueCard : look.card).nsColor.cgColor
             CATransaction.commit()
-            let font = button.role == .default ? Typography.bodyEmphasized : Typography.body
+            let font = button.role == .default ? Typography.cardTitle : Typography.cardMessage
             if let keycapView {
                 keycapView.paint(ink: look.title.nsColor, glyph: look.keyHint.nsColor)
                 let title = NSMutableAttributedString(string: button.title, attributes: [.foregroundColor: look.title.nsColor, .font: font])
@@ -275,17 +298,25 @@ enum CmuxDialogMetrics {
     /// The dialog card (``CmuxDialogView``): its width, wider with an icon so the text column keeps its width.
     static var width: CGFloat { 380 * Typography.userScale }
     static var widthWithIcon: CGFloat { 432 * Typography.userScale }
-    static var cardPadding: CGFloat { 16 * Typography.userScale }
+    /// The card's padding: the density's dialog padding (``Metrics/dialogPadding``, 16 pt at Default; #49579).
+    static var cardPadding: CGFloat { Metrics.dialogPadding }
     /// The card's concentric geometry (Lawrence 2026-11-15: "all dialogs needs concentric padding with buttons
     /// inside"): the buttons on its bottom row sit ``cardPadding`` from the bottom and the sides, so the card
     /// rounds by the button corner plus that padding.
     static var card: ConcentricContainer { Metrics.buttonContainer(padding: cardPadding) }
-    static var spacing: CGFloat { 8 * Typography.userScale }
-    static var subtitleGap: CGFloat { 4 * Typography.userScale }
+    static var spacing: CGFloat { Metrics.space4 }
+    static var subtitleGap: CGFloat { Metrics.space2 }
     static var buttonsGap: CGFloat { 12 * Typography.userScale }
     static var fieldHeight: CGFloat { 24 * Typography.userScale }
+    /// Input height for Settings Phase 1 neutral sheet dialogs (Add Machine, Add a Device).
+    static var neutralFieldHeight: CGFloat { 34 * Typography.userScale }
+    /// Button height for Settings Phase 1 neutral sheet dialog footers.
+    static var neutralButtonHeight: CGFloat { 30 * Typography.userScale }
     static var iconSize: CGFloat { 40 * Typography.userScale }
     static var iconGap: CGFloat { 12 * Typography.userScale }
+    /// A floating prompt's header icon, beside its title.
+    static var headerIconSize: CGFloat { 20 * Typography.userScale }
+    static var headerIconGap: CGFloat { 8 * Typography.userScale }
     /// A message past these many lines or characters scrolls in a box this tall, so the buttons stay on screen.
     static var linesMaxHeight: CGFloat { 240 * Typography.userScale }
     static let scrollingLineCount = 8

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { AgentMark } from "../../shared/AgentMark";
-import { Spinner } from "../conversation/icons";
+import { WaitSpinner } from "../conversation/WaitSpinner";
 import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
 import { type StringKey, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -238,7 +238,7 @@ export function HarnessesScreen({
         mark(row.harness, { kind: "done" });
       } catch (error) {
         // The installer's last line becomes plain words (a dropped network, a terminal-only hint
-        // such as "--force"); the line itself stays in the tooltip. Retry runs the command again.
+        // such as "--force"); the line itself stays in the tooltip. retry-prompt-ok: Retry runs the install again.
         const line = error instanceof HostCommandFailed ? error.line : undefined;
         const reason =
           error instanceof HostCommandFailed
@@ -388,12 +388,21 @@ export function HarnessesScreen({
           const stuck = finished?.kind === "done" && (row.status === "notInstalled" || row.status === "unavailable");
           // Say what is missing (cmux cannot find it here yet) and offer the one-click fix, Check Again
           // (first-run findings row 3: "Finished, but cmux can't run it yet" had no next step).
+          // A harness acpmux found but cannot run (an update that finished on a CLI its vendor refuses,
+          // Leo, 2026-11-30, on Gemini CLI: "some other bulshit i have no idea") says acpmux's own
+          // reason, never that cmux cannot find a program it found.
           const doing: Progress | undefined = stuck
-            ? { kind: "failed", reason: t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }) }
+            ? {
+                kind: "failed",
+                reason:
+                  row.status === "unavailable" && row.detail
+                    ? row.detail.split("\n")[0]!
+                    : t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }),
+              }
             : finished?.kind === "done"
               ? undefined
               : finished;
-          // A failed login launch retries the login; a failed install offers Retry, then its setup
+          // retry-prompt-ok: a failed login launch retries the login; a failed install offers Retry, then its setup
           // page or another look; one that finished but still cannot run offers setup or a look.
           const otherFix =
             doing?.kind === "failed"
@@ -408,7 +417,8 @@ export function HarnessesScreen({
                 : doing.retryLaunch && action(row)
                   ? { label: action(row)!, run: () => act(row) }
                   : doing.retryInstall
-                    ? { label: t("harnesses.retry"), run: () => runInPlace(row, doing.retryInstall!) }
+                    ? // retry-prompt-ok: runs the install or update command again, a command with side effects.
+                      { label: t("harnesses.retry"), run: () => runInPlace(row, doing.retryInstall!) }
                     : stuck
                       ? { label: t("harnesses.checkAgain"), run: () => checkAgain(row) }
                       : otherFix
@@ -469,7 +479,13 @@ export function HarnessesScreen({
               {/* One group: when the words need the row's width, the actions move under them together. */}
               {(spinning || label || secondFix) && (
                 <span className="acpmux-harness-actions">
-                  {spinning && <Spinner size={12} className="acpmux-harness-spinner" loading />}
+                  {/* Busy takes the action button's place at its size, so starting an install moves
+                      nothing (Leo: "wimpy and layout shifted spinner"). */}
+                  {spinning && (
+                    <span className="acpmux-harness-busy" data-harness-busy role="status" aria-label={status}>
+                      <WaitSpinner size={16} className="acpmux-harness-spinner" />
+                    </span>
+                  )}
                   {label && (
                     <button
                       type="button"

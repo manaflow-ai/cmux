@@ -1,66 +1,49 @@
 import XCTest
 
-/// All-UI-states capture, part 2: Home, the Chief conversation and its
+/// All-UI-states capture, part 2: the Chief tab (its root is the main Chief's conversation; it was
+/// Home, a list of the Mac's conversations, until 2026-12-06), the Chief conversation and its
 /// pages, Cloud chats, and Chief calls. See `UIStateCapture.swift`.
 final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
-    private static let homeRows = ["CMUX_MOBILE_LIST_SCREEN": "home", "CMUX_MOBILE_LIST_COUNT": "16", "CMUX_MOBILE_LIST_PASSES": "0"]
 
     @MainActor
     func testHome() {
-        let g = "3 Home"
+        let g = "3 Chief tab"
         capture([
-            Scene(group: g, id: "home-mock-chief", args: ["-cmux-mobile-tab", "home"]),
-            Scene(group: g, id: "home-rows-and-pins", args: ["-cmux-mobile-tab", "home"], env: Self.homeRows, settle: 4),
-            Scene(group: g, id: "home-row-swipe-actions", args: ["-cmux-mobile-tab", "home"], env: Self.homeRows, settle: 4) { app in
-                C.swipeLeft(app.descendants(matching: .any)["home.row.stress-5"].firstMatch, "home row stress-5")
+            Scene(group: g, id: "chief-tab-root", args: ["-cmux-mobile-tab", "chief"], settle: 4),
+            Scene(group: g, id: "chief-tab-menu", args: ["-cmux-mobile-tab", "chief"], settle: 4) { app in
+                C.tap(app.buttons["conversation.header.trailing"].firstMatch, "conversation menu")
             },
-            Scene(group: g, id: "home-row-swipe-right", args: ["-cmux-mobile-tab", "home"], env: Self.homeRows, settle: 4) { app in
-                C.swipeRight(app.descendants(matching: .any)["home.row.stress-5"].firstMatch, "home row stress-5")
+            // The Mac's list seeded: Other Chiefs and Conversations in the menu.
+            Scene(group: g, id: "chief-tab-menu-other-chiefs", args: ["-cmux-mobile-demo", "new-message-mac-only"], settle: 4) { app in
+                C.tap(app.buttons["conversation.header.trailing"].firstMatch, "conversation menu")
             },
-            Scene(group: g, id: "home-row-context-menu", args: ["-cmux-mobile-tab", "home"], env: Self.homeRows, settle: 4) { app in
-                C.longPress(app.descendants(matching: .any)["home.row.stress-5"].firstMatch, "home row stress-5")
-            },
-            Scene(group: g, id: "home-delete-confirm", args: ["-cmux-mobile-tab", "home"], env: Self.homeRows, settle: 4) { app in
+            Scene(group: g, id: "chief-tab-menu-conversations", args: ["-cmux-mobile-demo", "new-message-mac-only"], settle: 4) { app in
                 C.steps([
-                    { C.longPress(app.descendants(matching: .any)["home.row.stress-5"].firstMatch, "home row stress-5") },
-                    { C.tap(C.any(app, "home.row.delete"), "Delete item") },
+                    { C.tap(app.buttons["conversation.header.trailing"].firstMatch, "conversation menu") },
+                    { C.tap(C.label(app, contains: "Conversations"), "Conversations submenu") },
                 ])
             },
-            Scene(group: g, id: "home-show-hidden", args: ["-cmux-mobile-tab", "home"], env: Self.homeRows, settle: 4) { app in
+            Scene(group: g, id: "chief-tab-new-message", args: ["-cmux-mobile-demo", "new-message-mac-only"], settle: 4) { app in
                 C.steps([
-                    { C.longPress(app.descendants(matching: .any)["home.row.stress-5"].firstMatch, "home row stress-5") },
-                    { C.tap(C.any(app, "home.row.delete"), "Delete item") },
-                    { C.tap(C.any(app, "home.delete.confirm"), "Delete confirm") },
-                    { C.wait(C.any(app, "home.showHidden"), "Show hidden row", timeout: 6) },
+                    { C.tap(app.buttons["conversation.header.trailing"].firstMatch, "conversation menu") },
+                    { C.tap(C.label(app, contains: "New Message"), "New Message item") },
                 ])
             },
-            Scene(group: g, id: "home-search", args: ["-cmux-mobile-tab", "home"], env: Self.homeRows, settle: 4) { app in
-                app.swipeDown()
-                let field = app.searchFields.firstMatch
-                return C.steps([
-                    { C.showKeyboard(app, field: field, "search field") },
-                    { app.typeText("stress 1"); return nil },
-                ])
+            Scene(group: g, id: "chief-tab-teams-drawer", args: ["-cmux-mobile-tab", "chief"], settle: 4) { app in
+                C.tap(C.any(app, "chief.teams"), "Teams")
             },
-            Scene(group: g, id: "home-search-no-results", args: ["-cmux-mobile-tab", "home"], env: Self.homeRows, settle: 4) { app in
-                app.swipeDown()
-                return C.steps([
-                    { C.showKeyboard(app, field: app.searchFields.firstMatch, "search field") },
-                    { app.typeText("zzqqxx"); return nil },
-                ])
-            },
-            Scene(group: g, id: "home-mac-filter-menu", args: ["-cmux-mobile-tab", "home"]) { app in
-                C.tap(C.any(app, "home.mac"), "Show Home of menu")
+            Scene(group: g, id: "chief-tab-mac-offline", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-banner-demo", "mac-offline"], settle: 4),
+            Scene(group: g, id: "chief-tab-reconnecting", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-banner-demo", "reconnecting"], settle: 4),
+            Scene(group: g, id: "chief-tab-phone-offline", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-banner-demo", "offline"], settle: 4),
+            Scene(group: g, id: "chief-tab-signed-out", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-banner-demo", "signed-out"], settle: 4),
+            Scene(group: g, id: "chief-tab-pairing", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-banner-demo", "pairing"], settle: 4),
+            Scene(group: g, id: "chief-tab-no-mac", args: ["-cmux-mobile-demo", "chief-no-mac"], settle: 4),
+            Scene(group: g, id: "chief-tab-unavailable", args: ["-cmux-mobile-demo", "chief-unavailable"], settle: 4),
+            Scene(group: g, id: "chief-tab-keyboard", args: ["-cmux-mobile-tab", "chief"], settle: 4) { app in
+                C.showKeyboard(app, field: app.textViews["conversation.composer.text"], "Chief composer")
             },
             Scene(group: g, id: "home-couldnt-load-retry", args: ["-cmux-mobile-recovery-gallery", "home"]),
-            Scene(group: g, id: "home-cloud-and-mac-chief", args: ["-cmux-mobile-demo", "call-scope-home"], settle: 4),
-            Scene(group: g, id: "home-cloud-chief-menu", args: ["-cmux-mobile-demo", "call-scope-home"], settle: 4) { app in
-                C.longPress(C.any(app, "home.chief"), "Cloud Chief row")
-            },
-            Scene(group: g, id: "cloud-chats-no-mac", args: ["-cmux-mobile-tab", "home"]) { app in
-                C.tap(app.buttons["Cloud chats"].firstMatch, "Cloud chats button")
-            },
             Scene(group: g, id: "cloud-chats-gallery", args: ["-cmux-mobile-recovery-gallery", "cloud"]),
             Scene(group: g, id: "cloud-chats-gallery-scrolled", args: ["-cmux-mobile-recovery-gallery", "cloud"]) { app in
                 C.scrollDown(app, times: 2)
@@ -73,8 +56,8 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
         let g = "4 Chief"
         capture([
             Scene(group: g, id: "chief-conversation", args: ["-cmux-mobile-demo", "chief-open"], settle: 5),
-            Scene(group: g, id: "chief-compose-keyboard", args: ["-cmux-mobile-tab", "home"]) { app in
-                C.tap(C.any(app, "home.compose"), "compose button")
+            Scene(group: g, id: "chief-compose-keyboard", args: ["-cmux-mobile-tab", "chief"]) { app in
+                C.showKeyboard(app, field: app.textViews["conversation.composer.text"], "Chief composer")
             },
             Scene(group: g, id: "chief-draft-typed", args: ["-cmux-mobile-demo", "chief-open"], settle: 5) { app in
                 C.steps([
@@ -130,7 +113,7 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
                 C.tap(C.any(app, "chief.question.bar"), "question bar")
             },
             Scene(group: g, id: "chief-initial-loading", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-slow-history"], settle: 2.2),
-            Scene(group: g, id: "chief-live-bubble", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-live"], settle: 5),
+            Scene(group: g, id: "chief-working", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-live"], settle: 5),
             Scene(group: g, id: "chief-stale-try-again", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-stale-demo"], settle: 5),
             Scene(group: g, id: "chief-settings-page", args: ["-cmux-mobile-demo", "chief-settings"], settle: 7),
             Scene(group: g, id: "chief-settings-scrolled", args: ["-cmux-mobile-demo", "chief-settings"], settle: 7) { app in
@@ -140,8 +123,8 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
                 C.steps([{ C.tap(app.buttons["conversation.header.trailing"].firstMatch, "conversation menu") },
                          { C.tap(C.label(app, contains: "Chat Colors"), "Chat Colors item") }])
             },
-            Scene(group: g, id: "chief-call-scope-settings", args: ["-cmux-mobile-demo", "call-scope"], settle: 6),
-            Scene(group: g, id: "chief-call-live", args: ["-cmux-mobile-demo", "call-scope"], env: ["CMUX_MOBILE_CALL_DEMO": "hold"], settle: 6) { app in
+            Scene(group: g, id: "chief-call-scope-settings", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], settle: 6),
+            Scene(group: g, id: "chief-call-live", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], env: ["CMUX_MOBILE_CALL_DEMO": "hold"], settle: 6) { app in
                 C.steps([
                     { C.tap(app.buttons["chief.settings.call"].firstMatch, "Call Chief") },
                     { _ = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch.waitForExistence(timeout: 4)
@@ -150,13 +133,13 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
                       return C.wait(C.any(app, "chief.call"), "call screen", timeout: 10) },
                 ])
             },
-            Scene(group: g, id: "chief-call-no-key", args: ["-cmux-mobile-demo", "call-scope"], settle: 6) { app in
+            Scene(group: g, id: "chief-call-no-key", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], settle: 6) { app in
                 C.tap(app.buttons["chief.settings.call"].firstMatch, "Call Chief")
             },
             Scene(group: g, id: "message-about-sheet", args: ["-cmux-mobile-tab", "workspaces"]) { app in
                 C.steps([
                     { C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
-                    { C.tap(C.label(app, contains: "Send Message"), "Send Message item") },
+                    { C.tap(C.label(app, contains: "Mention in Chief"), "Mention in Chief item") },
                 ])
             },
         ])

@@ -4057,8 +4057,11 @@ def _is_private_ipv4(text: str) -> bool:
     return False
 
 
-def detect_fixed_port_bind(line: str) -> bool:
+def detect_fixed_port_bind(line: str, suffix: str) -> bool:
     if not _BIND_VERB.search(line):
+        return False
+    executable = _executable_code_positions(line, suffix)
+    if not any(executable[verb.start()] for verb in _BIND_VERB.finditer(line)):
         return False
     for match in _HOST_PORT_TUPLE.finditer(line):
         try:
@@ -4108,6 +4111,20 @@ def _sleep_in_loop(lines: list[str], idx: int) -> bool:
     return False
 
 
+# A one-line JS/TS helper definition (`const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));`)
+# declares a sleep; it runs nothing where it is written, so the lines after it are not gated by it. A call of the
+# helper followed by an assertion is a different line, and is not judged here.
+_JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+_JS_HELPER_DEFINITION = re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+\w+\s*(?::[^=]+)?=\s*(?:async\s*)?\([^)]*\)\s*(?::[^=]+)?=>")
+
+
+def _sleep_in_one_line_helper(line: str, path_suffix: str) -> bool:
+    if path_suffix not in _JS_SUFFIXES or not _JS_HELPER_DEFINITION.search(line):
+        return False
+    code = line.split("//", 1)[0]
+    return code.count("(") == code.count(")") and code.count("{") == code.count("}")
+
+
 def detect_sleep_then_assert(lines: list[str], idx: int, path_suffix: str) -> bool:
     """Sleep on lines[idx] followed by an assertion within 3 non-blank lines."""
     line = lines[idx]
@@ -4117,6 +4134,8 @@ def detect_sleep_then_assert(lines: list[str], idx: int, path_suffix: str) -> bo
     if not is_sleep:
         return False
     if _sleep_in_loop(lines, idx):
+        return False
+    if _sleep_in_one_line_helper(line, path_suffix):
         return False
     seen = 0
     for j in range(idx + 1, len(lines)):
@@ -6047,7 +6066,7 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
             findings.append(Finding(rel_posix, line_no, RULE_ASSERT_ON_DURATION, snippet))
         if line_no in live_network_lines:
             findings.append(Finding(rel_posix, line_no, RULE_LIVE_NETWORK_HOST, snippet))
-        if detect_fixed_port_bind(code):
+        if detect_fixed_port_bind(code, suffix):
             findings.append(Finding(rel_posix, line_no, RULE_FIXED_PORT_BIND, snippet))
         if detect_sleep_then_assert(code_lines, i, suffix):
             findings.append(Finding(rel_posix, line_no, RULE_SLEEP_THEN_ASSERT, snippet))
@@ -6087,7 +6106,20 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
     return findings
 
 
-def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Finding]:
+def scan_git_fixture_exit_traps(rel_posix: str, text: str) -> list[Finding]:
+    """Exactly the exit-trap findings from scan_text, without evaluating unrelated rules."""
+    suffix = pathlib.PurePosixPath(rel_posix).suffix
+    if suffix != ".sh":
+        return []
+    raw_lines = text.splitlines()
+    return [
+        Finding(rel_posix, line + 1, RULE_GIT_FIXTURE_EXIT_TRAP, raw_lines[line].strip())
+        for line in detect_git_fixture_exit_trap([], suffix, text)
+    ]
+
+
+def collect_findings(repo_root: pathlib.Path, roots: Iterable[str], *,
+                     exit_traps_only: bool = False) -> list[Finding]:
     findings: list[Finding] = []
     for root in roots:
         root_path = repo_root / root
@@ -6096,8 +6128,11 @@ def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Find
         if root_path.is_file():
             candidates = [root_path]
         else:
-            candidates = sorted(p for p in root_path.rglob("*") if p.is_file())
+            pattern = "*.sh" if exit_traps_only else "*"
+            candidates = sorted(p for p in root_path.rglob(pattern) if p.is_file())
         for path in candidates:
+            if exit_traps_only and path.suffix != ".sh":
+                continue
             try:
                 rel_posix = path.relative_to(repo_root).as_posix()
             except ValueError:
@@ -6110,7 +6145,8 @@ def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Find
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            findings.extend(scan_text(rel_posix, text))
+            scanner = scan_git_fixture_exit_traps if exit_traps_only else scan_text
+            findings.extend(scanner(rel_posix, text))
     findings.sort(key=lambda f: (f.path, f.line, f.rule))
     return findings
 
@@ -6859,6 +6895,12 @@ def _self_test() -> int:
             "web/tests/c.ts",
             "const res = await fetch('https://api.openai.com/v1/items')\n",
             {RULE_LIVE_NETWORK_HOST},
+        ),
+        # A sleep statement in the test's own flow, then an assertion, still counts in TS.
+        (
+            "webviews/test/p31.test.ts",
+            "await new Promise((resolve) => setTimeout(resolve, 50));\nexpect(seen).toBe(1);\n",
+            {RULE_SLEEP_THEN_ASSERT},
         ),
         (
             "web/tests/c2.ts",
@@ -7789,6 +7831,11 @@ def _self_test() -> int:
             "tests/port.py",
             "server.bind(('127.0.0.1', 8080))\n",
             {RULE_FIXED_PORT_BIND},
+        ),
+        (
+            "webviews/test/port.test.ts",
+            'labelExposure("machine-chip.connect-800ms", timeline("connecting", 800));\n',
+            set(),
         ),
         (
             "tests/e.py",
@@ -8880,6 +8927,17 @@ def _self_test() -> int:
             "tests/n29.py",
             'assert span < 5, "the duration was off"\n',
         ),
+        # A one-line helper that declares a settle sleep runs nothing where it is written.
+        (
+            "webviews/test/n31.test.tsx",
+            (
+                "const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));\n"
+                "\n"
+                "test(\"fits\", () => {\n"
+                "  expect(layout(400)).toEqual({ card: 0 });\n"
+                "});\n"
+            ),
+        ),
         # Rust: a test clock moved past the expiry, not waited for.
         (
             "cmux-tui/crates/acpmux/src/chats/n_rs1_tests.rs",
@@ -9071,17 +9129,48 @@ def _self_test() -> int:
     failures: list[str] = []
 
     for name, src, expected in positives:
-        rules = {f.rule for f in scan_text(name, src)}
+        findings = scan_text(name, src)
+        if scan_git_fixture_exit_traps(name, src) != [
+            f for f in findings if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP
+        ]:
+            failures.append(f"EXIT TRAP ONLY {name}: differs from full scan")
+        rules = {f.rule for f in findings}
         missing = expected - rules
         if missing:
             failures.append(f"POSITIVE {name}: missing {sorted(missing)} (got {sorted(rules)})")
 
     for name, src in negatives:
-        rules = {f.rule for f in scan_text(name, src)}
+        findings = scan_text(name, src)
+        if scan_git_fixture_exit_traps(name, src) != [
+            f for f in findings if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP
+        ]:
+            failures.append(f"EXIT TRAP ONLY {name}: differs from full scan")
+        rules = {f.rule for f in findings}
         if rules:
             failures.append(f"NEGATIVE {name}: unexpected {sorted(rules)}")
 
     failures += _isolated_import_self_test()
+    # Check the narrow file inventory too: default and explicit roots, overlapping
+    # roots, package Tests filtering, Rust-only roots, and an ignored directory.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        shell = 'source "./lib/git-fixture.sh"\ntrap cleanup EXIT\n'
+        for rel in ("tests/trap.sh", "scripts/cmux-next/tests/trap.sh",
+                    "Packages/P/Tests/trap.sh", "Packages/P/Sources/trap.sh",
+                    "cmux-tui/crates/trap.sh", "tests/node_modules/trap.sh",
+                    "tests/trap.py", "scripts/other/tests/trap.sh"):
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(shell)
+        for roots in (DEFAULT_ROOTS, GIT_FIXTURE_ONLY_ROOTS,
+                      ("tests", "tests/trap.sh", "Packages", "cmux-tui/crates")):
+            expected = [f for f in collect_findings(root, roots) if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP]
+            actual = collect_findings(root, roots, exit_traps_only=True)
+            if actual != expected or not expected:
+                failures.append(f"EXIT TRAP ONLY ROOTS {roots}: {actual!r} != {expected!r}")
+        if not collect_findings(root, ("tests/trap.sh",), exit_traps_only=True):
+            failures.append("EXIT TRAP ONLY: explicit shell file was missed")
     isolated_fixtures = 6
 
     if failures:
@@ -9164,12 +9253,19 @@ def main(argv: list[str]) -> int:
         help="run built-in detector fixtures and exit",
     )
     parser.add_argument(
+        "--git-fixture-exit-trap-only",
+        action="store_true",
+        help="scan only git-fixture-exit-trap (for its dedicated fixture guard)",
+    )
+    parser.add_argument(
         "--guard-checks",
         action="store_true",
         help=f"append each active (path, rule) as a red check to ${GUARD_CHECK_RESULTS_ENV} (the guard runner's file)",
     )
     args = parser.parse_args(argv)
 
+    if args.git_fixture_exit_trap_only and args.write_allowlist:
+        parser.error("--git-fixture-exit-trap-only cannot regenerate the full allowlist")
     if args.self_test:
         return _self_test()
 
@@ -9179,16 +9275,18 @@ def main(argv: list[str]) -> int:
     )
     roots = _resolve_roots(repo_root, args.roots)
 
-    findings = collect_findings(repo_root, roots)
+    findings = collect_findings(repo_root, roots, exit_traps_only=args.git_fixture_exit_trap_only)
     if args.roots is None:
         findings += [
             finding
-            for finding in collect_findings(repo_root, GIT_FIXTURE_ONLY_ROOTS)
+            for finding in collect_findings(repo_root, GIT_FIXTURE_ONLY_ROOTS,
+                                            exit_traps_only=args.git_fixture_exit_trap_only)
             if finding.rule in GIT_FIXTURE_RULES
         ]
-        findings += collect_predictable_tmp_extra_findings(repo_root)
-        if args.strict:
-            findings += collect_isolated_import_findings(repo_root, ("tests", *GIT_FIXTURE_ONLY_ROOTS))
+        if not args.git_fixture_exit_trap_only:
+            findings += collect_predictable_tmp_extra_findings(repo_root)
+            if args.strict:
+                findings += collect_isolated_import_findings(repo_root, ("tests", *GIT_FIXTURE_ONLY_ROOTS))
 
     if args.write_allowlist:
         write_allowlist(allowlist_path, findings)

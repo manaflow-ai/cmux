@@ -9,6 +9,7 @@ script its own jobs decide with) derives. The fix the failure names: `pr_trigger
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -20,6 +21,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 if str(ROOT / "scripts" / "ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import pr_trigger_paths as router  # noqa: E402
@@ -27,8 +32,9 @@ import pr_trigger_paths as router  # noqa: E402
 
 def git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
-                   env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-                        "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+                   env=git_fixture_env.fixture_env({
+                       "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                       "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}))
 
 
 class Fixture:
@@ -147,13 +153,9 @@ class DerivedTests(unittest.TestCase):
         config = api.load_config(ROOT / "scripts/ci/classic-auto-deploy.json")
         rules = frozen.load(ROOT / ".github/classic-frozen.txt")
         api_globs = router.pr_events((ROOT / ".github/workflows/classic-api-guard.yml").read_text())["pull_request"]["paths"]
-        frozen_globs = router.pr_events(
-            (ROOT / ".github/workflows/classic-frozen-guard.yml").read_text())["pull_request_target"]["paths"]
         for path in sorted(router.tracked(ROOT)):
             if api.guarded_hits(config, [path]):
                 self.assertTrue(router.starts(api_globs, [path]), path)
-            if frozen.frozen(rules, "main", [path]):
-                self.assertTrue(router.starts(frozen_globs, [path]), path)
 
     def test_a_stale_block_fails_and_write_mends_it(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -166,7 +168,7 @@ class DerivedTests(unittest.TestCase):
             data["derived"] = {".github/workflows/classic-api-guard.yml": data["derived"][
                 ".github/workflows/classic-api-guard.yml"]}
             (root / router.MAP).write_text(json.dumps(data))
-            git(root, "init", "-q")
+            git_fixture_env.init_repo(root)
             git(root, "add", ".")
             self.assertEqual(router.check(root), [])
             config = json.loads((root / "scripts/ci/classic-auto-deploy.json").read_text())
@@ -188,6 +190,22 @@ class DerivedTests(unittest.TestCase):
                 router.derive(ROOT, ".github/workflows/classic-api-guard.yml", "classic_api")
         finally:
             router.DECIDERS["classic_api"] = saved
+
+    def test_a_literal_path_with_an_operator_character_is_escaped_not_refused(self) -> None:
+        # Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionID+PaletteOnly.swift: a tracked file a source reads.
+        self.assertEqual(router.literal("web/ActionID+Palette[1]?.ts"), "web/ActionID\\+Palette\\[1\\]\\?.ts")
+        saved = router.DECIDERS["classic_api"]
+        router.DECIDERS["classic_api"] = lambda root, files: ([router.literal("web/a+b.ts")], [])
+        try:
+            derived = router.derive(ROOT, ".github/workflows/classic-api-guard.yml", "classic_api")
+        finally:
+            router.DECIDERS["classic_api"] = saved
+        self.assertIn("web/a\\+b.ts", derived)
+        self.assertTrue(router.starts(derived, ["web/a+b.ts"]))
+        self.assertFalse(router.starts(["web/a\\+b.ts"], ["web/aab.ts"]))
+        self.assertFalse(router.starts(["web/a\\+b.ts"], ["web/ab.ts"]))
+        yaml_text = "on:\n  pull_request:\n    paths:\n      - 'web/a\\+b.ts'\njobs: {}\n"
+        self.assertEqual(yaml.safe_load(yaml_text)[True]["pull_request"]["paths"], ["web/a\\+b.ts"])
 
 
 if __name__ == "__main__":

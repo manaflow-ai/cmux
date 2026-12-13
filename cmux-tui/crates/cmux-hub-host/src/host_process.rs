@@ -59,6 +59,49 @@ pub fn hold(dir: &Path) -> std::io::Result<Running> {
     Ok(Running { _held: held })
 }
 
+/// In the host's config directory: every share the host serves holds a shared lock on it for the
+/// share's whole life ([`hold_share`]), so whoever would restart the host (the acpmux daemon
+/// setting up a new cmux-rd build) sees a live share ([`share_live`]) and waits. The kernel lets
+/// go of the lock when the share's thread drops it or the process ends, however it ends.
+pub const SHARE_FILE: &str = "share.live";
+
+/// How long a share waits for [`share_live`]'s look to let go of the file.
+const SHARE_TAKE_WAIT: Duration = Duration::from_secs(1);
+
+/// Held by one live share while it lasts.
+#[derive(Debug)]
+pub struct Sharing {
+    _held: FileLock,
+}
+
+/// Taken by a share at its start, kept until it ends: [`share_live`] says true meanwhile. Shared,
+/// so a share that replaces another while that one stops takes it too.
+pub fn hold_share(dir: &Path) -> std::io::Result<Sharing> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir.join(SHARE_FILE))?;
+    let held = FileLock::take_within(file, Kind::Shared, SHARE_TAKE_WAIT, STEP)?;
+    Ok(Sharing { _held: held })
+}
+
+/// Whether a host of `dir` serves a live share now: one holds [`SHARE_FILE`] ([`hold_share`]).
+/// False without the file (no share since, or a host of a build older than it) or when it cannot
+/// be read. Never leaves a lock behind.
+pub fn share_live(dir: &Path) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir.join(SHARE_FILE))
+        .is_ok_and(|file| FileLock::held_elsewhere(&file, Kind::Exclusive).unwrap_or(false))
+}
+
 /// What a host of `dir` signs in with: while either is there, a host may serve from it.
 const SIGN_IN_FILES: [&str; 2] = ["device.json", "account.json"];
 
@@ -110,86 +153,5 @@ fn holder(file: &mut File) -> Option<u32> {
 
 #[cfg(test)]
 #[cfg(target_os = "linux")]
-mod tests {
-    use super::*;
-    use std::os::fd::AsFd;
-    use std::time::Instant;
-
-    fn scratch(tag: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("hub-host-process-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    /// A host of `dir` that never stops by itself: a process in a group of its own that holds
-    /// the lock on [`PID_FILE`] (its copy of the description) and wrote its pid there.
-    fn stuck_host(dir: &Path) -> cmux_process::Child {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .read(true)
-            .write(true)
-            .open(dir.join(PID_FILE))
-            .unwrap();
-        file.lock().unwrap();
-        let mut child = cmux_process::Command::new("sh");
-        child.args(["-c", "trap '' TERM; sleep 30; :"]).process_group(0);
-        child.inherit_fd(file.as_fd(), 9).unwrap();
-        let child = child.spawn().unwrap();
-        (&file).write_all(child.id().to_string().as_bytes()).unwrap();
-        // Closed without unlocking: the child's copy keeps the lock.
-        drop(file);
-        child
-    }
-
-    #[test]
-    fn a_host_that_does_not_stop_is_killed_and_then_gone() {
-        let dir = scratch("stuck");
-        let mut child = stuck_host(&dir);
-        let other = hold(&dir).unwrap_err().to_string();
-        assert!(other.contains(&format!("pid {}", child.id())), "{other}");
-        let started = Instant::now();
-        assert_eq!(ensure_gone(&dir, Duration::from_millis(100)), Ok(()));
-        assert!(started.elapsed() < Duration::from_secs(2));
-        let status = child.wait_timeout(Duration::from_secs(2)).unwrap().expect("still running");
-        assert!(!status.success());
-        // Gone: the next host starts and names itself.
-        let _running = hold(&dir).unwrap();
-        let text = std::fs::read_to_string(dir.join(PID_FILE)).unwrap();
-        assert_eq!(text, std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Review of #45369: with a sign-in but no pid file, a host from an older build may run
-    /// unseen, so gone is not verified; with neither, nothing can serve.
-    #[test]
-    fn a_sign_in_without_a_pid_file_is_not_verified_gone() {
-        let dir = scratch("old-build");
-        for file in SIGN_IN_FILES {
-            std::fs::write(dir.join(file), b"{}").unwrap();
-            assert_eq!(ensure_gone(&dir, Duration::from_millis(50)), Err(None), "{file}");
-            std::fs::remove_file(dir.join(file)).unwrap();
-        }
-        assert_eq!(ensure_gone(&dir, Duration::from_millis(50)), Ok(()));
-        // A host of this build that ran and stopped left its file: gone is proven by its lock.
-        std::fs::write(dir.join("device.json"), b"{}").unwrap();
-        drop(hold(&dir).unwrap());
-        assert_eq!(ensure_gone(&dir, Duration::from_millis(50)), Ok(()));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn no_host_is_gone_at_once_and_a_held_lock_is_one() {
-        let dir = scratch("none");
-        assert_eq!(ensure_gone(&dir, Duration::from_secs(5)), Ok(()), "no file");
-        let running = hold(&dir).unwrap();
-        assert!(hold(&dir).is_err(), "a second host started");
-        drop(running);
-        let started = Instant::now();
-        assert_eq!(ensure_gone(&dir, Duration::from_secs(5)), Ok(()), "a host that stopped");
-        assert!(started.elapsed() < Duration::from_secs(1));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "host_process_tests.rs"]
+mod tests;

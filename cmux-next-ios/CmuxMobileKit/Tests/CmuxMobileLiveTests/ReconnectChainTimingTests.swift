@@ -494,6 +494,8 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
         try await waitFor("the first link") { store.macConnection[macID] == .connected }
         let session = try #require(live.session(macID: macID))
         try await waitFor("the first pairing") { session.pairingState == .paired }
+        // Setup's Connect your Mac reads it per Mac: this one allowed the phone.
+        try await waitFor("the Mac's answer") { live.macAccess[macID] == .allowed }
         try await waitFor("acpmux ready") { session.acpmux.isReady }
         let summary = AgentSessionSummary(id: "s1", name: "Fix", harness: "codex", agentName: "Codex", cwd: "/tmp/w",
                                           workspaceTitle: "w", macName: "Studio")
@@ -528,7 +530,9 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
                 mac.lockstep.hold()
                 live.background()
                 marks.mark("resume")
-                live.foreground()
+                // An unknown time away: the redial path this bench measures (a known short one
+                // keeps the link, LinkMachine.shortSuspend).
+                live.foreground(after: nil)
                 // Main-actor marks: each counts once its old state was seen gone.
                 var sawUnpaired = false
                 var sawNotReady = false

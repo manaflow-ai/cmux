@@ -51,20 +51,8 @@ bench = load("bench_launch", ROOT / "scripts/cmux-next/bench_launch.py")
 
 
 def control_socket(app_pid: int) -> str | None:
-    """The copy's control socket. lsof does not show it (try-pr-live-code.sh), and a side copy names it
-    by its key hash, so every cmux control socket is asked system.identify and the one that answers
-    with the copy's pid is it. The step has its own HOME; the copy, opened through Launch Services,
-    keeps the account's, so both are searched."""
-    import glob
-    homes = dict.fromkeys([bench.account_home(), os.path.expanduser("~")])
-    socks = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in homes:
-        socks.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    for sock in sorted(socks):
-        reply = bench.rpc_at(sock, "system.identify", timeout=5)
-        if isinstance(reply, dict) and reply.get("pid") == app_pid:
-            return sock
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return bench.control_socket_for_pid(app_pid)
 
 
 def explain_miss(app: Path, app_pid: int, control: str) -> None:
@@ -168,10 +156,16 @@ def main() -> int:
     parser.add_argument("--sessions", action="store_true",
                         help="a second session's daemon from the copy's bin (as a Chief's) with a shell, and "
                              "`apply --restart-sessions`: it must be handed over and back with its shell kept")
+    parser.add_argument("--acpmux", action="store_true",
+                        help="`apply --restart-acpmux`: every acpmux daemon from the copy's bin restarts, its "
+                             "sessions resume (the receipt's acpmux layer)")
+    parser.add_argument("--rounds", type=int, default=1,
+                        help="after the checked round, apply and roll back ROUNDS-1 more times (exit codes checked): "
+                             "samples for each layer's p95 (`hot-apply.py layers`)")
     args = parser.parse_args()
     app, out = Path(args.app), Path(args.out)
     cli = (app / hot.BIN / "cmux").resolve()
-    receipt: dict = {"app_commit": hot.app_commit(app), "sha": args.sha, "checks": {}}
+    receipt: dict = {**hot.app_commit_receipt(app), "sha": args.sha, "checks": {}}
     t0 = time.monotonic()
     app_pid = int(Path(args.pid_file).read_text().strip())
     # A fresh copy starts its terminal daemon with its first terminal. A new workspace opens on the
@@ -212,9 +206,12 @@ def main() -> int:
 
     other = None
     if args.sessions:
-        # Another session's owner from the same bin, as the app runs its Chief's: started by the copy's CLI.
-        ensured = subprocess.run([str(cli), "--session", OTHER, "--json", "server", "ensure"], capture_output=True,
-                                 text=True, timeout=60)
+        # Start another terminal daemon from the copy's bin, like the app's Chief.
+        terminal_cli = rust_live.terminal_cli(cli)
+        ensured = subprocess.run([str(terminal_cli), "--session", OTHER, "--json", "server", "ensure"],
+                                 capture_output=True, text=True, timeout=60)
+        if ensured.returncode:
+            raise RuntimeError(f"the second terminal daemon did not start: {ensured.stderr.strip()}")
         started = json.loads(ensured.stdout or "{}")
         other = {"socket": started.get("socket"), "pid": started.get("pid")}
         receipt["other_session"] = dict(other)
@@ -242,8 +239,9 @@ def main() -> int:
         code, fetched = run_hot("prefetch", args.sha, "--app", str(app))
         receipt["prefetch"] = {"exit": code, "seconds": (fetched or {}).get("seconds"),
                                "phases": (fetched or {}).get("phases")}
-    code, applied = run_hot("apply", args.sha, "--app", str(app), "--socket", sock, "--parts", "rust",
-                            *(["--restart-sessions"] if other else []))
+    apply_args = ("apply", args.sha, "--app", str(app), "--socket", sock, "--parts", "rust",
+                  *(["--restart-sessions"] if other else []), *(["--restart-acpmux"] if args.acpmux else []))
+    code, applied = run_hot(*apply_args)
     receipt["apply"] = applied
     rust = (applied or {}).get("steps", {}).get("rust", {})
     receipt["applied_version"] = version(cli)
@@ -251,6 +249,10 @@ def main() -> int:
     receipt["checks"]["applied_rust"] = "rust" in (applied or {}).get("applied", [])
     receipt["checks"]["bin_is_published_sha"] = sha256(cli) == rust.get("to") and rust.get("to") != before
     receipt["checks"]["new_daemon_owner"] = bool(rust.get("new_pid")) and rust.get("new_pid") != rust.get("old_pid")
+    if args.acpmux:
+        restarted = (applied or {}).get("steps", {}).get("acpmux") or []
+        receipt["checks"]["acpmux_restarted_from_new_daemon"] = bool(restarted) and all(
+            r.get("new_pid") and r.get("new_pid") != r.get("old_pid") for r in restarted)
     receipt["after_apply_shells"] = shells_survive(sock, terms, "applied")
     receipt["terminal_hosts"]["after_apply"] = terminal_hosts(app, terms)
     receipt["checks"]["apply_keeps_each_shell_s_host"] = same_hosts(receipt["terminal_hosts"]["before_apply"],
@@ -278,8 +280,25 @@ def main() -> int:
         receipt["checks"]["other_session_handed_back"] = bool(row.get("new_pid")) and \
             row.get("new_pid") != (receipt["other_session_apply"] or {}).get("new_pid")
         receipt["after_rollback_other_shells"] = shells_survive(other["socket"], other["terms"], "rolledback")
-        subprocess.run([str(cli), "--session", OTHER, "server", "stop", "--end-terminals"], capture_output=True,
+        subprocess.run([str(terminal_cli), "--session", OTHER, "server", "stop", "--end-terminals"], capture_output=True,
                        timeout=60)
+
+    extra, applies = [], [applied]
+    for n in range(2, args.rounds + 1):
+        # More samples for each layer's p95: the same swap and its rollback, exit codes only.
+        code_a, again = run_hot(*apply_args)
+        code_r, _ = run_hot("rollback", "--app", str(app), "--socket", sock)
+        applies.append(again)
+        extra.append({"round": n, "apply_exit": code_a, "rollback_exit": code_r, "layers": (again or {}).get("layers")})
+        if code_a or code_r:
+            break
+    if extra:
+        receipt["rounds"] = extra
+        receipt["checks"]["every_round_exit_0"] = all(not r["apply_exit"] and not r["rollback_exit"] for r in extra)
+        receipt["after_rounds_shells"] = shells_survive(sock, terms, "rounds")
+        receipt["checks"]["after_rounds_shells_kept"] = all(
+            v["same_shell"] and v["marker_kept"] for v in receipt["after_rounds_shells"].values())
+    receipt["layers"] = hot.layer_summary(json.dumps(r) for r in applies if r)
 
     for stage in ("after_apply_shells", "after_rollback_shells") + (
             ("after_apply_other_shells", "after_rollback_other_shells") if other else ()):

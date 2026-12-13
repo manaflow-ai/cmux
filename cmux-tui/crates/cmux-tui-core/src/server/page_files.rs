@@ -100,10 +100,9 @@ fn respond(
     if head.method != "GET" && head.method != "HEAD" {
         return plain(405, "Method Not Allowed");
     }
-    let Some(file) = pages.and_then(|root| resolve(root, &head.target)) else {
+    let Some((file, body)) = pages.and_then(|root| page_file(root, &head.target)) else {
         return plain(404, "Not Found");
     };
-    let Ok(body) = read_file(&file) else { return plain(404, "Not Found") };
     let content_type = content_type(&file);
     let mut response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
@@ -139,11 +138,47 @@ fn page_policy(host: Option<&str>) -> String {
         })
         .map_or_else(String::new, |host| format!(" ws://{host}"));
     format!(
-        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+        "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; \
          connect-src 'self'{websocket}; \
          base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
+}
+
+/// Suffix of a page file the pages builder stores raw-deflated (CMUX-570,
+/// app size): webviews/scripts/pages/pack-pages.mjs replaces a `__shared`
+/// script no first-window page imports statically by `<name>.js.deflate`.
+const PACKED_SUFFIX: &str = ".deflate";
+
+/// The file `target` names and its bytes: the file itself, else its packed
+/// copy (`<file>.deflate`) inflated, under the path of the file it stands for
+/// (so its content type is the script's).
+fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
+    let path = target.split(['?', '#']).next()?;
+    if path.ends_with(PACKED_SUFFIX) {
+        return None;
+    }
+    if let Some(file) = resolve(root, target) {
+        return read_file(&file).ok().map(|body| (file, body));
+    }
+    if path.ends_with('/') {
+        return None;
+    }
+    let packed = resolve(root, &format!("{path}{PACKED_SUFFIX}"))?;
+    let body = inflate(&read_file(&packed).ok()?)?;
+    let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_SUFFIX)?.to_owned();
+    Some((packed.with_file_name(name), body))
+}
+
+/// Raw DEFLATE (RFC 1951), at most [`PAGE_FILE_MAX_BYTES`] inflated.
+fn inflate(stored: &[u8]) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    flate2::read::DeflateDecoder::new(stored)
+        .take(PAGE_FILE_MAX_BYTES + 1)
+        .read_to_end(&mut body)
+        .ok()?;
+    (body.len() as u64 <= PAGE_FILE_MAX_BYTES).then_some(body)
 }
 
 /// The bundle file for `target` (`/pages/<page>/[<file>...]`), or None.
@@ -231,3 +266,7 @@ pub fn page_bundle_dir() -> Option<PathBuf> {
         .flat_map(|root| PAGE_BUNDLE_LAYOUTS.map(|layout| root.join(layout)))
         .find(|dir| dir.is_dir())
 }
+
+#[cfg(test)]
+#[path = "page_files_tests.rs"]
+mod tests;

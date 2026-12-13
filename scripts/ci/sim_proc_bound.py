@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""A bound on the processes a CI step's simulators run (scripts/ci/cmux-next-ios-sim.sh starts `watch`).
+
+Each simulator is one `launchd_sim` (its argv names the device's folder, `.../UDID/data/...`), and every
+process the device runs (the app, its WebContent and XPC services) is that launchd_sim's child. On 2026-12-01 one
+UI-test simulator on a fleet Mac held about 6,600 `com.apple.WebKit.WebContent` processes (a Feed web view per
+prepared cell, before the app's cap) and used up the macOS user's process limit (kern.maxprocperuid, 8,000), so
+every other job and agent of that user failed to fork. The OS limit is per user, shared by every job on it; this
+bound is per step.
+
+`watch` polls `ps` every INTERVAL s. A launchd_sim is the step's when its argv names the step's device set folder
+(--set-dir) or a UDID listed in the --udids file (sim_create appends each device it makes, so a device made later
+in the step is followed too). When one has more than CAP children, it writes REPORT (JSON: the device, the count,
+the top process names), shuts that device down and exits 3; the step fails with that row in its summary.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+# The device folder: `.../Devices/UDID/data/...` in the default set, `SET/UDID/data/...` in a step's own set.
+UDID = re.compile(r"/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})/data/", re.I)
+
+
+def parse_ps(text: str) -> list[tuple[int, int, str]]:
+    """`ps -axo pid=,ppid=,command=` lines as (pid, ppid, command)."""
+    rows = []
+    for line in text.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows.append((int(parts[0]), int(parts[1]), parts[2]))
+    return rows
+
+
+def step_sims(rows, set_dir: str, udids: set[str]) -> dict[int, str]:
+    """The step's launchd_sim processes: {pid: udid}."""
+    out = {}
+    for pid, _ppid, command in rows:
+        if not command.startswith("launchd_sim") and "/launchd_sim " not in command:
+            continue
+        m = UDID.search(command)
+        if not m:
+            continue
+        udid = m.group(1).upper()
+        if (set_dir and set_dir.rstrip("/") + "/" in command) or udid in udids:
+            out[pid] = udid
+    return out
+
+
+def name_of(command: str) -> str:
+    first = command.split(" -", 1)[0].strip()
+    return os.path.basename(first)[:80] or command[:80]
+
+
+def over(rows, sims: dict[int, str], cap: int) -> list[dict]:
+    """Each step simulator with more than `cap` children: {udid, pid, children, top}."""
+    kids = collections.defaultdict(list)
+    for _pid, ppid, command in rows:
+        if ppid in sims:
+            kids[ppid].append(name_of(command))
+    found = []
+    for pid, names in kids.items():
+        if len(names) > cap:
+            top = collections.Counter(names).most_common(5)
+            found.append({"udid": sims[pid], "pid": pid, "children": len(names),
+                          "top": [{"name": n, "count": c} for n, c in top]})
+    return found
+
+
+def read_udids(path: str) -> set[str]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {line.strip().upper() for line in f if line.strip()}
+    except OSError:
+        return set()
+
+
+def shutdown(udid: str, set_dir: str) -> None:
+    for argv in (["xcrun", "simctl", "--set", set_dir, "shutdown", udid] if set_dir else None,
+                 ["xcrun", "simctl", "shutdown", udid]):
+        if argv:
+            subprocess.run(argv, capture_output=True, timeout=120, check=False)
+
+
+def watch(a) -> int:
+    while True:
+        try:
+            ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            ps = None
+        if ps is not None and ps.returncode == 0:
+            rows = parse_ps(ps.stdout)
+            found = over(rows, step_sims(rows, a.set_dir, read_udids(a.udids)), a.cap)
+            if found:
+                with open(a.report, "w", encoding="utf-8") as f:
+                    json.dump({"cap": a.cap, "at": time.time(), "over": found}, f, indent=1)
+                for sim in found:
+                    shutdown(sim["udid"], a.set_dir)
+                return 3
+        time.sleep(a.interval)
+
+
+def summary(path: str) -> str:
+    """The summary row for a REPORT `watch` wrote."""
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    parts = []
+    for sim in doc.get("over") or []:
+        top = ", ".join(f"{t['name']} {t['count']}" for t in sim.get("top") or [])
+        parts.append(f"{sim['udid']}: {sim['children']} processes ({top})")
+    return (f"- simulator process bound: FAIL, over {doc.get('cap')} processes, the simulator was shut down: "
+            + "; ".join(parts))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    w = sub.add_parser("watch")
+    w.add_argument("--set-dir", default="")
+    w.add_argument("--udids", required=True)
+    w.add_argument("--cap", type=int, default=400)
+    w.add_argument("--interval", type=float, default=10.0)
+    w.add_argument("--report", required=True)
+    s = sub.add_parser("summary")
+    s.add_argument("report")
+    a = ap.parse_args(argv)
+    if a.cmd == "watch":
+        return watch(a)
+    print(summary(a.report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

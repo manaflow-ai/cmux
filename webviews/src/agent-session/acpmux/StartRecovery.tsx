@@ -47,7 +47,7 @@ function RecoveryDialog({ kind, sentence, label, onAction }: RecoveryProps) {
         <div className="acpmux-start-recovery-actions">
           <DialogButton
             dialogKey="escape"
-            className="ui-btn"
+            className="ui-button ui-btn"
             data-variant="subtle"
             data-size="md"
             onClick={() => setOpen(false)}
@@ -56,7 +56,7 @@ function RecoveryDialog({ kind, sentence, label, onAction }: RecoveryProps) {
           </DialogButton>
           <DialogButton
             dialogKey={null}
-            className="ui-btn"
+            className="ui-button ui-btn"
             data-variant="solid"
             data-size="md"
             onClick={() => {

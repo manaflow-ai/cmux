@@ -156,6 +156,10 @@ public final class MessagesLabHomeView: NSView {
 
     // MARK: Host API
 
+    /// cmux: a person's drag of this pane's divider or edge began (true) or ended and landed (false): the transcript
+    /// follows it as it follows its window's live resize.
+    public func followPaneResize(_ active: Bool) { controller.host.followPaneResize(active) }
+
     /// The host's notice, the transcript's system row under the newest message (nil: none).
     public var notice: String? {
         get { projection.notice }
@@ -237,6 +241,13 @@ public final class MessagesLabHomeView: NSView {
     public var onChiefRetry: ((MessageID) -> Void)? {
         get { projection.onChiefRetry }
         set { projection.onChiefRetry = newValue }
+    }
+
+    /// Sign in on a signed-out Chief's failed-turn card: the app runs the agent's own login in a
+    /// terminal tab (`accounts.reauthenticate`). Unset: the card has no Sign in.
+    public var onChiefSignIn: ((String) -> Void)? {
+        get { projection.onChiefSignIn }
+        set { projection.onChiefSignIn = newValue }
     }
 
     /// The stop button's tooltip while the Chief works; nil: "Stop".
@@ -415,6 +426,20 @@ public final class MessagesLabHomeView: NSView {
         }
     }
 
+    /// cmux: how far the rows are scrolled from the top of their range, in this view's points; 0 at the oldest row.
+    public var scrolledFromTop: CGFloat {
+        controller.demo.map { max(0, $0.collection.contentOffset.y - $0.minOffset) * zoom } ?? 0
+    }
+
+    /// cmux: runs when the rows' scroll position changes (what scrolls with them, Home's Set Up cmux card).
+    public var onScrolled: (() -> Void)? {
+        get { controller.onScrolled }
+        set { controller.onScrolled = newValue }
+    }
+
+    /// cmux: a wheel event over something that scrolls with the rows scrolls the rows.
+    public func scrollRows(with event: NSEvent) { controller.host.scrollView.scrollWheel(with: event) }
+
     /// cmux: room kept clear under the newest message, in this view's points (Home's toasts over the
     /// chat, CmuxToastReserving): pinned to its newest message, the transcript rests its last row above
     /// it; scrolled up, the rows stay where they are and only the scroll range grows. 0: none.
@@ -587,6 +612,33 @@ public final class MessagesLabHomeView: NSView {
         window.makeFirstResponder(field)
     }
 
+    /// cmux: hides the conversation's rows while the host shows its own messages in their place (Meet Chief); the
+    /// field stays. Showing them again brings the conversation back as it was.
+    public var rowsHidden = false {
+        didSet { if rowsHidden != oldValue { applyRowsHidden() } }
+    }
+
+    /// The rows draw in the transcript layer behind the scroll view (``HostView/install(_:)``), and hosted rows and
+    /// the text selection in its page followers: all hide, and the scroll view stops taking the wheel.
+    private func applyRowsHidden() {
+        controller.host.scrollView.isHidden = rowsHidden
+        guard let demo = controller.demo else {
+            controller.onInstalled.append { [weak self] _ in self?.applyRowsHidden() }
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [demo.collection.layer] + demo.pageFollowers { layer.isHidden = rowsHidden }
+        CATransaction.commit()
+    }
+
+    /// cmux: a typed message the host answers itself (Meet Chief's steps) instead of sending; true takes it and
+    /// clears the field.
+    public var onTakeSend: ((String) -> Bool)? {
+        get { projection.onTakeSend }
+        set { projection.onTakeSend = newValue }
+    }
+
     /// Puts text in the field (first-run suggestions).
     public func setDraft(_ text: String) {
         guard controller.store != nil else { return }
@@ -651,6 +703,17 @@ public final class MessagesLabHomeView: NSView {
         get { projection.onPickAttachments }
         set { projection.onPickAttachments = newValue }
     }
+    /// The "+" button's menu (the host builds and shows it at `anchor`, the button). Nil: the "+"
+    /// opens ``onPickAttachments`` at once.
+    public var onPlusMenu: ((_ anchor: NSView) -> Void)? {
+        get { projection.onPlusMenu }
+        set { projection.onPlusMenu = newValue }
+    }
+    /// Text from the + menu (a clipboard row): the message box takes the keyboard and the text
+    /// goes in at its caret, replacing a selection, as typing it would (the end of the draft
+    /// when the box did not hold the keyboard).
+    /// - Parameter text: The text to insert.
+    public func insertIntoPrimaryInput(_ text: String) { controller.insertIntoCompose(text) }
     /// A paste in the field: true when the host's intake took the pasteboard.
     public var onAttachmentPasteboard: (NSPasteboard) -> Bool {
         get { projection.onAttachmentPasteboard }
@@ -694,8 +757,8 @@ public final class MessagesLabHomeView: NSView {
         get { projection.onDraftTextChange }
         set { projection.onDraftTextChange = newValue }
     }
-    /// The content hashes of the field's attachments, in order, each time they change: a chip
-    /// added or removed, or the draft sent.
+    /// The ids of the field's chips (``draftAttachmentIDs``), in order, each time they change: a
+    /// chip added or removed, or the draft sent.
     public var onDraftAttachmentsChange: ([String]) -> Void {
         get { projection.onDraftAttachmentsChange }
         set { projection.onDraftAttachmentsChange = newValue }
@@ -723,9 +786,13 @@ public final class MessagesLabHomeView: NSView {
 
     /// The field's attachments, in the order they arrived.
     public var draftAttachments: [LocalAttachment] { projection.draftAttachments }
+    /// The field's chips' ids, in the order of `draftAttachments`: a chip's content hash, or
+    /// `hash#N` for another copy of the same picture (each paste is its own chip, #50984).
+    public var draftAttachmentIDs: [String] { projection.draftAttachmentIDs }
     public var isRestoringDraftAttachments: Bool { projection.isRestoringDraftAttachments }
 
-    public func removeDraftAttachment(_ hash: String) { projection.removeDraft(hash) }
+    /// Takes chip `id` out of the field: its content hash, or `hash#N` for another copy of it.
+    public func removeDraftAttachment(_ id: String) { projection.removeDraft(id) }
 
     /// The field's text.
     public var draftText: String { controller.store?.state.ui.draft.text ?? "" }
@@ -859,7 +926,8 @@ public final class MessagesLabHomeView: NSView {
                 guard case let .custom(custom) = part, custom.kind == HomeTableRowProvider.kind,
                       let payload = HomeTableRowProvider.payload(custom) else { continue }
                 let width: CGFloat = 700
-                let loaded = HomeTableGrid(payload.table, available: width).pictureRects(at: .zero).filter { !$0.loading }
+                let grid = HomeTableGrid(payload.table, available: width)
+                let loaded = grid.pictureRects(at: grid.cardOrigin(.zero)).filter { !$0.loading }
                 guard let target = loaded[checked: min(max(0, index), loaded.count - 1)],
                       controller.openTablePicture(custom, at: CGPoint(x: target.rect.midX, y: target.rect.midY), width: width),
                       let viewer = controller.pictureViewer else { continue }

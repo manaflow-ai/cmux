@@ -1,0 +1,109 @@
+// l10n-allow-file: gallery fixtures (sample text and comments), not shipped UI.
+// The annotation overlay every surface shares (chat replies, the markdown viewer, the diff viewer):
+// a numbered marker on each annotation, and the comment editor over the annotated words.
+import { useRef, useState } from "react";
+import { componentEntry } from "../gallery/format";
+import {
+  AnnotationOverlay,
+  type AnnotationLabels,
+  type AnnotationOverlayStore,
+  type AnnotationSurface,
+  type OverlayCandidate,
+  type OverlayEditing,
+} from "./AnnotationOverlay";
+
+type Sample = { id: string; annotation?: string; number?: number; word: string };
+type Props = { editing?: "create" | "edit"; comment?: string };
+
+const LABELS: AnnotationLabels = {
+  addToChat: "Add to chat",
+  marker: (number) => `Annotation ${number}`,
+  note: "Comment",
+  placeholder: "Add a comment",
+  send: "Send now",
+  comment: "Add comment",
+  add: "Add",
+  delete: "Delete",
+  cancel: "Cancel",
+  save: "Save",
+};
+
+const TEXT =
+  "Retry uploads three times, then give up and show the error. The client reads the limit from its config, so a slow network can raise it without a new build.";
+
+function OverlayStage({ editing, comment }: Props) {
+  const root = useRef<HTMLParagraphElement>(null);
+  const [samples, setSamples] = useState<Sample[]>([
+    { id: "a1", word: "three times", number: 1, annotation: "Take this from config." },
+    { id: "a2", word: "without a new build", number: 2, annotation: comment },
+  ]);
+  const [open, setOpen] = useState<OverlayEditing | undefined>(editing ? { id: "a2", mode: editing } : undefined);
+  const surface: AnnotationSurface<Sample, OverlayCandidate> = {
+    candidate: () => undefined,
+    range: (doc, sample) => {
+      const text = root.current?.firstChild;
+      const at = TEXT.indexOf(sample.word);
+      if (!text || at < 0) return undefined;
+      const range = doc.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + sample.word.length);
+      return range;
+    },
+    clip: (doc) => ({ top: 0, bottom: doc.defaultView?.innerHeight ?? 0 }),
+    bounds: (doc) => ({ left: 0, right: doc.defaultView?.innerWidth ?? 0 }),
+    watched: () => ({ root: root.current }),
+    keeps: () => true,
+  };
+  const store: AnnotationOverlayStore<Sample, OverlayCandidate> = {
+    draft: { annotations: samples, editing: open },
+    add: () => undefined,
+    setComment: (id, text) =>
+      setSamples((list) => list.map((item) => (item.id === id ? { ...item, annotation: text } : item))),
+    remove: (id) => setSamples((list) => list.filter((item) => item.id !== id)),
+    open: setOpen,
+    focus: () => undefined,
+  };
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "flex-end",
+        boxSizing: "border-box",
+        height: "100%",
+        padding: "32px",
+        font: "var(--text-content)/var(--text-content--line-height) -apple-system, sans-serif",
+        color: "var(--agent-text)",
+      }}
+    >
+      <p ref={root} style={{ margin: 0, maxWidth: 520 }}>
+        {TEXT}
+      </p>
+      <AnnotationOverlay enabled surface={surface} store={store} labels={LABELS} />
+    </div>
+  );
+}
+
+export default componentEntry<Props>({
+  id: "annotations.overlay",
+  title: "Annotations: markers and the comment editor",
+  area: "Agent chat",
+  height: 320,
+  widths: { normal: 640 },
+  covers: ["annotations/AnnotationOverlay.tsx"],
+  load: async () => OverlayStage,
+  variants: {
+    markers: {
+      props: {},
+      note: "Two annotations: a numbered marker at the end of each one's words.",
+    },
+    "editor-new": {
+      props: { editing: "create" },
+      note: "A new annotation: the editor over its words, the words marked. Return adds it, Command-Return sends it now.",
+    },
+    "editor-edit": {
+      props: { editing: "edit", comment: "Say which config key." },
+      note: "An annotation opened again: Delete, Cancel and Save under its comment.",
+    },
+  },
+});

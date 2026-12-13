@@ -97,6 +97,20 @@ impl Cap {
         self.timed_out
     }
 
+    /// Where a walk on several threads ([`super::local`]) stops listing ahead of this cap: past
+    /// the most files it lists, or at its time bound. The cap itself still decides where the
+    /// listing ends as each file is counted ([`Cap::charge`]).
+    pub(super) fn walk_bounds(&self) -> (u64, Option<Instant>) {
+        (self.max_files.saturating_mul(HISTORY_ROOM), self.until)
+    }
+
+    /// A listing that ends before a folder the walk never reached, which stopped at the bounds
+    /// of [`Cap::walk_bounds`]: as at the file limit, and at the time bound when `timed`.
+    pub(super) fn stop(&mut self, timed: bool) -> FileLimit {
+        self.timed_out |= timed;
+        FileLimit
+    }
+
     /// The files and bytes counted so far.
     pub(super) fn listed(&self) -> (u64, u64) {
         (self.files, self.bytes)

@@ -65,32 +65,28 @@ test("a Cloud chat's only move is named for itself, and nowhere to move draws no
   ).toBeUndefined();
 });
 
-test("Delete asks through the delete dialog", () => {
+test("Delete asks through the delete dialog and is marked destructive", () => {
   let asked = 0;
   const row = deleteChatRow(() => asked++, t);
   expect(row.key).toBe("delete");
+  expect(row.destructive).toBe(true);
   row.onSelect?.();
   expect(asked).toBe(1);
 });
 
-// The title's old menu rows (Rename, Fork, Move to machine, Open in's Browser, Terminal and New
-// window, Archive, Delete) all stay reachable from the header's ⋮ menu once the title is plain text.
-test("the header's ⋮ menu keeps every action the title menu had", () => {
+// The header's ⋯ menu holds only conversation-level actions (Fork, Archive, Delete, etc.);
+// tab chrome, machine lifecycle, and header duplicates live in their own surfaces.
+test("the header's ⋯ menu keeps conversation actions and drops tab chrome and machine lifecycle", () => {
   const app = readFileSync(join(import.meta.dir, "../App.tsx"), "utf8");
-  const start = app.indexOf("const chatMenu = (): ChatMenuItem[] =>");
-  const end = app.indexOf("\n  };\n", start);
-  const chatMenu = app.slice(start, end);
+  const menu = readFileSync(join(import.meta.dir, "../pane/chatMenu.ts"), "utf8");
+  const start = menu.indexOf("export function chatMenuItems(");
+  const end = menu.indexOf("\n}\n", start);
+  const chatMenu = menu.slice(start, end);
   expect(start).toBeGreaterThan(-1);
-  for (const needle of [
-    'key: "rename"',
-    "forkMenuRows(",
-    "moveMachineRow(",
-    "opensBesideRows(",
-    'key: "newWindow"',
-    "...(archive ? [archive] : [])",
-    "deleteChatRow(",
-  ])
+  for (const needle of ["forkMenuRows(", "...(archive ? [archive] : [])", "deleteChatRow("])
     expect(chatMenu).toContain(needle);
+  for (const removed of ['key: "rename"', "moveMachineRow(", "opensBesideRows(", 'key: "newWindow"'])
+    expect(chatMenu).not.toContain(removed);
   // The title has no menu of its own any more.
   expect(app).not.toMatch(/titleMenu|<ThreadTitle[^>]*menu=/);
 });

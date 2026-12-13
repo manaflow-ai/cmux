@@ -17,17 +17,6 @@ export type FileTreeRefreshPlan =
       kind: "reset";
     };
 
-export type FileTreeGitStatusSource = {
-  gitStatus: readonly unknown[];
-  gitStatusPatch?: unknown;
-  statsChanged?: boolean;
-};
-
-export type PierreFileTreeGitStatusModel = {
-  applyGitStatusPatch?: (patch: unknown) => void;
-  setGitStatus: (gitStatus: readonly unknown[]) => void;
-};
-
 export type PierreFileTreeSelectionModel = {
   getItem?: (path: string) => { select: () => void; deselect?: () => void } | null;
   getSelectedPaths?: () => readonly string[];
@@ -101,24 +90,6 @@ export function planPierreFileTreeRefresh(
     sourceFollowsPrevious,
     kind: "append",
   };
-}
-
-export function applyPierreFileTreeGitStatus(
-  model: PierreFileTreeGitStatusModel,
-  source: FileTreeGitStatusSource,
-  resetTree: boolean,
-): void {
-  if (resetTree) {
-    model.setGitStatus(source.gitStatus);
-    return;
-  }
-  if (source.gitStatusPatch && typeof model.applyGitStatusPatch === "function") {
-    model.applyGitStatusPatch(source.gitStatusPatch);
-    return;
-  }
-  if (source.statsChanged === true || source.gitStatusPatch) {
-    model.setGitStatus(source.gitStatus);
-  }
 }
 
 export function selectPierreFileTreePath(model: PierreFileTreeSelectionModel, selectedPath: string): void {

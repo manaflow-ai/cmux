@@ -18,10 +18,11 @@ public final class BrowserContextMenuBuilder {
     /// right-click.
     private let images = BrowserContextMenuImages()
 
-    /// Menu items for `request.items`; choosing one completes the request
-    /// with its id.
-    public func items(for request: BrowserContextMenuRequest) -> [NSMenuItem] {
-        request.items.map { item(for: $0, request: request) }
+    /// Menu items for `request.items` without the rows in `leavingOut`; choosing one completes the
+    /// request with its id.
+    public func items(for request: BrowserContextMenuRequest, leavingOut: Set<Int> = []) -> [NSMenuItem] {
+        let rows = leavingOut.isEmpty ? request.items : BrowserContextMenuItem.leavingOut(leavingOut, from: request.items)
+        return rows.map { item(for: $0, request: request) }
     }
 
     /// Shows `leading`, the engine's items and `extra` at the request's location in
@@ -29,8 +30,10 @@ public final class BrowserContextMenuBuilder {
     /// returns at once: the engine asks from inside its own work (a CEF
     /// pump pass), and a menu's tracking loop there would stop all of
     /// Chromium while the menu is open. The request completes when the menu
-    /// closes (nil when nothing was chosen).
-    public func present(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem] = [], extra: [NSMenuItem] = []) {
+    /// closes (nil when nothing was chosen). `leavingOut` names engine rows this menu does not show
+    /// (a browser tab's page menu: ``BrowserContextMenuItem/leftOutChromiumRows``).
+    public func present(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem] = [], extra: [NSMenuItem] = [],
+                        leavingOut: Set<Int> = []) {
         // The engine shows its own menu (WebKit): the rows go into it.
         if let insert = request.insertLeading { return insert(leading) }
         // A background tab's view is in no window; AppKit cannot anchor a
@@ -38,15 +41,15 @@ public final class BrowserContextMenuBuilder {
         guard view.window != nil else { return request.complete(nil) }
         MainRunLoopBlock.perform { [weak view] in
             guard let view, view.window != nil else { return request.complete(nil) }
-            self.show(request, in: view, leading: leading, extra: extra)
+            self.show(request, in: view, leading: leading, extra: extra, leavingOut: leavingOut)
         }
     }
 
-    private func show(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem], extra: [NSMenuItem]) {
+    private func show(_ request: BrowserContextMenuRequest, in view: NSView, leading: [NSMenuItem], extra: [NSMenuItem], leavingOut: Set<Int>) {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for item in leading { menu.addItem(item) }
-        let engine = items(for: request)
+        let engine = items(for: request, leavingOut: leavingOut)
         if !leading.isEmpty, !engine.isEmpty { menu.addItem(.separator()) }
         for item in engine { menu.addItem(item) }
         if !extra.isEmpty {
@@ -57,7 +60,7 @@ public final class BrowserContextMenuBuilder {
         // A standard macOS menu in the tab's light or dark look, as every cmux right-click menu is.
         menu.themeRows(in: view.themeScope.fullStrength)
         presentedMenu = menu
-        menu.popUp(positioning: nil, at: point, in: view)
+        menu.popUpAtPointer(point, in: view)
         presentedMenu = nil
         // A chosen engine row completed the request with its id inside popUp; this then ends a
         // dismissed menu (or one where a host item ran).
