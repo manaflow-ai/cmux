@@ -19,7 +19,7 @@ impl ChildAgent {
         fence: Option<&Fence>,
         on_written: F,
     ) -> Result<Value, RpcError> {
-        self.request_hook(method, params, fence, false, on_written).await
+        self.request_hook(method, params, fence, false, None, on_written).await
     }
 
     /// Like `request_with_hook`, but the callback requires confirmation from the stdin writer
@@ -34,7 +34,7 @@ impl ChildAgent {
         let own_fence = Fence::default();
         let fence = fence.unwrap_or(&own_fence);
         let _unsent = CutOnDrop(Some(fence));
-        self.request_hook(method, params, Some(fence), true, on_written).await
+        self.request_hook(method, params, Some(fence), true, None, on_written).await
     }
 
     pub(super) async fn request_hook<F: FnOnce()>(
@@ -43,9 +43,11 @@ impl ChildAgent {
         params: Value,
         fence: Option<&Fence>,
         confirmed: bool,
+        mut place: Option<&mut u64>,
         on_written: F,
     ) -> Result<Value, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let request_key = key(&Value::from(id));
         let (tx, rx) = oneshot::channel();
         {
             let mut p = self.pending.lock().await;
@@ -55,7 +57,10 @@ impl ChildAgent {
             if self.is_broken() {
                 return Err(RpcError::internal(LINK_UNLOGGED));
             }
-            p.map.insert(key(&Value::from(id)), tx);
+            p.map.insert(request_key.clone(), tx);
+            if place.is_some() {
+                p.ask_place(&request_key);
+            }
         }
         let mut abandoned = Abandoned {
             pending: self.pending.clone(),
@@ -136,9 +141,38 @@ impl ChildAgent {
             if let Some(f) = fence {
                 f.cut();
             }
-            self.pending.lock().await.map.remove(&key(&Value::from(id)));
+            self.pending.lock().await.map.remove(&request_key);
+        }
+        if let Some(place) = place {
+            *place = self.pending.lock().await.take_place(&request_key);
         }
         answer
+    }
+
+    /// [`Self::request`], with the place its answer took among this agent's answers, in the
+    /// order its reader read them (1 the first; 0 for an answer this side made up, such as a
+    /// closed agent's error). A later place is a later answer, whichever waiter wakes first.
+    pub async fn request_in_order(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> (Result<Value, RpcError>, u64) {
+        let mut place = 0;
+        let answer = self.request_hook(method, params, None, false, Some(&mut place), || {}).await;
+        (answer, place)
+    }
+
+    /// Wait until the hub handled everything this agent's reader queued before now (its mode and
+    /// option reports included). A barrier is sent through the same inbound channel, so it lands
+    /// after those reports. The send and handling waits are bounded so a stopped hub cannot hold a
+    /// control request forever.
+    pub async fn drain_inbound(&self) {
+        let (done, handled) = oneshot::channel();
+        let bound = std::time::Duration::from_secs(5);
+        let queued = tokio::time::timeout(bound, self.inbound.send(Inbound::Barrier(done))).await;
+        if matches!(queued, Ok(Ok(()))) {
+            let _ = tokio::time::timeout(bound, handled).await;
+        }
     }
 
     /// [`Self::request`], given up after `limit`: the pending entry goes too, so an agent that
