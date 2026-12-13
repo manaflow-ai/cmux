@@ -2327,6 +2327,9 @@
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
         "Bundle the cmux-tui client": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
         },

@@ -78,7 +78,12 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     action = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
                     self.assertLess(steps.index(action), steps.index(overlay))
                     inputs = action["with"]
-                    self.assertEqual(inputs["ref"], "${{ github.sha }}")
+                    expected_ref = (
+                        "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}"
+                        if layout == "picker"
+                        else "${{ github.sha }}"
+                    )
+                    self.assertEqual(inputs["ref"], expected_ref)
                     checkout = workspace / inputs.get("path", "")
                     self.assertEqual(checkout, workspace / ".publish-tooling" if layout == "picker" else workspace)
                     git_fixture_env.init_repo(checkout, env=env)
