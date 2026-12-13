@@ -362,9 +362,9 @@ pub mod idempotency;
 #[cfg(windows)]
 mod job;
 mod joined_model_plane;
-pub mod projected_git_env;
 #[path = "server/peer_auth.rs"]
 pub mod peer_auth;
+pub mod projected_git_env;
 mod starter_session_marks;
 pub mod terminal_autocompact;
 pub mod turns_file;

@@ -60,13 +60,15 @@ fn unescape(field: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        let octal = bytes
-            .get(index + 1..index + 4)
-            .filter(|digits| bytes[index] == b'\\' && digits.iter().all(|b| (b'0'..=b'7').contains(b)));
+        let octal = bytes.get(index + 1..index + 4).filter(|digits| {
+            bytes[index] == b'\\' && digits.iter().all(|b| (b'0'..=b'7').contains(b))
+        });
         if let Some(digits) = octal {
-            out.push(digits.iter().fold(0u8, |value, digit| {
-                value.wrapping_mul(8).wrapping_add(digit - b'0')
-            }));
+            out.push(
+                digits
+                    .iter()
+                    .fold(0u8, |value, digit| value.wrapping_mul(8).wrapping_add(digit - b'0')),
+            );
             index += 4;
         } else {
             out.push(bytes[index]);
