@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49086746287",
+  "recorded_at": "2026-12-13T08:37:09Z",
+  "reason": "cmux-tui 88a7d958b2d3 changes the image's cmux-tui (pinned 820940b0c4ac)",
+  "dry_run": false,
+  "cmux_tui": "88a7d958b2d32340b59e12d5a028047e099aa857",
+  "fixes": [
+    {
+      "sha": "958b34ad1577fd519a000a87cc6d240a28e11c39",
+      "mergedAt": "2026-12-13T07:40:12Z",
+      "subject": "acpmux: a take-over waits for a slow capture, and a capture it gave up ends its connection (#81929)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T08:37:09Z",
+    "snapshot_id": "sh-34ee13de4cb94f0cbb2d9fcdc2130b39",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49086746287): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f50dc21b619824d46db5e24566fe8cd60a0dc3c6",
+    "image": "cloud-native-auto-88a7d958-49086746287-1",
+    "revision": "ci-49086746287-1",
+    "at": "2026-12-13T08:37:09Z"
+  },
+  "rolled_back": false
+}
