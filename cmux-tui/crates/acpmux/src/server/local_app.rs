@@ -249,8 +249,10 @@ fn write_secret(path: &Path, token: &str) -> anyhow::Result<()> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .map_err(|e| anyhow::anyhow!("create {}: {e}", path.display()))?;
+    // Not synced: a new token every launch, removed at stop, read only while this daemon runs;
+    // after a power loss the next launch makes another. A sync here held the start's serve on a
+    // slow disk (hundreds of ms each, for this and the peer token).
     f.write_all(token.as_bytes())?;
-    f.sync_all()?;
     Ok(())
 }
 
@@ -301,8 +303,10 @@ fn write_secret(path: &Path, token: &str) -> anyhow::Result<()> {
     }
     let mut f = crate::owner_only::create_new(path)
         .map_err(|e| anyhow::anyhow!("create {}: {e}", path.display()))?;
+    // Not synced: a new token every launch, removed at stop, read only while this daemon runs;
+    // after a power loss the next launch makes another. A sync here held the start's serve on a
+    // slow disk (hundreds of ms each, for this and the peer token).
     f.write_all(token.as_bytes())?;
-    f.sync_all()?;
     Ok(())
 }
 
