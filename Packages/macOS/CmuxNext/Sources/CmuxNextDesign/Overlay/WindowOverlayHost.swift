@@ -35,7 +35,7 @@ public final class WindowOverlayHost {
     var fadingOut = 0
     /// Each fade-out still running, with when it began (system uptime) and what ends it: a fade whose completion never
     /// came (its animation dropped) ends at the next present instead of leaving its card on the panel for good.
-    var fades: [Int: (began: TimeInterval, end: () -> Void)] = [:]
+    var fades: [Int: (began: TimeInterval, end: () -> Void)] = [:]; var activeFadeID: [ObjectIdentifier: Int] = [:]
     var nextFadeID = 1
     /// A fade-out older than this when the next overlay shows has lost its completion (fades run well under a second).
     static let staleFadeAge: TimeInterval = 3
@@ -151,6 +151,15 @@ public final class WindowOverlayHost {
     static func inTreePagesActiveDidChange() {
         for host in Array(hosts.values) where host.window != nil && !host.isTearingDown { host.syncPanel() }
     }
+
+    #if DEBUG
+    /// Tests (``InTreePages/setForTesting(requested:engine:)``): a host whose overlay root an in-tree test left on its
+    /// window takes its panel again once the mode is off. Every other host is left as it is.
+    static func returnRootsLeftInWindow() {
+        for host in Array(hosts.values) where host.window != nil && !host.isTearingDown && host.isRootInWindow
+            && !host.usesWindowBackend { host.syncPanel() }
+    }
+    #endif
 
     /// `window` is closing (its controller tears down): its host tears down, also a host made
     /// during the close (by that teardown), which came after the close notification and never
@@ -353,7 +362,7 @@ public final class WindowOverlayHost {
     /// AppKit's own child windows are not pages (`isAppKitChrome`).
     public nonisolated static func isPageWindow(_ child: NSWindow) -> Bool {
         if child is ContentChildPanel { return true }
-        return !(child is NSPanel) && !isAppKitChrome(child)
+        return !(child is NSPanel) && !isAppKitChrome(child) && !child.isChromiumBubbleWindow
     }
 
     /// A child window AppKit adds by itself: the full screen titlebar

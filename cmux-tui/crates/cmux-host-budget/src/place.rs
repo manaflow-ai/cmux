@@ -150,7 +150,7 @@ pub enum Reason {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HereBudget {
     pub level: Level,
-    /// The verdict's phrases (`load1 9.0 >= 8 (8 cores)`).
+    /// The verdict's phrases (`CPU 95% busy >= 90%`).
     pub over: Vec<String>,
 }
 
@@ -269,14 +269,14 @@ impl std::fmt::Display for Reason {
 }
 
 /// A shell script that prints a Linux machine's readings for [`linux_headroom`]:
-/// `nproc`, then `/proc/loadavg`, `/proc/meminfo` and `/proc/pressure/memory`,
+/// `nproc`, then `/proc/stat` twice a second apart (the CPU percent), `/proc/meminfo` and `/proc/pressure/memory`,
 /// each after a marker line. It reads only, and costs one process round trip.
-pub const LINUX_PROBE_SCRIPT: &str = "echo @nproc; nproc; echo @loadavg; cat /proc/loadavg; \
+pub const LINUX_PROBE_SCRIPT: &str = "echo @nproc; nproc; echo @stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; \
 echo @meminfo; cat /proc/meminfo; echo @psi; cat /proc/pressure/memory 2>/dev/null; true";
 
 /// A place's room from [`LINUX_PROBE_SCRIPT`]'s output, judged by the same
-/// formula as this host ([`crate::evaluate`], the built-in budget). No load or
-/// no CPU count read is [`Headroom::Unknown`], never room.
+/// formula as this host ([`crate::evaluate`], the built-in budget). No CPU
+/// reading or no CPU count read is [`Headroom::Unknown`], never room.
 pub fn linux_headroom(output: &str) -> Headroom {
     let mut sections: std::collections::BTreeMap<&str, String> = Default::default();
     let mut current = None;
@@ -295,11 +295,14 @@ pub fn linux_headroom(output: &str) -> Headroom {
     let Some(cpus) = section("nproc").trim().parse::<u32>().ok().filter(|n| *n > 0) else {
         return Headroom::Unknown;
     };
-    let Some(load1) = crate::parse_loadavg(section("loadavg")) else {
+    let stats: Vec<(u64, u64)> =
+        section("stat").lines().filter_map(crate::parse_proc_stat_cpu).collect();
+    let Some(busy) = stats.first().zip(stats.get(1)).and_then(|(a, b)| crate::cpu_busy(*a, *b))
+    else {
         return Headroom::Unknown;
     };
     let sample = crate::Sample {
-        load1: Some(load1),
+        cpu_busy: Some(busy),
         logical_cpus: cpus,
         psi_some_avg10: crate::parse_psi_some_avg10(section("psi")),
         available_ram_fraction: crate::parse_meminfo_available(section("meminfo")),

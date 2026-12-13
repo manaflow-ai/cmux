@@ -53,10 +53,9 @@ public enum CmuxMobilePressShape: Sendable {
     /// The label draws its own fill with ``SwiftUI/View/cmuxMobilePressBackground(_:in:)`` exactly where its
     /// shape is (a 22 pt badge in a 44 pt target, a filled disc, a chip); the style only tells it when it is held.
     case label
-    /// No wash: the label is a line of bare text on the page (a transcript disclosure: a thought, a tool call,
-    /// a tool group, "Worked for"). A fill behind bare text draws a gray box out of nothing (Leo 2026-11-23,
-    /// on tapping a thought, paraphrased: it had that square placeholder backing, "THAT AINT RIGHT"). The
-    /// tap's answer is the chevron turning and the body opening, as the drawn (UIKit) rows of the same lines do.
+    /// No wash: a transcript line that opens in place (a tool row, a thought, a group, an incoming card). Its
+    /// opening is the feedback; a wash behind its bare text drew a gray box out of nothing (Leo 2026-11-23:
+    /// "THAT AINT RIGHT"; Aziz 2026-12-04: "the effect is redundant"). The label still never dims or changes.
     case line
 }
 
@@ -101,7 +100,7 @@ extension ButtonStyle where Self == CmuxMobilePressFillStyle {
     public static var cmuxPressGlass: CmuxMobilePressFillStyle { CmuxMobilePressFillStyle(shape: .glass) }
     /// The label draws the fill and its wash itself, with ``SwiftUI/View/cmuxMobilePressBackground(_:in:)``.
     public static var cmuxPressFillInLabel: CmuxMobilePressFillStyle { CmuxMobilePressFillStyle(shape: .label) }
-    /// For a line of bare text on the page (a transcript disclosure): no wash, the label unchanged.
+    /// For a transcript disclosure line (it opens in place): no wash, the label unchanged; the opening is the look.
     public static var cmuxPressLine: CmuxMobilePressFillStyle { CmuxMobilePressFillStyle(shape: .line) }
 }
 

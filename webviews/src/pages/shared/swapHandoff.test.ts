@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import {
+  afterSwapRestored,
   holdSwapReveal,
   keepAcrossSwap,
   prepareSwap,
@@ -167,4 +168,27 @@ test("a replacement input without selection support still reveals", async () => 
   expect(next.document.activeElement?.id).toBe("field");
   // The old selection cannot be represented by this field; do not report it as kept.
   expect(probe?.kept_selection).toBe(false);
+});
+
+test("a paint report waits while a swapped-in page is invisible, and goes at once when none is", async () => {
+  const old = page(`<textarea id="draft"></textarea>`);
+  (old.document.getElementById("draft") as HTMLTextAreaElement).value = "kept";
+  prepareSwap(old.document);
+  const next = reload(old);
+  startSwapRestore(next.document);
+  const reports: boolean[] = [];
+  afterSwapRestored(
+    () => reports.push(next.document.documentElement.hasAttribute(SWAP_RESTORING_ATTRIBUTE)),
+    next.document,
+  );
+  expect(reports).toEqual([]);
+  next.document.body.innerHTML = `<textarea id="draft"></textarea>`;
+  (next.document.getElementById("draft") as HTMLTextAreaElement).value = "kept";
+  await swapRestored();
+  await Promise.resolve();
+  expect(reports).toEqual([false]);
+  const plain = page("");
+  let told = false;
+  afterSwapRestored(() => (told = true), plain.document);
+  expect(told).toBe(true);
 });

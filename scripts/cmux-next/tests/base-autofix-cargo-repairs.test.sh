@@ -79,14 +79,23 @@ args=" $(repair CARGO_REPAIRS_DIR="$tmp/cr")"
 # --- The workflow wiring ---
 job="$(awk '/^  cargo-repairs:/{f=1; print; next} f&&/^  [a-z]/{exit} f' "$workflow")"
 [[ -n "$job" ]] || fail "the workflow has no cargo-repairs job"
-grep -qxF "    runs-on: cmux-linux" <<<"$job" || fail "the cargo-repairs job does not run on cmux-linux, where the pool keeps cargo targets"
-grep -qF "pool-warm-target.sh restore base-autofix-cargo" <<<"$job" || fail "the cargo-repairs job does not link the pool's warm target"
-grep -qF "pool-warm-target.sh record base-autofix-cargo" <<<"$job" || fail "the cargo-repairs job does not record its warm target"
-grep -qF "base-autofix.sh --cargo-only" <<<"$job" || fail "the cargo-repairs job does not run base-autofix.sh --cargo-only"
-grep -qF "CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S" <<<"$job" || fail "the cargo-repairs job's cargo steps have no budget"
-grep -qE "contents: write|secrets\." <<<"$job" && fail "the cargo-repairs job must stay read-only"
+grep -qE "^    runs-on: .*'cmux-linux' \}\}$" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not fall back to cmux-linux, where the pool keeps cargo targets"
+# Its overflow label is Blacksmith (#77612): the kept target lives on a sticky disk there, which restore and record name.
+disk=/home/runner/cmux-next-base-autofix-cargo-warm
+grep -qF "useblacksmith/stickydisk@" < <(printf '%s\n' "$job") || fail "the cargo-repairs job mounts no sticky disk on Blacksmith, so it builds cold there"
+grep -qF "path: $disk" < <(printf '%s\n' "$job") || fail "the sticky disk is not mounted at $disk"
+grep -qF "pool-warm-target.sh restore base-autofix-cargo $disk" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not link the pool's or the disk's warm target"
+grep -qF "pool-warm-target.sh record base-autofix-cargo $disk" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not record its warm target"
+# A pool miss writes keep=true, not linked=true: record must run on it, or no pool job ever keeps a tree (job 150724571548).
+record_if="$(printf '%s\n' "$job" | awk '/name: Record this runner.s warm cargo target/{getline; print; exit}')"
+[[ "$record_if" == *"steps.warm.outputs.keep == 'true'"* ]] || fail "the record step skips a pool miss (keep=true): $record_if"
+# The cargo steps share a deadline that ends them before the job's timeout, so record and the upload still run.
+grep -qF "CMUX_BASE_AUTOFIX_CARGO_DEADLINE=" < <(printf '%s\n' "$job") || fail "the cargo-repairs job's steps have no shared deadline"
+grep -qF "base-autofix.sh --cargo-only" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not run base-autofix.sh --cargo-only"
+grep -qF "CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S" < <(printf '%s\n' "$job") || fail "the cargo-repairs job's cargo steps have no budget"
+grep -qE "contents: write|secrets\." < <(printf '%s\n' "$job") && fail "the cargo-repairs job must stay read-only"
 for flag in acpmuxir phoneapi iosffi sdk locks; do
-  grep -qF "'$flag=true'" <<<"$job" || fail "the cargo-repairs job does not read the $flag area"
+  grep -qF "'$flag=true'" < <(printf '%s\n' "$job") || fail "the cargo-repairs job does not read the $flag area"
 done
 grep -qF 'CARGO_REPAIRS_DIR: ${{ runner.temp }}/cargo-repairs' "$workflow" || fail "the Repair step does not hand in the cargo-repairs result"
 grep -qE "^    needs: \[[^]]*\bcargo-repairs\b" <(awk '/^  autofix:/{f=1} f&&/^    needs:/{print; exit}' "$workflow") \

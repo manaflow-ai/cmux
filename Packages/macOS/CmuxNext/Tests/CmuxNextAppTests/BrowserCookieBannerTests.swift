@@ -122,12 +122,11 @@ import Testing
 
     /// The card belongs to browser pages only (Lawrence 2026-11-07: it showed over a terminal and agent
     /// workspace). It floats on the window's overlay host, above every pane, so it shows only while its
-    /// own browser tab has the keyboard, as the window's focus reports it (`followKeyboard`). While a
-    /// terminal, a chat, Home, the sidebar or another browser tab has it, the card is hidden where it is
-    /// on the overlay host and takes no clicks, unanswered; it shows again in place when its tab has the
-    /// keyboard again, with no new present (Leo 2026-11-08: "the import cookies from google chrome card
-    /// flickers sometimes"). A card offered while the tab lacks the keyboard (Show Import Cookies Banner
-    /// from a terminal) waits off the overlay host for it.
+    /// own browser tab has the keyboard, as the window's focus reports it (`followKeyboard`). A card offered
+    /// while the tab lacks the keyboard (Show Import Cookies Banner from a terminal) waits off the overlay host
+    /// for it; another window's focus does not decide it. Once shown on its tab the person saw it, and a focus
+    /// away closes it (Leo 2026-11-22). The native card is seen as it shows; the web card was seen only once
+    /// its page measured itself, which this test never did, so it hid and came back.
     @Test func theCardShowsOnlyWhileItsBrowserTabHasTheKeyboard() throws {
         let page = Page()
         defer { page.tearDown() }
@@ -148,23 +147,42 @@ import Testing
         entry.followKeyboard(focusedTab: nil, key: "browser-1", window: NSWindow())
         #expect(page.chrome.showsCookieImportOffer, "another window's focus does not decide this window's card")
 
-        for away in [nil, "browser-2"] as [String?] {  // a terminal, chat, Home or the sidebar; another browser tab
+        // Seen there: the keyboard leaving closes it (`aSeenCardClosesOnBlurAndNeverComesBackOnRefocus`).
+        entry.followKeyboard(focusedTab: nil, key: "browser-1", window: page.window)
+        #expect(page.chrome.currentCookieImportCard == nil, "seen, then a terminal took the keyboard: closed")
+    }
+
+    /// A card offered while its tab lacks the keyboard waits, unseen, through any focus away from the tab (a
+    /// terminal, chat, Home, the sidebar, another browser tab): hidden, off the overlay host over the terminal, taking
+    /// no clicks. It shows, the same card, once its tab has the keyboard.
+    @Test func anUnseenCardWaitsThroughEveryFocusAwayFromItsTab() throws {
+        let page = Page()
+        defer { page.tearDown() }
+        let entry = BrowserEntry(tab: page.tab)
+        page.chrome.bind(page.tab, state: entry.state)
+        let offer = BrowserImportOfferService(services: nil, defaults: Self.freshDefaults(), locate: { [] })
+
+        entry.followKeyboard(focusedTab: nil, key: "browser-1", window: page.window)
+        offer.show(on: page.chrome, browsers: [InstalledImportBrowser(browser: .chrome, icon: NSImage())])
+        let card = try #require(page.chrome.currentCookieImportCard)
+        for away in [nil, "browser-2", nil] as [String?] {  // a terminal, chat, Home or the sidebar; another browser tab
             entry.followKeyboard(focusedTab: away, key: "browser-1", window: page.window)
             #expect(!page.chrome.showsCookieImportOffer, "hidden while \(away ?? "a terminal") has the keyboard")
-            #expect(card.isHiddenOrHasHiddenAncestor, "and hidden where it is on the overlay host")
-            #expect(page.chrome.pageOverlays.takesMouse(card) != true, "taking no clicks over the terminal")
+            #expect(page.chrome.currentCookieImportCard === card && !card.wasSeen, "still waiting, unseen")
+            #expect(card.window?.parent !== page.window, "off the overlay host over \(away ?? "a terminal")")
+            #expect(page.chrome.pageOverlays.takesMouse(card) != true, "taking no clicks")
         }
 
         entry.followKeyboard(focusedTab: "browser-1", key: "browser-1", window: page.window)
-        #expect(page.chrome.showsCookieImportOffer, "back on its tab: shown again, still unanswered")
+        #expect(page.chrome.showsCookieImportOffer, "its tab has the keyboard: shown")
         #expect(page.chrome.currentCookieImportCard === card)
         #expect(card.window?.parent === page.window)
         #expect(!card.isHiddenOrHasHiddenAncestor)
     }
 
-    /// The card's page measured itself (it fades in then): the person can see it.
-    static func measure(_ card: BrowserCookieImportCard) {
-        card.received("size", ["height": 60, "revision": card.pushedState["revision"] as? Int ?? 0])
+    /// The person clicks the card's answer titled `title`.
+    static func click(_ title: String, on card: BrowserCookieImportCard) throws {
+        try #require(card.answerButtons.first { $0.accessibilityLabel() == title }).performClick(nil)
     }
 
     /// Leo 2026-11-22: "the whole import sign in to google chrome fires too often" ... "or maybe it just
@@ -180,7 +198,6 @@ import Testing
         entry.followKeyboard(focusedTab: "browser-1", key: "browser-1", window: page.window)
         offer.show(on: page.chrome, browsers: [InstalledImportBrowser(browser: .chrome, icon: NSImage())])
         let card = try #require(page.chrome.currentCookieImportCard)
-        Self.measure(card)
         #expect(page.chrome.showsCookieImportOffer && card.wasSeen, "shown on its focused tab: seen")
         // `browser.import_offer` (every build) reads the same: a NIGHTLY read-back needs no DEBUG build.
         let readout = try #require(page.chrome.cookieImportCardReadout)
@@ -233,10 +250,10 @@ import Testing
         #expect(offer.state.offers(here))
         offer.show(on: page.chrome, browsers: [InstalledImportBrowser(browser: .chrome, icon: NSImage())])
         let card = try #require(page.chrome.currentCookieImportCard)
-        Self.measure(card)
         #expect(page.chrome.showsCookieImportOffer)
         switch outcome {
-        case "notNow", "never": card.received("command", ["type": outcome])
+        case "notNow": try Self.click(card.offer.notNowTitle, on: card)
+        case "never": try Self.click(try #require(card.offer.neverTitle), on: card)
         case "imported": offer.importFinished(ImportCounts(cookies: 5))
         default: break
         }
@@ -273,14 +290,23 @@ import Testing
         #expect(offer.state.offers(page), "asked for: showing before no longer holds it back")
     }
 
-    /// Leo 2026-11-22, on a try copy's "Data Access Blocked" notice: a `cmux app try` copy is a new app to
-    /// macOS, with its own defaults, so it would ask on every copy. It never offers the card by itself.
-    @Test func aTryCopyNeverOffersTheCardByItself() {
-        let tryCopy = "com.cmuxterm.app.nightly.side-try-feat-agent-send-pop-f03f49-f7de48"
-        #expect(!BrowserImportOfferState.launchOffers(noActivate: false, bundleID: tryCopy, forced: false))
+    /// Leo 2026-11-22, on a try copy's "Data Access Blocked" notice: a `cmux app try` copy or DEV build is a new app to
+    /// macOS, with its own defaults, so it would ask on every copy/build. It never offers the card by itself.
+    @Test func aTryCopyOrDevBuildNeverOffersTheCardByItself() {
+        let suppressed = [
+            "com.cmuxterm.app.nightly.side-try-feat-agent-send-pop-f03f49-f7de48",
+            "com.cmuxterm.app.nightly.side-pr-1-f7de48-f0a1b2c",
+            "com.cmuxterm.app.debug",
+            "com.cmuxterm.app.debug.next",
+            "com.cmuxterm.app.debug.pr-123",
+            "com.cmuxterm.app.staging.pr-123",
+        ]
+        for bundleID in suppressed {
+            #expect(!BrowserImportOfferState.launchOffers(noActivate: false, bundleID: bundleID, forced: false), "\(bundleID) should not auto-offer")
+            #expect(BrowserImportOfferState.launchOffers(noActivate: false, bundleID: bundleID, forced: true), "forced: tests and demos")
+        }
         #expect(BrowserImportOfferState.launchOffers(noActivate: false, bundleID: "com.cmuxterm.app.nightly", forced: false))
         #expect(!BrowserImportOfferState.launchOffers(noActivate: true, bundleID: "com.cmuxterm.app.nightly", forced: false))
-        #expect(BrowserImportOfferState.launchOffers(noActivate: false, bundleID: tryCopy, forced: true), "forced: tests and demos")
     }
 
     /// A record from before profiles were kept still reads, with no profile shown on.

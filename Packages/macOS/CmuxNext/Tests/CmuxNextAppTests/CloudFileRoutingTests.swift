@@ -4,6 +4,7 @@ import CmuxNextBridge
 import CmuxNextDaemonService
 import CmuxNextLayout
 import CmuxNextPages
+import CmuxNextRemote
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -27,13 +28,21 @@ struct CloudFileRoutingTests {
         }
     }
 
+    /// A remote machine named "Move VM" that no connect reaches (an SSH machine kept under `root`), not yet one of
+    /// `services.machines`: its daemon's store is the test's to fill.
+    static func remoteMachine(_ services: AppServices, root: URL) throws -> SSHMachineSession {
+        let host = try SSHHost(destination: SSHDestination(parsing: "me@move-vm.invalid")).named("Move VM")
+        return SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"), paths: SSHPaths(root: root),
+                                 environment: { [:] }, mainWork: services.mainWork)
+    }
+
     static func fixture(localPane: Bool = false) throws -> Fixture {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appending(path: "cloud-routing-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.windows.ordersWindowsIn = false
-        let machine = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"), root: root)
+        let machine = try CloudFileRoutingTests.remoteMachine(services, root: root)
         services.machines.add(machine)
         let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, title: "Cloud terminal")])
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
@@ -238,7 +247,7 @@ struct CloudFileRoutingTests {
             let root = FileManager.default.temporaryDirectory.appending(path: "cloud-file-route-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
-            let machine = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"), root: root)
+            let machine = try CloudFileRoutingTests.remoteMachine(services, root: root)
             let service = FilePageHandlers.service(kind, services)
             let file = root.appending(path: "same-path.md")
             try Data("local copy".utf8).write(to: file)

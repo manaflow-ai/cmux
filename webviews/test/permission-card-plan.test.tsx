@@ -76,12 +76,12 @@ test("the card renders the plan as Markdown with Approve plan and Keep planning"
   expect(plan).toContain("withRetry");
   expect(html).toContain('aria-label="Approve plan"');
   expect(html).toContain('aria-label="Keep planning"');
-  expect(html).not.toContain('aria-label="Allow once"');
+  expect(html).not.toContain('aria-label="Allow"');
 });
 
-test("an ordinary ask keeps Allow once and Deny and draws no plan", () => {
+test("an ordinary ask keeps Allow and Deny and draws no plan", () => {
   const html = card(ask({ toolCallId: "t", title: "Edit src/app.ts", kind: "edit" }));
   expect(html).not.toContain("acpmux-permission-plan");
-  expect(html).toContain('aria-label="Allow once"');
+  expect(html).toContain('aria-label="Allow"');
   expect(html).toContain('aria-label="Deny"');
 });

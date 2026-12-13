@@ -305,6 +305,7 @@ impl Hub {
                 sessions.remove(&session.id);
             }
             self.remove_live_session_index(&session.id);
+            self.keep_reply_to(session);
             // Tell watchers after local resolution can no longer find it, while the sessions lock
             // still prevents a fixed-ID replacement from publishing first.
             let _ = self.events.send(HubEvent {
@@ -427,6 +428,8 @@ impl Hub {
         }
         session.detaching.store(false, Ordering::SeqCst);
         drop(slot);
+        // Its host was told to end (`host_view.rs`).
+        self.hosts_changed(Some(&session.id));
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
         session.clear_turn();

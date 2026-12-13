@@ -101,7 +101,7 @@
      there's sometimes too much spacing between tool calls"). */
   /* The air every one-line row gets over its 22 line of words, half above and half below (transcriptGrid.ts
      ROW_AIR_LOOKS, which model.ts places the rows with): one token, so every activity, tool, notice and message
-     row moves together. Leo, 2026-11-22 10:55Z, beside the newer ChatGPT's tool list: "it's just too much fucking
+     row moves together. Leo, 2026-11-22 10:55Z, beside the newer ChatGPT's tool list: "it's just too much
      text crammed together ... just add some more. our is too much of a dense eyesore right now." 22 + 10 = 32 apart
      (ChatGPT about 33 at our size); gallery agent-pane.row-air compares 0, 6, 10 and 12. */
   --cv-row-air: 10px;
@@ -196,7 +196,7 @@
   --cv-note-gap: var(--grid-gap-run);
   --cv-status-reply-tail: 0px;
   --cv-tool-gap: var(--grid-gap);
-  /* One icon column for every transcript meta row (Leo, 2026-10-31: "YOU GUYS CANNOT FUCKIGN
+  /* One icon column for every transcript meta row (Leo, 2026-10-31: "You guys cannot
      MISALIGN THINGS"; test/transcript-meta-columns-browser.test.ts): the 16 box on col-left, the
      words one grid gap after it (col-left + 24). */
   --cv-row-icon: var(--cv-glyph-slot);
@@ -253,6 +253,42 @@
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   color: var(--cv-text-muted);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+}
+/* Machine / Cloud handoff divider (MovedDivider.tsx). */
+.cv-moved {
+  --cv-moved-label-gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 20px;
+  font-family: var(--cv-font);
+  font-size: var(--cv-font-size);
+  line-height: 20px;
+  letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
+  color: var(--cv-text-muted);
+  user-select: none;
+}
+.cv-moved__rule {
+  flex: 1 1 0;
+  border-top: 1px solid var(--cv-rule);
+}
+.cv-moved__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cv-moved-label-gap);
+  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
+}
+.cv-moved__text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cv-moved__icon {
+  flex-shrink: 0;
+  display: block;
+  color: var(--cv-text-muted);
 }
 .cv-user {
   flex: 1;
@@ -603,7 +639,7 @@ img.cv-user__image {
   max-width: 100%;
 }
 /* A sent tile paints inside its own rounded box: a player's loading state, its name or a fallback's
-   words never spill or show clipped beside the tile (Leo, 2026-11-22: "WHAT THE FUCK IS THIS
+   words never spill or show clipped beside the tile (Leo, 2026-11-22: "What is this
    SITUATION MAN WITH THESE ATTACHMENTS!?", a row of spinning squares with cut-off words behind them). */
 .cv-user__video,
 .cv-user__video-player {
@@ -613,6 +649,11 @@ img.cv-user__image {
 .cv-user__images .cv-user__video-player button,
 .cv-user__inline-image .cv-user__video-player button {
   cursor: default;
+}
+/* A sent video's poster fills its tile, the composer chip's shape (composer/videoShape.ts VIDEO_RATIO,
+   userBubbleModel.ts sentVideoSize): cropped past those bounds as the chip's is, never banded. */
+.cv-user__video img.cv-user__image {
+  object-fit: cover;
 }
 /* The slot a thumbnail holds while acpmux reads it: its height, square until the image's shape is known. */
 .cv-user__image-placeholder {
@@ -993,9 +1034,43 @@ img.cv-user__image {
   .acpmux-artifact > .ui-split-edge {
     display: none;
   }
+  /* Covering the pane, it hides what it covers, as the Inspector does (Inspector.css). Its fill is
+     the page background, which is clear wherever the pane or the window paints the ground (a
+     picture, glass, a surface background: AgentPaneTheme.pageColor), so the chat under it read
+     through the document line over line (Lawrence 2026-12-07, a reply's table opened in a narrow
+     pane). Hidden, what it covers leaves the panel on the ground the chat sits on, and leaves the
+     tab order. What comes after it (the docked Background tasks panel, the image viewer, dialogs)
+     draws over it and stays. Parts that set their own visibility (the composer's fit labels and mic,
+     folds, step words) would draw through anyway, so every part under it is hidden, outranking them.
+     The pane's toasts still draw over the panel, as before; in the offered tab row the panel starts
+     under the row and the header's tools stay in it. The shell's data-artifact-covers (PaneBody.tsx)
+     gates it, so a streaming chat's new nodes match nothing here while no panel covers the pane. */
+  .acpmux-shell[data-artifact-covers] > :not(.acpmux-artifact, .acpmux-artifact ~ *) {
+    visibility: hidden;
+  }
+  .acpmux-shell[data-artifact-covers]:not([data-tab-row])
+    > :not(.acpmux-artifact, .acpmux-artifact ~ *)
+    :not(:is(.acpmux-toasts, .acpmux-toasts-top), :is(.acpmux-toasts, .acpmux-toasts-top) *),
+  .acpmux-shell[data-artifact-covers][data-tab-row]
+    > :not(.acpmux-artifact, .acpmux-artifact ~ *)
+    :not(
+      :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header),
+      :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header) *
+    ) {
+    visibility: hidden !important;
+  }
+  /* The kept parts' own state rules (the Inspector hides the header) still win: no specificity here. */
+  :where(.acpmux-shell[data-artifact-covers] :is(.acpmux-toasts, .acpmux-toasts-top)),
+  :where(.acpmux-shell[data-artifact-covers][data-tab-row] .acpmux-header) {
+    visibility: visible;
+  }
   .acpmux-shell[data-tab-row]:has(> .acpmux-artifact) {
     --acpmux-artifact-push: 0px;
   }
+}
+/* Focused only so its keys work when it covers the pane: no ring around the whole panel. */
+.acpmux-artifact:focus {
+  outline: none;
 }
 .acpmux-artifact-bar {
   flex: 0 0 44px;
@@ -1089,7 +1164,7 @@ img.cv-user__image {
   margin: 0 var(--ds-space-3) var(--ds-space-3);
 }
 .acpmux-artifact-doc {
-  padding: var(--ds-space-1) var(--ds-space-5) var(--ds-space-5);
+  padding: var(--ds-space-3) var(--ds-space-5) var(--ds-space-5);
 }
 .acpmux-artifact-run {
   flex: 1;
@@ -1185,11 +1260,11 @@ img.cv-user__image {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cv-received-actions:focus-within,
-  .cv-received__hover:focus-within,
-  .cv-reply-actions:focus-within,
+  .cv-received-actions:has(:focus-visible),
+  .cv-received__hover:has(:focus-visible),
+  .cv-reply-actions:has(:focus-visible),
   .acpmux-turnSummary:focus-visible .cv-turn-actions,
-  .acpmux-turnSummary .cv-turn-actions:focus-within {
+  .acpmux-turnSummary .cv-turn-actions:has(:focus-visible) {
     transition: none;
   }
 }
@@ -1198,7 +1273,10 @@ img.cv-user__image {
 /* A prompt row the keyboard is on (the transcript's roving row stop) shows its row, as a reply's and a
    turn footer's do, so its actions are never pointer only. */
 .acpmux-user:focus-visible .cv-user__actions,
-.cv-user__actions:focus-within,
+/* Keyboard focus on one of its buttons, never a mouse click's leftover focus: a clicked Copy kept
+   its row shown after the pointer left, beside the row the pointer brought up (Lawrence,
+   2026-12-04), as the turn footer's rows already go by :focus-visible. */
+:root:not([data-page-inactive]) .cv-user__actions:has(:focus-visible),
 .cv-user__actions:has([aria-haspopup="menu"][aria-expanded="true"]) {
   opacity: 1;
 }
@@ -1250,7 +1328,7 @@ img.cv-user__image {
   opacity: 0;
 }
 .cv-received:hover .cv-received-actions,
-.cv-received-actions:focus-within,
+:root:not([data-page-inactive]) .cv-received-actions:has(:focus-visible),
 .cv-received-actions:has([aria-haspopup="menu"][aria-expanded="true"]),
 .cv-received-actions:has([aria-haspopup="menu"][data-popup-open]) {
   opacity: 1;
@@ -1594,8 +1672,10 @@ img.cv-user__image {
 .cv-li__bullet--2 {
   background: currentColor;
 }
+/* The box (markdown-task-checkbox.css: max(14px, 0.875em)) plus an 8 px gap: 22 px at chat sizes,
+   wider when a larger text size grows the box. */
 .cv-list > li.cv-task {
-  padding-left: 22px;
+  padding-left: max(22px, calc(0.875em + 8px));
 }
 /* Adjacent lists (a task list after a numbered list) read as one list: no gap between. */
 .cv-list:has(+ .cv-list) {
@@ -1605,18 +1685,19 @@ img.cv-user__image {
 .cv-list.cv-tasks[data-depth="0"] {
   padding-left: var(--cv-list-indent, 28px);
 }
+/* The shared task checkbox (markdown-task-checkbox.css), the markdown page's look, centered on
+   the item's first line. */
 .cv-checkbox {
   position: absolute;
   left: 0.5px;
-  top: 0.35em;
+  top: var(--cmux-markdown-checkbox-top);
   --cmux-markdown-checkbox-secondary: var(--agent-muted);
   --cmux-markdown-checkbox-accent: var(--agent-accent);
   --cmux-markdown-checkbox-ink: var(--agent-on-accent);
-  box-shadow: inset 0 0 0 1px var(--cv-strong-rule);
 }
 /* appearance.borders none: retain a quiet fill so an open task remains visible without a ring. */
-:root[data-borders="none"] .cv-checkbox {
-  box-shadow: none;
+:root[data-borders="none"] .cv-checkbox:not(.is-checked) {
+  border-color: transparent;
   background: var(--cv-check-fill);
 }
 
@@ -2404,6 +2485,7 @@ pre.cv-math-source {
 }
 .acpmux-scroll {
   scroll-padding-bottom: var(--acpmux-dock-space, 0px);
+  overscroll-behavior-y: contain;
   font-family: var(--cv-font);
   font-size: var(--cv-font-size);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
@@ -2424,7 +2506,7 @@ pre.cv-math-source {
   --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms))); /* motion-allow: a look's own arrive step, falling back to the scale */
   /* Never a size container (nor .acpmux-stage above it): WebKit re-resolves a size container's whole
      subtree on every width change, so a pane drag restyled every mounted row each step (23 ms a step at
-     2000 turns, 2 ms without; Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code does when
+     2000 turns, 2 ms without; Leo, 2026-11-29: "we don't adjust fast like Claude Code does when
      the, you know, the pane is resized"). #60500 removed the last 100cqw read here; a block that needs
      its width declares its own container (cv-fit, MessageGroupHead). test/css-invalidation-scope.test.ts. */
 }
@@ -2489,8 +2571,23 @@ pre.cv-math-source {
 .acpmux-scroll[data-open-hold] {
   opacity: 0 !important;
 }
+/* Hidden until initial scroll position is applied on open/switch (shadcn MessageScroller). */
+.acpmux-scroll[data-pending-scroll] {
+  visibility: hidden;
+}
 .acpmux-older-loading {
   height: 32px;
+}
+/* The pane's loading mark (PaneMark.tsx): the host's cover's box, over the whole pane below the tab row, its
+   mark in the middle, so the page's mark is where the host's was (Leo, 2026-12-08: "then it shrunk to a
+   smaller loading spinner?"). It takes no click or scroll. */
+.acpmux-pane-mark {
+  position: fixed;
+  display: grid;
+  place-items: center;
+  color: var(--agent-muted);
+  pointer-events: none;
+  z-index: 1;
 }
 /* A page still connecting, shown once the host's loading state gave up on it (PaneLoadingMark.tsx,
    whose timer holds the spinner back for the host's beat). */
@@ -2650,181 +2747,6 @@ pre.cv-math-source {
 .acpmux-permission {
   padding-left: var(--cv-inset);
   padding-right: var(--cv-inset-end, var(--cv-inset));
-}
-
-/* A tool permission ask (permissions/Panel.tsx, Leo 2026-10-14): the transcript's tool row (its
-   glyph, a verb and the command once, regular weight, one line) on the card's thin rim, with
-   small answers at its right end while it waits. A click opens the request in plain words. */
-/* A block, not a flex box: WebKit collapsed a flex fieldset in the bottom stack to a 15px strip.
-   Its rows are the flex lines; it never shrinks below them. */
-.acpmux-ask {
-  display: block;
-  flex-shrink: 0;
-  min-inline-size: 0;
-  margin: 0;
-  padding-block: var(--grid-half-step);
-  padding-inline: var(--ds-space-2) var(--ds-space-1);
-  border: var(--cmux-hairline, 0.5px) solid var(--cv-look-card-ring);
-  border-radius: var(--cv-card-radius, var(--ds-radius-popup));
-  background: var(--cv-card-fill);
-  box-shadow: none;
-  color: var(--cv-tool-strong);
-  font-family: var(--cv-font);
-  font-size: var(--text-control);
-  line-height: 20px;
-  letter-spacing: var(--text-control--letter-spacing);
-}
-/* Like the composer card, its rim clears under appearance.borders = none (composer-edges.test.ts). */
-:root[data-borders="none"] .acpmux-ask {
-  border-color: transparent;
-}
-.acpmux-ask-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
-  min-inline-size: 0;
-  min-height: 28px;
-}
-/* The command keeps at least 10rem on the answers' line; in a narrower pane the answers take a
-   line of their own under it, so none of them is cut off (cx-ncc.111). */
-.acpmux-ask-toggle {
-  all: unset;
-  cursor: default;
-  display: flex;
-  flex: 1 1 10rem;
-  align-items: center;
-  gap: 6px;
-  min-inline-size: 0;
-  border-radius: var(--ds-radius-control);
-}
-.acpmux-ask-chevron {
-  flex: none;
-  color: var(--cv-text-dim);
-  transition: transform var(--cmux-motion-micro, 120ms) var(--agent-ease-out, ease-out);
-}
-.acpmux-ask-chevron.is-open {
-  transform: rotate(90deg);
-}
-.acpmux-ask-chevron:not(.is-open):dir(rtl) {
-  transform: scaleX(-1);
-}
-.acpmux-ask-icon {
-  display: flex;
-  flex: none;
-}
-/* The verb reads in its row's tone, as a tool row's verb does: never brighter than what it asks to
-   run (Leo, 2026-11-07, on the live line's verb: "don't make it white"). */
-.acpmux-ask-verb {
-  flex: none;
-}
-.acpmux-ask-subject {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 400;
-}
-.acpmux-ask-subject.is-code {
-  font-family: var(--cv-mono);
-  font-size: var(--text-detail);
-}
-.acpmux-ask-state {
-  flex: none;
-  color: var(--cv-text-dim);
-}
-.acpmux-ask-actions {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--ds-space-fixed-1);
-  max-inline-size: 100%;
-  margin-inline-start: auto;
-}
-.acpmux-ask-scope {
-  flex-basis: 100%;
-  margin: 0;
-  padding-inline-start: 18px;
-  color: var(--cv-text-dim);
-  font-size: var(--text-detail);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-.acpmux-ask-action {
-  all: unset;
-  cursor: default;
-  box-sizing: border-box;
-  height: var(--ds-control-compact);
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-control);
-  color: var(--cv-text);
-  font-size: var(--text-detail);
-  line-height: var(--ds-control-compact);
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-.acpmux-ask-action:hover {
-  background: var(--ds-surface-hover);
-}
-.acpmux-ask-action.is-primary {
-  background: var(--agent-accent);
-  color: var(--agent-accent-text, #fff);
-}
-/* The wider grant: a hairline rim so it reads as a choice next to the filled Allow, not as a
-   disabled one (cg-design-judge, light theme). */
-.acpmux-ask-action.is-secondary {
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--ds-surface-card-line);
-}
-.acpmux-ask-action.is-primary:hover {
-  background: color-mix(in srgb, var(--agent-accent) 88%, var(--cv-fg)); /* chat-surface-allow: the primary button is the accent role */
-}
-.acpmux-ask-action:disabled {
-  opacity: 0.5;
-}
-.acpmux-ask-toggle:focus-visible,
-.acpmux-ask-action:focus-visible {
-  outline: 1.5px solid var(--agent-accent);
-  outline-offset: 1px;
-}
-.acpmux-ask-details {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 220px;
-  overflow: auto;
-  padding-block: 2px 6px;
-  padding-inline: 18px 4px;
-  color: var(--cv-text-dim);
-  font-size: var(--text-detail);
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-.acpmux-ask-details p,
-.acpmux-ask-details ul {
-  margin: 0;
-}
-.acpmux-ask-details ul {
-  padding-inline-start: var(--ds-space-fixed-4);
-  overflow-wrap: anywhere;
-}
-.acpmux-ask-input {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: var(--cv-mono);
-}
-.acpmux-ask-note {
-  display: block;
-  padding-block: 0 var(--ds-space-fixed-1);
-  padding-inline-start: 18px;
-  color: var(--cv-text-dim);
-  font-size: var(--text-detail);
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-@media (prefers-reduced-motion: reduce) {
-  .acpmux-ask-chevron {
-    transition: none;
-  }
 }
 
 /* ---------- Turn rows (TurnRows.tsx) ---------- */
@@ -4743,6 +4665,53 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 .cv-shell__body:empty {
   display: none;
 }
+/* A card drawn before its output was read (ShellBlock `reserve`, a background task's note opened
+   early, BackgroundTaskNote.tsx): the box stands at the size a cut output fills from the first frame,
+   empty or not, so the output landing (or not coming) moves nothing under it. */
+.cv-shell__body[data-reserve] {
+  min-height: calc(8lh + var(--cv-lane, 0px));
+}
+.cv-shell__body[data-reserve]:empty {
+  display: flex;
+}
+/* The output not read yet (ShellBlock `pending`): three faint bars at the output's line height, no
+   words, a slow pulse that stops under reduced motion. */
+.cv-shell__pending {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1lh - 0.6em);
+  padding-top: 0.2em;
+}
+.cv-shell__pending > span {
+  display: block;
+  height: 0.6em;
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--cv-text-dim) 16%, transparent); /* chat-surface-allow: a placeholder's faint ink, not a surface level */
+  animation: cv-shell-pending 1.6s ease-in-out infinite;
+}
+.cv-shell__pending > span:nth-child(1) {
+  width: 62%;
+}
+.cv-shell__pending > span:nth-child(2) {
+  width: 78%;
+}
+.cv-shell__pending > span:nth-child(3) {
+  width: 44%;
+}
+@keyframes cv-shell-pending {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-shell__pending > span {
+    animation: none;
+  }
+}
+/* A held exit line (ShellBlock `holdExit`): one empty line where a failed task's code lands. */
+.cv-shell__exit[data-held] {
+  min-height: 1lh;
+}
 /* Past eight lines the output scrolls inside an eight-line box (the lane under them added, never
    taken out), so a long or streaming output never pushes the transcript down; its bottom edge fades
    only while more lies under it (moreBelow.ts), hard once scrolled to the end. */
@@ -5018,7 +4987,7 @@ button.cv-video-frames__frame:focus-visible {
    run first in full, then a row per step. By default each step is a normal tool row in the
    transcript's one column: its glyph in the header's glyph column, its words at the header's text
    start, its mark at the right edge, with no card or inset (Leo, 2026-10-31:
-   "WHY IS IT ALGINED SO [...] SHIT" and "why are these indented for no reason"). A line under a
+   "Why is it algined so [...] BADLY" and "why are these indented for no reason"). A line under a
    step (a thought's text, a failure's cause) starts at the same text column.
    Leo, 2026-10-29, asked for the capability of Claude Code desktop's organization ("we want to have
    that capabilitiy of rendering like claude code desktop has stuff organized"): it stays as the
@@ -5583,13 +5552,13 @@ button.cv-video-frames__frame:focus-visible {
   .cv-sent:hover .cv-sent-actions {
     transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
   }
-  .cv-sent-actions:focus-within {
+  .cv-sent-actions:has(:focus-visible) {
     transition: none;
   }
 }
 .cv-message:hover .cv-sent-actions,
 .cv-sent:hover .cv-sent-actions,
-.cv-sent-actions:focus-within {
+:root:not([data-page-inactive]) .cv-sent-actions:has(:focus-visible) {
   opacity: 1;
 }
 /* Another agent's message (IncomingMessageCard.tsx): one line at the left, drawn as a tool row
@@ -5693,7 +5662,7 @@ button.cv-video-frames__frame:focus-visible {
 .cv-received > .cv-disclosure__line[data-popup-within] .cv-received__hover,
 .cv-received > .cv-agentmsg__line:hover .cv-received__hover,
 .cv-received > .cv-agentmsg__line[data-popup-within] .cv-received__hover,
-.cv-received__hover:focus-within,
+:root:not([data-page-inactive]) .cv-received__hover:has(:focus-visible),
 .cv-received__hover:has([aria-haspopup="menu"]:is([aria-expanded="true"], [data-popup-open])) {
   opacity: 1;
   pointer-events: auto;
@@ -6535,7 +6504,7 @@ a.cv-sha:focus-visible {
   letter-spacing: var(--text-caption--letter-spacing);
 }
 /* The row's first glyph starts where the reply's text does, as Codex's and Claude's copy glyph does
-   (Leo, 2026-10-30: "WE NEED TO LINE OUR SHIT UP LIKE THEIRS"; design/grid.md 5.5, the action row's
+   (Leo, 2026-10-30: "We need to line our stuff up like theirs"; design/grid.md 5.5, the action row's
    first glyph on col-left): its button overhangs the column by the glyph's inset, and the row itself
    starts on the column (inset-inline below), so the ink lands on it exactly. Nothing comes before the
    buttons (Leo, 2026-11-02: "those buttons should always just be there left aligned"). */
@@ -6586,11 +6555,6 @@ a.cv-sha:focus-visible {
   width: 20px;
   height: 20px;
   border-radius: var(--ds-radius-control);
-}
-/* A user row's Edit or Fork before its turn ends (UserBubble.tsx ReservedAction): its box only. */
-.cv-iconbtn--reserved {
-  visibility: hidden;
-  pointer-events: none;
 }
 /* Continue on a stopped last turn (TurnRows.tsx): a quiet text button with the footer's icon-button
    hover pill, its label then an arrow. */
@@ -6668,9 +6632,12 @@ a.cv-sha:focus-visible {
   opacity: 0.5;
   pointer-events: none;
 }
-/* A message its agent cannot fork from (MessageActions.tsx ForkButton `unavailable`): dimmed, and
-   still hovered so its tooltip says why. */
-.cv-iconbtn.cv-fork-button[data-fork-state="unavailable"] {
+/* A message its agent cannot fork from (MessageActions.tsx ForkButton `unavailable`), or a prompt's
+   Edit and Fork before its turn ends (UserBubble.tsx UnavailableEdit): dimmed, and still hovered so
+   the tooltip says why. They are drawn, not invisible boxes, so the row's last glyph ends on the
+   bubble's edge (https://github.com/manaflow-ai/cmux/issues/74115). */
+.cv-iconbtn.cv-fork-button[data-fork-state="unavailable"],
+.cv-iconbtn.cv-message-edit[data-edit-state="unavailable"] {
   opacity: 0.5;
   cursor: default;
 }
@@ -6754,7 +6721,7 @@ a.cv-sha:focus-visible {
 .acpmux-assistant:hover .cv-reply-actions .cv-turn-time,
 .acpmux-assistant[data-popup-within] .cv-reply-actions .cv-turn-time,
 .acpmux-assistant:focus-visible .cv-reply-actions .cv-turn-time,
-.cv-reply-actions:focus-within .cv-turn-time {
+:root:not([data-page-inactive]) .cv-reply-actions:has(:focus-visible) .cv-turn-time {
   opacity: 1;
 }
 /* A reply's own row (MessageActions.tsx ReplyActions: a steer, another agent's message or a tool
@@ -6772,7 +6739,7 @@ a.cv-sha:focus-visible {
 .acpmux-assistant:hover .cv-reply-actions,
 .acpmux-assistant[data-popup-within] .cv-reply-actions,
 .acpmux-assistant:focus-visible .cv-reply-actions,
-.cv-reply-actions:focus-within {
+:root:not([data-page-inactive]) .cv-reply-actions:has(:focus-visible) {
   opacity: 1;
 }
 /* While a message is read aloud its row stays shown, its Stop in reach without the pointer on it
@@ -7001,6 +6968,17 @@ a.cv-sha:focus-visible {
    the prose's ink, never the failure red. */
 .cv-github-connect .cv-turn-error__icon {
   color: var(--agent-text);
+}
+.cv-github-connect__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  min-width: 0;
+}
+.cv-github-connect__hint {
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
 }
 .cv-turn-error--card .cv-turn-error__icon {
   width: var(--grid-icon-box);
@@ -7993,23 +7971,27 @@ a.cv-sha:focus-visible {
   white-space: nowrap;
 }
 
-/* A render card (RenderCard.tsx): a quiet head over the live frame, which takes its page's height. */
+/* A render card (RenderCard.tsx): concentric macOS inspector well (outer radius - pad = inner well
+   radius), quiet warm bezel over a recessed live viewport with no heavy divider chrome. */
 .acpmux-render-card {
   position: relative;
   margin-bottom: var(--ds-space-2);
+  padding: var(--ds-space-1);
   border-radius: var(--grid-cards-radius);
   overflow: hidden;
-  background: var(--agent-page-bg);
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border));
+  background: color-mix(in srgb, var(--agent-text) 2.8%, var(--agent-page-bg));
+  box-shadow: light-dark(
+    0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border)),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border))
+  );
 }
 .acpmux-render-card-head {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
-  min-height: calc(var(--grid-row) + var(--grid-half-step) * 2);
+  min-height: calc(var(--grid-row) + var(--grid-half-step));
   box-sizing: border-box;
-  padding: var(--ds-space-1) calc(var(--ds-space-3) - var(--cv-action-overhang)) var(--ds-space-1) var(--ds-space-3);
-  box-shadow: inset 0 -1px 0 var(--agent-border);
+  padding: 0 var(--ds-space-1) 0 calc(var(--ds-space-3) + var(--grid-half-step));
 }
 .acpmux-render-card-head .acpmux-review-changes {
   display: inline-flex;
@@ -8017,8 +7999,26 @@ a.cv-sha:focus-visible {
   gap: var(--ds-space-1);
   height: 24px;
 }
-/* The head wraps by cardFit.css: its actions go under the title in a narrow card. Its end padding
-   (the icon button's overhang) belongs to the actions' line, so it stays. */
+.acpmux-render-card-head .acpmux-render-card-run {
+  padding: 0 9px 0 8px;
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1) - 2px);
+  background: color-mix(in srgb, var(--agent-text) 92%, transparent);
+  color: var(--agent-on-accent, light-dark(#fff, #141413));
+  font-weight: 500;
+  box-shadow: none;
+  transition: background-color 120ms ease-out, transform 80ms ease-out;
+}
+.acpmux-render-card-head .acpmux-render-card-run:hover {
+  background: color-mix(in srgb, var(--agent-text) 80%, transparent);
+  color: var(--agent-on-accent, light-dark(#fff, #141413));
+}
+.acpmux-render-card-head .acpmux-render-card-run:active {
+  transform: scale(0.98);
+}
+.acpmux-render-card-head .acpmux-render-card-run > svg {
+  margin-left: 1px;
+}
+/* The head wraps by cardFit.css: its actions go under the title in a narrow card. */
 .acpmux-render-card-head.cv-fit-row {
   column-gap: var(--ds-space-2);
 }
@@ -8026,16 +8026,37 @@ a.cv-sha:focus-visible {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--agent-muted);
+  color: var(--agent-text);
   font-size: calc(var(--cv-font-size) * 12.5 / 14);
+  font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.acpmux-render-card[data-running="true"] .acpmux-render-card-title,
+.cv-inline-preview .acpmux-render-card-title {
+  color: var(--agent-muted);
+}
+.acpmux-render-card-well {
+  margin-top: var(--grid-half-step);
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1));
+  overflow: hidden;
+  background: light-dark(
+    var(--cmux-tone-light, Canvas),
+    color-mix(in srgb, black 18%, var(--agent-page-bg))
+  );
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
 }
 .acpmux-render-card-frame {
   display: block;
   width: 100%;
   border: 0;
   background: transparent;
+}
+.acpmux-render-card > .acpmux-render-card-frame {
+  margin-top: var(--grid-half-step);
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1));
+  overflow: hidden;
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
 }
 /* A reply's HTML or SVG fence previewed inline (InlinePreview.tsx): the render card's look, and a
    text action (Code, Preview, Run) in the code card's header row. The card is the size container of
@@ -8213,7 +8234,7 @@ a.cv-sha:focus-visible {
    Reduce Transparency makes it opaque. Its
    arrow stays static while a reply streams below. It fades in and out with the pane's motion tokens,
    in place: it never slides, so the frames of its fade all draw it on the same pixels (Leo
-   2026-10-28: "I don't want to see that fucking, like, jump to bottom button be jumping around").
+   2026-10-28: "I don't want to see that like, jump to bottom button be jumping around").
    The 6px rise it once faded in with moved its box on each of the fade's frames, read as a jump the
    moment the reader scrolled up.
    It stands on the composer's center line, not the stage's middle (Leo, 2026-11-07: "the jump to
@@ -8724,6 +8745,16 @@ article.acpmux-row {
      changes stays its own. */
   contain: layout style;
 }
+/* The row under the pointer paints over the rows after it. A row lays its action row in the gap
+   under it (a prompt's, centred in the turn gap; a reply's, under its last line), and the next row's
+   gap target (.acpmux-row__gap, RowFrame.tsx) spans that same gap down to the row after: a row
+   that draws nothing there (a quiet turn's empty footer, 0 tall, between two prompts) came later
+   and took the pointer over the whole action row, so it hid on the way to its buttons and the click
+   selected words in the bubble (Lawrence, 2026-12-04). Hovered, the row's own controls are on top;
+   anywhere it draws nothing, the gap target under it still takes the pointer. */
+article.acpmux-row:hover {
+  z-index: 1;
+}
 /* A row mounted away from the view (conversation/offscreenRows.ts): the page skips its contents
    until it comes near the viewport, its box as high as the transcript placed it (the row's inline
    contain-intrinsic-height). content-visibility brings paint containment along, which would clip the
@@ -8831,7 +8862,7 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 }
 /* A waiting steer's Send now and X are drawn while it waits, with no hover fade and no dimming while
    one is asked: they never blink as the turn runs or as the X's take-back is answered (Leo,
-   2026-10-29: "it fucking blinks with the fucking send now text"). */
+   2026-10-29: "it blinks with the send now text"). */
 .cv-user__actions:has(.cv-user__pending) {
   opacity: 1;
   transition: none;
@@ -8850,7 +8881,7 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 /* The keyboard shows the same group the pointer does, in the room it always keeps (G03): focus
    anywhere in the prompt (Tab onto Send now or a hidden button), or the transcript's roving row stop
    on its row, as a reply's and a turn footer's rows show on that focus. */
-.cv-user:focus-within .cv-user__queued-hover,
+:root:not([data-page-inactive]) .cv-user:has(:focus-visible) .cv-user__queued-hover,
 .acpmux-user:focus-visible .cv-user__queued-hover,
 .cv-user__queued-hover:has([aria-haspopup="menu"][aria-expanded="true"]) {
   opacity: 1;
@@ -9104,6 +9135,22 @@ button.cv-user__file-open:focus-visible {
   margin: 0;
   padding: 0;
 }
+/* The prompt's band under its bubble, the bubble's width, down to the action row's bottom edge: the
+   pointer going from anywhere on the bubble to a button of the row stays on the prompt the whole
+   way, so the row never hides on the way (Lawrence, 2026-12-04, a clip: the upper of two messages
+   lost its row on the way to Copy, the gap there being the next row's). Never past the gap: the
+   next row starts there. It draws nothing and moves nothing. */
+.cv-user__bubble::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: var(--cv-user-band, calc((var(--grid-gap-turn) + var(--cv-meta-row)) / 2));
+}
+/* Over the live line the row sits in the block gap: the band stops where the gap does. */
+article.acpmux-row--before-indicator .cv-user__bubble {
+  --cv-user-band: min(var(--grid-gap-block), calc((var(--grid-gap-block) + var(--cv-meta-row)) / 2));
+}
 /* Over the live line the gap is the block gap (24), not the turn gap (transcriptGrid.ts waiting
    rule), so the row is centred in that: its 28 hit box overhangs the gap by 2 on each side
    (grid.md Rule 6 allows 6), and its 16 glyphs keep 4 to the bubble and 4 to the live line. */
@@ -9120,6 +9167,10 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
 @supports (anchor-name: --cv-user-bubble) {
   .cv-user__bubble {
     anchor-name: --cv-user-bubble;
+  }
+  /* The row sits beside the bubble, the footer gap to the next: no band under the bubble. */
+  article.acpmux-row--before-own-message .cv-user__bubble {
+    --cv-user-band: 0px;
   }
   article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__actions,
   article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions,
@@ -9656,18 +9707,19 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
    RAIL_BENCH_RESTYLE=1). The children's selectors are the same, less the `:has()`, at the same
    specificity. */
 :root[data-transcript-timestamps="always"]
-  .cv-user:not(:hover, :focus-within, [data-popup-within])
+  .cv-user:not(:hover, :has(:focus-visible), [data-popup-within])
   .cv-user__actions
   .cv-message-footer-row,
 :root[data-transcript-timestamps="always"]
   .acpmux-assistant:not(:hover, :focus-visible, [data-popup-within])
-  .cv-reply-actions:not(:focus-within)
+  .cv-reply-actions:not(:has(:focus-visible))
   .cv-message-footer-row {
   --cv-footer-at-rest: 1;
 }
 @container style(--cv-footer-at-rest: 1) {
+  /* The at-rest mark already says no keyboard focus is in the row (a click's leftover focus is none). */
   :root[data-transcript-timestamps="always"]
-    .cv-user:not(:hover, :focus-within)
+    .cv-user:not(:hover)
     .cv-user__actions
     .cv-message-footer-row
     > :not(.cv-user__time) {
@@ -9675,7 +9727,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   }
   :root[data-transcript-timestamps="always"]
     .acpmux-assistant:not(:hover, :focus-visible)
-    .cv-reply-actions:not(:focus-within)
+    .cv-reply-actions
     .cv-message-footer-row
     > :not(.cv-turn-time) {
     opacity: 0;

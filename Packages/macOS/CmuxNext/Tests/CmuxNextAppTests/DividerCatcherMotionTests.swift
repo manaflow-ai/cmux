@@ -13,7 +13,7 @@ import Testing
 /// divider on a spring: the window's catcher areas, which every panel follows, change once when
 /// the layout lands and never during the motion. A split, a close and a zoom have no motion: each
 /// is one commit (`PaneLayoutCommitTests`).
-@MainActor @Suite(.serialized, .closesItsWindows) struct DividerCatcherMotionTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct DividerCatcherMotionTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }
     }

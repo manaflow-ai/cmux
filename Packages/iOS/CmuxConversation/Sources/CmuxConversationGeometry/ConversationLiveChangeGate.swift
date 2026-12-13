@@ -25,8 +25,13 @@ import CmuxConversationCore
 /// bubble arrived. Held until the landing, it moves as a later delivery
 /// does: the new bubble closes over the old status and the new one grows in.
 ///
+/// Other people's changes land at most once a display frame. The first applies at once and
+/// spends the frame; what arrives before the next frame waits for it and lands as one update.
+/// A burst (fifty messages in one turn of the link, a reconnect's backlog) used to apply fifty
+/// updates, each a row build, a layout pass and an animated batch update, inside one frame.
+///
 /// Held changes are merged into one and applied once nothing holds them
-/// (after the measured page, at the lift, at the landing), each with its
+/// (after the measured page, at the lift, at the landing, at the next frame), each with its
 /// own motion. Only live changes the store does not mark as mine wait: a
 /// send (with its ack or failure) and anything that is not live traffic
 /// are applied at once; the caller then releases what the gate held first,
@@ -46,9 +51,12 @@ public struct ConversationLiveChangeGate: Sendable, Equatable {
     /// arrives meanwhile lands with the page, as when a page lands under a
     /// drag: the caller releases it when the page lands.
     public private(set) var isHoldingPage = false
+    /// Whether another person's change already applied in this display frame: what follows it
+    /// waits for the next frame (the caller runs a display link while this is set).
+    public private(set) var isFrameSpent = false
 
     /// Whether anything holds other people's changes back.
-    public var isHolding: Bool { isMeasuring || isDragging || flightsInAir > 0 || isHoldingPage }
+    public var isHolding: Bool { isMeasuring || isDragging || flightsInAir > 0 || isHoldingPage || isFrameSpent }
 
     public init() {}
 
@@ -61,6 +69,19 @@ public struct ConversationLiveChangeGate: Sendable, Equatable {
     /// caller to release with it.
     public mutating func endPageHold() {
         isHoldingPage = false
+    }
+
+    /// Another person's change was applied: what arrives before the next display frame waits
+    /// for it. The caller calls ``beginFrame()`` at that frame.
+    public mutating func spendFrame() {
+        isFrameSpent = true
+    }
+
+    /// A display frame began; returns what to apply in it, unless a page measures, the finger
+    /// drags, a send is in the air or a landed page waits (their end applies it).
+    public mutating func beginFrame() -> ConversationStoreChange? {
+        isFrameSpent = false
+        return isHolding ? nil : release()
     }
 
     /// A page started measuring.

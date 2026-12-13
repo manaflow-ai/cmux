@@ -71,13 +71,13 @@ import Testing
         #expect(band.minY >= toolbar.maxY && band.maxY <= page.minY + 0.5, "page, band, toolbar from the top")
     }
 
-    @Test func theFindBarStandsOnTheOmniboxAtTheBottom() {
+    @Test func theFindPillSitsAtThePagesBottom() {
         let view = Chrome(position: .bottom)
         defer { view.tearDown() }
         view.chrome.showFindBar()
         view.chrome.layoutSubtreeIfNeeded()
-        let find = view.rect(view.chrome.findBar), omnibox = view.rect(view.chrome.addressBar.pill)
-        #expect(abs(find.minY - omnibox.maxY) < 0.5, "Chrome's place mirrored: on the omnibox, by the toolbar")
+        let find = view.rect(view.chrome.findBar), page = view.rect(view.chrome.contentContainer)
+        #expect(find.minY == page.minY + FindPillMetrics.inset, "by the toolbar, not across the page from it")
     }
 
     @Test func suggestionsOpenAboveTheBar() throws {

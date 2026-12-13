@@ -1622,6 +1622,9 @@ describe("the zero-touch share", () => {
         rest[0] === "cat" ||
         rest[0] === "tar" ||
         rest[0] === "journalctl" ||
+        // The host unit's files and environment, read for a failure's log (systemctl's read-only verbs).
+        (rest[0] === "systemctl" && rest[1] === "--user" && ["cat", "show", "show-environment"].includes(rest[2] ?? "")) ||
+        rest[0] === "getent" ||
         rest[0] === "/bin/kill" ||
         a.includes("/bin/kill") ||
         (rest[0] === HOST_RD && rest.slice(1).join(" ") === "linux-host requests") ||

@@ -47,8 +47,8 @@ struct LaunchPolishVisibilityTests {
         #expect(center.isUpdated, "hiding the card preserves the update")
     }
 
-    /// Leo 2026-10-30: "WHAT GOOD REASON DO WE HAVE IN THE FIRST PLACE TO KEEP THIS SHIT IN FUCKING
-    /// LABS IF I FUCKING ASKED FOR THESE FUCKING FEATURES". The palette's and Help menu's What's New
+    /// Leo 2026-10-30: "What good reason do we have in the first place to keep this stuff in
+    /// labs if I asked for these features". The palette's and Help menu's What's New
     /// (`updates.whatsNew`) is available with Labs off, the default; the App Store is a Labs preview until it is ready.
     @Test func whatsNewActionIsAvailableWithLabsOff() {
         _ = NSApplication.shared

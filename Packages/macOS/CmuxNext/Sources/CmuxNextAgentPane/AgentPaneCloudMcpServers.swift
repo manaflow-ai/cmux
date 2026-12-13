@@ -5,9 +5,9 @@ public import Foundation
 /// `hosted_mcp.rs`) and each remote MCP server the account connected (cmux platform
 /// `/v1/mcp-servers`, the bundled `cmux mcp-servers catalog --json`). The chosen ids reach the chat
 /// as the session env `CMUX_HOSTED_MCP_SERVERS` (acpmux `hosted_mcp_select.rs`).
-public struct AgentPaneCloudMcpServers: Equatable, Sendable {
+public nonisolated struct AgentPaneCloudMcpServers: Equatable, Sendable {
     /// One connected server as the composer lists it. Never a key or a secret.
-    public struct Server: Equatable, Sendable {
+    public nonisolated struct Server: Equatable, Sendable {
         /// The platform's connection id: the token the chat's choice names.
         public var id: String
         public var name: String
@@ -63,10 +63,16 @@ public struct AgentPaneCloudMcpServers: Equatable, Sendable {
                               run: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) -> @MainActor () async -> Self {
         {
             guard signedIn(), let cli = await cli() else { return Self(available: false, servers: []) }
-            // A refusal prints `{"ok": false, ...}`, which lists none, like a failed run.
-            guard let result = try? await run(cli, ["mcp-servers", "catalog", "--json"]) else { return Self(available: false, servers: []) }
-            return fromCatalog(result.1)
+            return await catalog(cli: cli, run: run)
         }
+    }
+
+    /// Runs `cmux mcp-servers catalog --json` and reads its answer off the main actor: the answer lists every server
+    /// the account connected, so its parse grows with them.
+    @concurrent static func catalog(cli: URL, run: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) async -> Self {
+        // A refusal prints `{"ok": false, ...}`, which lists none, like a failed run.
+        guard let result = try? await run(cli, ["mcp-servers", "catalog", "--json"]) else { return Self(available: false, servers: []) }
+        return fromCatalog(result.1)
     }
 
     /// The page's reply: `{available, builtin, servers}`.

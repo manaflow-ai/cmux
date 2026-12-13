@@ -44,6 +44,8 @@ use crate::config::Paths;
 
 /// The kid of a `{"carrier_keyset": {"kid": ...}}` line (checked): the
 /// session host's verifier saw a grant signed by a kid it does not hold.
+/// Only the Linux-only `role` module reads it.
+#[cfg(target_os = "linux")]
 pub(super) fn ask_of_line(line: &str) -> Option<Result<String, String>> {
     let msg: Value = serde_json::from_str(line).ok()?;
     msg.get(REQUEST_KEY).map(check_ask)

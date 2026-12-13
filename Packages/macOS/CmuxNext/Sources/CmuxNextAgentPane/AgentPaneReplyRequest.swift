@@ -11,8 +11,10 @@ public import Foundation
 /// - `image.load {src, auto?}`: a reply image, a file inside the roots or an https URL (host
 ///   fetch). A web image spends a gesture unless `agentPane.images.remote` is `always` or it is
 ///   from a click-free site; `auto: true` (the page loading it without a click) never spends one.
-/// - `media.load {src}`: a video or audio file inside the roots, as a URL the pane plays
-///   (``AgentPaneMediaGrants``). Passive.
+/// - `media.load {src, auto?}`: a video or audio file inside the roots, as a URL the pane plays
+///   (``AgentPaneMediaGrants``), or an https one the host fetches: after a click unless
+///   `agentPane.images.remote` is `always` or it is a click-free source; `auto: true` (the page
+///   loading it without a click) never spends a gesture. Passive.
 /// - `video.info {src}`: an attached video's length, size, poster and key frames
 ///   (``AgentPaneVideoInfo``), for a chat on this Mac. Passive.
 /// - `video.probes {src}`: what follows `video.info`'s poster (its answer says `more`): the key
@@ -51,7 +53,8 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
     case inspect(paths: [String], urls: [String])
     case openPath(String, line: Int? = nil)
     case loadImage(String, auto: Bool)
-    case loadMedia(String)
+    case loadMedia(String, auto: Bool)
+    case loadRender(String)
     case videoInfo(String)
     /// `video.probes {src}`: what follows the poster `video.info` answered, the key frames and probes.
     case videoProbes(String)
@@ -76,19 +79,20 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
 
     /// The methods, for ``AgentPageOps`` and ``AgentPaneRequest``.
     public static let methods: Set<String> = [
-        "link.inspect", "link.openPath", "image.load", "media.load", "browser.list", "browser.openIn", "image.reveal",
+        "link.inspect", "link.openPath", "image.load", "media.load", "render.load", "browser.list", "browser.openIn", "image.reveal",
         "image.openInPane", "image.copy", "image.save", "image.quickLook", "image.drag", "file.drag", "pr.inspect",
         "video.info", "video.probes", "video.transcript", "video.frames", "video.quickLook", "link.preview", "composer.copy",
         "composer.copy.begin", "composer.copy.chunk", "composer.copy.finish", "composer.copy.cancel", "composer.copy.staged",
     ]
 
     /// Each method's exact param keys (all required; `link.inspect` takes either list, and
-    /// `image.load`'s `auto` may be left out).
+    /// `image.load`'s and `media.load`'s `auto` may be left out).
     static let knownParams: [String: Set<String>] = [
         "link.inspect": ["paths", "urls"],
         "link.openPath": ["path", "line"],
         "image.load": ["src", "auto"],
-        "media.load": ["src"],
+        "media.load": ["src", "auto"],
+        "render.load": ["path"],
         "video.info": ["src"],
         "video.probes": ["src"],
         "video.transcript": ["src"],
@@ -142,7 +146,7 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
     /// Whether the request only reads (it does not count as the page being touched).
     var isPassive: Bool {
         switch self {
-        case .inspect, .listBrowsers, .loadImage, .loadMedia, .videoInfo, .videoProbes, .videoTranscript, .videoFrames, .inspectPullRequest, .previewPath: true
+        case .inspect, .listBrowsers, .loadImage, .loadMedia, .loadRender, .videoInfo, .videoProbes, .videoTranscript, .videoFrames, .inspectPullRequest, .previewPath: true
         case .openPath, .openIn, .revealImage, .openImageInPane, .copyImage, .saveImage, .quickLookImage, .quickLookVideo, .dragImage,
              .dragFile, .copyComposer, .stageComposer, .copyStagedComposer: false
         }
@@ -187,7 +191,12 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
             self = .loadImage(src, auto: auto as? Bool ?? false)
         case "media.load":
             guard let src = text("src", Self.maximumURL) else { return nil }
-            self = .loadMedia(src)
+            let auto = params["auto"]
+            guard auto == nil || auto is Bool else { return nil }
+            self = .loadMedia(src, auto: auto as? Bool ?? false)
+        case "render.load":
+            guard let path = text("path", AgentPaneReplyPaths.maximumLength) else { return nil }
+            self = .loadRender(path)
         case "video.frames":
             // 1 to AgentPaneVideoInfo.maximumPicked whole milliseconds, each within a day.
             guard let src = text("src", AgentPaneReplyPaths.maximumLength), let raw = params["times"] as? [Any],

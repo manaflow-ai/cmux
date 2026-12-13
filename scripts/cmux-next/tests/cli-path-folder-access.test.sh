@@ -37,7 +37,7 @@ run() {
 fail=0
 check() {
   local name="$1" want="$2" probes="$3" out="$4" count checked
-  count=$(grep -c 'cmux: macOS blocks this app from your' <<<"$out" || true)
+  count=$(grep -c 'cmux: macOS blocks this app from your' < <(printf '%s\n' "$out") || true)
   checked=$(grep -c . "$TMP/probes" || true)
   if [[ "$count" != "$want" || "$checked" != "$probes" ]]; then
     echo "FAIL: $name: want $want hint(s) and $probes check(s), got $count and $checked" >&2

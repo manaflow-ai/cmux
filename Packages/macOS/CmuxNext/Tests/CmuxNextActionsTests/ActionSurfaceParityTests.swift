@@ -89,7 +89,13 @@ import Testing
     @Test func generatedMenusShowExactlyThePlacements() {
         for context in ActionMenuContext.allCases {
             let shown = Set(ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: context)))
-            let placed = Set(catalog.filter { $0.surfacePlan.contextMenus.contains { $0.context == context } }.map(\.id))
+            let placedAll = catalog.filter { $0.surfacePlan.contextMenus.contains { $0.context == context } }
+            // A palette-only action keeps its placements but never shows a menu row (``ActionID/isPaletteOnly``,
+            // #76650, ContextMenuCatalog); the palette must offer it instead.
+            for descriptor in placedAll where descriptor.id.isPaletteOnly {
+                #expect(descriptor.surfacePlan.palette.isOffered, "\(context): palette-only \(descriptor.id) is not in the palette")
+            }
+            let placed = Set(placedAll.filter { !$0.id.isPaletteOnly }.map(\.id))
             if ContextMenuEssentials.menus[context]?.more != nil {
                 #expect(shown.isSubset(of: placed), "\(context): shown-only \(shown.subtracting(placed))")
                 for id in placed.subtracting(shown) {
@@ -129,9 +135,10 @@ import Testing
                 default: true
                 }
             }
-            // A workspace row's and a tab's menu also have Copy ▸ (ContextMenuEssentials.copyFolder, Leo 2026-10-29).
-            // The workspace row's also has Mark as Read or Mark as Unread after Pin, as classic (#44931).
-            let cap = context == .workspaceRow ? 14 : [.terminalSelection, .tab].contains(context) ? 13 : 12
+            // The tab menu has no More ▸ dumpster and includes conditional rows (reloadTab, toggleTabAudioMute,
+            // terminal.connectedDevices, tabGroup.removeTab) that never all show at once (at most 11-12 visible).
+            // The workspace row's also has Archive above Close and Mark as Read or Unread (one of the two, #44931).
+            let cap = context == .tab ? 15 : context == .workspaceRow ? 14 : context == .terminalSelection ? 13 : 12
             // Rows of which the App shows one (Mark as Read or Unread) count once.
             let shown = ContextMenuEssentials.shownRowCount(rows.compactMap { entry -> String? in if case .action(let id) = entry { id.rawValue } else { "" } })
             if !Self.countedAtItsBuilder.contains(context) {

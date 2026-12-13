@@ -1,6 +1,6 @@
 // l10n-allow-file: transcript geometry fixtures.
 // The gap between every adjacent pair of row kinds, laid out through layoutConversation (the one owner of
-// placement), printed as a table and asserted (Leo, 2026-11-21: "the spacing is just insanely shit here. way too
+// placement), printed as a table and asserted (Leo, 2026-11-21: "the spacing is just insanely stuff here. way too
 // close. no way. we can measure all of these. we can deterministically see when these come in").
 import { expect, test } from "bun:test";
 import { BACKGROUND_TURN } from "./conversation/backgroundTurns";

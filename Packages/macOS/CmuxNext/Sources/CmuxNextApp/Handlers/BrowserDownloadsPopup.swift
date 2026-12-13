@@ -6,6 +6,7 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// The toolbar's Downloads popup (`browser.downloads.show`, Chrome's
 /// download bubble): a popup of the shared native host (`NativePopupHost`)
@@ -54,8 +55,7 @@ final class BrowserDownloadsPopup {
 
     /// A download finished in a tab whose toolbar is on screen: opens the
     /// popup there without the keys (typing stays where it was) and closes
-    /// it after `autoCloseDelay`, once every download is done (Chrome).
-    /// False when it cannot show (the tab is
+    /// it after `autoCloseDelay`. False when it cannot show (the tab is
     /// hidden, the app or its window is not active), so the caller falls
     /// back to the notice over the tab.
     @discardableResult
@@ -66,10 +66,7 @@ final class BrowserDownloadsPopup {
               !anchor.isHiddenOrHasHiddenAncestor else { return false }
         // Already open (a click, or another download): it stays as it is and lists the new row.
         if popup.isShown { return true }
-        // Chrome opens its partial bubble only when every download is done (download_display_controller.cc:151-185).
-        // While another one still runs the popup waits for the last finish; this one's finish shows as the notice
-        // over the tab (false), so it is never lost when the other one then fails or is cancelled.
-        guard !list.items.contains(where: { $0.status == .inProgress }), show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
+        guard show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
         model.entered = false
         autoClose.schedule(after: Self.autoCloseDelay) { @MainActor [weak self] in
             guard let self, !self.model.entered else { return }
@@ -216,6 +213,7 @@ struct BrowserDownloadsPopupView: View {
     private static let visibleRows = 6
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let rows = model.rows
         VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {
@@ -251,8 +249,7 @@ struct BrowserDownloadsPopupView: View {
             }
             .padding(.vertical, 4)
         }
-        // Chrome's bubble width: DISTANCE_BUBBLE_PREFERRED_WIDTH = kSmallDialogWidth (download_bubble_primary_view.cc:125).
-        .frame(width: 320)
+        .frame(width: 340)
         .onHover { inside in if inside { model.pointerEntered() } }
         .accessibilityIdentifier("browser.downloads.popup")
     }
@@ -276,6 +273,7 @@ private struct BrowserDownloadPopupRow: View {
     }
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(spacing: 6) {
             HStack(spacing: 10) {
                 Image(nsImage: BrowserDownloadsMenu.icon(for: download, size: 24))
@@ -325,7 +323,7 @@ private struct BrowserDownloadPopupRow: View {
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: Metrics.insetCornerRadius).fill(hovered ? model.colors.hover : Color.clear))
+        .background(RoundedRectangle(cornerRadius: PopupStyle.standard.rowCornerRadius, style: .continuous).fill(hovered ? model.colors.hover : Color.clear))
         .padding(.horizontal, 4)
         .onHover { inside in
             overRow = inside
@@ -346,6 +344,7 @@ private struct BrowserDownloadsFooterRow: View {
     @State private var hovered = false
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
@@ -362,9 +361,8 @@ private struct BrowserDownloadsFooterRow: View {
             .padding(.horizontal, 8)
             .frame(height: 28)
             .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: Metrics.insetCornerRadius).fill(hovered ? colors.hover : Color.clear))
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(CmuxPressFillButtonStyle(rest: hovered ? colors.hover : nil, cornerRadius: PopupStyle.standard.rowCornerRadius))
         .padding(.horizontal, 4)
         .onHover { hovered = $0 }
     }
