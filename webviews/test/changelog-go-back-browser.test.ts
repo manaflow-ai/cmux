@@ -46,6 +46,7 @@ await requireBrowserLane("changelog-go-back-browser.test.ts", async () => {
           };
         });
         const bar = await list.evaluate((el) => {
+          if (!(el instanceof HTMLElement)) throw new Error("expected HTMLElement");
           const rect = el.getBoundingClientRect();
           const width = el.offsetWidth - el.clientWidth;
           return { width, left: rect.right - width, y: rect.top + el.clientHeight / 4 };
