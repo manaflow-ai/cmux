@@ -158,6 +158,10 @@ final class TabCell {
     /// (``layoutLayers()``): what a strip change cost per cell, for the resize work tests (SMOOTH-STRIP).
     private(set) var workCounts = (frames: 0, layouts: 0)
 
+    /// The first strip move whose scroll part this cell did not take, because it could not show while that scroll ran
+    /// (`TabStripView+Rest`); nil while it carries every scroll part in flight that it lived through.
+    var restedSince: Int?
+
     /// `laysOut` false: the caller adds the strip move of the new size first, then calls
     /// `layoutLayers()`, so the parts follow the path once (`TabStripView.applyFrames`).
     func setFrame(_ frame: CGRect, laysOut: Bool) {

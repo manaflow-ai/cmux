@@ -85,6 +85,8 @@ extension TabStripView {
                 guard let place = placed[id] else { continue }
                 let frame = cellFrame(place, isPinned: cell.item.isPinned, mapping: mapping)
                 let opacity = Float(min(max(place.alpha, 0), 1))
+                // A tab that rested through a scroll (`TabStripView+Rest`) is written in full here: it takes what it owes first.
+                wake(cell)
                 let changed = frame != cell.frame
                 if changed {
                     cell.frame = frame
