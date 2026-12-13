@@ -34,8 +34,10 @@ class DigestCacheTest(unittest.TestCase):
         os.environ.pop("CMUX_WEB_BUNDLE_KEY_CACHE", None)
         self.tmp.cleanup()
 
-    def fresh(self):
+    def fresh(self, racy_ns=0):
+        # setUp's utime moved the file's ctime to now, so the default racy-clean window would keep it out of the cache.
         m = load(self.cache)
+        m.DigestCache.RACY_NS = racy_ns
         m.DIGESTS.bind(self.root)
         return m
 
@@ -63,7 +65,7 @@ class DigestCacheTest(unittest.TestCase):
     def test_a_just_written_file_is_not_remembered(self):
         with open(self.file, "w") as f:
             f.write("racy")
-        m = self.fresh()
+        m = self.fresh(racy_ns=2_000_000_000)
         m.file_digest(self.file)
         self.assertNotIn(os.path.abspath(self.file), m.DIGESTS.entries)
 
