@@ -76,6 +76,7 @@ import PackageDescription
 //   CmuxNextBrowserAutomation -> Browser, Compat, Wakeups, CCmuxAppFFI (the WebKit driver; its rules in Rust, cmux-browser-rules)
 //   CmuxNextHistoryPages -> BrowserAutomation, DaemonService, Design, Pages, Settings, Stash, Wakeups (the React
 //     History and Stashed Tabs pages' native ops: Cookie Backups, stash restore and delete with Undo)
+//   CmuxNextDevBuildMark -> Compat, CCmuxAppFFI (the DEV build mark: Rust renders it; the App shows it)
 //   CmuxNextAppHealth -> Compat, Control, Daemon, DaemonService, Design, Pages, Server, Settings, Wakeups (app health's
 //     feeds and repairs around Control's AppHealth, its popover card and footer line; the App makes and starts it)
 //   CmuxNextPages -> Design, Settings (the one host for React pages: PageWebView, cmux-page://<id>/
@@ -439,6 +440,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDaemonService",
                 "CmuxNextDesign",
                 "CmuxNextDesignTokens",
+                "CmuxNextDevBuildMark",
                 "CmuxNextDevices",
                 "CmuxNextDictation",
                 "CmuxNextDiff",
@@ -2432,6 +2434,16 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         // every module that imports CmuxNextCompat.
         .target(
             name: "CmuxNextFirstPartyPages",
+            swiftSettings: daemonSwiftSettings
+        ),
+        // The DEV build mark's glue (`DevBuildMark`: Rust renders the line through dev_build_mark.render); a target of its own,
+        // not CmuxNextApp lines (arch-ratchet app_lines, plans/cmux-next/code-quality.md SW14).
+        .target(
+            name: "CmuxNextDevBuildMark",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CCmuxAppFFI",
+                "CmuxNextCompat",
+            ],
             swiftSettings: daemonSwiftSettings
         ),
         // Back-ports of newer system APIs so that cmux-next runs on macOS 14
