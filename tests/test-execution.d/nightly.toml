@@ -136,6 +136,10 @@ path = "tests/test_nightly_legacy_publish_linux.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_light_jobs_not_xl.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_lint_fix_forward.py"
 lane = "linux-guard"
 
@@ -427,6 +431,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_published_feed_check.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_rc_dry_publishes_nothing.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-12 (runner-preflight and 10 other jobs can land on a nightly-only runner on rc-dry/**); wire it into ci-guards.yml Validate the workflow guards no step ran (2026-12-12) once it passes. Run it: python3 tests/test_nightly_rc_dry_publishes_nothing.py"
 
 [[test]]
 path = "tests/test_nightly_release_downloads.py"

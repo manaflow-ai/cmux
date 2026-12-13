@@ -329,12 +329,15 @@ class SwiftPulls:
         self.cond = threading.Condition()
         self.waiting: list[dict] = []  # asked, not yet taken by a Mac
         self.answers: dict[str, dict | None] = {}  # id -> its answer (None until it comes), while its ask waits
+        self.started_at = time.monotonic()
         self.polled_at = 0.0  # when a Mac last asked for a job
 
     def ask(self, job: dict, timeout: float = PEER_SECONDS) -> dict:
         job = dict(job, id=secrets.token_hex(16))
         with self.cond:
-            if time.monotonic() - self.polled_at > PULL_STALE_S:
+            now = time.monotonic()
+            last_poll = self.polled_at if self.polled_at else self.started_at
+            if now - last_poll > PULL_STALE_S:
                 raise LookError(f"no display Mac has pulled a Swift job in {PULL_STALE_S} s (`pull --from` on the "
                                 f"ui-preview-swift holder)")
             self.waiting.append(job)
@@ -359,7 +362,9 @@ class SwiftPulls:
     def fresh(self) -> bool:
         """A Mac asked for a job within PULL_STALE_S: an ask now goes to it."""
         with self.cond:
-            return time.monotonic() - self.polled_at <= PULL_STALE_S
+            now = time.monotonic()
+            last_poll = self.polled_at if self.polled_at else self.started_at
+            return now - last_poll <= PULL_STALE_S
 
     def answer(self, job_id: str, doc: dict) -> bool:
         with self.cond:
@@ -373,6 +378,14 @@ GALLERY_UP_SECONDS = 180
 # The gallery's ranker of touched entries; a tree without it (a branch off main) has no gallery to shoot.
 GALLERY_RANKER = "webviews/scripts/gallery/touched.ts"
 STRINGS_GENERATOR = "scripts/pages/gen-strings.mjs"  # under webviews/; writes the gitignored generated/strings.json
+# These outputs are imported while the gallery ranks touched entries and derives the pane's stylesheet graph. They are
+# ignored build products, so a resident sparse tree can have the same source digest while one has been removed.
+GALLERY_GENERATED_ARTIFACTS = (
+    "webviews/src/agent-session/acpmux/generated/strings.json",
+    "webviews/src/gallery/generated/strings.json",
+    "webviews/src/ui/designTokens.generated.ts",
+    "webviews/src/ui/featureTips/tips.generated.json",
+)
 SEND_SECONDS = 60
 # The census publish (state_put of a doc up to PUBLISH_MAX through the broker) runs on the publisher's own thread, so a
 # long bound costs no look. At SEND_SECONDS it timed out 417 times in two days on the two web workers (11-28..11-29)
@@ -785,7 +798,8 @@ class Gallery:
         """bun install when the lockfile changed since the last install; True when it ran. Then the strings tables
         when a catalog or their generator changed: generated/strings.json is gitignored build output that only
         bun install's postinstall writes, so a push adding a catalog on an unchanged lockfile had no table and
-        touched.ts failed "Cannot find module '../generated/strings.json'" (3 looks on 11-27)."""
+        touched.ts failed "Cannot find module '../generated/strings.json'" (3 looks on 11-27). Check the outputs too,
+        because a resident sparse tree can lose an ignored output without changing the source digest."""
         lock = self.tree / "bun.lock"
         digest = git(self.tree, "hash-object", str(lock)) if lock.exists() else "none"
         ran = False
@@ -797,7 +811,8 @@ class Gallery:
         strings = self.strings_digest()
         if ran:
             self.strings_hash = strings  # the postinstall wrote them
-        elif strings != self.strings_hash:
+        missing = [path for path in GALLERY_GENERATED_ARTIFACTS if not (self.tree / path).exists()]
+        if strings != self.strings_hash or missing:
             run([self.worker.bun(), STRINGS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
                 timeout=INSTALL_SECONDS, what="gen-strings")
             self.strings_hash = strings
