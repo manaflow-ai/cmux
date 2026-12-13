@@ -137,7 +137,9 @@ import Testing
         // probe answered and nothing ever replaced it (red in 6 of 7 simulator runs, 2026-12-12 and 12-13: "phase
         // connected ... rttMillis: 12 ... opens 2"). The clock moves to each next deadline, as far as the settle.
         func replaced() -> Bool { rig.session.currentLink.map { $0 !== first } ?? false }
-        let settled = rig.clock.now.advanced(by: LinkController.standbySettle)
+        // (As far as the kept link's whole standby: a redial that had not landed by the settle is the link once the
+        // kept one is given up, step 3601abf3f6fa: still "connecting(wireGuard, attempt: 1)" at the settle.)
+        let settled = rig.clock.now.advanced(by: LinkController.standbyLimit + LinkController.standbySettle)
         while !replaced(), rig.clock.now < settled {
             let now = rig.clock.now
             try await lost.eventually("something to wait past now while the kept link settles", within: .seconds(30)) {
