@@ -51,13 +51,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci in this job (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       # The test fails on CI without zsh and fish rather than skip.
       - name: Install zsh and fish
         run: |
           set -euo pipefail
           if ! command -v zsh >/dev/null 2>&1 || ! command -v fish >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y zsh fish
+            bash scripts/ci/apt-retry.sh -y zsh fish
           fi
           zsh --version
           fish --version
