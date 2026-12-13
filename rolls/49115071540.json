@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49115071540",
+  "recorded_at": "2026-12-13T13:41:58Z",
+  "reason": "cmux-tui e14b9965a1dd changes the image's cmux-tui (pinned f5a33b62e50b)",
+  "dry_run": false,
+  "cmux_tui": "e14b9965a1dd6a59fa2d82489950c86677d29d27",
+  "fixes": [
+    {
+      "sha": "e14b9965a1dd6a59fa2d82489950c86677d29d27",
+      "mergedAt": "2026-12-13T05:09:00-08:00",
+      "subject": "transfer_cli: test daemons run two runtime workers, and a daemon that never answers says why (#82268)"
+    },
+    {
+      "sha": "86bf7f94e4459d4997354514b90929bfc3e0c89b",
+      "mergedAt": "2026-12-13T13:05:08Z",
+      "subject": "acpmux carrier: a punched link frees its offer-answer slot once it connects (#82082)"
+    },
+    {
+      "sha": "a376abf721109c18b815039ef2d9432973556c9f",
+      "mergedAt": "2026-12-13T13:03:08Z",
+      "subject": "fix: show unavailable newer Codex models for native and wrapped CLIs (#81234)"
+    },
+    {
+      "sha": "6d186c0d1753f3512abec041eb758daaca7d2d23",
+      "mergedAt": "2026-12-13T12:54:39Z",
+      "subject": "acpmux: fix the stall_check_order race and the single_shot_list count (#82262)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T13:41:58Z",
+    "snapshot_id": "sh-811101b70bf64fd482454aef387ed9de",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49115071540): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "af98a9b355c8136e7ba1b2072c2a48ad7cc07c4f",
+    "image": "cloud-native-auto-e14b9965-49115071540-1",
+    "revision": "ci-49115071540-1",
+    "at": "2026-12-13T13:41:58Z"
+  },
+  "rolled_back": false
+}
