@@ -303,8 +303,12 @@ final class LinkOpener {
     func browserSplit(_ url: URL?, profile: String? = nil, returningTo from: PaneController? = nil, keepsFocus: Bool = false) -> SplitMake {
         { [weak self, weak from] (pane: PaneController, direction: SplitDirection, finished: @escaping @MainActor (SurfaceID?) -> Void) -> Bool? in
             let opener = PaneBrowserTabOpener(controller: pane), room = pane.services.splitRoom(for: pane.pane, edge: direction == .right ? .right : .bottom)
-            guard direction == .right && opener.opensBesideDockInSplit || opener.opensInSplit && { if case .split = room { true } else { false } }() else { return nil }
-            return pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction, keepsFocus: keepsFocus) { [weak self, weak from] surface in
+            let agentDriven = [ActionOrigin.cli, .mcp, .script]
+                .contains(ActionRunScope.current?.origin ?? .user)
+            guard direction == .right && opener.opensBesideDockInSplit ||
+                opener.opensInSplit(agentDriven: agentDriven) &&
+                { if case .split = room { true } else { false } }() else { return nil }
+            return pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction, agentDriven: agentDriven, keepsFocus: keepsFocus) { [weak self, weak from] surface in
                 if let surface, let from, let content = from.workspace { self?.returnFocus(of: surface, to: from.layoutPaneID, in: content) }; finished(surface)
             })
         }
