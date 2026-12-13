@@ -451,13 +451,19 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
             ("pull_request", "rename:cmux-tui/crates/cmux-tui-core/src/server/kick.rs:cmux-tui/crates/kick/src/k.rs",
              "true"),
         ]
-        spec_checks = (ROOT / "scripts/ci/spec_checks.py").read_text()
+        # The ci-stable version of the router imports this sibling even for `route`.
+        router_files = {
+            name: (ROOT / "scripts/ci" / name).read_bytes()
+            for name in ("spec_checks.py", "ci_process_tree.py")
+        }
         for event, changed, want in cases:
             with self.subTest(event=event, changed=changed), tempfile.TemporaryDirectory() as tmp:
                 git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
                 subprocess.run(["git", "init", "-q", tmp], check=True)
-                Path(tmp, "scripts/ci").mkdir(parents=True)
-                Path(tmp, "scripts/ci/spec_checks.py").write_text(spec_checks)
+                router_dir = Path(tmp, "scripts/ci")
+                router_dir.mkdir(parents=True)
+                for name, content in router_files.items():
+                    (router_dir / name).write_bytes(content)
                 moved = changed.split(":")[1:] if changed.startswith("rename:") else None
                 body = "".join(f"fn f{i}() {{}}\n" for i in range(40))
                 if moved:
