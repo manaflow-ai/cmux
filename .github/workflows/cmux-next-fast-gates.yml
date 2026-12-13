@@ -1563,7 +1563,16 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
           set -uo pipefail
-          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-compile-rust --wait 1200 --no-record 60 --queued-max 30)" || word=none
+          # A dispatch must leave most of its 1,200-second landing budget for the required merged-tree Actions
+          # fallback. Pull requests can wait for the controller's running compile; dispatches cannot, because a
+          # controller read that consumes the whole budget leaves no time to post the landing verdict.
+          controller_wait=1200
+          controller_down_after=60
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            controller_wait=180
+            controller_down_after=30
+          fi
+          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-compile-rust --wait "$controller_wait" --no-record 60 --down-after "$controller_down_after" --queued-max 30)" || word=none
           case "$word" in
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"
