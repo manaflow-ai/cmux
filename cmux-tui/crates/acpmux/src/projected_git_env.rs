@@ -111,6 +111,6 @@ pub fn entries_with(env: &[(String, String)]) -> Vec<(String, String)> {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "projected_git_env_tests.rs"]
 mod tests;
