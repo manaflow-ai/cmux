@@ -134,6 +134,21 @@ jobs:
           fetch-depth: 1
           ref: ${{ inputs.commit || github.sha }}
 
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (inputs.commit): read the pins (.node-version*) of this workflow's own commit. Before the lay
+      # step: a checkout after it would undo the lay for the steps that read scripts/ci
+      # (tests/test_ci_infra_overlay_steps.py).
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+
       # The seed step reads scripts/ci (media_pinned_zig.sh): lay the ci-stable copy first (RFD 0284).
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -150,19 +165,6 @@ jobs:
       # neither, so every seed failed at "the cmux-next web bundles need bun 1.4.4 or newer" (job 150504035209)
       # after ten minutes of Rust helpers. Same setup as reload-build.yml. Detector:
       # tests/test_ci_web_bundle_builders_set_up_bun.py.
-      # setup-node reads node-version-file from the workspace, whose root is another commit
-      # here (inputs.commit): read the pins (.node-version*) of this workflow's own commit.
-      - name: Check out the Node pins
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
-          sparse-checkout-cone-mode: false
-
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
