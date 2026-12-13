@@ -216,7 +216,7 @@ export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
     storedGibMonthUsd: 0.05,
     maxKeptMachines: 300,
     maxSnapshots: 300,
-    largestMachine: { vcpus: 32, memoryGib: 64 },
+    largestMachine: { vcpus: 16, memoryGib: 64 },
     maxDiskGib: 256,
   },
 ];
