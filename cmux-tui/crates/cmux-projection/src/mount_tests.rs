@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -824,7 +824,7 @@ fn git_status_on_a_projected_index_reads_no_worktree_bytes_under_the_projections
         let took = started.elapsed();
         assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
         assert_eq!(String::from_utf8_lossy(&status.stdout), "", "the projection is clean");
-        let reads = source.worktree_reads.load(std::sync::atomic::Ordering::Relaxed);
+        let reads = source.worktree_reads.load(Ordering::Relaxed);
         println!("git status {config:?}: {reads} worktree reads of {FILES} in {took:?}");
         mounted.unmount();
         Some(reads)

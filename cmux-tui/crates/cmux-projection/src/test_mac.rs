@@ -7,7 +7,10 @@ use std::fs;
 use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use crate::link::{Link, Source, answer_asks};
@@ -20,7 +23,7 @@ pub(crate) struct FolderMac {
     /// By manifest entry: the file's path and its size and mtime in the manifest.
     files: Vec<Option<(String, u64, i64)>>,
     /// Reads answered for files outside `.git/`: the worktree bytes the machine fetched.
-    pub(crate) worktree_reads: std::sync::atomic::AtomicUsize,
+    pub(crate) worktree_reads: AtomicUsize,
 }
 
 fn mtime_of(meta: &fs::Metadata) -> i64 {
@@ -91,7 +94,7 @@ impl Source for FolderMac {
             return Part::status(wire::REFUSED);
         };
         if !relative.starts_with(".git/") {
-            self.worktree_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.worktree_reads.fetch_add(1, Ordering::Relaxed);
         }
         let Ok(file) = fs::File::open(self.root.join(relative)) else {
             return Part::status(wire::FAILED);
