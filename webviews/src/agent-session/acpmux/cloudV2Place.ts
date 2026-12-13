@@ -8,7 +8,6 @@
 import { useSyncExternalStore } from "react";
 import type { OffloadKind } from "./environments";
 import type { MoveView, PlaceMode, PlaceState } from "./place/placeModel";
-import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /// A move the page runs for a chat, or its failed end (kept until the next move of that chat).
 export type CloudV2MoveNow = {
@@ -153,7 +152,7 @@ export function cloudV2PlaceState(
   const view = move ? cloudV2MoveView(session, move, cloudV2MoveReason(move), options.now ?? Date.now()) : undefined;
   if (chat?.onBridge) {
     const moved = chat.moved;
-    const modes: PlaceMode[] = moved ? ["local", "cloud", ...(options.lab ? (["auto"] as const) : [])] : [];
+    const modes: PlaceMode[] = [];
     const policy = moved ? POLICY_MODE[moved.policy] : "cloud";
     return {
       mode: policy === "auto" && !options.lab ? (moved?.place ?? "cloud") : policy,
@@ -168,7 +167,7 @@ export function cloudV2PlaceState(
     mode: "local",
     at: "local",
     ...(place?.cloudName ? { cloudName: place.cloudName } : {}),
-    modes: ["local", "cloud"],
+    modes: [],
     ...(view ? { move: view } : {}),
   };
 }
@@ -211,28 +210,13 @@ export function cloudV2PlaceOf(
 /// A place pick as the bridge's: Local brings the chat back, Cloud moves it, Auto is the moved chat's AutoCloud.
 /// False when Cloud v2 is off or the move is not its own; the caller then asks the app.
 export async function cloudV2SetMode(session: string, mode: PlaceMode): Promise<boolean> {
-  if (!releaseFlagOn("cloudRelease")) return false;
-  const v2 = cloudV2Mover();
-  if (!v2) return false;
-  if (mode === "auto") {
-    if (!chats.get(session)?.onBridge) return false;
-    await v2.policy(session, "auto");
-    return true;
-  }
-  const chat = chats.get(session);
-  // Leaving AutoCloud for a fixed place is the policy's; the bridge brings the chat back itself when it must.
-  if (chat?.onBridge && chat.moved?.policy === "auto") {
-    await v2.policy(session, mode === "local" ? "here" : "cloud");
-    if (mode === "local" || chat.moved.place === "cloud") return true;
-  }
-  return v2.move(mode === "cloud" ? "move" : "bringBack", session);
+  void session;
+  void mode;
+  return false;
 }
 
 /// Retry of the page's failed move; false when there is none (the app's Retry runs then).
 export async function cloudV2Retry(session: string): Promise<boolean> {
-  if (!releaseFlagOn("cloudRelease")) return false;
-  const v2 = cloudV2Mover();
-  const move = moves.get(session);
-  if (!v2 || move?.state !== "failed") return false;
-  return v2.move(move.kind, session);
+  void session;
+  return false;
 }

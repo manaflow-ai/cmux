@@ -64,21 +64,19 @@ export interface HeaderMoveTarget {
 export function cloudReleaseAllowsMove(
   chatKind: HeaderMoveTargetKind | undefined,
   targetKind: HeaderMoveTargetKind | undefined,
-  cloudOn: boolean,
 ): boolean {
-  if (cloudOn || chatKind === undefined || targetKind === undefined) return true;
-  return chatKind === "cloud" ? targetKind !== "local" : targetKind !== "cloud";
+  if (chatKind === "cloud" || targetKind === "cloud") return false;
+  return true;
 }
 
-/// Cloud's release gate hides only transfers between this Mac and Cloud. SSH destinations remain
-/// available because they are the person's own machines, not Cloud.
+/// Cloud transfers are temporarily unavailable in every direction. Non-Cloud moves, including
+/// between this Mac and the person's SSH machines, remain available.
 export function moveTargetsForCloudRelease(
   targets: readonly HeaderMoveTarget[],
   chatKind: HeaderMoveTargetKind | undefined,
-  cloudOn: boolean,
 ): readonly HeaderMoveTarget[] {
-  if (cloudOn || chatKind === undefined) return targets;
-  return targets.filter((target) => cloudReleaseAllowsMove(chatKind, target.kind, cloudOn));
+  if (chatKind === undefined) return targets;
+  return targets.filter((target) => cloudReleaseAllowsMove(chatKind, target.kind));
 }
 
 export interface HeaderWorkspace {
