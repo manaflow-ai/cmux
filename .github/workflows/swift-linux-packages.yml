@@ -614,7 +614,9 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       # The fleet route uses a sparse checkout; a fork's Mac runs select-ci-xcode.sh and swift test
       # on the whole tree (`/*`), never an empty branch that leaves only the lay action
-      # (tests/test_swift_linux_packages_checkout.py).
+      # (tests/test_swift_linux_packages_checkout.py). The list also names every local action this job uses
+      # (cache-restore, setup-cmux-tui-rust and its runner-cargo-home), so it holds them on either branch
+      # (tests/test_ci_sparse_checkout_imports.py reads the literal entries, not the expression).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
