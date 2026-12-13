@@ -2830,6 +2830,22 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertIn("cannot fetch", result.stderr)
             self.assertIn("no-such-origin.git", result.stderr)
 
+    def test_a_failed_merged_head_fetch_that_printed_nothing_still_says_cannot_fetch(self):
+        # 2026-12-13, #82237: with git silent (or only its forced-update notes), the grep that keeps git's reason
+        # found no line and exited 1 under pipefail, so the ERR trap's generic line replaced this refusal.
+        with tempfile.TemporaryDirectory() as directory:
+            shim = Path(directory) / "git"
+            shim.write_text("#!/bin/sh\n"
+                            "case \"$*\" in *fetch*refs/gh-merge-green/*) exit 128 ;; esac\n"
+                            f"exec {shutil.which('git')} \"$@\"\n")
+            shim.chmod(0o755)
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("not merged: cannot fetch", result.stderr)
+            self.assertNotIn("unexpected command failed", result.stderr)
+            self.assertIn("GH_MERGE_GREEN_REPO_DIR", result.stderr)
+
     def test_the_merged_head_refs_are_keyed_by_pull_request(self):
         # Parallel runs in one checkout (three merges at once, 2026-12-13) each wrote refs/gh-merge-green/head.
         with tempfile.TemporaryDirectory() as directory:
