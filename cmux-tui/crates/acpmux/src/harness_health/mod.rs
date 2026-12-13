@@ -729,8 +729,12 @@ impl HealthService {
             });
             let lookup = latest::lookup(row, codex_cli_ids.contains(&row.id));
             let url = settings.sources.as_ref().and_then(|s| latest::url(&lookup, s));
+            // With no sources (fetching is off: ACPMUX_HEALTH_FETCH=0, a test machine) a fresh
+            // saved answer stands, or no row is ever outdated; with sources, only an answer this
+            // lookup can ask again (a Codex row's channel may have moved).
+            let keep = url.is_some() || settings.sources.is_none();
             match (fresh, url) {
-                (Some(p), Some(_)) if !check_latest => {
+                (Some(p), _) if !check_latest && keep => {
                     row.latest = p.latest.clone();
                     row.latest_checked_at = p.latest_checked_at;
                 }

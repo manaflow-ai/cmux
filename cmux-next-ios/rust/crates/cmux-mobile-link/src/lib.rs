@@ -17,6 +17,7 @@
 //!   latency records and the person's report.
 
 pub mod api;
+pub mod bandwidth;
 pub mod build_space;
 pub mod class_queue;
 pub mod dial;
