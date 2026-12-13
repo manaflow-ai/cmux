@@ -281,9 +281,12 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # The canary runs from main's copy (GitHub reads pull_request_target from the default branch), so
+          # github.sha is main's tip; the trusted base is the PR's base commit on feat-cmux-next. Empty: github.sha.
+          ref: ${{ inputs.canary_head_sha != '' && github.event.pull_request.base.sha || '' }}
 
-      # The pre-merge canary only. The checkout above is the trusted base (pull_request_target runs the base's
-      # workflow at the base's commit). From the PR it takes data and guest payload, never runner code: the input
+      # The pre-merge canary only. The checkout above is the trusted base (the PR's base commit on feat-cmux-next,
+      # never the PR's head). From the PR it takes data and guest payload, never runner code: the input
       # lock (read by the base's lock.ts and lock test) and the files bake.ts writes into the builder VM, which
       # holds no key. Only regular files: a symlink would make the runner read its own files into the guest.
       # The local commit lets layers.ts (git ls-tree HEAD) key the layers on the PR's payload.
@@ -328,7 +331,7 @@ jobs:
             -m "image canary: PR #$PR payload at $HEAD_SHA"
           {
             echo "### Image canary: PR #$PR at \`$HEAD_SHA\`"
-            echo "Runner code is the base's (\`$GITHUB_SHA\`); the PR's payload files that differ from it:"
+            echo "Runner code is the base's (\`$(git rev-parse HEAD~1)\`); the PR's payload files that differ from it:"
             echo '```'
             git diff --stat HEAD~1 HEAD || true
             echo '```'

@@ -447,6 +447,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'"
         continue-on-error: true
+        timeout-minutes: 1
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1616,7 +1617,7 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.areas.outputs.strings == 'true'"
+        if: "steps.areas.outputs.strings == 'true' || steps.areas.outputs.clippy == 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
