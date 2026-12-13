@@ -164,6 +164,10 @@ HEAVY_GOMEMLIMIT = "6GiB"
 HEAVY_NODE_HEAP_MB = 4096
 # One type-aware check's peak (the type-aware lint, above): heavy_slots() starts one per this much free memory.
 HEAVY_PEAK_GIB = 9.0
+# macOS's free figure counts inactive pages and does not see swap or compressor pressure: a Mac deep in swap still
+# shows room. The free-memory gate also refuses at this much swap in use, or when the kernel's memory pressure level
+# (what memory_pressure prints) is not normal.
+HEAVY_SWAP_MAX_GIB = 2.0
 # The type-aware tools: `vp lint` and `vp check` (tsgolint, #27177). Started together with the other vp checks on a
 # 4 vCPU CI runner, the web lint took 185 to 698 s over four fast-gates dispatches and once outgrew the job's 15 min;
 # with them sharing heavy_slots() it took 99.9 and 135.8 s (#39782). The runner was not short of memory or CPU then
@@ -1321,6 +1325,37 @@ def vm_stat_available_gib(text: str) -> float | None:
     return pages * int(size.group(1)) / (1024 ** 3)
 
 
+def sysctl_text(name: str) -> str:
+    """`sysctl -n NAME` on macOS, or "" (not macOS, no sysctl, or it failed)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def swap_used_gib(text: str) -> float | None:
+    """Swap in use in GiB from `sysctl vm.swapusage` ("total = ...M  used = 6144.00M  free = ...M"), or None."""
+    found = re.search(r"used = ([0-9.]+)([KMG])", text)
+    if not found:
+        return None
+    return float(found.group(1)) / {"K": 1024 ** 2, "M": 1024, "G": 1}[found.group(2)]
+
+
+def mac_memory_pressure() -> str:
+    """Why this Mac has no room for the type-aware lint even when vm_stat shows free pages ("" when it has, or
+    nothing can be read): swap in use at HEAVY_SWAP_MAX_GIB or more, or a kernel memory pressure level other than
+    normal (1; 2 is warn, 4 critical)."""
+    swap = swap_used_gib(sysctl_text("vm.swapusage"))
+    if swap is not None and swap >= HEAVY_SWAP_MAX_GIB:
+        return f"swap in use {swap:.1f} GiB is at or over {HEAVY_SWAP_MAX_GIB:g} GiB"
+    level = sysctl_text("kern.memorystatus_vm_pressure_level")
+    if level.isdigit() and int(level) != 1:
+        return f"memory pressure is {({2: 'warn', 4: 'critical'}).get(int(level), level)}, not normal"
+    return ""
+
+
 def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float | None:
     """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); where there is no
     /proc/meminfo, macOS's vm_stat (vm_stat_available_gib()); None where none can be read."""
@@ -1521,10 +1556,15 @@ def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo", default_floor: 
         print(f"{mode}: {LOCAL_HEAVY_FREE_ENV}={raw!r} is not a number of GiB; type check left to CI.", file=sys.stderr)
         return False
     free = available_gib(meminfo)
-    if (free is None and not (default_floor is not None and not raw)) or (free is not None and free < floor):
+    # Unread memory stops only a floor the host named; the unset default (not raw) runs, as before.
+    if (free is None and raw) or (free is not None and free < floor):
         shown = "unknown" if free is None else f"{free:.1f} GiB"
         print(f"{mode}: free memory {shown} is under {floor:g} GiB; the type check and Oxlint are left to CI.",
               file=sys.stderr)
+        return False
+    pressure = mac_memory_pressure()
+    if pressure:
+        print(f"{mode}: {pressure}; the type check and Oxlint are left to CI.", file=sys.stderr)
         return False
     path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / HEAVY_LOCK
     try:
