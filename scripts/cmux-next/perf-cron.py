@@ -7092,7 +7092,7 @@ def result_refusal(state, value):
 def late_no_host(cur, part):
     """Whether PART is a Mac part the measurement in flight ended as no_host (no_host_for_tip) (pure). The controller
     keeps a batch it was asked for after the cron gives up on its host, and may run it elsewhere: 2026-12-13, tip
-    01b3712c's Mac parts were ended as no_host at 12:37Z, the batch ran on cmux18-bench from 13:20Z to 17:55Z, and
+    01b3712c's Mac parts were ended as no_host at 12:37Z, the batch ran on another bench host that afternoon, and
     every result was dropped as not to do, so tabs-keep-speed read no row since 12-08 while its part ran green. Such
     a result measured the part after all; result_refusal keeps it and the report stores it (reopen_late_no_host).
     Detector: LateNoHostResultTests in tests/test_perf_cron.py."""

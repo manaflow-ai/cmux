@@ -4898,8 +4898,8 @@ class NoHostTipTests(OneRunRule):
 
 class LateNoHostResultTests(unittest.TestCase):
     """2026-12-13: tip 01b3712c asked the controller for its Mac batch at 09:38Z. At 12:37Z no_host_for_tip ended every
-    Mac part still to do as no_host (cmux20-bench read unavailable), but the controller kept the batch and ran it on
-    cmux18-bench: tabs, switch, chat-anim and seven more finished between 13:20Z and 17:55Z, and result_refusal dropped
+    Mac part still to do as no_host, but the controller kept the batch and ran it on
+    another bench host: tabs, switch, chat-anim and seven more finished between 13:20Z and 17:55Z, and result_refusal dropped
     each one ("not for the measurement in flight") because no_host had taken it out of parts_todo. tabs-keep-speed had
     no row since 12-08 while its part ran green. A done result of a part the measurement in flight ended as no_host
     measured it after all: it is stored."""
