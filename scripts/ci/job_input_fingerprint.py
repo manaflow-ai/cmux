@@ -85,7 +85,7 @@ OPTIONAL = ("image",)
 MAC_COMMON = (
     "Packages", "vendor", ".xcode-version", ".gitmodules", "ghostty", "ghostty-next",
     WORKFLOW, ".github/actions", "scripts/cmux-next", "scripts/select-ci-xcode.sh",
-    "scripts/ci/xcode-pins.txt", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py",
+    "scripts/ci/xcode-pins.txt", "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py", "scripts/ci/select_package_tests.py",
     "scripts/ci/reset-stale-submodules.sh", "scripts/ci/owned_spm_scratch.py",
     "scripts/ci/e2e_warm_derived_data.py", "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     "scripts/ci/swiftpm_build_metrics.py", "scripts/ci/build_metrics.py",
@@ -222,7 +222,7 @@ JOBS = {
         inputs=(
             "cmux-tui",
             ".github/workflows/cmux-tui-build-package.yml",
-            "scripts/ci/job_input_fingerprint.py", "scripts/ci/job_reuse.py", "scripts/ci/cmux_next_route.py",
+            "scripts/ci/job_input_fingerprint.py", "scripts/ci/job_reuse.py", "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py",
             "scripts/ci", "scripts/cmux-next", "scripts/install-zig-ci.sh", "scripts/ghostty-zig-version.sh",
             "scripts/cmux-next/cmux-tui-tree-inputs.txt",
         ),
