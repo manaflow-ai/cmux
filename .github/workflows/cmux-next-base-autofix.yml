@@ -1505,12 +1505,12 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [[ -z "$(git status --porcelain)" ]]; then
+          if [[ -z "$(git status --porcelain --ignore-submodules=all -- . ':(exclude)scripts/ci')" ]]; then
             echo "The CI target graph is current at ${HEAD_SHA:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git add -A
+          git add -A -- . ':(exclude)scripts/ci'
           git commit --quiet -m "chore(next): base autofix at ${HEAD_SHA:0:12}" \
             -m "$(grep '^fixed: ' "$RUNNER_TEMP/graph.txt" | sed 's/^fixed: /- /')" \
             -m "scripts/cmux-next/base-autofix.sh: $RUN_URL"

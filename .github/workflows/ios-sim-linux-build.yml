@@ -84,6 +84,7 @@ jobs:
           path: fleet
           sparse-checkout: |
             .github/actions/fleet-client
+            .github/actions/ci-infra-lay
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/fleet_ios_build.py
             scripts/ci/deadline_http.py
