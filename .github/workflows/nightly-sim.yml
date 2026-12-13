@@ -43,10 +43,21 @@ jobs:
           # HEAD^1 of a pull request's merge commit is its base: the RC dry run chain's baseline, no fetch.
           fetch-depth: 2
 
+      # Use the PR's declared inputs before ci-stable can supply a missing helper.
+      - name: Replay Nightly preflight and runner picker from empty workspaces
+        timeout-minutes: 1
+        run: python3 -I tests/test_nightly_overlay_step_finds_its_script.py
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          path: scripts/ci
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
 
       - name: Set up Node (the decide harness)
         timeout-minutes: 3
@@ -63,16 +74,6 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_expr.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
-        with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Lint rules (script-before-checkout)
         run: python3 scripts/nightly-sim/test_lint.py
 
@@ -175,15 +176,3 @@ jobs:
       - name: Verify final DMG artifact demands the staple each mode promises (fake DMG)
         timeout-minutes: 3
         run: python3 tests/test_verify_final_dmg_staple_modes.py
-
-      # Detector: NIGHTLY's checked-in scripts exist, so a missing sync fails this pull request,
-      # not the next NIGHTLY. This check is local and deliberately makes no network request.
-      - name: The checked-in CI-scripts NIGHTLY reads exist
-        timeout-minutes: 3
-        run: |
-          set -euo pipefail
-          src=scripts/ci
-          [ -d "$src" ] || { echo "::error::$src is missing from the checked-in tree"; exit 1; }
-          files=$(git ls-files -- "$src/")
-          [ -n "$files" ] || { echo "::error::$src has no checked-in files"; exit 1; }
-          echo "checked-in scripts/ci tree exists"

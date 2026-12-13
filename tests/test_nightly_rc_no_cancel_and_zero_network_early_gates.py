@@ -146,6 +146,8 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             def run_local(extra_env: dict[str, str], label: str) -> tuple[subprocess.CompletedProcess, Path]:
                 ws = tmp / f"ws-{label}"
                 (ws / "scripts/ci").mkdir(parents=True)
+                helper = "scripts/ci-infra-local-overlay"
+                (ws / helper).write_bytes((ROOT / helper).read_bytes())
                 (ws / "scripts/ci/tool.py").write_text("in-tree\n")
                 rt = tmp / f"rt-{label}"
                 rt.mkdir()
@@ -154,6 +156,8 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
                     **os.environ,
                     "PATH": f"{bin_dir}:{os.environ['PATH']}",
                     "GITHUB_WORKSPACE": str(ws),
+                    "GITHUB_JOB": "decide",
+                    "GITHUB_REF": "refs/heads/nightly-next",
                     "RUNNER_TEMP": str(rt),
                     "RUNNER_TOOL_CACHE": str(tmp / f"tc-{label}"),
                     "CMUX_INFRA_LOCAL_DIR": str(tmp / f"host-{label}"),

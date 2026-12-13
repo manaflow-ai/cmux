@@ -3,17 +3,19 @@
 set -euo pipefail
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-local.XXXXXXXX") || exit 0
 trap 'rm -rf "$work"' EXIT
-find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune > "$work/checkouts" 2>/dev/null || exit 0
-[ -s "$work/checkouts" ] || { echo "cmux-infra local overlay: no scripts/ci checkout yet"; exit 0; }
-src="" sha="" how="" pin="${CI_INFRA_PIN:-}"
+src="" sha="" ref_sha="" how="" pin="${CI_INFRA_PIN:-}"
 if [[ -n "$pin" && ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
   echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0
 fi
 cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra"
 m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
+if [ -z "${GLAEDA_GIT_MIRROR_DIR:-}" ] && [ -e /var/lib/cmux-git/cmux.git/cmux-ready ] && [ ! -e /var/lib/cmux-git/repair ]; then
+  m=/var/lib/cmux-git/cmux.git
+fi
 if [[ "$pin" =~ ^[0-9a-f]{40}$ ]]; then
   if [ -f "$cache/$pin/.complete" ] && [ -d "$cache/$pin/scripts/ci" ]; then
     src="$cache/$pin/scripts/ci"; sha=$(cat "$cache/$pin/.cmux-infra-sha" 2>/dev/null || true); how="local tool-cache (pin)"
+    ref_sha=$pin
   fi
 else
   for base in "${CMUX_INFRA_LOCAL_DIR:-/Users/cmux/.local/share/cmux-infra/current}" /Users/Shared/cmux-build-fleet/cmux-infra/current; do
@@ -26,10 +28,11 @@ else
 fi
 if [ -z "$src" ]; then
   ref=refs/heads/ci-infra/stable; [[ "$pin" =~ ^[0-9a-f]{40}$ ]] && ref=$pin
-  if [ -d "$m" ] && git --git-dir="$m" cat-file -e "${ref}^{tree}" 2>/dev/null; then
+  if [ -d "$m" ] && mirror_sha=$(git --git-dir="$m" rev-parse --verify "$ref^{commit}" 2>/dev/null); then
     mkdir -p "$work/mirror"
-    if git --git-dir="$m" archive "$ref" scripts/ci 2>/dev/null | tar -x -C "$work/mirror" && [ -d "$work/mirror/scripts/ci" ]; then
-      src="$work/mirror/scripts/ci"; sha=$(git --git-dir="$m" show "$ref:.cmux-infra-sha" 2>/dev/null | tr -d '[:space:]' || true); how="local git mirror"
+    if git --git-dir="$m" archive "$mirror_sha" scripts/ci 2>/dev/null | tar -x -C "$work/mirror" && [ -d "$work/mirror/scripts/ci" ]; then
+      src="$work/mirror/scripts/ci"; sha=$(git --git-dir="$m" show "$mirror_sha:.cmux-infra-sha" 2>/dev/null | tr -d '[:space:]' || true); how="local git mirror"
+      ref_sha=$mirror_sha
     fi
   fi
 fi
@@ -42,15 +45,15 @@ if [ -z "$src" ] && [ -z "$pin" ] && [ -d "$cache" ]; then
   done
   if [ -n "$best" ]; then
     src="$best/scripts/ci"; sha=$(cat "$best/.cmux-infra-sha" 2>/dev/null || true); how="local tool-cache"
+    ref_sha=${best##*/}
   fi
 fi
 [ -n "$src" ] || { echo "cmux-infra local overlay: no local copy present; using in-tree scripts/ci (zero network)"; exit 0; }
-n=0
-while IFS= read -r d; do
-  hit=""
-  for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
-  [ -n "$hit" ] || continue
-  cp -R "$src/." "$d/" && n=$((n + 1)) || true
-done < "$work/checkouts"
+# The workflow runs this in the job's declared checkout, including a staged
+# preflight with no Git working tree.
+dest="$(dirname "${BASH_SOURCE[0]}")/ci"
+mkdir -p "$dest"
+cp -R "$src/." "$dest/"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
-echo "cmux-infra local overlay (${sha:+${sha:0:12}, }$how, zero network): laid over $n checkout(s)"
+[[ "$ref_sha" =~ ^[0-9a-f]{40}$ ]] && echo "CI_INFRA_REF_SHA=$ref_sha" >> "$GITHUB_ENV"
+echo "cmux-infra local overlay (${sha:+${sha:0:12}, }$how, zero network): laid over 1 checkout"

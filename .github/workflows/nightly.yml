@@ -275,8 +275,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ci=scripts/ci # fetched, not run here: the job has no checkout yet
-          files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" "$ci/nightly-steps/use-local-cmux-infra.sh" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
+          files=(scripts/ci-infra-local-overlay .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           linux=/var/lib/cmux-git/cmux.git
           if [ -e "$linux/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; then
@@ -299,8 +298,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
           sparse-checkout: |
-            /scripts/ci/nightly_runner_preflight.py
-            /scripts/ci/deadline_http.py
+            /scripts/ci-infra-local-overlay
             /.gitmodules
             /.github/macos-vm-pool.json
             /scripts/fuzz/macos-matrix/images.json
@@ -310,12 +308,18 @@ jobs:
         name: Use local cmux-infra scripts/ci (zero network)
         # Why: 2026-12-11-rc-no-cancel-zero-network-early-gates.md
         timeout-minutes: 2
-        working-directory: &ci-infra-scripts-local-working-directory ${{ github.workspace }}
-        shell: &ci-infra-scripts-local-shell bash
-        env: &ci-infra-scripts-local-env
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         # Why: docs/ci/nightly-workflow-notes/2026-12-13-overlay-step-finds-its-script.md
-        run: &ci-infra-scripts-local-run s=scripts/ci/nightly-steps/use-local-cmux-infra.sh; [ -f scripts/ci/nightly-steps/use-local-cmux-infra.sh ] || s=$(find . -maxdepth 6 -path "*/$s" -print -quit); if [ -n "$s" ]; then bash -e "$s"; else echo "cmux-infra local overlay, no copy of use-local-cmux-infra.sh in this job, in-tree scripts/ci"; fi
+        run: |
+          case "$GITHUB_JOB:$GITHUB_REF" in
+            runner-preflight:*) [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] || exit 0 ;;
+            pick-nightly-build-runner:refs/heads/nightly-next|pick-nightly-build-runner:refs/heads/rc/*) cd .publish-tooling ;;
+            pick-nightly-build-runner:*) exit 0 ;; # no checkout on this ref
+          esac
+          bash -e scripts/ci-infra-local-overlay
 
       - name: Every routing label has an online runner
         id: census
@@ -436,12 +440,6 @@ jobs:
 
       # Why: 2026-11-26-decide-check-out-the-next-decision-helper.md
       # Why: 2026-12-03-tui-client-mirror-action.md
-      - name: Use local cmux-infra scripts/ci before mirror checkout (zero network)
-        timeout-minutes: 2
-        working-directory: *ci-infra-scripts-local-working-directory
-        shell: *ci-infra-scripts-local-shell
-        env: *ci-infra-scripts-local-env
-        run: *ci-infra-scripts-local-run
       - &bring-mirror-checkout-action
         name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -479,6 +477,7 @@ jobs:
             /scripts/ci/nightly-steps/decide.cjs
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
+            /scripts/ci-infra-local-overlay
             /scripts/cmux-next/safe_storage_keys.py
             /scripts/ci/timeout.sh
             /.node-version
@@ -486,12 +485,6 @@ jobs:
             /.gitmodules
             /scripts/ci/
           keep-git: true
-      - name: Use local cmux-infra scripts/ci after mirror checkout (zero network)
-        timeout-minutes: 2
-        working-directory: *ci-infra-scripts-local-working-directory
-        shell: *ci-infra-scripts-local-shell
-        env: *ci-infra-scripts-local-env
-        run: *ci-infra-scripts-local-run
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
         uses: *a-checkout
@@ -508,6 +501,7 @@ jobs:
             /scripts/ci/nightly-steps/decide.cjs
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
+            /scripts/ci-infra-local-overlay
             /scripts/cmux-next/safe_storage_keys.py
             /scripts/ci/timeout.sh
             /.node-version
@@ -515,12 +509,7 @@ jobs:
             /.gitmodules
             /scripts/ci/
           sparse-checkout-cone-mode: false
-      - name: Use local cmux-infra scripts/ci after decision checkout (zero network)
-        timeout-minutes: 2
-        working-directory: *ci-infra-scripts-local-working-directory
-        shell: *ci-infra-scripts-local-shell
-        env: *ci-infra-scripts-local-env
-        run: *ci-infra-scripts-local-run
+      - *ci-infra-scripts-local
       - name: Hand this run's ci-infra/stable commit to later jobs
         id: ci-infra-ref
         # Why: 2026-12-11-one-ci-infra-ref-per-run.md (zero network: the fleet git mirror)
@@ -1461,7 +1450,10 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .publish-tooling
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            /scripts/ci-infra-local-overlay
+            /scripts/ci/language_boundaries.py
+          sparse-checkout-cone-mode: false
       - *ci-infra-scripts-local
 
       - name: Mint the owned-pool routing token
