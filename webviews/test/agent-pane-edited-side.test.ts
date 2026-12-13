@@ -181,6 +181,19 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
     expect(
       await card.locator(".acpmux-edited-stack").getByRole("button", { name: "Open in Changes", exact: true }).count(),
     ).toBe(diffs);
+    const closeAndCheckClip = async () => {
+      await card.locator(".acpmux-edited-head").click();
+      expect(await chevron.getAttribute("aria-expanded")).toBe("false");
+      await page.waitForFunction(() => {
+        const node = document.querySelector<HTMLElement>(".acpmux-edited .cv-anchored-collapse[data-fold-clip]");
+        return node !== null && getComputedStyle(node).contain.includes("paint");
+      });
+      await page.waitForFunction(() => !document.querySelector(".acpmux-edited-stack"));
+    };
+    await closeAndCheckClip();
+    await card.locator(".acpmux-edited-head").click();
+    await card.locator(".acpmux-edited-stack .cv-edit-diff").first().waitFor();
+    await closeAndCheckClip();
     await page.close();
   });
 });
