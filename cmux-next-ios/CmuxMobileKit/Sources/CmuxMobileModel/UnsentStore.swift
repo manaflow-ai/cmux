@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto  // swift-crypto, the Linux shape
+#endif
 import Foundation
 
 /// Messages the phone sent that the other side has not taken yet, kept on disk with their media,

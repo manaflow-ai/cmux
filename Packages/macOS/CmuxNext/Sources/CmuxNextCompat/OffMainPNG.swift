@@ -1,3 +1,4 @@
+#if canImport(ImageIO)  // CGImage and ImageIO are Apple only; the Linux shape has no PNG encode
 public import CoreGraphics
 public import Foundation
 import ImageIO
@@ -95,3 +96,4 @@ public final class PNGDataURLCache {
         return urls
     }
 }
+#endif

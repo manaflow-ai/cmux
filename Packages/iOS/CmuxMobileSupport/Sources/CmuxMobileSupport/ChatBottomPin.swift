@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
+#else
+public import Foundation  // Linux: Foundation declares CGFloat
+#endif
 
 /// The rule every iOS chat transcript keeps with its composer (I36, Aziz 2026-12-03): "no matter
 /// where the viewport is, the bottom of the live viewport must stay pinned to the composer bar and
