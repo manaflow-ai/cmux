@@ -67,7 +67,7 @@ import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
-import { isThought, isQuietThought, thoughtDuration } from "./thoughts";
+import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
 import { SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
@@ -1144,8 +1144,7 @@ const wentOn = (row: AcpmuxRow) =>
 /// A call or a thought with text: the model answering (a late result held for an unseen call is not).
 const spoke = (item: AcpmuxActivity) => (item.tool ? !item.tool.awaitingCall : /\S/.test(item.text ?? ""));
 function modelSpoke(rows: readonly AcpmuxRow[], from: number, to: number) {
-  for (let at = from; at < to; at += 1)
-    if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
+  for (let at = from; at < to; at += 1) if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
   return false;
 }
 
@@ -5147,8 +5146,11 @@ function latestRunSteps(
     // A thought that is the run's first step waits out its first chunks (FIRST_THOUGHT_MS, by their
     // own times): its run arrives with the Working line (`shapeLiveTurn`) and the reply's last text,
     // and both rows landing in one frame moved rows above by 29 px (test/turn-transition-jumps.test.ts
-    // burst-thought). One step later it arrives alone.
-    (steps(false).length > 0 || (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS);
+    // burst-thought). One step later it arrives alone. A single-chunk structured thought summary
+    // (Gemini's `**Heading**` emitted in one chunk, duration 0) arrives complete and draws at once.
+    (steps(false).length > 0 ||
+      (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS ||
+      (thoughtDuration(tail) === 0 && hasThoughtHeading(tail.text)));
   return steps(thinking);
 }
 

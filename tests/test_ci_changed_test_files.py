@@ -19,9 +19,8 @@ import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "scripts" / "ci"
-spec = importlib.util.spec_from_file_location("changed_test_files", HERE / "changed_test_files.py")
-ctf = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ctf)
+sys.path.insert(0, os.path.dirname(str(HERE / "changed_test_files.py")))
+import changed_test_files as ctf  # by name: one module object per file (tests/test_script_module_loads.py)
 spec = importlib.util.spec_from_file_location("changed_test_files_replay", HERE / "changed_test_files_replay.py")
 replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)
@@ -39,7 +38,10 @@ THIS_REPO: dict = {
     "workflow": ".github/workflows/changed-tests.yml",
     "needles": [
         "python3 scripts/ci/changed_test_files.py < \"$RUNNER_TEMP/changed-tests-paths\" | tee -a \"$GITHUB_OUTPUT\"",
-        "python3 scripts/ci/changed_test_files.py --timeout 1500 --run \"${files[@]}\"",
+        # --base HEAD^1: a failed changed file is run again at the merge parent, and a red it shares test for test is
+        # the base's, not counted. Base pushes never run this workflow, so no base verdict exists for the land judge
+        # to compare with; without it a base red in a changed file stops the PR (cmux#81615, 2026-12-12).
+        "python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run \"${files[@]}\"",
         "python3 tests/test_ci_changed_test_files.py",
     ],
 }

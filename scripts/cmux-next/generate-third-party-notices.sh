@@ -228,15 +228,21 @@ if [[ "$WRITE_TREES" == 1 ]]; then
       --prefix none -f '{p}' "${packages[@]}") > "$TREES/$id.txt"
     echo "cargo tree $id: $(sort -u "$TREES/$id.txt" | wc -l | tr -d ' ') lines"
   }
-  cargo_tree rust-cmux-cli "$tui_src/cmux-tui" cmux-tui acpmux
-  cargo_tree rust-cmux-app-host "$tui_src/cmux-tui" cmux-app-host
-  cargo_tree rust-cmux-browser-host "$tui_src/cmux-tui" cmux-browser-host
-  cargo_tree rust-cmux-agent-screen-detection "$asd_src" cmux-agent-screen-detection
-  cargo_tree rust-cmux-cloud "$tui_src/first-party-apps/cloud/server" cmux-cloud
-  cargo_tree rust-cmux-diff-sidecar "$local_src/Native/DiffSidecar" cmux-diff-sidecar
-  cargo_tree rust-optchat-chief "$local_src/Native/OptChat/optchat-chief" optchat-chief
-  cargo_tree rust-mobile-host "$local_src/cmux-next-ios/rust" cmux-mobile-host
-  cargo_tree rust-cmux-remote-browser-host "$rbh_src/$rbh_crate" cmux-remote-browser-host
+  tree_pids=()
+  cargo_tree rust-cmux-cli "$tui_src/cmux-tui" cmux-tui acpmux & tree_pids+=($!)
+  cargo_tree rust-cmux-app-host "$tui_src/cmux-tui" cmux-app-host & tree_pids+=($!)
+  cargo_tree rust-cmux-browser-host "$tui_src/cmux-tui" cmux-browser-host & tree_pids+=($!)
+  cargo_tree rust-cmux-agent-screen-detection "$asd_src" cmux-agent-screen-detection & tree_pids+=($!)
+  cargo_tree rust-cmux-cloud "$tui_src/first-party-apps/cloud/server" cmux-cloud & tree_pids+=($!)
+  cargo_tree rust-cmux-diff-sidecar "$local_src/Native/DiffSidecar" cmux-diff-sidecar & tree_pids+=($!)
+  cargo_tree rust-optchat-chief "$local_src/Native/OptChat/optchat-chief" optchat-chief & tree_pids+=($!)
+  cargo_tree rust-mobile-host "$local_src/cmux-next-ios/rust" cmux-mobile-host & tree_pids+=($!)
+  cargo_tree rust-cmux-remote-browser-host "$rbh_src/$rbh_crate" cmux-remote-browser-host & tree_pids+=($!)
+  tree_fail=0
+  for pid in "${tree_pids[@]}"; do
+    wait "$pid" || tree_fail=1
+  done
+  (( tree_fail == 0 )) || exit 1
 fi
 
 python3 "$NOTICES/fetch_crates.py" --cache "$CACHE" \
@@ -268,47 +274,53 @@ vm_cli_args=()
 if [[ -d "$tui_src/workers/cmux-vm/cli" ]]; then
   vm_cli_args=(--workspace "$tui_src/workers/cmux-vm/cli" --first-party 'workers/cmux-vm/cli/crates/*')
 fi
+section_pids=()
 section rust-cmux-cli "Rust crates: cmux CLI and daemon (bin/cmux)" \
   --lock "$tui_src/cmux-tui/Cargo.lock" --lock-label "cmux-tui/Cargo.lock $tui_label" \
   --root cmux-tui --root acpmux --workspace "$tui_src/cmux-tui" --repo-root "$tui_src" \
   --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' --first-party 'cmux-tui/bindings/examples/*' \
-  --first-party 'first-party-apps/cloud/server' ${vm_cli_args[@]+"${vm_cli_args[@]}"}
+  --first-party 'first-party-apps/cloud/server' ${vm_cli_args[@]+"${vm_cli_args[@]}"} & section_pids+=($!)
 section rust-cmux-app-host "Rust crates: app host (bin/cmux-app-host)" \
   --lock "$tui_src/cmux-tui/Cargo.lock" --lock-label "cmux-tui/Cargo.lock $tui_label" \
   --root cmux-app-host --workspace "$tui_src/cmux-tui" --repo-root "$tui_src" \
-  --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
+  --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' & section_pids+=($!)
 section rust-cmux-browser-host "Rust crates: browser host (bin/cmux-browser-host)" \
   --lock "$tui_src/cmux-tui/Cargo.lock" --lock-label "cmux-tui/Cargo.lock $tui_label" \
   --root cmux-browser-host --workspace "$tui_src/cmux-tui" --repo-root "$tui_src" \
-  --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
+  --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' & section_pids+=($!)
 section rust-cmux-agent-screen-detection "Rust crates: agent screen-detection plugin (bin/cmux-agent-screen-detection)" \
   --lock "$asd_src/Cargo.lock" --lock-label "$asd_rel/Cargo.lock $tui_label" \
   --root cmux-agent-screen-detection --workspace "$asd_src" --repo-root "$tui_src" \
-  --first-party 'cmux-tui/bindings/*' --first-party 'cmux-tui/bindings/examples/*'
+  --first-party 'cmux-tui/bindings/*' --first-party 'cmux-tui/bindings/examples/*' & section_pids+=($!)
 section rust-cmux-cloud "Rust crates: Cloud app server (bin/cmux-cloud)" \
   --lock "$tui_src/first-party-apps/cloud/server/Cargo.lock" --lock-label "first-party-apps/cloud/server/Cargo.lock $tui_label" \
   --root cmux-cloud --workspace "$tui_src/first-party-apps/cloud/server" --workspace "$tui_src/cmux-tui" --repo-root "$tui_src" \
-  --first-party 'first-party-apps/cloud/server' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
+  --first-party 'first-party-apps/cloud/server' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' & section_pids+=($!)
 section rust-cmux-diff-sidecar "Rust crates: diff viewer sidecar (bin/cmux-diff-sidecar)" \
   --lock "$local_src/Native/DiffSidecar/Cargo.lock" --lock-label "Native/DiffSidecar/Cargo.lock$local_label" \
   --root cmux-diff-sidecar --workspace "$local_src/Native/DiffSidecar" --repo-root "$local_src" \
   --first-party 'Native/DiffSidecar' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' \
-  --source-tag "$local_ref"
+  --source-tag "$local_ref" & section_pids+=($!)
 section rust-optchat-chief "Rust crates: Home Chief brain host (bin/optchat-chief, cmux-next nightly)" \
   --lock "$local_src/Native/OptChat/optchat-chief/Cargo.lock" --lock-label "Native/OptChat/optchat-chief/Cargo.lock$local_label" \
   --root optchat-chief --workspace "$local_src/Native/OptChat/optchat-chief" --workspace "$local_src/Native/OptChat/optchat-core" --workspace "$local_src/Native/OptChat/optchat-host" --workspace "$local_src/cmux-tui" --repo-root "$local_src" \
   --first-party 'Native/OptChat/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' \
-  --source-tag "$local_ref"
+  --source-tag "$local_ref" & section_pids+=($!)
 section rust-mobile-host "Rust crates: iPhone connection host (bin/cmux-mobile-host)" \
   --lock "$local_src/cmux-next-ios/rust/Cargo.lock" --lock-label "cmux-next-ios/rust/Cargo.lock$local_label" \
   --root cmux-mobile-host --workspace "$local_src/cmux-next-ios/rust" --workspace "$local_src/cmux-tui" --repo-root "$local_src" \
   --first-party 'cmux-next-ios/rust/crates/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' \
-  --source-tag "$local_ref"
+  --source-tag "$local_ref" & section_pids+=($!)
 section rust-cmux-remote-browser-host "Rust crates: remote browser host (Helpers/cmux-remote-browser-host.app)" \
   --lock "$rbh_src/$rbh_crate/Cargo.lock" --lock-label "$rbh_crate/Cargo.lock at ${rbh_rev:0:11} (the pinned binary's source)" \
   --root cmux-remote-browser-host --workspace "$rbh_src/$rbh_crate" --repo-root "$rbh_src" \
-  --first-party 'cmux-tui/crates/*' --source-tag "$rbh_ref"
-python3 "$ROOT/scripts/cmux-next/notices/ghostty_themes_notice.py" --root "$ROOT" --out "$work/ghostty-themes.md"
+  --first-party 'cmux-tui/crates/*' --source-tag "$rbh_ref" & section_pids+=($!)
+python3 "$ROOT/scripts/cmux-next/notices/ghostty_themes_notice.py" --root "$ROOT" --out "$work/ghostty-themes.md" & section_pids+=($!)
+section_fail=0
+for pid in "${section_pids[@]}"; do
+  wait "$pid" || section_fail=1
+done
+(( section_fail == 0 )) || exit 1
 # CMUX_NOTICES_OUT (tree mode only): write the notices there instead of the checkout's file. nightly-next-one generates
 # them in the background while the Release build copies the committed file (app-third-party-notices.sh generate).
 OUT_FILE="$ROOT/THIRD_PARTY_LICENSES.md"
