@@ -24,7 +24,8 @@ import {
   playTurnEnd,
   settleTurnEnd,
 } from "../conversation/turnEndFold";
-import { BeforeCommit, type TurnRows } from "./useListFolds";
+import { BeforeCommit } from "./BeforeCommit";
+import type { TurnRows } from "./useListFolds";
 import { type VirtualItem } from "@tanstack/react-virtual";
 import { experimentArm } from "../../../experiments/experiment";
 import { followShownScrollerFade, SHOWN_INK_PROPERTIES } from "../../../scrollers";
