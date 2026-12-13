@@ -32,6 +32,14 @@ VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
 
 
+def with_default_manifest_name(run: str) -> str:
+    """A publish step names its manifest `$manifest_file`, set from MANIFEST_FILENAME (an RC publish's
+    own name, #80541) or manifest.json. Expand it as bash does off an RC publish: manifest.json."""
+    if 'manifest_file="${MANIFEST_FILENAME:-manifest.json}"' not in run:
+        return run
+    return run.replace("${manifest_file}", "manifest.json").replace("$manifest_file", "manifest.json")
+
+
 class FakeResponse:
     def __init__(self, body: dict[str, object]) -> None:
         self.body = json.dumps(body).encode("utf-8")
@@ -163,7 +171,7 @@ class VerifyPublishedManifestTests(TestCase):
             run = step.get("run")
             if not isinstance(run, str) or "--machine-manifest" not in run:
                 continue
-            run = run.replace("\\\n", " ")
+            run = with_default_manifest_name(run).replace("\\\n", " ")
             run = re.sub(
                 r"\$\{CMUX_TUI_DARWIN_X86_64:\+([^}]*)\}",
                 lambda match: match.group(1) if intel_mac else "",
@@ -604,9 +612,9 @@ class VerifyPublishedManifestTests(TestCase):
 
         upload_run = steps[upload]["run"]
         self.assertNotIn("cmux-tui/latest", upload_run)
-        before_upload_run = steps[before_upload]["run"]
-        before_latest_run = steps[before_latest]["run"]
-        after_publish_run = steps[after_publish]["run"]
+        before_upload_run = with_default_manifest_name(steps[before_upload]["run"])
+        before_latest_run = with_default_manifest_name(steps[before_latest]["run"])
+        after_publish_run = with_default_manifest_name(steps[after_publish]["run"])
         self.assertIn(f"cmux-tui/$GITHUB_SHA/manifest.json", after_publish_run)
         self.assertIn("cmux-tui/latest/manifest.json?verify=$GITHUB_SHA", after_publish_run)
         self.assertIn("--artifact-directory assets/cmux-tui", before_upload_run)

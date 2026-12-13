@@ -48,15 +48,37 @@ def submodules(root: Path) -> list[str]:
     return re.findall(r"^\s*path\s*=\s*(\S+)\s*$", text, re.M)
 
 
-def needed_submodules(guard: str, root: Path = ROOT) -> list[str]:
-    """The submodules GUARD spells a file in whose work tree is not checked out here."""
-    try:
-        text = VAR_PREFIX.sub(" ", (root / guard).read_text(encoding="utf-8", errors="replace"))
-    except OSError:
-        return []
-    spelled_paths = {m.group(1) for m in PATH.finditer(text)}
+# A reader that reads a submodule's work tree through data (toolchain_notices.py: toolchains.json names
+# ghostty-next, so no path spells ghostty-next/build.zig.zon) says so in its source: `# reads-submodule: NAME`.
+# A guard that reaches it (through the files it spells, `reads`) gets the submodule too. Without it,
+# tests/test_app_bundle_license_compliance.sh reached toolchain_notices.py check-repo with ghostty-next empty and
+# failed "ghostty-next/build.zig.zon: missing" on every pull request that selected it (base 2026-12-10).
+READS_SUBMODULE = re.compile(r"^\s*#\s*reads-submodule:\s*(\S+)", re.M)
+
+
+def submodules_read(guard: str, root: Path = ROOT, closure: set[str] | None = None) -> set[str]:
+    """The submodules GUARD reads: one the guard or a shell file it reaches spells a path in, or one a file it
+    reaches declares (READS_SUBMODULE)."""
+    subs = submodules(root)
+    closure = reads(root).get(guard, {guard}) if closure is None else closure
+    wanted: set[str] = set()
+    for path in closure | {guard}:
+        try:
+            text = (root / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        wanted.update(sub for sub in READS_SUBMODULE.findall(text) if sub in subs)
+        if path == guard or path.endswith(FOLLOWED):
+            spelled_paths = {m.group(1) for m in PATH.finditer(VAR_PREFIX.sub(" ", text))}
+            wanted.update(sub for sub in subs if any(p.startswith(sub + "/") for p in spelled_paths))
+    return wanted
+
+
+def needed_submodules(guard: str, root: Path = ROOT, closure: set[str] | None = None) -> list[str]:
+    """The submodules GUARD reads (submodules_read) whose work tree is not checked out here."""
+    wanted = submodules_read(guard, root, closure)
     return [sub for sub in submodules(root)
-            if any(p.startswith(sub + "/") for p in spelled_paths) and not any((root / sub).iterdir() if (root / sub).is_dir() else [])]
+            if sub in wanted and not any((root / sub).iterdir() if (root / sub).is_dir() else [])]
 
 
 # One guard may not eat the step: a hang fails that guard, and the rest still run.
@@ -161,10 +183,11 @@ def main(argv: list[str]) -> int:
     if args.list:
         return 0
     status = 0
+    closures = reads(ROOT) if chosen else {}
     for guard, _ in chosen:
         print(f"::group::{guard}", flush=True)
         code = 0
-        for sub in needed_submodules(guard):
+        for sub in needed_submodules(guard, ROOT, closures.get(guard)):
             print(f"{guard} reads the {sub} submodule: bash scripts/ci/init-submodule.sh {sub}", flush=True)
             code = code or subprocess.run(["bash", "scripts/ci/init-submodule.sh", sub], cwd=ROOT).returncode
         try:

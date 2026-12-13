@@ -1,0 +1,21 @@
+{
+  "id": "terminal-first-open-rows",
+  "title": "A terminal tab's first open claims the page's settled rows: a grid the page asks for while its attach is on its way reaches the Mac, so a full-screen app (Claude Code) fills the page down to the key row with the keyboard down, light and dark, on the first tab, the next tab in the strip and back",
+  "source": [
+    "regression:terminal-first-open-rows",
+    "aziz:2026-12-12"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/DaemonTerminalAttachSizeRaceTests"
+  ],
+  "ui": [
+    "TerminalFirstOpenRowsUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalGridSizing.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MockMacPane.swift",
+    "cmux-next-ios/UITests/TerminalFirstOpenRowsUITests.swift"
+  ]
+}

@@ -170,7 +170,7 @@ cmux35. `pick` prefers a free slot, then one already on the branch, then the low
   cache) idle over `LOOP_TRY_KEEP_H` hours (default 24) and not running.
 - **Base snapshots**: the newest per seat stays.
 - **A failed tip** is not retried until the tip moves.
-- **Floor**: under `LOOP_DISK_FLOOR_GB` free (default 60) after trimming, keep-warm builds nothing, appends a
+- **Floor**: under `LOOP_DISK_FLOOR_GB` free (default 60) after trimming, keep-warm warns and still builds (it holds a start back only under `LOOP_DISK_STOP_GB`), appends a
   row to `~/Library/Caches/cmux-warm/disk-alarm.jsonl` and logs `DISK ALARM`; `loop status --json` carries
   `disk: {free_gb, floor_gb, low}`.
 
@@ -179,6 +179,12 @@ cmux35. `pick` prefers a free slot, then one already on the branch, then the low
 Builds run under `nice -n 10` (`LOOP_BACKGROUND=1` adds `taskpolicy -b`), xcodebuild with `-jobs` and
 cargo with `-j` set to the slot's `--cores` (default 6). The side instance opens `--parked` on the
 slot user's own GUI session, never the person's screens.
+
+A Mac under glaeda's host reservation marker (`/Users/Shared/cmux-build-fleet/reservation.json`,
+`glaeda-reservation/v1`, written by `glaeda-mini-fleet reserve` or a fleet lease) starts no build no one waits on:
+keep-warm and the after-release move to the base skip it, and `prebuild` (or `push --owner prebuild`) exits 7. A
+lease and a person's push still build. A marker that cannot be read counts as held, as in the build fleet's reader.
+Keep-warm still frees idle or lapsed leases and quits unused apps there.
 
 ## Measured
 

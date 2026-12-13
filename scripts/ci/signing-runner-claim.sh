@@ -4,7 +4,7 @@
 # A signing job puts the Developer ID certificate in a per-job temporary
 # keychain (scripts/ci/signing-keychain.sh). On an ephemeral runner (Blacksmith,
 # GitHub-hosted) nothing else ever runs on the machine. On an owned Mac
-# (a glaeda runner on a fleet mini) the job must hold the whole mini:
+# (a glaeda runner on a fleet mini) the job must hold the signing slot (glaeda SIGNING_SLOT: the per-Mac signer token plus its cores/RAM):
 # glaeda's job-started hook gives the signing jobs the exclusive class (every
 # capacity unit and both fast tokens) and writes GLAEDA_JOB_CLAIM=exclusive to
 # $GITHUB_ENV. This step fails the job, before any secret is read, on an owned
@@ -39,10 +39,10 @@ fi
 
 # "reserved" is nightly-next-one's class (glaeda#3258): its own capacity units, while the compile-only guest runs beside it.
 if [ "${GLAEDA_JOB_CLAIM:-}" != "exclusive" ] && [ "${GLAEDA_JOB_CLAIM:-}" != "reserved" ]; then
-  echo "::error title=Signing runner::This owned Mac ($owned) did not give the job the whole mini (GLAEDA_JOB_CLAIM='${GLAEDA_JOB_CLAIM:-}'). A signing job never runs beside another job; this run's Blacksmith job signs instead."
+  echo "::error title=Signing runner::This owned Mac ($owned) did not give the job its signing slot (GLAEDA_JOB_CLAIM='${GLAEDA_JOB_CLAIM:-}'). A signing job never runs without the signer token; this run's Blacksmith job signs instead."
   exit 1
 fi
 # A leftover is a keychain whose job is over: its lease's holder is gone, or, with no lease, it is older than any
 # signing job runs. Another live job's keychain is never touched (KEYCHAIN_LEASE; run 48218940652).
 cmux_signing_keychain_sweep "$KEYCHAIN_DIR" "$SECURITY_TOOL"
-echo "Signing runner: ${RUNNER_NAME:-this runner} holds the whole mini (GLAEDA_JOB_CLAIM=exclusive); no other job runs here until this one ends."
+echo "Signing runner: ${RUNNER_NAME:-this runner} holds the signing slot (GLAEDA_JOB_CLAIM=exclusive); no other signing or untrusted job runs here until this one ends."

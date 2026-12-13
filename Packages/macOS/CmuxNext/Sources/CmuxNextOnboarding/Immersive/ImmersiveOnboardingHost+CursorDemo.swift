@@ -104,33 +104,33 @@ extension ImmersiveOnboardingHostImpl {
             if let rowFocus = await self.queryElementCenter("rowFocus", in: targetTabID) {
                 let targetPt = (x: rowFocus.x, y: min(rowFocus.y, vp.h - 36))
                 self.sendCursorStep(action: "move", target: targetTabID, x: targetPt.x, y: targetPt.y)
-                await OnboardingClock.pause(milliseconds: 380)
+                await OnboardingClock.pause(milliseconds: 230)
                 guard !Task.isCancelled else { return }
 
                 onClick?()
                 self.sendCursorStep(action: "click", target: targetTabID, x: targetPt.x, y: targetPt.y)
                 await self.runPageStep("window.__cuToggleFocus && window.__cuToggleFocus();", in: targetTabID)
-                await OnboardingClock.pause(milliseconds: 340)
+                await OnboardingClock.pause(milliseconds: 180)
                 guard !Task.isCancelled else { return }
             }
 
             if let rowMotion = await self.queryElementCenter("rowMotion", in: targetTabID) {
                 let targetPt = (x: rowMotion.x, y: min(rowMotion.y, vp.h - 36))
                 self.sendCursorStep(action: "move", target: targetTabID, x: targetPt.x, y: targetPt.y)
-                await OnboardingClock.pause(milliseconds: 340)
+                await OnboardingClock.pause(milliseconds: 200)
                 guard !Task.isCancelled else { return }
 
                 onClick?()
                 self.sendCursorStep(action: "click", target: targetTabID, x: targetPt.x, y: targetPt.y)
                 await self.runPageStep("window.__cuToggleMotion && window.__cuToggleMotion();", in: targetTabID)
-                await OnboardingClock.pause(milliseconds: 380)
+                await OnboardingClock.pause(milliseconds: 250)
                 guard !Task.isCancelled else { return }
             }
 
             if let verify = await self.queryElementCenter("verifyBtn", in: targetTabID) {
                 let targetPt = (x: verify.x, y: min(verify.y, vp.h - 24))
                 self.sendCursorStep(action: "move", target: targetTabID, x: targetPt.x, y: targetPt.y)
-                await OnboardingClock.pause(milliseconds: 420)
+                await OnboardingClock.pause(milliseconds: 440)
                 guard !Task.isCancelled else { return }
 
                 onClick?()

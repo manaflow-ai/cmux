@@ -308,6 +308,8 @@ bool NavigationViolatesGuard(int browser_id, const std::string& url);
 bool NavigationRefusedForAgent(int browser_id, const std::string& url);
 // True when browser_id is agent-driven (guard bit 4).
 bool BrowserIsAgentDriven(int browser_id);
+// Copies opener's navigation guard onto a newly created child browser synchronously before OnBeforeBrowse.
+bool InheritNavigationGuard(int child_id, int opener_id);
 void ForgetNavigationGuard(int browser_id);
 // True when url is the sign-in callback of browser_id (cmux_shim_set_auth_callback).
 bool NavigationIsAuthCallback(int browser_id, const std::string& url);
@@ -347,6 +349,8 @@ void NoteUnmatchedTab(int browser);
 // open the noted tab `browser_id` belongs to, by its opener and URL now, with
 // that popup's features and URL; 0 when it was not noted or none matches.
 int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string* url);
+// Non-destructively finds the opener of a noted tab's pending link open for `url`.
+int PeekUnmatchedLinkOpenOpener(int browser_id, const std::string& url);
 // Chromium commands that would open a window of Chromium's own.
 bool IsWindowCommand(int command_id);
 // Chromium's own page zoom commands (IDC_ZOOM_PLUS, _NORMAL, _MINUS).

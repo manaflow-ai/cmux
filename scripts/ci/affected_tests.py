@@ -416,7 +416,8 @@ def everything_reasons(files: list[str], focused: dict, workspaces: set[str] = f
     reasons += [f"{p}: decides or runs the selection" for p in files if p in SELF_INPUTS]
     # An unmapped webviews path (a fixture, a baseline, a build script) runs every webviews test instead.
     # A path in a planned Cargo workspace (cmux-next-ios/rust/...) is that workspace's tests.
-    reasons += [f"{p}: no rule maps it to tests" for p in focused.get("unmapped", []) if not p.startswith(focused_tests.WEB)
+    reasons += [f"{p}: no rule maps it to tests" for p in focused.get("unmapped", [])
+                if not p.startswith((focused_tests.WEB, WEB_APP))
                 and not any(p.startswith(w + "/") for w in workspaces)]
     return reasons
 

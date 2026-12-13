@@ -17,7 +17,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-import r2_cas
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import r2_cas  # noqa: E402
 
 
 GUARD = Path(__file__).with_name("nightly-next-guard.py")
@@ -28,6 +29,8 @@ PUBLIC_STATUS_INTERVAL = 300
 PUBLIC_MAX_JOB_PAGES = 3
 PUBLIC_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "requested", "pending"}
+# The signer job of a run: while the reservation is unadopted (job_id None), its end ends the run's claim.
+SIGNER_JOB = "nightly-next-one"
 CONCLUSIONS = {
     "action_required", "cancelled", "failure", "neutral", "skipped", "stale",
     "startup_failure", "success", "timed_out",
@@ -86,11 +89,25 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def public_owner_response(path):
-    request = urllib.request.Request(
-        f"{PUBLIC_API}/{path}",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "nightly-signer-admission"},
-    )
+def job_token():
+    """The job's GitHub token when its step passes one (GH_TOKEN or GITHUB_TOKEN), else ''."""
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def public_owner_response(path, *, token=None):
+    # The job's token, sent only to the fixed api.github.com origin with redirects refused: the anonymous budget is
+    # 60 calls an hour per runner IP, shared by every job on the host (2026-12-10: 4 of 60 left during the
+    # 3422f101ec28 stall). A token GitHub refuses (401/403) falls back to one anonymous read.
+    if token is None:
+        token = job_token()
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "nightly-signer-admission"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{PUBLIC_API}/{path}", headers=headers)
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=5) as response:
             body = response.read(PUBLIC_MAX_RESPONSE_BYTES + 1)
@@ -99,6 +116,8 @@ def public_owner_response(path):
             return json.loads(body), response.headers.get("Link", "")
     except urllib.error.HTTPError as error:
         error.close()
+        if token and error.code in (401, 403):
+            return public_owner_response(path, token="")
         raise AdmissionError(f"Public GitHub owner status returned HTTP {error.code}") from error
     except (OSError, ValueError, http.client.HTTPException) as error:
         raise AdmissionError("Cannot read the exact public GitHub reservation owner") from error
@@ -131,6 +150,30 @@ def public_terminal(owner):
         return None
 
 
+def unadopted_signer_ended(attempt_path, owner, read_api):
+    """True when the run that reserved this source (job_id None: its signer never adopted it) has a signer job
+    that already ended: refused, failed, cancelled or skipped. The run stays live for minutes after (other jobs, the
+    release-unadopted job), but it builds nothing, so the reservation is finished, not building.
+
+    2026-12-10, source 3422f101ec28: owner run 48591556095's signer was refused at 16:55:32 by SIGNING_PACK ("waits
+    for this mini to drain") and released only at 16:56:52; run 48597550271's admission at 16:56:07 saw the run live,
+    ended as a duplicate, and nobody built the source until 17:38Z. An unreadable jobs list keeps the run's status."""
+    try:
+        pages = read_api(f"{attempt_path}/jobs?per_page=100", paginate=True)
+        signers = [
+            job for page in pages for job in page["jobs"]
+            if isinstance(job, dict) and job.get("name") == SIGNER_JOB
+        ]
+    except (AdmissionError, KeyError, TypeError):
+        return False
+    return (
+        len(signers) == 1
+        and signers[0].get("run_id") == owner.run_id
+        and signers[0].get("status") == "completed"
+        and signers[0].get("conclusion") in CONCLUSIONS
+    )
+
+
 def exact_status(repos_path, api_url, owner, *, read_api=github_json):
     attempt_path = f"{repos_path}/actions/runs/{owner.run_id}/attempts/{owner.attempt}"
     if owner.job_id is None:
@@ -143,6 +186,11 @@ def exact_status(repos_path, api_url, owner, *, read_api=github_json):
             or entry["run_attempt"] != owner.attempt
         ):
             raise AdmissionError("GitHub returned a different workflow run attempt")
+        if (
+            entry.get("status") in ACTIVE_STATUSES and entry.get("conclusion") is None
+            and unadopted_signer_ended(attempt_path, owner, read_api)
+        ):
+            return True
     else:
         # Actions jobs can be pinned to an attempt, and their check URL maps
         # directly to job.check_run_id without assuming equal numeric IDs.

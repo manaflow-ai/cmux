@@ -34,6 +34,7 @@ import {
   fallbackThemeName,
   terminalThemeColors,
 } from "../themeDefaults";
+import { namesForSide } from "../themeSides";
 import { formatThemeSpec, parseThemeSpec, themeFor, type ThemeSpec } from "../themeSpec";
 import { AccentPicker } from "./AccentPicker";
 import { ScopeOverrides } from "./ScopeOverrides";
@@ -257,10 +258,16 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   };
   const paired = spec?.kind === "pair";
   const current = (side: "light" | "dark") => (spec ? themeFor(spec, side, fallbackName) : null);
-  const picker = (id: string, value: string | null, onPick: (name: string | null) => void | Promise<unknown>) => (
+  // A side's picker lists that side's schemes only (themeSides.ts); the single picker lists all.
+  const picker = (
+    id: string,
+    value: string | null,
+    onPick: (name: string | null) => void | Promise<unknown>,
+    side?: "light" | "dark",
+  ) => (
     <ThemePicker
       value={value}
-      names={names}
+      names={side ? namesForSide(names, side) : names}
       colors={colors}
       labelId={id}
       disabled={disabled}
@@ -362,7 +369,7 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
                     title={side === "light" ? t("settingsPage.theme.light") : t("settingsPage.theme.dark")}
                     menu={themeMenu}
                   >
-                    {picker(ids[side], current(side), pickSide(side))}
+                    {picker(ids[side], current(side), pickSide(side), side)}
                   </StudioRow>
                 ))
               ) : (
