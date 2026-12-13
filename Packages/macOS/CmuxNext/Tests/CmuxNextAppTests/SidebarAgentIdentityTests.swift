@@ -42,6 +42,24 @@ struct SidebarAgentIdentityTests {
         #expect(abs(title.frame.minX - SidebarStyle.leadingTextX(leading: inset)) < 0.5)
     }
 
+    @Test func aPriorityRowShowsTheMachineMarkAndNamesItsSource() throws {
+        let row = priorityRow(SidebarPriorityEntry(id: "chat", title: "Fix the build", project: "cmux",
+                                                   machine: "gpu-box", state: .working(since: nil)))
+        let title = try #require(row.subviews.compactMap { $0 as? ChromeLabel }.first { $0.stringValue == "Fix the build" })
+        let machineMark = try #require(row.subviews.compactMap { $0 as? DecorativeImageView }.first {
+            !$0.isHidden && $0.frame.minX > title.frame.maxX && !$0.frame.isEmpty
+        })
+        #expect(machineMark.image != nil, "a remote Priority row draws a machine mark")
+        let place = try #require(row.subviews.compactMap { $0 as? ChromeLabel }.first { $0.stringValue.contains("gpu-box") })
+        #expect(place.stringValue == "gpu-box · cmux")
+        #expect(row.accessibilityLabel()?.contains("gpu-box") == true, "VoiceOver names the source machine")
+
+        row.configure(SidebarPriorityEntry(id: "chat", title: "Fix the build", project: "cmux", state: .idle))
+        row.layoutSubtreeIfNeeded()
+        #expect(row.subviews.compactMap { $0 as? DecorativeImageView }.filter { !$0.isHidden && !$0.frame.isEmpty }.count == 1,
+                "reusing a local row clears the remote machine mark")
+    }
+
     /// A harness id is not a brand id: `codex` draws the OpenAI mark only after the catalog maps it, so a raw
     /// `codex` reached the rows as no brand and drew the generic glyph beside Claude's mark.
     @Test func codexAndClaudeSessionsResolveToTheirOwnMarks() throws {

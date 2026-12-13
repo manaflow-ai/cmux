@@ -396,6 +396,8 @@ export type PromptDelivery = {
 export type QueuedPrompt = {
   id: string;
   prompt: string;
+  /// Only the queue listing's one-line preview has arrived for this prompt.
+  previewOnly?: true;
   next?: boolean;
   sending?: boolean;
   images?: QueuedPromptImage[];
@@ -1778,6 +1780,12 @@ export type AcpmuxSnapshot = {
    * the prompt index completed with none). Short chats start at the top instead of anchoring to the foot.
    */
   noOlderTurns?: boolean;
+  /**
+   * True when older history pages in as whole-turn windows (the daemon offers `turn-window-v1`, direct.ts
+   * `pagesByTurnWindow`): the room above the rows covers the next window only, not the whole chat. Absent with
+   * an older daemon, which keeps the `beforeSeq` page and the whole-chat scrollbar.
+   */
+  turnWindowHistory?: boolean;
   /**
    * Prompts older than the held rows, from acpmux's prompt index (one read at open): the thread rail lays
    * out every turn from the first frame, and later pages fill in instead of adding ticks. Each is a `user`

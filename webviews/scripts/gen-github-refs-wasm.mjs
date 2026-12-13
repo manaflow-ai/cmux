@@ -7,6 +7,9 @@
 // "github-refs-wasm"): postinstall, typecheck, build, the test preload and build-web-bundles.sh run
 // this first. It is skipped when the file's `source` line matches the crate's sources, so a warm run
 // costs one hash of a few files. Needs cargo; adds the wasm32-unknown-unknown target when rustup
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: cmux-tui/crates/cmux-github-refs cmux-tui/rust-toolchain.toml
 // lacks it. --best-effort (postinstall) warns instead of failing, a missing crate included.
 //
 // The crate builds alone, from a standalone copy of its manifest under the target dir, never through the
@@ -163,7 +166,9 @@ function moduleText(key, wasm) {
 // wasm module. Anything else is refused, so a bad or foreign copy can never put code in the page.
 function valid(key, text) {
   if (typeof text !== "string") return false;
-  const m = text.match(/^([^\n]*\n)\/\/ source ([0-9a-f]{16})\nexport const GITHUB_REFS_WASM =\n {2}"([A-Za-z0-9+/]+={0,2})";\n$/);
+  const m = text.match(
+    /^([^\n]*\n)\/\/ source ([0-9a-f]{16})\nexport const GITHUB_REFS_WASM =\n {2}"([A-Za-z0-9+/]+={0,2})";\n$/,
+  );
   if (!m || m[1] !== HEADER || m[2] !== key) return false;
   const wasm = Buffer.from(m[3], "base64");
   return wasm.length > 8 && wasm.subarray(0, 4).equals(Buffer.from([0, 0x61, 0x73, 0x6d]));
@@ -211,7 +216,9 @@ function remember(key, text) {
   try {
     write(join(cacheDir, `${key}.ts`), text);
   } catch (error) {
-    console.warn(`gen-github-refs-wasm: could not cache ${key} in ${cacheDir}: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(
+      `gen-github-refs-wasm: could not cache ${key} in ${cacheDir}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }
 
@@ -269,6 +276,7 @@ if (process.argv.includes("--print-key")) {
 const current = existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`;
 if (!current) {
   try {
+    if (key instanceof Error) throw key;
     let text = fromCache(key);
     if (!text) {
       text = (await fromPublished(key)) || build(key);
