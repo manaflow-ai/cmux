@@ -55,12 +55,116 @@ class DottedNames(unittest.TestCase):
             'let script = "scripts/nightly-sim/sim.py"\n',
             'let script = "sim.py"\n',
             'run("nightly-sim/sim")\n',
-            'run("sim", "--stream")\n',
+            'run("scripts/nightly-sim/sim", "--stream")\n',
         ):
             with self.subTest(text=text):
                 areas, why = self.walk({SWIFT: text})
                 self.assertIsNone(areas, why)
                 self.assertTrue(any(SWIFT in reason for reason in why), why)
+
+    def test_a_swift_bare_word_does_not_name_a_script_with_an_extension(self):
+        # cmux#81709: Swift files under Packages/ use `sim` as a variable, in prose and as an argument; a Swift
+        # source runs sim.py only by its file name or a path, as an extensionless script is matched only by path.
+        for text in (
+            'ForEach(sims) { sim in Text(sim["name"]) }\n',
+            '.state(SimStreamStateUpdate(status: .deviceUnavailable, detail: "sim shut down"))\n',
+            'try CmxIrohResourceID("panel:sim:3")\n',
+            'run("sim", "--stream")\n',
+        ):
+            with self.subTest(text=text):
+                areas, why = self.walk({SWIFT: text})
+                self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_localization_catalog_does_not_name_the_script(self):
+        # CmuxNextPhone/Localizable.xcstrings: Turkish "simülatör" ends the stem at a letter outside [A-Za-z0-9_-].
+        catalog = '{"strings": {"x": {"localizations": {"tr": {"stringUnit": {"value": "simülatör sim"}}}}}}\n'
+        for path in ("Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Localizable.xcstrings", "Resources/en.lproj/Main.strings"):
+            with self.subTest(path=path):
+                areas, why = self.walk({path: catalog})
+                self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_typescript_bare_word_does_not_name_a_script_with_an_extension(self):
+        # backend/packages/ownership/scripts/export-mirror-vectors.ts uses `sim` as an identifier.
+        areas, why = self.walk({"backend/packages/ownership/scripts/export-mirror-vectors.ts": "const sim = vectors.map((v) => v);\nwrite(sim);\n"})
+        self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_shell_variable_does_not_name_a_script_with_an_extension(self):
+        # cmux-next-ios/scripts/switch.sh: `sim` is a variable and a flag value.
+        text = 'sim="" device=""\n[[ -n "$sim" ]] && xcrun simctl openurl "$sim" "$link"\n'
+        areas, why = self.walk({"cmux-next-ios/scripts/switch.sh": text})
+        self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_toml_or_json_word_does_not_name_a_script_with_an_extension(self):
+        for path, text in (
+            ("cmux-tui/crates/cmux-duress/scenarios/steady-rtt-echo.toml", 'mode = "sim"\n'),
+            ("cmux-tui/build-support/notices/target_cfg.json", '{"features": ["sim"]}\n'),
+            ("scripts/ci/receipt-inputs/static-checks.txt", "* names cmux-tui/crates/acpmux/tests/sim\n"),
+            ("cmux-tui/crates/acpmux/Cargo.toml",
+             '[features]\nsim = []\n\n[[test]]\nname = "sim"\npath = "tests/sim.rs"\nrequired-features = ["sim"]\n'),
+        ):
+            with self.subTest(path=path):
+                areas, why = self.walk({path: text})
+                self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_name_that_reaches_another_file_of_that_name_does_not_name_the_script(self):
+        # cmux#81709: both reach cmux-next-ios/verify/e2e/sim.py, not scripts/nightly-sim/sim.py.
+        other = {"cmux-next-ios/verify/e2e/sim.py": "class Sim: pass\n"}
+        for path, text in (
+            ("cmux-next-ios/verify/agentqa/aq.py",
+             'E2E = "verify/e2e"\nimport sys\nsys.path.insert(0, E2E)\n\ndef _sim():\n    from sim import Sim\n    return Sim()\n'),
+            ("cmux-next-ios/verify/alignment/run.sh",
+             'scp -q "$repo"/cmux-next-ios/verify/e2e/{sim.py,journey.py} "$HOST":tools/\n'),
+        ):
+            with self.subTest(path=path):
+                areas, why = self.walk({**other, path: text})
+                self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_relative_import_of_another_file_of_that_stem_does_not_name_the_script(self):
+        # cmux#81709: webviews/src/swipeNavigation/install.ts imports "./probe", its sibling probe.ts.
+        areas, why = self.walk({
+            "webviews/src/swipeNavigation/probe.ts": "export const keepsSwipe = () => true;\n",
+            "webviews/src/swipeNavigation/install.ts": 'import { keepsSwipe } from "./sim";\n',
+            "webviews/src/swipeNavigation/sim.ts": "export const keepsSwipe = () => true;\n",
+        })
+        self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_an_import_after_a_sibling_that_reaches_another_file_does_not_name_the_script(self):
+        # cmux#81709: verify/termqa/q11.py imports tq (which adds verify/e2e to sys.path), then sim.
+        areas, why = self.walk({
+            "cmux-next-ios/verify/e2e/sim.py": "class Sim: pass\n",
+            "cmux-next-ios/verify/termqa/tq.py": 'import sys\nsys.path.insert(0, "../e2e")\n',
+            "cmux-next-ios/verify/termqa/q11.py": "import tq\nfrom sim import Sim as _Sim\n",
+        })
+        self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_an_import_from_a_path_outside_the_checkout_does_not_name_the_script(self):
+        path = "cmux-next-ios/verify/imsg-replies/threads/run1.py"
+        areas, why = self.walk({path: "import sys; sys.path.insert(0,'/tmp/imsg-parity/tools'); from sim import *\n"})
+        self.assertEqual(areas, module.NO_AREAS, why)
+        # A computed sys.path entry may be the script's own directory: still reached.
+        areas, why = self.walk({path: "import sys; sys.path.insert(0, HERE); from sim import *\n"})
+        self.assertNotEqual(areas, module.NO_AREAS, why)
+
+    def test_an_import_with_no_other_file_of_that_name_still_reaches_the_script(self):
+        areas, why = self.walk({"cmux-next-ios/verify/agentqa/aq.py": "from sim import Sim\n"})
+        self.assertNotEqual(areas, module.NO_AREAS, why)
+
+    def test_a_python_string_word_does_not_name_a_script_with_an_extension(self):
+        # cmux#81709: cmux-tui/scripts/test_check_resource_api_boundary.py names a `sim` cargo feature in a string.
+        areas, why = self.walk({"cmux-tui/scripts/test_check_resource_api_boundary.py":
+                                'FEATURES = ["sim"]\nARGS = ["cargo", "test", "--features", "sim"]\n'})
+        self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_python_variable_does_not_name_the_script(self):
+        # cmux-next-ios/scripts/handoff_receipt.py: `sim` is a local variable.
+        text = 'sim = m.get("simulator") if isinstance(m.get("simulator"), dict) else {}\nprint(sim.get("status"))\n'
+        areas, why = self.walk({"cmux-next-ios/scripts/handoff_receipt.py": text})
+        self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_a_minified_vendored_bundle_does_not_name_the_script(self):
+        # Resources/markdown-viewer/mermaid.min.js: minified identifiers include `sim`.
+        areas, why = self.walk({"Resources/markdown-viewer/mermaid.min.js": 'var sim=function(t){return t};sim("x");\n'})
+        self.assertEqual(areas, module.NO_AREAS, why)
 
     def test_the_strip_keeps_script_extensions_and_paths(self):
         strip = module._without_dotted_uses

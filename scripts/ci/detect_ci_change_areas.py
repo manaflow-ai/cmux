@@ -713,6 +713,16 @@ def referrer_role(path: str) -> Optional[str]:
         # An ignore list names paths, never runs them: .gitignore names scripts/ci/reach_map.py's build output,
         # which made scripts/ci/owned_build_state.py every area.
         return "data"
+    if path.endswith(_MINIFIED_SUFFIXES):
+        # A minified vendored bundle is third-party code shipped as a file; it runs nothing of this repository:
+        # Resources/markdown-viewer/mermaid.min.js holds `sim` as an identifier, which made scripts/ci/owned_build_state.py
+        # every area once the Swift and catalog hits were gone (cmux#81709, 2026-12-13).
+        return "data"
+    if path.endswith(_LOCALIZATION_SUFFIXES):
+        # A localization catalog holds UI strings, never runs anything: CmuxNextPhone/Localizable.xcstrings' Turkish
+        # "simülatör" read as naming scripts/nightly-sim/sim.py, which made scripts/ci/owned_build_state.py every area
+        # (cmux#81709, 2026-12-12).
+        return "data"
     if path.startswith("ci/steps.d/") and path.endswith(".reads"):
         # A step's generated input list (#75289: `inputs_from`, from the crate graph): paths and prose, never run. Its
         # header names cmux-next-member-tests.sh, which made that script, and every helper it reaches, every area.
@@ -1119,6 +1129,34 @@ def _names(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])", _without_comments(text)))
 
 
+# Localization catalogs: UI strings, never run (referrer_role answers "data").
+_LOCALIZATION_SUFFIXES = (".xcstrings", ".strings", ".stringsdict")
+# Minified vendored bundles (mermaid.min.js): third-party code, never a run of a repository script.
+_MINIFIED_SUFFIXES = (".min.js", ".min.mjs", ".min.cjs")
+
+
+def _names_script_file(text: str, token: str, suffixes: set[str], directories: Optional[set[str]] = None) -> bool:
+    """Whether `text` names the script `token` is the stem of as a file: `token.py` (any of its `suffixes`) or a
+    path ending in `/token`. A Swift source can run a script only by its file name or path; the bare stem there is
+    a word (`sim` is a variable, a log key, "sim shut down"), the way an extensionless script's bare name already
+    is (cmux#81709: about ten Swift files under Packages/ name `sim`, which made scripts/ci/owned_build_state.py,
+    which reaches scripts/nightly-sim/sim.py, every area)."""
+    if any(_names(text, f"{token}{suffix}") for suffix in suffixes):
+        return True
+    if ".py" in suffixes and re.search(rf"-m\s+(?:[A-Za-z0-9_]+\.)*{re.escape(token)}(?![A-Za-z0-9_-])", text):
+        # `python3 -m scripts.ci.owned_build_state` runs it as a module.
+        return True
+    # A path to another file of that stem (Cargo.toml's `path = "tests/sim.rs"`, cmux#81709) is not this script; its
+    # own suffixes matched above.
+    # With the script's `directories` known, a path names it only through that directory or `./`
+    # (receipt-inputs/static-checks.txt names cmux-tui/crates/acpmux/tests/sim, which is not scripts/nightly-sim/sim).
+    directory = (
+        rf"(?:(?<![A-Za-z0-9_-])\.|(?<![A-Za-z0-9_.-])(?:{'|'.join(re.escape(d) for d in sorted(directories))}))"
+        if directories and "" not in directories else ""
+    )
+    return bool(re.search(rf"{directory}/{re.escape(token)}(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])", text))
+
+
 def _without_dotted_uses(text: str, token: str) -> str:
     """`text` without `token.member` where the member is no script extension: a dotted name (a log key, a
     member access) in a Swift, Rust or JavaScript source, not the script `token` is the stem of. The script
@@ -1177,6 +1215,130 @@ def _assertion_only_strings(tree: ast.AST) -> set[int]:
 # "scripts/ci/pr_router.json", which is no run of pr_router.py. The walk took it for one, reached
 # cmux-next-compile-preflight.yml's web job and made scripts/ci/owned_build_state.py every area.
 _OTHER_FILE_SUFFIX_LOOKAHEAD = r"(?!\.(?:json|jsonl|toml|ya?ml|md|txt|lock|csv|reads)(?![A-Za-z0-9_-]))"
+
+
+def _reaches_directory(referrer: str, text: str, script: str) -> bool:
+    """Whether `referrer` sits in `script`'s directory or names that directory (a sys.path entry, a path)."""
+    directory = Path(script).parent
+    if str(directory) in ("", ".") or Path(referrer).parent == directory:
+        return True
+    return bool(re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(directory.name)}(?![A-Za-z0-9_-])", text))
+
+
+@lru_cache(maxsize=256)
+def _same_stem_files(root: Path, stem: str) -> tuple[str, ...]:
+    """Files named `stem` or `stem.<any suffix>`: what a bare stem may resolve to (a Python module, a TypeScript
+    `./probe` import of webviews/src/swipeNavigation/probe.ts, a shell `./sim`)."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "--",
+             f":(glob)**/{stem}", f":(glob)**/{stem}.*"],
+            capture_output=True, text=True, timeout=30, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    return tuple(line for line in out.splitlines() if line)
+
+
+def _python_imports_or_names_file(text: str, token: str, suffixes: set[str], directories: set[str]) -> bool:
+    """Whether Python source imports `token` (`import token`, `from token import`, `from pkg.token import`,
+    `import_module("token")`) or names the script as a file or path (_names_script_file). A string holding the bare
+    word is no run of a script that has an extension: cmux-tui/scripts/test_check_resource_api_boundary.py names a
+    `sim` feature (cmux#81709). Unparsable source is True, so the walk keeps failing open."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == token or alias.name.split(".")[0] == token
+                                                for alias in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and (
+                (node.module and token in node.module.split("."))
+                or any(alias.name == token for alias in node.names)):
+            return True
+        if (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str) and node.args[0].value.split(".")[-1] == token
+                and ((isinstance(node.func, ast.Attribute) and node.func.attr in ("import_module", "run_module"))
+                     or (isinstance(node.func, ast.Name) and node.func.id in ("__import__", "import_module", "run_module")))):
+            return True
+    return _names_script_file(_without_comments(text), token, suffixes, directories or None)
+
+
+def _sys_path_only_outside_the_repository(text: str) -> bool:
+    """Whether every `sys.path.insert`/`sys.path.append` in Python source adds an absolute path or a `~` path given
+    as a literal (a directory outside the checkout), and there is at least one. Anything else (no change, a computed
+    path, an unparsable file) is False, so the walk keeps failing open."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return False
+    added: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("insert", "append", "extend")
+                and isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "path"
+                and isinstance(node.func.value.value, ast.Name) and node.func.value.value.id == "sys"):
+            if node.func.attr == "extend" or not node.args:
+                return False
+            added.append(node.args[-1])
+    return bool(added) and all(
+        isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith(("/", "~"))
+        for arg in added
+    )
+
+
+def _reaches_script(root: Path, referrer: str, text: str, scripts: Optional[set[str]]) -> bool:
+    """False when `referrer` names a script's stem but reaches another file of the same name instead: it sits in that
+    file's directory or names it, and reaches none of `scripts` that way. cmux-next-ios/verify/agentqa/aq.py's
+    `from sim import Sim` (with verify/e2e on sys.path) and verify/alignment/run.sh's `verify/e2e/{sim.py,...}` are
+    cmux-next-ios/verify/e2e/sim.py, not scripts/nightly-sim/sim.py (cmux#81709). With no other file of that name
+    the answer stays True, so the walk keeps failing open."""
+    if not scripts:
+        return True
+    if any(_reaches_directory(referrer, text, script) for script in scripts):
+        return True
+    if referrer.endswith(".py") and _sys_path_only_outside_the_repository(text):
+        # cmux-next-ios/verify/imsg-replies/threads/run1.py: `sys.path.insert(0,'/tmp/imsg-parity/tools'); from sim
+        # import *` imports a copy outside the checkout, never scripts/nightly-sim/sim.py (cmux#81709).
+        return False
+    others = [
+        other for script in scripts for other in _same_stem_files(root, Path(script).stem)
+        if other not in scripts and Path(other).parent not in {Path(s).parent for s in scripts}
+    ]
+    if not others:
+        return True
+    if any(_reaches_directory(referrer, text, other) for other in others):
+        return False
+    if referrer.endswith(".py"):
+        # A sibling module it imports first may put the other file's directory on sys.path: verify/termqa/q11.py
+        # runs `import tq` (which adds verify/e2e) before `from sim import Sim` (cmux#81709). One level, read as data.
+        for sibling in _imported_siblings(root, referrer, text):
+            try:
+                sibling_text = (root / sibling).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if (not any(_reaches_directory(sibling, sibling_text, script) for script in scripts)
+                    and any(_reaches_directory(sibling, sibling_text, other) for other in others)):
+                return False
+    return True
+
+
+def _imported_siblings(root: Path, referrer: str, text: str) -> list[str]:
+    """The modules in `referrer`'s own directory that it imports by a bare name."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return []
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names if "." not in alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level and "." not in node.module:
+            names.append(node.module)
+    directory = Path(referrer).parent
+    return [str(directory / f"{name}.py") for name in dict.fromkeys(names)
+            if (root / directory / f"{name}.py").is_file() and str(directory / f"{name}.py") != referrer]
 
 
 def _python_names(text: str, token: str, *, imports_only: bool = False, modules_only: bool = False,
@@ -1412,6 +1574,16 @@ def ci_helper_areas(
     visited_tokens: set[str] = set()
     visited_files = {path}
     tokens = [Path(path).stem]
+    # The extensions of the scripts each token is the stem of: a Swift source names such a script only as a file
+    # (_names_script_file).
+    script_suffixes: dict[str, set[str]] = {}
+    if Path(path).suffix:
+        script_suffixes.setdefault(Path(path).stem, set()).add(Path(path).suffix)
+    # The files each token is the stem of: Python imports a bare stem from the importer's directory or a directory it
+    # puts on sys.path, a shell script by a path (_reaches_script).
+    script_paths: dict[str, set[str]] = {}
+    if Path(path).suffix:
+        script_paths.setdefault(Path(path).stem, set()).add(path)
     # Stems of tests/ helper modules (tests/real_git.py): Python imports them by
     # stem, anything else runs them by file name, so a Rust test's own
     # `fn real_git()` does not reach tests/real_git.py.
@@ -1471,6 +1643,12 @@ def ci_helper_areas(
                 )
                 if named is False or (named is None and not _names(text, token)):
                     continue
+                if (referrer.endswith(".py") and token in script_suffixes
+                        and not _python_imports_or_names_file(text, token, script_suffixes[token],
+                                                              {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    continue
+                if referrer.endswith(".py") and not _reaches_script(root, referrer, text, script_paths.get(token)):
+                    continue
             elif not referrer.startswith("tests/") and referrer.endswith(_HASH_COMMENT_SUFFIXES):
                 try:
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
@@ -1478,12 +1656,58 @@ def ci_helper_areas(
                     return every_area(f"could not read {referrer}")
                 if not _names(text, token):
                     continue
+                # A shell script runs a script with an extension by its file name or a path; the bare stem there is a
+                # variable or a flag value (cmux-next-ios/scripts/switch.sh: `sim=""`, `"$sim"`; cmux#81709).
+                if (referrer.endswith((".sh", ".bash", ".zsh")) and token in script_suffixes
+                        and not _names_script_file(_without_comments(text), token, script_suffixes[token],
+                                             {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    continue
+            elif referrer.endswith(".py"):
+                # Any other Python source names a script only by importing it or in a string (a path it runs): a
+                # variable is no use of it. cmux-next-ios/scripts/handoff_receipt.py's `sim = m.get("simulator")`
+                # made scripts/ci/owned_build_state.py every area (cmux#81709, 2026-12-13).
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                named = _python_names(text, token)
+                if named is False or (named is None and not _names(text, token)):
+                    continue
+                if (token in script_suffixes
+                        and not _python_imports_or_names_file(text, token, script_suffixes[token],
+                                                              {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    continue
+                if not _reaches_script(root, referrer, text, script_paths.get(token)):
+                    continue
             elif referrer.endswith(_SLASH_COMMENT_SUFFIXES):
                 try:
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return every_area(f"could not read {referrer}")
-                if not _names(_without_dotted_uses(_without_slash_comments(text), token), token):
+                code = _without_dotted_uses(_without_slash_comments(text), token)
+                if not _names(code, token):
+                    continue
+                # Swift, TypeScript, JavaScript, Rust and Go run a script with an extension only by its file name or a
+                # path; a bare stem there is an identifier (export-mirror-vectors.ts and the Swift sources name `sim`).
+                if (token in script_suffixes
+                        and not _names_script_file(code, token, script_suffixes[token],
+                                             {Path(p).parent.name for p in script_paths.get(token, ())})):
+                    continue
+            if token in script_suffixes and not referrer.endswith(".py"):
+                # Outside Python (which imports by stem, read above), a script that has an extension runs only by its
+                # file name, a path or `-m pkg.stem`: the bare stem is a word. cmux#81709 met `sim` as a variable or a word
+                # in Swift, TypeScript, minified JavaScript, shell, TOML and JSON before sim.py was ever named.
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                # Only `#`-comment sources drop comments here; elsewhere a `#` may sit inside a string that names it.
+                if referrer.endswith(_HASH_COMMENT_SUFFIXES):
+                    text = _without_comments(text)
+                if not _names_script_file(text, token, script_suffixes[token],
+                                             {Path(p).parent.name for p in script_paths.get(token, ())}):
+                    continue
+                if not _reaches_script(root, referrer, text, script_paths.get(token)):
                     continue
             tui_areas = cmux_tui_source_areas(referrer) if role is None else None
             if tui_areas is not None:
@@ -1579,6 +1803,10 @@ def ci_helper_areas(
                                 # manual-lane test nothing runs or imports is (#79936's
                                 # scripts/run_ci_linux_split_tests.sh made every helper its tests reach every area).
                                 continue
+                            if Path(runner).suffix:
+                                script_suffixes.setdefault(Path(runner).stem, set()).add(Path(runner).suffix)
+                            if Path(runner).suffix:
+                                script_paths.setdefault(Path(runner).stem, set()).add(runner)
                             tokens.append(Path(runner).stem)
                         continue
                 return every_area(f"{referrer} names {token} and runs outside the Linux guards")
@@ -1587,6 +1815,10 @@ def ci_helper_areas(
                 # one (scripts/git-hooks/post-merge) only by its path, because its bare name is a word other files
                 # use: cmux-tui's github_cli.rs names post-merge, which made scripts/ci/owned_build_state.py every
                 # area.
+                if Path(referrer).suffix:
+                    script_suffixes.setdefault(Path(referrer).stem, set()).add(Path(referrer).suffix)
+                if Path(referrer).suffix:
+                    script_paths.setdefault(Path(referrer).stem, set()).add(referrer)
                 tokens.append(Path(referrer).stem if Path(referrer).suffix else referrer)
                 continue
             return every_area(f"{referrer} names {token}")

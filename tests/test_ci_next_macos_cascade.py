@@ -6,7 +6,9 @@ and the janitor's queued counts and waits; the workflow's runs-on reads its outp
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
+import functools
 import importlib.util
 import contextlib
 import io
@@ -73,6 +75,16 @@ def load(name: str):
     return importlib.import_module(name)
 
 
+@functools.lru_cache(maxsize=16)
+def _parse_workflow(text: str):
+    return yaml.safe_load(text)
+
+
+def workflow_document(text: str):
+    """Reuse the exact source parse; give every assertion its own mutable tree."""
+    return copy.deepcopy(_parse_workflow(text))
+
+
 def runs_on_of(job: dict) -> str:
     """A job's runs-on expression, read through workflow_jobs.resolve. These jobs have no matrix, so it is one cell;
     a matrix nothing resolves (None) or one with several cells fails rather than evaluating one raw string."""
@@ -124,6 +136,30 @@ DAILY_PICK = ("needs.dev-daily-place.outputs.runs_on != '' && fromJSON(needs.dev
 def label_copy(runs_on: str) -> str:
     """runs-on as the job's own CMUX_NEXT_RUNNER copy states it."""
     return runs_on.replace(*DAILY_PICK)
+
+class WorkflowDocumentCache(unittest.TestCase):
+    def test_exact_text_reuses_parse_and_preserves_aliases_without_leaking_edits(self):
+        source = "jobs:\n  a: &job\n    steps: [{run: original}]\n  b: *job\n"
+        _parse_workflow.cache_clear()
+        try:
+            with mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                first = workflow_document(source)
+                self.assertIs(first["jobs"]["a"], first["jobs"]["b"])
+                first["jobs"]["a"]["steps"][0]["run"] = "edited"
+                second = workflow_document(source)
+                self.assertIs(second["jobs"]["a"], second["jobs"]["b"])
+                self.assertEqual(second["jobs"]["a"]["steps"][0]["run"], "original")
+                self.assertEqual(parse.call_count, 1)
+                changed = source.replace("original", "changed")
+                self.assertEqual(workflow_document(changed)["jobs"]["a"]["steps"][0]["run"], "changed")
+                self.assertEqual(parse.call_count, 2)
+                self.assertEqual(workflow_document(source)["jobs"]["a"]["steps"][0]["run"], "original")
+                self.assertEqual(parse.call_count, 2)
+                with self.assertRaises(yaml.YAMLError):
+                    workflow_document("jobs: [broken")
+        finally:
+            _parse_workflow.cache_clear()
+
 
 class Counts(unittest.TestCase):
     GROUPS = [{"id": 15, "name": f"Blacksmith scale sets - {LARGE}"},
@@ -414,7 +450,7 @@ class FleetGateway(unittest.TestCase):
         """fleet_jobs never sends a whole Mac job (checkout, build) to gateway_runner: a listed tier's
         <tier>-fleet client runs there (the checks-workflow guard GatewayRunsOnlyTheFleetClient)
         and the tier only reports its verdict."""
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text())["jobs"]
         self.assertEqual(jobs["macos-placement"]["outputs"]["fleet_jobs"], "${{ steps.place.outputs.fleet_jobs }}")
         wiring = Wiring()
         for tier in (*CASCADED, *GUI_JOBS):
@@ -509,7 +545,7 @@ class Place(unittest.TestCase):
         self.assertEqual(two.jobs[SMALL], ("release-compile",))
 
     def test_the_placement_names_the_first_jobs_only_on_a_feat_push_attempt_1(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         place = next(step for step in jobs["macos-placement"]["steps"] if step.get("id") == "place")
         expression = place["env"]["FIRST_JOBS"]
         for event, ref, attempt, expected in (("push", "refs/heads/feat-cmux-next", "1", "release-compile"),
@@ -672,7 +708,7 @@ class Place(unittest.TestCase):
         self.assertEqual(result.jobs, none_placed(**{LARGE: ("cmux-scheme-compile",)}))
 
     def test_the_placement_names_the_fresh_jobs_on_attempt_1_of_a_feed_run_only(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         place = next(step for step in jobs["macos-placement"]["steps"] if step.get("id") == "place")
         expression = place["env"]["FRESH_JOBS"]
         for event, ref, attempt, dev_daily, expected in (
@@ -972,7 +1008,7 @@ class Stall(unittest.TestCase):
         text = WORKFLOW.read_text(encoding="utf-8")
         for key in ("hosted_jobs", "hosted_runner"):
             self.assertNotIn(f"outputs.{key}", text)
-        jobs = yaml.safe_load(text)["jobs"]
+        jobs = workflow_document(text)["jobs"]
         # The fast tier and the canary keep their own budget. The fast tier's is 120: a cold owned-mini
         # CmuxNext build-tests build at 3 cores ran 51.5 min of a 58-min job, and its time scales with the
         # core grant (docs/ci/cmux-next-workflow-notes.md#note-39).
@@ -1017,7 +1053,7 @@ class FeedNeverHosted(unittest.TestCase):
                             self.assertFalse(set(placed.jobs.get(HOSTED, ())) & set(cascade.CASCADE_JOBS))
 
     def test_no_feed_compile_reads_the_hosted_route(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         for name in ("cmux-scheme-compile", "release-compile"):
             with self.subTest(job=name):
                 self.assertNotIn("hosted_runner", str(runs_on_of(jobs[name])))
@@ -1101,7 +1137,7 @@ class Rerun(unittest.TestCase):
         return (ROOT / named.group(1)).read_text(encoding="utf-8") if named else run
 
     def placement_job(self) -> dict:
-        return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["macos-placement"]
+        return workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["macos-placement"]
 
     def route_context(self, attempt: str, actor: str) -> dict:
         context = github_context("workflow_dispatch", CI_PR_POOL_OWNED="1", CI_SIDE_LANE_RUNNER=SIDE,
@@ -1110,7 +1146,7 @@ class Rerun(unittest.TestCase):
         return context
 
     def test_the_placement_steps_run_on_the_rescues_rerun_only(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = workflow_document(WORKFLOW.read_text(encoding="utf-8"))
         job = workflow["jobs"]["macos-placement"]
         own, shared = env_of(job)["CMUX_NEXT_SIDE_ROUTE"], workflow["env"]["CMUX_NEXT_SIDE_ROUTE"]
         for attempt, actor, expected in (("1", "teamleaderleo", SIDE), ("2", BOT, SIDE), ("3", BOT, SIDE),
@@ -1172,7 +1208,7 @@ class Rerun(unittest.TestCase):
     def test_bot_fast_tier_uses_actual_fresh_owned_placement(self):
         idle = {"name": "side-mini", "status": "online", "busy": False,
                 "labels": [{"name": label} for label in ("self-hosted", "glaeda-light-xcode-26.6", SIDE)]}
-        runs_on = runs_on_of(yaml.safe_load(WORKFLOW.read_text())["jobs"]["fast-tier"])
+        runs_on = runs_on_of(workflow_document(WORKFLOW.read_text())["jobs"]["fast-tier"])
         for runners, expected in (([idle], SIDE), ([], SIDE)):
             with self.subTest(idle=bool(runners)):
                 outputs = self.rerun_outputs(runners, {LARGE: 5, SMALL: 10}, {LARGE: 10, SMALL: 10},
@@ -1231,7 +1267,7 @@ class Rerun(unittest.TestCase):
         dispatch = self.rerun_outputs([], free, dict(free), CASCADE_RUNS=runs, GITHUB_EVENT_NAME="workflow_dispatch",
                                       GITHUB_REF="refs/heads/feat-cmux-next")
         self.assertEqual(dispatch["blacksmith_12_jobs"], " cmux-scheme-compile release-compile ")
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         context = Wiring().context("2", BOT, large=" release-compile ", runner="")
         context["github"].update(event_name="push", ref="refs/heads/feat-cmux-next", event={})
         context["needs"]["release-compile-fast"] = {"result": "skipped", "outputs": {"verdict": ""}}
@@ -1321,7 +1357,7 @@ class Rerun(unittest.TestCase):
         """Review of #28605 at 69c89e2c982: removing the `runner != ''` leg let a placement that names no GUI route
         and no GUI overflow (a trusted base predating the sized gui_overflow, or a runner read that failed closed)
         send attempt 1's GUI jobs to the owned GUI queue. The step's shell names Blacksmith 6 vCPU for them then."""
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = workflow_document(WORKFLOW.read_text(encoding="utf-8"))
         place = next(step for step in workflow["jobs"]["macos-placement"]["steps"] if step.get("id") == "place")
         outputs = workflow["jobs"]["macos-placement"]["outputs"]
         cases = (("runner=\ngui_runner=\ngui_overflow=\n", GUI_LAST_RESORT), ("", GUI_LAST_RESORT),
@@ -1358,7 +1394,7 @@ class Rerun(unittest.TestCase):
         """note-123, run 48652172796 (12-10): the placement step failed and set only placed_attempt, so every job fell
         to its runs-on last resort; daemon tests on mac-gui took a mini's only GUI listener and were refused for disk
         (cmux#79844). swift-test and daemon-test now fall to mac-std; generated-files keeps the GUI last resort."""
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = workflow_document(WORKFLOW.read_text(encoding="utf-8"))
         context = self.route_context("1", "teamleaderleo")
         context["github"]["event_name"] = "workflow_dispatch"
         context["needs"] = {"macos-placement": {"outputs": {"placed_attempt": "1"}}}
@@ -1371,7 +1407,7 @@ class Rerun(unittest.TestCase):
         outputs. The Release compile read that 39-minute-old blacksmith_6_jobs, took
         blacksmith-6vcpu-macos-26, sat 55 minutes with no runner and was cancelled by the queue janitor.
         placed_attempt names the attempt a reading belongs to; a carried one routes to the owned label."""
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = workflow_document(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(workflow["jobs"]["macos-placement"]["outputs"]["placed_attempt"], "${{ github.run_attempt }}")
         gate = "needs.macos-placement.outputs.placed_attempt == format('{0}', github.run_attempt)"
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -1405,7 +1441,7 @@ class Rerun(unittest.TestCase):
                         self.assertEqual(evaluate(runs_on_of(jobs[name]), fresh), SIDE, name)
 
     def test_the_rerun_scheme_compile_takes_the_fresh_slot(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         runs_on = runs_on_of(jobs["cmux-scheme-compile"])
         wiring = Wiring()
         self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, small=" cmux-scheme-compile ", runner="")), SIDE)
@@ -1417,7 +1453,7 @@ class Rerun(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def setUp(self):
-        self.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
     def context(self, attempt: str = "1", actor: str = "teamleaderleo", large: str = "", small: str = "",
                 retry: str = "", runner: str = SIDE, fork: bool = False, hosted: str = "",
@@ -1852,7 +1888,7 @@ class CarriedPlacement(unittest.TestCase):
     OWNED = (SIDE, GUI, "glaeda-session-std-xcode-26.6", "glaeda-dev-std-xcode-26.6")
 
     def setUp(self):
-        self.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
     def context(self, event: str, attempt: str, actor: str, placed: str) -> dict:
         side, gui, session, fresh = self.OWNED
@@ -2057,7 +2093,7 @@ class SaturatedOwnedPool(unittest.TestCase):
         """A runs-on that resolves to the placement's side label on attempt 1 must take the Blacksmith label
         the placement lists the job for: otherwise the placement's overflow is never read and the job has
         no way off a saturated side label (the PR Release compile's owned-first branch, #25514)."""
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         wiring = Wiring()
         wiring.jobs = jobs
         found = []
@@ -2532,7 +2568,7 @@ class FleetClientJobs(unittest.TestCase):
             self.assertIn("fleet_jobs= fast-tier \n", out.read_text())
 
     def test_the_workflow_lists_only_jobs_with_a_client(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         place = next(step for step in jobs["macos-placement"]["steps"] if step.get("id") == "place")
         listed = str(place["env"]["FLEET_CLIENT_JOBS"]).split()
         self.assertEqual(listed, ["fast-tier"])
@@ -2761,7 +2797,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
             return set(self.BLACKSMITH_MACOS.findall(text))
 
     def routes(self, path: Path = WORKFLOW) -> dict[str, str]:
-        jobs = yaml.safe_load(path.read_text())["jobs"]
+        jobs = workflow_document(path.read_text())["jobs"]
         out = {}
         for name, job in jobs.items():
             for index, cell in enumerate(workflow_jobs.resolve(job).runs_on_cells or ()):
@@ -2796,7 +2832,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
                 self.assertEqual(self.blacksmith_labels(routes[where], ("on",)), set(), where)
 
     def test_reload_dispatch_requires_trusted_source_for_owned_fallback(self):
-        job = yaml.safe_load((WORKFLOWS / "reload-build.yml").read_text())["jobs"]["build"]
+        job = workflow_document((WORKFLOWS / "reload-build.yml").read_text())["jobs"]["build"]
         for requested in ("", "auto", OWNED_MAC, "depot-legacy"):
             for trusted in ("true", "false", ""):
                 for attempt in (1, 2, 3):
@@ -2812,7 +2848,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
 
     def test_the_incident_rerun_takes_the_owned_label(self):
         """Run 43590543702's attempt 3: a bot re-run with attempt 1's placement carried, CI_PR_POOL_OWNED on."""
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text())["jobs"]
         # cmux#75070 folded the switch out of the workflow: `on` keeps the owned label too.
         for switch, side, expected in (("", SIDE, SIDE), ("on", SIDE, SIDE)):
             context = github_context("pull_request", CI_PR_POOL_OWNED="1", CI_SIDE_LANE_RUNNER=side,
@@ -2856,7 +2892,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         self.assertNotIn("fleet gateway (vars.", on.why)
 
     def test_the_spill_switch_reaches_macos_placement(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
+        workflow = workflow_document((ROOT / ".github/workflows/cmux-next.yml").read_text())
         steps = workflow["jobs"]["macos-placement"]["steps"]
         envs = [step.get("env") or {} for step in steps if "FLEET_CLIENT_JOBS" in (step.get("env") or {})]
         self.assertTrue(envs)
@@ -2892,7 +2928,7 @@ def rerun_capped_workflows() -> list[Path]:
 
 
 def rerun_routes(path: Path) -> dict[str, str]:
-    jobs = (yaml.safe_load(path.read_text()) or {}).get("jobs") or {}
+    jobs = (workflow_document(path.read_text()) or {}).get("jobs") or {}
     out = {}
     for name, job in jobs.items():
         if not isinstance(job, dict):
@@ -2968,7 +3004,7 @@ class RerunPastTheAttemptCap(unittest.TestCase):
 
     def test_the_incident_fast_tier_attempt_5_takes_the_side_lane(self):
         """Run 43600399789 attempt 5: the fast tier of cmux#42880."""
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text())["jobs"]
         fast_tier = workflow_jobs.resolve(jobs["fast-tier"]).runs_on_cells[0]
         self.assertEqual(jobs["fast-tier"]["name"], "cmux-next fast tier")
         # cmux#75070 folded the switch out: `on` no longer sends the bot's attempt 4 to Blacksmith either.
@@ -3082,7 +3118,7 @@ class BlacksmithPrRescue(unittest.TestCase):
         plain = rescue_env(CASCADE_RUNS=jobs, GITHUB_EVENT_NAME="workflow_dispatch")
         self.assertEqual(cascade.place(plain, (), full, busy, seen, saturated=True, route_wait=150.0).jobs,
                          none_placed())
-        step = next(step for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["macos-placement"]["steps"]
+        step = next(step for step in workflow_document(WORKFLOW.read_text())["jobs"]["macos-placement"]["steps"]
                     if step.get("id") == "place")
         expression = step["env"][cascade.PULL_DISPATCH]
         for clause in ("github.event_name == 'workflow_dispatch'", "inputs.same_tree_origin == ''",
@@ -3149,7 +3185,7 @@ class BlacksmithPrRescue(unittest.TestCase):
 
     def test_the_target_scheme_compile_rerun_takes_blacksmith(self):
         """cmux#43039's cmux app scheme compile (Debug), job 132871933209, 84 min on the side lane at 17:32Z."""
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["cmux-scheme-compile"]
+        job = workflow_document(WORKFLOW.read_text())["jobs"]["cmux-scheme-compile"]
         expression = runs_on_of(job)
         self.assertEqual(route_at(expression, "pull_request", 1, RESCUE), SIDE)
         self.assertEqual(route_at(expression, "pull_request", 2, RESCUE, placed=2, retry=RETRY_JOBS), SMALL)
@@ -3162,7 +3198,7 @@ class BlacksmithPrRescue(unittest.TestCase):
         on glaeda-side-std-xcode-26.6 from 13:50Z on 2026-11-16 (cmuxterm-hq#12109). Its re-run took the plain
         fallback, vars.MACOS_RUNNER_26, until cmux#44966 showed that label can have no runner online: a re-run now
         takes Blacksmith macOS only through the placement's retry label, as the pull_request run's does."""
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["cmux-scheme-compile"]
+        job = workflow_document(WORKFLOW.read_text())["jobs"]["cmux-scheme-compile"]
         expression = runs_on_of(job)
         for inputs in PULL_DISPATCH + NOT_A_PULL_DISPATCH:
             with self.subTest(inputs=inputs):
@@ -3200,7 +3236,7 @@ class _RetryPlacedNeeds(_RerunPlacedNeeds):
 def rescue_rerun_routes() -> dict[str, str]:
     """Every cmux-next.yml route a pull request's re-run reads: runs-on, CMUX_NEXT_RUNNER and CMUX_NEXT_SIDE_ROUTE
     (the workflow's and each job's)."""
-    workflow = yaml.safe_load(WORKFLOW.read_text())
+    workflow = workflow_document(WORKFLOW.read_text())
     routes = dict(rerun_routes(WORKFLOW))
     routes["cmux-next.yml env: CMUX_NEXT_SIDE_ROUTE"] = workflow["env"]["CMUX_NEXT_SIDE_ROUTE"]
     for name, job in workflow["jobs"].items():
@@ -3235,7 +3271,7 @@ class PrRescueRerunTakesBlacksmithOnlyThroughPlacement(unittest.TestCase):
                          "placement did not choose: read it only through retry_runner")
 
     def test_the_incident_routes_take_the_side_lane(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = workflow_document(WORKFLOW.read_text())
         jobs = workflow["jobs"]
         routes = {"fast-tier": runs_on_of(jobs["fast-tier"]), "swift-canary": runs_on_of(jobs["swift-canary"]),
                   "CMUX_NEXT_SIDE_ROUTE": workflow["env"]["CMUX_NEXT_SIDE_ROUTE"]}
@@ -3247,7 +3283,7 @@ class PrRescueRerunTakesBlacksmithOnlyThroughPlacement(unittest.TestCase):
                     self.assertNotEqual(route, SMALL)
 
     def test_a_retry_label_the_placement_wrote_still_takes_blacksmith(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = workflow_document(WORKFLOW.read_text())["jobs"]
         for name in ("fast-tier", "swift-canary", "cmux-scheme-compile"):
             expression = runs_on_of(jobs[name])
             context = github_context("pull_request", CI_PR_POOL_OWNED="1", CI_SIDE_LANE_RUNNER=SIDE,
