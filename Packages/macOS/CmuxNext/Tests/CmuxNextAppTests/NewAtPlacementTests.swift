@@ -97,7 +97,9 @@ struct NewAtPlacementTests {
         }
     }
 
-    /// Supported right/down splits create at their destination; every other place keeps its fallback.
+    /// Automated CLI, MCP, and script browser opens use the same direct destination route for foreground and
+    /// background runs. When the daemon serves direct splits, right/down creates happen in that split's pane, so
+    /// the source pane never gets a transient ghost tab; every other place keeps its fallback.
     @Test func anAutomatedBrowserSplitsDirectWhereTheDaemonServesIt() throws {
         for place in ForkConversationTests.destinations.map(\.1.rawValue) {
             let plan = try #require(NewPlacementPlan(kind: "browser", place: place, tabSplit: true) ?? NewPlacementPlan.fallback(place: place))
