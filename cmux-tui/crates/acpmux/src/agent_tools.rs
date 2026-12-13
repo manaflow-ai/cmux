@@ -2024,12 +2024,12 @@ fn home_env() -> String {
 
 // The struct-literal gate keeps `..Default::default()` so a new field does not break these.
 #[allow(clippy::needless_update)]
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "agent_tools_tests.rs"]
 mod tests;
 
 /// The fake Codex resolver other unit tests use (`agent_tools_tests.rs`).
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 pub(crate) mod tests_support {
     pub(crate) use super::tests::{codex_answers, fake_codex};
 }

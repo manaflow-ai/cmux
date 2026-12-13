@@ -295,6 +295,7 @@ fn a_tool_allowlist_reaches_a_standalone_acpmux_server() {
 /// A person's own config entry still named `acpmux` that starts cmux's agent server: the chat's
 /// entry takes that name (its HTTP endpoint too), so the harness replaces theirs with it and runs
 /// one server, not two.
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_agent_server_takes_a_leftover_entrys_name() {
     let ours = crate::acpmux_mcp_names::SERVER_NAME;
@@ -1670,6 +1671,7 @@ fn forum_tools_come_only_in_a_team_or_forum() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn an_unrelated_legacy_named_server_has_an_independent_off_switch() {
     let server = |name: &str, command: &str| super::McpServer {

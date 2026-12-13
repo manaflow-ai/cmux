@@ -533,7 +533,7 @@ fn reported_rows(claude: &Value) -> Vec<ToolRow> {
 
 // The struct-literal gate keeps `..Default::default()` so a new field does not break these.
 #[allow(clippy::needless_update)]
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod alias_tests {
     use super::*;
 
