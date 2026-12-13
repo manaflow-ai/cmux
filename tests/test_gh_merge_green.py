@@ -2814,7 +2814,8 @@ FIXTURE_GH = "#!/usr/bin/env python3\n" + textwrap.dedent(r"""
     VALUE = {'--match-head-commit', '--subject', '-t', '--body', '-b', '--body-file', '-F', '--author-email', '-A'}
     FLAGS = {'--squash', '-s', '--merge', '-m', '--rebase', '-r', '--delete-branch', '-d', '--auto', '--admin', '--disable-auto'}
     if a[:2] == ['pr', 'view']:
-        print(json.dumps({'headRefOid': x['head'], 'baseRefName': x['base'], 'state': 'OPEN', 'labels': [],
+        merged_now = x.get('merge_lands') and Path(os.environ['MERGE_MARKER']).exists()
+        print(json.dumps({'headRefOid': x['head'], 'baseRefName': x['base'], 'state': 'MERGED' if merged_now else 'OPEN', 'labels': [],
                           'isCrossRepository': False, 'title': 'fix', 'body': ''}))
     elif a[:2] == ['pr', 'comment']:
         Path(os.environ['MERGE_MARKER'] + '.comment').touch()
@@ -2833,6 +2834,9 @@ FIXTURE_GH = "#!/usr/bin/env python3\n" + textwrap.dedent(r"""
             for n in range(38):
                 print('  usage line %d' % n, file=sys.stderr)
             sys.exit(1)
+        if x.get('merge_lands'):
+            # The merge goes through, but its answer is lost: the shim handed it to the land executor.
+            Path(os.environ['MERGE_MARKER']).write_text(joined)
         if x.get('merge_error'):
             print(x['merge_error'], file=sys.stderr)
             sys.exit(1)
@@ -2903,7 +2907,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
 
     def run_case(self, *, base_lint="failure", base_red=("Main-thread concurrency", "Type scale"),
                  head_red=("Main-thread concurrency",), args=("--full", "--squash"), merge_error=None, ci_status="success",
-                 lint_conclusion="failure"):
+                 lint_conclusion="failure", merge_lands=False):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             marker = directory / "merged"
@@ -2933,7 +2937,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
             fixture = directory / "fixture.json"
             fixture.write_text(json.dumps({"head": HEAD, "base": "feat-cmux-next", "routes": routes,
                                            "logs": {"7": lint_log(*head_red), "8": lint_log(*base_red)},
-                                           "merge_error": merge_error}))
+                                           "merge_error": merge_error, "merge_lands": merge_lands}))
             gh = directory / "gh"
             gh.write_text(FIXTURE_GH)
             gh.chmod(0o755)
@@ -3014,6 +3018,41 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertIsNone(merged)
         self.assertIn("is not mergeable", self.tail(result))
         self.assertIn(HEAD[:10], self.tail(result))
+
+    LAND_HANDOFF = ("gh-quota: cosmic-gray is chat-only (leo-mac): this merge is judged and merged on the land executor, not here\n"
+                    "gh-quota: cmux-gh land gave no answer in 140s; manaflow-ai/cmux#42 may be on the land queue: do not re-run "
+                    "(read it: cmux-gh land status manaflow-ai/cmux#42)")
+
+    def summary(self, result):
+        return [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
+
+    def test_a_merge_whose_answer_was_lost_reports_merged(self):
+        # 2026-12-12, cmux-infra#6606: the land executor merged it at 22:12:35Z, and gh-merge-green, whose
+        # merge call stopped listening after 140 s, printed "not merged ... refused".
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.LAND_HANDOFF, merge_lands=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("gh-merge-green: merged", self.summary(result)[0])
+
+    def test_a_merge_handed_to_the_land_executor_ends_on_the_handoff_not_refused(self):
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.LAND_HANDOFF)
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("handed off to the land executor", self.summary(result)[0])
+        self.assertIn("cmux-gh land status manaflow-ai/cmux#42", result.stderr)
+
+    def test_a_land_executor_that_answered_with_a_refusal_still_refuses(self):
+        # Only the shim's "no answer ... may be on the land queue" is a handoff (review of #81865, F1).
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error="gh-quota: cosmic-gray is chat-only (leo-mac): this merge is judged and merged on the land executor, not here\n"
+                        "cmux-gh land: refused manaflow-ai/cmux#42: required check lint failed")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(result.returncode, 75)
+        self.assertIn("refused", result.stderr)
 
     def test_a_refusal_prints_no_generic_trap_line(self):
         # bash 3.2 runs the ERR trap inside $(...) even under `if !`, so a failed base
