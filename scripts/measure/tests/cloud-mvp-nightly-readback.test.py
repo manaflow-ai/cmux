@@ -152,6 +152,7 @@ class CloudFirstSendTest(unittest.TestCase):
                     rows.append(element(7, "AXStaticText", rows[1].pop("help")))
                 elif case == "changed computer":
                     rows[0]["label"] = "Computer: This Mac"
+                    rows.append(element(7, "AXStaticText", "Computer: Cloud"))
                 elif case == "picker open":
                     rows.append(element(4, "AXComboBox", "Search folders or type a path"))
                 elif case == "partial":
