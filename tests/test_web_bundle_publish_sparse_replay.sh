@@ -25,7 +25,7 @@ bash -e "$tmp/expand.sh"
 test -d cmux-tui/crates/cmux-github-refs/src || { echo "FAIL: crate missing"; exit 1; }
 python3 - <<'PY'
 import tomllib, glob, os
-ws=tomllib.load(open("cmux-tui/Cargo.toml"))["workspace"]
+ws=tomllib.load(open("cmux-tui/Cargo.toml", "rb"))["workspace"]
 ex={os.path.normpath("cmux-tui/"+e) for e in ws.get("exclude",[])}
 miss=[]
 for m in ws["members"]:
