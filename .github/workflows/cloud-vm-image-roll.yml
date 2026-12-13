@@ -84,11 +84,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: "${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && !(github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'cmux-vm: image roll ') || startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ') || startsWith(github.event.head_commit.message, 'cmux-vm: image widen '))) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-roll
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   platform-readiness:
     if: github.event_name == 'workflow_dispatch' && inputs.platform_readiness
@@ -538,12 +538,31 @@ jobs:
     if: needs.promote.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && needs.plan.outputs.dry_run != 'true'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     timeout-minutes: 5
+    # The job reads the cmux-bot App key in a dispatchable workflow, so the key stays behind the environment whose
+    # branch policy allows feat-cmux-next only, as promote and widen beside it (tests/test_supplychain_security.py).
+    environment: cmux-vm-production
     permissions:
       actions: write
     steps:
+      # The dispatch goes out on the cmux-bot App's token, as cmux-next-motion-frames.yml's does: the job's
+      # GITHUB_TOKEN draws on the repository's shared REST budget, which was at 0 at this step three times on
+      # 2026-12-11 (runs 48825456617, 48870188615, 48872914599: "API rate limit exceeded for installation"). The
+      # GITHUB_TOKEN stays the fallback when the App is not set up or minting fails.
+      - name: Mint the dispatch token
+        id: dispatch-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
       - name: Dispatch the qcow2 export of the promoted candidate
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
         run: |
           gh workflow run cloud-vm-image-qcow2.yml --repo "$REPO" --ref feat-cmux-next \
