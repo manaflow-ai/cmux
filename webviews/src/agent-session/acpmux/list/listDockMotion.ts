@@ -373,9 +373,12 @@ export function watchDockMotion(
       return;
     }
     // Else as it always played: the room takes the end height now and the rows go home from where
-    // they are drawn.
-    takeRoom();
+    // they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same
+    // measure, with no rise replayed between (on the last growth's clock, under load it had ended and
+    // drew nothing, so the rows started a line off: an 8.6 px bounce on a shrink).
     const from = top();
+    if (held) takeRoom();
+    else deferred = undefined;
     const span = detail.to - start;
     const now = target.getBoundingClientRect().height;
     const done = Math.abs(span) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - start) / span));
