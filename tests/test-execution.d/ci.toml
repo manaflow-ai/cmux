@@ -134,6 +134,10 @@ path = "tests/test_ci_bun_pin.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_bwrap_jobs_ask_userns.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_cache_restore_receipt.py"
 lane = "linux-guard"
 
