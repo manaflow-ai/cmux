@@ -1,0 +1,25 @@
+{
+  "id": "conversation-text-draws-paced-while-moving",
+  "title": "While a conversation's transcript moves, a turn of the main thread draws the text of two rows and of what fits in half a display frame, and the rows put off are drawn in the next frame: a status-bar tap, which shows a whole screen of new rows in one frame, no longer draws every row's text in the frame in which the scroll begins. A transcript at rest draws every row at once",
+  "source": [
+    "aziz:conversation-late-frames"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ConversationTextDrawPacingTests"
+  ],
+  "ui": [
+    "ChiefBenchTopTapUITests"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxConversation",
+      "filter": "ConversationTextDrawBudgetTests"
+    }
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationTextDrawBudget.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationTextDrawPacer.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationEffectLabel.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift"
+  ]
+}
