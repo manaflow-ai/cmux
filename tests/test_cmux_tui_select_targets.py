@@ -41,13 +41,15 @@ LINUX_FAT_RUNNER_BEFORE = (
 # 2026-12-08: our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN
 # DEDICATED SERVERS EVERY TIME"). The pool writer's linux_32 choice comes before the hand-set variable: the owned
 # build label while it names our fleet, else its overflow. linux_runners() never read the variable or the pools, so
-# it keeps the owned default. LINUX_FAT_RUNNER_BEFORE goes once cmux's workflow carries this one.
+# it keeps the owned default. #79603 (2026-12-11) put the overflow switch (vars.CI_OVERFLOW_LINUX_L off nightly-next)
+# after the hand-set variable, and the workflow carries that one; linux_runners() reads neither, so with no variables
+# both stay the owned default.
 LINUX_FAT_RUNNER_EXPR = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
     "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
-    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner"
-    " || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64'"
-    " || fromJSON(vars.RUNNER_POOLS).linux_32 || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
+    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || "
+    "github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
+    "'cmux-owned-build-x64') || '' }}"
 )
 INPUT_ENV = {
     "target_set": "TARGET_SET", "package_npm": "PACKAGE_NPM", "package_pypi": "PACKAGE_PYPI",
