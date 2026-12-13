@@ -1,0 +1,252 @@
+//! `cmux helper …` sends each verb as its one `remoteLayer.*` method (the catalog request row's
+//! own, `catalog_request_matches_cli`), with paths made absolute, the focus left alone unless
+//! asked, and a wait as long as the work: the approval card's verbs wait for the app's answer.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::super::{
+    AppCommand, PERSON_RUN_TIMEOUT, READ_TIMEOUT, WAITING_RUN_TIMEOUT, parse, waiting_run_timeout,
+};
+
+fn args(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+fn sent(words: &[&str]) -> (&'static str, Value, Option<Duration>) {
+    match parse(&args(words)) {
+        Ok(Some(AppCommand::Call { method, params, timeout, pick: None })) => {
+            (method, params, timeout)
+        }
+        other => panic!("{words:?}: expected one app call, got {other:?}"),
+    }
+}
+
+fn refused(words: &[&str]) -> String {
+    match parse(&args(words)) {
+        Err(error) => error.0,
+        other => panic!("{words:?}: expected a usage error, got {other:?}"),
+    }
+}
+
+fn cwd_joined(path: &str) -> String {
+    std::env::current_dir().expect("cwd").join(path).to_string_lossy().into_owned()
+}
+
+#[test]
+fn each_verb_sends_its_method_and_params() {
+    let cases: &[(&[&str], &str, Value, Option<Duration>)] = &[
+        (
+            &["helper", "open", "/Applications/Helper.app"],
+            "remoteLayer.open",
+            json!({ "path": "/Applications/Helper.app", "focus": false }),
+            None,
+        ),
+        (
+            &["helper", "open", "--socket", "/tmp/helper.sock", "--pane", "pane_1", "--focus"],
+            "remoteLayer.open",
+            json!({ "socket": "/tmp/helper.sock", "pane": "pane_1", "focus": true }),
+            None,
+        ),
+        (
+            &["helper", "add", "--path", "/Applications/Helper.app"],
+            "remoteLayer.helpers.add",
+            json!({ "path": "/Applications/Helper.app" }),
+            None,
+        ),
+        (&["helper", "list"], "remoteLayer.helpers.list", json!({}), Some(READ_TIMEOUT)),
+        (
+            &["helper", "remove", "Helper"],
+            "remoteLayer.helpers.remove",
+            json!({ "helper": "Helper" }),
+            Some(READ_TIMEOUT),
+        ),
+        (
+            &["helper", "reload", "--helper", "hlp_1"],
+            "remoteLayer.helpers.reload",
+            json!({ "helper": "hlp_1" }),
+            Some(WAITING_RUN_TIMEOUT),
+        ),
+        (
+            &["helper", "check", "/Applications/Helper.app"],
+            "remoteLayer.helpers.check",
+            json!({ "path": "/Applications/Helper.app" }),
+            Some(WAITING_RUN_TIMEOUT),
+        ),
+        (
+            &["helper", "check", "--socket=/tmp/helper.sock"],
+            "remoteLayer.helpers.check",
+            json!({ "socket": "/tmp/helper.sock" }),
+            Some(WAITING_RUN_TIMEOUT),
+        ),
+        (&["helper", "state"], "remoteLayer.state", json!({}), Some(READ_TIMEOUT)),
+        (
+            &["helper", "state", "--tab", "rl_1"],
+            "remoteLayer.state",
+            json!({ "tab": "rl_1" }),
+            Some(READ_TIMEOUT),
+        ),
+        (
+            &["helper", "tree", "rl_1"],
+            "remoteLayer.tree",
+            json!({ "tab": "rl_1" }),
+            Some(WAITING_RUN_TIMEOUT),
+        ),
+        (
+            &["helper", "restart", "--tab", "rl_1"],
+            "remoteLayer.restart",
+            json!({ "tab": "rl_1" }),
+            Some(WAITING_RUN_TIMEOUT),
+        ),
+        (
+            &["helper", "quit", "rl_1"],
+            "remoteLayer.quit",
+            json!({ "tab": "rl_1" }),
+            Some(READ_TIMEOUT),
+        ),
+    ];
+    for (words, method, params, timeout) in cases {
+        assert_eq!(sent(words), (*method, params.clone(), *timeout), "{words:?}");
+    }
+}
+
+/// The app runs elsewhere, so a path of the caller's working directory goes absolute; a helper
+/// named by id or name goes as typed, and so does a path the shell left as `~/…`.
+#[test]
+fn paths_are_made_absolute() {
+    let (_, params, _) = sent(&["helper", "open", "build/Helper.app"]);
+    assert_eq!(params["path"], cwd_joined("build/Helper.app"));
+    let (_, params, _) = sent(&["helper", "open", "--socket", "helper.sock"]);
+    assert_eq!(params["socket"], cwd_joined("helper.sock"));
+    let (_, params, _) = sent(&["helper", "add", "./Helper.app"]);
+    assert_eq!(params["path"], cwd_joined("Helper.app"));
+    let (_, params, _) = sent(&["helper", "check", "--path", "Helper"]);
+    assert_eq!(params["path"], cwd_joined("Helper"));
+    let (_, params, _) = sent(&["helper", "remove", "build/Helper.app"]);
+    assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
+    let (_, params, _) = sent(&["helper", "reload", "My Helper"]);
+    assert_eq!(params["helper"], "My Helper");
+    let (_, params, _) = sent(&["helper", "add", "~/Helper.app"]);
+    assert_eq!(params["path"], "~/Helper.app");
+}
+
+/// `--args` (repeatable) and the words after `--` are the helper's arguments, in that order, sent
+/// as one list; an option after `--` is the helper's, not cmux's.
+#[test]
+fn open_sends_the_helpers_arguments_as_a_list() {
+    let (_, params, _) = sent(&[
+        "helper", "open", "/h", "--args", "one", "--args", "--two", "--", "--theme", "auto",
+        "--focus",
+    ]);
+    assert_eq!(params["args"], json!(["one", "--two", "--theme", "auto", "--focus"]));
+    assert_eq!(params["focus"], false, "--focus after -- is the helper's");
+    let (_, params, _) = sent(&["helper", "open", "/h", "--"]);
+    assert!(params.get("args").is_none(), "{params}");
+}
+
+/// Opening a helper is not a focus action: the new tab takes the focus only when asked.
+#[test]
+fn open_moves_the_focus_only_when_asked() {
+    assert_eq!(sent(&["helper", "open", "/h"]).1["focus"], false);
+    assert_eq!(sent(&["helper", "open", "/h", "--no-focus"]).1["focus"], false);
+    assert_eq!(sent(&["helper", "open", "/h", "--focus"]).1["focus"], true);
+    assert!(refused(&["helper", "open", "/h", "--focus", "--no-focus"]).contains("--no-focus"));
+}
+
+#[test]
+fn open_and_check_take_one_of_a_path_and_a_socket() {
+    for verb in ["open", "check"] {
+        let none = refused(&["helper", verb]);
+        assert!(none.contains("one of <path> and --socket"), "{verb}: {none}");
+        let both = refused(&["helper", verb, "/h", "--socket", "/s"]);
+        assert!(both.contains("one of <path> and --socket"), "{verb}: {both}");
+        let twice = refused(&["helper", verb, "/h", "--path", "/i"]);
+        assert!(twice.contains(&format!("cmux helper {verb} ")), "{verb}: {twice}");
+        assert!(refused(&["helper", verb, "--socket", ""]).contains("one of"), "{verb}");
+    }
+}
+
+#[test]
+fn a_missing_helper_or_tab_is_a_usage_error() {
+    for (words, usage) in [
+        (&["helper", "add"][..], "cmux helper add <path>"),
+        (&["helper", "remove"][..], "cmux helper remove <helper>"),
+        (&["helper", "reload", "--helper", ""][..], "cmux helper reload <helper>"),
+        (&["helper", "tree"][..], "cmux helper tree <tab>"),
+        (&["helper", "restart"][..], "cmux helper restart <tab>"),
+        (&["helper", "quit"][..], "cmux helper quit <tab>"),
+    ] {
+        let error = refused(words);
+        assert!(error.starts_with("usage: "), "{words:?}: {error}");
+        assert!(error.contains(usage), "{words:?}: {error}");
+        assert_eq!(error.lines().count(), 1, "{words:?}: only its own verb's line\n{error}");
+    }
+    assert!(refused(&["helper", "list", "extra"]).contains("extra"));
+    assert!(refused(&["helper", "state", "rl_1", "--tab", "rl_2"]).contains("helper state"));
+}
+
+/// Another `helper` word is not this file's: it takes the generic `<noun> <verb>` route, which
+/// runs the app action of that CLI name (and says so when there is none).
+#[test]
+fn another_helper_word_runs_the_app_action_of_that_name() {
+    let (method, params, _) = sent(&["helper", "frobnicate", "--x", "1"]);
+    assert_eq!(method, "action.run");
+    assert_eq!(params["action"], "helper frobnicate");
+}
+
+/// Open and Add wait for the person's answer on the approval card: the CLI waits for the app's
+/// answer with no deadline of its own (the card ends itself), and `cmux mcp`'s `action.run` of the
+/// two rows gets the person deadline, as every row the catalog marks `waits_for_person` does.
+#[test]
+fn the_approval_verbs_wait_for_the_person() {
+    let rows: Vec<_> = cmux_action_catalog::actions()
+        .filter(|action| action.group == "HelperActionCatalog" && action.waits_for_person)
+        .collect();
+    assert_eq!(
+        rows.iter().map(|action| action.id).collect::<Vec<_>>(),
+        ["helper.open", "helper.add"]
+    );
+    for action in rows {
+        assert_eq!(waiting_run_timeout(action.id), PERSON_RUN_TIMEOUT, "{}", action.id);
+        assert_eq!(waiting_run_timeout(action.cli_name), PERSON_RUN_TIMEOUT, "{}", action.id);
+    }
+    assert_eq!(sent(&["helper", "open", "/h"]).2, None);
+    assert_eq!(sent(&["helper", "add", "/h"]).2, None);
+    assert_eq!(waiting_run_timeout("helper list"), WAITING_RUN_TIMEOUT);
+}
+
+/// `--socket` after `helper open|check` is the helper's socket, so the global option (which names
+/// cmux's own socket) leaves it in the command; before `helper`, or after another verb, it is still
+/// the global one.
+#[test]
+fn a_helper_socket_is_not_the_global_socket() {
+    let globals = |words: &[&str]| {
+        super::super::super::parse_globals(&args(words)).unwrap_or_else(|_| panic!("{words:?}"))
+    };
+    for words in [
+        &["helper", "open", "--socket", "/tmp/helper.sock", "--json"][..],
+        &["helper", "check", "--socket=/tmp/helper.sock", "--json"][..],
+    ] {
+        let (global, command) = globals(words);
+        assert_eq!(global.socket, None, "{words:?}");
+        assert_eq!(global.output, super::super::OutputMode::Json, "{words:?}");
+        assert_eq!(command, args(&words[..words.len() - 1]), "{words:?}");
+    }
+    let (global, command) =
+        globals(&["--socket", "/tmp/cmux.sock", "helper", "open", "--socket", "/tmp/helper.sock"]);
+    assert_eq!(global.socket, Some(PathBuf::from("/tmp/cmux.sock")));
+    assert_eq!(command, args(&["helper", "open", "--socket", "/tmp/helper.sock"]));
+    let (global, command) = globals(&["helper", "list", "--socket", "/tmp/cmux.sock"]);
+    assert_eq!(global.socket, Some(PathBuf::from("/tmp/cmux.sock")));
+    assert_eq!(command, args(&["helper", "list"]));
+}
+
+#[test]
+fn helper_has_its_help() {
+    let help = crate::cli::extra_help::text(&args(&["helper", "--help"])).expect("helper help");
+    for verb in super::VERBS {
+        assert!(help.contains(&format!("cmux helper {verb}")), "{verb}\n{help}");
+    }
+}

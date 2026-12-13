@@ -43,6 +43,7 @@ mod forum;
 mod git;
 mod hang_reports;
 mod help_link;
+mod helper;
 mod hibernation;
 mod history;
 mod home;
@@ -189,4 +190,5 @@ pub static GROUPS: &[&[Action]] = &[
     computer_use_approval::ACTIONS,
     hang_reports::ACTIONS,
     palette_history::ACTIONS,
+    helper::ACTIONS,
 ];

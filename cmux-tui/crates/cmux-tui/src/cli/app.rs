@@ -43,6 +43,7 @@ mod events;
 mod fallback_socket;
 mod group_create;
 mod health;
+mod helper;
 mod join;
 mod keybinding;
 mod launch_times;
@@ -57,6 +58,7 @@ mod options;
 mod page;
 mod passkey;
 mod perf_doctor;
+mod person_actions;
 mod phone;
 mod published;
 mod record;
@@ -72,6 +74,8 @@ mod version;
 pub(super) mod wait;
 mod web_cas;
 mod web_pieces;
+pub(super) use helper::USAGE as HELPER_USAGE;
+pub(in crate::cli) use person_actions::waiting_run_timeout;
 pub(super) use try_cmd::cu_upgrade;
 pub(crate) use try_cmd::spawn_daemon_updates;
 pub(super) use web_cas::USAGE as WEB_CAS_USAGE;
@@ -97,6 +101,8 @@ pub(super) const APP_SCOPES: &[&str] = &[
     "team",
     // `cmux space …` alias for `space create|delete` actions.
     "space",
+    // `cmux helper …`: helper apps in panes (app/helper.rs).
+    "helper",
 ];
 
 /// App answers in 2 s; waiting runs (terminal 6 s, `resultDeadline` 40 s) get longer.
@@ -121,31 +127,6 @@ const ERRORS_TIMEOUT: Duration = Duration::from_secs(15);
 /// Runs awaiting a person (cookie consent, Invite to Team, Share Chat, #30263); the app
 /// bounds them at 200 s (`ActionDescriptor.personDeadline`).
 pub(super) const PERSON_RUN_TIMEOUT: Duration = Duration::from_secs(210);
-/// Names/ids of `waitsForPerson` actions (`personDeadline`). A missing one quits at
-/// 45 s: `cloud start-session` gave `mutation.outcome_unknown`, no chat opened.
-const PERSON_ACTIONS: &[&str] = &[
-    "browser import-cookies",
-    "browser.importCookies",
-    "home invite-to-team",
-    "home.inviteToTeam",
-    "cloud start-session",
-    "cloudStartSession",
-    "apps install",
-    "app.install",
-    "apps remove",
-    "app.remove",
-    "workspace import-classic",
-    "workspace.importClassic",
-    "share chat",
-    "agent.share",
-    "share invite",
-    "agent.share.invite",
-];
-
-/// How long the CLI or `cmux mcp` waits for a waiting `action.run` of `action`.
-pub(in crate::cli) fn waiting_run_timeout(action: &str) -> Duration {
-    if PERSON_ACTIONS.contains(&action) { PERSON_RUN_TIMEOUT } else { WAITING_RUN_TIMEOUT }
-}
 const MAX_RESPONSE_BYTES: u64 = 16 << 20;
 /// Not-reached requests (`busy`, early `timeout`, reconnecting daemon) retry after
 /// `retry_after_ms` or this, doubling, until `run::not_run_deadline`.
@@ -363,6 +344,8 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             run_action("cloud exec", rest.get(1..).unwrap_or_default(), ActionName::Cli)?
         }
         ("open", _) => parse_open(rest)?,
+        // Helper apps in panes: each verb is one `remoteLayer.*` method (app/helper.rs).
+        ("helper", Some(verb)) if helper::VERBS.contains(&verb) => helper::parse(rest)?,
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
         ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
@@ -979,7 +962,7 @@ pub(super) fn person_wait_notice(
     terminal: bool,
 ) -> Option<String> {
     let AppCommand::Call { timeout: Some(timeout), .. } = command else { return None };
-    (terminal && PERSON_ACTIONS.contains(&name) && *timeout == PERSON_RUN_TIMEOUT).then(|| {
+    (terminal && person_actions::waits_for_person(name) && *timeout == PERSON_RUN_TIMEOUT).then(|| {
         format!(
             "Waiting for you in cmux: confirm or decline `{name}` on its card there (up to {} s).",
             PERSON_RUN_TIMEOUT.as_secs() - 10

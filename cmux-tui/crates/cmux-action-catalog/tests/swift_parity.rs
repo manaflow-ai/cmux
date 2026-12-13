@@ -991,6 +991,9 @@ fn swift_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// `HandlerCoverage.verify` (#43840's three terminal-to-chat rows). So its id must be named in a
 /// Swift source that binds actions (`bind`, `bindEffect`, or `bindUnavailable` until the handler
 /// lands) before the row merges. Rows the dump has are the App's `HandlerCoverageTests`' job.
+/// A catalog request row (`Action::request`) needs no id of its own there: `AppActions.bind` binds
+/// every unbound request row through `CatalogRequestHandlers` before `HandlerCoverage.verify`
+/// runs (`catalog_requests_are_well_formed` keeps each one decodable).
 #[test]
 fn new_rows_in_handler_coverage_categories_have_an_app_binding() {
     let sources = repo().join("Packages/macOS/CmuxNext/Sources");
@@ -1030,6 +1033,7 @@ fn new_rows_in_handler_coverage_categories_have_an_app_binding() {
         .collect();
     let missing: Vec<&str> = cmux_action_catalog::actions()
         .filter(|a| HANDLER_COVERAGE_CATEGORIES.contains(&a.category) && !dumped.contains(a.id))
+        .filter(|a| a.request.is_none())
         .map(|a| a.id)
         .filter(|id| {
             let literal = format!("\"{id}\"");

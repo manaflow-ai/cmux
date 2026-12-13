@@ -358,6 +358,7 @@ mod mcp;
 #[cfg(unix)]
 mod migrate;
 mod older_daemon;
+mod own_options;
 // `cmux pack`: theme packs (a whole look as one folder), swap, undo, redo, live edit.
 #[cfg(unix)]
 mod pack;
@@ -1692,14 +1693,11 @@ fn scan_globals(
             index += 1;
             continue;
         }
-        // Cloud repo and chat verbs name a chat, not a daemon, with --session.
-        if command
-            .get(..2)
-            .is_some_and(|words| words == ["cloud", "repo"] || words == ["cloud", "chat"])
-            && (value == "--session" || value.starts_with("--session="))
-        {
+        // A command's own option named like a global one (`cloud chat --session`, `helper open
+        // --socket`): it names the command's object, not a daemon or cmux (own_options.rs).
+        if let Some(flag) = own_options::own_option(&command, value) {
             command.push(value.clone());
-            if value == "--session"
+            if value == flag
                 && let Some(next) = args.get(index + 1)
             {
                 command.push(next.clone());
