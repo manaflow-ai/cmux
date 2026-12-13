@@ -27,6 +27,7 @@ import Testing
         #expect(BrowserHistoryEntryClick.newTab(flags: .command, button: 0, mapping: .chrome) == .backgroundTab)
         #expect(BrowserHistoryEntryClick.newTab(flags: [.command, .shift], button: 0, mapping: .chrome) == .foregroundTab)
         #expect(BrowserHistoryEntryClick.newTab(flags: .shift, button: 2, mapping: .chrome) == .foregroundTab)
+        #expect(BrowserHistoryEntryClick.newTab(flags: .shift, button: 0, mapping: .chrome) == nil, "Shift alone opens no new window")
         #expect(BrowserHistoryEntryClick.newTab(flags: .option, button: 0, mapping: .chrome) == nil)
         let mine = BrowserLinkClickMapping(cmdClick: .linkPlacement)
         #expect(BrowserHistoryEntryClick.newTab(flags: .command, button: 0, mapping: mine) == .linkPlacement)
