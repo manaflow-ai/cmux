@@ -2,7 +2,7 @@
 // failed model probe (hub/probe_retry.rs) and says `probeChecking` meanwhile; the picker reads that,
 // and a stored catalog's failed probe, as checking, never as unavailable.
 import { expect, test } from "bun:test";
-import { HarnessCatalogCache, unknownUntilFetched } from "./catalog";
+import { HarnessCatalogCache, unknownUntilFetched, type HarnessCatalog } from "./catalog";
 import { mergeModelCatalog } from "./modelCatalog";
 import { uniqueHarnesses } from "./modelPickerModel";
 
@@ -91,18 +91,21 @@ test("an older catalog response cannot overwrite newer memory or storage", () =>
   const cache = new HarnessCatalogCache(() => storage);
   const older = cache.beginFetch();
   const newer = cache.beginFetch();
-  const current = [{ id: "codex", name: "Codex", models: [{ id: "new", name: "New" }] }];
+  const current: HarnessCatalog = [{ id: "codex", name: "Codex", models: [{ id: "new", name: "New" }] }];
   expect(cache.merge(current, 2, newer)).toEqual(current);
 
   const returned = cache.merge(
     [
       { id: "codex", name: "Codex", models: [{ id: "old", name: "Old" }] },
-      { id: "folder", name: "Folder", models: [], folder: { folder: "/project" } },
+      { id: "folder", name: "Folder", models: [], folder: { folder: "/project", state: "enabled" } },
     ] as never,
     1,
     older,
   );
-  expect(returned).toEqual([...current, { id: "folder", name: "Folder", models: [], folder: { folder: "/project" } }]);
+  expect(returned).toEqual([
+    ...current,
+    { id: "folder", name: "Folder", models: [], folder: { folder: "/project", state: "enabled" } },
+  ]);
   expect(cache.read()?.catalog).toEqual(current);
   expect(JSON.parse(items.get("cmux.acpmux.harnessCatalog.v2")!).catalog).toEqual(current);
 });
