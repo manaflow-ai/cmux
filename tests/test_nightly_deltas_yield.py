@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Post-publish deltas yield the signer Mac to the nightly-next build loop (scripts/ci/nightly_deltas_yield.py).
 
-2026-11-14: run 43555705551's generate-nightly-deltas held cmux15-glaeda-1 04:33:31-04:43:25Z and
+2026-11-14: run 43555705551's generate-nightly-deltas held the signer Mac's runner 1 04:33:31-04:43:25Z and
 nightly-next-one of run 43557289118 (86dc299b) waited 6.6 min for the signer (queued 04:36:52, started 04:43:27).
 Those deltas were never published: 86dc299b reached the feed first and republish dropped them as stale.
 """
@@ -46,7 +46,7 @@ class Verdict(unittest.TestCase):
         self.assertEqual(yielder.verdict(OURS, NEWER, NEXT, NEXT), "skip")
 
     def test_a_tip_past_nightly_next_keeps_the_signer_for_its_build(self):
-        """04:31Z: feat-cmux-next had 86dc299b past nightly-next's bbf3c08c; its build took cmux15 at 04:43."""
+        """04:31Z: feat-cmux-next had 86dc299b past nightly-next's bbf3c08c; its build took the signer Mac at 04:43."""
         self.assertEqual(yielder.verdict(OURS, OURS, NEXT, TIP), "wait")
 
     def test_the_feed_s_newest_item_names_its_commit(self):
@@ -66,7 +66,7 @@ class Verdict(unittest.TestCase):
         self.assertEqual(yielder.verdict(OURS, None, "", ""), "quiet")
 
     def test_a_second_signer_never_waits_for_the_loop(self):
-        """2026-11-17: ultra1 and cmux15 both sign (hq#10366); run 44023631489 waited 33 min for a quiet loop with
+        """2026-11-17: the second signer Mac and the signer mini both sign (hq#10366); run 44023631489 waited 33 min for a quiet loop with
         feat-cmux-next past nightly-next, then skipped. The build in flight holds one signer, the deltas the other."""
         self.assertEqual(yielder.verdict(OURS, OURS, NEXT, TIP, signers=2), "quiet")
         self.assertEqual(yielder.verdict(OURS, OURS, TIP, TIP, live_commit=BUILT, signers=2), "quiet")
@@ -153,7 +153,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.generate-nightly-deltas.result != 'skipped'", str(JOBS["republish-nightly-deltas"]["if"]))
 
     def test_the_wait_knows_both_signers(self):
-        """ultra1 and cmux15 carry glaeda-trusted-next-signing; NIGHTLY_NEXT_SIGNERS=1 is the switch back."""
+        """The second signer Mac and the signer mini carry glaeda-trusted-next-signing; NIGHTLY_NEXT_SIGNERS=1 is the switch back."""
         wait = [step for step in JOBS["build-nightly-deltas"]["steps"]
                 if "nightly_deltas_yield.py" in str(step.get("run", ""))][0]
         self.assertIn('--signers "$NIGHTLY_NEXT_SIGNERS"', wait["run"])

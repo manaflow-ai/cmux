@@ -120568,7 +120568,8 @@
           }
         }
       }
-    }
+    },
+    "action.usage.open": {"extractionState":"manual","comment":"Action: the one page for the plan, model usage and Cloud usage (the sidebar profile menu's Usage row)","localizations":{"en":{"stringUnit":{"state":"translated","value":"Usage & Billing"}},"ja":{"stringUnit":{"state":"translated","value":"使用状況と請求"}},"ar":{"stringUnit":{"state":"translated","value":"الاستخدام والفوترة"}},"bs":{"stringUnit":{"state":"translated","value":"Korištenje i naplata"}},"da":{"stringUnit":{"state":"translated","value":"Forbrug og fakturering"}},"de":{"stringUnit":{"state":"translated","value":"Nutzung & Abrechnung"}},"es":{"stringUnit":{"state":"translated","value":"Uso y facturación"}},"fr":{"stringUnit":{"state":"translated","value":"Utilisation et facturation"}},"it":{"stringUnit":{"state":"translated","value":"Utilizzo e fatturazione"}},"km":{"stringUnit":{"state":"translated","value":"ការប្រើប្រាស់ និងវិក្កយបត្រ"}},"ko":{"stringUnit":{"state":"translated","value":"사용량 및 결제"}},"nb":{"stringUnit":{"state":"translated","value":"Bruk og fakturering"}},"pl":{"stringUnit":{"state":"translated","value":"Użycie i rozliczenia"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Uso e cobrança"}},"ru":{"stringUnit":{"state":"translated","value":"Использование и оплата"}},"th":{"stringUnit":{"state":"translated","value":"การใช้งานและการเรียกเก็บเงิน"}},"tr":{"stringUnit":{"state":"translated","value":"Kullanım ve Faturalandırma"}},"uk":{"stringUnit":{"state":"translated","value":"Використання й оплата"}},"vi":{"stringUnit":{"state":"translated","value":"Mức sử dụng và thanh toán"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"用量与账单"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"用量與帳單"}}}}
   },
   "version": "1.0"
 }

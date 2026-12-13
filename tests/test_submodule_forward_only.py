@@ -94,7 +94,7 @@ class SubmoduleForwardOnlyTests(unittest.TestCase):
                 "GIT_CONFIG_COUNT": "1",
                 "GIT_CONFIG_KEY_0": "protocol.file.allow",
                 "GIT_CONFIG_VALUE_0": "always",
-            },
+            }, stdin=subprocess.DEVNULL
         )
 
     def test_unchanged_pointer_passes(self) -> None:
@@ -127,7 +127,7 @@ class SubmoduleForwardOnlyTests(unittest.TestCase):
         result = subprocess.run(
             ["python3", str(SCRIPT), "--base", base_tip, "--head", "HEAD"],
             cwd=self.superrepo, text=True, capture_output=True,
-            env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": ""},
+            env={**os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": ""}, stdin=subprocess.DEVNULL
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("unchanged", result.stdout)

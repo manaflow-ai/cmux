@@ -16174,6 +16174,10 @@
       "/since/seq": {
         "ty": "uint64",
         "required": true
+      },
+      "/snapshot": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "request:live-auto": {
@@ -25860,6 +25864,9 @@
       "/data/order/*": {
         "ty": "uint64"
       },
+      "/data/page_tree_revision": {
+        "ty": "string"
+      },
       "/data/pane_revision": {
         "ty": "uint64"
       },
@@ -25875,8 +25882,20 @@
       "/data/seq": {
         "ty": "uint64"
       },
+      "/data/since_stale": {
+        "ty": "boolean"
+      },
+      "/data/snapshot": {
+        "ty": "string"
+      },
+      "/data/snapshot_expired": {
+        "ty": "boolean"
+      },
       "/data/terminal_revision": {
         "ty": "uint64"
+      },
+      "/data/too_large": {
+        "ty": "boolean"
       },
       "/data/total": {
         "ty": "uint64"

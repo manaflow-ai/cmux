@@ -7,6 +7,8 @@
 # nightly signs and ships its own fresh build either way. Two GitHub API calls (one run list, one artifact
 # download), and never fails the job: every miss or error ends in golden_match=unknown and exit 0.
 set -uo pipefail
+# A measurement never waits out a spent GitHub budget: give up on it within a minute (the step has 15).
+export GH_BUDGET_WAIT_MAX_SECONDS="${GH_BUDGET_WAIT_MAX_SECONDS:-60}"
 ci_dir="$(dirname "${BASH_SOURCE[0]}")/.."
 sha="${BUILD_SHA:-$(git rev-parse HEAD 2>/dev/null)}"
 app="${SHADOW_APP:-build-universal/Build/Products/Release/cmux.app}"

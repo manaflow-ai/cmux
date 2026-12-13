@@ -336,7 +336,7 @@ final class SSHService {
             for await level in ObservationStream({ session.flatMap { machines.compatibility(of: $0.daemon)?.level } }) {
                 guard let session, session.offersInstall, machines.sshSession(session.machineID) === session else { return }
                 guard let level else { continue }
-                if level != .current {
+                if level == .incompatible { // `.limited` (missing optional caps like remote-egress-v1) works as-is
                     session.offersInstall = false
                     self?.logger.info("install offered for \(session.host.destination.description, privacy: .public): its daemon reads \(String(describing: level), privacy: .public)"); self?.offerInstall?(session)
                 }

@@ -30,7 +30,7 @@ async fn automatic_restart_capacity_switch_and_restore_preserve_background_work(
 
     const OPUS: &str = "claude-opus-5-5";
     const SONNET: &str = "claude-sonnet-5-5";
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"MODEL": "${model}"}}},
         "defaultHarness": "fake",
@@ -71,13 +71,15 @@ async fn automatic_restart_capacity_switch_and_restore_preserve_background_work(
     hub.shutdown_all().await;
 }
 
+/// Leo, 2026-12-10: "pls dont put them on 6.1 sol. they run out of capacity there. force 6.2 sol
+/// or 6.2 astra, not 6.1 for now." Codex's "Please try a different model" leaves a gpt-6.2-sol
+/// chat on gpt-6.2-sol: no switch, no fallback mark, and its next prompt runs there.
 #[tokio::test]
-async fn new_prompt_runs_on_the_selected_model_after_a_provider_requested_fallback() {
+async fn a_codex_chat_stays_on_its_model_when_the_provider_asks_for_another() {
     use crate::hub::NewRequest;
 
     const SELECTED: &str = "gpt-6.2-sol";
-    const FALLBACK: &str = "gpt-6.1-sol";
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"MODEL": "${model}"}}},
         "defaultHarness": "fake",
@@ -100,8 +102,8 @@ async fn new_prompt_runs_on_the_selected_model_after_a_provider_requested_fallba
         "Selected model is at capacity. Please try a different model.",
     )
     .await;
-    assert_eq!(session.meta().model_request.as_deref(), Some(FALLBACK));
-    assert!(session.meta().capacity_fallback.unwrap().asked);
+    assert_eq!(session.meta().model_request.as_deref(), Some(SELECTED));
+    assert!(session.meta().capacity_fallback.is_none());
 
     let response = hub
         .prompt(&session, vec![json!({"type": "text", "text": "env: MODEL"})], "test", false)

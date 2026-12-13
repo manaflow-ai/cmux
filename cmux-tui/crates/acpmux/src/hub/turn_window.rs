@@ -17,6 +17,10 @@ pub struct TurnWindow {
     pub turns: usize,
 }
 
+/// The most prompts [`Hub::turn_opener_before`] reads back from the log's copies of them before
+/// it builds the turn index instead: steers into a turn are prompts too.
+const OPENER_PROMPTS_READ: usize = 16;
+
 impl Hub {
     /// The newest `turns` turns of chat `id` before seq `before`, as one page of `filter`'s
     /// records, oldest first: what a chat shows when it opens, and each older window as the
@@ -100,8 +104,26 @@ impl Hub {
     /// the per-segment turn index and reads only that one record via a direct forward
     /// seek. Never gives up after 16 intermediate steers and never scans the turn body or builds a
     /// `kind_index` copy.
+    ///
+    /// When the turn index does not yet cover the log it would walk (the newest segment after a
+    /// restart), it reads back the log's copies of its prompts (`store/kind_index.rs`), at most
+    /// [`OPENER_PROMPTS_READ`] of them, which costs about one turn, instead of indexing that
+    /// segment whole first: that read up to 8 MiB on a chat's first open (degenerate lab god chat
+    /// "open bytes read" 194 KB -> 5.2 MB). Past that many steers it builds the index as before.
     pub fn turn_opener_before(&self, id: &str, before: u64) -> Result<Option<EventRecord>> {
-        let Some(entry) = self.store.turn_offsets_before(id, before, 1)?.pop() else {
+        let entry = match self.store.warm_turn_offsets_before(id, before, 1)? {
+            Some(mut warm) => warm.pop(),
+            None => {
+                let opens = crate::hub::settled_view::starts_turn;
+                if let Some(found) =
+                    self.newest_prompt_where(id, before, OPENER_PROMPTS_READ, &opens)?
+                {
+                    return Ok(Some(found));
+                }
+                self.store.turn_offsets_before(id, before, 1)?.pop()
+            }
+        };
+        let Some(entry) = entry else {
             return Ok(None);
         };
         let session = self.session_get(id);

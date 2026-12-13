@@ -12,7 +12,7 @@
 // it is drawn now to its newer place, inside what is left of the same clock: never a second clock,
 // never a jump. The flip ends in the list's settle: no animation left on any row.
 //
-// Stop condition: the clock ends `ms` after `captureRowFlip`; `playRowFlip` past that ends it.
+// Stop condition: the clock starts on the first `playRowFlip` where height actually changes and ends `ms` later; an unchanged capture expires at `waitUntil`.
 //
 // Reduce Motion (the system's `prefers-reduced-motion: reduce`, or the host's `data-agent-motion="off"`)
 // is no flip at all: the rows take their new place in one frame, whatever `ms` the caller passed.
@@ -23,7 +23,12 @@ export type RowFlip = {
   anchor: HTMLElement;
   /// Per moving row: its place against the anchor that its current motion ends at.
   rows: Map<HTMLElement, { target: number; move?: Animation }>;
-  until: number;
+  /// Flip duration (ms), started when the first height change lands so exit leads never eat the budget.
+  ms: number;
+  /// When the flip's clock ends once the first height change lands (`undefined` until then).
+  until: number | undefined;
+  /// Bound on waiting for the first height change, so an unchanged toggle never lingers.
+  waitUntil: number;
   easing: string;
 };
 
@@ -49,7 +54,14 @@ export function captureRowFlip(
   options: { now: number; ms: number; easing: string },
 ): RowFlip | undefined {
   if (!(options.ms > 0) || typeof anchor.animate !== "function" || reducedMotion()) return undefined;
-  const flip: RowFlip = { anchor, rows: new Map(), until: options.now + options.ms, easing: options.easing };
+  const flip: RowFlip = {
+    anchor,
+    rows: new Map(),
+    ms: options.ms,
+    until: undefined,
+    waitUntil: options.now + Math.max(options.ms * 4, 500),
+    easing: options.easing,
+  };
   for (const row of rows) if (row !== anchor) flip.rows.set(row, { target: placedOffset(row, anchor) });
   return flip.rows.size ? flip : undefined;
 }
@@ -60,8 +72,12 @@ export function captureRowFlip(
  * left); the caller ends it (`endRowFlip`).
  */
 export function playRowFlip(flip: RowFlip, now: number): boolean {
-  const left = flip.until - now;
-  if (left <= 0 || !flip.anchor.isConnected) return false;
+  if (!flip.anchor.isConnected) return false;
+  if (flip.until !== undefined) {
+    if (flip.until - now <= 0) return false;
+  } else if (now >= flip.waitUntil) {
+    return false;
+  }
   for (const [row, state] of flip.rows) {
     if (!row.isConnected) {
       state.move?.cancel();
@@ -78,6 +94,10 @@ export function playRowFlip(flip: RowFlip, now: number): boolean {
     state.target = target;
     const delta = drawn - target;
     if (Math.abs(delta) < 0.5) continue;
+    // Start the clock on the first placement where height actually changed, so any exit lead never eats the flip budget.
+    if (flip.until === undefined) flip.until = now + flip.ms;
+    const left = flip.until - now;
+    if (left <= 0) continue;
     state.move = row.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
       duration: left,
       easing: flip.easing,

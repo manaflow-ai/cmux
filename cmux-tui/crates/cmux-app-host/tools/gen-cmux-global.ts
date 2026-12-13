@@ -88,6 +88,7 @@ const CLOUD_API_CALLS = [
   "cloud.owner.slack",
   "cloud.owner.slack_awake",
   "cloud.owner.account",
+  "cloud.owner.flags",
   "cloud.owner.op",
   "cloud.owner.turn_checkpoint",
   "cloud.owner.turn_rewind",
@@ -814,8 +815,10 @@ declare function radialGradient(colors: readonly string[]): CmuxGradient
 if (import.meta.main) {
   const files = generate()
   const check = process.argv.includes("--check")
+  const mergedIndexOnly = process.argv.includes("--write-merged-index")
   let stale = false
   for (const [name, content] of Object.entries(files)) {
+    if (mergedIndexOnly && name !== `${MERGED_DIR}/index.json`) continue
     const path = join(outDir, name)
     const current = existsSync(path) ? readFileSync(path, "utf8") : ""
     if (current === content) continue

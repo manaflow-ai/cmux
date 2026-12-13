@@ -38,6 +38,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
     /// Which feature this screen shows now, for usage counters (WorkspaceTabsSource+Usage.swift).
     @ObservationIgnored let usageSlot = FeatureUsage.Slot()
+    /// The screen is the open warm-up's, built off screen and never shown (`WorkspaceOpenWarm.screen`):
+    /// nobody uses it, so it counts as no feature's use.
+    @ObservationIgnored var isWarmUp = false
     @ObservationIgnored var usageOnScreen = false
     /// From the published tabs (`tabs`), not the workspace: a Mac publish
     /// that changes nothing the kit shows does not re-run the tabs screen.
@@ -150,8 +153,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var neighbourWebViewsBuilt = 0
     /// When the last neighbour's web view was built, to space them apart.
     @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
-    /// The chrome insets the pages were last laid out with, for cards.
-    @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
+    /// The chrome insets the pages were last laid out with, for cards. Observed, as the page size
+    /// is: a card (and the dock's still of it, `TabsKitStillWatch`) reads them in its own body and is
+    /// drawn again when they settle or change (a cold launch's first pass, a rotation, iPhone Duo
+    /// folded or unfolded, its Workspaces list shown or hidden). A still drawn before the page's
+    /// first insets kept the terminal's rows at the page's leading edge, under the list, for good.
+    private(set) var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
     /// The page's top inset (the status bar and the page's top bar): the page notice sits under it.
     private(set) var pageTopInset: CGFloat = 62
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
@@ -292,6 +299,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// branch, and its screens for the cards' screen chips): observed, and written only when it changes, so a card re-runs
     /// when its workspace is replaced, not on every Mac publish.
     private var workspaceIdentity: WorkspaceIdentity?
+    /// The workspace's panes as of the last `refreshTabs()`: observed, and written only when they
+    /// change (and only with `devswitch.workspaces.pageReads` at `listed`, which reads them here).
+    private var listedLayout: WorkspaceLayout?
+    /// The listed panes, for the tabs screen's strip (`layout`).
+    var listedLayoutNow: WorkspaceLayout? {
+        flushStale()
+        return listedLayout
+    }
     /// The listed workspace, for page, card and accessory bodies.
     var listedWorkspace: Workspace? {
         flushStale()
@@ -362,6 +377,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
             MainActor.assumeIsolated {
                 guard let self, self.listGeneration == generation else { return }
                 self.listStale = true
+                #if DEBUG
+                WorkspacePageProbe.note("tabs.stale.list")
+                #endif
             }
             Task { @MainActor [weak self] in
                 guard let self, self.listGeneration == generation, self.listStale else { return }
@@ -386,6 +404,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
+        if Self.readsListed, listedLayout != workspace?.layout { listedLayout = workspace?.layout }
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,
                                                          screens: $0.screens) }
         if workspaceIdentity != identity { workspaceIdentity = identity }
@@ -420,7 +439,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         // The phone-side Screen Sharing tab (Open as Tab), after the Mac's tabs.
         if isScreenSharingTabListed { next.append(screenSharingKitTab) }
-        if next != listedTabs { listedTabs = next }
+        if next != listedTabs {
+            #if DEBUG
+            WorkspacePageProbe.changed(from: listedTabs, to: next, active: selectedTabID ?? openingTabID)
+            #endif
+            listedTabs = next
+        }
         if isSingleTab != (next.count == 1) { isSingleTab = next.count == 1 }
         if preparingCards { prepareTerminalCards(workspace.tabs) }
         noteUsage()
@@ -456,7 +480,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
               let index = listedTabs.firstIndex(where: { $0.id == id }) else { return }
         let key = WorkspaceKey(macID: workspace.macID, title: workspace.title, directory: workspace.directory)
         let kit = trackTab(tab, key: key, in: workspace)
-        if listedTabs[index] != kit { listedTabs[index] = kit }
+        if listedTabs[index] != kit {
+            #if DEBUG
+            WorkspacePageProbe.changed(from: [listedTabs[index]], to: [kit], active: selectedTabID ?? openingTabID)
+            #endif
+            listedTabs[index] = kit
+        }
     }
 
     /// New terminal tabs' cards get their host before any card shows them
@@ -1143,7 +1172,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let tab: WorkspaceTab
         let asked = Self.uptime
         do {
-            tab = try await creator.backend.createTab(kind, in: workspace)
+            // A chat the Mac refused for its folder's trust asks the person first (T45).
+            tab = try await creator.askingTrust { try await creator.backend.createTab(kind, in: workspace) }
             #if DEBUG
             // The live rig holds the answer, so the Mac's list names the tab first (+NewTabNow).
             if provisional != nil, let delay = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_NEWTAB_ANSWER_DELAY"] ?? "") {
@@ -1413,12 +1443,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     // MARK: Content
 
-    public func content(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
-        WorkspaceTabPage(source: self, tabID: kit.id, context: context)
+    @ViewBuilder public func content(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
+        // `devswitch.tabs.pageInsets` `settled`: the page's body runs when what it is laid out from
+        // changes, not each time the tabs screen's own body runs (`SettledTabPage`).
+        if WorkspaceTabPage.runsOnChange {
+            SettledTabPage(source: self, tabID: kit.id, context: context, inputs: .init(context)).equatable()
+        } else {
+            WorkspaceTabPage(source: self, tabID: kit.id, context: context)
+        }
     }
 
     public func card(for kit: TabsKitTab) -> some View {
-        WorkspaceTabCard(source: self, tabID: kit.id, insets: lastInsets)
+        WorkspaceTabCard(source: self, tabID: kit.id)
     }
 
     public func accessory(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
@@ -1426,7 +1462,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     func remember(_ insets: EdgeInsets, pageSize: CGSize) {
-        if insets != lastInsets { lastInsets = insets }
+        if insets != lastInsets {
+            lastInsets = insets
+            ChatOpenTrace.count("ws.insetsWrite")
+        }
         if insets.top != pageTopInset { pageTopInset = insets.top }
         rememberPageSize(pageSize)
     }
@@ -1435,7 +1474,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// layout size). Cards read it, so a new size draws them again.
     func rememberPageSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
-        if size.height != pageHeight { pageHeight = size.height }
+        if size.height != pageHeight {
+            pageHeight = size.height
+            ChatOpenTrace.count("ws.pageHeightWrite")
+        }
         if size.width != pageWidth { pageWidth = size.width }
     }
 
@@ -1830,6 +1872,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The tab whose name the person is editing (the screen shows the field).
     public var renamingTab: WorkspaceTab?
+    /// The titles tabs had before this phone named them (Rename Tab…), by tab: what Clear Tab Name
+    /// shows again until the Mac's list arrives.
+    @ObservationIgnored private var titlesBeforeNaming: [String: String] = [:]
 
     public func startRename(_ id: TabsKitTab.ID) {
         renamingTab = workspaceTab(id)
@@ -1841,11 +1886,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let workspace, let creator, let tab = workspaceTab(id), title != tab.title,
               let old = store.renameTab(id, in: workspaceID, to: title) else { return }
+        // Named at once, as the title is: the tab's menu lists Clear Tab Name before the Mac's
+        // list says the tab has a name, and Clear Tab Name has the title to go back to.
+        let wasNamed = tab.hasCustomName == true
+        store.updateTab(id, in: workspaceID) { $0.hasCustomName = true }
+        if !wasNamed { titlesBeforeNaming[id] = old }
         refreshTabs()
         do {
             try await creator.backend.renameTab(tab, in: workspace, to: title)
         } catch {
             store.renameTab(id, in: workspaceID, to: old)
+            store.updateTab(id, in: workspaceID) { $0.hasCustomName = tab.hasCustomName }
+            if !wasNamed { titlesBeforeNaming[id] = nil }
             refreshTabs()
             show(TabNotice(action: .rename(title: old), macName: macName, reason: Self.message(error)))
             CmuxMobileTheme.standard.haptics.error()
@@ -1903,7 +1955,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         pendingTabTitle = position.title
         defer { pendingTabTitle = nil }
         do {
-            let created = try await creator.backend.newTab(besides: tab, at: position, in: workspace)
+            let created = try await creator.askingTrust { try await creator.backend.newTab(besides: tab, at: position, in: workspace) }
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == created.id }) != true {
                 store.appendTab(created, to: workspaceID)
             }
@@ -1923,6 +1975,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
         do {
             try await creator.backend.clearTabName(tab, in: workspace)
+            // Unnamed at once, under the title it had before this phone named it; the Mac's list
+            // then brings the title its program or page gives it.
+            let before = titlesBeforeNaming.removeValue(forKey: id)
+            store.updateTab(id, in: workspaceID) {
+                $0.hasCustomName = false
+                if let before { $0.title = before }
+            }
             refreshTabs()
         } catch {
             show(TabNotice(action: .rename(title: tab.title), macName: macName, reason: Self.message(error)))

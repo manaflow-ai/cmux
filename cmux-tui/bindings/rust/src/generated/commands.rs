@@ -2322,6 +2322,8 @@ pub struct ListWorkspacesRequest {
     pub limit: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub since: Optional<T::ListWorkspacesSince>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub snapshot: Optional<T::ListWorkspacesSnapshot>,
 }
 
 #[rustfmt::skip]
@@ -5551,6 +5553,9 @@ impl CmuxClient {
         }
         if !request.since.is_missing() {
             self.require_capability_field("list-workspaces", "workspace-list-delta-v1")?;
+        }
+        if !request.snapshot.is_missing() {
+            self.require_capability_field("list-workspaces", "list-workspaces-snapshot-v1")?;
         }
         self.execute(&LIST_WORKSPACES_METADATA, &request)
     }

@@ -2,9 +2,10 @@ package import CmuxNextSettings
 import Foundation
 
 /// Settings > Chief's Backend menu, for the popover's Harness row: the same rows, names, filter and
-/// order. Ports of webviews `chiefEditing.ts` `parseBackends`, `chiefNames.ts`
-/// `chiefBackendDisplayName`, `ChiefBackendPicker.tsx` (the options and the selected one) and
-/// `ChiefsCard.tsx` `computeSetupHarnesses`. A change there changes here too.
+/// order. Ports of webviews `chiefEditing.ts` `parseBackends` (over `routerKinds.ts`
+/// `isPickerHarness`, the model picker's rule), `chiefNames.ts` `chiefBackendDisplayName` and
+/// `ChiefBackendPicker.tsx` (the options and the selected one). A change there changes here too;
+/// `chiefBackendList.fixture.json`, which both test suites read, catches one that does not.
 package nonisolated struct HomeChiefBackendList {
     package nonisolated init() {}
     /// One Backend row: the harness id a pick writes, its name, and why it cannot run now.
@@ -37,13 +38,10 @@ package nonisolated struct HomeChiefBackendList {
         "unii": "UniiChat", "antigravity": "Antigravity",
     ]
 
-    /// Settings > Models providers whose connection sets up a harness (`PROVIDER_TO_HARNESS`).
-    static let providerHarness: [String: String] = [
-        "anthropic": "claude", "openai": "codex", "google": "gemini", "openrouter": "openrouter", "xai": "grok",
-    ]
-
-    /// `_acpmux/harnesses` as Backend rows: its default first, then by id; hidden, terminal,
-    /// model-router, Chief and unpickable harnesses left out. `fallbackName` names an id the catalog does not.
+    /// `_acpmux/harnesses` as Backend rows: its default first, then by id. Every harness the model
+    /// picker lists (not a terminal, model router or `pickerHidden`), less what a Chief cannot run
+    /// on: hidden ids, a Chief harness, an unpickable profile. No Settings > Models filter: the
+    /// person's own harnesses (claude-sr2, muse-code, unii) show as in the model picker (#79893). `fallbackName` names an id the catalog does not.
     package static func parse(_ answer: JSONValue, fallbackName: (String) -> String = { $0 }) -> [Backend] {
         let map = answer["harnesses"]?.objectValue ?? [:]
         let first = answer["defaultHarness"]?.stringValue
@@ -73,56 +71,18 @@ package nonisolated struct HomeChiefBackendList {
         return names[normalized] ?? fallback(id)
     }
 
-    /// The menu's rows and the one it selects. Unavailable rows go (the record's own stays); with a
-    /// non-empty `setUp`, only set-up rows stay (the record's own too); an empty result falls back to
-    /// the available rows, then to all. The record's harness stays a choice even when acpmux does not
-    /// list it. With no harness chosen ("default"), Claude Code is selected, else the first row.
-    package static func options(_ list: [Backend], setUp: Set<String>?, harness: String?) -> (rows: [Backend], selected: String) {
+    /// The menu's rows and the one it selects. Unavailable rows go (the record's own stays); with
+    /// none left, every row. The record's harness stays a choice even when acpmux does not list it.
+    /// With no harness chosen ("default"), Claude Code is selected, else the first row.
+    package static func options(_ list: [Backend], harness: String?) -> (rows: [Backend], selected: String) {
         let active = harness.flatMap { $0.isEmpty || $0 == "default" ? nil : $0 } ?? ""
         let available = list.filter { $0.unavailable == nil || $0.id == active }
-        let filtered = if let setUp, !setUp.isEmpty {
-            available.filter { setUp.contains($0.id) || $0.id == active }
-        } else {
-            available
-        }
-        let base = !filtered.isEmpty ? filtered : !available.isEmpty ? available : list
+        let base = !available.isEmpty ? available : list
         let rows = !active.isEmpty && !base.contains(where: { $0.id == active })
-            ? base + [Backend(id: active, name: displayName(active))]
+            ? base + [Backend(id: active, name: displayName(active, fallback: { _ in active.chiefHarnessName }))]
             : base
         let selected = !active.isEmpty ? active
             : rows.first(where: { $0.id == defaultBackend })?.id ?? rows.first?.id ?? defaultBackend
         return (rows, selected)
-    }
-
-    /// The harness ids the person has set up: a signed-in Claude login, an enabled, signed-in model
-    /// connection (its families, launch harness, endpoint provider and provider's harness), a
-    /// signed-in account, or a harness row that is signed in, or installed and not signed out or
-    /// expired. `models` is Settings > Models' state (`ModelsState`), `harnesses` Settings > Agents'
-    /// (`HarnessesState`).
-    package static func setUp(models: JSONValue?, harnesses: JSONValue?) -> Set<String> {
-        var ready = Set<String>()
-        if models?["claudeLogin"]?["signedIn"]?.boolValue == true { ready.insert("claude") }
-        for connection in models?["personal"]?["connections"]?.arrayValue ?? [] {
-            guard connection["enabled"]?.boolValue == true, connection["signedIn"]?.boolValue == true else { continue }
-            for family in connection["families"]?.arrayValue ?? [] {
-                if let family = family.stringValue { ready.insert(family.lowercased()) }
-            }
-            if let launch = connection["launchHarness"]?.stringValue, !launch.isEmpty { ready.insert(launch.lowercased()) }
-            let provider = connection["provider"]?.stringValue?.lowercased() ?? ""
-            if connection["kind"]?.stringValue == "endpoint", !provider.isEmpty { ready.insert(provider) }
-            if let mapped = providerHarness[provider] { ready.insert(mapped) }
-        }
-        for account in harnesses?["accounts"]?.arrayValue ?? [] where account["signedIn"]?.boolValue == true {
-            if let family = account["family"]?.stringValue, !family.isEmpty { ready.insert(family.lowercased()) }
-        }
-        for row in harnesses?["harnesses"]?.arrayValue ?? [] {
-            guard let id = row["id"]?.stringValue, row["kind"]?.stringValue != "terminal" else { continue }
-            if let problem = row["problem"]?.stringValue, !problem.isEmpty { continue }
-            let auth = row["auth"]?.stringValue
-            if auth == "signedIn" || (row["version"]?.stringValue?.isEmpty == false && auth != "signedOut" && auth != "expired") {
-                ready.insert(id.lowercased())
-            }
-        }
-        return ready
     }
 }

@@ -125,7 +125,8 @@
           {
             "key" : "settings.group.announcements",
             "rows" : [
-              "announcements.enabled"
+              "announcements.enabled",
+              "updates.showFeatureTips"
             ],
             "title" : {
               "key" : "settings.group.announcements",
@@ -196,7 +197,6 @@
               "updates.daemon",
               "updates.liveWebReload",
               "updates.showWhatsNew",
-              "updates.showFeatureTips",
               "updates.checkExtensions"
             ],
             "title" : {
@@ -2556,10 +2556,49 @@
 
         ],
         "aliases" : [
-
+          "development"
         ],
         "groups" : [
-
+          {
+            "key" : "settings.group.internalDeveloperMode",
+            "rows" : [
+              "app.internalDeveloperMode"
+            ],
+            "title" : {
+              "key" : "settings.group.internalDeveloperMode",
+              "text" : "Internal Developer Mode"
+            }
+          },
+          {
+            "key" : "settings.group.pointAtElement",
+            "rows" : [
+              "developerTools.pointAtElement"
+            ],
+            "title" : {
+              "key" : "settings.group.pointAtElement",
+              "text" : "UI Inspection"
+            }
+          },
+          {
+            "key" : "settings.group.macScreen",
+            "rows" : [
+              "macScreen.debug.relayOnly"
+            ],
+            "title" : {
+              "key" : "settings.group.macScreen",
+              "text" : "Mac Screen"
+            }
+          },
+          {
+            "key" : "settings.group.deviceHub",
+            "rows" : [
+              "deviceHub.url"
+            ],
+            "title" : {
+              "key" : "settings.group.deviceHub",
+              "text" : "Device Hub"
+            }
+          }
         ],
         "id" : "developer",
         "lead" : [
@@ -2741,7 +2780,6 @@
               "labs.previousBuild",
               "labs.autoCloud",
               "labs.teamCompute",
-              "labs.hostsSidebar",
               "labs.connectionsUpcoming"
             ],
             "title" : {
@@ -2859,59 +2897,6 @@
         "trail" : [
 
         ]
-      },
-      {
-        "actions" : [
-
-        ],
-        "aliases" : [
-          "development"
-        ],
-        "dev_only" : true,
-        "groups" : [
-          {
-            "key" : "settings.group.internalDeveloperMode",
-            "rows" : [
-              "app.internalDeveloperMode"
-            ],
-            "title" : {
-              "key" : "settings.group.internalDeveloperMode",
-              "text" : "Internal Developer Mode"
-            }
-          },
-          {
-            "key" : "settings.group.macScreen",
-            "rows" : [
-              "macScreen.debug.relayOnly"
-            ],
-            "title" : {
-              "key" : "settings.group.macScreen",
-              "text" : "Mac Screen"
-            }
-          },
-          {
-            "key" : "settings.group.deviceHub",
-            "rows" : [
-              "deviceHub.url"
-            ],
-            "title" : {
-              "key" : "settings.group.deviceHub",
-              "text" : "Device Hub"
-            }
-          }
-        ],
-        "id" : "development",
-        "lead" : [
-
-        ],
-        "symbol" : "hammer",
-        "title" : {
-          "key" : "settings.section.development",
-          "text" : "Development"
-        },
-        "trail" : [
-
-        ]
       }
     ],
     "default_category" : "general",
@@ -3001,8 +2986,7 @@
           "import",
           "privacy",
           "advanced",
-          "experimental",
-          "development"
+          "experimental"
         ],
         "collapsed" : true,
         "id" : "more",
@@ -122314,7 +122298,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.chiefChat",
@@ -135541,140 +135525,6 @@
       "title" : {
         "key" : "settings.labs.teamCompute",
         "text" : "Team Compute"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : false,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.labs",
-        "text" : "Labs"
-      },
-      "help" : {
-        "key" : "settings.labs.hostsSidebar.help",
-        "text" : "Shows your machines in the sidebar with Add Host and per-host terminal actions."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "labs.hostsSidebar",
-      "keywords" : [
-        "labs",
-        "hosts",
-        "sidebar",
-        "machines",
-        "remote",
-        "add",
-        "terminal"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "labs",
-        "hostsSidebar"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "advanced",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:labs.hostsSidebar"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.labs.hostsSidebar",
-        "text" : "Hosts Sidebar"
       },
       "validation" : "portable"
     },
@@ -151105,6 +150955,144 @@
         true,
         false
       ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.pointAtElement",
+        "text" : "UI Inspection"
+      },
+      "help" : {
+        "key" : "settings.developerTools.pointAtElement.help",
+        "text" : "Adds Point at Element… to right-click menus."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "developerTools.pointAtElement",
+      "keywords" : [
+        "point at element",
+        "pointer",
+        "inspect",
+        "inspect element",
+        "ui inspector",
+        "context menu",
+        "right click",
+        "developer",
+        "debug"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "developerTools",
+        "pointAtElement"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:developerTools.pointAtElement"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.developerTools.pointAtElement",
+        "text" : "Point at Element in Menus"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
       "agent_refusal" : "userOnly",
       "agent_settable" : false,
       "consumers" : [
@@ -151665,7 +151653,7 @@
       },
       "help" : {
         "key" : "settings.macScreen.debug.relayOnly.help",
-        "text" : "Mac Screen tabs connect only through the relay, to test it."
+        "text" : "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only."
       },
       "kept_on_reset_all" : false,
       "key" : "macScreen.debug.relayOnly",
@@ -151694,7 +151682,7 @@
       "section" : "development",
       "summary" : {
         "key" : "settings.macScreen.debug.relayOnly.summary",
-        "text" : "Mac Screen streams use the relay only"
+        "text" : "Streams only through the TURN relay, to test it"
       },
       "surfaces" : {
         "cli" : {
@@ -153187,7 +153175,7 @@
       },
       "help" : {
         "key" : "settings.deviceHub.url.help",
-        "text" : "The device hub for Mac Screen sharing. Empty uses the built-in one."
+        "text" : "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only."
       },
       "kept_on_reset_all" : false,
       "key" : "deviceHub.url",
@@ -153215,7 +153203,7 @@
       "section" : "development",
       "summary" : {
         "key" : "settings.deviceHub.url.summary",
-        "text" : "Device hub address"
+        "text" : "Screen Sharing hub; empty uses cmux's"
       },
       "surfaces" : {
         "cli" : {

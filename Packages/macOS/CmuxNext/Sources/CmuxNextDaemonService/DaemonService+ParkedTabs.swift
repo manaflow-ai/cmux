@@ -2,12 +2,11 @@ public import CmuxNextDaemon
 import Foundation
 
 extension DaemonService {
-    /// Starts the shells of `workspace`'s parked tabs (`park-tabs`,
-    /// `relaunch.onShow`): a window calls it when it shows the workspace, so a
-    /// terminal the classic migration brought over in the background starts on
-    /// its first show. Each tab restarts once (`restart-tab`); a failed one
-    /// stays dead with its Restart button. A kept tab in a protected folder waits here too
-    /// (``TabRelaunch/startsOnShow(home:)``, LAUNCH-NO-TCC-PROMPTS).
+    /// Starts any kept tab that still needs its workspace's first show. Legacy parked
+    /// tabs normally restart in the background at connect; a foreground show remains
+    /// the retry path for a refused background restart. Protected folders always wait
+    /// here (LAUNCH-NO-TCC-PROMPTS). Each tab restarts once (`restart-tab`); a failed
+    /// one stays dead with its Restart button.
     ///
     /// Only a tree of the current connection counts (``DaemonStore/liveTreeEpoch``). Until a reconnect's first tree
     /// lands, the store still shows the last connection's: after a renewed session (`session-renewed`: the host
@@ -20,7 +19,13 @@ extension DaemonService {
         guard supports(DaemonCapability.tabRestartKeptLayout.rawValue), let connection,
               store.liveTreeEpoch == store.connectionEpoch else { return }
         let surfaces = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
-            .filter { $0.kind == .pty && $0.dead && $0.relaunch?.startsOnShow() == true && !wakingParkedTabs.contains($0.surface) }
+            .filter {
+                guard $0.kind == .pty, $0.dead, let relaunch = $0.relaunch,
+                      relaunch.startsOnShow(), !wakingParkedTabs.contains($0.surface) else { return false }
+                // A parked tab already being restored (or restored successfully) must not
+                // receive a duplicate request. Failed background restores are retried on show.
+                return relaunch.waitsForWorkspaceShow() || !restartsKeptTab($0)
+            }
             .map(\.surface)
         guard !surfaces.isEmpty else { return }
         wakingParkedTabs.formUnion(surfaces)

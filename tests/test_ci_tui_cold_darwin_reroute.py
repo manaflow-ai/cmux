@@ -9,7 +9,10 @@ vars.CMUX_TUI_FAT_RUNNER (the warm route) instead of the owned label, where it w
 """
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,13 +41,52 @@ class ColdDarwinReroute(unittest.TestCase):
         names = [step.get("name", "") for step in build_steps()]
         self.assertIn(STEP, names)
         self.assertLess(names.index(STEP), names.index("Build the macOS binaries on Linux (no Apple SDK)"))
-        condition = build_steps()[names.index(STEP)]["if"]
+        step = build_steps()[names.index(STEP)]
+        condition = step["if"]
         for part in ("inputs.cold_darwin_reroute", "matrix.darwin_on_linux", "!startsWith(runner.name, 'blacksmith')",
-                     "matrix.target == 'aarch64-apple-darwin'", "github.run_attempt == 1",
-                     "steps.pool-warm-darwin.outputs.hit != 'true'",
-                     "steps.r2-cargo-target.outputs.cache-matched-key == ''"):
+                     "matrix.target == 'aarch64-apple-darwin'", "github.run_attempt == 1"):
             self.assertIn(part, condition)
-        self.assertEqual(load(BUILD)["on"]["workflow_call"]["inputs"]["cold_darwin_reroute"]["default"], "false")
+        for part in ("steps.pool-warm-darwin.outputs.hit != 'true'",
+                     "steps.r2-cargo-target.outputs.cache-matched-key == ''"):
+            self.assertIn(part, step["env"]["COLD"])
+
+    def test_a_crowded_owned_host_hands_off_too(self) -> None:
+        names = [step.get("name", "") for step in build_steps()]
+        step = build_steps()[names.index(STEP)]
+        self.assertIn("vars.CMUX_TUI_DARWIN_CROWDED_LOAD", step["env"]["CROWDED_LOAD"])
+        # 2026-12-09: an owned host at load 300 on 96 cores took 49-54 min; a warm-route runner sits near 0.
+        for load, threshold, stops in (("300.0", "0.5", True), ("60.0", "0.5", True), ("10.0", "0.5", False),
+                                       ("300.0", "0", False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                loadavg = Path(tmp) / "loadavg"
+                loadavg.write_text(f"{load} 1.0 1.0 1/1 1\n", encoding="utf-8")
+                env = {**os.environ, "COLD": "false", "CROWDED_LOAD": threshold, "LOADAVG": str(loadavg),
+                       "CORES": "96"}
+                done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode != 0, stops, (load, threshold, done.stdout))
+            self.assertIn("crowded: " if stops else "room: ", done.stdout)
+
+    def test_a_pinned_unit_divides_the_host_load_by_the_host_cores(self) -> None:
+        # Run 49017385773 (2026-12-12): a unit pinned to 6 of 128 CPUs read "load 301.9 on 6 cores" and spilled; the
+        # load is the host's, so its cores are the host's (nproc --all), whatever this process's affinity is.
+        if not hasattr(os, "sched_setaffinity"):
+            self.skipTest("needs Linux affinity")
+        cores = int(subprocess.run(["nproc", "--all"], capture_output=True, text=True, check=True).stdout)
+        if cores < 4:
+            self.skipTest("needs Linux affinity and at least 4 CPUs")
+        names = [step.get("name", "") for step in build_steps()]
+        step = build_steps()[names.index(STEP)]
+        one = min(os.sched_getaffinity(0))  # a CPU this runner may use: a pinned runner may not have CPU 0
+        load = 0.5 * cores - 0.5  # under the threshold on the host's cores, past it on one pinned CPU
+        with tempfile.TemporaryDirectory() as tmp:
+            loadavg = Path(tmp) / "loadavg"
+            loadavg.write_text(f"{load} 1.0 1.0 1/1 1\n", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if k != "CORES"}
+            env.update({"COLD": "false", "CROWDED_LOAD": "0.5", "LOADAVG": str(loadavg)})
+            done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True,
+                                  preexec_fn=lambda: os.sched_setaffinity(0, {one}))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn(f"on {cores} cores", done.stdout)
 
     def test_only_the_main_build_asks_for_it_and_the_fallback_never_does(self) -> None:
         jobs = load(ARTIFACTS)["jobs"]

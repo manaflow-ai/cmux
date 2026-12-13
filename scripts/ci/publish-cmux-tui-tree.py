@@ -33,6 +33,9 @@ from typing import Any
 # workflow reads this list with --list-companions.
 # Binary and checksum uploads in flight at once (publish_tree).
 UPLOAD_WORKERS = 8
+# completion.json's "variant" of a tree built for the darwin targets only (a pull request head's dispatch).
+# A reader asking for the full tree (Linux binaries) must not take a tree with this marker.
+DARWIN_ONLY_VARIANT = "darwin-only"
 
 COMPANION_NAMES = (
     "cmux-tui-aarch64-apple-darwin",
@@ -48,6 +51,28 @@ COMPANION_NAMES = (
 # completion-linux.json attests the rest. An older tree gains its Linux
 # binaries on its next republication without an immutable conflict.
 GATE_NAMES = COMPANION_NAMES[:3]
+# Which Linux targets a publication carries. A lane run (a PR head) builds and publishes only x86_64: its
+# checks and the cmux-next overlay read nothing else, and the aarch64 musl build was most of the tree's
+# runner time. "all" is the trunk publication. "aarch64" adds the missing aarch64 musl binaries to a tree
+# that holds x86_64 only: completion.json and completion-linux.json are write-once, so they are left as
+# they are and completion-linux-aarch64.json attests the addition (a reader merges the two markers).
+LINUX_TARGET_CHOICES = ("all", "x86_64", "aarch64")
+AARCH64_MARKER = "completion-linux-aarch64.json"
+
+
+def _is_aarch64_linux(name: str) -> bool:
+    return "-aarch64-unknown-linux-" in name
+
+
+def companion_names(linux_targets: str = "all") -> tuple[str, ...]:
+    """The companion names a publication of ``linux_targets`` carries and requires."""
+    if linux_targets == "all":
+        return COMPANION_NAMES
+    if linux_targets == "x86_64":
+        return tuple(name for name in COMPANION_NAMES if not _is_aarch64_linux(name))
+    if linux_targets == "aarch64":
+        return tuple(name for name in COMPANION_NAMES if _is_aarch64_linux(name))
+    raise PublicationError(f"unknown linux targets {linux_targets!r}")
 # The Windows daemon (GPUI Windows daemon mode; unsigned, sha256-pinned, decision
 # of 2026-10-08), fetched by pin-cmux-tui.sh on Windows hosts. It has its own
 # attestation, completion-windows.json, because a tree published before the
@@ -253,6 +278,8 @@ def publish_tree(
     windows_source_commit: str | None = None,
     existing_completion_file: Path | None = None,
     conflict_exit_code: int | None = None,
+    linux_targets: str = "all",
+    darwin_only: bool = False,
 ) -> dict[str, str]:
     """Validate and publish all tree companions (COMPANION_NAMES).
 
@@ -292,8 +319,12 @@ def publish_tree(
     if not isinstance(binaries, dict):
         raise PublicationError("commit manifest has no binaries object")
 
+    only_aarch64 = linux_targets == "aarch64" and not darwin_only
     digests: dict[str, str] = {}
-    for name in COMPANION_NAMES:
+    # DARWIN_ONLY_VARIANT (RFD 0275): a pull request head's darwin-only build never built the Linux targets, so
+    # it publishes under its own key (the workflow derives it from the tree key and this step definition) and
+    # attests only what it built. completion.json says so; no completion-linux.json is written.
+    for name in (n for n in companion_names(linux_targets) if not (darwin_only and "-linux-" in n)):
         expected = _require_sha(binaries.get(name), f"manifest binary {name}")
         path = assets_dir / name
         if not path.is_file():
@@ -306,7 +337,7 @@ def publish_tree(
         digests[name] = actual
 
     existing_gate: set[str] | None = None
-    if existing_completion_file is not None:
+    if existing_completion_file is not None and not only_aarch64:
         existing = _load_json(existing_completion_file, "published completion.json")
         if existing.get("key") != key:
             raise PublicationError("published completion.json key does not match requested key")
@@ -320,6 +351,8 @@ def publish_tree(
                 f"published completion.json lists binaries this publisher does not know: {sorted(unknown)}"
             )
     for name in ACPMUX_NAMES:
+        if only_aarch64 != _is_aarch64_linux(name) and (only_aarch64 or linux_targets == "x86_64"):
+            continue
         if binaries.get(name) is None:
             if existing_gate is not None and name in existing_gate:
                 raise PublicationError(
@@ -338,7 +371,7 @@ def publish_tree(
                 f"companion {name} digest {actual} does not match commit manifest {expected}"
             )
         digests[name] = actual
-    gate_names = set(GATE_NAMES) | (set(digests) & set(ACPMUX_NAMES))
+    gate_names = set() if only_aarch64 else set(GATE_NAMES) | (set(digests) & set(ACPMUX_NAMES))
     if existing_gate is not None and existing_gate != gate_names:
         raise PublicationError(
             f"published completion.json lists {sorted(existing_gate)}, this publication {sorted(gate_names)}"
@@ -349,6 +382,8 @@ def publish_tree(
     release_digests: dict[str, str] = {}
     for name in RELEASE_NAMES:
         if binaries.get(name) is None:
+            continue
+        if linux_targets != "all" and _is_aarch64_linux(name) != only_aarch64:
             continue
         expected = _require_sha(binaries.get(name), f"manifest binary {name}")
         path = assets_dir / name
@@ -364,6 +399,8 @@ def publish_tree(
     windows_digests: dict[str, str] = {}
     if (windows_manifest_file is None) != (windows_source_commit is None):
         raise PublicationError("--windows-manifest-file and --windows-source-commit go together")
+    if only_aarch64 and windows_manifest_file is not None:
+        raise PublicationError("--linux-targets aarch64 adds only the aarch64 Linux binaries; no Windows")
     if windows_manifest_file is not None and windows_source_commit is not None:
         if len(windows_source_commit) != 40 or any(
             character not in "0123456789abcdef" for character in windows_source_commit
@@ -403,6 +440,8 @@ def publish_tree(
                 )
             windows_digests[name] = actual
 
+    if only_aarch64 and publish_source:
+        raise PublicationError("--linux-targets aarch64 leaves the tree's source.json as it is")
     if publish_source:
         if source_file is None or not source_file.is_file():
             raise PublicationError("--publish-source requires a source metadata file")
@@ -489,6 +528,8 @@ def publish_tree(
                 "sourceCommit": commit,
                 "binaries": binaries,
             }
+            if darwin_only:
+                completion["variant"] = DARWIN_ONLY_VARIANT
             if commit == source_commit and source_file is not None and source_file.is_file():
                 completion["sourceSha256"] = _sha256(source_file)
             completion_file = temporary_dir / name
@@ -504,7 +545,12 @@ def publish_tree(
 
         if windows_digests and windows_source_commit is not None:
             write_completion("completion-windows.json", windows_digests, windows_source_commit)
-        write_completion("completion-linux.json", {n: d for n, d in digests.items() if n not in gate_names})
+        if only_aarch64:
+            # The tree's completion.json and completion-linux.json are write-once and stay as they are.
+            write_completion(AARCH64_MARKER, {**digests, **release_digests})
+            return {**digests, **release_digests}
+        if not darwin_only:
+            write_completion("completion-linux.json", {n: d for n, d in digests.items() if n not in gate_names})
         # Last: the cmux-next gate reads completion.json as "the tree is complete".
         write_completion("completion.json", {n: d for n, d in digests.items() if n in gate_names})
     return {**digests, **release_digests, **windows_digests}
@@ -514,6 +560,15 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--list-companions"]:
         print("\n".join(COMPANION_NAMES))
+        return 0
+    if len(argv) == 3 and argv[0] == "--list-companions" and argv[1] == "--linux-targets":
+        if argv[2] not in LINUX_TARGET_CHOICES:
+            print(f"unknown linux targets {argv[2]!r}", file=sys.stderr)
+            return 2
+        print("\n".join(companion_names(argv[2])))
+        return 0
+    if argv == ["--list-companions", "--darwin-only"]:
+        print("\n".join(name for name in COMPANION_NAMES if "-linux-" not in name))
         return 0
     if argv == ["--list-windows-companions"]:
         print("\n".join(WINDOWS_NAMES))
@@ -538,6 +593,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="print the acpmux companion names, one per line, and exit")
     parser.add_argument("--list-release-companions", action="store_true",
                         help="print the Linux release file's other names, one per line, and exit")
+    parser.add_argument("--linux-targets", choices=LINUX_TARGET_CHOICES, default="all",
+                        help="the Linux targets this publication carries (lane runs: x86_64; trunk: all)")
     parser.add_argument("--key", required=True)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--assets-dir", type=Path, required=True)
@@ -553,6 +610,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--uploader", type=Path, required=True)
     parser.add_argument("--endpoint-url", required=True)
     parser.add_argument("--bucket", required=True)
+    parser.add_argument("--darwin-only", action="store_true",
+                        help="publish a darwin-only tree (a pull request head's dispatch): require no Linux binary, write no completion-linux.json, mark completion.json with variant darwin-only")
     parser.add_argument("--conflict-exit-code", type=int,
                         help="exit with this code, with no immutable-r2-conflict annotation, when another "
                              "publisher wrote source.json first; the caller waits for that publication")
@@ -572,6 +631,8 @@ def main(argv: list[str] | None = None) -> int:
             windows_source_commit=args.windows_source_commit,
             existing_completion_file=args.existing_completion_file,
             conflict_exit_code=args.conflict_exit_code,
+            linux_targets=args.linux_targets,
+            darwin_only=args.darwin_only,
         )
     except PublicationConflict as error:
         print(f"cmux-tui tree {args.key}: {error}", file=sys.stderr)

@@ -474,6 +474,7 @@ customize.doctorNotice
 customize.fromTheApp
 developerTools.appPages
 developerTools.overloadNotice
+developerTools.pointAtElement
 deviceHub.url
 diagnostics.hangReports
 diagnostics.shareInstallCounts

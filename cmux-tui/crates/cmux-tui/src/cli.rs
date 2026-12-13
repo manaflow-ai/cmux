@@ -74,6 +74,8 @@ mod engine_verbs;
 mod fs_stranded;
 #[cfg(unix)]
 mod share_requests;
+#[cfg(unix)]
+pub(crate) mod ssh_native;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
 mod change_background;
@@ -418,6 +420,7 @@ mod usage_insights;
 mod video;
 #[cfg(unix)]
 mod wallpaper;
+mod welcome;
 mod wire;
 #[cfg(unix)]
 mod workflow;
@@ -612,6 +615,8 @@ pub(super) struct GlobalArgs {
     pub machine: Option<String>,
     /// The cmux app's control socket, for the scopes the app owns.
     pub app_socket: Option<PathBuf>,
+    /// A GUI chat's daemon socket, read from its selected app and pinned for this call.
+    pub paired_daemon_socket: Option<PathBuf>,
     /// `--idempotency-key`: the key a failed mutation printed, reused so a
     /// retry cannot apply the change twice.
     pub idempotency_key: Option<String>,
@@ -702,61 +707,9 @@ pub(crate) fn rewrite_deprecated_server_lifecycle(args: &mut Vec<String>) {
     }
 }
 
-/// Scopes that print their own help (`cmux agents --help`) but route before
-/// the parser whose `help <scope>` knows only its own scopes, so `cmux help
-/// agents` answered "unknown resource scope".
-pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
-    "agents",
-    "chats",
-    "board",
-    "care",
-    "harness",
-    "remote",
-    "script",
-    "host",
-    "github",
-    "avatar",
-    "chief",
-    "setup",
-    "device",
-    "workflow",
-    "remote-host",
-    "computer-use",
-    "chat",
-    "vm",
-    "env",
-    "customize",
-    "agent-config",
-    "move",
-    "teleport",
-    "evacuate",
-    "video",
-    "usage",
-    "feedback",
-];
-
-/// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope> --help`; `cmux device help`,
-/// the one spelling `device` answers) for a scope in [`OWN_HELP_SCOPES`] the parser's help does not
-/// take. Global options change no help text and are dropped wherever they stood, so the scope is
-/// the first word every early dispatch reads (`raw_args.first()` for `chats` and `harness`). No-op
-/// elsewhere.
-pub(crate) fn rewrite_help_word(args: &mut Vec<String>) {
-    rewrite_help_word_on(args, Surface::current());
-}
-
-fn rewrite_help_word_on(args: &mut Vec<String>, surface: Surface) {
-    let Ok((_, command_args)) = parse_globals(args) else {
-        return;
-    };
-    let [help, scope] = command_args.as_slice() else {
-        return;
-    };
-    if help != "help" || !OWN_HELP_SCOPES.contains(&scope.as_str()) || surface.accepts(scope) {
-        return;
-    }
-    let own_help = if scope == "device" { "help" } else { "--help" };
-    *args = vec![scope.clone(), own_help.to_string()];
-}
+pub(crate) use extra_help::rewrite_help_word;
+#[cfg(test)]
+use extra_help::{OWN_HELP_SCOPES, rewrite_help_word_on};
 
 /// A scope's usage error when the scope prints its usage block as the
 /// refusal: the `--json` envelope (the usage in `details.usage`) under
@@ -1021,6 +974,10 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = agent_card_cmd::run_if_requested(args) {
         return code;
     }
+    // `cmux welcome`: logo, cmux NEXT default shortcuts, links and footer commands (offline).
+    if let Some(code) = welcome::run_if_requested(args) {
+        return code;
+    }
     #[cfg(unix)]
     if let Some(code) = dev::run_if_requested(args, surface) {
         return code;
@@ -1136,6 +1093,16 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
                 None => args,
             }
         }
+    };
+    #[cfg(unix)]
+    let cloud_open_args;
+    #[cfg(unix)]
+    let args = match vm::cloud_open_alias(args) {
+        Some(rewritten) => {
+            cloud_open_args = rewritten;
+            cloud_open_args.as_slice()
+        }
+        None => args,
     };
     // `machine list --cloud-token-file F`: the flags are for its joined rows, not the daemon.
     #[cfg(unix)]

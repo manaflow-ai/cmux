@@ -44,6 +44,11 @@ use super::{MessageWriter, OutboundStream, Response, send_response};
 use crate::stream_interrupt::StreamInterrupt;
 use crate::{mux::Mux, panic_free::RecoverPoison};
 
+#[path = "loopback_forward_egress.rs"]
+mod egress;
+pub use egress::REMOTE_EGRESS_CAPABILITY;
+pub(super) use egress::{classify_egress_host, egress_ip_allowed};
+
 pub const LOOPBACK_FORWARD_CAPABILITY: &str = "loopback-forward-v1";
 
 /// Largest decoded payload of one `loopback-data` frame, both directions.
@@ -218,6 +223,12 @@ pub(crate) fn classify_target(host: &str) -> Option<LoopbackTarget> {
 fn loopback_ip(address: IpAddr) -> Option<LoopbackTarget> {
     let canonical = address.to_canonical();
     canonical.is_loopback().then_some(LoopbackTarget::Address(canonical))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ForwardTarget {
+    Loopback(LoopbackTarget),
+    RemoteEgress(String),
 }
 
 // MARK: Audit
@@ -823,7 +834,13 @@ fn open(
     } else {
         None
     };
-    let target = classify_target(&host);
+    let remote_egress_allowed =
+        allowed && mux.control_clients().supports_capability(client, REMOTE_EGRESS_CAPABILITY);
+    let target = classify_target(&host).map(ForwardTarget::Loopback).or_else(|| {
+        remote_egress_allowed
+            .then(|| classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
+            .flatten()
+    });
     let refusal = refusal
         .or_else(|| target.is_none().then_some(OpenError::DeniedHost))
         .or_else(|| (!policy.permits_port(port)).then_some(OpenError::DeniedPort));
@@ -883,7 +900,7 @@ fn connect_and_start(
     stream_id: u64,
     host: String,
     port: u16,
-    target: LoopbackTarget,
+    target: ForwardTarget,
     window: usize,
     writer: MessageWriter,
 ) {
@@ -1155,7 +1172,7 @@ pub(super) fn open_for_test(
         stream,
         "127.0.0.1".into(),
         port,
-        target,
+        ForwardTarget::Loopback(target),
         DEFAULT_CLIENT_WINDOW,
         writer.clone(),
     );

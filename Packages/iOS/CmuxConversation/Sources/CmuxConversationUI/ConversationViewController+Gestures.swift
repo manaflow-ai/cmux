@@ -112,7 +112,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }
             .sorted { $0.frame.minY < $1.frame.minY }
         let badges: [CGRect?] = cells.map { cell in
-            cell.reactionBadge.isHidden ? nil : cell.reactionBadge.convert(cell.reactionBadge.bounds, to: collectionView)
+            cell.reactionBadgeIfLoaded.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: collectionView) }
         }
         return ConversationTapbackGeometry.badgeOwner(at: point, badges: badges).map { cells[$0] }
     }
@@ -564,6 +564,13 @@ private final class SelectionToolbarView: UIView {
 extension MessageCell {
     /// Select mode: content slides right to reveal a leading selection circle.
     func setSelectionMode(_ selecting: Bool, selected: Bool, animated: Bool) {
+        // Outside select mode a row that never showed a circle needs none. Every row a scroll
+        // brought in used to make one, with its symbol image, to hide it (stack samples of a
+        // late frame, 2026-12-10).
+        if !selecting, contentView.viewWithTag(77) == nil {
+            if selectionShift != 0 { selectionShift = 0 }
+            return
+        }
         let circle: UIImageView
         if let existing = contentView.viewWithTag(77) as? UIImageView {
             circle = existing

@@ -88,6 +88,12 @@ public struct TabsKitTheme: Sendable {
         /// The strip along the leading edge where a page swipe to the next tab never starts: the
         /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
         public var pageSwipeEdge: CGFloat = 20
+        /// The host's own navigation bar shows over the kit, and Back and Tabs are its items: UIKit
+        /// then morphs them into the items of the screen before and after on a push or pop, as Mail's
+        /// and Conductor's bars do (Aziz, 2026-12-06). The kit draws neither circle on the page,
+        /// keeps its top row in that bar's row (under the status bar, not under the bar), and draws
+        /// only what sits between them: the paged strip or the address. Top bar only.
+        public var hostBar: Bool = false
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
@@ -102,6 +108,12 @@ public struct TabsKitTheme: Sendable {
         public var exitSymbol: String = "chevron.left"
         public var exitLabel: String = "Back"
         public var exitHint: String = "Leaves the tab"
+        /// The page's leading safe-area inset is under an opaque column beside it (a split view's
+        /// sidebar, the Workspaces list): the page there is never seen. With regular-width cards
+        /// (`OverviewLayout.coveredLeading`) the zoom and the quick slide dock's landing run from
+        /// what is seen of the page, square where it meets the column, so no frame shows the empty
+        /// page from under the list.
+        public var leadingInsetCovered = false
         /// Gap between circles and the capsule (8).
         public var gap: CGFloat = 8
         /// Extra width of the back pill when forward history exists.
@@ -286,6 +298,8 @@ extension EnvironmentValues {
     /// on iPhone and iPhone Duo. `TabsView` sets it; the top row's leading controls start past it
     /// (`ToolbarLayout.topLeading`).
     @Entry var tabsKitLeadingCorner: CGSize = .zero
+    /// The host's bottom bar under the tabs view is on its way out (`tabsKitBottomBarLeaves`).
+    @Entry var tabsKitBottomBarLeaves: Bool = false
 }
 
 extension View {
@@ -310,6 +324,15 @@ private struct HistoryGlyphTint: ViewModifier {
 
     func body(content: Content) -> some View {
         content.foregroundStyle(enabled ? AnyShapeStyle(theme.colors.label) : AnyShapeStyle(.tertiary))
+    }
+}
+
+extension View {
+    /// The host's own bottom bar (a root tab bar) under this tabs view has been asked to hide and has
+    /// not left yet: with `devswitch.tabs.pageInsets` at `placed` the pages are laid out for the
+    /// window's own bottom inset, where they rest once it is gone. Without the switch it does nothing.
+    public func tabsKitBottomBarLeaves(_ leaves: Bool) -> some View {
+        environment(\.tabsKitBottomBarLeaves, leaves)
     }
 }
 #endif
