@@ -104,16 +104,20 @@ impl Hub {
             && mode == super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
             .then(|| session.begin_synthetic_full_access());
         let wire = wire_standin.as_deref().unwrap_or(mode);
-        match child
-            .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
-            .await
-        {
+        let (answer, place) = child
+            .request_in_order(
+                method::SESSION_SET_MODE,
+                json!({"sessionId": sid, "modeId": wire}),
+            )
+            .await;
+        match answer {
             Ok(_) => {
+                child.drain_inbound().await;
                 let mut writes = vec![ModeWrite::CurrentMode(json!(mode))];
                 if by_cmux {
                     writes.push(ModeWrite::MarkSetByCmux(mode.to_owned()));
                 }
-                self.write_mode_state(session, writes);
+                self.write_answer_mode_state(session, child, place, writes);
                 session.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_held = None;
                 true
             }
