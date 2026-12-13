@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49133316186",
+  "recorded_at": "2026-12-13T16:45:03Z",
+  "reason": "cmux-tui 74158a104b82 changes the image's cmux-tui (pinned a632de3ec8aa)",
+  "dry_run": false,
+  "cmux_tui": "74158a104b8248740ee7dcb2e8fe28587a607cb7",
+  "fixes": [
+    {
+      "sha": "288ffa028db3ac7cb2751d729838f184a14210fe",
+      "mergedAt": "2026-12-13T15:43:42Z",
+      "subject": "screen-share-vs: the app viewer waits until the host shares and its hub lists it, and a pane without a frame logs where it stopped (#82362)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T16:45:03Z",
+    "snapshot_id": "sh-983b6c0dfd8f40bb8913494b9819e5ce",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49133316186): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7f910789bde919d5834ab63e2b1372e81c33db07",
+    "image": "cloud-native-auto-74158a10-49133316186-1",
+    "revision": "ci-49133316186-1",
+    "at": "2026-12-13T16:45:03Z"
+  },
+  "rolled_back": false
+}
