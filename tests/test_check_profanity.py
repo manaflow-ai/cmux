@@ -206,6 +206,11 @@ class DiffAndCommitModeTests(RepoTestCase):
         line = "x" * (step - 3) + " class " + "y " * 3000
         self.assertEqual(cp.Lexicon.load().find(line), [])
 
+    def test_a_word_run_longer_than_the_overlap_is_still_read_past_it(self) -> None:
+        step = cp.MAX_LINE - cp.MAX_OVERLAP
+        line = "x " * (step // 2 - 1) + "a$" * 40 + SHT + " y"
+        self.assertTrue(cp.Lexicon.load().find(line))
+
     def test_a_malformed_allowlist_is_an_error_not_a_finding(self) -> None:
         bad = Path(self._tmp.name) / "allow.txt"
         bad.write_text("skip *\n", encoding="utf-8")

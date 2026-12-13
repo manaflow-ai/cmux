@@ -175,10 +175,11 @@ class Lexicon:
         hits: list[tuple[str, str]] = []
         for start in range(0, len(line), MAX_LINE - MAX_OVERLAP):
             piece = line[start:start + MAX_LINE]
-            # A piece that starts inside a word drops the tail of that word: the previous
-            # piece overlaps it by MAX_OVERLAP characters and read the whole word.
-            if start and WORD.match(line[start - 1]):
-                piece = WORD.sub(" ", piece, count=1) if WORD.match(piece) else piece
+            # A piece that starts inside a word drops the tail of that word when the previous
+            # piece read the whole word (its tail ends inside the MAX_OVERLAP overlap).
+            tail = WORD.match(piece) if start and WORD.match(line[start - 1]) else None
+            if tail and tail.end() <= MAX_OVERLAP:
+                piece = " " * tail.end() + piece[tail.end():]
             for hit in self._find(piece):
                 if hit not in hits:
                     hits.append(hit)

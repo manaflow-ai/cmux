@@ -54,4 +54,5 @@ path webviews/test/fixtures/chat-sim/*
 
 # The generated Python SDK schema is one JSON line built from spec/ sources, which the check reads on their own.
 # Before the long-line piece fix reaches the installed checks copy, a piece boundary can split a clean word.
+# Remove this entry once the installed checks copy has that fix.
 match cmux-tui/bindings/python/cmux/raw/_generated/_schema.py SCHEMA = json.loads('{"$schema":"./sdk-schema.schema.json"
