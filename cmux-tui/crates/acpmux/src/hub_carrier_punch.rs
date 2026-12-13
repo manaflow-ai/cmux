@@ -831,7 +831,6 @@ impl HubCarrier {
         // circuit for as long as it lives, and a slot held that long left an answerer with
         // `MAX_ANSWERS_AT_ONCE` live punched links closing every later offer unanswered (the
         // dialer's "offer: EOF while parsing a value", then a relay hold of up to an hour).
-        drop(slot);
         tracing::info!("hub carrier punch: answered, {from} connected");
         let Some(incoming) = self.direct.incoming() else { return };
         let _ = tcp.set_nodelay(true);
