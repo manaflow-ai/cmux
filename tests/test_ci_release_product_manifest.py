@@ -8,6 +8,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts/ci/release_product_manifest.py"
@@ -127,7 +131,7 @@ class ShadowStepTest(unittest.TestCase):
             self.assertEqual(out.read_text(), "golden_match=unknown\n")
 
     def test_nightly_runs_the_shadow_after_the_build_and_before_bundling(self) -> None:
-        text = NIGHTLY.read_text()
+        text = nightly_source()
         build = text.index("      - name: Build nightly app (Release)\n")
         shadow = text.index("name: \"Shadow: compare with the golden Release compile\"", build)
         bundle = text.index("name: Bundle the OptChat Chief and the iPhone host", build)
@@ -139,7 +143,7 @@ class ShadowStepTest(unittest.TestCase):
     def test_the_signer_runs_no_shadow_compare(self) -> None:
         # The shadow capture ran only after the signer's own Release compile; the signer now takes
         # nightly-next-build's app and compiles nothing, so neither the capture nor the compare is left in it.
-        text = NIGHTLY.read_text().split("\n  nightly-next-one:\n", 1)[1].split("\n  shadow-release-publisher:\n", 1)[0]
+        text = nightly_source().split("\n  nightly-next-one:\n", 1)[1].split("\n  shadow-release-publisher:\n", 1)[0]
         self.assertNotIn("id: golden-shadow-capture", text)
         self.assertNotIn("SHADOW_FRESH_MANIFEST:", text)
 

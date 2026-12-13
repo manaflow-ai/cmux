@@ -32,6 +32,7 @@ import sys  # noqa: E402
 if str(ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests"))
 import test_ci_nightly_push_throttle as decisions  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 
 class ArtifactDigestTests(unittest.TestCase):
@@ -224,7 +225,7 @@ class ResumeTests(unittest.TestCase):
 class WorkflowRoutingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        cls.jobs = yaml.safe_load(nightly_source())["jobs"]
 
     def evaluate(self, expression, resuming):
         values = {"inputs.nightly_next_unsigned_run": "123" if resuming else "",

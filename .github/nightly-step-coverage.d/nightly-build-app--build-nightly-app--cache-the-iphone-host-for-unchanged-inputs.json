@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-build-app.yml",
+  "job": "build-nightly-app",
+  "step": "Cache the iPhone host for unchanged inputs",
+  "plumbing": true
+}

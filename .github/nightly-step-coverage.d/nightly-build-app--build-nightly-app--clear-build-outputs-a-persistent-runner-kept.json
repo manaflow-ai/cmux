@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-build-app.yml",
+  "job": "build-nightly-app",
+  "step": "Clear build outputs a persistent runner kept",
+  "plumbing": true
+}

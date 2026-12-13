@@ -818,6 +818,28 @@ class NewNightlyLabelsFailThePullRequest(unittest.TestCase):
         self.assertIn("made-up-nightly.yml:3: job a: mac-made-up", out)
         self.assertIn("nightly_terminal_labels", out)
 
+    def test_moving_a_job_into_a_reusable_nightly_workflow_adds_nothing(self) -> None:
+        # build-nightly-app moved from nightly.yml into nightly-build-app.yml: its labels and picker reads stay the
+        # caller's, so the names the base already had are not this change's.
+        picker = "  pick:\n    runs-on: ubuntu-24.04\n    outputs:\n      label: x\n    steps:\n      - run: true\n"
+        runs_on = "${{ needs.pick.outputs.label || 'mac-old' }}"
+        base = f"on: push\njobs:\n{picker}  build:\n    needs: pick\n    runs-on: {runs_on}\n    steps:\n      - run: true\n"
+        caller = (f"on: push\njobs:\n{picker}  build:\n    needs: pick\n    uses: ./.github/workflows/nightly-moved.yml\n"
+                  "    with:\n      label: ${{ needs.pick.outputs.label }}\n")
+        callee = ("on:\n  workflow_call:\n    inputs:\n      label:\n        type: string\njobs:\n  build:\n"
+                  "    runs-on: ${{ inputs.label || 'mac-old' }}\n    steps:\n      - run: true\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp, base, base, name="nightly.yml")
+            env = git_fixture_env.write_env()
+            (root / ".github" / "workflows" / "nightly.yml").write_text(caller, encoding="utf-8")
+            (root / ".github" / "workflows" / "nightly-moved.yml").write_text(callee, encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "-A"], env=env, check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "move"], env=env, check=True)
+            code, out = self.gate(root)
+            old = {f["key"] for f in checker.check(root, nightly=True)}
+        self.assertEqual(code, 0, out)
+        self.assertIn("nightly-label:nightly.yml:mac-old", old)
+
     def test_a_new_declared_or_blacksmith_label_passes(self) -> None:
         for label in ("mac-declared", "blacksmith-6vcpu-macos-26"):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:

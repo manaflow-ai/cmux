@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 import yaml
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
@@ -557,7 +558,7 @@ class TestWorkflowRcWiring(unittest.TestCase):
         self.assertIn("manifest_name", jobs["publish"]["outputs"])
 
     def test_rc_nightly_uses_pending_tree_and_early_sentry_upload(self) -> None:
-        nightly = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
+        nightly = yaml.safe_load(nightly_source())
         resolve_steps = {s.get("name"): s for s in nightly["jobs"]["resolve-nightly-cmux-tui-client"]["steps"]}
         pending = resolve_steps["Build the tip while its tree publishes"]
         self.assertIn("needs.decide.outputs.track == 'rc'", pending["if"])

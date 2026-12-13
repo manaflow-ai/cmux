@@ -28,12 +28,14 @@ module.exports = async ({github, context, core}) => {
   // that started and was cancelled (timeout, by hand) still reports, and
   // so does every other failed job of this run.
   let replaced = false;
+  // nightly.yml calls the build from nightly-build-app.yml, so the jobs API names it "build-nightly-app / build-nightly-app".
+  const BUILD_JOB_NAMES = ['build-nightly-app / build-nightly-app', 'build-nightly-app'];
   if (refName === 'nightly-next' && results['build-nightly-app']?.result === 'cancelled') {
     try {
       // Latest attempt of each job (the endpoint's default filter).
       const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
         { owner, repo, run_id: context.runId, per_page: 100 });
-      const build = jobs.find((job) => job.name === 'build-nightly-app');
+      const build = jobs.find((job) => BUILD_JOB_NAMES.includes(job.name));
       const neverStarted = Boolean(build) && !build.runner_name && !(build.steps || []).length;
       // A build cancelled while queued for a runner never started either;
       // only a newer push (the ref moved past this tip) replaces it.

@@ -656,10 +656,13 @@ def pr_summary(data: Optional[Dict[str, Any]], shown: int = PR_SUMMARY_ROWS) -> 
 # One record
 
 def find_job(jobs: List[Dict[str, Any]], name: str) -> Optional[Dict[str, Any]]:
-    """The first job that ran under `name`, or a matrix leg of it ("build-sign-notarize-nightly (arm64)")."""
+    """The first job that ran under `name`, or a matrix leg of it ("build-sign-notarize-nightly (arm64)"), or the
+    job of that id in a reusable workflow its caller job of the same id calls ("build-nightly-app / build-nightly-app")."""
+    called = f"{name} / {name}"
     for j in jobs:
         n = j.get("name") or ""
-        if (n == name or n.startswith(name + " (")) and j.get("conclusion") != "skipped":
+        if (n in (name, called) or n.startswith(name + " (") or n.startswith(called + " (")) \
+                and j.get("conclusion") != "skipped":
             return j
     return None
 

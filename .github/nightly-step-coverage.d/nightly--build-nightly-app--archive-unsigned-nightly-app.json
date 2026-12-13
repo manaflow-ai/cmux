@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-app",
-  "step": "Archive unsigned nightly app",
-  "plumbing": true
-}

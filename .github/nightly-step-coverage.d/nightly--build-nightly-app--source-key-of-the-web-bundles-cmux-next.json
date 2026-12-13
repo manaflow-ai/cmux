@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-app",
-  "step": "Source key of the web bundles (cmux-next)",
-  "plumbing": true
-}

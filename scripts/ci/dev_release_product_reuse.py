@@ -102,7 +102,7 @@ NIGHTLY_NEXT = Lane(
     workflow_path=".github/workflows/nightly.yml",
     branch="nightly-next",
     events=("push",),
-    producer_jobs=("build-nightly-app",),
+    producer_jobs=("build-nightly-app", "build-nightly-app / build-nightly-app"),
     fresh_builder=True,
 )
 

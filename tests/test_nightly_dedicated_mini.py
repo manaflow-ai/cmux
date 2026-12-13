@@ -14,6 +14,7 @@ import nightly_build_runner as picker
 import runner_label_policy as policy
 from test_nightly_trusted_routing import evaluate, parse_expression
 import workflow_jobs
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 LABEL = "glaeda-nightly-only-m4pro"
 VARIABLE = "vars.CI_NIGHTLY_ONLY_RUNNER"
@@ -26,7 +27,7 @@ EARLY = ("build-nightly-inputs", "build-nightly-ghostty-cli-helper")
 # (test_nightly_trusted_routing.py); the cmux-tui client's first attempt still takes the GCP nightly pool.
 RESERVED_CONTROLS = ("find-nightly-next-recovery", "pick-nightly-build-runner")
 LINUX_CONTROLS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper")
-DOC = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+DOC = yaml.safe_load(nightly_source())
 
 
 def context(**changes):

@@ -345,7 +345,12 @@ class TestIntelGuardsInWorkflows(unittest.TestCase):
     def steps(workflow: str) -> list[dict]:
         import yaml
 
-        data = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
+        if workflow == "nightly.yml":
+            from nightly_workflow_text import nightly_source  # build-nightly-app lives in nightly-build-app.yml
+
+            data = yaml.safe_load(nightly_source())
+        else:
+            data = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
         return [step for job in data["jobs"].values() for step in job.get("steps", [])]
 
     @staticmethod

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-build-app.yml",
+  "job": "build-nightly-app",
+  "step": "Routing read token (resume-read-token)",
+  "plumbing": true
+}

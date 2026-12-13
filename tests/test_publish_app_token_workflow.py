@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 import workflow_jobs
-from nightly_workflow_text import nightly_text
+from nightly_workflow_text import nightly_source, nightly_text
 from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,
                                release_environment_jobs, unresolved_environment_jobs)
 
@@ -129,7 +129,7 @@ BUDGET_INSTALL = re.compile(r"bash (\.publish-tooling/)?scripts/ci/gh_budget_wai
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = workflow_jobs.jobs(NIGHTLY)
+        cls.jobs = workflow_jobs.jobs(workflow_jobs.document(nightly_source()))  # build-nightly-app put back
 
     def test_every_release_app_job_is_classified(self) -> None:
         classified = release_app_jobs(self.jobs)

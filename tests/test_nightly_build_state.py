@@ -24,6 +24,7 @@ import nightly_build_state as state
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -366,7 +367,7 @@ class DedicatedBuilder(unittest.TestCase):
     def test_kept_package_state_is_not_sanitized_away(self):
         """The warm builder skips the R2 package restore, so its kept workspace-state.json names this
         workspace; deleting it made xcodebuild re-fetch every package (up to 222 s, run 41439348303)."""
-        workflow = (ROOT / '.github/workflows/nightly.yml').read_text()
+        workflow = nightly_source()
         job = workflow[workflow.index('\n  build-nightly-app:\n'):workflow.index('\n  build-nightly-remote-daemon:\n')]
         restore = job[job.index('      - name: Cache Swift packages\n'):]
         restore = restore[:restore.index('\n      - name:', 1)]
