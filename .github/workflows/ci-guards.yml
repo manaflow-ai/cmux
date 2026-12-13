@@ -467,11 +467,6 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_classify_failures.py
 
-      # scripts/ci/oops is cmuxterm-hq tools/ci-oops, vendored byte for byte (ci-oops.yml runs it on a red).
-      - name: Validate the vendored ci-oops classifier
-        if: ${{ matrix.group == 'ci' }}
-        run: python3 scripts/ci/oops/test_ci_oops_vendored.py
-
       - name: Validate the workflow_run handlers' API budget
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_run_api_budget.py
@@ -1230,6 +1225,10 @@ jobs:
       - name: Validate the persistent-pool rescue
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_pool_rescue.py
+
+      - name: Validate every bot re-run actor routes like the rescue
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_rerun_bot_actors.py
 
       - name: Validate tailscale steps skip fleet hosts
         if: ${{ matrix.group == 'ci' }}

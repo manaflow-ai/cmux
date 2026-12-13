@@ -78,7 +78,7 @@ install_error_trap
 case "${1:-}" in
   -h|--help)
     printf '%s\n' \
-      'usage: gh-merge-green OWNER/REPO#PR [--full] [--wait SECONDS] [--dry-run] [--sha SHA] [--main-fix] [--override "reason"] [--trust-fork-head SHA] [gh pr merge flags...]' \
+      'usage: gh-merge-green OWNER/REPO#PR (or OWNER/REPO PR) [--full] [--wait SECONDS] [--dry-run] [--sha SHA] [--main-fix] [--override "reason"] [--trust-fork-head SHA] [gh pr merge flags...]' \
       '       gh-merge-green --revert OWNER/REPO#PR' \
       'Merges only when the PR head'"'"'s required-in-practice checks are green.' \
       'Into feat-cmux-next it waits only for the fast gate (scripts/ci/merge_fast_gate.py); --full waits for every check.' \
@@ -95,6 +95,12 @@ esac
   'not green: missing OWNER/REPO#NUMBER' \
   'pass the pull request reference, for example OWNER/REPO#123'
 ref="$1"; shift
+# `O/R N` (gh's own `-R O/R N` habit) is `O/R#N`: the number as its own argument right after a bare OWNER/REPO.
+# cmux#81676, cmux-ci#1524 (2026-12-13): the number became an unknown option and nothing was checked or merged.
+case "$ref" in
+  *#*) ;;
+  */*) case "${1:-}" in '' | *[!0-9]*) ;; *) ref="$ref#$1"; shift ;; esac ;;
+esac
 repo="${ref%#*}"; num="${ref#*#}"
 
 # Resolve the checked-in script before locating scripts/ci. The installed
@@ -182,10 +188,14 @@ waited_seconds=0
 outcome=refused
 started_at=$(date +%s)
 tmp_files=()
+fetched_refs=''
+fetched_refs_dir=''
 gate_waiting_since=''
 print_summary() {
   local took=$(( $(date +%s) - started_at ))
   [ "${#tmp_files[@]}" -eq 0 ] || rm -rf -- "${tmp_files[@]}"
+  # The merged-head refs are this run's scratch: left behind, every PR checked added two refs for good.
+  [ -z "$fetched_refs" ] || git -C "$fetched_refs_dir" update-ref --stdin <<<"$fetched_refs" 2>/dev/null || true
   # Stopped (a signal, or the caller's timeout) while the gate still waited: say so, and for how
   # long, rather than "nothing reported; waited 0m00s".
   if [ -n "$gate_waiting_since" ]; then
@@ -746,9 +756,19 @@ rest_changed_files() {
   fi
   cat "$cache"
 }
+# A host whose CPU and disk are not for git work carries a one-line marker naming why
+# (${XDG_CONFIG_HOME:-~/.config}/gh-merge-green/no-local-git). 2026-12-13: a merged-tree fetch on the owner's own
+# Mac ran at 91% CPU while that machine was saturated. There, nothing fetches, clones or archives: the
+# merged-tree checks refuse and point to a fleet checkout.
+no_local_git_reason() {
+  local marker="${XDG_CONFIG_HOME:-$HOME/.config}/gh-merge-green/no-local-git"
+  [ -f "$marker" ] || return 1
+  head -n 1 "$marker" | grep . || echo 'marked no-local-git'
+}
 git_patches() {
   local repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}" remote
   [ -n "$repo_dir" ] || return 1
+  no_local_git_reason >/dev/null && return 1
   if ! git -C "$repo_dir" cat-file -e "$sha^{commit}" 2>/dev/null; then
     remote=$(git -C "$repo_dir" remote -v | awk '$2 ~ /github.com[/:]manaflow-ai\/cmux([.]git)?/ {print $1; exit}')
     [ -n "$remote" ] || return 1
@@ -1506,12 +1526,28 @@ web_shared_paths() {
   done
   return 0
 }
+# A blob:none clone (the helper checkouts are) holds the trees but not the blobs, and git archive or git show
+# then fetches each missing blob on its own: from a Mac that ran past the alarm and cmux#81583 ended "cannot
+# materialize the checked merged tree" (2026-12-13). Fetch every missing blob under the given paths of a tree
+# in one request first. A full clone has nothing missing and fetches nothing.
+prefetch_tree_blobs() { # TREE PATH...
+  local tree="$1" missing
+  shift
+  [ -n "$(git -C "$repo_dir" config --get remote.origin.promisor 2>/dev/null)" ] || return 0
+  missing=$(git -C "$repo_dir" ls-tree -r --format='%(objecttype) %(objectname)' "$tree" -- "$@" 2>/dev/null |
+    awk '$1 == "blob" {print $2}' |
+    GIT_NO_LAZY_FETCH=1 git -C "$repo_dir" cat-file --batch-check='%(objectname)' 2>/dev/null |
+    awk '$2 == "missing" {print $1}') || true
+  [ -n "$missing" ] || return 0
+  git -C "$repo_dir" -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head \
+    --recurse-submodules=no --filter=blob:none origin --stdin <<<"$missing" 2>/dev/null || true
+}
 merged_head_checks() {
   # $1=force: run the merged-tree checks (merge cleanliness, fork trust) even when
   # no CmuxNext Swift or webviews file changed; the fast gate passes it for a PR
   # touching a protected gate path.
   local force="${1:-0}"
-  local repo_dir tmp merged base_sha head_sha merged_tree status=0 output bun changed_path
+  local repo_dir tmp merged base_sha head_sha merged_tree status=0 output bun changed_path no_local_git_why
   local swift_changed=0 web_changed=0
   local -a swift_file_args=()
   # The god-file checker supports repeatable --file arguments. Restrict the
@@ -1533,15 +1569,30 @@ merged_head_checks() {
       "not merged: $ref is from an untrusted fork, and its merged-head checks would run its code here" \
       "review that code, then rerun with --trust-fork-head $sha; only teamleaderleo/cmux is owner-trusted"
   fi
-  repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
-  if [ -z "$repo_dir" ] || ! git -C "$repo_dir" fetch --quiet origin \
-      "+refs/heads/$base:refs/gh-merge-green/base" "+refs/pull/$num/head:refs/gh-merge-green/head" 2>/dev/null; then
+  if no_local_git_why=$(no_local_git_reason); then
     refuse \
-      "not merged: cannot fetch $base and $ref to check the merged head" \
+      "not merged: the merged-tree checks of $ref fetch and archive git, and this host does no git work ($no_local_git_why)" \
+      "run it from a wt checkout on a fleet host: reach HOST 'cd CHECKOUT && GH_MERGE_GREEN_REPO_DIR=\$PWD gh-merge-green $ref --sha $sha ...'"
+  fi
+  repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
+  # Refs keyed by pull request and run (pid): parallel runs in one checkout each wrote refs/gh-merge-green/head (2026-12-13),
+  # and the EXIT trap deletes this run's refs, which another run on the same PR must not lose (router-review, #82267).
+  # git's own error is kept: three refusals that day read "cannot fetch" with its reason sent to /dev/null.
+  fetch_err=$(mktemp)
+  tmp_files+=("$fetch_err")
+  fetched_refs_dir=$repo_dir
+  fetched_refs=$(printf 'delete refs/gh-merge-green/%s/%s/base\ndelete refs/gh-merge-green/%s/%s/head\n' "$num" "$$" "$num" "$$")
+  if [ -z "$repo_dir" ] || ! git -C "$repo_dir" fetch --quiet origin \
+      "+refs/heads/$base:refs/gh-merge-green/$num/$$/base" "+refs/pull/$num/head:refs/gh-merge-green/$num/$$/head" 2>"$fetch_err"; then
+    # One awk, not a grep pipeline: grep finds nothing in an empty stderr, and under set -e and pipefail that
+    # failed status ended the run before the refusal printed (router-review F1, #82237).
+    fetch_why=$(awk '!/forced update|show-forced-updates|showForcedUpdates/ && NF { printf "%s ", $0; if (++n == 4) exit }' "$fetch_err")
+    refuse \
+      "not merged: cannot fetch $base and $ref to check the merged head${fetch_why:+ (git: ${fetch_why% })}" \
       'run gh-merge-green from its cmux checkout with network access, or set GH_MERGE_GREEN_REPO_DIR to a cmux clone'
   fi
-  base_sha=$(git -C "$repo_dir" rev-parse refs/gh-merge-green/base)
-  head_sha=$(git -C "$repo_dir" rev-parse refs/gh-merge-green/head)
+  base_sha=$(git -C "$repo_dir" rev-parse "refs/gh-merge-green/$num/$$/base")
+  head_sha=$(git -C "$repo_dir" rev-parse "refs/gh-merge-green/$num/$$/head")
   if [ "$head_sha" != "$sha" ]; then
     refuse \
       "not merged: $ref moved to $head_sha while checking $sha" \
@@ -1559,6 +1610,9 @@ merged_head_checks() {
       "not merged: $ref does not merge cleanly into $base ($base_sha)" \
       'merge the base into the PR (scripts/merge-main.sh), push, and retry'
   fi
+  prefetch_tree_blobs "$merged_tree" Packages/macOS/CmuxNext webviews scripts/cmux-next/check-no-godfiles.sh \
+    scripts/cmux-next/godfile-baseline.tsv $(web_shared_paths "$merged_tree")
+  prefetch_tree_blobs "$base_sha" scripts/cmux-next/check-no-godfiles.sh scripts/cmux-next/godfile-baseline.tsv
   if ! git -C "$repo_dir" archive "$merged_tree" -- \
       Packages/macOS/CmuxNext webviews scripts/cmux-next/check-no-godfiles.sh \
       scripts/cmux-next/godfile-baseline.tsv $(web_shared_paths "$merged_tree") | tar -x -C "$merged"; then
@@ -1609,6 +1663,7 @@ merged_head_checks() {
       # base webviews separately for the red-base comparison instead of trying
       # to checkout the base in the archive (which exits 128 and hides the
       # actual vp diagnostic).
+      prefetch_tree_blobs "$base_sha" webviews $(web_shared_paths "$base_sha")
       if ! git -C "$repo_dir" archive "$base_sha" -- webviews $(web_shared_paths "$base_sha") | tar -x -C "$base_tree"; then
         base_output=''
       elif base_output=$(cd "$base_tree/webviews" && "$bun" install --frozen-lockfile --ignore-scripts >/dev/null 2>&1 && "$bun" x vp check 2>&1); then
@@ -1801,7 +1856,47 @@ rest_merge_method() {
 }
 
 merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
-if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; then
+# A land refusal only because the merge lints are still running detached is a wait, not a verdict: cmux-infra#6960 at
+# f050c502 (2026-12-13 11:48Z) refused on "checks still running ... merge lints ... running detached ... for 12 s;
+# such runs here take about 25 s; ... verdict by 12:01:54Z at the latest (888 s)" and merged on a retry 2 min later.
+# At most two more tries of the same pinned head, unrolled (no loop): the first after the run's own estimate, the
+# last at its verdict deadline, both within --wait from this run's start. Any other refusal is tried once, as before.
+merge_lint_nap() {  # $1: first|last; prints the seconds to sleep, or fails when this refusal is not a running lint
+  local text ran about by left nap
+  text=$(cat "$merge_error_file")
+  grep -Eq 'checks still running at [0-9a-f]{7,40}: merge lints' <<<"$text" || return 1
+  grep -q 'running detached' <<<"$text" || return 1
+  ran=$(grep -Eo 'for [0-9]+ s under its own bound' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  about=$(grep -Eo 'take about [0-9]+ s' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  by=$(grep -Eo 'at the latest \([0-9]+ s\)' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  left=$(( started_at + wait_seconds - $(date +%s) ))
+  [ "$left" -gt 0 ] || return 1
+  if [ "$1" = first ]; then
+    nap=$(( ${about:-30} - ${ran:-0} ))
+    [ "$nap" -ge 0 ] || nap=0
+    nap=$(( nap + 5 ))
+  else
+    nap=$(( ${by:-${about:-60}} + 5 ))
+  fi
+  [ "$nap" -le "$left" ] || nap=$left
+  printf '%s\n' "${GH_MERGE_GREEN_LINT_NAP_S:-$nap}"
+}
+merge_once() { gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; }
+merge_lint_pause() {  # $1: first|last; sleeps out a running lint, or fails when the refusal is anything else
+  local nap
+  nap=$(merge_lint_nap "$1") || return 1
+  printf 'note: %s: the merge lints are still running on the land executor; retrying the same head %s in %ss\n' \
+    "$ref" "$sha" "$nap" >&2
+  sleep "$nap"
+}
+merge_waiting_out_lints() {
+  merge_once "$@" && return 0
+  merge_lint_pause first || return 1
+  merge_once "$@" && return 0
+  merge_lint_pause last || return 1
+  merge_once "$@"
+}
+if ! merge_waiting_out_lints "$@"; then
   if graphql_quota_error "$merge_error_file"; then
     # Handled here: only the REST merge's own rate limit (gh() records it) makes this a rate limit.
     fallback_answered
@@ -1827,7 +1922,11 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     # refused ...: gh-quota: waiting up to 80s ..." (2026-12-12). The reason is gh's or the land's first line; only
     # when there is none, the shim's own last verdict line.
     # reach's own banner ("reach: land-local -> HOST") is routing, never a reason: cmux#82037 (2026-12-13).
-    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -v '^gh-quota: ' | grep -Ev '^reach: [^ ]+ -> ' | head -n 1 || true)
+    # A verdict line wins over the land's own timing lines ("land-judge (step|progress|note|pass):", "land_judge: CI
+    # reads"), which come before and after it: cmux#81583 and cmux#81602 (2026-12-13) printed a timing line as the reason.
+    merge_reason=$(grep -E '^[[:space:]]*(land-judge: refused|GitHub refused|cmux-gh land: refused)' <<<"$merge_error" | sed 's/^[[:space:]]*//' | head -n 1 || true)
+    [ -n "$merge_reason" ] || merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -v '^gh-quota: ' | grep -Ev '^reach: [^ ]+ -> ' |
+      grep -Ev '^[[:space:]]*(land-judge \((step|progress|note|pass)\):|land_judge: )' | sed 's/^[[:space:]]*//' | head -n 1 || true)
     [ -n "$merge_reason" ] || merge_reason=$(grep '^gh-quota: ' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)| is chat-only ' | tail -n 1 || true)
     # The shim's handoff lines: the land took the merge and has not answered (no answer in its bound, still going
     # on the executor) or this host kept it for the daemon to forward. cmux#81676 (2026-12-12) printed "still going

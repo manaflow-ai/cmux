@@ -171,6 +171,14 @@ class FakeGitHub:
         self.logs[30] = test_log() if same_base else test_log(ISSUE.replace("Timeout waiting for load", "Unexpected result"))
 
 
+class ScriptSyntaxRegression(unittest.TestCase):
+    def test_gh_merge_green_parses(self):
+        # 2026-12-13: three merges died on "syntax error near unexpected token `('" from an edited gh-merge-green;
+        # no test parsed the script, so a broken copy could ship. bash -n reads it without running it.
+        result = subprocess.run(["bash", "-n", str(ROOT / "scripts/gh-merge-green")], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class MainFixEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.gh = FakeGitHub()
@@ -399,7 +407,7 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists(), result.stderr)
 
-    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None):
+    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None, checks_after=None, ref_args=("manaflow-ai/cmux#42",)):
         """full=True keeps a feat-cmux-next merge on the full gate (--full) these
         tests were written for; full=False runs the default fast gate, whose
         `gh pr view --json statusCheckRollup` read returns rollup. excuse=(status, output)
@@ -571,7 +579,7 @@ class InstalledHelperRegression(unittest.TestCase):
         waiter = Path(directory) / "waiter"
         waiter.write_text("#!/bin/sh\nprintf 'waiter %s\\n' \"$*\" >> \"$EVENT_LOG\"\ntouch \"$MERGE_MARKER.waited\"\n")
         waiter.chmod(0o755)
-        argv = [str(helper_script or ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *extra_args, "--squash"]
+        argv = [str(helper_script or ROOT / "scripts/gh-merge-green"), *ref_args, *extra_args, "--squash"]
         env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "GATE_READY": str(Path(directory) / "gate-ready"), "EVENT_LOG": str(event_log or Path(directory) / "events"), "MERGE_ARGS_LOG": str(Path(directory) / "merge-args"), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1", "GH_MERGE_GREEN_CHECK_PATHS_INTERVAL": "0",
                "GH_MERGE_GREEN_WAITER": str(waiter)}
         if reviews is not None:
@@ -742,6 +750,28 @@ class InstalledHelperRegression(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
             result = self.run_helper(directory, marker, cmux_next_runs=[], cmux_next_workflow="")
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+
+    def test_the_pull_request_may_follow_the_repo_as_its_own_argument(self):
+        """`gh-merge-green O/R N` is the same merge as `O/R#N` (gh's own `-R O/R N` habit).
+
+        cmux#81676 and cmux-ci#1524 (2026-12-13): `gh-merge-green manaflow-ai/cmux 81676 --sha ...` read the repo as
+        "manaflow-ai/cmux" and the number as "manaflow-ai/cmux", and refused with nothing checked.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, ref_args=("manaflow-ai/cmux", "42"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            merge_args = (Path(directory) / "merge-args").read_text()
+            self.assertIn("pr merge 42 ", merge_args + " ")
+            self.assertIn("manaflow-ai/cmux", merge_args)
+
+    def test_a_repo_alone_still_refuses_without_merging(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, ref_args=("manaflow-ai/cmux",))
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
 
@@ -2594,9 +2624,31 @@ class MergedHeadChecksRegression(unittest.TestCase):
         bun.chmod(0o755)
         return work, head, directory / "bin"
 
-    def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None, **kwargs):
+    def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None,
+                  partial=False, no_local_git=False, broken_origin=False, **kwargs):
         global HEAD
         work, head, bin_dir = self.fixture(directory, pr_files, **kwargs)
+        lazy = os.environ.get("GIT_NO_LAZY_FETCH")
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if no_local_git:
+            # A host marked as one whose disk and CPU are not for git work (Leo's own Mac): 2026-12-13, a merged-tree
+            # fetch there ran at 91% CPU on a saturated machine.
+            config = Path(directory) / "config"
+            (config / "gh-merge-green").mkdir(parents=True)
+            (config / "gh-merge-green/no-local-git").write_text("the owner's own machine\n")
+            os.environ["XDG_CONFIG_HOME"] = str(config)
+        if partial:
+            # A blob:none clone, as the helper checkouts are, whose lazy fetch never answers: GIT_NO_LAZY_FETCH
+            # makes each one-blob-at-a-time fetch fail at once instead of stalling the way it did on a Mac.
+            origin = Path(directory) / "origin.git"
+            for key in ("uploadpack.allowfilter", "uploadpack.allowanysha1inwant"):
+                self.git("config", key, "true", cwd=origin)
+            work = Path(directory) / "partial"
+            self.git("clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(work), cwd=directory)
+            os.environ["GIT_NO_LAZY_FETCH"] = "1"
+        if broken_origin:
+            # 2026-12-13: #81602 and #81495 read "cannot fetch feat-cmux-next ..." with git's own reason dropped.
+            self.git("remote", "set-url", "origin", str(Path(directory) / "no-such-origin.git"), cwd=work)
         Path(directory, "pr-head").write_text(head)
         log = Path(directory) / "checks.log"
         log.touch()
@@ -2618,7 +2670,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
         finally:
             HEAD = saved[0]
             os.environ["PATH"] = saved[2]
-            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3])):
+            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("GIT_NO_LAZY_FETCH", lazy), ("XDG_CONFIG_HOME", xdg)):
                 if value is None:
                     os.environ.pop(name, None)
                 else:
@@ -2738,6 +2790,113 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertEqual(log, "")
             self.assertIn("reviewed fork head", result.stderr)
+
+    def test_a_partial_clone_fetches_the_checked_blobs_in_one_batch_and_merges(self):
+        # 2026-12-13, cmux#81583: from a blob:none clone, git archive of the merged tree fetched its blobs one by
+        # one, ran into the alarm, and the merge ended "cannot materialize the checked merged tree".
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"}, partial=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("cannot materialize", result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertIn("--only swift --base", log)
+
+    def test_a_partial_clone_still_refuses_a_merged_god_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/GOD.swift": "x\n"}, partial=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("god", result.stderr)
+            self.assertNotIn("cannot materialize", result.stderr)
+
+    def test_a_no_local_git_host_refuses_the_merged_tree_checks_without_fetching(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"}, no_local_git=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual(log, "")
+            self.assertIn("fleet", result.stderr)
+            self.assertIn("the owner's own machine", result.stderr)
+            refs = subprocess.run(["git", "for-each-ref", "refs/gh-merge-green"], cwd=Path(directory) / "work",
+                                  capture_output=True, text=True).stdout
+            self.assertEqual(refs, "", "fetched on a no-local-git host")
+
+    def test_a_failed_merged_head_fetch_shows_gits_own_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"},
+                                                 broken_origin=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("cannot fetch", result.stderr)
+            self.assertIn("no-such-origin.git", result.stderr)
+
+    def test_the_merged_head_refs_are_keyed_by_pull_request(self):
+        # Parallel runs in one checkout (three merges at once, 2026-12-13) each wrote refs/gh-merge-green/head.
+        # Another run's refs (the old unkeyed name, and PR 7's) stand in the checkout: this run neither moves nor
+        # deletes them (an unkeyed fetch would move refs/gh-merge-green/head to the PR head).
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "work"
+            saved_fixture = self.fixture
+
+            def fixture_with_other_runs_refs(*args, **kwargs):
+                out = saved_fixture(*args, **kwargs)
+                base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=out[0], capture_output=True, text=True, check=True).stdout.strip()
+                for name in ("refs/gh-merge-green/head", "refs/gh-merge-green/7/head"):
+                    subprocess.run(["git", "update-ref", name, base], cwd=out[0], check=True)
+                return out
+
+            self.fixture = fixture_with_other_runs_refs
+            try:
+                result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
+            finally:
+                self.fixture = saved_fixture
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True).stdout.strip()
+            refs = dict(line.split() for line in subprocess.run(["git", "for-each-ref", "--format=%(refname) %(objectname)", "refs/gh-merge-green"],
+                                                                 cwd=work, capture_output=True, text=True).stdout.splitlines())
+            self.assertNotEqual(base, Path(directory, "pr-head").read_text().strip())
+            self.assertEqual(refs, {"refs/gh-merge-green/head": base, "refs/gh-merge-green/7/head": base})
+
+    def test_the_merged_head_refs_are_pruned_after_the_run(self):
+        # router-review F3 (#82237): every PR checked left two refs in the shared checkout for good.
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            refs = subprocess.run(["git", "for-each-ref", "refs/gh-merge-green"], cwd=Path(directory) / "work",
+                                  capture_output=True, text=True).stdout
+            self.assertEqual(refs, "")
+
+    def test_a_fetch_that_fails_with_no_stderr_still_refuses_with_the_reason(self):
+        # router-review F1 (#82237): an empty stderr made the grep pipeline fail, and set -e ended the run
+        # with the generic "unexpected command failed" instead of the cannot-fetch refusal.
+        with tempfile.TemporaryDirectory() as directory:
+            real_git = shutil.which("git")
+            shim = Path(directory) / "git"
+            shim.write_text(f'#!/bin/sh\nfor arg; do [ "$arg" = fetch ] && exit 1; done\nexec {real_git} "$@"\n')
+            shim.chmod(0o755)
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("cannot fetch", result.stderr)
+            self.assertNotIn("unexpected command failed", result.stderr)
+
+    def test_a_refused_fetch_leaves_no_temp_file(self):
+        # router-review F2 (#82237): the stderr file is in tmp_files, which the EXIT trap removes on every path.
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory) / "tmp"
+            tmp.mkdir()
+            saved = os.environ.get("TMPDIR")
+            os.environ["TMPDIR"] = str(tmp)
+            try:
+                result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"},
+                                                     broken_origin=True)
+            finally:
+                if saved is None:
+                    os.environ.pop("TMPDIR", None)
+                else:
+                    os.environ["TMPDIR"] = saved
+            self.assertIn("cannot fetch", result.stderr)
+            self.assertEqual(sorted(p.name for p in tmp.iterdir()), [])
 
     def test_a_merged_head_that_grows_a_god_type_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2954,8 +3113,13 @@ FIXTURE_GH = "#!/usr/bin/env python3\n" + textwrap.dedent(r"""
             # The merge goes through, but its answer is lost: the shim handed it to the land executor.
             Path(os.environ['MERGE_MARKER']).write_text(joined)
         if x.get('merge_error'):
-            print(x['merge_error'], file=sys.stderr)
-            sys.exit(1)
+            # merge_error_times: only the first N merges refuse (a lint that ends meanwhile); unset, every one does.
+            tries = Path(os.environ['MERGE_MARKER'] + '.tries')
+            n = int(tries.read_text()) + 1 if tries.exists() else 1
+            tries.write_text(str(n))
+            if x.get('merge_error_times') is None or n <= x['merge_error_times']:
+                print(x['merge_error'], file=sys.stderr)
+                sys.exit(1)
         Path(os.environ['MERGE_MARKER']).write_text(joined)
     elif a[:2] == ['run', 'view']:
         print(x['logs'][a[a.index('--job') + 1]])
@@ -3023,7 +3187,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
 
     def run_case(self, *, base_lint="failure", base_red=("Main-thread concurrency", "Type scale"),
                  head_red=("Main-thread concurrency",), args=("--full", "--squash"), merge_error=None, ci_status="success",
-                 lint_conclusion="failure", merge_lands=False, merged_late=False, land_status=None):
+                 lint_conclusion="failure", merge_lands=False, merged_late=False, land_status=None, merge_error_times=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             # The land status a handoff reads (LAND_ROW_WHY): this fixture's, never the host's real cmux-gh.
@@ -3060,7 +3224,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
             fixture.write_text(json.dumps({"head": HEAD, "base": "feat-cmux-next", "routes": routes,
                                            "logs": {"7": lint_log(*head_red), "8": lint_log(*base_red)},
                                            "merge_error": merge_error, "merge_lands": merge_lands,
-                                           "merged_late": merged_late}))
+                                           "merged_late": merged_late, "merge_error_times": merge_error_times}))
             gh = directory / "gh"
             gh.write_text(FIXTURE_GH)
             gh.chmod(0o755)
@@ -3068,7 +3232,8 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *args],
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture),
                      "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
-                     "GH_MERGE_GREEN_LAND_READER": str(reader), "GH_MERGE_GREEN_MERGED_REREAD_S": "0"},
+                     "GH_MERGE_GREEN_LAND_READER": str(reader), "GH_MERGE_GREEN_MERGED_REREAD_S": "0",
+                     "GH_MERGE_GREEN_LINT_NAP_S": "0"},
                 capture_output=True, text=True)
             merged = marker.read_text() if marker.exists() else None
             return result, merged, queries.read_text() if queries.exists() else ""
@@ -3204,6 +3369,40 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertNotEqual(result.returncode, 75)
         self.assertIn("refused", result.stderr)
 
+    # 2026-12-13, cmux#81583 and cmux#81602: the land's stderr held its timing lines before and after its verdict, and
+    # gh-merge-green printed "refused ...: land-judge (step):     _controller_fetch 1.2 s (at 1.4 s)" as the reason.
+    LAND_TIMING = ("  land-judge (step):     _controller_fetch 1.2 s (at 1.4 s)\n"
+                   "  land-judge (progress): 361 s into this merge check; now in its own rules (no child process)\n"
+                   "  land-judge (note): run 1 / 'lint': the classifier names no failing test for it\n")
+
+    def refusal_line(self, result):
+        lines = [line for line in result.stderr.splitlines() if line.startswith("not merged: gh pr merge refused")]
+        self.assertTrue(lines, result.stderr)
+        return lines[-1]
+
+    def test_the_land_judges_verdict_is_the_reason_not_its_timing_lines(self):
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error=self.LAND_TIMING
+            + "  land-judge: refused [red_not_excused]: [base-red-not-yours] 'lint'; next: cmux-gh wait run manaflow-ai/cmux/1\n"
+            + "  land-judge (step): classifier_refusal 245.5 s (at 410.1 s)\n"
+            + "  land_judge: CI reads from the controller's rollup: 6; GitHub fallbacks: 28\n")
+        self.assertNotEqual(result.returncode, 0)
+        line = self.refusal_line(result)
+        self.assertIn("land-judge: refused [red_not_excused]", line)
+        self.assertNotIn("_controller_fetch", line)
+
+    def test_githubs_own_refusal_after_a_land_judge_pass_is_the_reason(self):
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error=self.LAND_TIMING
+            + "  land-judge (pass): ok: manaflow-ai/cmux#42 may merge at abc\n"
+            + "  GitHub refused manaflow-ai/cmux#42 for its base-branch policy (not land-judge): see the PR's merge box\n")
+        self.assertNotEqual(result.returncode, 0)
+        line = self.refusal_line(result)
+        self.assertIn("GitHub refused manaflow-ai/cmux#42 for its base-branch policy", line)
+        self.assertNotIn("land-judge (step)", line)
+
     # The shim's stderr as cmux#81744 and cmux#81676 printed it (2026-12-12): its hub-wait progress, its chat-only
     # handoff, then the land's state line. gh-merge-green read the first of these as gh's refusal reason.
     SHIM_WAIT = "gh-quota: waiting up to 80s for the gh hub (pid 78144) to judge this call; the judgment runs there, not here\n"
@@ -3246,6 +3445,40 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                                           merge_error=self.SHIM_WAIT + self.SHIM_CHAT + self.shim_state("still going on the executor"))
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertNotIn("newest refusal", self.summary(result)[0])
+
+    # cmux-infra#6960 at f050c502 (2026-12-13 11:48Z): the land refused only because its merge lints were still running
+    # detached (about 25 s, verdict due in 888 s), and gh-merge-green refused at once. The same head merged 2 min later.
+    LINT_RUNNING = ("land executor: manaflow-ai/cmux#42 not merged: (ceiling, row waiting) land-judge: refused: checks still "
+                    "running at f050c50207af4d4c443d48d1408b900e501a2dac: merge lints (repo-wide lints on the merge) on the merge "
+                    "with base 6f07120aae72: running detached on datapacket-1 for 12 s under its own bound (pid 2845149); such "
+                    "runs here take about 25 s; its verdict is kept by (head, base), and the judgment after it ends reads it: "
+                    "verdict by 12:01:54Z at the latest (888 s)\n")
+
+    def merge_calls(self, queries):
+        return sum(1 for line in queries.splitlines() if line.startswith("pr merge"))
+
+    def test_a_refusal_for_merge_lints_still_running_waits_them_out_and_merges(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.LINT_RUNNING, merge_error_times=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 2, queries)
+        self.assertIn("merge lints are still running", result.stderr)
+
+    def test_merge_lints_that_never_finish_refuse_after_a_bounded_retry(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.LINT_RUNNING)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(merged)
+        self.assertEqual(self.merge_calls(queries), 3, queries)
+        self.assertIn("checks still running", self.refusal_line(result))
+
+    def test_any_other_refusal_tries_the_merge_once(self):
+        result, merged, queries = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error="  land-judge: refused [red_not_excused]: [base-red-not-yours] 'lint'; next: cmux-gh wait run manaflow-ai/cmux/1\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.merge_calls(queries), 1, queries)
 
     def test_a_merge_kept_for_the_daemon_ends_queued_not_refused(self):
         result, merged, _ = self.run_case(
