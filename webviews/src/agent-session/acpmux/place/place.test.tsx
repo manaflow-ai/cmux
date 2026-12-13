@@ -782,10 +782,7 @@ test("Cloud release off blocks transfer actions but keeps Cancel available", () 
   list.bringBack(["s-1"]);
   list.cancelEvacuate();
   list.setMode("s-1", "local");
-  expect(calls).toEqual([
-    { id: "chatMove.cancel", session: "s-1" },
-    { id: "cloudEvacuate.cancel" },
-  ]);
+  expect(calls).toEqual([{ id: "chatMove.cancel", session: "s-1" }, { id: "cloudEvacuate.cancel" }]);
 });
 
 test("place.autosize is Rust's rows, oldest first, a malformed row dropped and none at all undefined", () => {
