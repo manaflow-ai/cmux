@@ -8,24 +8,30 @@ import Testing
 @Suite struct CloudBackendOverrideTests {
     let stack = "https://dev-backend.example.ts.net:3850"
     let build = "https://cloud-api-staging.cmux.dev"
+    let tailnetSuffix = ".example.ts.net"
 
     func defaults() throws -> UserDefaults {
         try #require(UserDefaults(suiteName: "CloudBackendOverrideTests.\(UUID().uuidString)"))
     }
 
     func service(_ env: [String: String], _ defaults: UserDefaults, debug: Bool = true) -> CloudBackendOverride? {
-        CloudBackendOverride.cloudService(environment: env, infoValue: build, defaults: defaults, debug: debug)
+        CloudBackendOverride.cloudService(environment: env, infoValue: build, defaults: defaults, debug: debug,
+                                          tailnetSuffix: tailnetSuffix)
+    }
+
+    func allowed(_ value: String) -> URL? {
+        CloudBackendOverride.allowed(value, tailnetSuffix: tailnetSuffix)
     }
 
     @Test func onlyTheSharedDevDeploymentAndTailnetOriginsAreAllowed() {
-        #expect(CloudBackendOverride.allowed("dev")?.absoluteString == "https://cmux-api-development.debussy.workers.dev")
-        #expect(CloudBackendOverride.allowed("https://cmux-api-development.debussy.workers.dev/")?.absoluteString
+        #expect(allowed("dev")?.absoluteString == "https://cmux-api-development.debussy.workers.dev")
+        #expect(allowed("https://cmux-api-development.debussy.workers.dev/")?.absoluteString
             == "https://cmux-api-development.debussy.workers.dev")
-        #expect(CloudBackendOverride.allowed("preview-12")?.absoluteString == "https://cmux-api-preview-12.debussy.workers.dev")
-        #expect(CloudBackendOverride.allowed("https://cmux-api-preview-12.debussy.workers.dev")?.absoluteString
+        #expect(allowed("preview-12")?.absoluteString == "https://cmux-api-preview-12.debussy.workers.dev")
+        #expect(allowed("https://cmux-api-preview-12.debussy.workers.dev")?.absoluteString
             == "https://cmux-api-preview-12.debussy.workers.dev")
-        #expect(CloudBackendOverride.allowed(stack)?.absoluteString == stack)
-        #expect(CloudBackendOverride.allowed("https://dev-backend.example.ts.net")?.absoluteString
+        #expect(allowed(stack)?.absoluteString == stack)
+        #expect(allowed("https://dev-backend.example.ts.net")?.absoluteString
             == "https://dev-backend.example.ts.net")
         for refused in [
             "https://attacker.example",
@@ -53,8 +59,16 @@ import Testing
             "preview-x",
             "https://100.70.231.80",
         ] {
-            #expect(CloudBackendOverride.allowed(refused) == nil, "\(refused)")
+            #expect(allowed(refused) == nil, "\(refused)")
         }
+    }
+
+    @Test func aTailnetOriginRequiresTheConfiguredPrivateSuffix() {
+        #expect(CloudBackendOverride.allowed(stack, tailnetSuffix: nil) == nil)
+        #expect(CloudBackendOverride.allowed(stack, tailnetSuffix: "example.ts.net") == nil)
+        #expect(CloudBackendOverride.allowed(stack, tailnetSuffix: ".example.ts.net.") == nil)
+        #expect(CloudBackendOverride.allowed(stack, tailnetSuffix: ".tail9999.ts.net") == nil)
+        #expect(allowed(stack)?.absoluteString == stack)
     }
 
     @Test func theLaunchWinsThenTheRigThenTheKeptOneThenTheBuild() throws {
@@ -90,11 +104,12 @@ import Testing
         #expect(chosen.mobileAPI?.absoluteString == "https://dev-backend.example.ts.net:3851")
         #expect(chosen.deviceHub?.absoluteString == "https://dev-backend.example.ts.net:3852")
         // Kept for a plain relaunch (no launch variables), with the same services.
-        let kept = try #require(CloudBackendOverride.resolve(environment: [:], defaults: defaults))
+        let kept = try #require(CloudBackendOverride.resolve(environment: [:], defaults: defaults,
+                                                             tailnetSuffix: tailnetSuffix))
         #expect(kept.mobileAPI == chosen.mobileAPI && kept.deviceHub == chosen.deviceHub)
         for shared in ["dev", "preview-12", "https://dev-backend.example.ts.net"] {
-            let other = try #require(CloudBackendOverride.allowed(shared))
-            let override = CloudBackendOverride(url: other, source: .launch)
+            let other = try #require(allowed(shared))
+            let override = CloudBackendOverride(url: other, source: .launch, teamTailnetSuffix: tailnetSuffix)
             #expect(override.mobileAPI == nil && override.deviceHub == nil, "\(shared) keeps the build's own services")
         }
         #expect(CloudBackendOverride(url: URL(string: build)!, source: .build).mobileAPI == nil)
@@ -105,14 +120,15 @@ import Testing
     /// wdev.cmux.dev is a backend.
     @Test func aTagStacksPublicOriginIsAllowedWithItsOwnSlotsServices() throws {
         let publicStack = "https://api.s7.wdev.cmux.dev"
-        #expect(CloudBackendOverride.allowed(publicStack)?.absoluteString == publicStack)
-        #expect(CloudBackendOverride.allowed("https://API.s7.wdev.cmux.dev/")?.absoluteString == publicStack)
+        #expect(allowed(publicStack)?.absoluteString == publicStack)
+        #expect(allowed("https://API.s7.wdev.cmux.dev/")?.absoluteString == publicStack)
         for refused in ["http://api.s7.wdev.cmux.dev", "https://api.s7.wdev.cmux.dev:8443", "https://mobile.s7.wdev.cmux.dev",
                         "https://api.s7777.wdev.cmux.dev", "https://api.x7.wdev.cmux.dev", "https://api.s7.wdev.cmux.dev.attacker.example",
                         "https://a.api.s7.wdev.cmux.dev", "https://wdev.cmux.dev", "https://api.s7.wdev.cmux.dev/v1"] {
-            #expect(CloudBackendOverride.allowed(refused) == nil, "\(refused)")
+            #expect(allowed(refused) == nil, "\(refused)")
         }
-        let chosen = try #require(CloudBackendOverride.resolve(environment: ["CMUX_NEXT_CLOUD_BACKEND": publicStack], defaults: defaults()))
+        let chosen = try #require(CloudBackendOverride.resolve(environment: ["CMUX_NEXT_CLOUD_BACKEND": publicStack],
+                                                               defaults: defaults(), tailnetSuffix: tailnetSuffix))
         #expect(chosen.mobileAPI?.absoluteString == "https://mobile.s7.wdev.cmux.dev")
         #expect(chosen.deviceHub?.absoluteString == "https://hub.s7.wdev.cmux.dev")
     }

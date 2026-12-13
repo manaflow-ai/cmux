@@ -30,6 +30,7 @@ SIM = ROOT / 'scripts/ci/cmux-next-ios-sim.sh'
 PHONE = '00008140-001E3C840E8B001C'
 TAG = 'cnx-test-v1'
 SHA = 'a' * 40
+TEST_TAILNET_SUFFIX = '.example.ts.net'
 
 
 # macOS's own bash (3.2) where it exists: review.sh runs under it, and 3.2 aborts on an empty
@@ -39,8 +40,10 @@ BASH = '/bin/bash' if os.path.exists('/bin/bash') else 'bash'
 
 def bash(script, env=None, timeout=60):
     # Its own process group, so a timeout ends the script and every child it started (a fake recorder too).
+    environment = dict(os.environ, CMUX_TEAM_TAILNET_SUFFIX=TEST_TAILNET_SUFFIX)
+    environment.update(env or {})
     with subprocess.Popen([BASH, '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                          env=dict(os.environ, **(env or {})), start_new_session=True) as p:
+                          env=environment, start_new_session=True) as p:
         try:
             out, err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -491,7 +494,7 @@ class BackendTests(unittest.TestCase):
                             (self.STACK + '/', self.STACK),
                             ('https://dev-backend.example.ts.net', 'https://dev-backend.example.ts.net'),
                             ('https://API.s7.wdev.cmux.dev/', 'https://api.s7.wdev.cmux.dev')]:
-            self.assertEqual(m.backend_origin(value), want, value)
+            self.assertEqual(m.backend_origin(value, TEST_TAILNET_SUFFIX), want, value)
         for value in ['https://attacker.example', 'https://cloud-api.cmux.dev', 'prod', 'staging',
                       'http://dev-backend.example.ts.net:3850', 'https://ts.net', 'https://example.ts.net',
                       'https://dev-backend.example.ts.net.attacker.example', self.STACK + '/v1',
@@ -503,7 +506,11 @@ class BackendTests(unittest.TestCase):
                       'https://dev-backend.tail9999.ts.net:3850', 'https://evil.ts.net', 'https://a.b.example.ts.net',
                       'https://api.s7.other.cmux.dev', 'https://cmux.dev']:
             with self.assertRaises(ValueError, msg=value):
-                m.backend_origin(value)
+                m.backend_origin(value, TEST_TAILNET_SUFFIX)
+
+        for suffix in [None, '', 'example.ts.net', '.example.ts.net.']:
+            with self.assertRaises(ValueError, msg=suffix):
+                m.backend_origin(self.STACK, suffix)
 
     def test_backend_json_is_written_privately_replaced_and_removed(self):
         m = load_review_mac()
