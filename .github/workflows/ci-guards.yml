@@ -575,6 +575,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_advisory_job_names.py
 
+      - name: Validate a fleet step never launches a bundle with a Network Extension
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_fleet_launch_tailnet_guard.py
+
       - name: Validate the ad hoc seal re-signs the copy's bundled daemon
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_adhoc_seal_tools.py
@@ -2540,6 +2544,55 @@ jobs:
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
           python3 tests/test_secret_jobs_owned_only_overflow.py || status=1
+          exit "$status"
+
+      # Checks kept lane = "manual" only by the 2026-10-23 no-new-CI rule (lifted 2026-11-18): the diff-scoped
+      # python-tests-reading-changes step selected them for their own inputs and dropped them for the lane, so a
+      # change to what they read went base red unseen (#76246, fixed by #78662). Each passes at the tip.
+      - name: Validate the consistency checks a diff selects
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          status=0
+          python3 tests/test_agent_scan_guard.py || status=1
+          python3 tests/test_app_ffi_release_linux_route.py || status=1
+          python3 tests/test_cargo_lock_new_versions.py || status=1
+          python3 tests/test_cef_cache_key_checkout_independent.py || status=1
+          python3 tests/test_ci_apt_ensure.py || status=1
+          python3 tests/test_ci_ephemeral_pool_readers.py || status=1
+          python3 tests/test_ci_gh_attestation_has_gh.py || status=1
+          python3 tests/test_ci_job_inputs.py || status=1
+          python3 tests/test_ci_label_has_provider.py || status=1
+          python3 tests/test_ci_local_cmux_tui_client_builds_set_up_toolchains.py || status=1
+          python3 tests/test_ci_needs_skip_propagation.py || status=1
+          python3 tests/test_ci_nightly_labels_reserved.py || status=1
+          python3 tests/test_ci_release_publish_tag_gate.py || status=1
+          python3 tests/test_ci_required_checks_keep_their_size.py || status=1
+          python3 tests/test_ci_setup_bun_cache_layout.py || status=1
+          python3 tests/test_ci_workflow_job_bounds.py || status=1
+          python3 tests/test_cli_swap.py || status=1
+          python3 tests/test_cmux_next_instant_bench_warm_arm.py || status=1
+          python3 tests/test_cmux_next_perf_gate_summary.py || status=1
+          python3 tests/test_cmux_tui_feat_run_to_completion.py || status=1
+          python3 tests/test_desktop_visual_diff.py || status=1
+          python3 tests/test_hot_verify_readback_look.py || status=1
+          python3 tests/test_install_axe_ci.py || status=1
+          python3 tests/test_ios_gate_screen_diff.py || status=1
+          python3 tests/test_ios_ux_parity.py || status=1
+          python3 tests/test_live_code_cost.py || status=1
+          python3 tests/test_live_code_hot_optimize.py || status=1
+          python3 tests/test_live_code_ldflags_quoting.py || status=1
+          python3 tests/test_live_code_patch_tree.py || status=1
+          python3 tests/test_live_code_two_pass.py || status=1
+          python3 tests/test_nightly_next_artifact_check.py || status=1
+          python3 tests/test_nightly_next_rollback_drill.py || status=1
+          python3 tests/test_one_agent_cursor.py || status=1
+          python3 tests/test_report_debug_labs_keys.py || status=1
+          python3 tests/test_scroll_measurement_metrics.py || status=1
+          python3 tests/test_side_instance_protected_root.py || status=1
+          python3 tests/test_static_analysis_daily_findings.py || status=1
+          python3 tests/test_swap_classify.py || status=1
+          python3 tests/test_unittest_shard.py || status=1
+          python3 tests/test_web_overlay_manifest_commit.py || status=1
           exit "$status"
 
       # Registered lane = "linux-guard" ("a workflow step runs this file") but no step ran them, so
