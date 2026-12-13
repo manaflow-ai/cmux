@@ -52,6 +52,14 @@ struct UpdatedCardHoverPreviewTests {
         return { _ = TunableStore.shared.set(key, before) }
     }
 
+    static func useShippedPreview() -> () -> Void {
+        TunableStore.shared.activate(file: nil)
+        TunableStore.shared.register([UpdatedCardPreviewMode.tunable.descriptor])
+        let key = UpdatedCardPreviewMode.tunable.key, before = TunableStore.shared.override(key)
+        _ = TunableStore.shared.set(key, UpdatedCardPreviewMode.shipped.tunableValue)
+        return { _ = TunableStore.shared.set(key, before) }
+    }
+
     @Test func theOpenPreviewGrowsTheCardUpwardOverTheListWithoutMovingIt() throws {
         let restoreLook = try Self.useInCardPreview()
         defer { restoreLook() }
