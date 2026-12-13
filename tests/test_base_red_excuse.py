@@ -18402,6 +18402,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
+            "cmux-tui-linux-bench.yml",
             "cmux-tui-windows-check.yml", "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vm.yml", "cmux-vnc.yml",
             "fleet-test-compile.yml", "fleet-rd-host-macos.yml", "gallery-advisory.yml",
             "gallery-health.yml",
@@ -18511,7 +18512,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "workflow-file-lint.yml",
             # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
             # no cmux-infra overlay, so a red is the change's own.
-            "nightly-sim.yml"),
+            "nightly-sim.yml",
+            # The ci-infra lay smoke (#81419): path-gated on .github/actions/ci-infra-lay, it lays ci-infra/stable's
+            # scripts/ci and tests and checks both name one commit; a red is that action's or that ref's.
+            "ci-infra-lay-smoke.yml"),
     }
 
     @classmethod
