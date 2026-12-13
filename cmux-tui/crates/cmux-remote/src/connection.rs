@@ -1451,11 +1451,13 @@ impl ClientConnection {
             if self.session_unavailable() || self.close_noticed() {
                 return Err(ConnectionError::SessionUnavailable);
             }
-            if recovery_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+            if effective_recovery_deadline()
+                .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+            {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts: attempt });
             }
             self.spend_redial_token(
-                recovery_deadline,
+                effective_recovery_deadline(),
                 attempt,
                 close_state,
                 std::mem::replace(&mut spend, Spend::Timed),
