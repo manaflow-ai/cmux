@@ -301,7 +301,7 @@ def derive(root: Path, workflow: str, decider: str, files: set[str] | None = Non
 
 def load_map(root: Path) -> dict:
     data = json.loads((root / MAP).read_text(encoding="utf-8"))
-    for name in ("derived", "every_pr"):
+    for name in ("derived", "every_pr", "deleting"):
         data.setdefault(name, {})
     return data
 
@@ -333,7 +333,9 @@ def detect(root: Path) -> list[str]:
             problems.append(f"{MAP}: {workflow} is under every_pr but filters every pull request event by `paths:`; "
                             "drop the entry")
     for workflow, reason in every.items():
-        if not (root / workflow).is_file():
+        # "deleting": workflow -> the pull request deleting it. The map is overlaid on that pull request, so its
+        # every_pr entry has to hold on the base (file present) and on the pull request (file gone) until it lands.
+        if not (root / workflow).is_file() and workflow not in data["deleting"]:
             problems.append(f"{MAP}: every_pr names {workflow}, which does not exist")
         if not isinstance(reason, str) or len(reason.strip()) < 20:
             problems.append(f"{MAP}: every_pr {workflow} needs a reason (why it must start on every head)")

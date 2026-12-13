@@ -962,7 +962,8 @@ class WorkflowTests(unittest.TestCase):
         names = {step.get("name") for step in self.one["steps"]}
         for step in pick_mod.FINISH_STEPS:
             self.assertIn(step, names)
-        self.assertIn(pick_mod.RELEASE_BUILD_STEP, names)
+        # The signer no longer compiles in its job (RFD 0217, cmux#82009): the Release build step may be gone,
+        # and the warm-host read falls back to the configured order when it is.
 
 
 
