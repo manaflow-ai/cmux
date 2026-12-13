@@ -1005,13 +1005,13 @@ fn connect_and_start(
     }
 }
 
-/// Connects to the first candidate of `target` that answers within
-/// [`CONNECT_TIMEOUT`] and whose peer is a loopback address (defense in depth:
-/// no DNS decided the target, and the connected peer is checked again).
 /// Connects a stream's target: a loopback target through [`connect_target`] (the path the
 /// tunnel streams take too, `loopback_splice`), a remote egress host by resolving it and taking
 /// only a peer address the egress rule allows ([`egress_ip_allowed`]).
-fn connect_forward_target(target: ForwardTarget, port: u16) -> Result<(TcpStream, SocketAddr), OpenError> {
+fn connect_forward_target(
+    target: ForwardTarget,
+    port: u16,
+) -> Result<(TcpStream, SocketAddr), OpenError> {
     let remote_host = match target {
         ForwardTarget::Loopback(loopback) => return connect_target(loopback, port),
         ForwardTarget::RemoteEgress(remote_host) => remote_host,
@@ -1038,6 +1038,9 @@ fn connect_forward_target(target: ForwardTarget, port: u16) -> Result<(TcpStream
     Err(failure)
 }
 
+/// Connects to the first candidate of `target` that answers within
+/// [`CONNECT_TIMEOUT`] and whose peer is a loopback address (defense in depth:
+/// no DNS decided the target, and the connected peer is checked again).
 fn connect_target(target: LoopbackTarget, port: u16) -> Result<(TcpStream, SocketAddr), OpenError> {
     let mut failure = OpenError::Refused;
     for address in target.candidates(port) {
