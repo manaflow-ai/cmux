@@ -476,16 +476,20 @@ function SendRaw({ tool, reveal }: { tool: Tool; reveal: number }) {
 export function SentMessageGroup({
   entries,
   disclosureKey,
+  inherits,
+  closedBy,
   children,
 }: {
   entries: readonly SentEntry[];
   disclosureKey: string;
+  inherits?: readonly string[];
+  closedBy?: readonly string[];
   /// Each message's row, drawn while the group is open.
   children: ReactNode;
 }) {
   const t = useT();
   const names = useContext(AgentNamesContext);
-  const [open, setOpen] = useTranscriptDisclosure(disclosureKey);
+  const [open, setOpen] = useTranscriptDisclosure(disclosureKey, false, false, { inherits, closedBy });
   const bodyId = useId();
   const tools = useMemo(() => [...new Set(entries.map(({ item }) => item))], [entries]);
   // Find in Chat opens the group when its match is in one of its messages.
