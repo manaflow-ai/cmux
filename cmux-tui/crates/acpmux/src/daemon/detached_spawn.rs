@@ -18,7 +18,7 @@ fn cgroup_needs_own_scope(contents: &str) -> bool {
         }
         let under_user_manager =
             components().any(|c| c.starts_with("user@") && c.ends_with(".service"));
-        let leaf = components().last().unwrap_or("");
+        let leaf = components().next_back().unwrap_or("");
         under_user_manager
             && !(leaf.starts_with("user@") && leaf.ends_with(".service"))
             && leaf != "acpmux.service"
