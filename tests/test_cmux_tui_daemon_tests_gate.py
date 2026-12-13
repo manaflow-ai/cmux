@@ -275,7 +275,10 @@ class DaemonTestsDiskFloorTests(unittest.TestCase):
         cache = names.index("Cache cargo build")
         self.assertLess(r2, probe)
         self.assertLess(probe, cache)
-        self.assertIn(".fingerprint/acpmux-*", daemon["steps"][probe]["run"])
+        # Any fingerprint, not only a workspace crate's: a partial bucket save already holds the third-party
+        # crates rust-cache would bring (job 151104840387).
+        self.assertIn('compgen -G "cmux-tui/target/debug/.fingerprint/*"', daemon["steps"][probe]["run"])
+        self.assertNotIn("acpmux-*", daemon["steps"][probe]["run"])
         self.assertIn("steps.r2-target.outputs.hit != 'true'", daemon["steps"][cache]["if"])
 
 
