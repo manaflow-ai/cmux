@@ -1,0 +1,85 @@
+ci-step local-cmux26-29952033-1-13ff8c55abda: scripts/ci/package-test-lane.sh suite Packages/macOS/CmuxNext CmuxNextHomeEngineTests at 57b5cebe4473e013a192831970b8c6d2509bd074: exit 1
+==> same-tree cmux-tui: source=published fallback_seconds=0 total_seconds=12
+[0;36m442 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m456 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m515 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m442 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m456 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m515 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m143 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m143 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+[0;36m82 |[0;0m     private static func reason(_ error: any Error) -> String {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:40:13: Expectation failed: card.tab(of: view) == tab
+✘ Test everySettingIsInExactlyOneTab() recorded an issue at HomeChiefProfileTests.swift:39:28: Expectation failed: view
+✘ Test everySettingIsInExactlyOneTab() failed after 0.282 seconds with 10 issues.
+✘ Test rawJSONRoundTrips() recorded an issue at HomeRulesTests.swift:16:9: Expectation failed: reply.hasPrefix("[\"ops.list\"")
+✘ Test rawJSONRoundTrips() failed after 0.283 seconds with 1 issue.
+✘ Test opsListRoundTrips() recorded an issue at HomeRulesTests.swift:10:9: Expectation failed: names.first == "ops.list"
+✘ Test opsListRoundTrips() failed after 0.305 seconds with 1 issue.
+✘ Suite HomeRulesTests failed after 0.306 seconds with 2 issues.
+✘ Test eachTabShowsOnlyItsSection() recorded an issue at HomeChiefProfileTests.swift:50:9: Expectation failed: panel.tabs.shown == HomeChiefProfileTab.allCases
+✘ Test eachTabShowsOnlyItsSection() recorded an issue at HomeChiefProfileTests.swift:51:9: Expectation failed: panel.selectedTab == .details
+✘ Test eachTabShowsOnlyItsSection() recorded an issue at HomeChiefProfileTests.swift:57:57: Expectation failed: card.sections[other].isHidden == (other != tab)
+✘ Test eachTabShowsOnlyItsSection() recorded an issue at HomeChiefProfileTests.swift:57:57: Expectation failed: card.sections[other].isHidden == (other != tab)
+✘ Test eachTabShowsOnlyItsSection() recorded an issue at HomeChiefProfileTests.swift:57:57: Expectation failed: card.sections[other].isHidden == (other != tab)
+✘ Test eachTabShowsOnlyItsSection() recorded an issue at HomeChiefProfileTests.swift:57:57: Expectation failed: card.sections[other].isHidden == (other != tab)
+✘ Test eachTabShowsOnlyItsSection() recorded an issue at HomeChiefProfileTests.swift:58:13: Expectation failed: panel.computerPane.isHidden == (tab != .computer)
+✘ Test eachTabShowsOnlyItsSection() failed after 0.384 seconds with 7 issues.
+✘ Test upgradeTakesReturnOnlyOnTheComputerTab() recorded an issue at HomeChiefProfileTests.swift:71:9: Expectation failed: panel.shownGate == .paywall
+✘ Test upgradeTakesReturnOnlyOnTheComputerTab() recorded an issue at HomeChiefProfileTests.swift:72:9: Expectation failed: panel.gateButton.keyEquivalent == "\r"
+✘ Test upgradeTakesReturnOnlyOnTheComputerTab() failed after 0.374 seconds with 2 issues.
+✘ Test aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() recorded an issue at HomeChiefProfileTests.swift:88:9: Expectation failed: panel.shownGate == .planUnreadable
+✘ Test aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() recorded an issue at HomeChiefProfileTests.swift:89:9: Expectation failed: panel.gateLabel.stringValue.contains("Cloud isn’t answering right now.")
+✘ Test aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() recorded an issue at HomeChiefProfileTests.swift:90:9: Expectation failed: panel.gateButton.isHidden
+✘ Test aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() recorded an issue at HomeChiefProfileTests.swift:91:9: Expectation failed: panel.planRetry.isFailing
+✘ Test aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() recorded an issue at HomeChiefProfileTests.swift:96:9: Expectation failed: panel.shownGate == .notSetUp
+✘ Test aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() failed after 0.099 seconds with 5 issues.
+✘ Test settingsRowsShareOneControlColumn() recorded an issue at HomeChiefProfileTests.swift:111:26: Expectation failed: card.appearanceRows.arrangedSubviews.first.flatMap { ($0 as? NSStackView)?.arrangedSubviews.dropFirst().first }
+✘ Test settingsRowsShareOneControlColumn() failed after 0.061 seconds with 1 issue.
+✘ Test theComputerGates() recorded an issue at HomeChiefProfileTests.swift:218:9: Expectation failed: panel.shownGate == .needsCloudChief
+✘ Test theComputerGates() recorded an issue at HomeChiefProfileTests.swift:219:9: Expectation failed: panel.gateLabel.stringValue == HomeEngineStrings.computerNeedsCloudOrMachine("mario")
+✘ Test theComputerGates() recorded an issue at HomeChiefProfileTests.swift:221:9: Expectation failed: panel.settings?.sections[.computer].isHidden == false
+✘ Test theComputerGates() recorded an issue at HomeChiefProfileTests.swift:223:9: Expectation failed: panel.gateButton.title == HomeEngineStrings.computerUpgrade
+✘ Test theComputerGates() failed after 0.016 seconds with 4 issues.
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() recorded an issue at HomeChiefProfileTests.swift:322:9: Expectation failed: page.shownGate == .noComputer
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() recorded an issue at HomeChiefProfileTests.swift:323:9: Expectation failed: page.gateButton.title == HomeEngineStrings.computerProvision
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() recorded an issue at HomeChiefProfileTests.swift:642:5: Expectation failed: condition()
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() recorded an issue at HomeChiefProfileTests.swift:329:9: Expectation failed: asks == 1
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() recorded an issue at HomeChiefProfileTests.swift:330:9: Expectation failed: brain.computer == "chief:conv_mario"
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() recorded an issue at HomeChiefProfileTests.swift:331:9: Expectation failed: brain.writes == [["computer": "chief:conv_mario"]]
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() recorded an issue at HomeChiefProfileTests.swift:346:9: Expectation failed: cloud.shownGate == .notSetUp
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() recorded an issue at HomeChiefProfileTests.swift:347:9: Expectation failed: cloud.gateMoveButton.isHidden
+✘ Test setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() failed after 0.114 seconds with 8 issues.
+✘ Test setUpComputerTellsANoComputerServerAndAFullOwner() recorded an issue at HomeChiefProfileTests.swift:642:5: Expectation failed: condition()
+✘ Test setUpComputerTellsANoComputerServerAndAFullOwner() recorded an issue at HomeChiefProfileTests.swift:367:13: Expectation failed: page.gateLabel.stringValue == line
+✘ Test setUpComputerTellsANoComputerServerAndAFullOwner() recorded an issue at HomeChiefProfileTests.swift:368:13: Expectation failed: page.gateButton.isHidden == !button
+✘ Test setUpComputerTellsANoComputerServerAndAFullOwner() recorded an issue at HomeChiefProfileTests.swift:642:5: Expectation failed: condition()
+✘ Test setUpComputerTellsANoComputerServerAndAFullOwner() recorded an issue at HomeChiefProfileTests.swift:367:13: Expectation failed: page.gateLabel.stringValue == line
+✘ Test setUpComputerTellsANoComputerServerAndAFullOwner() failed after 0.136 seconds with 5 issues.
+✘ Suite HomeChiefProfileTests failed after 1.704 seconds with 42 issues.
+✘ Test noSynchronousCallerNamesABlockingOp() recorded an issue at HomeRulesOpNamesTests.swift:172:9: Expectation failed: blocking.isEmpty
+✘ Test noSynchronousCallerNamesABlockingOp() failed after 17.262 seconds with 1 issue.
+✘ Suite HomeRulesOpNamesTests failed after 17.264 seconds with 1 issue.
+✘ Test run with 227 tests in 56 suites failed after 17.265 seconds with 45 issues.
+::error title=Swift suite failed::CmuxNextHomeEngineTests in Packages/macOS/CmuxNext: failed (exit 1) after 42s
+CmuxNextHomeEngineTests                          failed (exit 1)              42s
+1 of 1 suites failed or gave no result.
+ci-step local-cmux26-29952033-1-13ff8c55abda exited 1
