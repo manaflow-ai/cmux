@@ -3020,6 +3020,7 @@ jobs:
       - name: Webview checks on the build commit
         id: checks
         run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+      - *ci-infra-scripts
       - &lint-report
         name: Report the lint-class webview checks
         id: lint
@@ -4265,20 +4266,24 @@ jobs:
 
       - *download-ssh-daemon-assets-2
 
+      - *ci-infra-scripts
       - &x73
         name: Restore signed app
         if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/inline-17-restore-signed-app.sh
       # Why: 2026-11-26-verify-signed-nightly-download-signed-app.md
+      - *ci-infra-scripts
       - &x74
         name: Verify version surfaces
         if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && !env.LEFT_SLOT
         run: ./scripts/cmux-next/check-version-surfaces.sh "$CHANNEL_APP_PATH"
 
+      - *ci-infra-scripts
       - &older-tree-step-scripts-plain
         name: Add the workflow commit's new step scripts to an older build tree
         if: hashFiles('scripts/ci/nightly-steps/prepare-thin-bundle.sh') == ''
         run: *copy-new-nightly-step-scripts
+      - *ci-infra-scripts
       - &x75
         name: Verify bundled CLI commands run from the bundle alone
         if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && hashFiles('scripts/cmux-next/check-bundled-cli-commands.sh') != '' && !env.LEFT_SLOT
@@ -4286,12 +4291,14 @@ jobs:
 
 
 
+      - *ci-infra-scripts
       - &x76
         name: Verify signed diff sidecar protocol contract
         if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/verify-signed-diff-sidecar-contract.sh
 
       # Why: 2026-11-26-verify-signed-nightly-download-signed-app-2.md
+      - *ci-infra-scripts
       - &x77
         name: Verify signed app entitlements
         if: hashFiles('scripts/ci/nightly-steps/verify-signed-app-checks.sh') != '' && !env.LEFT_SLOT
@@ -4559,6 +4566,7 @@ jobs:
       - *checkout-default
 
       # Why: 2026-11-28-recover-nightly-next-notarization-comments.md
+      - *ci-infra-scripts
       - &nightly-step-dup-8
         name: Claim the whole Mac for signing
         run: ./scripts/ci/signing-runner-claim.sh
@@ -4593,6 +4601,7 @@ jobs:
       - *select-xcode-sdk
       - *set-up-node
 
+      - *ci-infra-scripts
       - &nightly-step-dup-7
         name: Install create-dmg
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh
