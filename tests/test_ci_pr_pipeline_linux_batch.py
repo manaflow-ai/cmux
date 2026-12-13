@@ -130,6 +130,15 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertEqual(jobs["pr-pipeline-linux"]["permissions"], job_of(PIPELINE)["permissions"])
         self.assertIn("pr-pipeline-linux", jobs["judge"]["needs"])
 
+    def test_the_batch_lays_the_ci_stable_overlay_on_every_event(self) -> None:
+        # The post-merge batch is a workflow_call, never a pull_request: a lay gated on the pull request event left
+        # the base run testing the checkout's own scripts/ci and tests/, which pull requests never see (RFD 0284).
+        for path in (PIPELINE, BATCH):
+            lays = [s for s in job_of(path)["steps"] if s.get("uses") == "./.github/actions/ci-infra-lay"]
+            self.assertEqual([s["with"]["path"] for s in lays], ["scripts/ci", "tests"], path.name)
+            for step in lays:
+                self.assertNotIn("if", step, f"{path.name}: {step['name']}")
+
     def test_pr_scope_routes_by_named_inputs_only(self) -> None:
         t = table({
             "named": {"inputs": ["scripts/x.py", "web/**"]},

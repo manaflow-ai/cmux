@@ -127,8 +127,9 @@ jobs:
       # critical path (async notarization, overlap, preempt and resume) meets these invariants in about a second:
       # nothing publishes before the staple, no two concurrent pieces of work share a lock or dir, background work is
       # joined, and a resume never meets a strict join of work it did not start. Only violations this pull request
-      # adds over its base fail; a feat-cmux-next push (the merged pull request) is judged against the commit before
-      # it the same way, a manual dispatch against nothing (tests/test_nightly_sim_push_baseline.py).
+      # adds over its base fail. A push run (the trigger that registers this workflow) checks what that push adds
+      # over the tip before it (HEAD^1), as a pull request does; with no baseline it failed on violations already on the base
+      # (tests/test_nightly_sim_push_baseline.py).
       - name: Step graph of nightly-next-one (publish after staple, no shared lock or dir, resume-safe joins)
         timeout-minutes: 3
         env:
