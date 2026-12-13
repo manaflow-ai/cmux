@@ -29,7 +29,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # Guard tests whose scripts under test print annotations.
 ANNOTATING_MODULES = (
     "tests/test_ci_helper_prebuild_lifecycle.py",
-    "tests/test_ci_late_placement.py",
     "tests/test_ci_parallel_artifact_transport.py",
     "tests/test_ci_pr_media_lint.py",
     "tests/test_ci_prune_pr_media.py",

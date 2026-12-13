@@ -44,6 +44,9 @@
 //!   ([`end_hold`]). None waits for a class deadline, so a job's end wakes its owner within
 //!   seconds.
 
+#[path = "bg_task_watch.rs"]
+pub(super) mod task_watch;
+
 use super::bg_tasks::{bg_generation, bg_view};
 use super::*;
 use crate::bg_run::{self, Record};
@@ -92,37 +95,6 @@ impl Hub {
                 .map_or(0, |at| u64::try_from(at.as_millis()).unwrap_or(u64::MAX));
             end.saturating_sub(sent) < POLL_WINDOW_MS
         })
-    }
-
-    /// Watches task `record` of folder `dir` and, once its runner is gone, logs its ended row in
-    /// the process registry (`bg_registry.rs`) and sends its end to its chat ([`Hub::bg_notify`],
-    /// a task with `notify`). Outside a runtime it watches nothing.
-    pub(super) fn bg_watch(self: &Arc<Self>, dir: &Path, record: &Record) {
-        let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
-        let lock = bg_run::lock_path(dir, &record.id);
-        let (dir, id) = (dir.to_owned(), record.id.clone());
-        let session = record.session_id.clone();
-        // Weak: a watch never keeps a dropped hub alive, and a dropped hub sends nothing.
-        let hub = Arc::downgrade(self);
-        let owner = Arc::as_ptr(self) as usize;
-        // A stopping hub sends nothing (`bg_notify`), so it no longer holds the watch.
-        let alive = hub.clone();
-        let alive = move || alive.upgrade().is_some_and(|h| !h.stopping.load(Ordering::SeqCst));
-        watcher().watch(lock, owner, record.session_id.clone(), alive, move || {
-            handle.spawn(async move {
-                if let Some(hub) = hub.upgrade() {
-                    // Off the runtime's workers: a publish takes its chat's lock, writes the log,
-                    // and waits to try again when the log refused the end (`bg_registry.rs`).
-                    let ended = hub.clone();
-                    let (d, s, i) = (dir.clone(), session.clone(), id.clone());
-                    let _ = tokio::task::spawn_blocking(move || {
-                        ended.bg_ended_until_logged(&d, &s, &i)
-                    })
-                    .await;
-                    hub.bg_notify(&dir, &session, &id).await;
-                }
-            });
-        });
     }
 
     /// Stops watching the tasks of chat `session_id` (it is purged): their ends go nowhere, and
@@ -337,6 +309,9 @@ comes to you."
             return;
         }
         let id = prompt_id.clone();
+        // A prompt that wakes an idle chat for an ended subagent's task resumes the chat's
+        // session id: one start at a time, and not while a subagent still runs (`resume_gate.rs`).
+        let gate = super::resume_gate::ResumeGate::for_end(session, orphan).await;
         let opts = PromptOptions {
             prompt_id: Some(prompt_id),
             // A send the chat took before a restart is answered from its log, never run again.
@@ -345,7 +320,10 @@ comes to you."
             agent: Some(SENDER.to_owned()),
             class: Some(crate::prompt_class::PromptClass::Result),
             // Taken (or a duplicate of one taken): never sent again.
-            on_accepted: Some(Box::new(move |_| taken())),
+            on_accepted: Some(Box::new(move |_| {
+                drop(gate);
+                taken()
+            })),
             ..PromptOptions::default()
         };
         let blocks = vec![json!({"type": "text", "text": text})];
@@ -443,12 +421,30 @@ impl Hub {
     }
 }
 
-/// The end's notice: its outcome as the title, `warn` unless it went well.
+/// The end's notice: its outcome as the title, `warn` unless it went well (an exit 0 whose
+/// command may hide a failure, `bg_run::exit_warning`, is not known to have gone well).
+///
+/// `outcome` is what the chat's line says (webviews `bgDoneNotice.ts`): `failed` only for an end that
+/// failed (a nonzero exit, stopped, killed, lost), `unverified` for an exit 0 whose command may hide
+/// a failure, `finished` otherwise. The severity stays `warn` for an unverified end, so the agent
+/// still looks; the person's line no longer calls an exit 0 a failure (Leo, 2026-12-04, on
+/// "Background task failed" for a task that exited 0: "wtf happened to the chat rendering?").
 fn end_notice(dir: &Path, record: &Record) -> Value {
     let view = bg_view(dir, record, 0);
     let (summary, status) = bg_run::outcome(&view);
-    let severity = if status == "ok" { "info" } else { "warn" };
-    json!({"sender": SENDER, "severity": severity, "title": summary})
+    let warned = view.get("exitWarning").is_some();
+    let severity = if status == "ok" && !warned { "info" } else { "warn" };
+    json!({"sender": SENDER, "severity": severity, "title": summary,
+        "outcome": end_outcome(status, warned)})
+}
+
+/// A task end's outcome for the chat's line (`end_notice`).
+fn end_outcome(status: &str, exit_warning: bool) -> &'static str {
+    match (status, exit_warning) {
+        ("ok", false) => "finished",
+        ("ok", true) => "unverified",
+        _ => "failed",
+    }
 }
 
 /// Whether a task end goes through the chat's inbox even into a running turn: one that went well
@@ -459,7 +455,7 @@ fn end_notice(dir: &Path, record: &Record) -> Value {
 /// These were held to the result class's deadline (15 minutes, `prompt_class::due_at`), which
 /// was the remaining way a task end woke its owner minutes late: an orphan's end because 35% of
 /// the turns it started did nothing (74 of 213 on one lane VM, 2026-11-26; Leo: "simply clear th
-/// bullshit"), a coordinator's to batch. But the owner may have ended its turn to wait for that
+/// nonsense"), a coordinator's to batch. But the owner may have ended its turn to wait for that
 /// very end, and the Chief then read the silence as "nothing woke it" and nudged it, which
 /// cancelled the late wake (a1193, 2026-11-28): one end, two wakes, minutes lost. Now each wakes
 /// within seconds as the lead's own does ([`end_hold`]); an orphan's exit-0 end with no output
@@ -471,8 +467,8 @@ fn holds_end(ok: bool, listed: bool, orphan: bool) -> bool {
 /// How long the lead's own exit-0 end waits in a plain chat's inbox before it wakes the chat,
 /// while another of the chat's tasks with `notify` runs (`company`): an end that comes within it
 /// goes in the same notice. One lane's 24 h (one lane VM, 2026-11-26): 1,177 of its 3,060 wakes
-/// (38%) were task ends, each a turn of its own. Leo: "us not getting fucking swamped by our own
-/// fucking wake-ups, our own tool calls".
+/// (38%) were task ends, each a turn of its own. Leo: "us not getting swamped by our own
+/// wake-ups, our own tool calls".
 ///
 /// It was 5 minutes, for every such end, and that was most of what made an acpmux chat slower
 /// than the same agent in a terminal, where Claude Code's own background command wakes it at
@@ -538,6 +534,48 @@ fn orphan_display(orphan: bool, wrote: bool, notice: &Value) -> Option<&'static 
     Some(if ok && !wrote { "none" } else { "line" })
 }
 
+/// The command sends its stdout to a file: an unquoted `>` or `>>` (also `1>`, `&>`), not an fd
+/// copy (`2>&1`, `>&2`) and not stderr alone (`2>`). Read, never run; a quoted `>` is text.
+fn stdout_to_file(command: &str) -> bool {
+    let cs: Vec<char> = command.chars().collect();
+    let mut quote: Option<char> = None;
+    let mut i = 0;
+    while let Some(&c) = cs.get(i) {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' {
+                    i += 1;
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '\\' => i += 1,
+                '>' => {
+                    let before = i.checked_sub(1).and_then(|j| cs.get(j)).copied();
+                    let after = cs.get(i + 1).copied();
+                    let after2 = if after == Some('>') { cs.get(i + 2).copied() } else { after };
+                    let other_fd = before.is_some_and(|b| b.is_ascii_digit() && b != '1')
+                        && i.checked_sub(2)
+                            .and_then(|j| cs.get(j))
+                            .is_none_or(|p| p.is_whitespace());
+                    if after2 != Some('&')
+                        && !other_fd
+                        && before != Some('>')
+                        && before != Some('<')
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The message's body: the task's id and command, and its last [`NOTICE_LINES`] lines; and
 /// whether the task wrote any output.
 fn notice_body(dir: &Path, record: &Record) -> (String, bool) {
@@ -552,7 +590,11 @@ fn notice_body(dir: &Path, record: &Record) -> (String, bool) {
     let tail = lines.get(from..).unwrap_or_default();
     let mut body = format!("Task {}: {}", record.id, bg_run::label(None, &record.command));
     if tail.is_empty() {
-        body.push_str("\nIt wrote no output.");
+        // A command that sent its stdout to a file wrote its output there: "wrote no output"
+        // says the opposite of what it did, and the command line in this body already shows where.
+        if !stdout_to_file(&record.command) {
+            body.push_str("\nIt wrote no output.");
+        }
     } else {
         body.push_str(&format!("\nLast {} lines of its output:\n", tail.len()));
         body.push_str(&tail.join("\n"));
@@ -619,6 +661,8 @@ struct Watch {
     /// Whether the hub that watched still runs (not dropped, not stopping).
     alive: Box<dyn Fn() -> bool + Send>,
     end: Box<dyn FnOnce() + Send>,
+    /// Created only for a task with a waiting tool call. Dropped when its watch ends.
+    completion: Option<tokio::sync::watch::Sender<()>>,
     /// Its close watch; none: the thread probes it each tick.
     #[cfg(target_os = "linux")]
     close: Option<inotify::WatchDescriptor>,
@@ -719,6 +763,12 @@ fn wait_for_close(
 }
 
 impl Watcher {
+    fn subscribe(&self, path: &Path, owner: usize) -> Option<tokio::sync::watch::Receiver<()>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let watch = state.watches.get_mut(path).filter(|watch| watch.owner == owner)?;
+        Some(watch.completion.get_or_insert_with(|| tokio::sync::watch::channel(()).0).subscribe())
+    }
+
     /// Calls `end` once nothing holds the lock at `path` (a missing file holds nothing: at once).
     fn watch(
         &self,
@@ -760,6 +810,7 @@ impl Watcher {
                 session,
                 alive: Box::new(alive),
                 end: Box::new(end),
+                completion: None,
                 #[cfg(target_os = "linux")]
                 close,
             };
@@ -863,6 +914,15 @@ mod tests {
     use crate::hub::inbox::Item;
     use crate::prompt_class::PromptClass;
 
+    /// Only a failed end says failed: an exit 0 a pipe may have hidden is unverified, not failed.
+    #[test]
+    fn an_exit_0_with_an_exit_warning_is_unverified_not_failed() {
+        assert_eq!(end_outcome("ok", false), "finished");
+        assert_eq!(end_outcome("ok", true), "unverified");
+        assert_eq!(end_outcome("failed", false), "failed");
+        assert_eq!(end_outcome("failed", true), "failed");
+    }
+
     /// The body names the task and carries only its last lines; a cut first line goes.
     #[test]
     fn a_notice_body_carries_the_last_lines() {
@@ -880,6 +940,15 @@ mod tests {
         let (body, wrote) = notice_body(dir.path(), &quiet);
         assert!(!wrote);
         assert!(body.ends_with("It wrote no output."));
+        assert!(stdout_to_file("make test > log 2>&1; echo done"));
+        assert!(stdout_to_file("make test >> log"));
+        assert!(stdout_to_file("make test &> log"));
+        assert!(stdout_to_file("make test 1> log"));
+        assert!(!stdout_to_file("make test 2>&1"));
+        assert!(!stdout_to_file("make test 2> err.log"));
+        assert!(!stdout_to_file("make test >&2"));
+        assert!(!stdout_to_file("echo 'a > b'"));
+        assert!(!stdout_to_file("sleep 5"));
     }
 
     /// A task end whose subagent ended draws nothing when it went well with no output, one quiet

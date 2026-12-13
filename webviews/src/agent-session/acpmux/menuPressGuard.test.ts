@@ -1,6 +1,6 @@
 // A press outside an open composer menu only closes it (menuPressGuard.ts). A chip that still says
 // its menu is open when no menu is on screen must not take every press in the composer (Leo,
-// 2026-10-21: "WHY THE FUCK CANT I CLICK THESE BUTTONS"). The queued rows' buttons always pass, so
+// 2026-10-21: "Why cant I click these buttons"). The queued rows' buttons always pass, so
 // these presses land on the field, which the guard swallows whenever a chip's menu is on screen.
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -23,7 +23,9 @@ afterEach(() => {
  */
 function composer(menu: string, chip = "") {
   const dom = new JSDOM(
-    `<!doctype html><body><div id="root"><div class="acpmux-composer">
+    `<!doctype html><body><div id="root">
+      <ul class="acpmux-transcript-queue"><li><button id="steer">Steer</button></li></ul>
+      <div class="acpmux-composer">
       <button id="chip" aria-haspopup="listbox" aria-expanded="true"${chip}>Model</button>${menu}
       <div id="field" contenteditable="true"></div>
       <div class="acpmux-composer-queue"><button id="delete">Delete</button></div>
@@ -82,6 +84,7 @@ test("a press outside a named menu that is open only closes it; the menu and the
   );
   expect(press("field")).toEqual(SWALLOWED);
   expect(press("delete")).toEqual(TAKEN);
+  expect(press("steer")).toEqual(TAKEN);
   expect(press("option")).toEqual(TAKEN);
   expect(press("chip")).toEqual(TAKEN);
 });

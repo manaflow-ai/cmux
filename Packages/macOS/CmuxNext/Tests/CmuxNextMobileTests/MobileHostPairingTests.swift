@@ -18,14 +18,6 @@ import Testing
         #expect(MobileHostEvent(line: #"{"type":"pair_request","phone_device_id":"p1"}"#) == nil)
     }
 
-    /// Another paired device's answer (hostd `pair-requests`): every field or nothing.
-    @Test func parsesAnAnswerFromAnotherPairedDevice() {
-        let line = #"{"type":"pair_answer","phone_device_id":"p1","identity_key":"\#(Self.identity)","approval_key":"\#(Self.approval)","allow":true,"by_device_id":"p0"}"#
-        #expect(MobileHostEvent(line: line) == .pairAnswer(phoneDeviceID: "p1", identityKey: Self.identity,
-                                                           approvalKey: Self.approval, allow: true, byDeviceID: "p0"))
-        #expect(MobileHostEvent(line: #"{"type":"pair_answer","phone_device_id":"p1","allow":true}"#) == nil)
-    }
-
     @Test func readsTheRegistrationDate() {
         let line = #"{"type":"pair_request","phone_device_id":"p1","name":"Aziz's iPhone","identity_key":"\#(Self.identity)","approval_key":"\#(Self.approval)","registered_at_ms":1800000000500}"#
         guard case .pairRequest(let request)? = MobileHostEvent(line: line) else {
@@ -149,9 +141,8 @@ import Testing
     }
 
     /// A phone's row and its acpmux credential follow its link id (the id it paired with), even
-    /// when its presence id sorts first; a paired phone the account no longer lists (removed while
-    /// this Mac was not running) gets no credential, so it never holds Full access.
-    @Test func aPairedPhoneIsItsLinkIDAndOnlyAListedOneGetsACredential() {
+    /// when its presence id sorts first (every paired phone's credential: MobileHostPhoneCredentialedTests).
+    @Test func aPairedPhoneIsItsLinkID() {
         let link = "B0000000-0000-4000-8000-000000000001"
         let presence = "A0000000-0000-4000-8000-000000000002"
         var devices = MobileHostPairedDevices(userID: "u")
@@ -160,8 +151,6 @@ import Testing
         let phone = MobileHostKnownPhone(name: "Leo's iPhone", deviceIDs: [link, presence], updatedAt: nil)
         #expect(phone.id == presence, "the presence id sorts first")
         #expect(devices.pairing(of: phone)?.id == link)
-        #expect(devices.listed(in: [phone]) == [link])
-        #expect(devices.listed(in: []).isEmpty, "a phone the account does not list gets no credential")
         #expect(devices.pairing(of: MobileHostKnownPhone(name: "Other", deviceIDs: ["other"], updatedAt: nil)) == nil)
     }
 
@@ -175,7 +164,7 @@ import Testing
         #expect(object["type"] as? String == "devices")
         #expect(object["denied"] as? [[String: String]] == [["id": "p2", "identity_key": Self.identity]])
         let listed = try #require(object["devices"] as? [[String: String]])
-        #expect(listed == [["id": "p1", "identity_key": Self.identity, "approval_key": Self.approval]])
+        #expect(listed == [["id": "p1", "identity_key": Self.identity, "approval_key": Self.approval, "name": "Aziz's iPhone"]])
         let params = devices.approversParams(macDevice: "mac-1")
         #expect(params["macDevice"] as? String == "mac-1")
         #expect((params["approvers"] as? [[String: String]]) == [["id": "p1", "publicKey": Self.approval, "name": "Aziz's iPhone"]])

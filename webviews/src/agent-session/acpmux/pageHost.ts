@@ -23,6 +23,7 @@ import { receiveNativeRowToolInvocation } from "./header/nativeRowTools";
 import { setFloatingState } from "./floatingState";
 import { configureNativeSidebarPreviewVariant } from "./sidebarPreview";
 import { setExperimentSwitches } from "../../experiments/switches";
+import { setSuggestedTasks } from "./offer/offersShown";
 import { receivePromptUploadState } from "./promptUploadState";
 import { setComputerUsePreview } from "./computerUse/computerUsePreview";
 import { setComputerUseState } from "./computerUse/computerUseState";
@@ -60,6 +61,7 @@ export const VIEW_EVENT_KINDS: ReadonlySet<string> = new Set([
   "revealTurn",
   "dictation",
   "designSelection",
+  "annotations",
   "cloudStartProgress",
   "headerState",
   "tabRow",
@@ -107,6 +109,9 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
       return bridge?.applyPreview?.(event.value === true);
     case "liveTree":
       return bridge?.applyLiveTree?.(event.value === true);
+    case "suggestedTasks":
+      // Direct, like experiments: a push before the chat mounts is kept, and every mounted view redraws.
+      return void setSuggestedTasks(event.value === true);
     case "workflowLabs":
       // Separate from the existing preview environment toggle. The host can opt the
       // experimental workflow summary in without changing preview semantics.
@@ -184,6 +189,8 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
       return deliverHandoffFailure(event.value);
     case "designSelection":
       return chat?.designSelection?.(value);
+    case "annotations":
+      return chat?.annotations?.(value);
     case "cloudStartProgress":
       // How a Cloud start goes (cloudStartProgress.ts): the page checks every field.
       return chat?.cloudStartProgress?.(event.value);

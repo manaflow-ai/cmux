@@ -1,0 +1,7 @@
+2026-12-09T01:33:55.6001200Z ##[group]Run python3 scripts/ci/gate_verdict.py --workflow .github/workflows/ci.yml --gate ci-status
+2026-12-09T01:33:55.6002268Z [36;1mpython3 scripts/ci/gate_verdict.py --workflow .github/workflows/ci.yml --gate ci-status[0m
+2026-12-09T01:33:55.6015423Z shell: /usr/bin/bash -e {0}
+2026-12-09T01:33:55.6248012Z ##[endgroup]
+2026-12-09T01:33:56.0518354Z ##[error]fast-guards: cancelled
+2026-12-09T01:33:56.0682883Z ##[error]Process completed with exit code 1.
+2026-12-09T01:33:56.0876058Z Post job cleanup.

@@ -35,6 +35,7 @@
 # Environment: XC_ROOT (default $RUNNER_TEMP/macos-cross or $HOME/xc), LLVM_VERSION (default 19),
 #   XC_TARGETS (default: both macOS targets; one target for a per-target package job),
 #   XC_CARGO_TARGET_DIR (default: one directory per command under XC_ROOT).
+# bash32-parse: skip (it builds the macOS binaries on Linux, with no Apple SDK; no Mac job runs it; declare -A)
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -42,7 +43,7 @@ XC_ROOT="${XC_ROOT:-${RUNNER_TEMP:-$HOME}/macos-cross}"
 LLVM_VERSION="${LLVM_VERSION:-19}"
 LLVM_BIN="/usr/lib/llvm-$LLVM_VERSION/bin"
 SYSROOT="$XC_ROOT/sysroot"
-read -r -a TARGETS <<< "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
+read -r -a TARGETS < <(printf '%s\n' "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}")
 STUBS_DIR="$repo_root/scripts/ci/macos-stubs"
 # The rustc defaults the Mac build relies on (it sets no MACOSX_DEPLOYMENT_TARGET).
 declare -A MIN_OS=([aarch64-apple-darwin]=11.0 [x86_64-apple-darwin]=10.12)
@@ -190,6 +191,15 @@ compatibility-version: 7
 EOF
   # Apple framework stubs (CoreFoundation, CFNetwork, Security, CoreServices, CoreGraphics, IOKit) from our own binaries' imports.
   python3 "$repo_root/scripts/ci/macos_stubs.py" install "$STUBS_DIR" "$SYSROOT"
+  # aws-lc-sys builds its CPU jitter entropy source only when the target compiler finds
+  # <CoreServices/CoreServices.h> (builder/main.rs probe_apple_core_services); without it the
+  # cross build drops jitter that the Mac build keeps, and the parity check sees the Mac
+  # binary alone import _clock_gettime_nsec_np. jitterentropy takes mach_absolute_time and
+  # clock_gettime_nsec_np from <mach/mach_time.h> and <time.h>, which Zig's headers have,
+  # so the umbrella header itself can be empty.
+  mkdir -p "$SYSROOT/System/Library/Frameworks/CoreServices.framework/Headers"
+  printf '/* Header-only shim: see scripts/ci/macos-cross.sh cmd_toolchain. */\n' \
+    > "$SYSROOT/System/Library/Frameworks/CoreServices.framework/Headers/CoreServices.h"
   # The SDK version clang records in LC_BUILD_VERSION; the caller passes the Mac build's.
   cat > "$SYSROOT/SDKSettings.json" <<EOF
 {"Version":"$sdk","CanonicalName":"macosx$sdk","DisplayName":"macOS $sdk","MaximumDeploymentTarget":"$sdk.99",
@@ -341,25 +351,28 @@ cmd_all() {
     # --timings: cargo-groups.sh prints each long group's slowest and last units (compile vs
     # the fat-LTO link of the "bin" unit). It changes no output.
     local build="cargo build --release --locked --timings --target $t"
+    # The cmux-tui workspace's groups also take the release profile's arguments
+    # (scripts/ci/cmux-tui-release-profile.sh: nothing for `release`, 16 codegen units for the four
+    # giant crates for `nightly`). The Cloud server and the screen detector are other workspaces.
+    local tui_build="$build${CMUX_TUI_RELEASE_PROFILE_ARGS:-}"
     local preread_group=()
     if [[ -f "$tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
-      preread_group=("cmux-launch-preread" "cd $(q "$tui") && $build -p cmux-launch-preread --bin cmux-launch-preread")
+      preread_group=("cmux-launch-preread" "cd $(q "$tui") && $tui_build -p cmux-launch-preread --bin cmux-launch-preread")
     fi
     # cmux-tui leads: cargo-groups.sh gives group 1 the critical path's tokens and the others one
     # each, and with the preread first (4 s) the cmux-tui group built at one token for 80 min of a
     # 95 min leg (job 141196300186, 2026-11-29).
     "$repo_root/scripts/ci/cargo-groups.sh" "$target_dir" "$t" \
+      "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
       ${preread_group[@]+"${preread_group[@]}"} \
-      "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
-      ${preread_group[@]+"${preread_group[@]}"} \
-      "cmux-holder" "cd $(q "$tui") && $stamps $build -p cmux-holder --bin cmux-holder" \
-      "cmux-app-host" "cd $(q "$tui") && $stamps $build -p cmux-app-host --bin cmux-app-host" \
-      "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $build -p cmux-browser-host --bin cmux-browser-host" \
+      "cmux-holder" "cd $(q "$tui") && $stamps $tui_build -p cmux-holder --bin cmux-holder" \
+      "cmux-app-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-app-host --bin cmux-app-host" \
+      "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $tui_build -p cmux-browser-host --bin cmux-browser-host" \
       "cmux-cloud" "cd $(q "$repo_root/first-party-apps/cloud/server") && $build --bin cmux-cloud" \
       "cmux-agent-screen-detection" "cd $(q "$tui") && $build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
-      "cmux-relay" "cd $(q "$tui") && $stamps $build -p cmux-relay --bin cmux-relay" \
-      "chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay" \
-      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
+      "cmux-relay" "cd $(q "$tui") && $stamps $tui_build -p cmux-relay --bin cmux-relay" \
+      "chatmux-relay" "cd $(q "$tui") && $stamps $tui_build -p chatmux-relay --bin chatmux-relay" \
+      "acpmux-standalone" "cd $(q "$tui") && $stamps $tui_build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
     echo "all $t: $(( $(date +%s) - start )) s"
     local r="$target_dir/$t/release"
     # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
@@ -494,8 +507,8 @@ cmd_cctools() {
 cmd_ffi() {
   local out=${1:-$XC_ROOT/ffi} ct="$XC_ROOT/cctools/bin/aarch64-apple-darwin" crates="$repo_root/cmux-tui/crates" libs=()
   mkdir -p "$out/slices" "$out/macos" "$out/work"
-  # Same settings as scripts/cmux-next/build-app-ffi.sh.
-  export CARGO_TARGET_DIR="$out/cargo" CARGO_PROFILE_RELEASE_LTO=fat
+  # Use the crate's profile rather than overriding the source manifest's LTO.
+  export CARGO_TARGET_DIR="$out/cargo"
   export LIBSQLITE3_FLAGS="${LIBSQLITE3_FLAGS:+$LIBSQLITE3_FLAGS }-DSQLITE_WITHOUT_ZONEMALLOC"
   # The Mac build's own export list: a copy of its header list here drifted to 3 of its headers.
   "$repo_root/scripts/cmux-next/build-app-ffi.sh" --list-exports > "$out/work/exports.txt"

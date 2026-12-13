@@ -44,17 +44,19 @@ import Testing
         #expect(geometry.hit(CGPoint(x: 100, y: 38))?.target == SidebarDocTarget(section: "s", after: "g"))
     }
 
-    /// A collapsed group that keeps its active member shown is still closed: its header's bottom quarter drops after
-    /// the group, not into it before the kept member (review of 121167f).
-    @Test func aCollapsedHeaderWithAKeptMemberStillDropsAfterTheGroup() {
-        let kept = Self.slots.filter { $0.key != "m2" }.map { slot -> Slot in
+    /// A collapsed group draws its header alone (no member row under it, the active workspace's neither), and its
+    /// slot says so (`collapsed`): the header's bottom quarter drops after the group and its middle into it, as a
+    /// closed header's always did.
+    @Test func aCollapsedHeaderDropsAfterTheGroupAndIntoIt() {
+        let folded = Self.slots.filter { $0.parent == nil }.map { slot -> Slot in
             var slot = slot
             if slot.key == "g" { slot.collapsed = true }
-            if slot.key == "w2" { slot.frame = Self.rect(60) }
+            if slot.key == "w2" { slot.frame = Self.rect(40) }
             return slot
         }
-        let geometry = SidebarDragGeometry(slots: kept, acceptance: [:])
+        let geometry = SidebarDragGeometry(slots: folded, acceptance: [:])
         #expect(geometry.hit(CGPoint(x: 100, y: 38))?.target == SidebarDocTarget(section: "s", after: "g"))
+        #expect(geometry.hit(CGPoint(x: 100, y: 30))?.target == SidebarDocTarget(section: "s", parent: "g"))
     }
 
     /// The group's first member lifted and nudged up: it stays first in its group, and the other member stays put.

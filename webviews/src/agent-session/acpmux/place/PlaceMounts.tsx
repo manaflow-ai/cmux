@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, memo } from "react";
-import { useExperimentSwitch } from "../../../experiments/switches";
-import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
+import { gatedPlaceModes } from "../autoCloudLab";
+import { useAutoCloudLab } from "../chatDisplay";
+import { cloudV2Mover, useCloudV2Place } from "../cloudV2Place";
+import { useCloudToggleOn } from "../hybrid/useCloudToggleOn";
 import { MoveProgress, type MoveProgressLook } from "./MoveProgress";
 import { PlaceControl, type PlaceControlLook } from "./PlaceControl";
 import type { PlaceState } from "./placeModel";
@@ -19,10 +21,12 @@ const SHIPPED_CONTROL: PlaceControlLook = "menu";
 const SHIPPED_MOVE: MoveProgressLook = "card";
 
 /// Whether the place controls draw: Cloud Toggle's switch, or a `place` whose app offers choices
-/// (`place.modes`: AutoCloud on lets each chat turn AutoCloud on or off, without the experiment).
+/// (`place.modes`: each chat can turn AutoCloud on or off).
+/// AutoCloud's choice is available whenever the Cloud placement list includes it.
 function useOffered(place: PlaceState | undefined): boolean {
-  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
-  return on || (place?.modes?.length ?? 0) > 0;
+  const on = useCloudToggleOn();
+  const lab = useAutoCloudLab();
+  return on || gatedPlaceModes(place?.modes ?? [], lab).length > 0;
 }
 
 /// The chat's place control, reading `pane.tabState`'s `place`; nothing while the app reports none.
@@ -38,10 +42,16 @@ export function PlaceChip({
   claims?: () => PlaceClaims;
   look?: PlaceControlLook;
 }) {
-  const { place } = useHeaderState();
+  const header = useHeaderState();
+  // A started chat's composer has no place picker until the app offers a choice.
+  const lab = useAutoCloudLab();
+  // Cloud v2 (cloudV2Place.ts): the bridge's word of the chat's place, never the first Cloud's.
+  const place = useCloudV2Place(header.place, session, lab);
   const on = useOffered(place);
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
   if (!on || !place || !actions) return null;
+  // A Cloud v2 chat with nowhere else to run (started in Cloud) has no choice to draw.
+  if (place.modes && place.modes.length === 0 && cloudV2Mover()) return null;
   return <PlaceControl place={place} look={look} onMode={actions.setMode} />;
 }
 
@@ -109,7 +119,7 @@ export function ComputerStatusLine({
 /// pricing card's call; the app opens checkout) and says a refusal in `say`. Nothing while Settings > Experiments'
 /// Cloud Toggle is off or there is no row.
 function AutoSizeDockView({ say }: { say?: (text: string) => void }) {
-  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
+  const on = useCloudToggleOn();
   const { place } = useHeaderState();
   const rows = place?.autosize;
   if (!on || !rows || rows.length === 0) return null;

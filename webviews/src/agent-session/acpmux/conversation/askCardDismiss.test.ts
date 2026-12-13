@@ -133,7 +133,7 @@ describe("an ask card a newer turn asked again", () => {
 
 // Leo, 2026-11-29 02:03Z: he clicked "Approve ... · d-7ba2b722d3", and the turn that click started
 // asked d-7ba2b722d3 again ("Still waiting on you: ..."), which stayed a waiting "Needs your input"
-// card: "why the fuck is this showing up still".
+// card: "why is this showing up still".
 describe("an ask card asking a decision the person already answered", () => {
   function answeredThenAskedAgain(): AcpmuxRow[] {
     at = 0;

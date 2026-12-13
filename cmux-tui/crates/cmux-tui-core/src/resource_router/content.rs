@@ -180,7 +180,10 @@ fn terminal_history_read(
         )
     })?;
     let styled = request.fields.get("styled").and_then(Value::as_bool).unwrap_or(true);
-    let (start, next, rows) = surface
+    // Only the copy of the rows holds the terminal lock; the JSON is built
+    // after it is released, so a long page never stalls the terminal's
+    // writer behind a serializer (RFD 0199, section 10).
+    let (start, next, cells) = surface
         .try_with_terminal(|terminal| {
             let total = u64::from(terminal.history_rows());
             let end = before.unwrap_or(total).min(total);
@@ -188,14 +191,11 @@ fn terminal_history_read(
             // start is at most `limit` rows before end, so the page fits in a u16.
             let count = u16::try_from(end.saturating_sub(start)).unwrap_or(limit);
             let cells = terminal.styled_history_rows(start as u32, count)?;
-            Ok::<_, ghostty_vt::Error>((
-                start,
-                (start > 0).then_some(start),
-                history_rows_json(&cells, styled),
-            ))
+            Ok::<_, ghostty_vt::Error>((start, (start > 0).then_some(start), cells))
         })
         .map_err(resource_operation_error)?
         .map_err(|error| resource_operation_error(error.into()))?;
+    let rows = history_rows_json(&cells, styled);
     Ok(json!({
         "start":start.to_string(),
         "next":next.map(|value| value.to_string()),
@@ -212,22 +212,34 @@ fn terminal_output_read(
     request: &ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
     let terminal_id = resolve_terminal_wait_exit_id(mux, &request.selectors)?;
-    let after = optional_decimal(&request.fields, "after")?;
+    // `after: "end"` starts at the stream's end: only new output follows.
+    let from_end = request.fields.get("after").and_then(Value::as_str) == Some("end");
+    let after = if from_end { None } else { optional_decimal(&request.fields, "after")? };
     // The catalog injects the default and enforces the 1..=4 MiB bounds.
     let max_bytes = required_u64(&request.fields, "max_bytes")?;
     let recovery = super::optional_string(&request.fields, "recovery")?;
-    mux.terminal_output_read_with_recovery(&terminal_id, after, max_bytes, recovery.as_deref())
-        .map_err(|error| {
-            // Journal failures can contain SQLite paths, trigger text, and other
-            // host diagnostics. Keep those details in daemon logs; this resource
-            // is user-facing and must return a stable, non-sensitive error.
-            eprintln!("cmux-tui: terminal output read failed for {terminal_id}: {error:#}");
-            ResourceError::operation_failed(
-                "terminal.output_read",
-                "could not read terminal output",
-                json!({}),
-            )
-        })
+    let read = if from_end {
+        if recovery.is_some() {
+            return Err(validation_error(
+                "after \"end\" cannot be combined with recovery",
+                json!({"field":"after"}),
+            ));
+        }
+        mux.terminal_output_read_from_end(&terminal_id)
+    } else {
+        mux.terminal_output_read_with_recovery(&terminal_id, after, max_bytes, recovery.as_deref())
+    };
+    read.map_err(|error| {
+        // Journal failures can contain SQLite paths, trigger text, and other
+        // host diagnostics. Keep those details in daemon logs; this resource
+        // is user-facing and must return a stable, non-sensitive error.
+        eprintln!("cmux-tui: terminal output read failed for {terminal_id}: {error:#}");
+        ResourceError::operation_failed(
+            "terminal.output_read",
+            "could not read terminal output",
+            json!({}),
+        )
+    })
 }
 
 fn terminal_wait(mux: &Arc<Mux>, request: &ParsedResourceRequest) -> Result<Value, ResourceError> {

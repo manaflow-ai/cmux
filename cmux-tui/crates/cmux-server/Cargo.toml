@@ -21,6 +21,7 @@ base64.workspace = true
 cmux-build-space.workspace = true
 cmux-cloud-environment.workspace = true
 cmux-server-core = { path = "../cmux-server-core" }
+cmux-signed-envelope.workspace = true
 # Shared elapsed authority budgets; cmux-link has no server dependency.
 cmux-link.workspace = true
 # Patience: bounded waits for a transient refusal (another apply's lock).
@@ -49,3 +50,4 @@ cmux-egress = { workspace = true, features = ["blocking", "capture"] }
 cmux-build-space = { workspace = true, features = ["testing"] }
 tempfile = "3"
 ring.workspace = true
+aws-lc-rs.workspace = true

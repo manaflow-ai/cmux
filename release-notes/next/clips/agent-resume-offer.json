@@ -1,0 +1,17 @@
+{
+  "caption": "Start an agent CLI without resume support and turn on its resume from the offer.",
+  "frameInterval": 0.25,
+  "settings": {"terminal": {"fontSize": 20}},
+  "steps": [
+    {"title": "Open the example workspace", "cmux": ["workspace", "new", "--name", "Resume offer"]},
+    {"title": "Show its terminal", "cmux": ["workspace", "name:Resume offer", "focus"], "wait": 1.5},
+    {"title": "A stand-in agy on the PATH", "daemon": true,
+     "cmux": ["workspace", "name:Resume offer", "screen", "current", "pane", "current", "tab", "current", "terminal", "current",
+              "write", "--text", "mkdir -p /tmp/clipbin && printf '#!/bin/sh\\necho Antigravity CLI\\nread _\\n' > /tmp/clipbin/agy && chmod +x /tmp/clipbin/agy && export PATH=/tmp/clipbin:$PATH; clear\r"], "wait": 1.5},
+    {"title": "Start agy", "daemon": true,
+     "cmux": ["workspace", "name:Resume offer", "screen", "current", "pane", "current", "tab", "current", "terminal", "current",
+              "write", "--text", "agy\r"], "wait": 2.5, "clip": true},
+    {"title": "The offer", "wait": 1.5, "clip": true}
+  ],
+  "crop": [0.2, 0.55, 0.8, 0.45]
+}

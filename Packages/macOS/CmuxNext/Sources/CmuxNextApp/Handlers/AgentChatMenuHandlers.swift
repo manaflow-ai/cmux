@@ -16,12 +16,13 @@ enum AgentChatMenuHandlers {
         bindMarkUnread(into: registry, context: context)
         bindRevealCwd(into: registry, context: context)
         bindAdoptAsChief(into: registry, context: context)
+        bindSessionRecap(into: registry, context: context)
     }
 
     /// The page commands the rows run (cmux-window-rules `chat::agent::tables`), and which a remote chat refuses.
     private static func bindPageCommands(into registry: ActionRegistry, context: AppActionContext) {
         for row in WindowRules.chatAgentTables?.pageCommands ?? [] {
-            guard let command = pageCommand(row.command) else { continue }
+            guard let command = AgentPaneView.pageCommand(row.command) else { continue }
             let id = ActionID(rawValue: row.action)
             // The started chat the row acts on, else nil after refusing with why; also gates the row.
             let target: @MainActor (ActionInvocation) -> AgentPaneView? = { invocation in
@@ -36,20 +37,6 @@ enum AgentChatMenuHandlers {
                 if let view = target(invocation) { command(view) }
             })
             registry.gate(id) { _ = target($0) }
-        }
-    }
-
-    /// The page's method for a table command.
-    private static func pageCommand(_ command: String) -> ((AgentPaneView) -> Void)? {
-        switch command {
-        case "toggleDisplaySettings": return { $0.toggleDisplaySettings() }
-        case "replayConversation": return { $0.replayConversation() }
-        case "editProjectInstructions": return { $0.editProjectInstructions() }
-        case "addProjectFiles": return { $0.addProjectFiles() }
-        case "moveToFloatingChat": return { $0.moveToFloatingChat() }
-        case "toggleThreadMinimap": return { $0.toggleThreadMinimap() }
-        case "continueAfterError": return { $0.continueAfterError() }
-        default: return nil
         }
     }
 
@@ -123,6 +110,15 @@ enum AgentChatMenuHandlers {
             return ChiefParticipantActions.adoptAsChief(session: session, connection: connection)
         })
         registry.gate(id) { _ = target($0) }
+    }
+
+    private static func bindSessionRecap(into registry: ActionRegistry, context: AppActionContext) {
+        AgentSessionRecapAction(chat: { chatView(AgentSessionRecapAction.id, context, $0) }, quietChat: { invocation in
+            if let chat = invocation.flatMap(rowChat) { return openView(chat, context) }
+            guard let pane = invocation.flatMap({ context.scope($0).pane }) ?? context.services.windows.active?.focusedPane,
+                  let key = invocation.flatMap({ context.scope($0).tab?.id.rawValue }) ?? pane.currentTabKey else { return nil }
+            return context.services.agentTabs.existingView(key)
+        }, globalDefault: { context.services.settings?.chatSettings.sessionRecap ?? true }).bind(into: registry)
     }
 
     private static func chatView(_ id: ActionID, _ context: AppActionContext, _ invocation: ActionInvocation) -> AgentPaneView? {

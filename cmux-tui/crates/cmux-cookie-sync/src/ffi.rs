@@ -6,15 +6,18 @@
 //!   calls the app back with one JSON report per scan.
 //! - `cmux_cookie_sync_commit`: the app imported the last reported change.
 //! - `cmux_cookie_sync_free`: stops the thread and waits for it.
+//! - `cmux_cookie_sync_held_newer`: which source cookies the cmux profile holds
+//!   newer (a sync never writes those).
 //!
 //! None unwinds across the boundary.
 
 use crate::engine::{Config, CookieSync, Report};
+use crate::newer::{Candidate, held_newer};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Bumped on any change to a type, a function, the config or a report.
-pub const CMUX_COOKIE_SYNC_ABI_VERSION: u32 = 1;
+pub const CMUX_COOKIE_SYNC_ABI_VERSION: u32 = 2;
 
 /// A running cookie sync.
 pub struct CmuxCookieSync {
@@ -131,4 +134,56 @@ pub unsafe extern "C" fn cmux_cookie_sync_free(sync: *mut CmuxCookieSync) {
     // SAFETY: a live handle from `cmux_cookie_sync_new`, freed once.
     let sync = unsafe { Box::from_raw(sync) };
     let _ = catch_unwind(AssertUnwindSafe(|| drop(sync)));
+}
+
+/// For each cookie of `candidates` (JSON `[{"host", "name", "path",
+/// "created"}]`: a source cookie about to be written, `host` its `host_key`,
+/// `created` its `creation_utc` in Chromium microseconds since 1601), whether
+/// the cmux profile's `Cookies` database at `target` (a UTF-8 path) holds the
+/// same unpartitioned cookie created later: then it is not written, so a sync
+/// never puts an older source value over one set in cmux. Writes 1 (held
+/// newer) or 0 per candidate into `held`, in order, and returns the count; -1
+/// on invalid input, `held_len` not the count, or an unreadable database (the
+/// app writes nothing then). A database not there holds nothing.
+///
+/// # Safety
+///
+/// `target` and `candidates` with their lengths are readable; `held` is
+/// writable for `held_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_cookie_sync_held_newer(
+    target_ptr: *const u8,
+    target_len: usize,
+    candidates_ptr: *const u8,
+    candidates_len: usize,
+    held: *mut u8,
+    held_len: usize,
+) -> i64 {
+    if target_ptr.is_null() || candidates_ptr.is_null() || (held.is_null() && held_len > 0) {
+        return -1;
+    }
+    // SAFETY: the caller's pointers are readable for their lengths.
+    let (target, candidates) = unsafe {
+        (
+            std::slice::from_raw_parts(target_ptr, target_len),
+            std::slice::from_raw_parts(candidates_ptr, candidates_len),
+        )
+    };
+    let answer = catch_unwind(AssertUnwindSafe(|| {
+        let target = std::str::from_utf8(target).ok()?;
+        let candidates: Vec<Candidate> = serde_json::from_slice(candidates).ok()?;
+        if candidates.len() != held_len {
+            return None;
+        }
+        held_newer(std::path::Path::new(target), &candidates).ok()
+    }));
+    let Ok(Some(answer)) = answer else { return -1 };
+    if held_len > 0 {
+        // SAFETY: writable for `held_len` bytes, which is the answer's length.
+        let out = unsafe { std::slice::from_raw_parts_mut(held, held_len) };
+        for (slot, newer) in out.iter_mut().zip(&answer) {
+            *slot = u8::from(*newer);
+        }
+    }
+    i64::try_from(answer.len()).unwrap_or(-1)
 }

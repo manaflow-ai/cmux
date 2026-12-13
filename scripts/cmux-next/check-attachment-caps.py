@@ -23,12 +23,9 @@ TRANSPORT_BOUNDS = {"MAX_CHUNK_BYTES", "MAX_RANGE_BYTES", "MAX_FRAME_BYTES", "MA
 # An exemption names only a cap its file still declares (tests/test_attachment_caps_guard.py),
 # so a removed cap cannot come back unreviewed.
 RETAINED_BOUNDS = {
-    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift": {
-        "maximumWarmBytes": "New Tab warm-cache budget, unrelated to chat.upload decoding.",
-    },
-    "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/ChiefPet/ChiefAvatarUploads.swift": {
-        "maximumBytes": "Custom pet-avatar image format budget; not a chat attachment.",
-        "maximumGIFBytes": "Custom pet-avatar GIF budget; not a chat attachment.",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Avatars/AvatarUploads.swift": {
+        "maximumBytes": "Custom avatar image format budget; not a chat attachment.",
+        "maximumGIFBytes": "Custom avatar GIF budget; not a chat attachment.",
     },
     "cmux-tui/crates/cmux-browser-import/src/upload.rs": {
         "MAX_UPLOAD_BYTES": "Daemon memory bound for one browser-import read of a protected folder; not an attachment.",

@@ -15,7 +15,7 @@ import Testing
 /// 11 divider catcher panels and the unzoom showed or made 11 again (a window server order, frame or new window each),
 /// though no pane showed a page.
 /// The test is the clock (120 Hz).
-@MainActor @Suite(.serialized, .closesItsWindows) struct ParkedPageCatcherPanelsTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct ParkedPageCatcherPanelsTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }
     }
