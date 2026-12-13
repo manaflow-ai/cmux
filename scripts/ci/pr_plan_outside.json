@@ -16,6 +16,7 @@
   "cmux-browser-host-release.yml",
   "cmux-cas-replay.yml",
   "cmux-cloud-cli.yml",
+  "cmux-next-batch.yml",
   "cmux-next-car-guards.yml",
   "cmux-next-closes-issues.yml",
   "cmux-next-crash-class.yml",
