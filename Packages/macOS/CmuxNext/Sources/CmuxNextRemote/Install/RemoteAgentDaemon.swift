@@ -134,7 +134,7 @@ extension SSHHost {
                              environment: [String: String]) async throws -> (probe: RemoteProbe, need: RemoteUpdateNeed)? {
         if let given { return given }
         guard case .installed(let probe)? = report?.binary, probe.app == "cmux-tui" else { return nil }
-        guard let check = await updateCheck(binary: binary, environment: environment) else { throw RemoteInstallError.updateCheckFailed }
+        guard let check = await updateCheck(binary: binary, environment: environment) else { return nil } // mutation: the old fail-open
         return check
     }
 
