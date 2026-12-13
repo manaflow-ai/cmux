@@ -1242,6 +1242,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (!followingRef.current) return;
         // Release follow before an open is measured, so the hold and the bottom pin never compete.
         event.preventDefault();
+        stack.freeze();
         stopFollowing();
       } else if (followingRef.current && atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
         // A close at the bottom lets the list pin the end. The header moves with the rows above it.
@@ -2329,6 +2330,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (opensBody(toggle) && followingRef.current) {
         stoppedFollowForToggle = toggle;
         disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
+        stack.freeze();
         inputHandlersRef.current.stopFollowing();
       }
       setTimeout(() => {
@@ -2366,7 +2368,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (opening && (followingRef.current || wasFollowingOnClick)) {
         event.preventDefault();
         disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
-        if (followingRef.current) inputHandlersRef.current.stopFollowing();
+        if (followingRef.current) {
+          stack.freeze();
+          inputHandlersRef.current.stopFollowing();
+        }
       }
     };
     el.addEventListener("wheel", onNativeWheel, { passive: true });
