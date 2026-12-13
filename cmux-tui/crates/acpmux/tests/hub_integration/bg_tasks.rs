@@ -648,8 +648,9 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
 
 /// A command whose exit is its last stage's, not its work's (2026-11-11: `cmux-ci test -- ... >
 /// log 2>&1; echo "cmux-ci exit $?" >> log` failed with exit 1 and its end said exit 0), still
-/// runs, and its start and its end say the exit may not be its own (`bg_exit_masking.rs`). A
-/// command that keeps its exit says nothing.
+/// runs, and its start says the exit may not be its own (`bg_exit_masking.rs`). Its end does
+/// not: the command wrote that status down itself (`check_end`, #77816), and its output shows it.
+/// A command that keeps its exit says nothing.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
@@ -667,10 +668,8 @@ async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
     r.until("the masked task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
     r.until("the clean task never ended", || state(&r, &id, &clean) == "exited").await;
     let end = &ends(&r.hub, &id)[0];
-    assert!(
-        end.contains("Background command finished: wrapped run (exit 0; this command's exit may not be its own: last stage is echo)"),
-        "{end}"
-    );
+    assert!(end.contains("Background command finished: wrapped run (exit 0)"), "{end}");
+    assert!(!end.contains("may not be its own"), "{end}");
     assert!(end.contains("run exit 1"), "{end}");
     let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
     let tasks = list["tasks"].as_array().unwrap();
