@@ -22,7 +22,14 @@ import UIKit
         (counts["ws.list.body"] ?? 0) + (counts["ws.row.body"] ?? 0)
     }
 
-    @Test func aMinuteTickRebuildsNoRowOfAListInATabThatIsNotSelected() throws {
+    /// It reads three things the whole process shares (`SurfaceMinuteClock.workspaces`, `MinuteClock.shared` and
+    /// `ListApplyProbe.shared`'s counts) across run-loop turns, so it runs alone (`CMUX_KIT_MEASURED_ALONE=1`,
+    /// scripts/ci/ios_kit_measured_alone.py): in the main pass another suite's Workspaces list, drawn in those turns,
+    /// held the clock and was counted ("a list in a tab that is not selected still holds its clock", "ws.list.body":
+    /// 2 for a list nobody sees; kit runs 49111097256 and 49112511159, ios-kit step 82f6d855d4fb, 2026-12-13).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "reads the process's one Workspaces clock and draw counts: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aMinuteTickRebuildsNoRowOfAListInATabThatIsNotSelected() throws {
         SurfaceMinuteClock.workspaces.hideAll()
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
