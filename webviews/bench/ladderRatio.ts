@@ -185,3 +185,41 @@ export function majorGcEnds(
   }
   return { pid, ends, heaps };
 }
+
+/// The least trace time a cycle-read rung is owed (ms): the chats x10 rung closes its cycles (8-30 s each) well inside it.
+export const RUNG_BASE_MS = 180_000;
+
+/// Each cycle-read rung's share of the axis's trace budget (ms): RUNG_BASE_MS each, and the rest in step with the rung's
+/// count. A cycle's length grows with the count, since one focused page allocates while the shared heap, and so V8's
+/// allocation limit, grows about 11 MB per chat (perf cron 2026-12-13 06:43Z, sha 0213fc20: chats x10 cycles 8-30 s,
+/// x100 160-205 s). A fixed 300 s a rung gave x50 one closed cycle and x100 none, and that ladder's ratio (1.68) was a
+/// floored point ratio with no interval behind it. At 10/50/100 and 1,500 s: 240, 480 and 780 s; time a rung leaves
+/// unused goes to the next.
+export function rungShares(rungs: number[], totalMs: number, baseMs = RUNG_BASE_MS): number[] {
+  const base = Math.min(baseMs, totalMs / rungs.length);
+  const rest = totalMs - base * rungs.length;
+  const sum = rungs.reduce((a, b) => a + b, 0);
+  return rungs.map((rung) => base + (rest * rung) / sum);
+}
+
+/// The earliest time (same clock as the ends, microseconds) at which `need` whole steady cycles can have closed, given
+/// the steady major-collection ends seen so far, the trace's start and now. It is optimistic: a cycle lasts at least the
+/// longest one seen, or, before two ends, at least the time since the last end (or the start); so a rung stops tracing
+/// only when even this cannot fit its deadline, and never cuts off a reading that could still resolve.
+export function cyclesEarliestEnd(steady: number[], startUs: number, nowUs: number, need: number): number {
+  if (steady.length >= need + 1) return steady[need]!;
+  const last = steady.length ? steady[steady.length - 1]! : null;
+  const spans = steady.slice(1).map((t, i) => t - steady[i]!);
+  const cycle = spans.length ? Math.max(...spans, nowUs - last!) : nowUs - (last ?? startUs);
+  // Before the first end, the first may come now and starts no cycle of its own.
+  if (last === null) return nowUs + need * cycle;
+  return Math.max(nowUs, last + cycle) + (need - steady.length) * cycle;
+}
+
+/// Whether a cycle-read metric resolved at every rung: each rung closed at least `min` whole cycles, so each has a
+/// jackknife error. A metric that did not is "unresolved": no ratio is scored for it, and the ladder's ratio_max is not
+/// published that run, as with a metric a rung could not read. A floored ratio of rates with no error behind them (the
+/// 1.68 of 2026-12-13) is a number nobody measured.
+export function cyclesResolved(cycles: (number | null | undefined)[], min: number): boolean {
+  return cycles.every((n) => typeof n === "number" && n >= min);
+}

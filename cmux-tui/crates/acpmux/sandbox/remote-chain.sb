@@ -82,7 +82,7 @@
 ;; are looked up by libsystem itself before main: gmtime's time-zone watch
 ;; (notify_register_tz) and os_log's firehose buffer. On macOS 27.2 a denied
 ;; lookup of either never answers, so Claude Code 2.1.333 slept forever before
-;; its first line and every remote chain on cmux34 failed its 60 s start
+;; its first line and every remote chain on one host failed its 60 s start
 ;; bound (2026-12-01; sample: gmt_init -> notify_register_check ->
 ;; bootstrap_look_up3 -> mach_msg2_trap). Neither service hands out a
 ;; credential or runs code for the caller: notifyd posts and reads named

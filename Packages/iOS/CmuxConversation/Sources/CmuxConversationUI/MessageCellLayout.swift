@@ -125,6 +125,9 @@ final class MessageLayoutCache {
     private var cache: [String: (Key, MessageCellLayout)] = [:]
     private var attributed: [String: (ConversationBubbleInputs, NSAttributedString)] = [:]
 
+    /// How many rows hold a measured layout or a built text (memory the transcript keeps per row).
+    var entryCount: Int { cache.count + attributed.count }
+
     func layout(for model: MessageRowModel, width: CGFloat, margins: ConversationSideInsets) -> MessageCellLayout {
         let key = Key(model: model, width: width, margins: margins)
         if let (cachedKey, layout) = cache[model.rowID], cachedKey == key {
@@ -409,25 +412,26 @@ extension MessageCellLayout {
     static let quoteTextInset: CGFloat = 10
     static let quoteHeight: CGFloat = 26
     static let quoteMinimumWidth: CGFloat = 48
-    /// "N Replies" under the quote: its glyphs 7.33 pt under the quote, and
-    /// 12 pt in from the quote's trailing edge (a quote of mine) or from the
-    /// reply line's edge (a quote of theirs, where the line passes beside the
-    /// label; simulator Messages 27.0).
-    static let quoteRepliesGap: CGFloat = 17.0 / 3
+    /// "N Replies" under the quote: its label starts 32 pt under the quote's
+    /// top (6 pt under this frame), and 12 pt in from the reply line's edge
+    /// (a quote of theirs, where the line passes beside the label). Read from
+    /// the label's own frame (simulator Messages, iOS 27.2, 2026-12-10); the
+    /// earlier 5.67 pt was measured from its glyphs on 27.0.
+    static let quoteRepliesGap: CGFloat = 6
     static let quoteRepliesInset: CGFloat = 12
-    /// Under a quote of mine the label's glyphs end 11.67 pt inside the
-    /// quote's edge (simulator Messages 27.0); the label's own trailing
-    /// bearing takes the rest.
-    static let quoteRepliesTrailingInset: CGFloat = 31.0 / 3
-    /// Under a quote of theirs with "N Replies", the line's ink starts
-    /// 6.33 pt under the quote (simulator Messages 27.0): `quoteGap` plus this.
-    static let lineDropBesideReplies: CGFloat = 7
+    /// Under a quote of mine the label ends 10 pt inside the quote's edge
+    /// (its frame's; simulator Messages, iOS 27.2).
+    static let quoteRepliesTrailingInset: CGFloat = 10
+    /// Under a quote of theirs with "N Replies", the line starts 9 pt under
+    /// the quote (35 pt under its top; simulator Messages, iOS 27.2):
+    /// `quoteGap` plus this.
+    static let lineDropBesideReplies: CGFloat = 23.0 / 3
     /// To the reply's top: from the quote, 12 pt on one side (the line runs
     /// between them) and 10.33 pt across; from "N Replies", 11.33 pt and
     /// 3 pt from its glyphs (each measured to the outline Messages draws).
     static let quoteToSameSideReply: CGFloat = 12
     static let quoteToOtherSideReply: CGFloat = 31.0 / 3
-    static let repliesToSameSideReply: CGFloat = 32.0 / 3
+    static let repliesToSameSideReply: CGFloat = 10
     /// Across, 11 pt from the label's glyphs either way (simulator Messages
     /// 27.0; the 2026-10-30 device screenshot read 3 pt for a quote of mine).
     static let repliesToOtherSideReply: CGFloat = 10
@@ -489,11 +493,14 @@ extension MessageCellLayout {
             // Max, iOS 27), up to `replyBalloonMaximumNumberOfLines`, an
             // outline only, with the tail hanging below it on its sender's side.
             let quoteFont = t.quoteFont
-            let quoteString = NSAttributedString(string: quote.text, attributes: [.font: quoteFont])
+            let quoteString = NSAttributedString(string: quote.line, attributes: [.font: quoteFont])
             let inset = Self.quoteTextInset
-            let size = measure(quoteString, maxWidth: maxBubbleWidth - 2 * inset)
+            // The balloon fits the one line it draws (``ReplyQuote/line``), as Messages' does:
+            // the line's own width, up to the widest balloon, where the label ends it in "…".
+            let size = measure(quoteString, maxWidth: .greatestFiniteMagnitude)
+            let textWidth = min(size.width, maxBubbleWidth - 2 * inset)
             let textHeight = min(size.height, ceil(quoteFont.lineHeight))
-            let bodyWidth = min(maxBubbleWidth, max(Self.quoteMinimumWidth, size.width + 2 * inset))
+            let bodyWidth = min(maxBubbleWidth, max(Self.quoteMinimumWidth, textWidth + 2 * inset))
             let h = pixelRound(Self.quoteHeight * quoteFont.pointSize / 11)
             // The quote sits on the original sender's side.
             let quoteLeading = margins.left + (model.isGroup ? t.avatarSize + t.avatarGap : 0)
@@ -787,6 +794,8 @@ extension MessageCellLayout {
         if model.replyThread?.continuesBelow == true, model.isOutgoing, thread != nil {
             thread?.bottom = .cap(y: y)
             threadRunsBelow = true
+            // And where the next reply is theirs, it loops once beside this one first.
+            if model.replyThread?.loopsBelow == true { thread?.loop = .init(beside: primary) }
         }
 
         return MessageCellLayout(

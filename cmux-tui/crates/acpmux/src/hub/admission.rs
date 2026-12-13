@@ -16,9 +16,11 @@
 //!   huge-blue's 12 the stall reconciler's PONG to claude-sr2 was refused,
 //!   2026-10-26). A create whose client asks (`_meta.acpmux.placeRedirect`) starts on
 //!   that peer instead (`admission_redirect.rs`), and here, warned, when it cannot.
-//!   Opt-in ([`saturated_hold_on`], off by default): past the cap with the host
-//!   saturated too, a create that is no person's, not forced, and that no peer took is
-//!   refused, naming where to start it ([`holds_saturated`]).
+//!   Opt-in ([`saturated_hold_on`], off by default): with the host saturated, a create
+//!   that is no person's, not forced, that no peer took, and whose measured cost does not
+//!   fit the host's measured room (`admission_cost.rs`: a Codex harness costs what Codex
+//!   sessions here use, about nothing) is refused, naming where to start it
+//!   ([`holds_saturated`]). The live count is no part of it.
 //!   The registry is `FLEET_REGISTRY` when set,
 //!   else the first that exists of `~/.ssh/config.d/fleet-registry.json` (the
 //!   copy `reach --install` renders) and leo-workspace's own
@@ -48,6 +50,12 @@ use std::sync::OnceLock;
 pub const REASON: &str = "admission_refused";
 /// `_meta.acpmux` field that admits past the checks.
 pub const FORCE_FIELD: &str = "forceAdmit";
+/// The `_meta.acpmux.tags` key a Chief's own session declares at create (optchat-chief
+/// `acpmux.rs` `CHIEF_TAG`, valued with its home id): its turns and its compactor nodes, never
+/// its children. Such a create is never held by the saturated hold ([`holds_saturated`]): the
+/// Chief is the person's own chat and its reply must not wait for room (Leo, 2026-12-09: "i dont
+/// think the chief should be limited like this. it should be granted an exception").
+pub const CHIEF_TAG: &str = "cmux.chief";
 /// `_meta.acpmux.autoPlace` marks a start whose place choice was Auto.
 pub const AUTO_PLACE_FIELD: &str = "autoPlace";
 
@@ -74,7 +82,7 @@ impl UnderFloor {
 }
 
 /// A create at or past this host's `lanes.max_lanes`: started, with a warning.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct OverCap {
     pub live: usize,
     pub max: u64,
@@ -142,14 +150,39 @@ pub(crate) fn saturated_hold_on(
 /// starting another session on a host already too loaded to answer slows every session it has.
 /// `on`: [`saturated_hold_on`]. `busy`: the host-budget verdict reads the host saturated, so a
 /// count alone on a calm host still only warns. Never held: a person's own start, a forced one
-/// (`--force-admit`), or one that went to a peer or took a filler's room (`moved`).
+/// (`--force-admit`), the Chief's own session ([`Ask::chief`]), or one that went to a peer or
+/// took a filler's room (`moved`).
 pub(crate) fn holds_saturated(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
+    would_hold(on, busy, ask, moved) && !ask.chief
+}
+
+/// Whether [`holds_saturated`] let `ask` through only because it is the Chief's own session:
+/// the admission the daemon logs as exempt.
+pub(crate) fn chief_exempt(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
+    would_hold(on, busy, ask, moved) && ask.chief
+}
+
+/// Whether a create declares itself the Chief's own session: `_meta.acpmux.tags` carries
+/// [`CHIEF_TAG`] with a non-empty value, as optchat-chief's `session_meta` sends for its turns
+/// and compactor nodes. [`Ask::chief`] also needs a connection from this machine.
+pub(crate) fn chief_asked(params: &Value) -> bool {
+    params
+        .pointer("/_meta/acpmux/tags")
+        .and_then(|t| t.get(CHIEF_TAG))
+        .and_then(Value::as_str)
+        .is_some_and(|home| !home.trim().is_empty())
+}
+
+/// [`holds_saturated`] before the Chief's exemption.
+pub(crate) fn would_hold(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
     on && busy && !moved && !ask.person && !(ask.force && ask.can_force)
 }
 
-/// The refusal of [`holds_saturated`], naming where to start instead.
+/// The refusal of [`holds_saturated`], naming where to start instead. `cost`: what the new
+/// session costs against the host's room (`admission_cost::describe`).
 fn saturated_refusal(
-    over: &OverCap,
+    live: usize,
+    cost: &str,
     why: &str,
     suggested: Option<&str>,
     scaling: bool,
@@ -167,12 +200,45 @@ fn saturated_refusal(
         }
     };
     let message = format!(
-        "new session refused: {host} has {} live sessions, past its cap of {}, and is saturated ({why}); a session here would slow the ones it has. {next} Override: acpmux new --force-admit, or {SATURATED_HOLD_ENV}=0 on this host.",
-        over.live, over.max
+        "new session refused: {host} is saturated ({why}) and {cost}, so it does not fit ({live} live sessions); a session here would slow the ones it has. {next} Override: acpmux new --force-admit, or {SATURATED_HOLD_ENV}=0 on this host.",
     );
-    let data =
-        json!({"live": over.live, "max": over.max, "saturated": why, "suggestedHost": suggested});
+    let data = json!({"live": live, "cost": cost, "saturated": why, "suggestedHost": suggested});
     super::subsession_guard::refusal(REASON, message, data)
+}
+
+/// How long a create the saturated hold refuses waits for a slot before it is refused.
+pub(crate) const SLOT_QUEUE_BOUND: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// How often the create at the head of the slot queue looks for room.
+const SLOT_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The slot queue: whoever holds it is first in line, the rest wait for it in the order they came.
+fn slot_queue() -> &'static tokio::sync::Mutex<()> {
+    static QUEUE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// Whether `e` is [`saturated_refusal`]: the one refusal that waiting can lift.
+pub(crate) fn is_slot_refusal(e: &RpcError) -> bool {
+    e.data.as_ref().is_some_and(|d| {
+        d.get("reason").and_then(Value::as_str) == Some(REASON) && d.get("saturated").is_some()
+    })
+}
+
+/// `_acpmux/admission_waiting`'s params for a create waiting for a slot.
+fn slot_note(refusal: &RpcError) -> Value {
+    let field =
+        |k: &str| refusal.data.as_ref().and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
+    let secs = SLOT_QUEUE_BOUND.as_secs();
+    json!({
+        "warning": format!("This host is saturated and this session does not fit its room: this start is waiting for a slot (up to {secs} s)."),
+        "live": field("live"),
+        "cost": field("cost"),
+        "maxLanes": field("max"),
+        "scalingUp": false,
+        "queued": true,
+        "waitSecs": secs,
+    })
 }
 
 /// What the checks read, so a test can give its own.
@@ -523,7 +589,39 @@ impl Hub {
 
     /// Whether a new session may start here (module docs). Hold the returned
     /// guard until the create ends: until then it counts as a live session.
+    /// [`Hub::admit_new_once`], with a queue for a slot: a create the saturated hold would refuse
+    /// ([`is_slot_refusal`]) waits, in the order it came, up to [`SLOT_QUEUE_BOUND`] for the
+    /// host to have room (a session closed, the load fell), and starts then; only a create still
+    /// held at the bound is refused. A person's own start, a forced one and the Chief's are never
+    /// held, so never queued. The caller is told once that it waits for a slot
+    /// (`_acpmux/admission_waiting`, `queued: true`). The queue holds nothing while it waits: each
+    /// pass counts and reserves afresh.
     pub(crate) async fn admit_new(&self, ask: Ask<'_>) -> Result<Admitted<'_>, RpcError> {
+        let mut last = match self.admit_new_once(&ask).await {
+            Err(e) if is_slot_refusal(&e) => e,
+            done => return done,
+        };
+        if let Some(waiting) = &ask.waiting {
+            waiting(slot_note(&last));
+        }
+        let queued = tokio::time::timeout(SLOT_QUEUE_BOUND, async {
+            let _turn = slot_queue().lock().await;
+            loop {
+                tokio::time::sleep(SLOT_POLL).await;
+                match self.admit_new_once(&ask).await {
+                    Err(e) if is_slot_refusal(&e) => last = e,
+                    done => return done,
+                }
+            }
+        })
+        .await;
+        match queued {
+            Ok(done) => done,
+            Err(_) => Err(last),
+        }
+    }
+
+    async fn admit_new_once(&self, ask: &Ask<'_>) -> Result<Admitted<'_>, RpcError> {
         let flag = user_home().map(|h| h.join(".cache/worktree-reclaim/under-floor"));
         let read = tokio::task::spawn_blocking(move || {
             let (source, set) = registry_source();
@@ -544,7 +642,7 @@ impl Hub {
         let (flag, registry, unreadable, source, machine, hosted, here, pool) =
             read.await.map_err(|e| RpcError::internal(e.to_string()))?;
         // Count and reserve under one lock, then render warnings after releasing it.
-        let (verdict, fillers, mut admitted, lane) = {
+        let (verdict, fillers, mut admitted, lane, counted_live) = {
             let mut admitting = self.admitting.0.lock().unwrap_or_else(|e| e.into_inner());
             let (live, fillers) = self.live_sessions(&admitting, &hosted);
             // An agent's create counts against its lane's fan-out cap (`lane_fanout.rs`): the one
@@ -586,6 +684,7 @@ impl Hub {
                     freed: None,
                 },
                 lane,
+                live,
             )
         };
         // Logged beside the admission; a create that asks moves on its verdict
@@ -612,7 +711,7 @@ impl Hub {
             crate::placement::disk_floor(registry.as_deref(), &here.name),
         );
         let reason = super::admission_redirect::considered(
-            &ask,
+            ask,
             verdict.uncapped.is_none(),
             verdict.over.is_some(),
             busy,
@@ -662,7 +761,7 @@ impl Hub {
             if scaling_up && let Some(result) = result {
                 // Tell the caller now that a machine is being added and its start waits for it.
                 if let Some(waiting) = &ask.waiting {
-                    waiting(waiting_note(over, &ask));
+                    waiting(waiting_note(over, ask));
                 }
                 let joined = wait_for_scale_up(
                     result,
@@ -750,35 +849,69 @@ impl Hub {
             let reason = super::admission_redirect::Reason::OverCap;
             super::admission_redirect::log("local_not_asked", reason, None, Some(ask.who));
         }
-        // Opted in, past its cap and saturated (the host-budget verdict, not a count alone), a
-        // create nobody here asked for in person starts nowhere here: it went to a peer above,
-        // or it is refused with where to start it (`holds_saturated`).
-        if let Some(over) = verdict.over.as_ref()
-            && holds_saturated(
-                saturated_hold_on(registry.as_deref(), machine.as_deref(), |k| {
-                    std::env::var(k).ok()
-                }),
-                busy,
-                &ask,
-                admitted.placed.is_some() || admitted.freed.is_some(),
-            )
-        {
+        // Opted in and saturated (the host-budget verdict), a create nobody here asked for in
+        // person whose measured cost does not fit the host's measured room starts nowhere here:
+        // it went to a peer above, or it is refused with where to start it (`holds_saturated`).
+        // The live count against `lanes.max_lanes` only warns (`admission_cost.rs`; Leo,
+        // 2026-12-10: "it's fine to put codex in the cloud on my mac. always.").
+        let hold_on =
+            saturated_hold_on(registry.as_deref(), machine.as_deref(), |k| std::env::var(k).ok());
+        let moved = admitted.placed.is_some() || admitted.freed.is_some();
+        let live = counted_live;
+        let max = verdict.over.as_ref().map(|o| o.max);
+        let room = if would_hold(hold_on, busy, ask, moved) {
+            let family = self.admission_family(ask.harness.as_deref()).await;
+            let (roots, families) = self.usage_roots();
+            let usage = tokio::task::spawn_blocking(move || super::session_usage::sample(roots))
+                .await
+                .unwrap_or_default();
+            let measured = super::admission_cost::measured(&usage, &families);
+            let cost = super::admission_cost::cost(&family, &measured);
+            let room = super::admission_cost::Room::of(&here.health);
+            let fits = super::admission_cost::fits(&cost, &room);
+            Some((fits, super::admission_cost::describe(&family, &cost, &room)))
+        } else {
+            None
+        };
+        let fits = room.as_ref().is_none_or(|(fits, _)| *fits);
+        if chief_exempt(hold_on, busy, ask, moved) && !fits {
+            let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
+            tracing::info!(
+                caller = ask.who,
+                name = ask.name.as_deref(),
+                live,
+                max,
+                why,
+                "session/new admitted on a saturated host past its measured room: the Chief's own session is exempt from the saturated hold"
+            );
+        }
+        if let Some((fits, cost)) = room.as_ref() {
+            tracing::info!(
+                caller = ask.who,
+                live,
+                max,
+                fits,
+                "session/new measured admission: {cost}"
+            );
+        }
+        if !fits && holds_saturated(hold_on, busy, ask, moved) {
             let suggested = peers
                 .as_ref()
                 .filter(|p| super::admission_scale_up::room_elsewhere(p).is_some())
                 .and_then(|p| p.get("pick").and_then(Value::as_str).map(str::to_owned));
             let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
+            let cost = room.as_ref().map_or("", |(_, c)| c.as_str());
             tracing::warn!(
                 caller = ask.who,
-                live = over.live,
-                max = over.max,
+                live,
+                max,
                 why,
-                "session/new refused: over its cap and saturated"
+                "session/new refused: saturated and past its measured room: {cost}"
             );
-            return Err(saturated_refusal(over, why, suggested.as_deref(), scaling_up));
+            return Err(saturated_refusal(live, cost, why, suggested.as_deref(), scaling_up));
         }
         admitted.warning = match (&verdict.over, &peers) {
-            (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, &ask, scaling_up)),
+            (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, ask, scaling_up)),
             _ => None,
         };
         if let Some(lane) = lane.as_ref().filter(|l| l.over()) {
@@ -1015,6 +1148,10 @@ pub(crate) struct Ask<'a> {
     pub force: bool,
     pub can_force: bool,
     pub person: bool,
+    /// The create is the Chief's own session: its `_meta.acpmux.tags` declares [`CHIEF_TAG`],
+    /// from a connection on this machine (one whose `forceAdmit` would be honoured too). Never
+    /// held by the saturated hold ([`holds_saturated`]); every other cap and warning applies.
+    pub chief: bool,
     pub name: Option<String>,
     /// The caller session or the connection, for the log.
     pub who: &'a str,

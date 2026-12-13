@@ -250,16 +250,11 @@ impl Brain {
                 super::replies::ReplyParentLookup::Unavailable
             };
             let parent_msg = match &reply_parent {
-                super::replies::ReplyParentLookup::Found(m) => Some(m),
+                super::replies::ReplyParentLookup::Found(m) => Some(&**m),
                 _ => None,
             };
-            let reply_text = self.reply_framed(
-                Some(summary),
-                conversation,
-                &message,
-                parent_msg,
-                &text,
-            );
+            let reply_text =
+                self.reply_framed(Some(summary), conversation, &message, parent_msg, &text);
             let labelled = if self.settings.membership.local_side {
                 labelled_from(
                     summary,

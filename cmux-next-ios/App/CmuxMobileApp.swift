@@ -81,8 +81,12 @@ struct CmuxMobileApp: App {
         // Developer switches (`devswitch.*`): an old key moves to its switch, and a launch argument's
         // value is stored so a later Settings pick or `cmux-dev://switch` link is not hidden behind it.
         DevSwitches.prepareAtLaunch()
+        // Trial build only: the one pick that turns every chat-zero fix on or off together.
+        ZeroTrial.start()
         // The live performance dashboard's sampler (`perf.dashboard` switch; off does nothing).
         PerfDashboardSampler.shared.startIfRequested()
+        // Each Mac's Workspaces list loads, phase by phase, in the container (verify/workspaces-list-speed.md).
+        ListLoadReceipt.start()
         #endif
         // No audio messages while voice is hidden (UnfinishedFeature.voice, off in Release): Chief's
         // composers draw no record button. Read after the switches above, before any composer exists.

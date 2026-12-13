@@ -3,6 +3,11 @@
 //! reboot; `resume_queues` then runs them.
 
 use super::*;
+use crate::hub::remote_floor::phone_sender;
+
+/// When the newest edit of a restored prompt was logged, kept on its record's copy here only:
+/// its sender is read as of then (`phone_sender.rs`).
+const EDITED_AT: &str = "acpmux:editedAt";
 
 impl Hub {
     pub(in crate::hub) fn restore_queue(&self, session: &Arc<Session>) {
@@ -193,6 +198,13 @@ impl Hub {
                                     fields.remove(k);
                                 }
                             }
+                            // Its sender: the editor's now, read as of the edit, so a phone
+                            // removed before it is not its editor's (`phone_sender.rs`). An
+                            // update that names none (`transfer_out.rs`) keeps it.
+                            if let Some(sender) = e.msg.get(phone_sender::KEY) {
+                                crate::surge_triage::set_key(&mut q.msg, phone_sender::KEY, sender.clone());
+                                crate::surge_triage::set_key(&mut q.msg, EDITED_AT, json!(e.at));
+                            }
                             if let Some(meta) =
                                 q.msg.get_mut("_meta").and_then(Value::as_object_mut)
                             {
@@ -370,6 +382,11 @@ impl Hub {
                 && !retrying.contains(&prompt_id)
                 && agent.is_none()
                 && !super::inbox::is_notice(provenance.as_ref());
+            // A Local one names the phone served as the app that sent it, if one did, as of its
+            // newest edit (`phone_sender.rs`). One from before records named their sender names
+            // none, as before.
+            let since = e.msg.get(EDITED_AT).and_then(Value::as_u64).unwrap_or(e.at);
+            let device = self.restored_phone(&e.msg, control, since);
             queue.push(QueuedPrompt {
                 prompt_id: prompt_id.clone(),
                 turn_id,
@@ -389,9 +406,9 @@ impl Hub {
                         agent,
                         class,
                         supersede,
-                        // A restored prompt names no machine: it does not run a chat out of its
+                        // A restored Web one names no machine: it does not run a chat out of its
                         // policy's mode (`Hub::full_access_hold`).
-                        full_access_device: None,
+                        full_access_device: device,
                         message_id: restored_message_opts.message_id,
                         message_sender: restored_message_opts.message_sender,
                     },
@@ -431,3 +448,11 @@ impl Hub {
         None
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "phone_deferred_tests.rs"]
+mod phone_deferred_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "phone_upgrade_tests.rs"]
+mod phone_upgrade_tests;

@@ -102,7 +102,7 @@ pub enum Refusal {
 pub struct Decision {
     pub credentials: Option<Credentials>,
     /// The explicit file's session; it wins over a pair in the same file unless an account is declared.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub session: Option<Session>,
     pub refusal: Option<Refusal>,
 }

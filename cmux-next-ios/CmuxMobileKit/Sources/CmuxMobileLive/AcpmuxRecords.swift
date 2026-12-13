@@ -341,6 +341,9 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var lastPrompt: String?
     public var pendingPermissions: Int
     public var lastSeq: Int
+    /// `turnCount`: turns the chat has begun (acpmux counts one as it starts); nil from a Mac that
+    /// does not say. 0 with no prompt and no last turn: the chat is empty (`isKnownEmpty`).
+    public var turnCount: Int?
     public var updatedAt: Date?
     /// `lastTurn.status`: completed, cancelled or failed.
     public var lastTurnStatus: String?
@@ -397,6 +400,12 @@ public struct AcpmuxSession: Hashable, Sendable {
         return name
     }
 
+    /// The Mac's row says the chat has no turn: none begun, none ended, no prompt, nothing running or
+    /// waiting. False when the row does not carry `turnCount`.
+    public var isKnownEmpty: Bool {
+        turnCount == 0 && lastPrompt == nil && lastTurnStatus == nil && pendingPermissions == 0 && status == "idle"
+    }
+
     /// What a list calls the chat: its name, else the agent ("Claude", "Codex").
     public var displayName: String { shownName ?? DaemonTree.agentName(harness) }
 
@@ -415,6 +424,7 @@ public struct AcpmuxSession: Hashable, Sendable {
         lastPrompt = value["lastPrompt"]?.stringValue
         pendingPermissions = Int(value["pendingPermissions"]?.numberValue ?? 0)
         lastSeq = Int(value["lastSeq"]?.numberValue ?? 0)
+        turnCount = value["turnCount"]?.numberValue.map { Int($0) }
         lastTurnStatus = value["lastTurn"]?["status"]?.stringValue
         lastTurnID = value["lastTurn"]?["turnId"]?.stringValue
         lastTurnEndedAt = value["lastTurn"]?["endedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }

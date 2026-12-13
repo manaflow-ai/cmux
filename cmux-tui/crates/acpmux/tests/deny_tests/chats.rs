@@ -1,7 +1,6 @@
 //! ALL-CHATS-ON-DEVICE S4: the daemon wires the chat index. Every store is
 //! a synthetic fixture in a temp home; no test reads a real harness store.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::chats::{ChatSources, refusal};

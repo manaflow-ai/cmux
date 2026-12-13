@@ -441,8 +441,14 @@ impl Hub {
                             (child, session.read_meta(|m| m.agent_session_id.clone()))
                     {
                         super::cut_cause::set(&session, super::cut_cause::stalled(silent_ms));
-                        let _ =
-                            child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
+                        if !(main_only && Self::cancel_main_only(&session, &child, &sid).await) {
+                            if main_only && !session.respawn_when_quiet.swap(true, Ordering::SeqCst) {
+                                session.state_seq.fetch_add(1, Ordering::SeqCst);
+                            }
+                            let _ = child
+                                .notify(method::SESSION_CANCEL, json!({"sessionId": sid}))
+                                .await;
+                        }
                     }
                 })
                 .await;

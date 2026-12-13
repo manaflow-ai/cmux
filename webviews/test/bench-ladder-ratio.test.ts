@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
   cycleRate,
+  cyclesEarliestEnd,
+  cyclesResolved,
   interpolate,
   majorGcEnds,
   marginalRatio,
   marginals,
   ratioInterval,
   rungSeTarget,
+  rungShares,
   BOUND,
   steadyStart,
   leastSe,
@@ -205,5 +208,35 @@ describe("sim-ladder windowsShort", () => {
   });
   test("a noisy mean reads more", () => {
     expect(windowsShort([60, 200, 61, 210, 62, 190, 63, 220, 64], 7.1).short).toBe(true);
+  });
+});
+
+describe("sim-ladder cycle budget", () => {
+  test("rungs share the budget in step with their count, each owed the base", () => {
+    const shares = rungShares([10, 50, 100], 1_500_000);
+    expect(shares.map(Math.round)).toEqual([240_000, 480_000, 780_000]);
+    expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1_500_000, 6);
+  });
+  test("a budget under the bases splits evenly", () => {
+    expect(rungShares([10, 50, 100], 300_000)).toEqual([100_000, 100_000, 100_000]);
+  });
+  test("the x100 cycles of the 06:43Z cron (160-205 s) fit its share; a fixed 300 s fit none", () => {
+    // first steady end at 90 s, then 3 cycles of 200 s: done at 690 s
+    const ends = [90, 290, 490, 690].map((s) => s * 1e6);
+    expect(cyclesEarliestEnd(ends, 0, 700e6, 3)).toBe(690e6);
+    expect(cyclesEarliestEnd(ends.slice(0, 2), 0, 300e6, 3)).toBe(690e6);
+    expect(cyclesEarliestEnd(ends.slice(0, 2), 0, 300e6, 3) > 300e6).toBe(true);
+    expect(cyclesEarliestEnd(ends.slice(0, 2), 0, 300e6, 3) < 780e6).toBe(true);
+  });
+  test("the earliest end never assumes a cycle shorter than the time already open", () => {
+    // one end at 50 s, now 250 s: the open cycle is at least 200 s, so 3 cycles end at 650 s at the earliest
+    expect(cyclesEarliestEnd([50e6], 0, 250e6, 3)).toBe(650e6);
+    // no end yet at 120 s: the first may come now, then 3 cycles of at least 120 s
+    expect(cyclesEarliestEnd([], 0, 120e6, 3)).toBe(480e6);
+  });
+  test("a metric resolves only when every rung closed the minimum cycles (3 / 1 / 0 did not)", () => {
+    expect(cyclesResolved([3, 1, 0], 3)).toBe(false);
+    expect(cyclesResolved([4, 3, null], 3)).toBe(false);
+    expect(cyclesResolved([5, 3, 3], 3)).toBe(true);
   });
 });

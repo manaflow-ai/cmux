@@ -379,6 +379,33 @@ struct BlockingCheckTests {
         #expect(BlockingDetector(table: table).sites.count == 1)
     }
 
+    @Test func rcAndStableBundleIDsDisableReleaseBlockingChecks() {
+        #expect(BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.nightly"))
+        #expect(BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.nightly.cmux-next"))
+        #expect(BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.debug"))
+        #expect(BlockingViolationTable.isEnabledForReleaseChecks(bundleID: nil))
+        #expect(!BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.rc"))
+        #expect(!BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.rc.v2"))
+        #expect(!BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app"))
+        #expect(!BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.nightly.cmux-next-stable"))
+    }
+
+    @MainActor @Test func aDisabledTableRecordsNothingAndInstallsNoSink() async {
+        let table = BlockingViolationTable(mode: .record, isEnabled: false)
+        let detector = BlockingDetector(table: table)
+        let recorder = Recorder()
+        detector.install(sink: recorder)
+        await BlockingViolationTable.$scoped.withValue(table) {
+            _ = try? Data(blockingContentsOf: URL(fileURLWithPath: "/etc/hosts"))
+            _ = FileManager.checked.fileExists(atPath: "/")
+        }
+        await table.flush()
+
+        #expect(!detector.isCompiledIn)
+        #expect(detector.sites.isEmpty)
+        #expect(recorder.violations.isEmpty)
+    }
+
     // MARK: helpers
 
     private static func recordingTable() -> (BlockingViolationTable, Recorder) {

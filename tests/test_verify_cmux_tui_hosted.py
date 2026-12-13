@@ -363,7 +363,7 @@ def workflow_jobs_fail_fast(failures: list[str]) -> None:
     """Each test job of cmux-tui.yml ends with the step the script reads by name."""
     import yaml
     doc = yaml.safe_load((ROOT / ".github" / "workflows" / "cmux-tui.yml").read_text())
-    exempt = {"validate-inputs", "build-artifacts", "hosted-verification"}
+    exempt = {"validate-inputs", "build-artifacts", "hosted-verification", "ci-infra-overlay"}  # RFD 0284's fetch
     bad = []
     for job_name, job in doc["jobs"].items():
         if job_name in exempt:

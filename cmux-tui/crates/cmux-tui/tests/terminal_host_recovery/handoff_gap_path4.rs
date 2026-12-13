@@ -9,11 +9,12 @@
 //! (`server ensure`), which restores the session and adopts the terminal hosts. Several terminals
 //! print numbered lines meanwhile (the load); a reader follows one of them with
 //! `terminal.output_read`, resuming from the `next_offset` it last got, every 10 ms, the way a
-//! view resumes. On a refused connect, a closed socket or a read with no answer in 2 s it counts a
-//! failed request and tries again. Each replacement's gap is the time from the last output read
-//! the old owner answered to the first one the new owner answered (told apart by the pid
-//! `identify` reports on the same tick). Lost lines are numbers between the first and last line
-//! the reader saw that it never saw; duplicated lines are numbers it saw more than once; both are
+//! view resumes. On a refused connect, a socket closed before the answer, an error reply or no
+//! answer in 2 s it counts a failed request, by kind (`failed_by_kind`), and tries again. Each
+//! replacement's gap is the time from the last output read the old owner answered to the first
+//! one the new owner answered (told apart by the pid `identify` reports on the same tick).
+//! Lost lines are numbers between the first and last line the reader saw that it never saw;
+//! duplicated lines are numbers it saw more than once; both are
 //! reported in bytes (each line is 10 bytes).
 //!
 //! Prints one `handoff-gap-path4: p50_ms=.. p95_ms=.. max_ms=.. failed=.. lost_bytes=..
@@ -42,27 +43,43 @@ fn env_count(name: &str, default: usize) -> usize {
     std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(default)
 }
 
-/// One request on its own connection with a read bound; `None` on any failure.
-fn try_request(socket: &Path, value: &serde_json::Value) -> Option<serde_json::Value> {
-    let stream = transport::connect(socket).ok()?;
-    let mut writer = stream.try_clone_box().ok()?;
+/// Why one request failed: its kind (what the summary counts) and the detail.
+type Failure = (&'static str, String);
+
+const REFUSED: &str = "connect refused";
+const CLOSED: &str = "closed before the answer";
+const ERROR_REPLY: &str = "error reply";
+const TIMED_OUT: &str = "no answer within 2s";
+
+/// One request on its own connection; the failure says which kind: a refused connect, a socket
+/// closed before the answer line, or an answer that is not JSON.
+fn try_request(socket: &Path, value: &serde_json::Value) -> Result<serde_json::Value, Failure> {
+    let stream = transport::connect(socket).map_err(|error| (REFUSED, error.to_string()))?;
+    let mut writer = stream.try_clone_box().map_err(|error| (REFUSED, error.to_string()))?;
     let mut reader = BufReader::new(stream);
-    writeln!(writer, "{value}").ok()?;
+    writeln!(writer, "{value}").map_err(|error| (CLOSED, format!("write: {error}")))?;
     let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
-    serde_json::from_str(&line).ok()
+    match reader.read_line(&mut line) {
+        Ok(0) => return Err((CLOSED, "end of stream".into())),
+        Ok(_) => {}
+        Err(error) => return Err((CLOSED, format!("read: {error}"))),
+    }
+    serde_json::from_str(&line).map_err(|error| (CLOSED, format!("partial answer: {error}")))
 }
 
-fn identify_pid(socket: &Path) -> Option<u64> {
+fn identify_pid(socket: &Path) -> Result<u64, Failure> {
     let reply = try_request(socket, &serde_json::json!({"id": 1, "cmd": "identify"}))?;
-    (reply["ok"] == true).then(|| reply["data"]["pid"].as_u64()).flatten()
+    match reply["data"]["pid"].as_u64() {
+        Some(pid) if reply["ok"] == true => Ok(pid),
+        _ => Err((ERROR_REPLY, reply.to_string())),
+    }
 }
 
 fn read_output(
     socket: &Path,
     terminal: &str,
     after: Option<u64>,
-) -> Option<Result<serde_json::Value, String>> {
+) -> Result<serde_json::Value, Failure> {
     let mut params = serde_json::json!({
         "machine": "current", "session": "current", "terminal": terminal, "max_bytes": 65536,
     });
@@ -76,17 +93,23 @@ fn read_output(
             "operation": "terminal.output_read", "params": params,
         }),
     )?;
-    Some(if reply["ok"] == true { Ok(reply["result"].clone()) } else { Err(reply.to_string()) })
+    if reply["ok"] == true {
+        Ok(reply["result"].clone())
+    } else {
+        Err((ERROR_REPLY, reply.to_string()))
+    }
 }
 
 /// Runs `f` with a deadline: a call still running after READ_BOUND counts as failed (its thread
 /// is left to finish on its own; the probe goes on).
-fn bounded<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 'static) -> Option<T> {
+fn bounded<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, Failure> + Send + 'static,
+) -> Result<T, Failure> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(f());
     });
-    rx.recv_timeout(READ_BOUND).ok().flatten()
+    rx.recv_timeout(READ_BOUND).unwrap_or_else(|_| Err((TIMED_OUT, String::new())))
 }
 
 #[derive(Default)]
@@ -94,8 +117,13 @@ struct Seen {
     /// (when, owner pid) of every answered output read.
     answers: Vec<(Instant, u64)>,
     failed: u64,
-    /// Why each failed read failed (the first few).
+    /// Failed requests by `identify`/`read` and kind (refused, closed, error reply, timed out).
+    failed_by_kind: std::collections::BTreeMap<String, u64>,
+    /// Why each failed request failed (the first few), with the take-over it fell in and how
+    /// long after that take-over began.
     failures: Vec<String>,
+    /// When each take-over began.
+    take_over_started: Vec<Instant>,
     /// How many times each printed line number was read.
     lines: HashMap<u64, u32>,
     /// Text after the last newline of the previous contiguous window.
@@ -137,17 +165,13 @@ fn reader(socket: PathBuf, terminal: String, stop: Arc<AtomicBool>, seen: Arc<Mu
         let pid = bounded(move || identify_pid(&probe_socket));
         let (read_socket, read_terminal) = (socket.clone(), terminal.clone());
         let after = next;
-        let read =
-            pid.and_then(|_| bounded(move || read_output(&read_socket, &read_terminal, after)));
+        let read = match pid {
+            Ok(_) => bounded(move || read_output(&read_socket, &read_terminal, after)),
+            Err(_) => Err(("", String::new())),
+        };
         let mut seen = seen.lock().unwrap();
         match (pid, read) {
-            (Some(_), Some(Err(error))) | (None, Some(Err(error))) => {
-                seen.failed += 1;
-                if seen.failures.len() < 8 {
-                    seen.failures.push(error.chars().take(300).collect());
-                }
-            }
-            (Some(pid), Some(Ok(result))) => {
+            (Ok(pid), Ok(result)) => {
                 let start = result["start_offset"].as_str().and_then(|v| v.parse::<u64>().ok());
                 let end = result["next_offset"].as_str().and_then(|v| v.parse::<u64>().ok());
                 seen.answers.push((Instant::now(), pid));
@@ -167,11 +191,27 @@ fn reader(socket: PathBuf, terminal: String, stop: Arc<AtomicBool>, seen: Arc<Mu
                     }
                 }
             }
-            (pid, _) => {
+            (pid, read) => {
+                let (what, (kind, detail)) = match (pid, read) {
+                    (Err(failure), _) => ("identify", failure),
+                    (_, Err(failure)) => ("read", failure),
+                    _ => unreachable!(),
+                };
                 seen.failed += 1;
+                *seen.failed_by_kind.entry(format!("{what}: {kind}")).or_default() += 1;
                 if seen.failures.len() < 8 {
-                    let what = if pid.is_none() { "identify" } else { "read" };
-                    seen.failures.push(format!("{what}: no answer within {READ_BOUND:?}"));
+                    let at = match seen.take_over_started.last() {
+                        Some(started) => format!(
+                            "take-over {} +{} ms",
+                            seen.take_over_started.len() - 1,
+                            started.elapsed().as_millis()
+                        ),
+                        None => "before the first take-over".into(),
+                    };
+                    seen.failures.push(format!(
+                        "{at}: {what}: {kind}: {}",
+                        detail.chars().take(300).collect::<String>()
+                    ));
                 }
             }
         }
@@ -217,6 +257,66 @@ fn replace_owner(harness: &mut RecoveryHarness, n: usize) -> (u64, u64) {
     (old, new)
 }
 
+/// Per take-over, when each phase the owners reported (`takeover-phase NAME UNIX_MS` on stderr)
+/// came, in ms after the old owner's `request` (the shutdown-daemon arriving): reserve, snapshot
+/// of the reservation (`begun`), `committed`, `fd-passed`, the new owner's `listener-received`
+/// and `attached`.
+fn phases(stderr: &Path) -> serde_json::Value {
+    let text = fs::read_to_string(stderr).unwrap_or_default();
+    let mut all: Vec<serde_json::Value> = Vec::new();
+    let mut start = 0u64;
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("cmux-tui: takeover-phase ") else { continue };
+        let mut words = rest.split_whitespace();
+        let (Some(name), Some(at)) = (words.next(), words.next().and_then(|at| at.parse().ok()))
+        else {
+            continue;
+        };
+        if name == "request" {
+            start = at;
+            all.push(serde_json::json!({}));
+        }
+        if let Some(last) = all.last_mut() {
+            last[name] = serde_json::json!(at.saturating_sub(start));
+        }
+    }
+    serde_json::Value::Array(all)
+}
+
+/// The owners' own startup laps (`startup-timings.jsonl`, one line per start): each start's
+/// total and the steps over 40 ms, so a slow restore names its step.
+fn startups(dir: &Path) -> serde_json::Value {
+    let mut lines = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|name| name == "startup-timings.jsonl") {
+                lines.extend(
+                    fs::read_to_string(&path)
+                        .unwrap_or_default()
+                        .lines()
+                        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()),
+                );
+            }
+        }
+    }
+    lines.sort_by_key(|line| line["at_ms"].as_u64().unwrap_or(0));
+    let slow = |line: &serde_json::Value| {
+        let steps: Vec<_> = line["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|step| step["ms"].as_f64().unwrap_or(0.0) > 40.0)
+            .map(|step| format!("{} {:.0}", step["step"].as_str().unwrap_or("?"), step["ms"]))
+            .collect();
+        serde_json::json!({"total_ms": line["total_ms"], "slow_steps": steps})
+    };
+    serde_json::Value::Array(lines.iter().map(slow).collect())
+}
+
 fn wait_running(socket: &Path, terminals: &[String], n: usize) -> bool {
     let deadline = Instant::now() + test_timeout(Duration::from_secs(60));
     let mut pending: Vec<&String> = terminals.iter().collect();
@@ -231,6 +331,7 @@ fn wait_running(socket: &Path, terminals: &[String], n: usize) -> bool {
                 &serde_json::json!({"id": 5, "cmd": "resolve-terminal", "terminal_id": terminal}),
             );
             !reply
+                .ok()
                 .is_some_and(|reply| reply["ok"] == true && reply["data"]["lifecycle"] == "running")
         });
         std::thread::sleep(Duration::from_millis(10));
@@ -262,7 +363,9 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
         );
         terminals.push(run["value"]["terminal_id"].as_str().unwrap().to_string());
     }
-    wait_for_host_records(&harness.host_root(), printers);
+    // The terminals, not per-terminal host records: macOS runs terminals on one
+    // holder by default (holder_runtime.rs), which writes no host record.
+    assert!(wait_running(&harness.socket, &terminals, 0), "the printers did not start");
     let watched = terminals[0].clone();
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -279,6 +382,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
     let mut unrecovered = 0usize;
     for n in 0..take_overs {
         let started = Instant::now();
+        seen.lock().unwrap().take_over_started.push(started);
         let (old, new) = replace_owner(&mut harness, n);
         let running = wait_running(&harness.socket, &terminals, n);
         ready_ms.push(started.elapsed().as_millis());
@@ -325,19 +429,24 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
     let (lost_bytes, dup_bytes) = (lost_lines * LINE_BYTES, dup_lines * LINE_BYTES);
     println!(
         "handoff-gap-path4: p50_ms={p50} p95_ms={p95} max_ms={max} failed={} lost_bytes={lost_bytes} \
-         dup_bytes={dup_bytes} unrecovered={unrecovered} n={}",
+         dup_bytes={dup_bytes} unrecovered={unrecovered} n={} failed_by_kind={:?}",
         seen.failed,
-        gaps.len()
+        gaps.len(),
+        seen.failed_by_kind
     );
     let result = serde_json::json!({
         "schema": "cmux-tui.handoff-gap-path4.v1", "path": "terminal-daemon-replacement",
         "n": gaps.len(), "take_overs": take_overs, "terminals": printers,
         "p50_ms": p50, "p95_ms": p95, "max_ms": max,
-        "failed_requests": seen.failed, "lost_bytes": lost_bytes, "dup_bytes": dup_bytes,
+        "failed_requests": seen.failed, "failed_by_kind": seen.failed_by_kind,
+        "lost_bytes": lost_bytes, "dup_bytes": dup_bytes,
         "lines_seen": seen.lines.len(), "first_line": lo, "last_line": hi,
         "rewinds": seen.rewinds, "holes": seen.holes, "failures": seen.failures, "unrecovered": unrecovered,
         "gaps_ms": gaps, "all_running_ms": ready_ms,
     });
+    let mut result = result;
+    result["phases_ms"] = phases(&harness.dir.join("daemon.stderr"));
+    result["startups"] = startups(&harness.dir);
     println!("HANDOFF_GAP_PATH4 {result}");
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
         let dir = PathBuf::from(dir);
