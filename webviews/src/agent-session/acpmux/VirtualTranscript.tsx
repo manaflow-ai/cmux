@@ -2267,7 +2267,6 @@ function TranscriptView({
       growthFrames.stop();
       deferred = undefined;
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
-      growthFrames.stop();
       rowsMove?.cancel();
       for (const move of stackMoves) move.cancel();
       freezeGrowthRise.current = () => {};
