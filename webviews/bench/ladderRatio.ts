@@ -223,3 +223,44 @@ export function cyclesEarliestEnd(steady: number[], startUs: number, nowUs: numb
 export function cyclesResolved(cycles: (number | null | undefined)[], min: number): boolean {
   return cycles.every((n) => typeof n === "number" && n >= min);
 }
+
+/// A rate from the cycles a rung did close, when it closed too few for a jackknife (low confidence): the closed cycles'
+/// cost plus the open cycle after them, whose collection is still owed. Chats x100 on the fleet (2026-12-13) closed one
+/// 9.7 s cycle after the forced collection, then no major collection in 480 s: the rung still holds a reading, bounded
+/// on both sides:
+///   low   everything seen, closed cycles and open tail, over the whole span: the open cycle's collection is not in it
+///   high  the same with one more collection charged now, at the largest closed cycle's collection cost (its cost less
+///         the open tail's quiet rate over its length): a later collection would spread over a longer span, so reads
+///         lower, unless it costs more than any seen
+/// The rate is the middle of the two, and its standard error a SIGMAS-th of half their gap, so the ratio's interval
+/// (ratioInterval) spans both bounds; `noise` adds in quadrature. Null with no closed cycle (no collection cost to
+/// charge) or no open tail.
+///   bounds  the major collections' end times, ascending; traceEnd the reading's last sample time (same clock)
+export function cycleEstimate(bounds: number[], times: number[], values: number[], traceEnd: number, noise = 0) {
+  const closed = cycleRate(bounds, times, values);
+  const last = bounds[bounds.length - 1];
+  if (!closed || last === undefined || traceEnd <= last) return null;
+  const at = (t: number) => interpolate(times, values, t);
+  const tail = at(traceEnd) - at(last);
+  const tailSpan = traceEnd - last;
+  const quiet = tail / tailSpan;
+  const collection = Math.max(
+    0,
+    ...Array.from(
+      { length: closed.cycles },
+      (_, i) => at(bounds[i + 1]!) - at(bounds[i]!) - quiet * (bounds[i + 1]! - bounds[i]!),
+    ),
+  );
+  const span = closed.span + tailSpan;
+  const low = (closed.rate * closed.span + tail) / span;
+  const high = low + collection / span;
+  return {
+    rate: (low + high) / 2,
+    se: Math.hypot((high - low) / 2 / SIGMAS, noise),
+    low,
+    high,
+    cycles: closed.cycles,
+    span,
+    collection,
+  };
+}

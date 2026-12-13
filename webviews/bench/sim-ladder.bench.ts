@@ -56,6 +56,7 @@ import { dlopen, FFIType, ptr } from "bun:ffi";
 import {
   cycleRate,
   cyclesEarliestEnd,
+  cycleEstimate,
   cyclesResolved,
   FLOOR,
   interpolate,
@@ -164,8 +165,10 @@ const CPU_WINDOWS_MAX = Number(flag("--cpu-windows-max") ?? (PROFILE ? CPU_WINDO
 // what earlier ones left, never what later ones are owed. The fixed 300 s a rung before it closed 3 / 1 / 0 cycles on
 // the perf cron (2026-12-13 06:43Z) and its chats cpu_window ratio, 1.68, was a floored point ratio with no error.
 // A rung stops early once even its shortest possible remaining cycles cannot close before its deadline
-// (cyclesEarliestEnd), leaving the time to the next. Under MIN_CYCLES closed cycles at any rung the metric is
-// UNRESOLVED: no ratio is scored and ratio_max is not published (cyclesResolved).
+// (cyclesEarliestEnd), leaving the time to the next. A rung under MIN_CYCLES closed cycles reads its rate from the
+// cost per closed cycle plus the open tail, bounded by the open cycle's collection still owed (ladderRatio.ts
+// cycleEstimate), its error spanning both bounds: the ratio is scored on that interval and marked LOW-CONFIDENCE. Only
+// a rung with no closed cycle at all leaves the metric UNRESOLVED: no ratio, and ratio_max is not published.
 // Bound: CYCLE_BUDGET_MS + 3 x SETTLE_MS of chats tracing, 26 min at defaults; with tabs and loads under the suite's
 // 2,640 s (web-ui-suite.ts) and perf-cron.py's 2,700 s run cap. --cycle-cap still caps the fidelity mode's one scene.
 const GC_CYCLES = Number(flag("--gc-cycles") ?? 3);
@@ -568,6 +571,8 @@ let lastLoadMs = 0;
 let lastSe: Partial<Record<Metric, number>> = {};
 /// The last measure()'s whole collection cycles (null: fixed-window rung).
 let lastCycles: number | null = null;
+/// Whether the last measure()'s cycle rates came from cycleEstimate (under MIN_CYCLES closed cycles).
+let lastEstimated = false;
 /// How long the last measure() traced collections, ms (0: fixed-window rung).
 let lastTraceMs = 0;
 
@@ -868,6 +873,7 @@ async function measure(
   let scriptRate = scriptAll;
   lastSe = { cpu_window_ms_per_s: windowSe, ...least };
   lastCycles = null;
+  lastEstimated = false;
   if (cycles) {
     // Whole cycles: first major collection's end to the last, each collection counted once. Under one whole cycle in the
     // cap, the whole run's mean stands, with its windows' error.
@@ -884,6 +890,19 @@ async function measure(
         ...(enough && cpu.se !== null ? { cpu_window_ms_per_s: cpu.se * 1e6 } : {}),
         ...(enough && scr.se !== null ? { script_ms_per_s: scr.se * 1e6 } : {}),
       };
+      // Under MIN_CYCLES: the cost per closed cycle plus the open tail, its interval over the collection still owed
+      // (ladderRatio.ts cycleEstimate). Low confidence, but a bounded reading, never a floored ratio.
+      const cpuEst = enough ? null : cycleEstimate(gc.ends, cpuT, cpuV, end);
+      const scrEst = enough ? null : cycleEstimate(gc.ends, scriptT, scriptV, scriptT[scriptT.length - 1]!);
+      if (cpuEst && scrEst) {
+        lastEstimated = true;
+        console.log(
+          `SIM-LADDER   cost per cycle (low confidence, ${cpu.cycles} closed): cpu ${(cpuEst.low * 1e6).toFixed(1)} .. ${(cpuEst.high * 1e6).toFixed(1)} ms/s over ${(cpuEst.span / 1e6).toFixed(0)} s (closed ${cpuRate.toFixed(1)}, collection ${Math.round(cpuEst.collection)} ms owed), script ${(scrEst.low * 1e6).toFixed(1)} .. ${(scrEst.high * 1e6).toFixed(1)}`,
+        );
+        cpuRate = cpuEst.rate * 1e6;
+        scriptRate = scrEst.rate * 1e6;
+        lastSe = { ...least, cpu_window_ms_per_s: cpuEst.se * 1e6, script_ms_per_s: scrEst.se * 1e6 };
+      }
       console.log(
         `SIM-LADDER   whole gc cycles ${cpu.cycles} over ${(cpu.span / 1e6).toFixed(1)} s (renderer ${gc.pid}, major gc ends at ${gc.ends.map((t) => ((t - start) / 1e6).toFixed(1)).join(", ")} s): cpu ${cpuRate.toFixed(1)} +- ${lastSe.cpu_window_ms_per_s === undefined ? "?" : lastSe.cpu_window_ms_per_s.toFixed(1)} ms/s (per cycle ${cpu.perCycle.map((r) => Math.round(r * 1e6)).join(", ")}), script ${scriptRate.toFixed(1)} +- ${lastSe.script_ms_per_s === undefined ? "?" : lastSe.script_ms_per_s.toFixed(1)} ms/s, cap ${(capMs / 1000).toFixed(0)} s`,
       );
@@ -974,6 +993,8 @@ const unread: string[] = [];
 // Cycle-read metrics (chats and workspaces cpu_window_ms_per_s, script_ms_per_s) under MIN_CYCLES closed cycles at a
 // rung: no error, so no ratio is scored (ladderRatio.ts cyclesResolved).
 const unresolved: string[] = [];
+// Cycle-read metrics scored with a rung read by cost per cycle (cycleEstimate, under MIN_CYCLES closed cycles).
+const lowConfidence: string[] = [];
 // sim_ladder.ratio_max's version, one ahead of the rest: its p95 became the interval high end (point ratio is now p50),
 // so the cron rebases it rather than flag a regression; later VERSION bumps keep it ahead.
 const RATIO_MAX_VERSION = VERSION + 1;
@@ -1004,6 +1025,7 @@ async function runAxis(axis: Axis, mix?: Mix): Promise<Scene | undefined> {
   const samples: Record<number, Sample> = {};
   const ses: Record<number, Partial<Record<Metric, number>>> = {};
   const cycleCounts: Record<number, number | null> = {};
+  const estimated: Record<number, boolean> = {};
   let churn: Promise<unknown> | null = null;
   try {
     const browserCdp = await browser.newBrowserCDPSession();
@@ -1245,6 +1267,7 @@ async function runAxis(axis: Axis, mix?: Mix): Promise<Scene | undefined> {
       loadMs[`${axis}.${rung}`] = lastLoadMs;
       ses[rung] = lastSe;
       cycleCounts[rung] = lastCycles;
+      estimated[rung] = lastEstimated;
       console.log(
         `SIM-LADDER ${axis} x${rung} ${JSON.stringify(samples[rung])} renderers ${renderers(rootPid).length}`,
       );
@@ -1283,16 +1306,16 @@ async function runAxis(axis: Axis, mix?: Mix): Promise<Scene | undefined> {
       unread.push(`${axis}.${metric}`);
       continue;
     }
-    if (
-      axis !== "tabs" &&
-      (metric === "cpu_window_ms_per_s" || metric === "script_ms_per_s") &&
+    const cycleMetric = axis !== "tabs" && (metric === "cpu_window_ms_per_s" || metric === "script_ms_per_s");
+    const lowConf =
+      cycleMetric &&
       !cyclesResolved(
         RUNGS.map((rung) => cycleCounts[rung]),
         MIN_CYCLES,
-      )
-    ) {
+      );
+    if (lowConf && !RUNGS.every((rung) => estimated[rung] || (cycleCounts[rung] ?? 0) >= MIN_CYCLES)) {
       console.log(
-        `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | ratio UNRESOLVED (whole gc cycles ${RUNGS.map((rung) => cycleCounts[rung] ?? 0).join(" / ")}, under ${MIN_CYCLES} at a rung; point ratio ${Math.round(marginalRatio(metric, RUNGS, values) * 100) / 100}, not scored)`,
+        `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | ratio UNRESOLVED (whole gc cycles ${RUNGS.map((rung) => cycleCounts[rung] ?? 0).join(" / ")}, a rung with none closed; point ratio ${Math.round(marginalRatio(metric, RUNGS, values) * 100) / 100}, not scored)`,
       );
       unresolved.push(`${axis}.${metric}`);
       continue;
@@ -1309,11 +1332,12 @@ async function runAxis(axis: Axis, mix?: Mix): Promise<Scene | undefined> {
     const ci = se && metric !== "frame_p95_ms" ? ratioInterval(metric, RUNGS, values, se) : undefined;
     const r2 = (n: number) => Math.round(n * 100) / 100;
     judged[`${axis}.${metric}`] = ci ? Math.max(ratio, r2(ci.hi)) : ratio;
+    if (lowConf) lowConfidence.push(`${axis}.${metric}`);
     console.log(
       `SIM-LADDER ${axis} ${metric} ${values.join(" / ")} | per item ${low.toFixed(2)} then ${high.toFixed(2)} | ratio ${ratio}` +
         (ci
           ? ` | per item +-${SIGMAS} se ${ci.low.toFixed(2)} +- ${(SIGMAS * ci.lowSe).toFixed(2)} then ${ci.high.toFixed(2)} +- ${(SIGMAS * ci.highSe).toFixed(2)}, floor ${ci.floor}, ratio in ${r2(ci.lo)} .. ${r2(ci.hi)}`
-          : axis !== "tabs" && (metric === "cpu_window_ms_per_s" || metric === "script_ms_per_s")
+          : cycleMetric
             ? ` | ratio in ? (whole gc cycles ${RUNGS.map((rung) => cycleCounts[rung] ?? 0).join(" / ")}, under ${MIN_CYCLES} at a rung)`
             : ""),
     );
@@ -1486,12 +1510,16 @@ try {
     report.worst_judged = worstJudged?.[0] ?? null;
     report.unread = unread;
     report.unresolved = unresolved;
+    report.low_confidence = lowConfidence;
   }
   if (!PROFILE)
     console.log(
       `SIM-LADDER ratio_max ${worst?.[1]} (${worst?.[0]}) | judged (interval high end) ${worstJudged?.[1]} (${worstJudged?.[0]})` +
         (unread.length ? ` | UNMEASURED, unread: ${unread.join(", ")}` : "") +
-        (unresolved.length ? ` | UNRESOLVED (not published): ${unresolved.join(", ")}` : ""),
+        (unresolved.length ? ` | UNRESOLVED (not published): ${unresolved.join(", ")}` : "") +
+        (lowConfidence.length
+          ? ` | LOW-CONFIDENCE (cost per cycle, under ${MIN_CYCLES} cycles): ${lowConfidence.join(", ")}`
+          : ""),
     );
   if (worst && worstJudged && !unread.length && !unresolved.length)
     perfRow({
