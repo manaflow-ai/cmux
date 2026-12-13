@@ -1431,7 +1431,9 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+            # bwrap needs a user namespace: cmux-has-netem keeps it off container runners with none ("bwrap: No
+            # permissions to create new namespace", jobs 150905532228, 150902319399; tests/test_ci_bwrap_jobs_ask_userns.py).
+            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     permissions:
       contents: read
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
