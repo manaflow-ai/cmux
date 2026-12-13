@@ -147,6 +147,18 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         # An unknown diff still routes every step.
         self.assertEqual(ci_steps.route(t, None, pr_scope=True), {"linux": ["named", "dir", "one-dir", "kept"]})
 
+    def test_the_unix_only_scan_runs_on_a_pull_request_that_changes_a_windows_checked_crate(self) -> None:
+        # unix-only-on-windows exists to name a unix-only use on the pull request, because the Windows cargo
+        # check runs only after merge. Its inputs are whole-crate globs (`cmux-tui/crates/acpmux/**`), which
+        # --pr-scope used to leave to the post-merge batch, so #82116 landed `std::os::unix` in an acpmux test
+        # and the Windows check went red on feat-cmux-next (job 151167768835).
+        t = ci_steps.load()
+        for path in ("cmux-tui/crates/acpmux/src/store/write_if_changed.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/lib.rs", "cmux-tui/crates/cmux-host/src/main.rs"):
+            with self.subTest(path=path):
+                routed = ci_steps.route(t, [path], pr_scope=True, tier="pr")
+                self.assertIn("unix-only-on-windows", routed.get("linux", []))
+
     def test_pr_scope_does_not_change_a_steps_result_key(self) -> None:
         a = table({"s": {"inputs": ["web/**"]}})
         b = table({"s": {"inputs": ["web/**"], "pr_scope": False}})
