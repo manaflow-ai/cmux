@@ -1143,6 +1143,10 @@ path = "tests/test_ci_pr_guards_list_files_from_git.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_kit_route.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_media_lint.py"
 lane = "linux-guard"
 
@@ -1421,10 +1425,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_router_ios_fast_skip.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_pr_kit_route.py"
 lane = "linux-guard"
 
 [[test]]
