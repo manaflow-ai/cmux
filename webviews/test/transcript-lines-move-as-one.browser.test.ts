@@ -528,11 +528,21 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
               [selector, x, y] as const,
             );
             expect(hit).toBe(true);
+            const expanded = () =>
+              page.evaluate((sel) => {
+                const heads = document.querySelectorAll(sel);
+                const head = heads[heads.length - 1];
+                return `${head?.querySelector("[aria-expanded]")?.getAttribute("aria-expanded") ?? head?.getAttribute("aria-expanded")}|tools=${document.querySelectorAll(".acpmux-scroll .cv-tool").length}|${head?.outerHTML.slice(0, 160)}`;
+              }, selector);
+            const was = await expanded();
             await probe(page);
             await page.mouse.click(x, y);
             // fixed-wait: the fold plays and the rows settle.
             await page.waitForTimeout(900);
             const result = await judge(page, `${name}/${list}/${state}/${step}`);
+            console.log(
+              `MOVES_AS_ONE_CLICK ${JSON.stringify({ label: `${name}/${list}/${state}/${step}`, was, now: await expanded() })}`,
+            );
             const after = (await head.boundingBox())!.y;
             console.log(
               `MOVES_AS_ONE_HEAD ${JSON.stringify({ label: `${name}/${list}/${state}/${step}`, before: box.y, after })}`,
