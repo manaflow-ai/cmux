@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49121956801",
+  "recorded_at": "2026-12-13T14:42:41Z",
+  "reason": "cmux-tui 46f0978f6104 changes the image's cmux-tui (pinned f0a59420c171)",
+  "dry_run": false,
+  "cmux_tui": "46f0978f61049737c653472750d517d2201daae5",
+  "fixes": [
+    {
+      "sha": "de11832cb483c485aefe4448579e14e9e1e57331",
+      "mergedAt": "2026-12-13T05:54:14-08:00",
+      "subject": "acpmux: a pane hidden and shown with nothing missed is not told to read the list again (#82086)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T14:42:41Z",
+    "snapshot_id": "sh-69341b5a14304ce5a4b331b919b6c373",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49121956801): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5c686b12c87ac6b9e60e9d214888dd5d6ed7d544",
+    "image": "cloud-native-auto-46f0978f-49121956801-1",
+    "revision": "ci-49121956801-1",
+    "at": "2026-12-13T14:42:41Z"
+  },
+  "rolled_back": false
+}
