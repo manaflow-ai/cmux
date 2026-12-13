@@ -26,7 +26,8 @@ import UIKit
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}
         var askStacks: [String] = []
-        func loadEarlierHistory() { asks += 1; askStacks.append(Thread.callStackSymbols.prefix(14).joined(separator: "\n")) }
+        var onAsk: (() -> String)?
+        func loadEarlierHistory() { asks += 1; askStacks.append((onAsk?() ?? "no-scroll-yet") + "\n" + Thread.callStackSymbols.dropFirst(10).prefix(30).joined(separator: "\n")) }
     }
 
     @MainActor struct Chat {
@@ -119,6 +120,7 @@ import UIKit
         controller.view.layoutIfNeeded()
         let scroll = try #require(controller.view.subviews.lazy.compactMap { $0 as? ChatTranscriptCollectionView }.first)
         let chat = Chat(source: source, store: store, controller: controller, scroll: scroll, window: window)
+        source.onAsk = { "METRICS size=\(scroll.contentSize.height) bounds=\(scroll.bounds.height) off=\(scroll.contentOffset.y) inset=\(scroll.adjustedContentInset.top)/\(scroll.adjustedContentInset.bottom)" }
         await chat.until(taller: 4000)
         try #require(scroll.contentSize.height >= 4000, "content measured \(scroll.contentSize.height)")
         try? await Task.sleep(for: .seconds(ChatFollowChase.openSeconds + 0.3))
@@ -135,7 +137,7 @@ import UIKit
     @Test func theJumpShowsTheFirstPageInOneStepAndAsksForNoOlderPage() async throws {
         let chat = try await chat(route: .swap)
         defer { chat.window.isHidden = true }
-        #expect(chat.source.asks == 0, "DIAG asks after open: \(chat.source.asks) loading=\(chat.store.isLoadingEarlier) stacks: \(chat.source.askStacks.joined(separator: "\n----\n"))")
+        #expect(chat.source.asks == 0, "DIAG final size=\(chat.scroll.contentSize.height) bounds=\(chat.scroll.bounds.height) off=\(chat.scroll.contentOffset.y) fromTop=\(chat.fromTop) asks after open: \(chat.source.asks) loading=\(chat.store.isLoadingEarlier) stacks: \(chat.source.askStacks.joined(separator: "\n----\n"))")
         // Not read ahead yet: the jump asks for the first page, and for no older page.
         chat.controller.scrollTranscript(toTop: true, animated: false)
         await chat.frames(6)
