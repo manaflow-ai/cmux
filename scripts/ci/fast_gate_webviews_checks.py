@@ -225,6 +225,26 @@ def annotation(line: str, root: str = "") -> tuple[str, str] | None:
 SUMMARY = re.compile(r"^Found \d+ (?:errors? and \d+ warnings?|warnings? and \d+ errors?)(?: in \d+ files?)?"
                      r"(?: \(\d+(?:\.\d+)?m?s(?:, \d+ threads?)?\))?\.?$")
 
+# check:ui-review's own counts, which fall when the change fixes one of the base's findings (cmux#82011 fixed 3 of the
+# base's 9 hand-set-role roles and was charged `scanned 74`, `hand-set-role: 44` and `6 failing finding(s)`). Each of
+# its findings is a `::error file=...` line of its own, so the counts are the run's. A `  rule: N` line is a count only
+# right under the scanned line or another count.
+UI_REVIEW_COUNT = re.compile(r"^ui-review: (?:scanned \d+ finding\(s\); \d+ new; \d+ stale baseline"
+                             r"|\d+ failing finding\(s\) in [a-z, -]+\. Use the src/ui/ component, or drop fixed"
+                             r" entries with --shrink-allowlist\.)$")
+UI_REVIEW_RULE_COUNT = re.compile(r"^  [a-z][a-z-]*: \d+$")
+UI_REVIEW_SCANNED = re.compile(r"^ui-review: scanned \d+ finding\(s\);")
+
+
+def ui_review_count(lines: list[str], i: int) -> bool:
+    """Whether lines[i] is one of check:ui-review's count lines (UI_REVIEW_COUNT, or a rule count under its scan)."""
+    if UI_REVIEW_COUNT.match(lines[i].strip()):
+        return True
+    j = i
+    while j >= 0 and UI_REVIEW_RULE_COUNT.match(lines[j].rstrip()):
+        j -= 1
+    return j < i and j >= 0 and bool(UI_REVIEW_SCANNED.match(lines[j].strip()))
+
 
 # The type check of the tree under test runs inside fixit-compile (ci-oops 0a): when every type error has one safe
 # language-service fix it writes the fixup patch for fixit-compile-push, and still exits with the check's status.
@@ -335,7 +355,8 @@ def findings(output: str, root: str = "") -> list[tuple[str, str]]:
     def noise(i: int) -> bool:
         text = lines[i].strip()
         wraps = record is not None and not record["framed"] and i > 0 and lines[i - 1].strip() != ""
-        return bool(NOISE.match(text)) or (not wraps and bool(SUMMARY.match(text)))
+        return (bool(NOISE.match(text)) or (not wraps and bool(SUMMARY.match(text)))
+                or (record is None and ui_review_count(lines, i)))
 
     for i, line in enumerate(lines):
         header = DIAGNOSTIC.match(line)
