@@ -242,16 +242,7 @@ final class OnboardingService {
             refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
             observe: { services.featureFlags.observeUpdates($0) },
             recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.bool(.onboardingMobileQR); _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } },
-            openBilling: { [weak self] plan, beforeOpen in
-                guard let self else { return }
-                // task-owner: one upgrade start
-                Task {
-                    await self.services.paidPlanUpgrade(open: { url in
-                        beforeOpen()
-                        NSWorkspace.shared.openInForeground(url)
-                    }).start(plan: PaidPlanUpgrade.plan(plan), source: .palette)
-                }
-            },
+            openBilling: { [weak self] plan, open in _ = await self?.services.paidPlanUpgrade(open: open).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) },
             signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
             trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)

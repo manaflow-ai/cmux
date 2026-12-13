@@ -230,18 +230,24 @@ struct ImmersiveSystemSettingsHandoffTests {
         let scripted = PageCallContext(page: op)
         let click = PageCallContext(page: op, userGesture: true, gestureEvent: 1)
         var requestedPlan: String?
-        var checkoutReady: (@MainActor () -> Void)?
+        var browserURLs: [URL] = []
+        let (checkouts, checkoutReady) = AsyncStream<@MainActor (URL) -> Void>.makeStream()
         let (signIns, signInStarted) = AsyncStream<[OnboardingHandoffReason]>.makeStream()
         let stop = state.bindRuntimeFeatureFlags(
             read: { OnboardingFeatureFlags(pricingWall: true) }, isSignedIn: { false },
             refresh: {}, observe: { _ in {} }, recordExposure: { _ in },
-            openBilling: { plan, beforeOpen in
+            openBilling: { plan, open in
                 requestedPlan = plan
-                checkoutReady = beforeOpen
+                checkoutReady.yield(open)
+                checkoutReady.finish()
             },
             signIn: {
                 signInStarted.yield(model.handoff.log)
                 signInStarted.finish()
+            },
+            openCheckoutURL: { url in
+                #expect(model.handoff.log == [.checkout])
+                browserURLs.append(url)
             }
         )
         defer { stop() }
@@ -255,11 +261,13 @@ struct ImmersiveSystemSettingsHandoffTests {
         }
         #expect(requestedPlan == nil)
         _ = try await provider.call(op, params: ["action": "openBilling", "plan": "next_pro"], context: click)
+        var checkoutAttempts = checkouts.makeAsyncIterator()
+        let openCheckout = try #require(await checkoutAttempts.next())
         #expect(requestedPlan == "next_pro")
         #expect(model.handoff.log.isEmpty)
-        let openCheckout = try #require(checkoutReady)
-        openCheckout()
-        #expect(model.handoff.log == [.checkout])
+        let url = try #require(URL(string: "https://cmux.com/pricing"))
+        openCheckout(url)
+        #expect(browserURLs == [url])
 
         _ = try await provider.call(op, params: ["action": "cmuxSignIn"], context: click)
         var attempts = signIns.makeAsyncIterator()

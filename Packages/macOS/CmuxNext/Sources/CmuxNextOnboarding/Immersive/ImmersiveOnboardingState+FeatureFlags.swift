@@ -1,3 +1,5 @@
+import AppKit
+import CmuxNextCompat
 public import Foundation
 
 /// Server-backed feature flags exposed to the immersive onboarding UI (`cmux.onboarding.state`).
@@ -167,17 +169,24 @@ public extension ImmersiveOnboardingState {
         read: @escaping @MainActor () -> OnboardingFeatureFlags, isSignedIn: @escaping @MainActor () -> Bool,
         refresh: @escaping @MainActor () -> Void, observe: (@escaping @MainActor () -> Void) -> (@MainActor () -> Void),
         recordExposure: @escaping @MainActor (ImmersiveStage) -> Void,
-        openBilling: @escaping @MainActor (String?, @escaping @MainActor () -> Void) -> Void,
-        signIn: @escaping @MainActor () async -> Void, trackEvent: (@MainActor (String, [String: String]) -> Void)? = nil
+        openBilling: @escaping @MainActor (String?, @escaping @MainActor (URL) -> Void) async -> Void,
+        signIn: @escaping @MainActor () async -> Void, trackEvent: (@MainActor (String, [String: String]) -> Void)? = nil,
+        openCheckoutURL: (@MainActor (URL) -> Void)? = nil
     ) -> @MainActor () -> Void {
         let sync: @MainActor () -> Void = { [weak self] in guard let self else { return }; self.isSignedInToCmux = isSignedIn(); self.updateFeatureFlags(read()) }
         onRefreshFeatureFlags = { [weak self] in self?.isSignedInToCmux = isSignedIn(); refresh() }
         onRecordFeatureFlagExposure = recordExposure
         onTrackAnalyticsEvent = OnboardingAnalytics.deduplicatedTracker(trackEvent)
+        let openCheckout = openCheckoutURL ?? { _ = NSWorkspace.shared.openInForeground($0) }
         onOpenBilling = { [weak self] plan in
             self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .pricingWall, action: "open_billing", plan: plan ?? "default"))
-            // Checkout can fetch a URL first. Yield when the browser is about to open.
-            openBilling(plan) { [weak self] in self?.model.handoff.begin(.checkout) }
+            // task-owner: one checkout start; it can fetch the URL before the browser opens.
+            Task {
+                await openBilling(plan) { [weak self] url in
+                    self?.model.handoff.begin(.checkout)
+                    openCheckout(url)
+                }
+            }
         }
         onSignInToCmux = { [weak self] in
             self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .agents, action: "cmux_sign_in"))
