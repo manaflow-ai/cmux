@@ -1628,6 +1628,7 @@ class InstalledHelperRegression(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
             result = self.run_helper(directory, marker, extra_checks=[(name, "in_progress", "")],
+                                     checks_after=[(name, "in_progress", "")],
                                      extra_args=("--wait", "2400"), waiter_exit=1)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
