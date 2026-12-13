@@ -3094,7 +3094,7 @@ def install_keep_warm() -> None:
 # slot wrote had a size bound: the cargo target (two profiles, most of it incremental sessions), the per-Mac CAS,
 # side-instance try-out copies (cmux-side/builds/*, pr-*) after their app quit, and a failed tip build retried
 # every 10 minutes, each retry adding incremental sessions. keep-warm runs `trim_disk` first, every 10 minutes,
-# and builds nothing while the volume is under the floor.
+# and, under the floor, warns and still builds down to DISK_STOP_GB.
 GIB = 1 << 30
 # A speculative background build must not take a Mac under the fleet's free-disk floor: keep-warm filled a host from 39
 # to 11.8 GiB free in about an hour (stopped at the old half-of-20 = 10 GiB bound, six times in 12 h). It starts above
@@ -3482,7 +3482,7 @@ def disk_alarm(free: float, report: list) -> None:
     ALARM_LOG.parent.mkdir(parents=True, exist_ok=True)
     with ALARM_LOG.open("a") as fh:
         fh.write(json.dumps(row) + "\n")
-    log(f"DISK ALARM: {free:.1f} GiB free, under the {DISK_FLOOR_GB:g} GiB floor; keep-warm builds nothing")
+    log(f"DISK ALARM: {free:.1f} GiB free, under the {DISK_FLOOR_GB:g} GiB floor; keep-warm still builds above its stop bound")
 
 
 class DiskWatch:
@@ -3725,8 +3725,13 @@ def remote_keep_warm(args) -> int:
             report.append({"slot": slot, "skipped": f"WindowServer: {ws['detail']}"})
             continue
         if disk["low"]:
-            report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
-            continue
+            # The floor warns and the slot still builds: disk floors warn, never refuse. A refused start left the warm
+            # tree stale for every tip while a few GiB under the floor. The alarm row is already written (disk_alarm);
+            # the build's own watch stops it under DISK_STOP_GB, so only that bound still holds a start back.
+            if disk["free_gb"] < DISK_STOP_GB:
+                report.append({"slot": slot, "skipped": f"disk {disk['free_gb']:g} GiB under the {DISK_STOP_GB:g} GiB stop bound"})
+                continue
+            report.append({"slot": slot, "warned": f"disk under the {DISK_FLOOR_GB:g} GiB floor; building anyway"})
         if held:
             report.append({"slot": slot, "skipped": held})
             continue
