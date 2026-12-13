@@ -23,8 +23,7 @@ failed at 03:34Z on a Swift error, and nobody knew until 03:40Z.
 
 Needs `gh` and GH_TOKEN. Every network step is best effort: an alert that cannot post prints its annotation and
 exits 0, so it never turns a compile failure into a different failure. The verdict itself is not: a status write
-refused by the installation's rate limit waits for the reset (NIGHTLY_GOLDEN_RATE_WAIT_SECONDS, default the job's
-room before JOB_END_EPOCH, else 1200)
+refused by the installation's rate limit waits for the reset (NIGHTLY_GOLDEN_RATE_WAIT_SECONDS, default 1200)
 and tries again, and a verdict that still cannot be written exits 1, so the run is red instead of a green run
 whose commit the promote never sees (12-06: aeeaaea978 compiled green at 17:47Z, its status write hit the
 rate limit, the step exited 0, and the promote refused every commit for want of the status).
@@ -173,19 +172,9 @@ def rate_delay(out: subprocess.CompletedProcess, fallback: int) -> int:
     return fallback
 
 
-def wait_budget() -> int:
-    """Seconds a rate-limited write may wait in all: NIGHTLY_GOLDEN_RATE_WAIT_SECONDS when set, else the job's room
-    (JOB_END_EPOCH), else 1200. 2026-12-13: run 49120685533's verdict for 5f24e6452227 (compiled green) gave up on a
-    reset 1297 s away against a flat 1200 s budget, so that commit never got its status or golden ref."""
-    if os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS"):
-        return int(os.environ["NIGHTLY_GOLDEN_RATE_WAIT_SECONDS"])
-    room = job_deadline.room() if job_deadline is not None else None
-    return max(0, int(room)) if room is not None else 1200
-
-
 def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> bool:
     """One `gh api` write. A rate-limit refusal waits for the reset, up to wait_s in all, and tries again."""
-    budget = wait_budget() if wait_s is None else wait_s
+    budget = int(os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", "1200")) if wait_s is None else wait_s
     deadline = time.monotonic() + budget
     backoff = 60
     while True:
