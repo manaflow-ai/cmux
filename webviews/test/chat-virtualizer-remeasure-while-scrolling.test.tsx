@@ -156,7 +156,8 @@ test("jump-to-latest stays pinned when an offscreen row refreshes its size", asy
   });
   const latest = element.scrollTop;
   expect(latest).toBeGreaterThan(0);
-  expect(element.querySelector('[data-index="29"]')).not.toBeNull();
+  const latestRow = element.querySelector('[data-index="29"]');
+  expect(latestRow).not.toBeNull();
   expect(element.querySelector('[data-index="0"]')).toBeNull();
 
   // Native scroll anchoring has already carried the viewport down by the height delta. The
@@ -173,7 +174,7 @@ test("jump-to-latest stays pinned when an offscreen row refreshes its size", asy
   expect(api.getMeasurements()[0]!.size).toBe(420);
   expect(api.getMeasurements()[1]!.start).toBe(420);
   expect(element.scrollTop).toBe(nativeAdjustedLatest);
-  expect(element.querySelector('[data-index="29"]')).not.toBeNull();
+  expect(element.querySelector('[data-index="29"]')).toBe(latestRow);
   expect([...element.querySelectorAll("article")].every((row) => row.getBoundingClientRect().height >= 0)).toBe(true);
 });
 
