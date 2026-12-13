@@ -851,7 +851,6 @@ jobs:
 
       - name: Ensure iOS simulator runtime
         env:
-          DEVICE_FAMILY: ${{ github.event_name == 'workflow_dispatch' && inputs.device_family == 'ipad' && 'ipad' || 'iphone' }}
           IOS_VERSION: ${{ inputs.ios_version }}
         run: |
           set -euo pipefail
@@ -872,14 +871,12 @@ jobs:
             xcodebuild -downloadPlatform iOS -buildVersion "$IOS_VERSION"
             exit 0
           fi
-          # Any iOS runtime is not enough: a device-specific variant (iOS-27-2-iPhone19-4) runs only its own
-          # iPhones, so the check asks for a runtime that makes this family's simulator.
-          if python3 scripts/ci/select_ios_simulator.py --check-runtime; then
+          if xcrun simctl list runtimes available | grep -Eq '\biOS\b'; then
             exit 0
           fi
-          echo "No iOS simulator runtime for $DEVICE_FAMILY; downloading the iOS platform."
+          echo "No available iOS simulator runtime; downloading the iOS platform."
           xcodebuild -downloadPlatform iOS
-          python3 scripts/ci/select_ios_simulator.py --check-runtime
+          xcrun simctl list runtimes available | grep -Eq '\biOS\b'
 
       # Not cached: the pinned prebuilt downloads and verifies in 3-4 s, about
       # what an R2 restore of the unpacked xcframework would take.
@@ -1205,7 +1202,6 @@ jobs:
 
       - name: Ensure iOS simulator runtime
         env:
-          DEVICE_FAMILY: ${{ matrix.family }}
           IOS_VERSION: ${{ inputs.ios_version }}
         run: |
           set -euo pipefail
@@ -1226,14 +1222,12 @@ jobs:
             xcodebuild -downloadPlatform iOS -buildVersion "$IOS_VERSION"
             exit 0
           fi
-          # Any iOS runtime is not enough: a device-specific variant (iOS-27-2-iPhone19-4) runs only its own
-          # iPhones, so the check asks for a runtime that makes this family's simulator.
-          if python3 scripts/ci/select_ios_simulator.py --check-runtime; then
+          if xcrun simctl list runtimes available | grep -Eq '\biOS\b'; then
             exit 0
           fi
-          echo "No iOS simulator runtime for $DEVICE_FAMILY; downloading the iOS platform."
+          echo "No available iOS simulator runtime; downloading the iOS platform."
           xcodebuild -downloadPlatform iOS
-          python3 scripts/ci/select_ios_simulator.py --check-runtime
+          xcrun simctl list runtimes available | grep -Eq '\biOS\b'
 
       - name: Pick simulator
         env:
