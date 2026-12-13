@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import net from "node:net";
@@ -774,13 +774,25 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
       const idle = await run(3);
       expect(idle.stdout).toContain("acpmux-probes-quiet after 0s");
       expect(idle.status).toBe(0);
-      // A probe that exits within the bound: the wait returns once it is gone.
-      const short = spawn("sleep", ["2"], { cwd: dir, stdio: "ignore" });
-      await new Promise((r) => setTimeout(r, 200));
-      const waited = await run(10);
-      expect(waited.status).toBe(0);
-      expect(waited.stdout).toMatch(/acpmux-probes-quiet after [1-9]\d*s/);
-      short.kill("SIGKILL");
+      // A probe that exits within the bound: the wait returns once it is gone. The probe runs until the test lets it
+      // go, 3 s after the wait started, not on its own clock: a `sleep 2` begun before the wait could exit before a
+      // loaded runner's first /proc scan reached it (PR run 49076596643 read "after 0s").
+      const release = path.join(os.tmpdir(), `acpmux-probe-release-${process.pid}-${Date.now()}`);
+      const short = spawn("bash", ["-c", 'while [ ! -e "$1" ]; do sleep 0.1; done', "probe", release], { cwd: dir, stdio: "ignore" });
+      const shortGone = new Promise((r) => short.once("exit", r));
+      try {
+        while (!existsSync(`/proc/${short.pid}/cwd`)) await new Promise((r) => setTimeout(r, 20));
+        const waitedRun = run(10);
+        await new Promise((r) => setTimeout(r, 3000));
+        writeFileSync(release, "");
+        await shortGone;
+        const waited = await waitedRun;
+        expect(waited.status).toBe(0);
+        expect(waited.stdout).toMatch(/acpmux-probes-quiet after [1-9]\d*s/);
+      } finally {
+        short.kill("SIGKILL");
+        rmSync(release, { force: true });
+      }
       // A probe still running at the bound: named, then stopped, and the step passes.
       const stuck = spawn("sleep", ["300"], { cwd: dir, stdio: "ignore" });
       const gone = new Promise((r) => stuck.once("exit", (_code, signal) => r(signal)));
