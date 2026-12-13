@@ -348,7 +348,9 @@ public enum BodyRouting {
     /// Opens `service`'s channel for a file's bytes on `link`.
     public static func open(on link: any MacLink, service: String, args: [String: String],
                             routed: Bool = BodyRouting.isOn) async throws -> any LinkChannel {
-        try await link.openChannel(service: service, args: args)
+        routed
+            ? try await link.openBodyChannel(service: service, args: args)
+            : try await link.openChannel(service: service, args: args)
     }
 }
 
