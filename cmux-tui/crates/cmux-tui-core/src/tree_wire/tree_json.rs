@@ -450,6 +450,45 @@ pub(crate) fn slim_fields(workspace: &mut Value) {
     }
 }
 
+/// A digest of the fields of `workspace` (a whole `list-workspaces` row) that its slim row keeps
+/// ([`slim_fields`]), read in place: two rows with the same digest are the same slim row. The
+/// workspace delta ring keeps it beside the whole row's (workspace_delta.rs), so a row that
+/// changed only in a field the slim row leaves out is not sent again to a phone.
+pub(crate) fn slim_digest(workspace: &Value) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    fn kept(
+        hasher: &mut std::collections::hash_map::DefaultHasher,
+        object: &Value,
+        fields: &[&str],
+        child: Option<(&str, &dyn Fn(&mut std::collections::hash_map::DefaultHasher, &Value))>,
+    ) {
+        let Some(object) = object.as_object() else {
+            object.to_string().hash(hasher);
+            return;
+        };
+        for field in fields {
+            let Some(value) = object.get(*field) else { continue };
+            field.hash(hasher);
+            match (child, value.as_array()) {
+                (Some((name, each)), Some(items)) if name == *field => {
+                    items.len().hash(hasher);
+                    for item in items {
+                        each(hasher, item);
+                    }
+                }
+                _ => value.to_string().hash(hasher),
+            }
+        }
+    }
+    let tab = |hasher: &mut _, tab: &Value| kept(hasher, tab, SLIM_TAB, None);
+    let pane = |hasher: &mut _, pane: &Value| kept(hasher, pane, SLIM_PANE, Some(("tabs", &tab)));
+    let screen =
+        |hasher: &mut _, screen: &Value| kept(hasher, screen, SLIM_SCREEN, Some(("panes", &pane)));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    kept(&mut hasher, workspace, SLIM_WORKSPACE, Some(("screens", &screen)));
+    hasher.finish()
+}
+
 /// The objects of `object[key]`, an array (a row's screens, a screen's panes, a pane's tabs).
 fn row_children<'a>(
     object: &'a mut serde_json::Map<String, Value>,
