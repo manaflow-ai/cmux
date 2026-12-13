@@ -1547,6 +1547,18 @@ export function projectionRecords(home: string): MachineFolderProjectRequest[] {
   return found.sort((x, y) => y.at - x.at).slice(0, AGAIN_MAX).map((f) => f.b);
 }
 
+/** Keep remounts for one session in order so records cannot race on the same chat-folder path. */
+function projectionRecordGroups(home: string): MachineFolderProjectRequest[][] {
+  const groups = new Map<string, MachineFolderProjectRequest[]>();
+  for (const b of projectionRecords(home)) {
+    const group = groups.get(b.sessionId);
+    if (group) group.push(b);
+    else groups.set(b.sessionId, [b]);
+  }
+  // Records are newest first, so remount oldest first and leave the newest state mounted.
+  return [...groups.values()].map((group) => group.reverse());
+}
+
 /**
  * The agent started anew (the machine woke and its agent was installed again, or it crashed): every folder it
  * showed is a mount with nothing behind it now, where `ls` waits half a minute and fails, and the chat's harness,
@@ -1555,19 +1567,22 @@ export function projectionRecords(home: string): MachineFolderProjectRequest[] {
  */
 export async function showAgain(api: MachineApi, project: (b: MachineFolderProjectRequest) => Promise<unknown> = (b) => projectFolder(b, api, undefined, { again: true }), log: (line: string) => void = console.error): Promise<number> {
   const results = await Promise.all(
-    projectionRecords(api.home).map(async (b) => {
-      if (mounted.has(b.id)) return 0;
-      if (!existsSync(join(api.chatsDir, "folders", safe(b.sessionId)))) return 0;
-      try {
-        await project(b);
-        return 1;
-      } catch (e) {
-        log(`projection ${b.id}: not shown again: ${(e as Error).message}`);
-        return 0;
+    projectionRecordGroups(api.home).map(async (records) => {
+      let shown = 0;
+      for (const b of records) {
+        if (mounted.has(b.id)) continue;
+        if (!existsSync(join(api.chatsDir, "folders", safe(b.sessionId)))) continue;
+        try {
+          await project(b);
+          shown++;
+        } catch (e) {
+          log(`projection ${b.id}: not shown again: ${(e as Error).message}`);
+        }
       }
+      return shown;
     }),
   );
-  return results.reduce<number>((shown, result) => shown + result, 0);
+  return results.reduce((shown, result) => shown + result, 0);
 }
 
 type ProjectionRemounts = {
@@ -1581,16 +1596,25 @@ export function startProjectionRemounts(
 ): ProjectionRemounts {
   const pending = new Map<string, Promise<void>>();
   const finish = new Map<string, () => void>();
-  for (const b of projectionRecords(api.home)) {
-    if (mounted.has(b.id) || !existsSync(join(api.chatsDir, "folders", safe(b.sessionId)))) continue;
+  for (const records of projectionRecordGroups(api.home)) {
+    const eligible = records.filter((b) => !mounted.has(b.id) && existsSync(join(api.chatsDir, "folders", safe(b.sessionId))));
+    if (eligible.length === 0) continue;
     let resolve!: () => void;
+    let remaining = eligible.length;
+    const sessionId = eligible[0]!.sessionId;
     pending.set(
-      b.sessionId,
+      sessionId,
       new Promise<void>((done) => {
         resolve = done;
       }),
     );
-    finish.set(b.sessionId, resolve);
+    finish.set(sessionId, () => {
+      remaining--;
+      if (remaining === 0) {
+        resolve();
+        finish.delete(sessionId);
+      }
+    });
   }
   void showAgain(
     api,
@@ -1599,7 +1623,6 @@ export function startProjectionRemounts(
         return await project(b);
       } finally {
         finish.get(b.sessionId)?.();
-        finish.delete(b.sessionId);
       }
     },
   )
