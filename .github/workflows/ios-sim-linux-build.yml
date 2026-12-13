@@ -43,7 +43,7 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: ${{ github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (inputs.screens || startsWith(github.ref_name, 'lane/ios-sim-linux-screen-parity')) }}
+    if: ${{ (github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '') || (github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (inputs.screens || startsWith(github.ref_name, 'lane/ios-sim-linux-screen-parity'))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-sim-linux-build
