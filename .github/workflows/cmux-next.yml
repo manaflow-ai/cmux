@@ -1641,7 +1641,7 @@ jobs:
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
-      - name: Mint the glaeda read token
+      - name: Mint the CI read token
         id: snapshot-read-token-mint
         if: ${{ ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == '') && steps.snapshot-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -7012,11 +7012,12 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            /.github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.ci-pool-mint/.github/actions/ci-infra-lay
         with:
           path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
