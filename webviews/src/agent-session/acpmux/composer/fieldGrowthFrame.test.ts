@@ -144,3 +144,31 @@ test("replays a held resize even when the next growth is already queued", () => 
     manual.restore();
   }
 });
+
+test("does not hold a resize owned by another dock clock", () => {
+  const manual = installManualRuntime();
+
+  try {
+    let resized = 0;
+    let controller!: ReturnType<typeof deferFieldGrowth>;
+    controller = deferFieldGrowth(
+      () => {
+        expect(controller.holdResize(false)).toBe(false);
+      },
+      () => {
+        resized += 1;
+      },
+    );
+    controller.schedule(growth(62));
+
+    while (manual.frames.length > 0 || manual.timers.length > 0) {
+      manual.frames.shift()?.(0);
+      manual.timers.shift()?.();
+    }
+
+    expect(resized).toBe(0);
+    controller.stop();
+  } finally {
+    manual.restore();
+  }
+});

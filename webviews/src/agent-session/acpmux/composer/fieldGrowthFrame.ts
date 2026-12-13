@@ -68,7 +68,8 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
         flush();
       });
     },
-    holdResize() {
+    holdResize(ownsResize = true) {
+      if (!ownsResize) return false;
       if (!scheduled && !releaseScheduled && !running) return false;
       dirty = true;
       return true;

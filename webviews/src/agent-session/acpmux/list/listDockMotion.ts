@@ -190,7 +190,9 @@ export function watchDockMotion(
   /// A growth whose field still moves; a landed one (its room still deferred) claims no new edit.
   const growthMoving = () => !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
   const resized = () => {
-    if (growthFrames.holdResize()) return;
+    const own = ownClockMoved();
+    const asks = asksFolding();
+    if (growthFrames.holdResize(!own && !asks)) return;
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
     // growth claims by the next frame is taken then. A growth that already landed (its room waiting
     // for the idle lane) is not this edit's: taken here, the room read the field at its new line's
@@ -208,10 +210,9 @@ export function watchDockMotion(
       return;
     }
     const rows = thread();
-    const own = ownClockMoved();
     // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and
     // nothing renders. Anything else that moved, or a field that landed elsewhere, takes the room now.
-    if (deferred && growth && !own && !asksFolding()) {
+    if (deferred && growth && !own && !asks) {
       if (growth.field.getAnimations().length > 0) return;
       // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its
       // growth went, and the rise (fill forwards) draws the rows where the room puts them: taking the
@@ -233,7 +234,7 @@ export function watchDockMotion(
         ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
         : 0;
     takeRoom(snapped);
-    if (!rows || growth || own || asksFolding()) return measure(toGrow());
+    if (!rows || growth || own || asks) return measure(toGrow());
     const top = drawnAt(rows);
     const before = top();
     measure(0);
@@ -379,12 +380,17 @@ export function watchDockMotion(
     const from = top();
     if (held) takeRoom();
     else deferred = undefined;
+    const span = detail.to - start;
+    const now = target.getBoundingClientRect().height;
+    const done = Math.abs(span) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - start) / span));
     rise?.cancel();
     rise = undefined;
     measure(toGrow());
     const delta = from - top();
-    if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
-    playRise(rows, detail, growthTranslate(detail, delta), "none");
+    if (Math.abs(delta) < 0.5 || done >= 1 || typeof rows.animate !== "function") return;
+    // The field's animation has already advanced while transcript work waited past paint. Scale the
+    // remaining row move so it keeps the field's original clock instead of replaying from its start.
+    playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
   }, resized);
   const grew = (event: Event) => {
     const { detail, target } = event as FieldGrowthEvent;
