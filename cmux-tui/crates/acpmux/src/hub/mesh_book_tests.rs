@@ -638,6 +638,25 @@ async fn a_pushed_reading_fills_the_host_row_and_spares_the_pull() {
     assert!(hub.mesh_health_hosts(now).pull.contains(&"machine-b".to_owned()));
 }
 
+#[tokio::test]
+async fn a_new_pushed_reading_wakes_health_consumers() {
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"cpus": 8}));
+    daemon.health_at = Some(now);
+
+    let waiter = tokio::spawn(async { crate::peer_health::changes().notified().await });
+    tokio::task::yield_now().await;
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+        .await
+        .expect("health change notification")
+        .expect("health waiter task");
+}
+
 /// A just-started daemon's `transfer_hub {resolve}` waits for its first book read rather than
 /// calling a listed machine unlisted (session-move-gcp, 2026-11-27 00:52Z: a move 3 s after a
 /// restart), and a later one answers from the read list at once.
