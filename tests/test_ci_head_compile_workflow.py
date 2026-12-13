@@ -50,7 +50,9 @@ class HeadCompileGatewayCheckout(unittest.TestCase):
         _, plan = step_named(steps, "Plan the checks")
         options = checkout["with"]
         self.assertIs(options["sparse-checkout-cone-mode"], False)
-        self.assertEqual(options["sparse-checkout"].splitlines(), ["/scripts/ci/", "/.gitmodules"])
+        # .github/actions/ci-infra-lay rides along once the job lays ci-stable itself (RFD 0284, #81601's batches).
+        paths = [p for p in options["sparse-checkout"].splitlines() if p and p != ".github/actions/ci-infra-lay"]
+        self.assertEqual(paths, ["/scripts/ci/", "/.gitmodules"])
         self.assertIs(options["submodules"], False)
         self.assertEqual(options["ref"], "${{ inputs.head || github.sha }}")
         self.assertIn("--filter=blob:none", plan["run"])
