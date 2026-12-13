@@ -753,9 +753,30 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
 
         // MARK: On screen
 
-        /// Red: the conversation coming on screen opens nothing yet.
+        /// Opens or closes the shown channel until it matches ``onScreen``.
         func settleShown() async {
-            _ = (shownChannel, settlingShown)
+            guard let shownChannel, order != nil, !settlingShown else { return }
+            settlingShown = true
+            defer { settlingShown = false }
+            while onScreen.withLock({ $0 }) != (shown != nil) {
+                guard onScreen.withLock({ $0 }) else {
+                    await dropShown()
+                    continue
+                }
+                // Before the first connect there is no reader yet: `run` settles again.
+                guard let arrive, let opened = try? await shownChannel.open() else { return }
+                do {
+                    _ = try Self.data(try await opened.request("subscribe"), cmd: "subscribe")
+                } catch {
+                    await opened.close()
+                    return
+                }
+                shown = opened
+                Task { [weak self] in
+                    for await line in opened.events { arrive.yield(.line(line, shown: true)) }
+                    await self?.shownEnded(opened)
+                }
+            }
         }
 
         /// The shown channel closed under us (its lane went): the kept one goes on alone.
