@@ -15,8 +15,16 @@ use crate::mux_codec::{MAX_MUX_DOWNLOAD_LINE_BYTES, MAX_MUX_LINE_BYTES, mux_line
 use crate::service::{ServiceError, ServiceMultiplexer, ServiceStream};
 use crate::services::ServicesError;
 
+#[path = "bridge_lanes.rs"]
+mod bridge_lanes;
 #[path = "bridge_loopback.rs"]
 mod bridge_loopback;
+
+/// The daemon answers a stream open the bridge makes for a local socket (mux control, a loopback
+/// tunnel) within this, or the open fails with a clear error and the socket gets an answer.
+/// Longer than the daemon's own worst case for a tunnel open (its role stamp, up to 15 s, then the
+/// splice answer, up to 20 s, `services_loopback.rs`), so a daemon that answers is heard.
+const STREAM_OPEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(45);
 
 pub const DEFAULT_MAX_FORWARD_CONNECTIONS: usize = 128;
 
@@ -195,10 +203,16 @@ pub async fn serve_mux_bridge(
                 let Ok((socket, _)) = accepted else { break };
                 let multiplexer = multiplexer.clone();
                 connections.spawn(async move {
-                    let Ok(stream) = multiplexer.open(Service::MuxControl, mux_control_open_metadata()).await else { return };
-                    let Ok(opened) = await_opened(&stream).await else { return };
+                    let opened = match open_mux_control_within(&multiplexer, STREAM_OPEN_WITHIN).await {
+                        Ok(opened) => opened,
+                        Err(error) => {
+                            tracing::warn!(%error, "the mux bridge did not open a control stream");
+                            return;
+                        }
+                    };
+                    let OpenedMuxControl { stream, opened } = opened;
                     let (reader, writer) = socket.into_split();
-                    let _ = pump_mux_client_buffered(
+                    if let Err(error) = pump_mux_client_buffered(
                         Arc::new(stream),
                         reader,
                         writer,
@@ -206,7 +220,10 @@ pub async fn serve_mux_bridge(
                         opened.buffered,
                         Some(multiplexer),
                     )
-                    .await;
+                    .await
+                    {
+                        tracing::info!(%error, "a mux bridge socket ended");
+                    }
                 });
             }
         }
@@ -260,6 +277,17 @@ impl OpenedMuxControl {
         )
         .await
     }
+}
+
+/// [`OpenedMuxControl::open`] within `within`: a daemon that never answers is
+/// [`BridgeError::OpenTimedOut`], and the dropped stream resets.
+async fn open_mux_control_within(
+    multiplexer: &Arc<ServiceMultiplexer>,
+    within: std::time::Duration,
+) -> Result<OpenedMuxControl, BridgeError> {
+    tokio::time::timeout(within, OpenedMuxControl::open(multiplexer))
+        .await
+        .map_err(|_| BridgeError::OpenTimedOut { service: Service::MuxControl, within })?
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -417,7 +445,9 @@ where
 {
     use tokio::io::{AsyncWriteExt, BufReader};
     let ServiceOpenFeatures { mux_input_v1, mux_line_zlib_v1 } = features;
-    let lines = Arc::new(bridge_loopback::LineSender::new(remote.clone()));
+    // The reader only queues: each lane sends on its own, so a control request never waits
+    // behind a bulk or interactive send (`bridge_lanes.rs`).
+    let (lines, lane_sends) = bridge_lanes::LineSender::new(remote.clone());
     let (events_sender, mut events) = tokio::sync::mpsc::channel(bridge_loopback::EVENT_QUEUE);
     let mut splicer = multiplexer.and_then(|multiplexer| {
         bridge_loopback::Splicer::new(multiplexer, lines.clone(), events_sender)
@@ -431,6 +461,8 @@ where
             loop {
                 let size = crate::mux_codec::read_bounded_line(&mut reader, &mut line).await?;
                 if size == 0 {
+                    // Every line read before the end leaves before the close.
+                    lines.flush().await?;
                     remote.close().await?;
                     break;
                 }
@@ -438,7 +470,7 @@ where
                     return Err(BridgeError::MuxLineTooLarge(line.len()));
                 }
                 if mux_input_v1 && let Some(input) = crate::mux_input::encode_local_line(&line)? {
-                    remote.send_on(cmux_remote_protocol::Lane::Interactive, input).await?;
+                    lines.send_input(input).await?;
                 } else if let Some(splicer) = splicer.as_mut()
                     && splicer.take(&line).await?
                 {
@@ -499,9 +531,17 @@ where
         local_writer.shutdown().await?;
         Ok::<_, BridgeError>(())
     };
+    // No arm for the stream's failure: the download reads chunks the daemon sent before a
+    // reset, and `receive` returns the failure after them.
+    let sends = lane_sends.run();
     tokio::pin!(upload);
     tokio::pin!(download);
+    tokio::pin!(sends);
     tokio::select! {
+        // First, so a failed send reports its own error, not the reader's `LaneStopped`.
+        biased;
+        // Ends only on a failed send: the reader holds a sender until the upload ends.
+        result = &mut sends => result?,
         result = &mut upload => result?,
         result = &mut download => result?,
     }
@@ -635,6 +675,13 @@ pub enum BridgeError {
     MuxCodec(crate::mux_codec::MuxCodecError),
     MuxInput(crate::mux_input::MuxInputError),
     MuxMessageIdsExhausted,
+    /// The daemon did not answer a stream open within the bound.
+    OpenTimedOut {
+        service: Service,
+        within: std::time::Duration,
+    },
+    /// A lane's sender stopped (its send failed) before it took the line.
+    LaneStopped(cmux_remote_protocol::Lane),
 }
 
 impl fmt::Display for BridgeError {
@@ -661,6 +708,14 @@ impl fmt::Display for BridgeError {
             }
             Self::MuxCodec(error) => error.fmt(formatter),
             Self::MuxInput(error) => error.fmt(formatter),
+            Self::OpenTimedOut { service, within } => write!(
+                formatter,
+                "the remote daemon did not answer the {service:?} stream open within {} s",
+                within.as_secs()
+            ),
+            Self::LaneStopped(lane) => {
+                write!(formatter, "the {lane:?} lane stopped sending this mux stream's lines")
+            }
             Self::MuxMessageIdsExhausted => {
                 formatter.write_str("mux control message identifiers exhausted")
             }
@@ -709,3 +764,7 @@ impl From<crate::mux_input::MuxInputError> for BridgeError {
 #[cfg(test)]
 #[path = "bridge_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bridge_lanes_tests.rs"]
+mod lanes_tests;

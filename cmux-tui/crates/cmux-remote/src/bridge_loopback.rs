@@ -25,10 +25,11 @@ use bytes::Bytes;
 use cmux_remote_protocol::{Service, TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, Notify, mpsc};
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
 use super::BridgeError;
+use super::bridge_lanes::LineSender;
 use crate::service::{ServiceMultiplexer, ServiceStream};
 
 const CAPABILITY: &str = "loopback-forward-v1";
@@ -41,29 +42,9 @@ const MIN_CLIENT_WINDOW: usize = 16 * 1024;
 const MAX_CLIENT_WINDOW: usize = 4 * 1024 * 1024;
 /// Lines to the local client queued ahead of its socket.
 pub(super) const EVENT_QUEUE: usize = 64;
-
-/// Sends the client's lines on the mux-control stream, one message id each, from the
-/// bridge's reader and from a forward that falls back to the daemon.
-pub(super) struct LineSender {
-    remote: Arc<ServiceStream>,
-    next: Mutex<u64>,
-}
-
-impl LineSender {
-    pub(super) fn new(remote: Arc<ServiceStream>) -> Self {
-        Self { remote, next: Mutex::new(1) }
-    }
-
-    pub(super) async fn send(&self, line: &[u8]) -> Result<(), BridgeError> {
-        let (sanitized, lane) = crate::mux_lanes::prepare_client_line(line);
-        let mut next = self.next.lock().await;
-        for packet in crate::mux_codec::encode_line(*next, &sanitized)? {
-            self.remote.send_on(lane, packet).await?;
-        }
-        *next = next.checked_add(1).ok_or(BridgeError::MuxMessageIdsExhausted)?;
-        Ok(())
-    }
-}
+/// A tunnel open the session has not answered by then fails as `loopback.timeout`, so the
+/// client's `loopback-open` always gets an answer.
+pub(super) const TUNNEL_OPEN_WITHIN: std::time::Duration = super::STREAM_OPEN_WITHIN;
 
 #[derive(Deserialize)]
 struct Request {
@@ -370,7 +351,8 @@ struct PendingOpen {
 }
 
 /// How a tunnel open ended when it did not open.
-enum Refusal {
+#[cfg_attr(test, derive(Debug))]
+pub(super) enum Refusal {
     /// The daemon has no splice, or the grant takes forwards only on mux-control.
     Fallback,
     Refused(String, String),
@@ -403,8 +385,27 @@ impl PendingOpen {
     }
 }
 
-/// Opens the tunnel stream and reads its answer: the stream and the target address.
-async fn open_tunnel(
+/// Opens the tunnel stream and reads its answer within [`TUNNEL_OPEN_WITHIN`]: the stream and the
+/// target address. A late answer is `loopback.timeout`; the dropped stream resets.
+pub(super) async fn open_tunnel(
+    multiplexer: &Arc<ServiceMultiplexer>,
+    host: &str,
+    port: u16,
+) -> Result<(ServiceStream, String), Refusal> {
+    tokio::time::timeout(TUNNEL_OPEN_WITHIN, open_tunnel_unbounded(multiplexer, host, port))
+        .await
+        .unwrap_or_else(|_| {
+            Err(Refusal::Refused(
+                "loopback.timeout".into(),
+                format!(
+                    "the session did not answer the forward within {} s",
+                    TUNNEL_OPEN_WITHIN.as_secs()
+                ),
+            ))
+        })
+}
+
+async fn open_tunnel_unbounded(
     multiplexer: &Arc<ServiceMultiplexer>,
     host: &str,
     port: u16,
