@@ -44,38 +44,29 @@ nonisolated final class HomeSummaryCache: Sendable {
     /// Every head of an inbox read as its Home row, in order. Heads equal to the ones read before
     /// (same Chief name) make no Rust call; conversations the read no longer lists are dropped.
     func rows(_ heads: [CmuxNextDaemon.ConversationSummary]) -> [CmuxHomeCore.ConversationSummary] {
-        var baseline: [String: Entry]?
-        var preserved: [String: Entry] = [:]
-        while true {
-            let chief = chiefName()
-            let (known, revision) = state.withLock { ($0.rows, $0.revision) }
-            baseline = baseline ?? known
-            var next: [String: Entry] = [:]
-            next.reserveCapacity(heads.count)
-            var crossed = 0
-            let rows = heads.map { head -> CmuxHomeCore.ConversationSummary in
-                if let entry = known[head.id], entry.chiefName == chief, entry.head == head {
-                    next[head.id] = entry
-                    return entry.row
-                }
-                if let entry = known[head.id], entry.chiefName == chief, entry.head.rev > head.rev {
-                    next[head.id] = entry
-                    return entry.row
-                }
-                crossed += 1
-                let row = map(head)
-                next[head.id] = Entry(head: head, chiefName: chief, row: row)
-                return row
+        let chief = chiefName()
+        let (known, revision) = state.withLock { ($0.rows, $0.revision) }
+        var next: [String: Entry] = [:]
+        next.reserveCapacity(heads.count)
+        var crossed = 0
+        var rows = heads.map { head -> CmuxHomeCore.ConversationSummary in
+            if let entry = known[head.id], entry.chiefName == chief, entry.head == head {
+                next[head.id] = entry
+                return entry.row
             }
-            let committed = state.withLock { state -> Bool in
-                guard state.revision == revision else {
-                    for (id, entry) in state.rows where baseline?[id] != entry {
-                        preserved[id] = entry
-                    }
-                    return false
-                }
-                var committedRows = next
-                for (id, entry) in preserved {
+            if let entry = known[head.id], entry.chiefName == chief, entry.head.rev > head.rev {
+                next[head.id] = entry
+                return entry.row
+            }
+            crossed += 1
+            let row = map(head)
+            next[head.id] = Entry(head: head, chiefName: chief, row: row)
+            return row
+        }
+        state.withLock { state in
+            var committedRows = next
+            if state.revision != revision {
+                for (id, entry) in state.rows where known[id] != entry {
                     guard let current = committedRows[id] else {
                         committedRows[id] = entry
                         continue
@@ -84,45 +75,38 @@ nonisolated final class HomeSummaryCache: Sendable {
                         committedRows[id] = entry
                     }
                 }
-                state.rows = committedRows
-                state.bridgeCalls += crossed
-                state.revision &+= 1
-                return true
+                for (index, head) in heads.enumerated() {
+                    if let entry = state.rows[head.id], entry.chiefName == chief, entry.head.rev > head.rev {
+                        rows[index] = entry.row
+                    }
+                }
             }
-            if committed { return rows }
+            state.rows = committedRows
+            state.bridgeCalls += crossed
+            state.revision &+= 1
         }
+        return rows
     }
 
     /// One head (an owner event's) as its Home row; an unchanged head makes no Rust call.
     func row(_ head: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
-        while true {
-            let chief = chiefName()
-            let (known, revision) = state.withLock { ($0.rows[head.id], $0.revision) }
-            if let entry = known, entry.chiefName == chief, entry.head == head {
-                return entry.row
+        let chief = chiefName()
+        let known = state.withLock { $0.rows[head.id] }
+        if let entry = known, entry.chiefName == chief, entry.head == head {
+            return entry.row
+        }
+        if let entry = known, entry.chiefName == chief, entry.head.rev > head.rev {
+            return entry.row
+        }
+        let row = map(head)
+        return state.withLock { state in
+            state.bridgeCalls += 1
+            if let current = state.rows[head.id], current.chiefName == chief, current.head.rev >= head.rev {
+                return current.row
             }
-            if let entry = known, entry.chiefName == chief, entry.head.rev > head.rev {
-                return entry.row
-            }
-            let row = map(head)
-            let result = state.withLock { state -> CmuxHomeCore.ConversationSummary? in
-                state.bridgeCalls += 1
-                guard state.revision == revision else {
-                    if let current = state.rows[head.id], current.chiefName == chief,
-                       current.head.rev >= head.rev {
-                        return current.row
-                    }
-                    return nil
-                }
-                if let current = state.rows[head.id], current.chiefName == chief,
-                   current.head.rev > head.rev {
-                    return current.row
-                }
-                state.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
-                state.revision &+= 1
-                return row
-            }
-            if let result { return result }
+            state.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
+            state.revision &+= 1
+            return row
         }
     }
 }
