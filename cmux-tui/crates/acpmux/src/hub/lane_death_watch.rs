@@ -67,6 +67,7 @@ impl Hub {
         }
         let weak = Arc::downgrade(self);
         let changes = self.remote_sessions.changes();
+        let health_changes = crate::peer_health::changes();
         self.scope.spawn_until_cancelled("lane-death-watch", async move {
             // A machine is down for this daemon from its start, not from a cached `lastSeen`.
             let mut watch = Watch::new(if intensity_on() { MAX_DEATHS } else { 0 })
@@ -84,9 +85,13 @@ impl Hub {
                     match wait {
                         Some(at) => tokio::select! {
                             () = changes.notified() => {}
+                            () = health_changes.notified() => {}
                             () = tokio::time::sleep_until(at) => {}
                         },
-                        None => changes.notified().await,
+                        None => tokio::select! {
+                            () = changes.notified() => {}
+                            () = health_changes.notified() => {}
+                        },
                     }
                     // A burst of peer writes is one pass a `TICK`, as the timer's passes were;
                     // the wait is only after a change, so an idle daemon has no deadline.
@@ -180,8 +185,13 @@ impl Hub {
                 if row["status"] == "running"
                     && row.get("stuckSince").and_then(Value::as_u64).is_none()
                     && let Some((at, health)) = self.latest_health(&host)
-                    && let Some(since) =
-                        crate::lane_death_watch::no_progress_since(&health, at, now_ms, GRACE_MS)
+                    && let Some(since) = crate::lane_death_watch::no_progress_since(
+                        &health,
+                        at,
+                        now_ms,
+                        crate::peer_health::HEALTH_FRESH_MS,
+                        GRACE_MS,
+                    )
                 {
                     row["stuckReason"] = json!("host_no_progress");
                     row["stuckSince"] = json!(since);

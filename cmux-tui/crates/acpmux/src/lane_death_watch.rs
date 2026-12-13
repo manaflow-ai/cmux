@@ -87,9 +87,10 @@ pub fn no_progress_since(
     health: &Value,
     health_at_ms: u64,
     now_ms: u64,
+    health_fresh_ms: u64,
     grace_ms: u64,
 ) -> Option<u64> {
-    if now_ms.saturating_sub(health_at_ms) > grace_ms
+    if now_ms.saturating_sub(health_at_ms) >= health_fresh_ms
         || health
             .get("progressSessions")
             .and_then(Value::as_u64)

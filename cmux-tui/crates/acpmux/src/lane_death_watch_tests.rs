@@ -24,7 +24,8 @@ fn dead_reads_like_lane_deaths() {
 #[test]
 fn fresh_host_no_progress_starts_the_existing_death_route() {
     let health = json!({"progressSessions": 2, "progressAgeMs": 11 * MIN});
-    let since = no_progress_since(&health, NOW, NOW, GRACE_MS).expect("stale active turns");
+    let since =
+        no_progress_since(&health, NOW, NOW, 2 * MIN, GRACE_MS).expect("stale active turns");
     assert_eq!(since, NOW - 11 * MIN);
 
     let row = json!({"name": "lane-a", "status": "running", "stuckSince": since,
@@ -38,13 +39,16 @@ fn fresh_host_no_progress_starts_the_existing_death_route() {
 #[test]
 fn no_progress_is_unknown_without_a_fresh_non_overloaded_signal() {
     let active = json!({"progressSessions": 2, "progressAgeMs": 9 * MIN});
-    assert!(no_progress_since(&active, NOW, NOW, GRACE_MS).is_none());
-    assert!(no_progress_since(&json!({"progressSessions": 2}), NOW, NOW, GRACE_MS).is_none());
+    assert!(no_progress_since(&active, NOW, NOW, 2 * MIN, GRACE_MS).is_none());
+    assert!(
+        no_progress_since(&json!({"progressSessions": 2}), NOW, NOW, 2 * MIN, GRACE_MS).is_none()
+    );
     assert!(
         no_progress_since(
             &json!({"progressSessions": 2, "progressAgeMs": 11 * MIN}),
             NOW - 11 * MIN,
             NOW,
+            2 * MIN,
             GRACE_MS,
         )
         .is_none()
@@ -54,10 +58,18 @@ fn no_progress_is_unknown_without_a_fresh_non_overloaded_signal() {
             &json!({"cpus": 4, "load": [4.0], "progressSessions": 2, "progressAgeMs": 11 * MIN}),
             NOW,
             NOW,
+            2 * MIN,
             GRACE_MS,
         )
         .is_none()
     );
+}
+
+#[test]
+fn no_progress_requires_health_younger_than_two_intervals() {
+    let health = json!({"progressSessions": 1, "progressAgeMs": 11 * MIN});
+    assert!(no_progress_since(&health, NOW - 2 * MIN + 1, NOW, 2 * MIN, GRACE_MS).is_some());
+    assert!(no_progress_since(&health, NOW - 2 * MIN, NOW, 2 * MIN, GRACE_MS).is_none());
 }
 
 #[test]

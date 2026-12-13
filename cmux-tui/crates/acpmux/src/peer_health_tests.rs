@@ -19,6 +19,16 @@ fn health_is_asked_once_a_minute_whatever_the_ping() {
     assert_eq!(asks, 6);
 }
 
+#[tokio::test]
+async fn health_change_notifier_wakes_waiters() {
+    let wake = changes();
+    let notified = wake.notified();
+    wake.notify_one();
+    tokio::time::timeout(Duration::from_secs(1), notified)
+        .await
+        .expect("health change did not wake its waiter");
+}
+
 #[test]
 fn a_pushed_reading_keeps_what_the_hub_takes_and_nothing_else() {
     let full = json!({
