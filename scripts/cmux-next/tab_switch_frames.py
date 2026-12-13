@@ -1020,9 +1020,10 @@ class Harness:
 
     # -- scenarios ---------------------------------------------------------------------------------------------
 
-    def judge(self, frames, mark, reference=None, strip=None):
+    def judge(self, frames, mark, reference=None, strip=None, *, lossy_content=False):
         return judge.judge_switch(frames, mark, self.rec.w, self.content, self.rec.frame_ms, reference=reference,
-                                  strip=strip, px_per_point=self.rec.scale, tolerance=self.args.tolerance)
+                                  strip=strip, px_per_point=self.rec.scale, tolerance=self.args.tolerance,
+                                  lossy_content=lossy_content)
 
     def write_png(self, png, label):
         folder = os.path.join(self.args.out, "sheets")
@@ -1308,7 +1309,7 @@ class Harness:
                     switch.update(judge.ghost_strip(window, mark, self.rec.w, self.strip, self.args.tolerance,
                                                     min_px=max(4, int(4 * self.rec.scale))))
             else:
-                switch = self.judge(window, mark, reference=reference, strip=strip)
+                switch = self.judge(window, mark, reference=reference, strip=strip, lossy_content=kind == "return")
             if kind == "close":
                 switch["neighbor"] = item.get("neighbor")
             if item.get("strip") == "sidebar" and getattr(self, "sidebar", None):
