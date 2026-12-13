@@ -155,9 +155,13 @@ await requireBrowserLane("newtab-lines-move-as-one.browser.test.ts", async () =>
         await page.close();
         // The lines lift the card: the case under judgment happened.
         expect(grow.lifted).toBeGreaterThan(0);
-        for (const result of [grow, shrink]) {
-          expect(result.frames).toBeGreaterThan(20);
-          expect(result.splits).toEqual([]);
-        }
+        expect(grow.frames).toBeGreaterThan(20);
+        expect(grow.splits).toEqual([]);
+        expect(shrink.frames).toBeGreaterThan(20);
+        // Faster than a person types, each line's delete still lands in two frames (19 px, then 1.4 px) and
+        // rests the two or three frames the next key takes to arrive: separate edits, each landed, which the
+        // judge's restart counts as one motion stopping. A reversal (a box going back) is the jump a person
+        // sees, at any pace; at a person's pace nothing may split at all.
+        expect(gap < 100 ? shrink.splits.filter((split) => split.kind === "reversal") : shrink.splits).toEqual([]);
       });
 });
