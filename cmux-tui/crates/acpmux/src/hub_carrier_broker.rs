@@ -155,7 +155,14 @@ const CREATE_TOOLS: &[&str] = &["pr_create", "pr_reopen", "issue_create"];
 /// other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cost {
-    /// A ping or a read.
+    /// A ping: the liveness probe every broker-forward and lane-gh's failover read. It has slots
+    /// of its own, never shared with reads: a ping that shares the cheap share of a lane is
+    /// refused whenever that lane's long reads (a `ci_wait` holds its stream up to 540 s) fill
+    /// it, and a busy ping reads as "down", so the forward marked a live, busy owner down and
+    /// every call it carried failed over (2026-12-11: "busy: this lane already has its share of
+    /// cheap calls running" on every ping while the broker answered calls).
+    Ping,
+    /// A read.
     Cheap,
     /// A write, a git fetch or push, a ci run, a land, and anything not known to be cheap.
     Bulk,
@@ -164,6 +171,7 @@ pub enum Cost {
 impl Cost {
     fn name(self) -> &'static str {
         match self {
+            Cost::Ping => "ping",
             Cost::Cheap => "cheap",
             Cost::Bulk => "bulk",
         }
@@ -173,6 +181,10 @@ impl Cost {
 /// The knobs of the budget. [`Limits::default`] is what a daemon runs; tests build smaller ones.
 #[derive(Clone, Debug)]
 pub struct Limits {
+    /// Ping streams one machine may have open at once, and one `(machine, lane)` too: a ping is
+    /// answered by the broker itself in milliseconds, so these only ever fill in a flood of
+    /// forwards (2026-12-10: one machine held 91), and a flood never takes the slots of a read.
+    pub ping_slots: usize,
     /// Cheap streams one machine may have open at once, over all its lanes. Reads wait seconds
     /// (a `ci_wait` up to 540 s), so this is generous.
     pub cheap_slots: usize,
@@ -195,6 +207,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            ping_slots: 32,
             cheap_slots: 128,
             bulk_slots: 32,
             caller_cheap_inflight: 48,
@@ -260,6 +273,7 @@ fn busy_line(what: &str, retry_after_s: u64) -> String {
 
 #[derive(Default)]
 struct Machine {
+    ping: usize,
     cheap: usize,
     bulk: usize,
 }
@@ -319,11 +333,12 @@ impl Drop for Admitted {
         let mut table = self.budget.table.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(m) = table.machines.get_mut(&self.machine) {
             let n = match self.cost {
+                Cost::Ping => &mut m.ping,
                 Cost::Cheap => &mut m.cheap,
                 Cost::Bulk => &mut m.bulk,
             };
             *n = n.saturating_sub(1);
-            if m.cheap == 0 && m.bulk == 0 {
+            if m.ping == 0 && m.cheap == 0 && m.bulk == 0 {
                 table.machines.remove(&self.machine);
             }
         }
@@ -397,6 +412,7 @@ impl Budget {
     ) -> Result<Admitted, Busy> {
         let l = &self.limits;
         let (slots, inflight_cap, per_min) = match cost {
+            Cost::Ping => (l.ping_slots, l.ping_slots, l.caller_cheap_per_min),
             Cost::Cheap => (l.cheap_slots, l.caller_cheap_inflight, l.caller_cheap_per_min),
             Cost::Bulk => (l.bulk_slots, l.caller_bulk_inflight, l.caller_bulk_per_min),
         };
@@ -409,6 +425,7 @@ impl Budget {
             });
         }
         let held = table.machines.get(machine).map_or(0, |m| match cost {
+            Cost::Ping => m.ping,
             Cost::Cheap => m.cheap,
             Cost::Bulk => m.bulk,
         });
@@ -443,6 +460,7 @@ impl Budget {
         }
         let m = table.machines.entry(machine.to_owned()).or_default();
         match cost {
+            Cost::Ping => m.ping += 1,
             Cost::Cheap => m.cheap += 1,
             Cost::Bulk => m.bulk += 1,
         }
@@ -462,8 +480,8 @@ pub struct Classified {
     pub create: bool,
 }
 
-/// Classify a first request line: `{"op":"ping"}` and a `call` of a [`CHEAP_TOOLS`] tool are
-/// cheap; every other op, tool or line that does not parse is bulk.
+/// Classify a first request line: `{"op":"ping"}` is a ping, a `call` of a [`CHEAP_TOOLS`] tool
+/// is cheap; every other op, tool or line that does not parse is bulk.
 pub fn classify(first: &[u8]) -> Classified {
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(first) else {
         return Classified { cost: Cost::Bulk, lane: String::new(), fetch: None, create: false };
@@ -471,16 +489,19 @@ pub fn classify(first: &[u8]) -> Classified {
     let lane = v.get("lane").and_then(|l| l.as_str()).unwrap_or_default().to_owned();
     let fetch =
         v.get("fetch_id").and_then(|f| f.as_str()).filter(|f| !f.is_empty()).map(str::to_owned);
-    let cheap = match v.get("op").and_then(|o| o.as_str()) {
-        Some("ping") => true,
-        Some("call") => {
-            v.get("tool").and_then(|t| t.as_str()).is_some_and(|t| CHEAP_TOOLS.contains(&t))
-        }
-        _ => false,
-    };
+    let ping = v.get("op").and_then(|o| o.as_str()) == Some("ping");
+    let cheap = v.get("op").and_then(|o| o.as_str()) == Some("call")
+        && v.get("tool").and_then(|t| t.as_str()).is_some_and(|t| CHEAP_TOOLS.contains(&t));
     let create = v.get("op").and_then(|o| o.as_str()) == Some("call")
         && v.get("tool").and_then(|t| t.as_str()).is_some_and(|t| CREATE_TOOLS.contains(&t));
-    Classified { cost: if cheap { Cost::Cheap } else { Cost::Bulk }, lane, fetch, create }
+    let cost = if ping {
+        Cost::Ping
+    } else if cheap {
+        Cost::Cheap
+    } else {
+        Cost::Bulk
+    };
+    Classified { cost, lane, fetch, create }
 }
 
 /// Read the stream until its first newline (the bytes read, including any past it), or `None`
@@ -649,11 +670,12 @@ pub fn admit(
 ) -> Result<PathBuf, ServiceRefusal> {
     let configured = configured.ok_or_else(off)?;
     let broker = broker_socket(configured)?;
-    let mut names = machines.iter().filter(|(key, _)| key == from).map(|(_, host)| host);
-    let (Some(host), None) = (names.next(), names.next()) else {
+    let names: Vec<&str> =
+        machines.iter().filter(|(key, _)| key == from).map(|(_, host)| host.as_str()).collect();
+    let [host] = names.as_slice() else {
         return Err(ServiceRefusal::new(
             "service.unknown_machine",
-            "the hub's address book does not name the dialing machine once",
+            not_once(machines, from, &names),
         ));
     };
     if !plain_name(host) {
@@ -663,6 +685,28 @@ pub fn admit(
         ));
     }
     Ok(broker.with_file_name(format!("client-{host}.sock")))
+}
+
+/// Why the book does not name `from` once, in words that tell the two cases apart: its key is in
+/// no row (a key the hub has not taken since a restart or rekey, a book read still partial) or in
+/// more than one (two daemons under one key, a name the hub lists twice). Without it, hours of
+/// bursts of this refusal said only "does not name the dialing machine once": no line said which
+/// key or which case, so neither the hub's logs nor the daemon's could attribute one.
+fn not_once(machines: &[(String, String)], from: &str, names: &[&str]) -> String {
+    let key = from.get(..12).unwrap_or(from);
+    if names.is_empty() {
+        format!(
+            "the hub's address book does not name the dialing machine once: its key {key}... is in \
+             none of the book's {} rows",
+            machines.len()
+        )
+    } else {
+        format!(
+            "the hub's address book does not name the dialing machine once: its key {key}... is \
+             listed as {}",
+            names.join(", ")
+        )
+    }
 }
 
 /// `configured` as an absolute path (`~/` is this user's home).

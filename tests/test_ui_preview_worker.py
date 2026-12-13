@@ -698,11 +698,26 @@ class SwiftPullTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             web = FakeWorker(Path(tmp))
             web.swift_on, web.swift_peer = False, w.PULL
-            started = time.monotonic()
-            receipt = web.look(request())
-            self.assertLess(time.monotonic() - started, 5)
+            # Pin startup before the patched clock so the no-peer case is past the grace period.
+            web.pulls.started_at = 0.0
+            with mock.patch.object(w.time, "monotonic", return_value=w.PULL_STALE_S + 1):
+                started = time.monotonic()
+                receipt = web.look(request())
+                self.assertLess(time.monotonic() - started, 5)
             self.assertIsNone(receipt["posted_at"])
             self.assertIn("no display Mac has pulled a Swift job", receipt["error"])
+
+    def test_a_never_polled_mac_is_fresh_only_during_startup_grace(self):
+        with mock.patch.object(w.time, "monotonic", return_value=5.0):
+            pulls = w.SwiftPulls()
+        with mock.patch.object(w.time, "monotonic", return_value=94.0):
+            self.assertTrue(pulls.fresh())
+            with self.assertRaisesRegex(w.LookError, "did not answer in 0 s"):
+                pulls.ask({"sha": HEAD, "scenes": ["tabs"]}, timeout=0)
+        with mock.patch.object(w.time, "monotonic", return_value=95.1):
+            self.assertFalse(pulls.fresh())
+            with self.assertRaisesRegex(w.LookError, "no display Mac has pulled a Swift job"):
+                pulls.ask({"sha": HEAD, "scenes": ["tabs"]}, timeout=0)
 
     def test_a_result_is_taken_only_for_a_job_still_waiting(self):
         pulls = w.SwiftPulls()
@@ -1095,11 +1110,29 @@ for line in sys.stdin:
             (worker.web_tree / "webviews").mkdir(parents=True)
             worker.bun = lambda: str(fake)
             try:
-                self.assertEqual(worker.web.shoot(["a.b"], Path(tmp) / "one"), {"a.b": "a.b.png"})
-                self.assertEqual(worker.web.shoot(["c"], Path(tmp) / "two"), {"c": "c.png"})
+                self.assertEqual(worker.web.shoot(["a.b"], Path(tmp) / "one"),
+                                 {"a.b": {"light": "light.a.b.png", "dark": "dark.a.b.png"}})
+                self.assertEqual(worker.web.shoot(["c"], Path(tmp) / "two"),
+                                 {"c": {"light": "light.c.png", "dark": "dark.c.png"}})
                 self.assertEqual(launches.read_text(), "x")
             finally:
                 worker.stop_shooter()
+
+    def test_web_scene_rows_keep_light_and_dark_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            before = {}
+            after = {}
+            for appearance in w.WEB_APPEARANCES:
+                before[appearance] = Path(tmp) / f"before-{appearance}.png"
+                after[appearance] = Path(tmp) / f"after-{appearance}.png"
+                before[appearance].write_bytes(appearance.encode())
+                after[appearance].write_bytes((appearance + "-after").encode())
+            rows = worker.scene_rows("look", [("web", "entry.a", appearance,
+                                                before[appearance], after[appearance])
+                                               for appearance in w.WEB_APPEARANCES])
+            self.assertEqual([row["appearance"] for row in rows], ["light", "dark"])
+            self.assertEqual([row["scene"] for row in rows], ["entry.a", "entry.a"])
 
 
 
@@ -1293,9 +1326,15 @@ class ConfigPushTests(unittest.TestCase):
                 if len(events) <= 2:
                     both_shooting.wait()  # the first look: both sides must be shooting at once
                 out.mkdir(parents=True, exist_ok=True)
+                result = {}
                 for e in entries:
-                    (out / f"{e}.png").write_bytes(g.key.encode())
-                return {e: f"{e}.png" for e in entries}
+                    names = {}
+                    for appearance in w.WEB_APPEARANCES:
+                        name = f"{appearance}.{e}.png"
+                        (out / name).write_bytes(g.key.encode())
+                        names[appearance] = name
+                    result[e] = names
+                return result
 
             w.Gallery.install = lambda g: False
             w.Gallery.start = lambda g: events.append(("start", g.name))
@@ -1353,9 +1392,15 @@ class ContentCacheTests(unittest.TestCase):
             sha = git_out(g.tree, "rev-parse", "HEAD")
             shots.append(sha)
             out.mkdir(parents=True, exist_ok=True)
+            result = {}
             for e in entries:
-                (out / f"{e}.png").write_bytes(b"png-" + sha.encode())
-            return {e: f"{e}.png" for e in entries}
+                names = {}
+                for appearance in w.WEB_APPEARANCES:
+                    name = f"{appearance}.{e}.png"
+                    (out / name).write_bytes(b"png-" + sha.encode())
+                    names[appearance] = name
+                result[e] = names
+            return result
 
         w.Gallery.shoot = shoot
         self.addCleanup(lambda: [setattr(w.Gallery, k, v) for k, v in saved.items()])
@@ -1364,6 +1409,21 @@ class ContentCacheTests(unittest.TestCase):
         receipt = worker.look(request(head_sha=head, base_sha=base, ui_files=["webviews/src/a.tsx"]))
         self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
         return receipt
+
+    def test_a_web_side_cache_needs_both_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            cache = worker.shot_dir("web", BASE)
+            cache.mkdir(parents=True)
+            light = cache / "entry.a.light.png"
+            dark = cache / "entry.a.dark.png"
+            light.write_bytes(b"light")
+            cache.joinpath("index.json").write_text(json.dumps({"entry.a": {"light": light.name}}))
+            self.assertFalse(worker.is_cached("web", BASE, ["entry.a"]))
+            dark.write_bytes(b"dark")
+            cache.joinpath("index.json").write_text(json.dumps({"entry.a": {"light": light.name,
+                                                                                "dark": dark.name}}))
+            self.assertTrue(worker.is_cached("web", BASE, ["entry.a"]))
 
     def test_a_base_that_draws_the_entry_alike_is_not_shot(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1383,7 +1443,7 @@ class ContentCacheTests(unittest.TestCase):
             self.assertEqual(shots, [head2], "the base drawn alike was shot again")
             self.assertEqual((second["web_cache"]["before_hits"], second["web_cache"]["before_misses"]), (1, 0))
             self.assertNotIn("web_before", second["stages"])
-            shown = worker.state / "looks" / second["look"] / "before" / "web-entry.a.png"
+            shown = worker.state / "looks" / second["look"] / "before" / "web-entry.a-light.png"
             self.assertEqual(shown.read_bytes(), b"png-" + base1.encode())
 
     def test_a_changed_input_an_everything_file_or_a_new_config_misses(self):
@@ -1524,9 +1584,15 @@ class SameConfigSidesTests(unittest.TestCase):
                 shots.append(g.name)
                 both.wait()  # raises BrokenBarrierError (no shot) unless both sides shoot at once
                 out.mkdir(parents=True, exist_ok=True)
+                result = {}
                 for e in entries:
-                    (out / f"{e}.png").write_bytes(g.name.encode())
-                return {e: f"{e}.png" for e in entries}
+                    names = {}
+                    for appearance in w.WEB_APPEARANCES:
+                        name = f"{appearance}.{e}.png"
+                        (out / name).write_bytes(g.name.encode())
+                        names[appearance] = name
+                    result[e] = names
+                return result
 
             receipt = self.run_look(worker, base, head, shoot)
             self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
@@ -1545,9 +1611,15 @@ class SameConfigSidesTests(unittest.TestCase):
                 def shoot(g, entries, out, absent=None):
                     shots.append(g.name)
                     out.mkdir(parents=True, exist_ok=True)
+                    result = {}
                     for e in entries:
-                        (out / f"{e}.png").write_bytes(str(len(shots)).encode())
-                    return {e: f"{e}.png" for e in entries}
+                        names = {}
+                        for appearance in w.WEB_APPEARANCES:
+                            name = f"{appearance}.{e}.png"
+                            (out / name).write_bytes(str(len(shots)).encode())
+                            names[appearance] = name
+                        result[e] = names
+                    return result
 
                 receipt = self.run_look(worker, base, head, shoot)
                 self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
@@ -1845,6 +1917,18 @@ class ErrorNoteTests(unittest.TestCase):
             [row] = json.loads(worker.receipts_path.read_text())["receipts"]
             self.assertIsNotNone(row["error_posted_at"])
 
+    def test_a_long_pusher_error_keeps_the_trailing_stderr_in_the_notice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stderr_tail = "galleryHost.ts:143:26 at hostStylesheets at touchedEntries Bun v1.4.4"
+            why = f"touched.ts exited 1: {'module detail ' * 80}{stderr_tail}"
+            worker = self.worker(tmp, why)
+            receipt = worker.look(request(ui_files=["webviews/src/a.tsx"]))
+            [sent] = list((Path(tmp) / "outbox").iterdir())
+            notice = sent.read_text()
+            self.assertLessEqual(len(receipt["error"]), 500)
+            self.assertIn("touched.ts exited 1", notice)
+            self.assertIn(stderr_tail, notice)
+
     def test_a_workers_own_failure_is_not_posted(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = self.worker(tmp, "gallery:dev did not answer in 90 s")
@@ -1874,6 +1958,15 @@ class StringsTests(unittest.TestCase):
                 if argv[0] == "git":
                     return real(argv, *a, **k)
                 calls.append(argv[1])
+                if argv[1] in ("install", w.STRINGS_GENERATOR):
+                    for path in w.GALLERY_GENERATED_ARTIFACTS:
+                        output = tree / path
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        output.write_text("generated\n")
+                if argv[1] in ("install", w.GITHUB_REFS_GENERATOR):
+                    output = tree / w.GITHUB_REFS_ARTIFACT
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    output.write_text("generated\n")
                 return ""
 
             w.run = fake_run
@@ -1888,7 +1981,8 @@ class StringsTests(unittest.TestCase):
                 self.assertFalse(g.install())  # a new catalog, same lockfile: gen-strings only
             finally:
                 w.run = real
-            self.assertEqual(calls, ["install", w.STRINGS_GENERATOR])
+            self.assertEqual(calls, ["install", w.GITHUB_REFS_GENERATOR, w.GITHUB_REFS_GENERATOR,
+                                     w.STRINGS_GENERATOR, w.GITHUB_REFS_GENERATOR])
 
 
 if __name__ == "__main__":
