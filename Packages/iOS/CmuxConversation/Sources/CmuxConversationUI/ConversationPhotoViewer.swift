@@ -527,8 +527,15 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     }
 
     private func share() {
-        let item: Any = videoURL ?? image
-        let activity = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        // A photo goes to the share sheet as the image itself, so its Save Image
+        // adds it to Photos (the feature NSPhotoLibraryAddUsageDescription names);
+        // a video goes as its file.
+        let activity: UIActivityViewController
+        if let videoURL {
+            activity = UIActivityViewController(activityItems: [videoURL], applicationActivities: nil)
+        } else {
+            activity = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+        }
         activity.popoverPresentationController?.sourceView = shareButton
         present(activity, animated: true)
     }
