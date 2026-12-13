@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49154534622",
+  "recorded_at": "2026-12-13T19:53:15Z",
+  "reason": "cmux-tui b64c73f60959 changes the image's cmux-tui (pinned ed3ed262206e)",
+  "dry_run": false,
+  "cmux_tui": "b64c73f60959496065df186704d419a331b6a5c8",
+  "fixes": [
+    {
+      "sha": "6c0b089d725127aa242a1664763fa1076eee0321",
+      "mergedAt": "2026-12-13T11:09:46-08:00",
+      "subject": "fix(acpmux): session place-set has one help-examples entry (#82446)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T19:53:15Z",
+    "snapshot_id": "sh-db40a738d03e4cec832b00bba877a62f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49154534622): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2b9b80be4d9149a80bc58aa38fda9c53fa9f4c6a",
+    "image": "cloud-native-auto-b64c73f6-49154534622-1",
+    "revision": "ci-49154534622-1",
+    "at": "2026-12-13T19:53:15Z"
+  },
+  "rolled_back": false
+}
