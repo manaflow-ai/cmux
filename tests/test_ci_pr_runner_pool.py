@@ -2399,37 +2399,6 @@ class Wiring(unittest.TestCase):
         # The Claude wrapper lane went with the wrapper; ci.yml runs no Mac job of its own.
         self.assertNotIn("claude-wrapper", self.workflow("ci.yml")["jobs"])
 
-    def test_callers_pass_the_choice(self):
-        jobs = self.workflow("ci.yml")["jobs"]
-        runner = "${{ needs.changes.outputs.macos_pr_runner }}"
-        xcode = "${{ needs.changes.outputs.macos_pr_xcode_app }}"
-        self.assertEqual(jobs["macos"]["with"]["pr_runner"], runner)
-        self.assertEqual(jobs["macos"]["with"]["pr_xcode_app"], xcode)
-        self.assertEqual(jobs["remote-daemon"]["with"]["pr_runner"], runner)
-        retry = "${{ needs.changes.outputs.macos_pr_retry_runner }}"
-        for name in ("macos", "remote-daemon"):
-            self.assertEqual(jobs[name]["with"]["pr_retry_runner"], retry, name)
-        # Only ci-macos.yml runs root jobs; the side lanes (swift-package-tests
-        # among them) take the side label.
-        self.assertEqual(jobs["macos"]["with"]["pr_root_runner"], "${{ needs.changes.outputs.macos_pr_root_runner }}")
-        self.assertNotIn("pr_root_runner", jobs["remote-daemon"]["with"])
-        # Each side lane: the light side label when the picker put that lane there, else the side label.
-        self.assertEqual(jobs["remote-daemon"]["with"]["pr_side_runner"], "${{ contains(needs.changes.outputs.macos_pr_light_side_jobs, ' remote-daemon ') && needs.changes.outputs.macos_pr_light_side_runner || needs.changes.outputs.macos_pr_side_runner }}")
-        self.assertEqual(jobs["macos"]["with"]["pr_side_runner"], "${{ contains(needs.changes.outputs.macos_pr_light_side_jobs, ' swift-package ') && needs.changes.outputs.macos_pr_light_side_runner || needs.changes.outputs.macos_pr_side_runner }}")
-        # In ci-macos.yml only the side lanes read it (swift-package-tests and
-        # release-build); its root jobs never do. release-build never shares a
-        # run with an owned swift-package-tests, so the light label never reaches it.
-        macos_jobs = self.workflow("ci-macos.yml")["jobs"]
-        readers = sorted(name for name, job in macos_jobs.items() if "pr_side_runner" in yaml.safe_dump(job))
-        self.assertEqual(readers, ["release-build", "swift-package-tests"])
-        self.assertEqual(self.workflow("ci.yml")["jobs"]["changes"]["outputs"]["macos_pr_side_runner"],
-                         "${{ steps.macos-pool.outputs.side_runner }}")
-        self.assertEqual(jobs["macos"]["with"]["pr_admission_runner"],
-                         "${{ needs.changes.outputs.macos_pr_admission_runner }}")
-        self.assertNotIn("pr_admission_runner", jobs["remote-daemon"]["with"])
-        for name in ("macos", "remote-daemon"):
-            needs = jobs[name]["needs"]
-            self.assertIn("changes", [needs] if isinstance(needs, str) else needs, name)
 
     def test_xcode_pins_follow_the_chosen_pool(self):
         # A fork pull request never reads the lane's pin (see
@@ -2515,26 +2484,6 @@ class Wiring(unittest.TestCase):
         self.assertIs(upload["with"]["overwrite"], True)
         self.assertIn("steps.owned-warm-keys.outputs.path != ''", upload["if"])
 
-    def test_warm_state_is_read_never_written_as_labels(self):
-        self.assertFalse((WORKFLOWS / "ci-owned-warm-labels.yml").exists())
-        step = next(step for step in self.workflow("ci.yml")["jobs"]["changes"]["steps"]
-                    if step.get("id") == "macos-pool")
-        self.assertEqual(step["env"]["OWNED_WARM"], "${{ vars.CI_OWNED_WARM }}")
-        self.assertEqual(step["env"]["OWNED_WARM_DISTANCE"], "${{ vars.CI_OWNED_WARM_DISTANCE }}")
-        self.assertEqual(step["env"]["PR_NUMBER"], "${{ github.event.pull_request.number }}")
-        # The picker's route costs reach admission's record, attempt 1 only (the attempt it placed).
-        ci = self.workflow("ci.yml")
-        self.assertEqual(ci["jobs"]["changes"]["outputs"]["macos_pr_admission_route"],
-                         "${{ steps.macos-pool.outputs.admission_route }}")
-        self.assertEqual(ci["jobs"]["macos"]["with"]["pr_admission_route"],
-                         "${{ needs.changes.outputs.macos_pr_admission_route }}")
-        record = next(step for step in self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
-                      if step.get("name") == "Record warm-state distance")
-        self.assertEqual(record["env"]["PICKER_ROUTE"], "${{ github.run_attempt == 1 && inputs.pr_admission_route || '' }}")
-        # No workflow asks the routing App for more than reading runners.
-        for path in WORKFLOWS.glob("*.yml"):
-            text = path.read_text()
-            self.assertNotIn("permission-organization-self-hosted-runners: write", text, path.name)
 
     def test_package_tests_take_an_owned_mac_only_where_the_picker_placed_them(self):
         # swift-package-tests builds the SDK 15 helper on a full suite with

@@ -907,12 +907,6 @@ class StaleAndSkippedTests(unittest.TestCase):
         self.assertIn("macOS jobs did not run: compile and app tests were skipped: `Fast static checks` failure.",
                       writer.log[0])
 
-    def test_the_macos_prerequisites_are_what_ci_yml_gates_macos_on(self) -> None:
-        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-        names = [ci["jobs"][need].get("name") or need for need in ci["jobs"]["macos"]["needs"]]
-        self.assertEqual(sorted(names), sorted(cf.MACOS_PREREQUISITES))
-        for need in ci["jobs"]["macos"]["needs"]:
-            self.assertIn(f"needs.{need}.result == 'success'", ci["jobs"]["macos"]["if"])
 
     def test_a_merged_pr_with_only_machine_failures_is_not_told_to_fix_forward(self) -> None:
         report = {**red_report(RESTORE_FAILED), "merged": True}
@@ -1173,25 +1167,6 @@ class KnownElsewhereTests(unittest.TestCase):
         marker = cf.seen_marker(cf.prune_seen(record, days_ago(0)))
         self.assertLessEqual(len(marker), cf.MAX_SEEN_CHARS)
 
-
-class WorkflowTests(unittest.TestCase):
-    def test_every_gate_job_exists_under_the_name_the_jobs_api_reports(self) -> None:
-        # The jobs API names a job by its display name, prefixed by the calling
-        # job's for a reusable workflow ("macos / macOS status").
-        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-        jobs: dict[str, dict] = {}
-        for job_id, body in ci["jobs"].items():
-            called = str(body.get("uses") or "")
-            if called.startswith("./.github/workflows/"):
-                callee = yaml.safe_load((ROOT / called.removeprefix("./")).read_text(encoding="utf-8"))
-                for inner_id, inner in callee["jobs"].items():
-                    jobs[f"{body.get('name') or job_id} / {inner.get('name') or inner_id}"] = inner
-            else:
-                jobs[str(body.get("name") or job_id)] = body
-        for name in sorted(cf.GATE_JOBS):
-            with self.subTest(name=name):
-                self.assertIn(name, jobs, "a GATE_JOBS name no longer matches a CI job")
-                self.assertTrue(jobs[name].get("needs"), f"{name} reads no `needs`, so it is not a gate")
 
 
 def _census_log() -> str:

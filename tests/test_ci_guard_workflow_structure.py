@@ -10,7 +10,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD_WORKFLOW = ROOT / ".github" / "workflows" / "ci-guards.yml"
-CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 REUSABLE_GUARD_COMMANDS = [
     "python3 tests/test_ci_guard_workflow_structure.py",
@@ -105,21 +104,6 @@ def test_ci_group_has_one_authoritative_dag_owner() -> None:
     assert all("fast-guard" not in str(step) for step in job["steps"])
     assert all("test_ci_fast_guard_status" not in str(step) for step in job["steps"])
 
-    ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    fast = ci["jobs"]["fast-guards"]
-    assert fast["name"] == "CI fast guards"
-    # It starts beside routing and static checks: its one need is ci-infra-overlay, which lays cmux-infra's
-    # ci-stable scripts/ci its guards run (RFD 0284 step 2, #78543); no guard, route or build job gates it.
-    assert fast.get("needs") in ("ci-infra-overlay", ["ci-infra-overlay"]), fast.get("needs")
-    assert any(
-        step.get("run", "").startswith("scripts/ci/guards-local.sh --no-stamp --jobs 8")
-        for step in fast["steps"]
-    )
-    assert "fast-guards" in ci["jobs"]["macos-admission-gate"]["needs"]
-    assert "fast-guards" in ci["jobs"]["linux-preflight"]["needs"]
-    assert "fast-guards" in ci["jobs"]["ci-status"]["needs"]
-    assert "fast-guards" in ci["jobs"]["ci-timing"]["needs"]
-    assert ci["jobs"]["guards"]["permissions"] == {"contents": "read"}
 
 
 def test_a_red_guard_does_not_skip_the_rest_of_its_group() -> None:

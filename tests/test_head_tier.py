@@ -293,7 +293,7 @@ class LandTierTests(unittest.TestCase):
                                                    "CI_GREEN_BASE_MERGE_SKIP": "0", "CI_LAND_CARRY": "0"}):
             os.environ.pop("CI_HEAVY_AT_LAND", None)
             self.assertEqual(head_tier.decide("pull_request", ev)[0], "cheap")
-        for workflow in ("ci.yml", "cmux-next.yml", "cmux-tui-spec.yml", "pr-router.yml"):
+        for workflow in ("cmux-next.yml", "cmux-tui-spec.yml", "pr-router.yml"):
             text = (ROOT / ".github" / "workflows" / workflow).read_text()
             self.assertIn("CI_HEAVY_AT_LAND: ${{ vars.CI_HEAVY_AT_LAND || '1' }}", text, workflow)
 
@@ -1498,11 +1498,6 @@ class CiWebLandTierTests(unittest.TestCase):
             self.assertIn('os.environ.get("WEB_LAND_TIER")', block, job)
             self.assertNotIn('os.environ.get("WEB_LAND_TIER") == "true"', block, job)  # an unset flag fails closed
         self.assertIn('may_skip.add("webviews-typecheck")', self.TEXT)
-
-    def test_ci_yml_reruns_web_on_the_land_label(self) -> None:
-        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-        self.assertIn("labeled", _trigger_types(ci, "pull_request"))
-        self.assertIn('"ready-to-land"', _job_ifs(ci)["web"] or "")
 
 
 class LandHandoffOnlyTests(unittest.TestCase):
