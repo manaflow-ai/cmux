@@ -2484,6 +2484,7 @@ jobs:
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
+          python3 tests/test_guard_base_lays_tests_over_tests.py
           python3 tests/test_lane_host_attempt_spill.py
           python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
@@ -3599,7 +3600,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_light_jobs_not_xl.py
 
-      # .github/nightly-step-coverage.json: every step only the nightly runs
+      # .github/nightly-step-coverage.d/ (one file per step): every step only the nightly runs
       # names its pull-request dry run here or elsewhere, or a reviewed reason.
       - name: Validate every nightly step has a pull request counterpart
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
