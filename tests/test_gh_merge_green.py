@@ -2835,8 +2835,12 @@ class MergedHeadChecksRegression(unittest.TestCase):
                                                  broken_origin=True)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
-            self.assertIn("cannot fetch", result.stderr)
-            self.assertIn("no-such-origin.git", result.stderr)
+            # The check-path gate reads its list from the same broken origin first and refuses there; its
+            # "couldn't read" line carries git's own error, origin path included.
+            refusal = next((line for line in result.stderr.splitlines() if "couldn't read the check paths" in line), "")
+            self.assertIn("git fetch of feat-cmux-next failed", refusal, result.stderr)
+            self.assertIn("no-such-origin.git", refusal, result.stderr)
+            self.assertIn("does not appear to be a git repository", refusal, result.stderr)
 
     def test_the_merged_head_refs_are_keyed_by_pull_request(self):
         # Parallel runs in one checkout (three merges at once, 2026-12-13) each wrote refs/gh-merge-green/head.
