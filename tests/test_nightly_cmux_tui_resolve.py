@@ -18,6 +18,7 @@ import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
+import test_ci_standalone_files as standalone_files  # noqa: E402  (by name: the sparse-list generator's import closure)
 
 import re
 import yaml
@@ -245,11 +246,13 @@ def run_checks() -> None:
                 ref = "${{ needs.published-build.outputs.resolve_build_sha }}"
             check(checkout.get("ref") == ref, f"{name} must pin its tooling checkout to {ref}")
             sparse = checkout.get("sparse-checkout", checkout.get("sparse", ""))
-            # The named tooling paths, plus the import closure of the scripts the job runs: a file under scripts/
-            # that tests/test_ci_standalone_files.py --fix writes into the list. Never another path (the build tree).
+            # The named tooling paths, plus exactly the files tests/test_ci_standalone_files.py --fix writes into
+            # the list: what a script in the list reaches by import or `source` (its static_refs). Any other
+            # extra fails, a scripts/ file nothing in the list imports as much as a build-tree path.
             paths = set(sparse.split())
-            closure = {path for path in paths - expected_paths
-                       if path.lstrip("/").startswith("scripts/") and not path.endswith("/") and "*" not in path}
+            listed = [path.lstrip("/") for path in paths if path.lstrip("/").endswith(standalone_files.RUN_SUFFIXES)]
+            reached = {dep for script in listed for dep in standalone_files.static_refs(script, ROOT)}
+            closure = {path for path in paths - expected_paths if path.lstrip("/") in reached}
             check(paths - closure == expected_paths,
                   f"{name} must check out its expected tooling paths: {sorted(paths - closure)}")
     exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
