@@ -313,7 +313,7 @@ fn kill_is_acknowledged_after_the_owner_kills_every_launcher_process() {
         .into_iter()
         .filter(|pid| {
             let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-            unsafe { libc::kill(*pid as i32, 0) } == 0 && !stat.contains(") Z ")
+            (unsafe { libc::kill(*pid as i32, 0) } == 0) && !stat.contains(") Z ")
         })
         .collect();
     assert!(alive.is_empty(), "KILL was acknowledged while {alive:?} still run");
