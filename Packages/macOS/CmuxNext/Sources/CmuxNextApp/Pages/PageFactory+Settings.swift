@@ -30,10 +30,10 @@ extension PageFactory {
             }); return (provider, native, routes, dynamicResources)
     }
     private func makeSettingsProvider(settings: SettingsController, native: AppPageNativeProvider) -> SettingsPageProvider {
-        let domains: @MainActor () -> [String: [String]] = { [weak services] in ["themes": services?.themes.catalog.names ?? [], "font_families": TerminalFontSetting.installedFamilies, "ui_font_families": AppFontSetting.installedFamilies, "sounds": services?.notifications.soundGate.soundNames ?? [], "recent_fonts": services?.settings?.recentFonts.families ?? []] }
-        let provider = SettingsPageProvider(settings: settings, domains: domains, hostSections: services.settingsWindow.pageHostSections(), wideningGate: services.wideningGate)
+        let provider = SettingsPageProvider(settings: settings, domains: makeSettingsDomains(), hostSections: services.settingsWindow.pageHostSections(), wideningGate: services.wideningGate)
         configureSettingsProvider(provider: provider, settings: settings, native: native); return provider
     }
+    private func makeSettingsDomains() -> @MainActor () -> [String: [String]] { { [weak services] in ["themes": services?.themes.catalog.names ?? [], "font_families": TerminalFontSetting.installedFamilies, "ui_font_families": AppFontSetting.installedFamilies, "sounds": services?.notifications.soundGate.soundNames ?? [], "recent_fonts": services?.settings?.recentFonts.families ?? []] } }
     private func configureSettingsProvider(provider: SettingsPageProvider, settings: SettingsController, native: AppPageNativeProvider) { configureSettingsBasics(provider: provider); let harnesses = makeSettingsHarnesses(native: native); configureSettingsHarnesses(provider: provider, harnesses: harnesses); configureSettingsModels(provider: provider, settings: settings, native: native, harnesses: harnesses); configureSettingsCloud(provider: provider, settings: settings); configureSettingsDevices(provider: provider); configureSettingsParts(provider: provider, settings: settings) }
     private func configureSettingsBasics(provider: SettingsPageProvider) { provider.removeDevice = { [weak services] id in await services?.devices.remove(id: id) }
         provider.setDeviceFullAccess = { [weak services] id, on in await services?.devices.setFullAccess(id: id, on: on) }
