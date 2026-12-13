@@ -402,7 +402,8 @@ export function ComposerContext({
       newChat,
     );
     // cmux Cloud off by release flag: no Cloud machine is a choice; the one a started chat runs on still names it.
-    if (!cloudOn) return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
+    if (!cloudOn)
+      return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
     if (!newChat) return listed;
     const detail = t(CONTEXT_LABELS.cloud);
     return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace)).map((row) =>
@@ -605,11 +606,13 @@ export function ComposerContext({
     (selectedComputer === "local" && machineOnCloud);
   const pickedFolder = savedFolderPick
     ? normalizeCwd(savedFolderPick.folder)
-    : summaryFolder
-      ? normalizeCwd(shownChatFolder(summary, selectedComputer, summaryOnCloud))
-      : projectChoices
-        ? undefined
-        : folders[0]?.id;
+    : pickedHere
+      ? normalizeCwd(pickedHere)
+      : summaryFolder
+        ? normalizeCwd(shownChatFolder(summary, selectedComputer, summaryOnCloud))
+        : projectChoices
+          ? undefined
+          : folders[0]?.id;
   const currentComputer = computers.find((computer) => computer.id === selectedComputer) ?? computers[0];
   const readOnly = started || onProject === undefined;
   const sandboxPicked = runMode?.mode === "sandboxed" && !readOnly;

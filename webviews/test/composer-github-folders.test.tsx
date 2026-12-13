@@ -96,13 +96,14 @@ function host(answers: Record<string, Reply>) {
 }
 
 async function renderTray(props: Record<string, unknown>, store: ReturnType<typeof createGitHubPicker>) {
+  const { summaryCwd, ...composerProps } = props as Record<string, unknown> & { summaryCwd?: string };
   const picked: [string, string | undefined][] = [];
   function Tray() {
     const github = useGitHubPicker(store);
     const [folder, setFolder] = useState<{ cwd: string; peer?: string }>();
     return (
       <ComposerContext
-        summary={{ sessionId: "", cwd: folder?.cwd ?? FOLDER, peer: folder?.peer }}
+        summary={{ sessionId: "", cwd: summaryCwd ?? folder?.cwd ?? FOLDER, peer: folder?.peer }}
         projectChoices={[
           { cwd: FOLDER, label: "app" },
           { cwd: "/Users/me/notes", label: "notes" },
@@ -115,7 +116,7 @@ async function renderTray(props: Record<string, unknown>, store: ReturnType<type
         localName="This Mac"
         runMode={{ mode: "cloud", onMode: () => {} }}
         github={github}
-        {...props}
+        {...composerProps}
       />
     );
   }
@@ -672,6 +673,20 @@ test("Cloud lists this Mac's folders with the repositories and a typed Mac path;
     await press(source("empty")!);
     expect(palette()).toBeNull();
     expect(empty).toBe(1);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("Cloud shows a freshly typed folder even when the summary still has the previous folder", async () => {
+  const gh = host({ "github.status": status("not_connected") });
+  const { root, picked } = await renderTray({ summaryCwd: FOLDER }, gh.store);
+  try {
+    await openFolderMenu();
+    await type("/Users/me/elsewhere");
+    await press(option("Use /Users/me/elsewhere")!);
+    expect(picked).toEqual([["/Users/me/elsewhere", undefined]]);
+    expect(face()).toContain("elsewhere");
   } finally {
     await act(async () => root.unmount());
   }
