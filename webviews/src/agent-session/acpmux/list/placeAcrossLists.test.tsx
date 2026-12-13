@@ -374,18 +374,21 @@ test("a rail jump stays on its prompt as the reply above measures shorter, until
   const previous = "reply-21";
   const height = drawnHeight(previous);
   try {
+    heights.set(previous, height + 100);
     const view = mount("anchored");
     await view.render(chat(TURNS));
     expect(view.y("user-22")).toBeUndefined();
     const tick = view.host.querySelector<HTMLElement>('.acpmux-minimap__tick[data-tick="22"]')!;
     await act(async () => tick.click());
     const reply = view.host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${previous}"]`)!;
-    expect(watchers.get(reply)?.size).toBeGreaterThan(0);
+    const initialTop = view.y(previous)!;
+    expect(Math.abs(view.y("user-22")! - LANDING_OFFSET)).toBeLessThanOrEqual(1);
     await act(async () => {
-      heights.set(previous, height - 100);
+      heights.set(previous, height);
       for (const notify of watchers.get(reply)!) notify([sizeOf(reply)]);
     });
     await view.settle();
+    expect(Math.abs(view.y(previous)! - initialTop - 100)).toBeLessThanOrEqual(1);
     expect(Math.abs(view.y("user-22")! - LANDING_OFFSET)).toBeLessThanOrEqual(1);
     await view.wheel(-80);
     expect(Math.abs(view.y("user-22")! - LANDING_OFFSET - 80)).toBeLessThanOrEqual(1);
