@@ -805,14 +805,23 @@ impl HubCarrier {
     }
 
     async fn serve_offer_now(self: Arc<Self>, io: tokio::io::DuplexStream) {
-        let Some(port) = self.direct.punch.listen_port() else { return };
-        // At the cap the offer goes unanswered: the dialer's punch fails and holds it off.
-        let Some(slot) = self.direct.punch.answer_slot() else { return };
         let (read, mut write) = tokio::io::split(io);
+        // Every offer gets one line back: our candidates, or a refusal naming why. A stream
+        // closed with no line read on the dialer as "offer: EOF while parsing a value", which
+        // named nothing (2026-12-13: a capped answerer sent its dialers to the relay unexplained).
+        let Some(port) = self.direct.punch.listen_port() else {
+            return refuse(&mut write, "this machine has no punch port").await;
+        };
+        // At the cap the offer is refused: the dialer's punch fails and holds it off.
+        let Some(slot) = self.direct.punch.answer_slot() else {
+            let busy = format!("busy: {MAX_ANSWERS_AT_ONCE} offers are being answered");
+            return refuse(&mut write, &busy).await;
+        };
         let mut read = tokio::io::BufReader::new(read);
         let theirs = match tokio::time::timeout(OFFER_BOUND, read_offer(&mut read)).await {
             Ok(Ok(theirs)) => theirs,
-            _ => return,
+            Ok(Err(why)) => return refuse(&mut write, &format!("unreadable offer ({why})")).await,
+            Err(_) => return refuse(&mut write, &format!("no offer in {OFFER_BOUND:?}")).await,
         };
         // The dialer's nonce, echoed: both sides then open with the preamble.
         let claim = theirs.claim.filter(|&n| n != 0);
@@ -848,9 +857,28 @@ impl HubCarrier {
 
 async fn exchange(stream: HubStream, ours: &Offer) -> Result<Offer, String> {
     let (read, mut write) = tokio::io::split(stream);
-    write_offer(&mut write, ours).await.map_err(|e| format!("offer: {e}"))?;
+    let wrote = write_offer(&mut write, ours).await;
+    // Read even when the write failed: an answerer that refused before reading closed its side,
+    // and its refusal is the reason worth reporting.
     let mut read = tokio::io::BufReader::new(read);
-    read_offer(&mut read).await
+    match (read_offer(&mut read).await, wrote) {
+        (Err(why), Err(e)) if !why.starts_with(REFUSED) => Err(format!("offer: {e}")),
+        (answer, _) => answer,
+    }
+}
+
+/// How [`read_offer`] names an answerer's refusal.
+const REFUSED: &str = "offer refused";
+
+/// An answerer's refusal: one JSON line naming why, never a closed stream. It has no
+/// `candidates`, so a dialer from before it reads a parse error and pauses (as it did on EOF).
+async fn refuse(write: &mut (impl tokio::io::AsyncWrite + Unpin), why: &str) {
+    tracing::debug!("hub carrier punch: refused an offer: {why}");
+    let mut line = serde_json::to_vec(&serde_json::json!({ "error": why })).unwrap_or_default();
+    line.push(b'\n');
+    let _ = write.write_all(&line).await;
+    let _ = write.flush().await;
+    let _ = write.shutdown().await;
 }
 
 async fn write_offer(
@@ -867,7 +895,15 @@ async fn read_offer(read: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Result
     let mut line = Vec::new();
     let mut limited = tokio::io::AsyncReadExt::take(read, MAX_OFFER_BYTES as u64);
     limited.read_until(b'\n', &mut line).await.map_err(|e| format!("offer: {e}"))?;
-    serde_json::from_slice(&line).map_err(|e| format!("offer: {e}"))
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return Err("offer: the machine closed the offer stream unanswered".into());
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&line).map_err(|e| format!("offer: {e}"))?;
+    if let Some(why) = value.get("error").and_then(serde_json::Value::as_str) {
+        return Err(format!("{REFUSED} by the machine: {why}"));
+    }
+    serde_json::from_value(value).map_err(|e| format!("offer: {e}"))
 }
 
 /// Open from local `port` toward each of `toward`, again every [`PUNCH_EVERY`] while one has
