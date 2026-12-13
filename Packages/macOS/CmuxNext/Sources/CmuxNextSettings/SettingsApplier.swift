@@ -78,6 +78,8 @@ public final class SettingsApplier {
         if design.hoverCardsEnabled != snapshot.hoverCards.enabled { design.hoverCardsEnabled = snapshot.hoverCards.enabled }
         let pageDeveloperTools = AppPageDevToolsSetting().value(in: snapshot.root)
         if design.pageDeveloperTools != pageDeveloperTools { design.pageDeveloperTools = pageDeveloperTools }
+        let pointAtElementInMenus = PointAtElementMenusSetting().value(in: snapshot.root)
+        if design.pointAtElementInMenus != pointAtElementInMenus { design.pointAtElementInMenus = pointAtElementInMenus }
         let dragReorderHaptics = DragReorderHapticsSetting().value(in: snapshot.root)
         if design.dragReorderHaptics != dragReorderHaptics { design.dragReorderHaptics = dragReorderHaptics }
         if design.colorTransition != snapshot.colorTransition.transition { design.colorTransition = snapshot.colorTransition.transition }
@@ -137,7 +139,7 @@ public final class SettingsApplier {
         if design.appFont != appFont { design.appFont = appFont }
         // `experiments.*`: every switch that is on, by name (CmuxConfigSnapshot+Experiments.swift), for
         // every page's theme and the native menus.
-        let experiments = snapshot.experimentSwitches.filter(\.value)
+        let experiments = snapshot.experimentSwitches.filter(\.value).merging(design.releaseGates) { _, gate in gate } // the App's release gates stay (ReleaseGates.swift)
         if design.experiments != experiments { design.experiments = experiments }
         if design.focusIndicator != snapshot.focusIndicator { design.focusIndicator = snapshot.focusIndicator }
         if design.inactiveTabStyle != snapshot.inactiveTabStyle { design.inactiveTabStyle = snapshot.inactiveTabStyle }

@@ -20,14 +20,14 @@ struct SidebarPriorityOpenedSessionsTests {
                        "child": try lane("child", requiresOpen: true)]
         let marks = AgentPriorityMarks(defaults: nil)
         let chats = AgentPriorityChats(marks: marks, stores: [store], checksFailing: { _ in false }) { _, _ in }
-        var opened = Set<String>()
+        var opened = Set<AgentOpenedSessions.Opened>()
         var shown = true
         let feed = SidebarPriorityFeed(settings: .init(enabled: { true }, shown: { shown }),
                                        hooks: .init(shortcut: { nil }, open: { _ in }, rowAction: { _ in }, toggleShown: {},
                                                     isOpened: { opened.contains(.init(machine: $1, session: $0)) }), chats: chats)
         #expect(feed.panel()?.entries.map(\.id) == ["personal"])
         #expect(chats.snapshot().lanes.count == 2, "visibility must not prune the underlying session or its marks")
-        opened = ["child"]
+        opened = [.init(session: "child")]
         #expect(Set(feed.panel()?.entries.map(\.id) ?? []) == ["personal", "child"])
         opened = []
         #expect(feed.panel()?.entries.map(\.id) == ["personal"], "closing the tab hides its automatic row again")

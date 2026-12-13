@@ -1,6 +1,7 @@
 import { translate, type Translate } from "./i18n";
 import { shownName, type SlashCommand } from "./slashCommands";
 import { PLUS_RECENT_COMMANDS } from "./recentCommands";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /**
  * The + menu's groups, top to bottom (Leo, 2026-10-31: "our + button is bad" / "inside chat and in
@@ -338,7 +339,9 @@ export function nativeComposerExtensions(value: unknown): ComposerPlusExtension[
       typeof item.description !== "string" ||
       !item.id ||
       !item.name.trim() ||
-      !item.description.trim()
+      !item.description.trim() ||
+      // No Cloud row while cmux Cloud is off by release flag (the app also leaves its Cloud actions unbound).
+      (/cloud/i.test(item.id) && !releaseFlagOn("cloudRelease"))
     )
       return [];
     return [

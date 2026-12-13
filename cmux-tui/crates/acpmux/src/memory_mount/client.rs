@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::Scope;
 
+/// Tries of one file get before a pull stops at it (250 ms, 500 ms, 1 s between).
+const GET_TRIES: u32 = 4;
+
 /// One file's row in the tree and in a watch push.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
@@ -189,6 +192,22 @@ impl Client {
             }
             s => bail!("memory get {path}: {s} {}", error_code(response).await.code),
         }
+    }
+
+    /// [`Client::get`], again after a short wait while it fails: a store answering 503 or 429
+    /// under a new host's first pull (thousands of gets) costs a retry, not the whole pass.
+    pub async fn get_retrying(&self, scope: Scope, path: &str) -> Result<Option<Vec<u8>>> {
+        let mut wait = Duration::from_millis(250);
+        for _ in 1..GET_TRIES {
+            match self.get(scope, path).await {
+                Ok(got) => return Ok(got),
+                Err(_) => {
+                    tokio::time::sleep(wait).await;
+                    wait *= 2;
+                }
+            }
+        }
+        self.get(scope, path).await
     }
 
     /// Store `bytes` at `path` when the store's version is `if_match` (0: when it has none).

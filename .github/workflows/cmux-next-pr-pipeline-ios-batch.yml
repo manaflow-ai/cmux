@@ -45,6 +45,13 @@ env:
 
 jobs:
 
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-pr-pipeline-ios-batch
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # pr-pipeline.yml's ios job: every ios step but ios-kit-macos, on the Mac the controller grants, one iPhone simulator,
   # with its fleet pool steps (the kit's push run had them on every merge: kit-tests' sim-pool steps, then
   # kit-sim-pool).
@@ -67,6 +74,7 @@ jobs:
       id-token: write
       # ios-kit reads the `ios macos` job's verdict (scripts/ci/ios_macos_leg.py).
       actions: read
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -104,6 +112,18 @@ jobs:
       # owned_pool_rescue.py reads this step by name.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # GitHub 403s anonymous fetches from the office Macs' address; xcodebuild's SwiftPM clones send the job token.
       - name: Authenticate github.com fetches with the job token
         continue-on-error: true
@@ -249,6 +269,7 @@ jobs:
     permissions:
       contents: read
       id-token: write  # the route reads the repository and the commit from this job's OIDC token
+    needs: ci-infra-overlay
     steps:
       # ci/ for the route, scripts/ci for the fleet clients.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -283,6 +304,20 @@ jobs:
           else
             echo "ios-kit is not routed: no fleet build"
           fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.routed.outputs.yes == '1'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "steps.routed.outputs.yes == '1'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # Exit 0 is both tarballs: one <Target>.xctest per kit test target with the .xctestrun naming each, and the
       # platform's XCTest frameworks. Anything else hands nothing on.
       - name: Build the iOS simulator tests on the build fleet

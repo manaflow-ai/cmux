@@ -19,6 +19,7 @@ use super::super::VIEW_ATTACHMENT_LEASE_CAPABILITY;
 #[cfg(unix)]
 use super::super::agent_session_attach;
 use super::super::conversation_tabs_wire;
+use super::super::loopback_forward::REMOTE_EGRESS_CAPABILITY;
 use super::{ClientRegistry, ClientTransport, clamp_client_label};
 use crate::mux::ClientSizingIdentity;
 use crate::panic_free::RecoverPoison;
@@ -129,6 +130,7 @@ impl ClientRegistry {
                     || capability == CREATION_ATTEMPT_KEYS_CAPABILITY
                     || capability == CREATION_SELECTOR_FALLBACKS_CAPABILITY
                     || capability == LOOPBACK_FORWARD_CAPABILITY
+                    || capability == REMOTE_EGRESS_CAPABILITY
                     || browser_runtime_capability(capability)
                     || capability == TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY
                     || conversation_tabs_wire::negotiable(capability)
@@ -159,10 +161,14 @@ impl ClientRegistry {
                     // `restart` on the daemon-shutdown notice (disconnect.rs).
                     || capability == super::super::DAEMON_SHUTDOWN_RESTART_CAPABILITY
                     || capability == "cloud-mobile-chat-v1"
+                    // A paired phone's daemon lane, as the Mac's mobile host marks it
+                    // (`AcpmuxSocket::for_client`): its agent verbs reach acpmux as the phone.
+                    || capability == agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
                     // A phone opens a link a program asks for (server/phone_link.rs).
                     || capability == super::super::phone_link::CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SLIM_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
             let declared =
@@ -176,6 +182,9 @@ impl ClientRegistry {
                     super::super::tree_json::RowShape::Full
                 },
             );
+            record
+                .writer
+                .set_whole_list_capped(declared(super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY));
         }
         Ok((record.name.clone(), record.kind.clone()))
     }
@@ -211,6 +220,34 @@ impl ClientRegistry {
         }
         if identity.device_id.is_some() {
             current.device_id = identity.device_id;
+        }
+    }
+
+    /// The paired phone whose daemon lane `client` is: the device id it had when the Mac's
+    /// mobile host first declared [`PHONE_LANE_CAPABILITY`] on it ([`Self::note_phone_lane`]).
+    /// None for any other client.
+    ///
+    /// [`PHONE_LANE_CAPABILITY`]: agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
+    pub(crate) fn phone_lane_device(&self, client: u64) -> Option<String> {
+        let state = self.state.lock().recover_poison();
+        let record = state.clients.get(&client)?;
+        let lane = agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY;
+        if !record.capabilities.contains(lane) {
+            return None;
+        }
+        Some(record.phone_lane.clone().unwrap_or_default())
+    }
+
+    /// Records, once, the phone a daemon lane serves: the device id the connection had when it
+    /// first declared [`PHONE_LANE_CAPABILITY`]. A later `set-client-info` names no other phone.
+    ///
+    /// [`PHONE_LANE_CAPABILITY`]: agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
+    pub(in crate::server) fn note_phone_lane(&self, client: u64) {
+        let mut state = self.state.lock().recover_poison();
+        let Some(record) = state.clients.get_mut(&client) else { return };
+        let lane = agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY;
+        if record.phone_lane.is_none() && record.capabilities.contains(lane) {
+            record.phone_lane = Some(record.identity.device_id.clone().unwrap_or_default());
         }
     }
 

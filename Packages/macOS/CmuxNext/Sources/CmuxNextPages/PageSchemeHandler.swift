@@ -2,6 +2,7 @@ import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
+import CmuxNextFirstPartyPages
 
 /// Serves bundled pages under `cmux-page://<page id>/` (one origin per page). Only GET requests
 /// for files inside the page's own resource directory are answered; another host, an escaping

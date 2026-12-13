@@ -145,13 +145,14 @@ struct ImmersiveSystemSettingsHandoffTests {
         #expect(!snapshot.isCurrent(stage: .permissions, screenFrame: NSRect(x: 0, y: 0, width: 1512, height: 982)))
     }
 
-    /// Onboarding opens where the person is: the pointer's display, never the primary one by default.
-    @Test func onboardingOpensOnThePointersDisplay() {
+    /// Onboarding always opens on the user's main (primary) display regardless of pointer location.
+    @Test func onboardingOpensOnThePrimaryDisplay() {
         let builtIn = NSRect(x: 0, y: 0, width: 1512, height: 982)
         let studio = NSRect(x: 1512, y: -200, width: 3008, height: 1692)
-        #expect(OnboardingScreen.index(of: NSPoint(x: 2400, y: 600), in: [builtIn, studio]) == 1)
-        #expect(OnboardingScreen.index(of: NSPoint(x: 300, y: 300), in: [builtIn, studio]) == 0)
-        #expect(OnboardingScreen.index(of: NSPoint(x: -900, y: 300), in: [builtIn, studio]) == nil)
+        #expect(OnboardingScreen.primaryIndex(in: [builtIn, studio]) == 0)
+        #expect(OnboardingScreen.primaryIndex(in: [studio, builtIn]) == 1)
+        #expect(OnboardingScreen.primaryIndex(in: [studio]) == 0)
+        #expect(OnboardingScreen.primaryIndex(in: []) == nil)
     }
 
     // MARK: Every hand-off takes the route

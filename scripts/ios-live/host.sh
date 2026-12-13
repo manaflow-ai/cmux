@@ -92,7 +92,22 @@ set -euo pipefail
 # its app. The supervisor brings every free slot of the host up at the tip from the cache (fill_tick), so each slot's
 # iPhone runs the tip whether or not anyone took it. A swap still builds in the slot's own DerivedData; the warm keeper
 # keeps the first slots' DerivedData at the tip (state.json dd_base), and a take prefers such a slot.
-base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
+# On a Mac with a separate work volume (AWS Macs: /Volumes/ephemeral0, 1.7 TB, beside a 500 GB boot volume), a new
+# host's root goes there and ~/ios-live becomes a link to it, so every path that names ~/ios-live (the client's
+# ~/ios-live/bin/SHA/host.sh, the launchd plists' IOS_LIVE_ROOT) still works and df reads the work volume.
+# 2026-12-10: aws-m4pro-7's ~/ios-live held 207 GB (pairs 65, slots 141) on its boot volume at 12 GiB free, while
+# ephemeral0 had 345 GiB free; the disk cap held all three slots and the fleet worker declined every display step
+# on boot-volume disk. An existing ~/ios-live (a directory or a link) is kept as it is.
+# IOS_LIVE_WORK_VOLUME_DIRS: the candidates, the first writable one wins (empty: always ~/ios-live in place).
+ios_live_home_root() {
+  local d
+  if [[ -e "$HOME/ios-live" || -L "$HOME/ios-live" ]]; then echo "$HOME/ios-live"; return; fi
+  for d in ${IOS_LIVE_WORK_VOLUME_DIRS-/Volumes/ephemeral0/ios-live /Volumes/ephemeral0/cmux-ci/ios-live}; do
+    if mkdir -p "$d" 2>/dev/null && [[ -w "$d" ]] && ln -s "$d" "$HOME/ios-live" 2>/dev/null; then break; fi
+  done
+  echo "$HOME/ios-live"
+}
+base_root="${IOS_LIVE_ROOT:-$(ios_live_home_root)}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
 pair="${IOS_LIVE_PAIR:-}"
@@ -196,8 +211,15 @@ floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under
 # no warm build, whatever host list names it. IOS_LIVE_MEMBER_DIR names the directory (tests); only the directory's
 # existence is checked, which a non-root user can see.
 member_dir="${IOS_LIVE_MEMBER_DIR:-/Library/Application Support/cmux-controller-member}"
-member_host() { [[ -n "$member_dir" && -d "$member_dir" ]]; }
-member_refuse() { echo "ios-live: $(hostname -s): signing_only: a build controller member holds its secrets here; $1"; exit 3; }
+# IOS_LIVE_ROOT/no-slots: a host its operator took out of ios-live (it runs other work that needs its memory) is refused
+# the same way, with no root access needed to mark it, whatever host list still names it; a pool take moves on.
+no_slots_marker="$base_root/no-slots"
+member_host() { [[ -n "$member_dir" && -d "$member_dir" ]] || [[ -e "$no_slots_marker" ]]; }
+member_why() {
+  if [[ -e "$no_slots_marker" ]]; then echo "this host takes no ios-live work ($no_slots_marker)"
+  else echo "a build controller member holds its secrets here"; fi
+}
+member_refuse() { echo "ios-live: $(hostname -s): signing_only: $(member_why); $1"; exit 3; }
 
 # A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
 # the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
@@ -274,13 +296,34 @@ own_home() {
 tui_client_env() {
   [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
   scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
-  git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true  # at its gitlink, as _pair-mac-build
+  submodule_at_gitlink ghostty-next >&2 || return 0  # at its gitlink, as _pair-mac-build
   local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
   # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
   [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
   client="$( { [[ -x "$z" ]] && export ZIG="$z"; CMUX_FLEET_BUILD_TAG="${CMUX_FLEET_BUILD_TAG:-ios-live}" \
     nice -n 5 scripts/cmux-next/build-cmux-tui-client.sh --print-path; } | tail -n 1)" || return 0
   [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
+}
+# submodule_at_gitlink SUB: in a superproject (cwd), SUB checked out at the gitlink the index records, or a loud failure.
+# `git submodule update` can exit 0 and leave a submodule where it was: a pair (2026-12-12) kept ghostty-next at
+# eec9bac4 for three days while the tip's gitlink was 75b1fa09 (#78587); its FETCH_HEAD was from 12-04, the update
+# printed nothing, cmux-tui failed on GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM and reload.sh refused the dirty
+# "M ghostty-next" at every tip. So HEAD is compared with the gitlink, and a mismatch fetches the sha by name.
+submodule_at_gitlink() {
+  local sub="${1:?submodule_at_gitlink SUB}" want have
+  want="$(git ls-files -s -- "$sub" | awk '$1 == "160000" { print $2; exit }')"
+  [[ -n "$want" ]] || { echo "ios-live: $(pwd) records no gitlink for $sub" >&2; return 1; }
+  git submodule update --init --depth 1 "$sub" || echo "ios-live: git submodule update $sub failed; fetching ${want:0:12} by name" >&2
+  [[ -e "$sub/.git" ]] || { echo "ios-live: $sub is not checked out (no $sub/.git)" >&2; return 1; }
+  have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ "$have" == "$want" ]] && return 0
+  echo "ios-live: $sub is at ${have:0:12} after git submodule update, its gitlink is ${want:0:12}; fetching it by name" >&2
+  git -C "$sub" cat-file -e "$want^{commit}" 2>/dev/null \
+    || GIT_TERMINAL_PROMPT=0 git -C "$sub" fetch --no-recurse-submodules -q --depth 1 origin "$want" \
+    || { echo "ios-live: could not fetch ${want:0:12} into $sub" >&2; return 1; }
+  git -C "$sub" checkout -q --detach "$want" || { echo "ios-live: could not check out ${want:0:12} in $sub" >&2; return 1; }
+  have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ "$have" == "$want" ]] || { echo "ios-live: $sub is at ${have:0:12}, not its gitlink ${want:0:12}" >&2; return 1; }
 }
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 simctl() { pick_xcode; xcrun simctl --set "$sims" "$@"; }
@@ -446,7 +489,7 @@ pick_xcode() {
 }
 
 # sim_boot_and_wait SET UDID [BOOT_TIMEOUT_S] [WAIT_TIMEOUT_S]: serialize iOS simulator boots across
-# all callers on this host (ios-live and cmux-build-fleet CI steps share /tmp/cmux-ios-sim-boot.d).
+# all callers on this host (ios-live and cmux-build-fleet CI steps share CMUX_IOS_SIM_BOOT_LOCK_DIR, default "/tmp/cmux-ios-sim-boot.d").
 # A fresh iOS simulator boot spawns ~245 processes (~200 runnable simultaneously); 4-5 concurrent
 # boots on a 14-core Mac Mini drove load past 900 and stretched 15 s boots past 12 min
 # (14-core macOS simulator hosts, 2026-12-05). Releases once bootstatus -b returns.
@@ -2677,7 +2720,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       # and reload.sh refused the dirty "M ghostty-next", so the pair stayed at 665b4149 and missed #73957.
       # At the gitlink already, this fetches nothing.
       for sub in ghostty ghostty-next; do
-        git submodule update --init --depth 1 "$sub" || exit 1
+        submodule_at_gitlink "$sub" || exit 1
       done
       [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
       ./scripts/ensure-metal-toolchain.sh || exit 1

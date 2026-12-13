@@ -71,6 +71,10 @@ public struct ChiefConversationScreen: View {
         self.compose = compose
         self.focusesComposer = focusesComposer
         var options = options
+        // The system navigation bar carries Back (or Teams) and the "…" menu: a push or pop morphs
+        // them from the screen before into this one's and back, as Mail's and Conductor's bars do
+        // (Aziz, 2026-12-06). The header keeps the avatar and the name.
+        options.header.systemBar = true
         if root != nil {
             // Nothing to go back to: the leading circle opens the team drawer, as every tab root's does.
             options.header.leading = ChiefRootChrome.teamsButton
@@ -96,6 +100,9 @@ public struct ChiefConversationScreen: View {
     public var body: some View { screenBody.tracksFeatureUsage(.chat) }
 
     @ViewBuilder private var screenBody: some View {
+        #if DEBUG
+        let _ = ChiefBarTrace.mark("screen body root=\(root != nil)")
+        #endif
         ChiefConversationController(session: session, compose: compose, focusesComposer: focusesComposer, options: options, link: link,
                                     root: root, back: { if let root { root.openTeams() } else { dismiss() } }, openInfo: { showsInfo = true })
             // The conversation draws one store; a new backend (Try Again, a new link) makes a
@@ -116,8 +123,11 @@ public struct ChiefConversationScreen: View {
                         .ignoresSafeArea(edges: .top)
                 }
             }
-            .navigationBarOwned(.hidden)
-            .navigationBarBackButtonHidden()
+            // A failed turn: the app's top toast with Try Again, under the header as above.
+            .modifier(ChiefFailureToast(session: session))
+            .navigationBarOwned(.visible)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { barItems }
             .navigationDestination(isPresented: $showsInfo) {
                 // Message: back to the conversation with the keyboard up.
                 ChiefSettingsView(session: session) { [link] in
@@ -125,6 +135,83 @@ public struct ChiefConversationScreen: View {
                     showsInfo = false
                 }
             }
+    }
+}
+
+extension ChiefConversationScreen {
+    /// The navigation bar's items (``ConversationHeaderPresentation/systemBar``): Teams on the root
+    /// (a pushed conversation has the system Back), the avatar's tap target in the middle (the bar
+    /// takes the touches in its row, over the header's avatar), and the conversation's own "…".
+    @ToolbarContentBuilder var barItems: some ToolbarContent {
+        if let root {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: root.openTeams) {
+                    Label(String(localized: "mobile.chief.tab.teams", defaultValue: "Teams", bundle: .module),
+                          systemImage: ChiefRootChrome.teamsButton.symbol)
+                }
+                .accessibilityIdentifier("chief.teams")
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            // In the title's place, so the tab's title ("Chief") never shows over the avatar.
+            Color.clear
+                .frame(width: 80, height: 44)
+                .contentShape(.rect)
+                .onTapGesture { link.container?.presentSettings() }
+                .accessibilityHidden(true)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) {
+            // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
+            // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).
+            ChiefBarTrailing(link: link)
+                .frame(width: ChiefBarTrailing.width, height: 44)
+        }
+    }
+}
+
+/// The conversation's own trailing control (``ConversationViewController/headerTrailingControl``)
+/// as the bar's item: its menu, and the X of reply, edit and select, as in the header before. The
+/// screen's container may come after the bar asks for the item, so the host takes the control
+/// in as soon as both are in a window.
+struct ChiefBarTrailing: UIViewRepresentable {
+    let link: ChiefScreenLink
+
+    /// The item's width: the bar's glass around it is this plus 4 pt a side, a 44 pt circle.
+    static let width: CGFloat = 36
+
+    func makeUIView(context: Context) -> Host {
+        let host = Host()
+        host.link = link
+        return host
+    }
+
+    func updateUIView(_ host: Host, context: Context) {
+        host.link = link
+        host.adopt()
+    }
+
+    final class Host: UIView {
+        weak var link: ChiefScreenLink?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            adopt()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            adopt()
+            subviews.first?.frame = bounds
+        }
+
+        func adopt() {
+            guard let control = link?.container?.conversation.headerTrailingControl, control.superview !== self else { return }
+            control.removeFromSuperview()
+            control.frame = bounds
+            control.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(control)
+        }
     }
 }
 
@@ -200,7 +287,6 @@ extension ConversationPresentationOptions {
             // The header's trailing button is Chief's page menu (Invite to cmux, the zoom).
             trailingSymbol: ChiefPageMenu.symbol,
             header: ConversationHeaderPresentation(
-                scrollEdge: .system,
                 actionAccessibilityLabel: ChiefPageMenu.title,
                 avatarAccessibilityLabel: String(localized: "Chief"),
                 avatarAccessibilityHint: String(localized: "Opens Chief's settings")
@@ -308,6 +394,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     required init?(coder: NSCoder) { fatalError() }
 
     public override func viewDidLoad() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewDidLoad", since: benchOpenStart) }
+        #endif
         super.viewDidLoad()
         addChild(conversation)
         conversation.view.frame = view.bounds
@@ -316,7 +406,6 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         conversation.didMove(toParent: self)
         takeOverHeader()
         installQuestionBar()
-        installLiveBubble()
         // The header redraws only when the title changes; a new avatar from
         // the Mac (chief-profile-changed) redraws it in place.
         headerAvatar = chiefInitials
@@ -436,10 +525,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         let unavailable: Bool
         if case .unavailable? = session.barItem { unavailable = true } else { unavailable = false }
         let sends = session.acceptsSendsNow
-        // Found once (the store changes on every keystroke and stream chunk).
-        if gatedViews.spinner == nil { gatedViews.spinner = packageView("conversation.initialLoading") }
-        if gatedViews.record == nil { gatedViews.record = packageView("conversation.composer.record") as? UIControl }
-        if gatedViews.plus == nil { gatedViews.plus = packageView("conversation.composer.plus") as? UIControl }
+        // Found once (the store changes on every keystroke and stream chunk); looked for at
+        // once when what they show changes.
+        let gate = [unavailable, sends]
+        findGatedViews(now: gate != gatedViews.applied)
+        gatedViews.applied = gate
         gatedViews.spinner?.alpha = unavailable ? 0 : 1
         // Voice messages, photos, polls and Send Later clear and drop the same way before
         // Chief connects: off until it takes sends (the text field and its gated Send stay).
@@ -455,7 +545,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// Cloud Chief with the recent messages as context (``ChiefSources/askCloudChief(_:)``).
     private func askCloudChief() {
         let typed = composerTextView?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let mine = session.store.messages.last { $0.senderID == session.identity.meID }?.text ?? ""
+        let mine = session.store.newestLoaded.last { $0.senderID == session.identity.meID }?.text ?? ""
         let request = typed.isEmpty ? mine : typed
         guard !request.isEmpty else { return }
         Task { await ChiefSources.shared.askCloudChief(request) }
@@ -475,17 +565,42 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         weak var spinner: UIView?
         weak var record: UIControl?
         weak var plus: UIControl?
+        /// When the conversation's views were last searched for the ones still missing.
+        var searchedAt: CFTimeInterval?
+        /// The availability last applied to them (unavailable, takes sends).
+        var applied: [Bool] = []
     }
 
     private var gatedViews = GatedViews()
 
-    private func packageView(_ identifier: String) -> UIView? {
-        conversation.view.firstSubview { $0.accessibilityIdentifier == identifier }
+    /// One walk of the conversation's views for the gated ones still missing, at most once a
+    /// second. Until every one was found, each store change walked the whole tree again, every
+    /// cell on screen included, once per missing view: a tenth of the main thread's time in a
+    /// burst of messages (the Chief bench's samples), for a view this composer does not have.
+    private func findGatedViews(now isDue: Bool) {
+        if gatedViews.spinner != nil, gatedViews.record != nil, gatedViews.plus != nil { return }
+        // Before the screen shows, its views are still being made: every change looks.
+        let now = CACurrentMediaTime()
+        if !isDue, let searched = gatedViews.searchedAt, now - searched < 1 { return }
+        gatedViews.searchedAt = viewIfLoaded?.window == nil ? nil : now
+        var spinner = gatedViews.spinner, record = gatedViews.record, plus = gatedViews.plus
+        _ = conversation.view.firstSubview { view in
+            switch view.accessibilityIdentifier {
+            case "conversation.initialLoading": spinner = spinner ?? view
+            case "conversation.composer.record": record = record ?? view as? UIControl
+            case "conversation.composer.plus": plus = plus ?? view as? UIControl
+            default: break
+            }
+            return spinner != nil && record != nil && plus != nil
+        }
+        gatedViews.spinner = spinner
+        gatedViews.record = record
+        gatedViews.plus = plus
     }
 
     // MARK: Chief's questions
 
-    /// The bar under the header: a failed turn, Chief unavailable, the Mac away (``ChiefQuestionBar``).
+    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn is the app's top toast (``ChiefFailureToast``).
     lazy var questionBar: UIHostingController<ChiefQuestionBar> = {
         var bar = ChiefQuestionBar(session: session)
         bar.resized = { [weak self] in self?.view.setNeedsLayout() }
@@ -523,7 +638,14 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         UIView.animate(withDuration: duration) { band.alpha = alpha }
     }
 
+    /// Marks the header (and the bar under it) for the app's top toast (``TopBannerMarkView``): the
+    /// header's name hangs below the navigation bar, so a toast placed under the bar alone would
+    /// cover it. The shell's toast (a failed turn's, a workspace's) starts under the name instead,
+    /// where the root's own toast sits (``placeRootToast()``).
+    let toastMark = TopBannerMarkView()
+
     private func installQuestionBar() {
+        view.addSubview(toastMark)
         view.addSubview(topBand)
         addChild(questionBar)
         view.addSubview(questionBar.view)
@@ -568,69 +690,17 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         if abs(screenLink.toastTop - top) > 0.5 { screenLink.toastTop = top }
     }
 
+    /// The toast mark from the top of the screen down to the header's bottom, or the bar's under it.
+    private func layoutToastMark() {
+        let bar = slashCeilingBelowQuestionBar
+        let bottom = bar > 0 ? bar : conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: view).y
+        toastMark.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: max(0, bottom))
+    }
+
     /// The bottom of Chief's question bar while it shows, else 0: the `/` list stays below it.
     var slashCeilingBelowQuestionBar: CGFloat {
         let bar = questionBar.view.frame
         return bar.height > 0 && !questionBar.view.isHidden ? bar.maxY : 0
-    }
-
-    // MARK: Chief's streaming reply
-
-    /// The streaming reply bubble and status line (``ChiefLiveBubble``),
-    /// over the end of the transcript. Only the status line and its details
-    /// take touches (``ChiefLiveHitArea``); everywhere else the transcript
-    /// under it scrolls and takes long-presses as usual.
-    private let liveHitArea = ChiefLiveHitArea()
-    private lazy var liveBubble: UIHostingController<ChiefLiveBubble> = {
-        let host = UIHostingController(rootView: ChiefLiveBubble(session: session, hitArea: liveHitArea))
-        host.view.backgroundColor = .clear
-        host.sizingOptions = .intrinsicContentSize
-        host.view.translatesAutoresizingMaskIntoConstraints = false
-        return host
-    }()
-    private lazy var liveBubbleContainer: ChiefLivePassthroughView = {
-        let container = ChiefLivePassthroughView(hitArea: liveHitArea)
-        container.translatesAutoresizingMaskIntoConstraints = false
-        return container
-    }()
-    /// The bubble's bottom: on the composer once it is found, else the safe area.
-    private var liveBubbleBottom: NSLayoutConstraint?
-    private var liveBubbleOnComposer = false
-
-    private func installLiveBubble() {
-        view.addSubview(liveBubbleContainer)
-        addChild(liveBubble)
-        liveBubbleContainer.addSubview(liveBubble.view)
-        liveBubble.didMove(toParent: self)
-        NSLayoutConstraint.activate([
-            liveBubbleContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            liveBubbleContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            liveBubble.view.leadingAnchor.constraint(equalTo: liveBubbleContainer.leadingAnchor),
-            liveBubble.view.trailingAnchor.constraint(equalTo: liveBubbleContainer.trailingAnchor),
-            liveBubble.view.topAnchor.constraint(equalTo: liveBubbleContainer.topAnchor),
-            liveBubble.view.bottomAnchor.constraint(equalTo: liveBubbleContainer.bottomAnchor),
-        ])
-        anchorLiveBubble()
-    }
-
-    /// Pins the bubble just above the package's composer (found by its
-    /// accessibility marker), so it rides the keyboard with it. A package
-    /// that renames the marker leaves it above the bottom safe area.
-    private func anchorLiveBubble() {
-        guard !liveBubbleOnComposer, liveBubble.parent === self else { return }
-        let field = conversation.view.firstSubview { $0.accessibilityIdentifier == "conversation.composer.text" }
-        let bottom: NSLayoutConstraint
-        if let field {
-            bottom = liveBubbleContainer.bottomAnchor.constraint(equalTo: field.topAnchor, constant: -18)
-            liveBubbleOnComposer = true
-        } else if liveBubbleBottom == nil {
-            bottom = liveBubbleContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -72)
-        } else {
-            return
-        }
-        liveBubbleBottom?.isActive = false
-        bottom.isActive = true
-        liveBubbleBottom = bottom
     }
 
     private var headerAvatar: String?
@@ -690,6 +760,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }
 
     public override func viewIsAppearing(_ animated: Bool) {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewIsAppearing", since: benchOpenStart) }
+        #endif
         super.viewIsAppearing(animated)
         conversation.setBackUnreadCount(backUnreadCount)
         // The person's text size is final once the screen is in the window.
@@ -702,13 +776,95 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// Covered by a pushed page (Chief's info): its view stays in the window
     /// through the push, and the back swipes belong to the page on top.
     private var isCovered = false
+    #if DEBUG
+    private var barTraceLink: CADisplayLink?
+    private var barTraceFrames: [String] = []
+    private var barTraceCount = 0
+    #endif
 
     public override func viewWillAppear(_ animated: Bool) {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open chief viewWillAppear", since: benchOpenStart) }
+        #endif
         super.viewWillAppear(animated)
+        #if DEBUG
+        if let navigation = navigationController, navigation.transitionCoordinator != nil {
+            ChiefBarTrace.watch(navigation, "willAppear root=\(root != nil)")
+        }
+        #endif
         isCovered = false
         restoreCarriedComposer()
         session.unsentTextSink = self
+        #if DEBUG
+        if Self.probesTabBar, root != nil { traceBarOnAppear() }
+        #endif
     }
+
+    #if DEBUG
+    /// UI tests only (`-cmux-mobile-tabbar-probe`): where the bar's "…" and the header's name are on
+    /// each frame for half a second after the root appears (a tab switch to Chief, the launch), with
+    /// the bar's frame and the stack's top safe area, in `chief.root.barTrace`. On the base the
+    /// bar's items came in a bar's height low and rose into place (Aziz, 2026-12-10).
+    private func traceBarOnAppear() {
+        barTraceLink?.invalidate()
+        barTraceFrames = []
+        let link = CADisplayLink(target: BarTraceTarget(self), selector: #selector(BarTraceTarget.tick))
+        link.add(to: .main, forMode: .common)
+        barTraceLink = link
+    }
+
+    fileprivate func sampleBar() {
+        guard let window = view.window else {
+            // Not in the window yet (the frame before a tab's view is put back): a dash.
+            barTraceFrames.append("-")
+            if barTraceFrames.count >= 40 { finishBarTrace() }
+            return
+        }
+        let bar = navigationController?.navigationBar
+        let more = bar.flatMap { Self.firstSubview(of: $0) { $0 is ChiefBarTrailing.Host } }
+        // On screen (presentation layers: an animation's frame now), and the model's "…" for contrast.
+        let windowLayer = window.layer.presentation() ?? window.layer
+        func shown(_ view: UIView?) -> Int {
+            guard let view else { return -1 }
+            let layer = view.layer.presentation() ?? view.layer
+            return Int(layer.convert(layer.bounds, to: windowLayer).minY.rounded())
+        }
+        let modelMore = more.map { Int($0.convert($0.bounds, to: nil).minY.rounded()) } ?? -1
+        let name = Int(conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: nil).y.rounded())
+        let navTop = Int(navigationController?.view.safeAreaInsets.top ?? -1)
+        let hidden = bar?.isHidden == true || navigationController?.isNavigationBarHidden == true ? "h" : ""
+        barTraceFrames.append("\(shown(more))/\(shown(bar))/\(modelMore)/\(name)/\(navTop)\(hidden)")
+        if barTraceFrames.count >= 40 { finishBarTrace() }
+    }
+
+    private func finishBarTrace() {
+        barTraceLink?.invalidate()
+        barTraceLink = nil
+        barTraceCount += 1
+        barTraceProbe.accessibilityValue = "#\(barTraceCount) " + barTraceFrames.joined(separator: " ")
+    }
+
+    private static func firstSubview(of view: UIView, where match: (UIView) -> Bool) -> UIView? {
+        for sub in view.subviews {
+            if match(sub) { return sub }
+            if let found = firstSubview(of: sub, where: match) { return found }
+        }
+        return nil
+    }
+
+    /// "moreY/barY/modelMoreY/headerBottom/stackSafeTop[h]" per frame (window points; the first two
+    /// as drawn), h when the bar is hidden.
+    private lazy var barTraceProbe: UIView = {
+        let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "chief.root.barTrace"
+        probe.accessibilityLabel = "Bar trace"
+        view.addSubview(probe)
+        return probe
+    }()
+    #endif
 
     // MARK: Composer across screens and app switches
 
@@ -780,15 +936,38 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     public override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         clearTabBar()
+        liftOverBar()
+    }
+
+    /// The navigation bar shows over the header's top row (``ConversationHeaderPresentation/systemBar``):
+    /// the header rises by the bar's height (``ConversationViewController/headerLift``), so the
+    /// avatar and name sit on the bar's row, between its Teams (or Back) and "…", as they sat
+    /// between the header's own circles.
+    private func liftOverBar() {
+        guard conversation.isViewLoaded, let window = view.window else { return }
+        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top)
+    }
+
+    /// The bar's height over the header: this container's top safe area past the window's (the
+    /// status bar's bottom). Taken off the conversation's own safe area with a negative top
+    /// `additionalSafeAreaInsets` before, it never moved: UIKit keeps a child's safe area at least
+    /// its parent's, and the header sat a bar lower, under Teams and "…" (2026-12-10).
+    static func barLift(shownTop: CGFloat, windowTop: CGFloat) -> CGFloat {
+        max(0, shownTop - windowTop)
     }
 
     public override func viewDidLayoutSubviews() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("chief viewDidLayoutSubviews", since: benchOpenStart) }
+        #endif
         super.viewDidLayoutSubviews()
         clearTabBar()
+        liftOverBar()
         if view.window != nil, !isCovered { enableEdgePop() }
         layoutQuestionBar()
         placeRootToast()
-        anchorLiveBubble()
+        layoutToastMark()
         // The keyboard moved the field: the list follows it.
         if !slashSuggestions.isHidden { updateSlashSuggestions() }
     }
@@ -824,7 +1003,8 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barFrame.map { "\(Int($0.minY))" } ?? "-") "
             + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height)) width=\(Int(content.bounds.width)) "
             + "bar=\(barFrame.map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height))" } ?? "-") "
-            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right))"
+            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right)) "
+            + "top=\(Int(view.window?.safeAreaInsets.top ?? -1)),\(Int(view.safeAreaInsets.top)),\(Int(conversation.headerLift))"
         #endif
     }
 
@@ -978,6 +1158,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        #if DEBUG
+        if let navigation = navigationController { ChiefBarTrace.watch(navigation, "willDisappear root=\(root != nil)") }
+        #endif
         isCovered = true
         if session.unsentTextSink === self { session.unsentTextSink = nil }
         // Unsent text goes with the session to the next screen (it reads it
@@ -1139,4 +1322,13 @@ extension ChiefConversationContainer: ChiefUnsentTextSink {
         return true
     }
 }
+
+#if DEBUG
+/// The bar trace's display link target, weak to its container (a link holds its target).
+private final class BarTraceTarget: NSObject {
+    weak var container: ChiefConversationContainer?
+    init(_ container: ChiefConversationContainer) { self.container = container }
+    @MainActor @objc func tick() { container?.sampleBar() }
+}
+#endif
 #endif
