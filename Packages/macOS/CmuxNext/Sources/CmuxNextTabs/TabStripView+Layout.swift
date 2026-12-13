@@ -37,7 +37,7 @@ extension TabStripView {
     /// goes when its own move ends (its pane's width changed while it closed).
     func relayout(animated: Bool, added: Set<TabID> = [], growsAdded: Bool = false, token: MotionTween? = nil, keepsSelectedInView: Bool = false,
                   keepsClosing: Bool = false) {
-        let grows = growsAdded
+        let grows = growsAdded, previousResult = result
         rowPasses.layouts &+= 1
         result = TabLayoutEngine.layout(
             items: layoutItems(),
@@ -99,7 +99,7 @@ extension TabStripView {
         if keepsSelectedInView, drag == nil, let slot = model.selectedID.flatMap({ result.slot($0) }) {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
                                                 margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
-        }
+        } else { revealAddedBackgroundTabIfNeeded(added: added, previousResult: previousResult, mappingBefore: mappingBefore) }
         // No motion (not animated, a tab there at once, a window with no screen): a closing tab's room is
         // already given away, so it goes now too, one consistent frame.
         if move == nil, !keepsClosing { for id in dying { removeTab(id) } }
@@ -164,18 +164,14 @@ extension TabStripView {
     /// clips that only that motion needed come off.
     func moveEnded(_ generation: Int) {
         movesInFlight.remove(generation)
-        if movesInFlight.isEmpty, !stillWaiters.isEmpty {
-            let waiting = stillWaiters
-            stillWaiters.removeAll()
-            waiting.forEach { $0() }
-        }
-        let now = CACurrentMediaTime()
-        // The move that ends last carries it; a little slack for the completion's own frame.
-        for id in dying where (goesAt[id] ?? .infinity) <= now + 0.02 { removeTab(id) }
-        // A tab's parts at rest again: placed, the parts they no longer need removed.
+        let now = CACurrentMediaTime(), allEnded = movesInFlight.isEmpty
+        // The move that ends last carries it (slack for completion's frame); when none remain in flight, retire any left.
+        for id in dying where allEnded || (goesAt[id] ?? .infinity) <= now + 0.02 { removeTab(id) }
         for cell in cells.values where (cell.innerPath?.end ?? .infinity) <= now + 0.02 { cell.layoutLayers() }
-        // Masks whose path ended come off (or stay, exact, for what still moves).
-        if occlusionEnds.values.contains(where: { $0 <= now + 0.02 }) { updateOcclusion(settle: 0.02) }
+        if !occlusionEnds.isEmpty, allEnded || occlusionEnds.values.contains(where: { $0 <= now + 0.02 }) { updateOcclusion(settle: 0.02) }
+        if allEnded, !stillWaiters.isEmpty {
+            let waiting = stillWaiters; stillWaiters.removeAll(); waiting.forEach { $0() }
+        }
         if movesInFlight.isEmpty { reportCornerLead() }
     }
 
@@ -237,8 +233,8 @@ extension TabStripView {
     /// the change did not move goes when this change ends.
     func noteClosing(_ id: TabID, moved: Bool, move: TabStripMove) {
         guard dying.contains(id) else { return }
-        // A reveal's spring only scrolls it (it may be cut short by a wheel): the close decides when it goes.
-        let end = CACurrentMediaTime() + (moved && !move.isScroll ? move.duration(closing: id.chipGroupID == nil) : 0)
+        // A reveal's spring only scrolls it; anchor to `move.begin` (the CA start time) so slow relayouts never drift `goesAt`.
+        let end = move.begin + (moved && !move.isScroll ? move.duration(closing: id.chipGroupID == nil) : 0)
         goesAt[id] = max(goesAt[id] ?? 0, end)
     }
 

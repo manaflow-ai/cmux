@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -172,6 +173,35 @@ START_SECONDS = 180
 # tests failed. 450 s is the p90 of the 28 shards that finished in that run and in tip run 41675021587 (32-867 s,
 # median 108 s). A shard with less than this left is spilled to the next step instead of started.
 SHARD_FLOOR_SECONDS = 450
+# How long past the deadline a shard may still run before the pass ends it. Each shard's wrapper gets the time left
+# as its own whole-run limit, but its sampling and report run after that, and a helper that ignores TERM never ends:
+# the deadline was only read between shards, so in run 48967827800 (job 150616195132) one shard held the broad pass
+# 40 m 32 s, into the step's 40-minute timeout, the step was killed before it wrote the spill file, and the spilled
+# step reran nothing. The broad pass's 2,280 s deadline plus this stays inside its 2,400 s step timeout.
+KILL_GRACE_SECONDS = 60
+# After TERM, how long a shard's process group gets before KILL.
+TERM_SECONDS = 5
+
+
+def end_group(proc: subprocess.Popen) -> None:
+    """Ends a shard's whole process group (its wrapper, `swift test` and the test helper): TERM, then KILL."""
+    for sig, wait in ((signal.SIGTERM, TERM_SECONDS), (signal.SIGKILL, TERM_SECONDS)):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            proc.wait(timeout=wait)
+            # The group can outlive its leader (a `sleep` or helper the wrapper started): KILL it too.
+            if sig == signal.SIGTERM:
+                continue
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+class Ended(Exception):
+    """The step ended the pass (its timeout or a cancel signalled it)."""
 
 
 def starting(item: tuple) -> bool:
@@ -190,13 +220,55 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
     """Runs every shard, at most `at_once` at a time, largest first. Each shard's hang limit is the time left to
     `deadline` when it starts. With SPILL, a shard with less than SHARD_FLOOR_SECONDS left is written there for the
     `spilled` step instead of started; without it (the spilled step itself) a shard with less than a minute left
-    still starts, so its stacks are sampled."""
+    still starts, so its stacks are sampled.
+
+    A shard still running KILL_GRACE_SECONDS past the deadline is ended (its process group) and, with SPILL, written
+    there for the next step; without it, it fails. A TERM or INT to the pass ends every shard and writes the running
+    and unstarted ones to SPILL, so the spill file exists however the step ends."""
     pending = list(shards)
     spilled: list[dict] = []
     running: list[tuple[dict, subprocess.Popen, Path, float]] = []
     failed: list[str] = []
     rows: list[str] = []
     retried: set[str] = set()
+
+    def ended(signum, _frame):
+        raise Ended(signum)
+
+    previous = {}
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            previous[sig] = signal.signal(sig, ended)
+        except ValueError:  # not the main thread: no handler, the step's signal ends the pass as before
+            pass
+    try:
+        status = _run(pending, spilled, running, failed, rows, retried, at_once, wrapper, extra, deadline, spill)
+    except Ended as signum:
+        print(f"the pass was signalled ({signum}): ending {len(running)} running shards; "
+              f"{len(running) + len(pending)} go to the spill file", flush=True)
+        for shard, proc, _, _ in running:
+            end_group(proc)
+            spilled.append(shard)
+        spilled.extend(pending)
+        status = 143
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if spill is not None:
+        # Written even when empty, so the next step tells "nothing spilled" from "this step never got here".
+        spill.write_text(json.dumps({"width": at_once, "extra": extra, "shards": spilled,
+                                     "tree": os.environ.get("CMUX_NEXT_TUI_TREE_PATH", "")}, indent=2))
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write(f"### Swift test shards ({at_once} at once)\n\n| shard | tests | seconds | exit |\n| --- | --- | --- | --- |\n")
+            out.write("\n".join(rows) + "\n")
+            out.write("".join(f"| {shard['name']} | {shard['tests']} | spilled | |\n" for shard in spilled) + "\n")
+    return status
+
+
+def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[str], rows: list[str],
+         retried: set[str], at_once: int, wrapper: str, extra: list[str], deadline: float,
+         spill: Path | None) -> int:
     with tempfile.TemporaryDirectory(prefix="swift-test-shards-", dir=os.environ.get("RUNNER_TEMP")) as tmp:
         while pending or running:
             # One SwiftPM start at a time: each `swift test` opens .build/build.db before it runs the test
@@ -214,10 +286,30 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
                 skips = [arg for pattern in shard.get("skip", []) for arg in ("--skip", pattern)]
                 args = [wrapper, "--skip-build", "--ignore-lock", "--filter", shard["filter"], *skips, *extra]
                 with log.open("w") as out:
-                    proc = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, env=env)
+                    # Its own process group, so the deadline ends the wrapper and everything under it.
+                    proc = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, env=env, start_new_session=True)
                 running.append((shard, proc, log, time.time()))
                 print(f"started {shard['name']} (~{shard['tests']} tests): {shard['filter']}", flush=True)
             time.sleep(1)
+            if time.time() >= deadline + KILL_GRACE_SECONDS:
+                for item in [r for r in running if r[1].poll() is None]:
+                    shard, proc, log, began = item
+                    end_group(proc)
+                    running.remove(item)
+                    seconds = time.time() - began
+                    print(f"::group::{shard['name']}: still running {KILL_GRACE_SECONDS} s past the deadline after "
+                          f"{seconds:.0f} s; ended", flush=True)
+                    sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
+                    print("::endgroup::", flush=True)
+                    rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | ended at the deadline |")
+                    if spill is not None:
+                        spilled.append(shard)
+                        print(f"::warning title=cmux-next swift test shard past the deadline::{shard['name']} ran "
+                              f"{seconds:.0f} s, past the pass deadline; it runs again in the next step", flush=True)
+                    else:
+                        failed.append(shard["name"])
+                        print(f"::error title=cmux-next swift test shard past the deadline::{shard['name']} ran "
+                              f"{seconds:.0f} s, past the step deadline: {shard['filter']}", flush=True)
             for item in [r for r in running if r[1].poll() is not None]:
                 shard, proc, log, began = item
                 running.remove(item)
@@ -244,15 +336,6 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
                     failed.append(shard["name"])
                     print(f"::error title=cmux-next swift test shard red::{shard['name']} exited {proc.returncode}: "
                           f"{shard['filter']}", flush=True)
-    if spill is not None:
-        # Written even when empty, so the next step tells "nothing spilled" from "this step never got here".
-        spill.write_text(json.dumps({"width": at_once, "extra": extra, "shards": spilled,
-                                     "tree": os.environ.get("CMUX_NEXT_TUI_TREE_PATH", "")}, indent=2))
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary, "a", encoding="utf-8") as out:
-            out.write(f"### Swift test shards ({at_once} at once)\n\n| shard | tests | seconds | exit |\n| --- | --- | --- | --- |\n")
-            out.write("\n".join(rows) + "\n")
-            out.write("".join(f"| {shard['name']} | {shard['tests']} | spilled | |\n" for shard in spilled) + "\n")
     return 1 if failed else 0
 
 
