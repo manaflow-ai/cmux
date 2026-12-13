@@ -1423,8 +1423,6 @@ jobs:
           git diff --binary --ignore-submodules=all -- . ':(exclude)scripts/ci' > "$out/cargo.patch"
           git diff --stat --ignore-submodules=all -- . ':(exclude)scripts/ci' | tail -1
 
-      # keep=true is a pool miss: record keeps this job's tree for the next job (linked is only a hit). Gated on
-      # linked alone, a pool miss never kept anything, so every later job missed too (job 150724571548).
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled() && steps.warm.outputs.linked == 'true'"
         timeout-minutes: 5
@@ -1433,6 +1431,8 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      # keep=true is a pool miss: record keeps this job's tree for the next job (linked is only a hit). Gated on
+      # linked alone, a pool miss never kept anything, so every later job missed too (job 150724571548).
       - name: Record this runner's warm cargo target
         if: ${{ !cancelled() && (steps.warm.outputs.linked == 'true' || steps.warm.outputs.keep == 'true') }}
         continue-on-error: true
