@@ -6723,6 +6723,8 @@ jobs:
       deployment: false
     runs-on: *nightly-control-runner
     timeout-minutes: 8
+    env:
+      GH_HTTP_DEADLINE_S: "90"
     permissions:
       actions: read
       contents: read
@@ -7492,6 +7494,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
       # Why: 2026-12-13-nightly-next-one-join-size-budget.md
+      # Why: 2026-12-13-nightly-next-one-l7510.md
       - name: Finish the bundle size budget before the stray-process check
         if: ${{ !cancelled() && !env.LEFT_SLOT }}
         continue-on-error: true
