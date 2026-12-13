@@ -140,6 +140,18 @@ def _manifest_has_chatmux_target(manifest: dict[str, Any], target: str) -> bool:
     )
 
 
+def _manifests_have_targets(get: FetchJson, targets: tuple[str, ...]) -> bool:
+    for prefix, has_target in (
+        ("cmux-tui", _manifest_has_tui_target),
+        ("cmux-relay", _manifest_has_relay_target),
+        ("chatmux-relay", _manifest_has_chatmux_target),
+    ):
+        manifest = get(prefix)
+        if not manifest or not all(has_target(manifest, target) for target in targets):
+            return False
+    return True
+
+
 def commit_has_targets(
     commit: str,
     manifest_name: str,
@@ -160,16 +172,7 @@ def commit_has_targets(
             cache[key] = fetch_json(f"{base_url}/{prefix}/{commit}/{manifest_name}?rc-reuse={run_id}")
         return cache[key]
 
-    tui = get("cmux-tui")
-    if not tui or not all(_manifest_has_tui_target(tui, t) for t in targets):
-        return False
-    relay = get("cmux-relay")
-    if not relay or not all(_manifest_has_relay_target(relay, t) for t in targets):
-        return False
-    chatmux = get("chatmux-relay")
-    if not chatmux or not all(_manifest_has_chatmux_target(chatmux, t) for t in targets):
-        return False
-    return True
+    return _manifests_have_targets(get, targets)
 
 
 def inspect_rc_reuse(
@@ -196,12 +199,18 @@ def inspect_rc_reuse(
     base = base_url.rstrip("/")
     cache: dict[tuple[str, str, str], dict[str, Any] | None] = {}
 
+    def exact_has_targets(manifest_name: str, targets: tuple[str, ...]) -> bool:
+        return commit_has_targets(
+            sha, manifest_name, targets, base_url=base, run_id=run_id, fetch_json=fetch_json, cache=cache
+        )
+
     commit_manifest = fetch_json(f"{base}/cmux-tui/{sha}/manifest.json?preflight={run_id}-commit")
     cache[("cmux-tui", sha, "manifest.json")] = commit_manifest
     if commit_manifest is not None:
+        if not exact_has_targets("manifest.json", BASE_TARGETS):
+            return out
         out["commit_manifest_ready"] = "true"
-        bins = commit_manifest.get("binaries") or {}
-        if isinstance(bins, dict) and _is_hex64(bins.get("cmux-tui-x86_64-apple-darwin")):
+        if exact_has_targets("manifest.json", (INTEL_TARGET,)):
             out["commit_manifest_has_x86_64"] = "true"
             out["rc_build_mode"] = "skip"
             return out
@@ -210,12 +219,10 @@ def inspect_rc_reuse(
         out["rc_supplement_manifest"] = "true"
         supp_manifest = fetch_json(f"{base}/cmux-tui/{sha}/manifest-universal.json?preflight={run_id}-commit-univ")
         cache[("cmux-tui", sha, "manifest-universal.json")] = supp_manifest
-        if supp_manifest is not None:
-            supp_bins = supp_manifest.get("binaries") or {}
-            if isinstance(supp_bins, dict) and _is_hex64(supp_bins.get("cmux-tui-x86_64-apple-darwin")):
-                out["commit_manifest_has_x86_64"] = "true"
-                out["rc_build_mode"] = "skip"
-                return out
+        if exact_has_targets("manifest-universal.json", ALL_TARGETS):
+            out["commit_manifest_has_x86_64"] = "true"
+            out["rc_build_mode"] = "skip"
+            return out
 
     # Check if a previous universal run already published tree/$KEY/universal.json.
     univ_commit = ""
@@ -234,21 +241,17 @@ def inspect_rc_reuse(
     if out["rc_supplement_manifest"] == "true":
         # When supplementing an existing arm64-only commit prefix, base (arm64 + Linux) MUST come
         # from sha itself so manifest-universal.json matches the bytes already at cmux-tui/$sha/.
-        if commit_has_targets(sha, "manifest.json", BASE_TARGETS, base_url=base, run_id=run_id, fetch_json=fetch_json, cache=cache):
-            if univ_commit and commit_has_targets(
-                univ_commit, univ_manifest, (INTEL_TARGET,), base_url=base, run_id=run_id, fetch_json=fetch_json, cache=cache
-            ):
-                out["rc_build_mode"] = "reuse-universal"
-                out["rc_reuse_commit"] = sha
-                out["rc_reuse_manifest"] = "manifest.json"
-                out["rc_reuse_x86_64_commit"] = univ_commit
-                out["rc_reuse_x86_64_manifest"] = univ_manifest
-                return out
-            out["rc_build_mode"] = "x86_64-only"
-            out["rc_target_set"] = "macos-x86_64"
-            out["rc_reuse_commit"] = sha
-            out["rc_reuse_manifest"] = "manifest.json"
+        out["rc_reuse_commit"] = sha
+        out["rc_reuse_manifest"] = "manifest.json"
+        if univ_commit and commit_has_targets(
+            univ_commit, univ_manifest, (INTEL_TARGET,), base_url=base, run_id=run_id, fetch_json=fetch_json, cache=cache
+        ):
+            out["rc_build_mode"] = "reuse-universal"
+            out["rc_reuse_x86_64_commit"] = univ_commit
+            out["rc_reuse_x86_64_manifest"] = univ_manifest
             return out
+        out["rc_build_mode"] = "x86_64-only"
+        out["rc_target_set"] = "macos-x86_64"
         return out
 
     if not tree_ready or not _is_hex40(tree_key):
@@ -463,15 +466,9 @@ def detect_supplement_r2(
                 raise RuntimeError(f"{prefix}/{sha}/manifest.json on R2 is not a JSON object")
             manifests[prefix] = data
 
-        if not all(_manifest_has_tui_target(manifests["cmux-tui"], target) for target in BASE_TARGETS):
+        if not _manifests_have_targets(manifests.get, BASE_TARGETS):
             return {"supplement": "false", "manifest_name": "manifest.json"}
-        if not all(_manifest_has_relay_target(manifests["cmux-relay"], target) for target in BASE_TARGETS):
-            return {"supplement": "false", "manifest_name": "manifest.json"}
-        if not all(_manifest_has_chatmux_target(manifests["chatmux-relay"], target) for target in BASE_TARGETS):
-            return {"supplement": "false", "manifest_name": "manifest.json"}
-
-        bins = manifests["cmux-tui"].get("binaries")
-        if isinstance(bins, dict) and _is_hex64(bins.get("cmux-tui-x86_64-apple-darwin")):
+        if _manifests_have_targets(manifests.get, (INTEL_TARGET,)):
             return {"supplement": "false", "manifest_name": "manifest.json"}
         return {"supplement": "true", "manifest_name": "manifest-universal.json"}
 

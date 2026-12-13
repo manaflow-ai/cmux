@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,6 +156,64 @@ class TestRcTuiReuseInspect(unittest.TestCase):
         self.assertEqual(out["commit_manifest_has_x86_64"], "true")
         self.assertEqual(out["rc_build_mode"], "skip")
 
+    def test_only_complete_base_sets_enable_supplement_at_both_stages(self) -> None:
+        manifests = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.BASE_TARGETS)
+        for mask in range(8):
+            store = {url: doc for index, (url, doc) in enumerate(manifests.items()) if mask & (1 << index)}
+            with self.subTest(present=list(store)):
+                self._check_base_set(store, complete=mask == 7)
+
+        for url in manifests:
+            with self.subTest(missing_target=url):
+                store = dict(manifests)
+                store[url] = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.BASE_TARGETS[:-1])[url]
+                self._check_base_set(store, complete=False)
+
+    def _check_base_set(self, store: dict[str, dict], *, complete: bool) -> None:
+        def download(uploader, endpoint_url, bucket, key, dest):
+            doc = store.get(f"https://files.cmux.com/{key}")
+            if doc is None:
+                return 22
+            dest.write_text(json.dumps(doc), encoding="utf-8")
+            return 0
+
+        out = rc_tui_reuse.inspect_rc_reuse(
+            tree_key=self.TREE_KEY, sha=self.RC_SHA, tree_ready=True, fetch_json=self._fetcher(store)
+        )
+        expected = "true" if complete else "false"
+        self.assertEqual(out["commit_manifest_ready"], expected)
+        self.assertEqual(out["rc_supplement_manifest"], expected)
+        self.assertEqual(out["rc_build_mode"], "x86_64-only" if complete else "full")
+        with mock.patch.object(rc_tui_reuse, "_r2_download", side_effect=download):
+            detected = rc_tui_reuse.detect_supplement_r2(
+                uploader=Path("unused"), endpoint_url="https://r2.invalid", bucket="cmux-binaries", sha=self.RC_SHA
+            )
+        self.assertEqual(detected["supplement"], expected)
+        self.assertEqual(detected["manifest_name"], "manifest-universal.json" if complete else "manifest.json")
+
+    def test_skip_requires_every_universal_prefix_and_intel_target(self) -> None:
+        for name in ("manifest.json", "manifest-universal.json"):
+            base = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.BASE_TARGETS) if name != "manifest.json" else {}
+            universal = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.ALL_TARGETS, manifest_name=name)
+            for url in universal:
+                for missing in ("prefix", "intel", None):
+                    with self.subTest(name=name, url=url, missing=missing):
+                        store = {**base, **universal}
+                        if missing == "prefix":
+                            del store[url]
+                        elif missing == "intel":
+                            store[url] = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.BASE_TARGETS, manifest_name=name)[url]
+                        out = rc_tui_reuse.inspect_rc_reuse(
+                            tree_key=self.TREE_KEY, sha=self.RC_SHA, tree_ready=True, fetch_json=self._fetcher(store)
+                        )
+                        self.assertEqual(out["commit_manifest_has_x86_64"], "false" if missing else "true")
+                        if not missing:
+                            self.assertEqual(out["rc_build_mode"], "skip")
+                        elif missing == "prefix" and not base:
+                            self.assertEqual(out["rc_build_mode"], "full")
+                        else:
+                            self.assertEqual(out["rc_build_mode"], "x86_64-only")
+
 
 class TestRcTuiReuseR2Helpers(unittest.TestCase):
     def _make_fake_uploader(self, tmp: Path, bucket_dir: Path) -> Path:
@@ -223,22 +283,6 @@ sys.exit(2)
                 uploader=uploader, endpoint_url="https://r2.invalid", bucket="cmux-binaries", sha=base_commit
             )
             self.assertEqual(det, {"supplement": "true", "manifest_name": "manifest-universal.json"})
-
-            # A cancelled publisher may leave only cmux-tui/ written. Do not
-            # enter supplement mode until all three reusable prefixes exist.
-            partial_bucket = tmp / "partial-r2"
-            partial_uploader = self._make_fake_uploader(tmp / "partial", partial_bucket)
-            partial_manifest = partial_bucket / f"cmux-tui/{base_commit}/manifest.json"
-            partial_manifest.parent.mkdir(parents=True, exist_ok=True)
-            cmux_tui_manifest_url = f"https://files.cmux.com/cmux-tui/{base_commit}/manifest.json"
-            partial_manifest.write_text(json.dumps(manifests[cmux_tui_manifest_url]), encoding="utf-8")
-            det = rc_tui_reuse.detect_supplement_r2(
-                uploader=partial_uploader,
-                endpoint_url="https://r2.invalid",
-                bucket="cmux-binaries",
-                sha=base_commit,
-            )
-            self.assertEqual(det, {"supplement": "false", "manifest_name": "manifest.json"})
 
             # Pre-populate freshly built x86_64 binary in assets/cmux-tui and ensure fetch_reused keeps it.
             assets = tmp / "assets"
