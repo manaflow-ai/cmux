@@ -7811,7 +7811,7 @@ a.cv-sha:focus-visible {
   box-sizing: border-box;
   padding: 4px 4px 4px var(--ds-space-3);
   border-radius: calc(var(--ds-radius-control) + 4px);
-  box-shadow: var(--ui-popup-shadow, 0 4px 16px rgb(0 0 0 / 25%));
+  box-shadow: var(--ui-popup-shadow, var(--elevation-2));
 }
 .acpmux-image-lightbox .acpmux-image-viewer-title {
   flex: 0 1 auto;

@@ -60,7 +60,7 @@
     "_acpmux/models": {"params": ["refresh", "localOnly"]},
     "_acpmux/status": {"params": []},
     "_acpmux/peers": {"params": []},
-    "_acpmux/perf": {"params": ["op", "after", "limit", "waitMs", "page", "windowMs", "spans", "renders", "frames", "layoutShifts", "bytes", "bucketMs", "gaps"]},
+    "_acpmux/perf": {"params": ["op", "after", "limit", "waitMs", "page", "windowMs", "spans", "renders", "frames", "layoutShifts", "bytes", "bucketMs", "gaps", "painter"]},
     "_acpmux/host_overload": {"params": []},
     "_acpmux/trace/spans": {"params": ["process", "pid", "spans"]},
     "_acpmux/trace/status": {"params": []},
