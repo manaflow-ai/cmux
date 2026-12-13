@@ -83,6 +83,32 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
                          ["action-menus", "menu-bar"])
 
+    def test_the_palette_module_shoots_its_commands_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteListView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/Localizable.xcstrings"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["palette-commands"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["palette-commands"], "cmux-ui-palette")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiPaletteHost/UiPaletteHostMain.swift"])["swift"],
+                         ["palette-commands"])
+
+    def test_the_terminal_module_shoots_its_chrome_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalHostView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalUiScene.swift"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["terminal-chrome"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["terminal-chrome"], "cmux-ui-terminal")
+        self.assertEqual(w.HEAVY_HOST_SOURCES["UiTerminalHost"], ("terminal-chrome",))
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiTerminalHost/UiTerminalHostMain.swift"])["swift"],
+                         ["terminal-chrome"])
+
+    def test_agent_pane_native_variants_share_the_agent_pane_host(self):
+        self.assertEqual(w.HEAVY_SCENES["agentpane-header"], "cmux-ui-agentpane")
+        self.assertEqual(w.HEAVY_SCENES["agentpane-placement"], "cmux-ui-agentpane")
+        self.assertEqual(w.HEAVY_SCENES["agentpane-permission"], "cmux-ui-agentpane")
+        self.assertEqual(w.plan(["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift"])["swift"],
+                         ["agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"])
+
     def test_the_accounts_module_shoots_its_section_host(self):
         for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",
                   "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsStrings.swift",
@@ -115,8 +141,10 @@ class PlanTests(unittest.TestCase):
         # CmuxNextBrowser's host draws the browser chrome and the Screen Sharing helper's screen-share and location states.
         browser = ["browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"]
         for path, scenes in [
-            (src + "CmuxNextAgentPane/AgentPaneModel.swift", ["agentpane-native"]),
-            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift", ["agentpane-native"]),
+            (src + "CmuxNextAgentPane/AgentPaneModel.swift",
+             ["agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"]),
+            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift",
+             ["agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"]),
             (src + "CmuxNextMacScreen/MacScreenHub.swift", ["mac-screen-home"]),
             (src + "CmuxNextBrowser/CEF/CEFTab.swift", browser),
             (src + "CmuxNextLayout/Geometry/LayoutGeometry.swift", ["layout-columns"]),
@@ -141,6 +169,20 @@ class PlanTests(unittest.TestCase):
             for page in pages:
                 self.assertTrue((ROOT / page).is_file(), page)
                 self.assertTrue(page.startswith(w.WEB_PREFIXES), page)
+
+    def test_pages_module_shows_page_gallery_fixtures(self):
+        f = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView.swift"
+        p = w.plan([f])
+        self.assertEqual((p["web"], p["needs_build"], p["swift"]), (True, [], []))
+        self.assertEqual(p["web_page_of"], ["CmuxNextPages"])
+        self.assertGreater(len(p["web_pages"]), 20)
+        self.assertIn("webviews/src/pages/settings/settings.gallery.ts", p["web_pages"])
+
+    def test_page_provider_shows_only_its_page(self):
+        f = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/StatsPageProvider.swift"
+        p = w.plan([f])
+        self.assertEqual(p["web_pages"], ["webviews/src/pages/stats/stats.gallery.tsx"])
+        self.assertEqual(p["web_page_of"], ["CmuxNextPages"])
 
     def test_swift_outside_the_shell_needs_a_build(self):
         f = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
@@ -381,9 +423,10 @@ class SettledShotCacheTests(unittest.TestCase):
 
     def test_web_shots_cache_under_the_settled_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
-            worker = FakeWorker(Path(tmp))
-            self.assertEqual(worker.shot_dir("web", BASE), Path(tmp) / "shots" / w.WEB_SHOTS / BASE)
-            self.assertEqual(worker.shot_dir("swift", BASE), Path(tmp) / "shots" / "swift" / BASE)
+            state = Path(tmp).resolve()
+            worker = FakeWorker(state)
+            self.assertEqual(worker.shot_dir("web", BASE), state / "shots" / w.WEB_SHOTS / BASE)
+            self.assertEqual(worker.shot_dir("swift", BASE), state / "shots" / "swift" / BASE)
             self.assertNotIn(w.WEB_SHOTS, w.OLD_WEB_SHOTS)
 
     def test_a_before_a_cold_vite_drew_first_is_never_reused(self):

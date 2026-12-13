@@ -1,0 +1,19 @@
+import AppKit
+import Foundation
+import UiPaletteScenes
+import UiShellShootKit
+
+// The UI shell's CmuxNextPalette host: `cmux-ui-palette --shoot DIR [--scene palette-commands]`. It links the
+// Palette module and what it needs (CmuxNextUiPaletteModules), not the app composition root, so a Palette change
+// rebuilds that module and this host's link; the leaf shell (cmux-ui-layer) never waits on it.
+
+@main
+@MainActor
+struct UiPaletteHostMain {
+    static func main() {
+        UiShellShooter.runIfAsked { _ in UiPaletteScenes.all() }
+        let usage = "usage: cmux-ui-palette --shoot DIR [--scene S] [--variant V] [--appearance light,dark] | --list\n"
+        FileHandle.standardError.write(Data(usage.utf8))
+        exit(64)
+    }
+}

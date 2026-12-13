@@ -43,7 +43,8 @@ final class PaletteFooterView: NSView {
     /// the light. (A layer's own border would draw over its sublayers and hide the hairline.)
     private let rim = CALayer()
     private let outerRim = CALayer()
-    private var pill: NSView { ReduceTransparency.shared.isEnabled ? fillPill : glassPill }
+    var reduceTransparency = ReduceTransparency.shared
+    private var pill: NSView { reduceTransparency.isEnabled ? fillPill : glassPill }
     private var menuOpen = false
     /// The glass pill's lift, rim and outer hairline: the ink at these alphas. Raycast's foot on a 2x capture
     /// (Lucas 2026-12-08: "more like raycast, with the liquid glass"): the pill 14 levels over the card, its rim 30
@@ -121,7 +122,7 @@ final class PaletteFooterView: NSView {
     override func layout() {
         super.layout()
         let hairline = 1 / max(window?.backingScaleFactor ?? 2, 1)
-        let opaque = ReduceTransparency.shared.isEnabled
+        let opaque = reduceTransparency.isEnabled
         glassPill.isHidden = menuOpen || opaque
         fillPill.isHidden = menuOpen
         for keys in [primaryKeys, closeKeys, actionsKeys] { keys.outlined = !opaque }

@@ -83,10 +83,12 @@ class CheckUiShellScenesTests(unittest.TestCase):
         self.assertTrue(any("does not link cmux-ui-actions's scenes ['menu-bar']" in line for line in bad), bad)
 
     def test_product_for_names_the_host(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(check.main(["--product-for", "tabs"]), 0)
-        self.assertEqual(out.getvalue().strip(), "cmux-ui-layer")
+        for scene, product in (("tabs", "cmux-ui-layer"), ("palette-commands", "cmux-ui-palette")):
+            with self.subTest(scene=scene):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(check.main(["--product-for", scene]), 0)
+                self.assertEqual(out.getvalue().strip(), product)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(check.main(["--product-for", "no-such-scene"]), 2)

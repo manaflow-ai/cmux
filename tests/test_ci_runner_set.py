@@ -83,16 +83,16 @@ def raw_runs_on_line(path: Path, job_id: str) -> str:
 
 
 class RunnerSetTests(unittest.TestCase):
-    def test_changes_router_takes_the_persistent_linux_pool(self) -> None:
+    def test_changes_router_takes_the_small_gate_route(self) -> None:
+        # This GitHub API router has no signing or release secret, so it uses the small gate/overflow ladder.
+        # Leo: "overflow on namespace too"; cmux#80361, cmux#80171.
+        # A Blacksmith gate value selects the owned small pool, then the configured gate and overflow values are
+        # honored before the persistent Linux fallback.
         # Its App-token body (GitHub API reads, no signing or release secret) takes the persistent
         # cmux-linux pool on every attempt, with no placement job before it; forks keep Blacksmith.
         # GitHub-hosted Ubuntu left it queued for hours on 2026-11-18 (cmux#45735).
-        jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
-        job = jobs["changes"]
-        runs_on = runs_on_text(job, "ci.yml#changes")
         # A same-repo pull request's re-run spills off its one-job cmux-need-secret label to Namespace (2026-12-10,
         # Leo: "overflow on namespace too"; cmux#80361, cmux#80171).
-        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
         # The push route keeps the owned cmux-linux label on every attempt: the job holds the router's App key and its
         # runs-on line says `# frozen-label`, so no Namespace rung and no overflow read go on it (cmux#79871,
         # tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_overflow_holds_no_secret.py allows a frozen line
@@ -106,19 +106,19 @@ class RunnerSetTests(unittest.TestCase):
         # (cmux#79871, tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_owned_linux_spill.py skips frozen
         # jobs the same way). Only the same-repo pull request's cmux-need-secret rung re-runs on Namespace (cmux#80171,
         # that test's BASE_ROUTED); the route below is attempt 1's.
-        self.assertRegex(yaml.safe_dump(job), SECRET, "ci.yml#changes holds no secret: it may spill like any job")
-        self.assertIn("# frozen-label", raw_runs_on_line(WORKFLOWS / "ci.yml", "changes"))
+        # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
+        # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
+        # own one-job secret label and places nothing, so no placement job comes before the router.
+        jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
+        job = jobs["changes"]
+        runs_on = runs_on_text(job, "ci.yml#changes")
+        self.assertIn("startsWith(vars.CI_GATE_LINUX, 'blacksmith-')", runs_on)
+        self.assertIn("fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small", runs_on)
+        self.assertIn("vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux'", runs_on)
         self.assertFalse(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
-        self.assertNotIn("CI_OVERFLOW", runs_on)
-        # The route below is attempt 1's.
-        runs_on = unrung(runs_on)
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
-        # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
-        self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
-        # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
-        # own one-job secret label and places nothing, so no placement job comes before the router.
         needs = job.get("needs") or []
         needs = [needs] if isinstance(needs, str) else list(needs)
         self.assertEqual([n for n in needs if n != "ci-infra-overlay"], [], needs)

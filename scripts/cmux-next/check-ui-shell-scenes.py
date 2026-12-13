@@ -9,7 +9,7 @@ when:
   SWIFT_SCENES) is drawn by no host, or by another host than the table says;
 - a host's scene is in no table (a push to its module would never shoot it);
 - a host product (an executable whose target links UiShellShootKit) is missing from scripts/ci/ui-shell-shoot.sh's
-  HOST_PRODUCTS, the list the "ui shells build" CI job builds;
+  product list, which is what the "ui shells build" CI job builds;
 - the gallery (cmux-ui-gallery, every host's scenes in one app) leaves out a host's scenes.
 
 A host's scenes are read from its own folder and from the folders of the local library targets it depends on (each
@@ -25,6 +25,7 @@ import argparse
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -93,7 +94,11 @@ def gallery(package: Path = PACKAGE) -> dict | None:
 
 
 def ci_products(script: Path = SHOOT_SCRIPT) -> list[str]:
-    match = PRODUCTS_RE.search(script.read_text(encoding="utf-8"))
+    source = script.read_text(encoding="utf-8")
+    if "--list-products)" in source:
+        return subprocess.check_output(["bash", str(script), "--list-products"], text=True, timeout=30).split()
+    # Older overlays list their products in a static array.
+    match = PRODUCTS_RE.search(source)
     return match.group(1).split() if match else []
 
 
