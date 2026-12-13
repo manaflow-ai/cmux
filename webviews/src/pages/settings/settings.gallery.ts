@@ -395,7 +395,7 @@ const variants: Record<string, SettingsPageVariant> = {
   }),
   "agent-tools": variant("agents", {
     focus: "agents.cmuxMcp",
-    note: "Give Agents cmux’s Tools (on by default) with its Claude Code and Codex switches, each coding agent on this Mac, and the manual lines for agents started elsewhere.",
+    note: "Agents on This Mac: one row per coding agent cmux knows, each with its status and its own Use Outside cmux line; agents not installed behind Show All Agents.",
   }),
 };
 // A category whose only part is a card behind a Labs setting draws nothing while the lab is off
