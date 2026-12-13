@@ -29,6 +29,14 @@ use super::{Connection, after};
 /// A silence this long was an outage (the driver's `RESUME_GAP`).
 const OUTAGE: Duration = Duration::from_secs(2);
 
+/// One timeout of the stack at least: how long after the last mark is acknowledged a resend
+/// is still the recovery's (red: nothing reads it yet).
+pub(super) const RECOVERY_TAIL: Duration = Duration::from_secs(1);
+/// A mark this old no longer counts (red: nothing reads it yet).
+pub(super) const MARK_LIFE: Duration = Duration::from_secs(10);
+/// The whole excused window after the path came back (red: nothing reads it yet).
+pub(super) const RECOVERY_CAP: Duration = Duration::from_secs(15);
+
 /// Resends not yet handed to Auto.
 #[derive(Debug, Default)]
 pub(super) struct Resends {

@@ -206,10 +206,10 @@ fn a_path_change_starts_every_connection_window_over() {
     pacer.received(&tcp(remote, local, 1, Some(SEGMENT), 0), now);
     assert_eq!(pacer.delay_base(local, remote), Some(Duration::from_millis(2)));
     // A silence that ended on the same route keeps what the route taught.
-    pacer.path_changed(false);
+    pacer.path_changed(false, now);
     pacer.path_settled();
     assert_eq!(pacer.delay_base(local, remote), Some(Duration::from_millis(2)));
-    pacer.path_changed(true);
+    pacer.path_changed(true, now);
     pacer.path_settled();
     assert_eq!(pacer.delay_base(local, remote), None, "the old route's base is forgotten");
     // The next segment's round trip on the relay is the new base.
@@ -324,7 +324,7 @@ fn acks_and_resends_leave_ahead_of_the_fresh_data_the_window_holds() {
     let resent = pacer.pop(now).ok().flatten().expect("the resend leaves");
     assert_eq!(crate::pacing::segment(&resent).map(|segment| segment.seq), Some(0));
     // A resend forced by a path change leaves as well.
-    pacer.path_changed(false);
+    pacer.path_changed(false, now);
     pacer.push(tcp(local, remote, SEGMENT, Some(1 + SEGMENT), SEGMENT as usize), now);
     pacer.path_settled();
     // (Later: the resend's ACK above took an RTT sample, so it is paced.)

@@ -854,7 +854,7 @@ impl Pacer {
     /// over too: its base delay was the old route's
     /// ([`DelayWindow::path_changed`]). A silence that ended on the same
     /// route keeps it.
-    pub(crate) fn path_changed(&mut self, route: bool) {
+    pub(crate) fn path_changed(&mut self, route: bool, _now: Instant) {
         self.forced = true;
         self.resent.outage_ended();
         for connection in self.connections.values_mut() {
