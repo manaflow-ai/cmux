@@ -112,7 +112,7 @@ export function WorktreeSetupCard({ embeddedProject }: { embeddedProject?: Workt
   // Only the latest read lands (a quick project switch answers out of order).
   const reads = useRef(0);
   const load = useCallback(
-    async (folder: string, fallback: WorktreeRecipe | null | undefined = undefined) => {
+    async (folder: string, fallback?: WorktreeRecipe | null) => {
       const read = ++reads.current;
       const result = await store.worktreeRecipe(folder);
       if (read !== reads.current) return;
