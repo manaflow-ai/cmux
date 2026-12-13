@@ -9,6 +9,14 @@
 // (`data-host-glass-drawn="1"`, set in the task it mounts in); the App puts its glass there as the
 // report arrives and never waits on the page. Waiting for the App's answer showed empty App glass while the page stayed busy after a popup mounted (260 to 530 ms in Leo's
 // recording). A surface that goes is withdrawn in the task it goes in. The answer only confirms: a surface unanswered by HOST_GLASS_DEADLINE_MS shows the page's own glass (`data-host-glass-drawn="0"`), so a slow or older App never leaves a menu on no glass.
+// That fallback lasts until the App answers (issue 74715, Austin: New Tab's suggestions and its
+// composer looked different with Liquid Glass on). It used to last as long as the surface was
+// mounted. Then which glass a surface wore came down to whether the App answered within the deadline, and two
+// surfaces side by side could each land on a different one: the composer on the App's glass and
+// its suggestions on the page's, a near-opaque tint with its own rim, or the reverse. A surface that
+// fell back stays in the report, on the page's glass, and takes the App's glass when the App answers a
+// report that has it, like one keeping the page's glass (HOST_GLASS_OWN_ATTRIBUTE). The App draws
+// before it answers, so for the answer's trip back both glasses lie under the content.
 //
 // Content first, then glass (Leo, 2026-11-09, on the empty glass box before the This Mac, Cloud and
 // permission menus). Chromium's frame reaches the screen one or two frames after the frame that drew it, while the App's glass shows at its next commit, so an immediate report put an empty glass box on screen for a frame or two on every open. A new
@@ -104,6 +112,9 @@ export type HostGlassSurface = {
   bottom: number;
   radius: number;
   opacity: number;
+  /** `false` when the surface's one edge (`--glass-edge`, glass.css THE ONE EDGE) is clear: the App's
+   * glass then draws no edge of its own either (`hostGlassEdge`). Absent: the App's theme edge. */
+  edge?: false;
 };
 
 export const HOST_GLASS_MAX = 16;
@@ -169,7 +180,31 @@ export function hostGlassSurface(element: Element, id: string): HostGlassSurface
     bottom: round(box.bottom),
     radius: round(Math.min(radius, (box.right - box.left) / 2, (box.bottom - box.top) / 2)),
     opacity: Number.isFinite(opacity) ? round(Math.min(1, Math.max(0, opacity))) : 1,
+    ...(style && !hostGlassEdge(style) && { edge: false as const }),
   };
+}
+
+/** Whether a surface's one edge shows: its `--glass-edge` (glass.css THE ONE EDGE) as the page draws it
+ * on that surface, resolved there (`--glass-edge-resolved`, a registered colour, so `light-dark()`,
+ * `color-mix()` and `var()` come back as one colour). Issue 74715 (Austin, Liquid Glass on): New Tab's
+ * composer is borderless and its suggestions are too, but the App drew its theme edge under every
+ * surface it drew, so the suggestions, on the App's glass, had a border and the composer, on the page's,
+ * had none. Which of the two draws a surface is timing (the deadline) and cover (what it can blur), so
+ * the edge rides with the report and both glasses draw the page's one edge. */
+export function hostGlassEdge(style: CSSStyleDeclaration): boolean {
+  const resolved = style.getPropertyValue("--glass-edge-resolved").trim();
+  // An engine without @property (or a test page) has the raw token: only a literal clear is clear.
+  const value = resolved && !resolved.includes("var(") ? resolved : style.getPropertyValue("--glass-edge").trim();
+  return !clearColor(value);
+}
+
+/** A computed colour with no alpha: `transparent`, `rgba(r, g, b, 0)` or a `/ 0` alpha. */
+function clearColor(value: string): boolean {
+  if (value === "transparent") return true;
+  const alpha = /\/\s*([\d.]+)(%?)\s*\)$/.exec(value) ?? /^rgba\((?:[^,]+,){3}\s*([\d.]+)(%?)\)$/.exec(value);
+  if (!alpha) return false;
+  const number = Number(alpha[1]) / (alpha[2] ? 100 : 1);
+  return Number.isFinite(number) && number < 0.01;
 }
 
 /** Whether a drawn surface keeps the page's own glass (glass.css HOST GLASS, same test): one over
@@ -304,20 +339,29 @@ export function reportHostGlass(
     )
       blurs.set(element, attachSeeThroughBlur(element, cover.candidates, cover.options));
   };
-  // Surfaces the App did not draw by the deadline keep the page's glass while mounted. One that fell
-  // back only because host glass did not apply (lens, Reduce Transparency, opaque page) returns to
-  // the App's glass when it applies again.
+  // Surfaces the App did not draw by the deadline: the page's glass until the App answers a report
+  // that has them. One that fell back only because host glass did not apply (lens, Reduce
+  // Transparency, opaque page) returns to the App's glass when it applies again.
   const timedOut = new WeakSet<Element>();
+  // Fallen-back cover surfaces that blurred the page under them when they fell back: falling back
+  // dropped that blur (and data-glass-over with it), so this says they may take the App's glass again.
+  const overAtFallback = new WeakSet<Element>();
   // Surfaces the App answered a report for: drawn, so the deadline skips them.
   const answered = new WeakSet<Element>();
   // Surfaces closing (data-ending-style): never reported, on the page's glass until gone.
   const leaving = new WeakSet<Element>();
   // Surfaces over another surface's App glass at the last measure (stackedHostGlass): never reported.
   let stacked: ReadonlySet<Element> = new Set();
+  /** `keepsPageGlass`, read for a fallen-back cover surface from before it fell back (its blur is gone). */
+  const keepsPage = (element: Element) =>
+    fellBack(element) && element.hasAttribute(HOST_GLASS_COVER_ATTRIBUTE)
+      ? !overAtFallback.has(element)
+      : keepsPageGlass(element);
   /** Whether the surface shows the page's own glass, no App glass: `keepsPageGlass` or stacked. */
-  const ownsGlass = (element: Element) => keepsPageGlass(element) || stacked.has(element);
+  const ownsGlass = (element: Element) => keepsPage(element) || stacked.has(element);
   const forget = (element: Element) => {
     timedOut.delete(element);
+    overAtFallback.delete(element);
     answered.delete(element);
     reported.delete(element);
     firstShown.delete(element);
@@ -361,9 +405,11 @@ export function reportHostGlass(
       // An answer to an earlier report still draws: a surface whose box changes every frame (scroll,
       // fade) is never answered for its latest report in time.
       if (!live || !hostGlassApplies(doc)) return;
-      // A surface that fell back keeps the page's glass: a late answer never swaps it.
+      // A late answer moves a surface that fell back to the App's glass, which is under it now.
       for (const element of elements)
-        if (ids.has(element) && element.isConnected && !fellBack(element) && !leaving.has(element)) {
+        if (ids.has(element) && element.isConnected && !leaving.has(element)) {
+          timedOut.delete(element);
+          overAtFallback.delete(element);
           answered.add(element);
           mark(element, "1");
           // The App's glass is under it again: the page's own goes (unless it keeps it again now).
@@ -410,7 +456,7 @@ export function reportHostGlass(
       for (const [element, id] of ids) {
         if (!element.isConnected || !element.hasAttribute(HOST_GLASS_ATTRIBUTE)) continue;
         if (element.hasAttribute(HOST_GLASS_ENDING_ATTRIBUTE) || pageDrawsHover(element)) continue;
-        if (fellBack(element) || keepsPageGlass(element)) continue;
+        if (keepsPage(element)) continue;
         const box = hostGlassSurface(element, id);
         if (box) boxes.set(element, box);
       }
@@ -434,8 +480,8 @@ export function reportHostGlass(
         if (live) mark(element, "0");
         continue;
       }
-      // A fallen-back surface is not reported: no App glass under the page's own.
-      const surface = applies && !fellBack(element) ? hostGlassSurface(element, id) : undefined;
+      // A fallen-back surface is still reported: the App's answer moves it to the App's glass.
+      const surface = applies ? hostGlassSurface(element, id) : undefined;
       if (surface && surfaces.length >= HOST_GLASS_MAX) {
         // Past what one report carries: the page's glass at once, never content on no glass.
         firstShown.delete(element);
@@ -443,7 +489,8 @@ export function reportHostGlass(
       } else if (surface) {
         // Content shows from its first frame (marked at adopt); the App hears of it after the content has
         // been on screen for the hold, when its deadline starts.
-        mark(element, "1");
+        // One that fell back shows the page's glass until the App answers.
+        if (!fellBack(element)) mark(element, "1");
         // Over another surface's App glass: the page's glass from this frame, before the hold
         // (glass.css keeps it on data-host-glass-own).
         if (stacked.has(element)) element.setAttribute(HOST_GLASS_OWN_ATTRIBUTE, "");
@@ -526,6 +573,7 @@ export function reportHostGlass(
           arm(element, start, true);
           return;
         }
+        if (element.hasAttribute(OVER_ATTRIBUTE)) overAtFallback.add(element);
         timedOut.add(element);
         mark(element, "0");
         // Measuring may have settled already (a 120 Hz display): withdraw its box from the App.
@@ -552,7 +600,7 @@ export function reportHostGlass(
         if (record.attributeName === KEEPS_UNDERLAY_ATTRIBUTE || record.attributeName === OVER_ATTRIBUTE) {
           const element = record.target as Element;
           if (!ids.has(element)) continue;
-          if (keepsPageGlass(element)) withdraw = true;
+          if (keepsPage(element)) withdraw = true;
           changed = true;
           continue;
         }
@@ -592,6 +640,8 @@ export function reportHostGlass(
       LIVE_BACKGROUND_ATTRIBUTE,
       "data-reduce-transparency",
       GLASS_ATTRIBUTE,
+      // appearance.borders: the edge a report carries (hostGlassEdge).
+      "data-borders",
       HOST_GLASS_ENDING_ATTRIBUTE,
       KEEPS_UNDERLAY_ATTRIBUTE,
       OVER_ATTRIBUTE,
