@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49069051263",
+  "recorded_at": "2026-12-13T05:07:18Z",
+  "reason": "cmux-tui 56df6bc184de changes the image's cmux-tui (pinned 63bac07236ee)",
+  "dry_run": false,
+  "cmux_tui": "56df6bc184de980a0b52b4b4d44f7c615ae8ebec",
+  "fixes": [
+    {
+      "sha": "be392d45e4b379e110406761595877d6b69ecb87",
+      "mergedAt": "2026-12-12T20:29:02-08:00",
+      "subject": "acpmux: model probes and sign-in checks never run an AWS credential helper (no Touch ID prompts) (#81978)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T05:07:18Z",
+    "snapshot_id": "sh-854992e41a0d46dc9d7c625a8e4dbea5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49069051263): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d5f04e9b1676fab8269779b71db0d12475dff105",
+    "image": "cloud-native-auto-56df6bc1-49069051263-1",
+    "revision": "ci-49069051263-1",
+    "at": "2026-12-13T05:07:18Z"
+  },
+  "rolled_back": false
+}
