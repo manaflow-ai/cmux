@@ -122,7 +122,7 @@ public struct LaunchWindowFrameGuard: Sendable {
             savedDisplayDisconnected: displayGone,
             screens: connected.map(\.visibleFrame)
         ) else { return false }
-        return LayoutCacheWindow.place(window, at: target)
+        return WindowPlacement.placeLaunch(window, at: frame, display: display, defaultSize: defaultSize)
     }
 
     public nonisolated static func shouldReposition(

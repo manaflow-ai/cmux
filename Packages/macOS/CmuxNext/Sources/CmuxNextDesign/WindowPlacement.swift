@@ -79,12 +79,12 @@ public struct WindowPlacement {
     /// screen where Rust says it stays (`keeps_shown_frame`): it opened at the layout cache's
     /// frame, and moving it after its first paint is the relaunch move (Leo, 2026-11-27: "look like
     /// as it was asap").
-    public static func placeLaunch(_ window: NSWindow?, at frame: CGRect, display: String?, defaultSize: CGSize) {
+    @discardableResult public static func placeLaunch(_ window: NSWindow?, at frame: CGRect, display: String?, defaultSize: CGSize) -> Bool {
         let visible = WindowPlacementFallback.visible(frame, display: display)
         let target = LaunchDisplay.placed(visible, defaultSize: defaultSize) ?? visible
         let screens = NSScreen.screens.map { unsafeBitCast($0.visibleFrame, to: CmuxLaunchShellRect.self) }
-        if let window, window.isVisible, cmux_launch_shell_keeps_shown_frame(unsafeBitCast(window.frame, to: CmuxLaunchShellRect.self), unsafeBitCast(target, to: CmuxLaunchShellRect.self), screens, screens.count) { return }
-        LayoutCacheWindow.place(window, at: target)
+        if let window, window.isVisible, cmux_launch_shell_keeps_shown_frame(unsafeBitCast(window.frame, to: CmuxLaunchShellRect.self), unsafeBitCast(target, to: CmuxLaunchShellRect.self), screens, screens.count) { return false }
+        return LayoutCacheWindow.place(window, at: target)
     }
 
     /// The top 28 points of `frame` (its title bar) show at least 40 x 10 points on `visible`:
