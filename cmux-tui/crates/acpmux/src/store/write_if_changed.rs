@@ -94,7 +94,7 @@ impl Identity {
     #[cfg(unix)]
     fn of(path: &Path) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
-        let m = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
+        let m = crate::home_fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
         Some(Self {
             dev: m.dev(),
             ino: m.ino(),
