@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Temporary regression replay for #22648. Run only in the existing read-only PR canary.
 set -euo pipefail
-[[ "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_JOB:-}" == canary && "$(uname -m)" == arm64 ]]
+[[ "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_JOB:-}" == smoke && "$(uname -m)" == arm64 ]]
 source scripts/ci/lib/signing-runtime-guard.sh
 cmux_signing_runtime_guard
 root="$(mktemp -d /tmp/cmux-replay.XXXXXX)"
@@ -38,7 +38,7 @@ stage() {
 probe() {
   local dir="$root/$1"
   echo "Isolated New Tab build=$1"
-  HOME="$dir/h" CFFIXED_USER_HOME="$dir/h" TMPDIR="$dir/t/" \
+  scripts/ci/frame-pacing/console-session.sh env HOME="$dir/h" CFFIXED_USER_HOME="$dir/h" TMPDIR="$dir/t/" \
     scripts/smoke-signed-app-cli.sh "$dir/cmux NIGHTLY.app" --canary
 }
 stage 4905109571101 ac7a00d3aecfe94147d8cd900dd047adb48dc286a02d2e370b1339307f581f78 025d143314c13df5d83c64aee0437879396887a7

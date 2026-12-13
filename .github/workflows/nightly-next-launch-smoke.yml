@@ -183,6 +183,11 @@ jobs:
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
             scripts/ci/nightly_next_fix_forward.py
+            scripts/smoke-signed-app-cli.sh
+            scripts/ci/compare-signed-new-tab.sh
+            scripts/lib/stop-cmux-tui-owners.sh
+            scripts/cmux-next/*.py
+            cmux-tui/crates/acpmux/tests/fake_agent.py
             .gitmodules
           sparse-checkout-cone-mode: false
       - name: Download the feed's DMG
@@ -262,6 +267,11 @@ jobs:
           path: ${{ runner.temp }}/launch-smoke
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
+
+      - name: Compare two signed New Tab builds in private homes on this PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        timeout-minutes: 11
+        run: bash scripts/ci/compare-signed-new-tab.sh
 
   # A crash: roll the feed back (only while the build is still its newest) and
   # file the evidence. A pull request's run does neither.

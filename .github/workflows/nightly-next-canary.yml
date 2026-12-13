@@ -350,11 +350,6 @@ jobs:
           path: ${{ runner.temp }}/canary-latency.json
           if-no-files-found: error
 
-      - name: Compare two signed New Tab builds in private homes on this PR
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        timeout-minutes: 14
-        run: bash scripts/ci/compare-signed-new-tab.sh
-
   verdict:
     # The name carries the static-artifact verdict.
     name: verdict ${{ needs.canary.outputs.verdict }} ${{ needs.pick.outputs.build }}
