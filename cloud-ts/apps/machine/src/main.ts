@@ -22,7 +22,6 @@ import { startModelProxy } from "./model-proxy.ts";
 import { resolveTermCwd } from "./term-cwd.ts";
 import { sshdPort } from "./ext/net.ts";
 import { projectionPorts } from "./ext/projection.ts";
-import { viewedTermPids } from "./ext/term.ts";
 import { probeMachineWorkload } from "./workload.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
@@ -608,12 +607,9 @@ async function handle(m: ToMachine) {
       const ssh = sshdPort();
       if (ssh) ownPorts.add(ssh);
 
-      const viewedShellPids = viewedTermPids();
-
       const result = await probeMachineWorkload({
         ownPid: process.pid,
         ownPorts,
-        viewedShellPids,
         localHome: process.env.CLOUD_TS_LOCAL ? home : undefined,
       });
       return send({ op: "workload.result", reqId: m.reqId, ...result });

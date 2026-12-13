@@ -967,7 +967,7 @@ export class Control {
     {
       machineId: string;
       link: Link;
-      finish: (r: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null) => void;
+      finish: (r: { busy: boolean; ports?: number[] } | "timeout" | null) => void;
       timer: ReturnType<typeof setTimeout>;
     }
   >();
@@ -990,11 +990,11 @@ export class Control {
   private probeWorkload(
     machineId: string,
     link: Link,
-  ): Promise<{ busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null> {
+  ): Promise<{ busy: boolean; ports?: number[] } | "timeout" | null> {
     if (!link.workload) return Promise.resolve(null);
     const reqId = newId("wl");
     return new Promise((res) => {
-      const finish = (r: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null) => {
+      const finish = (r: { busy: boolean; ports?: number[] } | "timeout" | null) => {
         const w = this.workloadWaiters.get(reqId);
         if (!w) return;
         this.workloadWaiters.delete(reqId);
@@ -1025,7 +1025,7 @@ export class Control {
       const link = this.links.get(m.id);
       if (link?.workload) {
         this.idleChecking.add(m.id);
-        let w: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null;
+        let w: { busy: boolean; ports?: number[] } | "timeout" | null;
         try {
           w = await this.probeWorkload(m.id, link);
         } finally {
@@ -1152,7 +1152,6 @@ export class Control {
       case "term.exit": {
         const owner = this.termOwners.get(msg.termId);
         if (owner?.open) owner.open = undefined;
-        if (owner && msg.op === "term.data") m.lastActiveAt = Date.now();
         owner?.sub.send(msg);
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
         return;

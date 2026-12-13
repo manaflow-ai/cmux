@@ -1,8 +1,6 @@
 // The machine's own workload for Cloud v2's idle-pause decision (cmux#76271):
 // - listening TCP sockets (dev servers on 127.0.0.1 / ::1 / 0.0.0.0 / ::) that do not belong
 //   to the system or to this agent's own internal listeners (model-proxy, NFSv4 projection, sshd),
-// - active non-system child processes running inside a terminal a person is currently viewing
-//   (e.g. a watcher, log tail, build or TUI — not a bare idle shell prompt).
 //
 // Probed only on demand right before the control plane would idle-pause the machine, using
 // async fs/promises reads so it never blocks this process's event loop (including projected
@@ -83,7 +81,6 @@ export type TcpListener = {
 export type WorkloadResult = {
   busy: boolean;
   ports: number[];
-  processes: string[];
 };
 
 const PF_KTHREAD = 0x0020_0000;
@@ -164,23 +161,10 @@ export function descendantPids(procs: readonly ProcInfo[], roots: Iterable<numbe
   return seen;
 }
 
-/** Active non-system processes running under any viewed terminal's shell (empty when every viewed terminal is an idle shell). */
-export function viewedActiveProcesses(procs: readonly ProcInfo[], viewedShellPids: Iterable<number>): string[] {
-  const active = descendantPids(procs, viewedShellPids);
-  if (!active.size) return [];
-  const names = new Set<string>();
-  for (const p of procs) {
-    if (!active.has(p.pid) || p.kthread || p.zombie || isSystemProcess(p.comm)) continue;
-    names.add(p.comm);
-  }
-  return [...names].sort().slice(0, NAMES_MAX);
-}
-
 export type ProbeOpts = {
   procDir?: string;
   ownPid: number;
   ownPorts: ReadonlySet<number>;
-  viewedShellPids: readonly number[];
   /**
    * Set for `LocalDriver` simulated machines sharing a host OS: scope listening sockets to
    * descendants of `ownPid` or processes whose cwd is inside `localHome`, so unrelated host
@@ -196,7 +180,7 @@ export async function probeLinuxWorkload(opts: ProbeOpts): Promise<WorkloadResul
   try {
     entries = await readdir(procDir);
   } catch {
-    return { busy: false, ports: [], processes: [] };
+    return { busy: false, ports: [] };
   }
   const pids = entries.filter((e) => /^\d+$/.test(e)).map(Number);
   const parsed = await Promise.all(
@@ -209,8 +193,6 @@ export async function probeLinuxWorkload(opts: ProbeOpts): Promise<WorkloadResul
     }),
   );
   const procs = parsed.filter((p): p is ProcInfo => p !== null);
-  const processes = viewedActiveProcesses(procs, opts.viewedShellPids);
-
   const listeners: TcpListener[] = [];
   for (const table of ["net/tcp", "net/tcp6"]) {
     try {
@@ -280,7 +262,7 @@ export async function probeLinuxWorkload(opts: ProbeOpts): Promise<WorkloadResul
   }
 
   const portList = [...ports].sort((a, b) => a - b).slice(0, NAMES_MAX);
-  return { busy: portList.length > 0 || processes.length > 0, ports: portList, processes };
+  return { busy: portList.length > 0, ports: portList };
 }
 
 async function execText(cmd: string[]): Promise<string> {
@@ -326,7 +308,6 @@ async function probeDarwinWorkload(opts: ProbeOpts): Promise<WorkloadResult> {
       comm: basename(m[4]!),
     });
   }
-  const processes = viewedActiveProcesses(procs, opts.viewedShellPids);
   let allowed: Set<number> | null = null;
   if (opts.localHome) {
     allowed = descendantPids(procs, [opts.ownPid]);
@@ -362,12 +343,12 @@ async function probeDarwinWorkload(opts: ProbeOpts): Promise<WorkloadResult> {
     }
   }
   const portList = [...ports].sort((a, b) => a - b).slice(0, NAMES_MAX);
-  return { busy: portList.length > 0 || processes.length > 0, ports: portList, processes };
+  return { busy: portList.length > 0, ports: portList };
 }
 
-/** Probes this machine for listening user ports (dev servers) and active viewed terminal processes. */
+/** Probes this machine for listening user ports (dev servers). */
 export async function probeMachineWorkload(opts: ProbeOpts): Promise<WorkloadResult> {
   if (process.platform === "linux") return probeLinuxWorkload(opts);
   if (process.platform === "darwin") return probeDarwinWorkload(opts);
-  return { busy: false, ports: [], processes: [] };
+  return { busy: false, ports: [] };
 }
