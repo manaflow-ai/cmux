@@ -52,10 +52,10 @@ xcode-27.2
 cmux-sim-1
 cmux-size-6c
 cmux-mem-16g
-# Namespace's managed Linux shapes that cmux-need-secret jobs fall back to on a re-run (cmux#80167). Namespace
-# runners serve both: the cloud-overflow probe ran on nsc-runner-* for each on 2026-12-11.
+# Namespace's managed Linux shapes that cmux-need-secret / rerun-fallback jobs use (cmux#80167, runner-vocabulary.json).
 nscloud-ubuntu-24.04-amd64-2x4
 nscloud-ubuntu-24.04-amd64-4x16
+nscloud-ubuntu-24.04-amd64-16x32
 macos-15
 macos-26
 ubuntu-24.04

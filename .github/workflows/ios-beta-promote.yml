@@ -50,6 +50,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-beta-promote
@@ -94,6 +95,7 @@ jobs:
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
             scripts/ci/ios_internal_notes.py
@@ -217,6 +219,7 @@ jobs:
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
             scripts/ci/ios_internal_notes.py
