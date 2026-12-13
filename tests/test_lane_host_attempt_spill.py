@@ -26,7 +26,6 @@ MOVED_RERUN_JOBS = {
     ("ci-guards.yml", "workflow-guard-submodule-forward-only"),
     ("ci-guards.yml", "workflow-guard-history"),
     ("ci-guards.yml", "workflow-guard-source-lints"),
-    ("ci-guards.yml", "guard-status"),
     ("ci-web.yml", "web-subarea-scope"),
     ("ci-web.yml", "react-apps-check"),
     ("ci-web.yml", "webviews-test-durations"),
