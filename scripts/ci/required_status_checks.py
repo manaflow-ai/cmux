@@ -79,7 +79,10 @@ REQUIRED_CHECKS_BY_BRANCH: dict[str, tuple[str, ...]] = {
 
 # The checked-in name of the branch a tree targets, beside the workflows. It is not
 # under scripts/ci, so the ci-stable overlay never lays one branch's answer over another.
-BRANCH_MARKER = ".github/required-checks-branch"
+# Its .yml suffix (a bare YAML string) places it as data for the CI helper walk by suffix
+# (_GITHUB_TABLE_SUFFIXES in detect_ci_change_areas.py): a _NON_RUNNING_FILES line there is
+# under scripts/ci too, so the overlaid detector of the fleet and of CI never sees it.
+BRANCH_MARKER = ".github/required-checks-branch.yml"
 # Set to a REQUIRED_CHECKS_BY_BRANCH key to check that branch's list from any tree.
 BRANCH_OVERRIDE_ENV = "CMUX_REQUIRED_CHECKS_BRANCH"
 # The repository whose GITHUB_BASE_REF / GITHUB_REF name the tree's branch.
