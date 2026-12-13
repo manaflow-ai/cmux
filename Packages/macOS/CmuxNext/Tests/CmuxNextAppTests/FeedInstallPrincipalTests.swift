@@ -1,5 +1,7 @@
 @testable import CmuxNextApp
 import CmuxNextCloud
+import CmuxNextWakeups
+import Darwin
 import Foundation
 import Testing
 

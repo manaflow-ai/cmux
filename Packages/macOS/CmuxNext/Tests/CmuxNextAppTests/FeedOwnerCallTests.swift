@@ -51,12 +51,12 @@ import Testing
         let onMain = Seen()
         let owner = FeedOwnerCall(baseURL: URL(string: "https://owner.standin.invalid") ?? URL(fileURLWithPath: "/"),
                                   credential: { "install-token" }, configuration: .unavailable, machineIO: nil) { _, _ in
-            onMain.add(["main": Thread.isMainThread])
+            onMain.add(["main": pthread_main_np() != 0])
             return Data((#"{"ok":true,"body":{"status":200,"reply":{"ok":true,"value":{"n":1}}}}"# + "\n").utf8)
         }
         let result = try await owner.call(.ops, ["op": "team.cloud.session.publish"])
         #expect(result.status == 200)
-        #expect(result.body["ok"] as? Bool == true)
+        #expect(result.body?["ok"] as? Bool == true)
         #expect(onMain.all.map { $0["main"] as? Bool } == [false])
     }
 
