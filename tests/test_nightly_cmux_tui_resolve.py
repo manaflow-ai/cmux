@@ -198,7 +198,8 @@ def run_checks() -> None:
     # workflow's fetch script against another run's already-verified artifacts.
     # early-nightly-webviews runs the webview checks on the tip before the signer
     # and ships nothing; its red_sha names that tip for the retry loop to skip.
-    # build-live-code-variant and sign-live-code-variant run after the feed is
+    # build-live-code-variant, prepare-live-code-variant (the graft, off the signer: RFD 0217, cmux#82119)
+    # and sign-live-code-variant run after the feed is
     # written and build nightly-next-one's own build_sha, the commit it published
     # (docs/cmux-next/live-code.md); their checkout is this workflow's tooling.
     workflow_jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
@@ -249,7 +250,7 @@ def run_checks() -> None:
                        if path.lstrip("/").startswith("scripts/") and not path.endswith("/") and "*" not in path}
             check(paths - closure == expected_paths,
                   f"{name} must check out its expected tooling paths: {sorted(paths - closure)}")
-    exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
+    exempt = {"early-nightly-webviews", "build-live-code-variant", "prepare-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
               "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
               "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
               "publish-nightly-identity-legacy", "legacy-identity-target", "promote-nightly-next", "promote-nightly-next-acked",

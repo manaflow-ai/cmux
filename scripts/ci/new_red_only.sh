@@ -59,7 +59,12 @@ red_lines() {
       # A Python warning ("path:N: ResourceWarning: unclosed file ...") is no finding: another test's stderr, run
       # alongside (jobs=2), lands inside the block at random, so head and base differ on noise alone. cmux#81947
       # (2026-12-13, run 49061575836) was refused on three ResourceWarning lines inside a FAIL block the base shared.
-      awk '/^(FAIL|ERROR): /{id=$0; next} /^Ran [0-9]+ test/{id=""} id != "" && /^"?[A-Za-z0-9_.-]*\/[A-Za-z0-9_.\/-]*(:[0-9]+)*: / && !/:[0-9]+: [A-Za-z]*Warning: /{l=$0; sub(/^"/, "", l); print id " finding: " l}' "$f" | masknum
+      # The same class, wider: any line of another test's stream is no finding. The block ends where the lane runner
+      # starts or reports another file ("==> tests/x.py ok", "N of M tests failed"), and a line that starts with
+      # unittest progress dots ("....cmux/ios-fast: post refused") is a passing test's stderr glued to its dots: a
+      # finding starts at its path. cmux#81535 (2026-12-13, job 151025203742) was refused twice on
+      # test_ci_ios_fast_verdict.py's (ok) status chatter read as findings of test_ci_change_areas.py's base red.
+      awk '/^(FAIL|ERROR): /{id=$0; next} /^Ran [0-9]+ test|^==> |^[0-9]+ of [0-9]+ tests? failed/{id=""} id != "" && /^"?[A-Za-z0-9_.-]*\/[A-Za-z0-9_.\/-]*(:[0-9]+)*: / && !/^"?\.\./ && !/:[0-9]+: [A-Za-z]*Warning: /{l=$0; sub(/^"/, "", l); print id " finding: " l}' "$f" | masknum
     }
   else
     mask=masknum

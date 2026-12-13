@@ -143,6 +143,22 @@ class WrapperTest(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertIn("a.yml", out)
 
+    def test_another_tests_stream_inside_a_fail_block_is_not_a_finding_81535(self):
+        """cmux#81535 (2026-12-13, job 151025203742): test_ci_ios_fast_verdict.py passed beside a base-red
+        test_ci_change_areas.py; its status chatter, glued to unittest progress dots, landed inside the FAIL block
+        and read as two new findings. A finding starts at its path, and the block ends at the next file's report."""
+        block = "FAIL: test_x (m.C)\nTraceback (most recent call last):\nAssertionError: boom\n%s"
+        dots = ("..............................................cmux/ios-fast: post refused (OSError: spent)\n"
+                ".................cmux/ios-fast: earlier statuses not read (OSError: down); building\n")
+        self.assertEqual(self.run_pair(block % "", block % dots)[0], 0)
+        after = ("21 of 261 tests failed\n==> tests/test_y.py ok in 30.8s\n"
+                 "scripts/ci/y.py: a line another file printed\n")
+        self.assertEqual(self.run_pair(block % "", block % after)[0], 0)
+        # A real finding in the block, or a dot-directory path, is still new.
+        rc, out = self.run_pair(block % "", block % (dots + ".github/workflows/a.yml: too big\n"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("a.yml", out)
+
     def test_pytest_ids_ignore_the_message(self):
         base = "FAILED tests/t.py::test_a - assert 1 == 2\n"
         self.assertEqual(self.run_pair(base, "FAILED tests/t.py::test_a - assert 3 == 4\n")[0], 0)
