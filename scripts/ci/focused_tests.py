@@ -346,6 +346,8 @@ def python_tests(root: Path) -> dict[str, str]:
 # no single file of it, and would route every Rust change to every such test.
 MAX_READ_DIR_FILES = 500
 CODE_DIRS = ("scripts/", "tests/")  # imports already map these; a read of one is not a data dependency
+# The module a whole-tree scan guard imports to read only a pull request's changed files (tests/guard_delta.py).
+SCAN_SCOPE = "guard_delta"
 
 
 def _chain(node: ast.AST) -> str | None:
@@ -527,7 +529,7 @@ def declared_reads(text: str, index: _Index | None = None) -> set[str]:
             return loop_reads(up) or (isinstance(holder, (ast.Assign, ast.AnnAssign)) and bound_reads(holder))
         return False
 
-    found: set[str] = set()
+    found: set[str] = set(_git_listed(index))
     for node in index.nodes:
         if not isinstance(node, (ast.Constant, ast.BinOp)):
             continue
@@ -565,7 +567,36 @@ def asserted_only(text: str, index: _Index | None = None) -> set[str]:
     return _spelled(tree, expected) - elsewhere
 
 
-ENUMERATES = re.compile(r"\.(?:glob|rglob|iterdir)\(|os\.(?:walk|listdir|scandir)\(|\bglob\.glob\(")
+ENUMERATES = re.compile(r"\.(?:glob|rglob|iterdir)\(|os\.(?:walk|listdir|scandir)\(|\bglob\.glob\(|[\"']ls-files[\"']")
+# git subcommands whose pathspecs (after `--`) name what a test lists or searches: `git ls-files -- *DIRS`.
+GIT_LISTERS = {"ls-files", "grep"}
+
+
+def _git_listed(index: _Index) -> set[str]:
+    """The pathspecs a `git ls-files` or `git grep` argument list names after `--`: string constants, or a starred
+    name bound to a tuple or list of them (`DIRS = ("scripts", ".github")` then `["git", "ls-files", "--", *DIRS]`).
+    A whole-tree scan guard lists its tree this way, which no Path chain or opener spells
+    (tests/test_ci_noclobber_sweep.py, cmux#80932)."""
+    bound: dict[str, list[str]] = {}
+    for node in index.nodes:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, (ast.Tuple, ast.List)) and node.value.elts
+                and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.value.elts)):
+            bound[node.targets[0].id] = [e.value for e in node.value.elts]
+    out: set[str] = set()
+    for node in index.nodes:
+        if not isinstance(node, (ast.List, ast.Tuple)):
+            continue
+        words = [e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None for e in node.elts]
+        if "git" not in words or not GIT_LISTERS & set(words) or "--" not in words:
+            continue
+        for e in node.elts[words.index("--") + 1:]:
+            if isinstance(e, ast.Constant) and isinstance(e.value, str):
+                out.add(e.value)
+            elif isinstance(e, ast.Starred) and isinstance(e.value, ast.Name):
+                out.update(bound.get(e.value.id, ()))
+    return {p.strip("/").removeprefix("./") for p in out
+            if p and not p.startswith((":", "-")) and "*" not in p and " " not in p}
 
 
 def _raw_reads(text: str) -> tuple[set[str], set[str], bool]:
@@ -643,13 +674,20 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
         # a string handed to an assertion (an assertion is not an opener); this stays as a second guard, so a later
         # widening of declared_reads cannot bring that folder back.
         declared, expected, enumerates = raw.pop(text, None) or _raw_reads(text)
+        # A whole-tree scan guard (it imports guard_delta) reads on a pull request only the files the change touched,
+        # so the folders it lists route it whatever their size, one segment (scripts, .github) or code: its cost is
+        # its delta run. Left out, cmux#80932 edited a line tests/test_ci_noclobber_sweep.py's allowance named, no
+        # step ran the sweep, and cmux-next-guards went red on the push.
+        scan = SCAN_SCOPE in python_imports(text)
         out = set()
         for r in declared:
-            if "/" not in r or r.startswith(CODE_DIRS) or "*" in r or r.startswith(("/", "..")):
+            if "*" in r or r.startswith(("/", "..")) or (not scan and ("/" not in r or r.startswith(CODE_DIRS))):
                 continue
             if r not in exists:
                 exists[r] = on_disk(r)
-            if exists[r] and (is_file(r) or (enumerates and r not in expected and files_under(r) <= MAX_READ_DIR_FILES)):
+            if not exists[r] or r in expected and not is_file(r):
+                continue
+            if is_file(r) or (enumerates and (scan or files_under(r) <= MAX_READ_DIR_FILES)):
                 out.add(r)
         cache[text] = out
         return out
