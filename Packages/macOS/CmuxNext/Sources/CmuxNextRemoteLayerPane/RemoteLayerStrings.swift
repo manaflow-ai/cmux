@@ -45,6 +45,7 @@ nonisolated enum RemoteLayerStrings {
     }
     static var approvalBuiltHere: String { t("remoteLayer.approval.builtHere", "Built on this Mac, not by a registered developer.") }
     static var approvalAskedByPerson: String { t("remoteLayer.approval.askedByPerson", "You chose it in a pane.") }
+    static var approvalAskedTerminal: String { t("remoteLayer.approval.askedTerminal", "A command in a cmux terminal asked.") }
     static func approvalAskedInside(_ name: String) -> String {
         String(format: t("remoteLayer.approval.askedInside", "%@ asked, from a cmux terminal."), name)
     }

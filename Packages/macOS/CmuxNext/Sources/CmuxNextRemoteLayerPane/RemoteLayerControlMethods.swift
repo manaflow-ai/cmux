@@ -33,7 +33,7 @@ public enum RemoteLayerControlMethods {
                 guard let signer = check.signer else { return try answer(["error": check.problem ?? "not signed", "added": false]) }
                 if check.isAdded { return try answer(["added": true, "already": true]) }
                 let said = await panes.ask(signer, changed: check.changed, requester: requester(await caller(call)))
-                if said != .added { return try answer(["error": "the person did not add \(signer.path)", "code": said.rawValue, "added": false]) }
+                if said != .added { return try answer(refusal(said, path: signer.path).merging(["added": false]) { $1 }) }
                 return try answer(["added": true, "answer": said.rawValue])
             }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.list") { _ in
@@ -80,13 +80,25 @@ public enum RemoteLayerControlMethods {
         if check.isAdded || check.changed { return nil }
         guard let signer = check.signer else { return ["error": check.problem ?? "not signed", "code": "not_signed"] }
         let answer = await panes.ask(signer, changed: check.changed, requester: requester(asker))
-        return answer == .added ? nil : ["error": "the person did not add \(signer.path)", "code": answer.rawValue]
+        return answer == .added ? nil : refusal(answer, path: signer.path)
+    }
+
+    /// The reply for a question the person did not answer with Add: what happened, and its code (`declined`, a repeat
+    /// of a decline too, or `timed_out`).
+    nonisolated static func refusal(_ answer: RemoteLayerApprovalAnswer, path: String) -> [String: Any] {
+        let message = switch answer {
+        case .added, .declined: "the person declined to add \(path)"
+        case .declinedRecently: "the person declined \(path) less than 2 minutes ago; cmux did not ask again"
+        case .timedOut: "the person did not answer; \(path) is not added"
+        }
+        return ["error": message, "code": answer.code]
     }
 
     /// Who the approval card says asked: the kernel's peer process, inside cmux or outside it.
     nonisolated static func requester(_ process: ControlCallerProcess?) -> RemoteLayerApprovalRequester {
         guard let process else { return .outsideCmux("an unknown program") }
-        return process.insideCmux ? .insideCmux(process.name) : .outsideCmux(process.name)
+        guard let name = process.name else { return process.insideCmux ? .cmuxTerminal : .outsideCmux("an unknown program") }
+        return process.insideCmux ? .insideCmux(name) : .outsideCmux(name)
     }
 
     /// The admitted helper's tab, opened on the main actor: one tab per call.

@@ -86,6 +86,40 @@ struct RemoteLayerControlMethodsTests {
         #expect(try RemoteLayerControlMethods.answer(["tab": "k"]) == .object(["tab": .string("k")]))
     }
 
+    /// A repeat of a question the person just declined is refused at once, with no card, and says so (the code stays
+    /// `declined`); each refusal names what happened.
+    @Test func aRepeatOfADeclineSaysCmuxDidNotAskAgain() async throws {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let card = Card(panes, answer: .declined)
+        let first = await RemoteLayerControlMethods.admit(.launch(path: Self.signed, arguments: []), panes: panes, asker: nil)
+        let again = await RemoteLayerControlMethods.admit(.launch(path: Self.signed, arguments: []), panes: panes, asker: nil)
+        #expect(card.shown.count == 1)
+        #expect(first?["code"] as? String == "declined")
+        #expect(again?["code"] as? String == "declined")
+        #expect((again?["error"] as? String)?.contains("did not ask again") == true)
+        let messages = [RemoteLayerApprovalAnswer.declined, .declinedRecently, .timedOut].map {
+            RemoteLayerControlMethods.refusal($0, path: "/x")["error"] as? String
+        }
+        #expect(Set(messages).count == 3)
+        #expect(RemoteLayerControlMethods.refusal(.timedOut, path: "/x")["code"] as? String == "timed_out")
+    }
+
+    /// The card names an agent by its program, a command at a cmux terminal's shell as that, and a caller cmux cannot
+    /// see as unknown.
+    @Test func theCardNamesWhoAsked() {
+        #expect(RemoteLayerControlMethods.requester(ControlCallerProcess(pid: 9, insideCmux: true, name: "claude")) == .insideCmux("claude"))
+        #expect(RemoteLayerControlMethods.requester(ControlCallerProcess(pid: 9, insideCmux: true, name: nil)) == .cmuxTerminal)
+        #expect(RemoteLayerControlMethods.requester(ControlCallerProcess(pid: 9, insideCmux: false, name: "node")) == .outsideCmux("node"))
+        #expect(RemoteLayerControlMethods.requester(nil) == .outsideCmux("an unknown program"))
+    }
+
+    /// `helper check`'s next step names the path, as one shell word.
+    @Test func checkSaysTheCommandThatAddsThisPath() {
+        #expect(RemoteLayerHelperCheck.quoted("/usr/local/bin/viewer") == "/usr/local/bin/viewer")
+        #expect(RemoteLayerHelperCheck.quoted("/Users/me/My Helper.app") == "'/Users/me/My Helper.app'")
+        #expect(RemoteLayerHelperCheck.quoted("/tmp/it's") == "'/tmp/it'\\''s'")
+    }
+
     /// The card gives up before the request's deadline, so the caller always hears the answer.
     @Test func theCardEndsBeforeTheCallersDeadline() {
         #expect(RemoteLayerApprovalPrompt().lifetime < RemoteLayerControlMethods.personWait)

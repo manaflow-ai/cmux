@@ -128,6 +128,15 @@ fn open(tail: &[String]) -> Result<AppCommand, UsageError> {
     Ok(call("remoteLayer.open", params, None))
 }
 
+/// The human line of a reply that prints as nothing: `list` with no helper added.
+pub(super) fn human_line(method: &str, result: &Value) -> Option<String> {
+    let empty = result.get("helpers").and_then(Value::as_array).is_some_and(Vec::is_empty);
+    (method == "remoteLayer.helpers.list" && empty).then(|| {
+        "No helpers added. `cmux helper add <path>` asks you to add one on cmux's card.\n"
+            .to_owned()
+    })
+}
+
 fn call(method: &'static str, params: Map<String, Value>, timeout: Option<Duration>) -> AppCommand {
     AppCommand::Call { method, params: Value::Object(params), timeout, pick: None }
 }

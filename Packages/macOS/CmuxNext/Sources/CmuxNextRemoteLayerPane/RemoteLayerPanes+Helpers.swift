@@ -33,10 +33,16 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
             reply["path"] = signer.path
         }
         if let problem { reply["problem"] = problem }
-        if signer != nil, !isAdded {
-            reply["next"] = changed ? "cmux asks the person to show the new build" : "cmux helper add PATH asks the person to add it"
+        if let signer, !isAdded {
+            reply["next"] = changed ? "cmux asks the person to show the new build" : "cmux helper add \(Self.quoted(signer.path)) asks the person to add it"
         }
         return reply
+    }
+
+    /// `path` as one shell word.
+    static func quoted(_ path: String) -> String {
+        if path.allSatisfy({ $0.isLetter || $0.isNumber || "/._-+@:,".contains($0) }) { return path }
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }
 

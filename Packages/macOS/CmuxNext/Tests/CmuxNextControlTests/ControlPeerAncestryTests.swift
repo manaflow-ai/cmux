@@ -91,9 +91,33 @@ import Testing
             64: (63, Self.cli),
         ]
         let ancestry = ControlPeerAncestry { processes[$0] }
-        #expect(ancestry.name(of: 64, skipping: [Self.cli]) == "claude")
-        #expect(ancestry.name(of: 61, skipping: [Self.cli]) == "zsh")
-        #expect(ancestry.name(of: 99, skipping: [Self.cli]) == "pid 99")
+        #expect(ancestry.name(of: 64, skipping: [Self.cli], cmux: 100, hosts: []) == "claude")
+        #expect(ancestry.name(of: 61, skipping: [Self.cli], cmux: 100, hosts: []) == "zsh")
+        #expect(ancestry.name(of: 99, skipping: [Self.cli], cmux: 100, hosts: []) == "pid 99")
+    }
+
+    /// A command typed at a cmux terminal's shell names no program: past cmux's CLI and the shell is cmux's terminal
+    /// host, which runs from a copy outside the app bundle (cmux-tui `host_exe.rs`), or cmux itself. The card named
+    /// the host ("cmux-holder asked") before.
+    @Test func aCommandAtACmuxTerminalNamesNoProgram() {
+        let host = "/Users/me/Library/Application Support/cmux-tui/host-exe/ab12/cmux-holder"
+        let processes: [pid_t: (parent: pid_t, executable: String?)] = [
+            100: (1, "/Applications/cmux.app/Contents/MacOS/cmux"),
+            70: (1, host),
+            71: (70, "/bin/zsh"),
+            72: (71, Self.cli),
+            80: (100, "/bin/zsh"),
+            81: (80, Self.cli),
+            90: (71, "/opt/homebrew/bin/claude"),
+            91: (90, Self.cli),
+        ]
+        let ancestry = ControlPeerAncestry { processes[$0] }
+        let hosts = ControlPeerAncestry.terminalHostFolders([:])
+        #expect(ancestry.name(of: 72, skipping: [Self.cli], cmux: 100, hosts: hosts) == nil)
+        #expect(ancestry.name(of: 81, skipping: [Self.cli], cmux: 100, hosts: hosts) == nil)
+        #expect(ancestry.name(of: 91, skipping: [Self.cli], cmux: 100, hosts: hosts) == "claude")
+        #expect(ancestry.name(of: 72, skipping: [Self.cli], cmux: 100, hosts: []) == "cmux-holder")
+        #expect(ControlPeerAncestry.terminalHostFolders(["CMUX_TUI_HOST_EXE_DIR": "/tmp/hosts"]).contains("/tmp/hosts/"))
     }
 
     @Test func automationModeRefusesAPeerDescendedFromARunningHelper() {

@@ -73,6 +73,8 @@ public enum RemoteLayerUiScene {
             ("A developer's app (its own icon); you asked", RemoteLayerApprovalRequest(signer: developer, name: "Viewer", changed: false, requester: .person, icon: icon)),
             ("Built on this Mac; an agent in a cmux terminal asked",
              RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: false, requester: .insideCmux("claude"), icon: nil)),
+            ("Built on this Mac; a command typed in a cmux terminal asked",
+             RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: false, requester: .cmuxTerminal, icon: nil)),
             ("A program outside cmux asked",
              RemoteLayerApprovalRequest(signer: local, name: "viewer", changed: false, requester: .outsideCmux("node"), icon: nil)),
             ("A new build of an added helper (Show New Build)",

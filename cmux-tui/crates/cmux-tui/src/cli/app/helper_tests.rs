@@ -250,3 +250,14 @@ fn helper_has_its_help() {
         assert!(help.contains(&format!("cmux helper {verb}")), "{verb}\n{help}");
     }
 }
+
+/// `helper list` with nothing added says so instead of printing nothing.
+#[test]
+fn an_empty_list_says_no_helper_is_added() {
+    let line =
+        super::human_line("remoteLayer.helpers.list", &json!({"helpers": []})).expect("a line");
+    assert!(line.starts_with("No helpers added."), "{line}");
+    let listed = json!({"helpers": [{"name": "viewer"}]});
+    assert_eq!(super::human_line("remoteLayer.helpers.list", &listed), None);
+    assert_eq!(super::human_line("remoteLayer.state", &json!({"helpers": []})), None);
+}

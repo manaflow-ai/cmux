@@ -8,6 +8,8 @@ public nonisolated enum RemoteLayerApprovalRequester: Equatable, Sendable {
     case person
     /// A program the kernel shows was started inside a cmux terminal (an agent), by its name.
     case insideCmux(String)
+    /// A command at a cmux terminal's shell: no program but shells and cmux between it and cmux.
+    case cmuxTerminal
     /// A program started outside cmux, by its name.
     case outsideCmux(String)
 }
@@ -16,7 +18,12 @@ public nonisolated enum RemoteLayerApprovalRequester: Equatable, Sendable {
 public nonisolated enum RemoteLayerApprovalAnswer: String, Sendable {
     case added
     case declined
+    /// Declined less than ``RemoteLayerApprovalPrompt/declineMemory`` ago: refused without asking again.
+    case declinedRecently = "declined_recently"
     case timedOut = "timed_out"
+
+    /// The refusal's code for a caller: a repeat of a decline is a decline.
+    public var code: String { self == .declinedRecently ? Self.declined.rawValue : rawValue }
 }
 
 /// One question for the approval card: add this code, or show this changed code of a helper already added.
@@ -91,7 +98,7 @@ public final class RemoteLayerApprovalPrompt {
     /// Asks the person about `request`; their answer, or ``RemoteLayerApprovalAnswer/timedOut``.
     public func ask(_ request: RemoteLayerApprovalRequest) async -> RemoteLayerApprovalAnswer {
         if request.requester != .person, let at = declined[request.signer.cdhash], ContinuousClock.now - at < declineMemory {
-            return .declined
+            return .declinedRecently
         }
         return await withCheckedContinuation { waiter in
             if let index = queue.firstIndex(where: { $0.request.signer == request.signer && $0.request.changed == request.changed }) {
@@ -169,6 +176,7 @@ public final class RemoteLayerApprovalPrompt {
         let asked = switch request.requester {
         case .person: RemoteLayerStrings.approvalAskedByPerson
         case .insideCmux(let name): RemoteLayerStrings.approvalAskedInside(name)
+        case .cmuxTerminal: RemoteLayerStrings.approvalAskedTerminal
         case .outsideCmux(let name): RemoteLayerStrings.approvalAskedOutside(name)
         }
         let lines = [signed, asked, request.changed ? RemoteLayerStrings.approvalChangedGives : RemoteLayerStrings.approvalGives]

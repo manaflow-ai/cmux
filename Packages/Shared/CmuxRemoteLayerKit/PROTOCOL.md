@@ -324,11 +324,13 @@ any of them add itself.
   would do with a file.
 - **cmux's approval card** asks the person. It comes in at the top right of the cmux window, under the title bar,
   belongs to that window (never over other apps) and never takes the keyboard. It names the helper with its icon, who
-  signed it, who asked (by the kernel's pid of the program on the control socket, past cmux's CLI and shells: "claude
-  asked, from a cmux terminal"), and what it gets. Add takes only the person's own click: not Return, not an
+  signed it, who asked (by the kernel's pid of the program on the control socket, past cmux's CLI, shells and terminal
+  host: "claude asked, from a cmux terminal", or for a command typed at a cmux terminal's shell "A command in a cmux
+  terminal asked."), and what it gets. Add takes only the person's own click: not Return, not an
   Accessibility press, not a click another process posts, not one begun just as the card appeared. The card is left
   out of screenshots, recordings, screen sharing and agents' captures. A program asking again about code the person
-  just declined gets no for two minutes, without a card. A question no one answers ends after three minutes, before the request's own deadline.
+  just declined gets no for two minutes, without a card (`code` `declined`; the message says cmux did not ask
+  again). A question no one answers ends after three minutes, before the request's own deadline.
 - **A new build of a helper built on this Mac runs in Preview.** An agent rebuilding its helper needs no click: the
   pane (or a new one `remoteLayer.open` opens) starts the new build, it draws, and an agent can read and drive it. None of the person's input reaches it
   (keys, text, clicks, scrolls, drags, paste, VoiceOver presses), and a strip cmux draws over the pane says so, with
