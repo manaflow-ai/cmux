@@ -262,6 +262,10 @@ inline char kArtifactDocument[] = R"HTML(<!doctype html>
     theme.textContent = typeof data.css === "string" ? data.css : "";
     var head = document.head || document.documentElement;
     head.insertBefore(theme,head.firstChild);
+    addEventListener("message", function(update) {
+      if (update.source !== host || update.data?.type !== "cmux-render-theme") return;
+      if (typeof update.data.css === "string") theme.textContent = update.data.css;
+    });
     var ro = new ResizeObserver(size);
     ro.observe(document.documentElement);
     if (document.body) ro.observe(document.body);

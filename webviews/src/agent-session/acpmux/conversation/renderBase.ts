@@ -82,7 +82,7 @@ const BASE = [
   ":where(th){color:var(--cmux-muted);font-size:var(--cmux-size-detail);font-weight:500}",
   ":where(tr:last-child > td){border-bottom:0}",
   ":where(code,kbd,samp,pre){font-family:var(--cmux-mono);font-size:0.9em}",
-  ":where(:not(pre) > code){padding:1px 5px;border-radius:4px;background:var(--cmux-control)}",
+  ":where(:not(pre)) > :where(code){padding:1px 5px;border-radius:4px;background:var(--cmux-control)}",
   ":where(pre){padding:10px 12px;border-radius:var(--cmux-radius);background:var(--cmux-control);box-shadow:inset 0 0 0 1px var(--cmux-border);overflow:auto;line-height:1.45}",
   ":where(.actions,.cmux-actions){display:flex;align-items:center;flex-wrap:wrap;gap:var(--cmux-space-2)}",
   ":where(button,input,select,textarea){font:inherit;color:inherit}",
