@@ -2557,6 +2557,7 @@ jobs:
           python3 tests/test_nightly_next_retry_guard.py || status=1
           python3 tests/test_nightly_next_same_sha.py || status=1
           python3 tests/test_real_app_proof.py || status=1
+          python3 tests/test_scripts_ci_moved_to_cmux_infra.py || status=1
           python3 tests/test_sidebar_row_model.py || status=1
           python3 tests/test_ui_edit_to_see.py || status=1
           python3 tests/test_ui_shell_edit_shoot.py || status=1
