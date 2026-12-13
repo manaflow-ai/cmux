@@ -993,7 +993,7 @@ export function aptLocalInstallCommand(debs: Readonly<Record<string, AptDeb>>, p
   const files = pins.map((pin) => sq(aptDebFile(dir, lockedDeb(debs, pin)))).join(" ");
   const empty = "/tmp/cmux-apt-no-index";
   const noIndex = `-o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=${empty}/parts -o Dir::State::Lists=${empty}/lists -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=`;
-  return `rm -rf ${empty} && mkdir -p ${empty}/parts ${empty}/lists/partial && { DEBIAN_FRONTEND=noninteractive apt-get ${noIndex} install -y --no-install-recommends ${files} >${log} 2>&1 || { tail -40 ${log}; exit 1; }; } && rm -rf ${empty}`;
+  return `rm -rf ${empty} && mkdir -p ${empty}/parts ${empty}/lists/partial && { DEBIAN_FRONTEND=noninteractive apt-get ${noIndex} install -y --allow-downgrades --no-install-recommends ${files} >${log} 2>&1 || { tail -40 ${log}; exit 1; }; } && rm -rf ${empty}`;
 }
 
 export function aptPinArgs(packages: Readonly<Record<string, string>>): string {
