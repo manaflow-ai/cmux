@@ -114,15 +114,9 @@ export type SavedEnvironmentRows = {
 /// chat already runs on stays listed, so that chat still reads where it runs.
 export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows>[0]) {
   const cloudOn = useReleaseFlag("cloudRelease");
+  if (cloudOn) return <EnvironmentPickerRows {...props} />;
   const { onConnect } = props;
   const currentKind = props.environments.find((environment) => environment.id === props.current)?.kind;
-  if (cloudOn)
-    return (
-      <EnvironmentPickerRows
-        {...props}
-        moveTargets={moveTargetsForCloudRelease(props.moveTargets ?? [], currentKind)}
-      />
-    );
   return (
     <EnvironmentPickerRows
       {...props}
@@ -134,7 +128,7 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
       saved={undefined}
       runMode={undefined}
       offload={undefined}
-      moveTargets={moveTargetsForCloudRelease(props.moveTargets ?? [], currentKind)}
+      moveTargets={moveTargetsForCloudRelease(props.moveTargets ?? [], currentKind, false)}
       cloudDevices={false}
       cloudLastSeenAt={undefined}
       cloudOff

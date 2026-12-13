@@ -4,6 +4,7 @@
 // can fail, which a switch cannot show. It reads the same state the chip reads (`pane.tabState`'s `place`, `moves`,
 // `moveTargets`) and runs the same app actions; no state of its own.
 import { useMemo } from "react";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { offloadReasonsOf } from "../environments";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useCloudV2Place } from "../cloudV2Place";
@@ -34,9 +35,10 @@ export function MachineRowMenu({
 }) {
   const header = useHeaderState();
   const { moves, moveReasons, moveTargets } = header;
+  const cloudOn = useReleaseFlag("cloudRelease");
   // Cloud v2 (cloudV2Place.ts): the row's place and move are the bridge's.
   const place = useCloudV2Place(header.place, session, useAutoCloudLab());
-  const offloads = useMemo(() => offloadsOf(moves), [moves]);
+  const offloads = useMemo(() => offloadsOf(moves), [moves, cloudOn]);
   const offloadReasons = useMemo(() => offloadReasonsOf(offloads, moveReasons), [offloads, moveReasons]);
   const actions = useMemo(() => {
     const moves = sessionMachineMoves(session, say, undefined, machine.kind);
@@ -59,7 +61,7 @@ export function MachineRowMenu({
       place={place && (!place.move?.session || place.move.session === session) ? place : undefined}
       offloads={offloads}
       offloadReasons={offloadReasons}
-      targets={moveTargetsForCloudRelease(moveTargets, machine.kind)}
+      targets={moveTargetsForCloudRelease(moveTargets, machine.kind, cloudOn)}
       actions={actions}
       choices={choices}
       chooser={chooser}

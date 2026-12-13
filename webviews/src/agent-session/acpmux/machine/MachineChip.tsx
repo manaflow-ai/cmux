@@ -33,6 +33,7 @@ import {
 } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
 import { gateAction } from "../hybrid/blockedAction";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import type { HybridBlocked, HybridPin } from "../hybrid/hybridModel";
 import {
   MACHINE_PLACE_HINT_KEYS,
@@ -555,6 +556,7 @@ function MachineChipMount({
   claims?: () => PlaceClaims;
 }) {
   const { place, moveTargets } = useHeaderState();
+  const cloudOn = useReleaseFlag("cloudRelease");
   const machine = useMemo<MachineChipWhere>(() => ({ kind, ...(name ? { name } : {}) }), [kind, name]);
   const resources = useMemo<MachineResources | undefined>(
     () =>
@@ -597,7 +599,7 @@ function MachineChipMount({
       onRefresh={onRefresh}
       offloads={offloads}
       offloadReasons={offloadReasons}
-      targets={onMoveTo ? moveTargetsForCloudRelease(moveTargets, kind) : []}
+      targets={onMoveTo ? moveTargetsForCloudRelease(moveTargets, kind, cloudOn) : []}
       actions={actions}
     />
   );
