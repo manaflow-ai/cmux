@@ -209,8 +209,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             state.advance(respectGate: true)
         case "nextStage": state.goToNextStage()
         case "refreshFeatureFlags": state.onRefreshFeatureFlags?()
-        case "openBilling": state.sound.play(.interact); state.onOpenBilling?(params["plan"]?.stringValue)
-        case "cmuxSignIn": state.sound.play(.interact); state.onSignInToCmux?()
         case "nudgeContinue":
             state.triggerContinueNudge()
         case "goBack":
@@ -263,9 +261,13 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
                 // task-owner: one sign-in refresh on returning from handoff; ends with the read.
                 Task { [model = state.model] in await model.agents.source?.onboardingSignIn?.refresh() }
             }
-        case "cmuxSignIn" where context.userGesture: state.sound.play(.interact); state.model.account.signInToCmux() // a click only
+        case "cmuxSignIn" where context.userGesture:
+            state.sound.play(.interact)
+            if let signIn = state.onSignInToCmux { signIn() } else { state.model.account.signInToCmux() }
         case "openBilling" where context.userGesture && [nil, "next_plus", "next_pro", "next_max"].contains(params["plan"]?.stringValue):
-            state.sound.play(.interact); state.model.account.openBilling(plan: params["plan"]?.stringValue)
+            let plan = params["plan"]?.stringValue
+            state.sound.play(.interact)
+            if let openBilling = state.onOpenBilling { openBilling(plan) } else { state.model.account.openBilling(plan: plan) }
         case "importDetect":
             state.sound.play(.interact)
             state.model.importer.redetect()

@@ -166,7 +166,8 @@ public extension ImmersiveOnboardingState {
     func bindRuntimeFeatureFlags(
         read: @escaping @MainActor () -> OnboardingFeatureFlags, isSignedIn: @escaping @MainActor () -> Bool,
         refresh: @escaping @MainActor () -> Void, observe: (@escaping @MainActor () -> Void) -> (@MainActor () -> Void),
-        recordExposure: @escaping @MainActor (ImmersiveStage) -> Void, openBilling: @escaping @MainActor (String?) -> Void,
+        recordExposure: @escaping @MainActor (ImmersiveStage) -> Void,
+        openBilling: @escaping @MainActor (String?, @escaping @MainActor () -> Void) -> Void,
         signIn: @escaping @MainActor () async -> Void, trackEvent: (@MainActor (String, [String: String]) -> Void)? = nil
     ) -> @MainActor () -> Void {
         let sync: @MainActor () -> Void = { [weak self] in guard let self else { return }; self.isSignedInToCmux = isSignedIn(); self.updateFeatureFlags(read()) }
@@ -175,12 +176,18 @@ public extension ImmersiveOnboardingState {
         onTrackAnalyticsEvent = OnboardingAnalytics.deduplicatedTracker(trackEvent)
         onOpenBilling = { [weak self] plan in
             self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .pricingWall, action: "open_billing", plan: plan ?? "default"))
-            openBilling(plan)
+            // Checkout can fetch a URL first. Yield when the browser is about to open.
+            openBilling(plan) { [weak self] in self?.model.handoff.begin(.checkout) }
         }
         onSignInToCmux = { [weak self] in
             self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .agents, action: "cmux_sign_in"))
             // task-owner: one onboarding sign-in; HostBrowserSignInFlow deduplicates active attempts and reshow on re-click
-            Task { await signIn(); self?.isSignedInToCmux = isSignedIn(); refresh() }
+            Task { [weak self] in
+                guard let handoff = self?.model.handoff else { return }
+                await handoff.during(.cmuxSignIn, signIn)
+                self?.isSignedInToCmux = isSignedIn()
+                refresh()
+            }
         }
         sync()
         return observe(sync)
