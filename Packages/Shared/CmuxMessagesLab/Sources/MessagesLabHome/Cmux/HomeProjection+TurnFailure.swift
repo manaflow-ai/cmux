@@ -46,7 +46,7 @@ extension HomeProjection {
                 local.retry = turnFailureRetryTarget(message.id) != nil
                 local.signIn = onChiefSignIn != nil && card.signedOut
                 guard local != card.local,
-                      let next = HomeTurnFailureRowProvider.custom(.init(title: card.title, detail: card.detail, local: local, signedOut: card.signedOut, expired: card.expired))
+                      let next = HomeTurnFailureRowProvider.custom(.init(title: card.title, detail: card.detail, local: local, signedOut: card.signedOut))
                 else { continue }
                 controller.dispatch(.setCustomPart(message.id, index, next))
             }
