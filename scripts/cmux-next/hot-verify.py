@@ -3696,6 +3696,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
                 # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
                 before_ok = False
+                if str(error).startswith("theme-not-applied"):
+                    # A pair showing one theme twice is never posted as before (theme_frames_differ).
+                    for mode in ("light", "dark"):
+                        (out / "before" / f"{mode}.png").unlink(missing_ok=True)
                 receipt["before_skipped"] = str(error)[:600]
                 receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
                 log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")

@@ -83,6 +83,8 @@ class ThemeApplied(unittest.TestCase):
         source = inspect.getsource(hv.look)
         self.assertIn('theme_frames_differ("before"', source)
         self.assertIn('theme_frames_differ("after"', source)
+        # A before pair refused as one theme twice is dropped, not posted as NIGHTLY's before.
+        self.assertIn('(out / "before" / f"{mode}.png").unlink(missing_ok=True)', source)
 
 
 if __name__ == "__main__":
