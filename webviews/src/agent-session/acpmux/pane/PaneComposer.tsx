@@ -293,6 +293,7 @@ export type PaneComposerDeps = {
   /// Return during a Cloud start queues the message for the started chat; false: it waits.
   onCloudStartQueue?: (text: string) => boolean;
   composerDrawn: AcpmuxSnapshot;
+  queueTranscriptTarget?: HTMLElement | null;
   guestsHere: boolean;
   composerSnapshot: AcpmuxSnapshot;
   isSideSession: boolean;
@@ -559,6 +560,7 @@ export function drawPaneComposer({
   cloudStarting,
   onCloudStartQueue,
   composerDrawn,
+  queueTranscriptTarget,
   guestsHere,
   composerSnapshot,
   isSideSession,
@@ -1105,6 +1107,7 @@ export function drawPaneComposer({
             cloudStarting={cloudStarting}
             {...(onCloudStartQueue ? { onCloudStartQueue } : {})}
             snapshot={composerDrawn}
+            queueTranscriptTarget={queueTranscriptTarget}
             guestHarnesses={guestsHere ? composerSnapshot.catalog : undefined}
             headerCwd={snapshot.summary?.cwd ?? ""}
             turnQueue={composerTurnQueue}

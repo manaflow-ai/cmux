@@ -1475,3 +1475,48 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
 .acpmux-vim-mode[data-vim-mode="normal"] {
   color: var(--agent-text);
 }
+
+/* Pending prompts share the transcript's scroll and keep their full text in view. */
+.acpmux-transcript-queue {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ds-space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.acpmux-transcript-queue > .acpmux-queued {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: var(--ds-space-1) 0;
+}
+
+.acpmux-queued-status {
+  grid-row: 1;
+  grid-column: 1;
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  line-height: var(--text-content--line-height);
+}
+
+.acpmux-transcript-queue .acpmux-queued-text,
+.acpmux-transcript-queue .acpmux-queued-edit {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.acpmux-transcript-queue .acpmux-queued-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.acpmux-transcript-queue .acpmux-queued-actions {
+  grid-row: 1;
+  align-self: center;
+}
+
+.acpmux-queued-annotations {
+  grid-column: 1;
+  min-width: 0;
+  padding-block: 2px;
+}
