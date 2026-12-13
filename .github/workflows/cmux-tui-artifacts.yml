@@ -1134,11 +1134,11 @@ jobs:
           MINT: ${{ steps.read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
-      # Only the claim script, from this run's commit, for a takeover through
-      # the tree-claim authority.
+      # The wait and re-check scripts run even when there is no current owner;
+      # keep their sparse checkout available in both branches.
       - name: Check out the workspace (host git mirror)
         id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true' && (needs.tree-preflight.outputs.owner_run_id != '')
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -1153,7 +1153,7 @@ jobs:
             .github/actions/ci-infra-lay
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.mirror-1.outputs.served != 'true' && (needs.tree-preflight.outputs.owner_run_id != '')
+        if: steps.mirror-1.outputs.served != 'true'
         # Without the script the takeover falls back to the old rule (exit 127).
         continue-on-error: true
         with:
@@ -1173,14 +1173,14 @@ jobs:
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - *repair-sparse-checkout-step
 
-      # Both checkouts above run only for an owner (owner_run_id), so with none there is no
-      # .github/actions/ci-infra-lay to run and the wait step reads no scripts/ci: run 49117885839's
-      # job failed here ("Can't find 'action.yml'") and the feat-cmux-next publisher went red.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: needs.tree-preflight.outputs.owner_run_id != ''
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Wait for the owning tree publisher
         id: wait
         env:
