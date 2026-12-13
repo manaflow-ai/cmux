@@ -171,6 +171,8 @@ OWNED_SECRET_JOBS = {
     'build-nightly-app': 'cache, CEF and Sentry credentials for the build itself; the nightly-only Mac pool',
     'build-sign-notarize-nightly': "signing keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'recover-nightly-next-notarization': "signing keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
+    'attest-nightly-remote-daemon': "uses CMUX_BOT_APP_KEY to store daemon attestations on the owned Nightly runner; "
+                                    "forks use their workflow token",
     'generate-nightly-deltas': "Sparkle keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'publish-nightly': "release and feed credentials in the push run; the ephemeral nightly Linux label",
     'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
