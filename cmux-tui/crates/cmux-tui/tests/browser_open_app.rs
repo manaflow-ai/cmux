@@ -34,10 +34,7 @@ static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
 #[test]
 fn legacy_cloud_open_port_alias_reaches_the_cloud_open_browser_action() {
-    let run = Run::new(true).cli(
-        &["--json", "cloud", "open", "brave-otter:port/49374/docs"],
-        None,
-    );
+    let run = Run::new(true).cli(&["--json", "cloud", "open", "brave-otter:port/49374/docs"], None);
     assert!(run.output.status.success(), "{}", run.stderr());
     let [call] = run.app.as_slice() else { panic!("one app call expected: {:?}", run.app) };
     assert_eq!(call["method"], "action.run", "{call}");
