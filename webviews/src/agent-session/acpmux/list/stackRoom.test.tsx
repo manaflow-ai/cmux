@@ -154,7 +154,7 @@ const { JUMP_LATEST } = await import("../transcriptSelectors");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { FIELD_GROWTH_EVENT, markGrowthPending } = await import("../composer/fieldGrowthEvent");
 const { foldMotion, foldMs } = await import("../conversation/fold");
-const { HELD_RISE_QUIET_MS } = await import("./listDockMotion");
+const { HELD_RISE_QUIET_MS, watchDockMotion } = await import("./listDockMotion");
 const { pageLanes } = await import("../schedule");
 
 afterAll(async () => {
