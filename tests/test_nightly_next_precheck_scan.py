@@ -577,6 +577,20 @@ def request_step() -> dict:
     return next(step for step in steps if step.get("name") == STEP)
 
 
+def assert_step_requests_without_runner_github_output(case: unittest.TestCase, run) -> None:
+    """The fleet's Linux pool (cmux-ci job 8a125209dd8160074c3ac9e0) sets no GITHUB_OUTPUT, and the step's `set -u`
+    died on it ("GITHUB_OUTPUT: unbound variable") in nine tests of this file. Each class's run_step gives the step its
+    own output file under RUNNER_TEMP, so it neither depends on nor writes into the runner's: with the runner's unset,
+    a requesting walk exits 0 and writes requested=true there."""
+    with mock.patch.dict(os.environ):
+        os.environ.pop("GITHUB_OUTPUT", None)
+        result = run()
+    case.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    out = case.runner_temp / "github-output"
+    case.assertTrue(out.is_file(), "the step wrote no output file under RUNNER_TEMP")
+    case.assertIn("requested=true", out.read_text().splitlines())
+
+
 @unittest.skipUnless(shutil.which("timeout") and shutil.which("git"), "needs coreutils timeout and git")
 class TickWalkTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -634,6 +648,10 @@ class TickWalkTests(unittest.TestCase):
 
     def asked_commits(self) -> list[str]:
         return self.asked.read_text().split()
+
+    def test_the_step_runs_where_the_runner_set_no_github_output(self) -> None:
+        assert_step_requests_without_runner_github_output(
+            self, lambda: self.run_step([(0, "skip"), (1, "skip"), (2, "skip"), (3, "ask"), (4, "ask")], {3: "request"}))
 
     def test_unprechecked_commits_are_passed_over_without_their_request(self) -> None:
         result = self.run_step([(0, "skip"), (1, "skip"), (2, "skip"), (3, "ask"), (4, "ask")], {3: "request"})
@@ -708,13 +726,7 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
         self.assertEqual(out, "false")
 
     def test_the_step_runs_where_the_runner_set_no_github_output(self):
-        # The fleet's Linux pool (cmux-ci job 8a125209dd8160074c3ac9e0) sets no GITHUB_OUTPUT, and the step's
-        # `set -u` died on it ("GITHUB_OUTPUT: unbound variable") in nine tests of this file. The test gives its
-        # own output file, so it neither depends on nor writes into the runner's.
-        with mock.patch.dict(os.environ):
-            os.environ.pop("GITHUB_OUTPUT", None)
-            result = self.run_step()
-        self.assertNotIn("GITHUB_OUTPUT: unbound variable", result.stderr)
+        assert_step_requests_without_runner_github_output(self, self.run_step)
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="tick-reach-"))
@@ -906,6 +918,9 @@ class TickWalkFastForwardTests(unittest.TestCase):
     def names(self, shas: list[str]) -> list[str]:
         by_sha = {sha: name for name, sha in self.c.items()}
         return [by_sha.get(sha, sha[:12]) for sha in shas]
+
+    def test_the_step_runs_where_the_runner_set_no_github_output(self) -> None:
+        assert_step_requests_without_runner_github_output(self, lambda: self.run_step(published=("S1", "O0", "O1")))
 
     def test_the_newest_published_commit_above_nightly_next_is_requested_never_another_line_s(self) -> None:
         result = self.run_step(published=("S1", "O0", "O1"))
