@@ -36,7 +36,7 @@ pub(crate) fn parse(spec: &str) -> Vec<Entry> {
                 Some((host, port)) => (host, port.parse().ok().filter(|p| *p != 0)?),
                 None => (target, DEFAULT_PORT),
             };
-            let host = crate::hosts::checked_host(host).ok()?;
+            let host = crate::hosts::checked_host(host).ok()?.to_owned();
             (!machine.is_empty()).then(|| Entry { machine: machine.to_owned(), host, port })
         })
         .collect()
