@@ -33,8 +33,8 @@ permissions:
 concurrency:
   # A pull request run is keyed by its PR and a newer push cancels it (tests/test_ci_pr_runs_cancel_superseded.py);
   # a dispatch keys on its runner and is never cancelled.
-  group: cmux-tui-linux-bench-${{ github.event_name == pull_request && format(pr-{0}, github.event.pull_request.number) || inputs.runner }}
-  cancel-in-progress: ${{ github.event_name == pull_request }}
+  group: cmux-tui-linux-bench-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || inputs.runner }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Loads the gh-call log in every job (tests/test_ci_api_call_log_bootstrap.py; the value is ci.yml's).
 env:
