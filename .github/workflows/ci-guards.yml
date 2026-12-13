@@ -2583,6 +2583,7 @@ jobs:
           python3 tests/test_cargo_lock_new_versions.py || status=1
           python3 tests/test_cef_cache_key_checkout_independent.py || status=1
           python3 tests/test_ci_apt_ensure.py || status=1
+          python3 tests/test_ci_checkout_steps_bounded.py || status=1
           python3 tests/test_ci_ephemeral_pool_readers.py || status=1
           python3 tests/test_ci_gh_attestation_has_gh.py || status=1
           python3 tests/test_ci_job_inputs.py || status=1

@@ -294,6 +294,7 @@ jobs:
       - name: Check out the preflight
         if: github.repository == 'manaflow-ai/cmux' && steps.preflight-src.outputs.ok != 'true'
         uses: &a-checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -433,6 +434,7 @@ jobs:
       - name: Check out the revision under consideration
         if: github.ref != 'refs/heads/nightly-next'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -486,6 +488,7 @@ jobs:
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -680,6 +683,7 @@ jobs:
       - &legacy-route-shared-4
         name: Checkout the promote guard from main
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -927,6 +931,7 @@ jobs:
       - name: Checkout helper ref
         if: inputs.nightly_next_unsigned_run == ''
         uses: *a-checkout
+        timeout-minutes: 45
         with: &build-ref-recursive
           persist-credentials: false
           ref: &tui-build-sha-ref ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -1163,6 +1168,7 @@ jobs:
         # Why: 2026-12-10-a-failed-checkout-gets-one-clean-retry-b-l1141.md
         continue-on-error: true
         uses: *a-checkout
+        timeout-minutes: 20
         with: &build-ref-no-submodules
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -1171,6 +1177,7 @@ jobs:
         name: Checkout build ref (once more, in a clean tree)
         if: steps.checkout-build-ref.outcome == 'failure'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -1317,6 +1324,7 @@ jobs:
       - name: Checkout the runner picker at the workflow commit
         if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
         uses: *a-checkout
+        timeout-minutes: 20
         with: &publish-tooling-scripts-ci
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1476,6 +1484,7 @@ jobs:
       - name: Checkout trusted unsigned-resume controls
         if: inputs.nightly_next_unsigned_run != ''
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1662,6 +1671,7 @@ jobs:
         name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || needs.decide.outputs.track == 'nightly')
         uses: *a-checkout
+        timeout-minutes: 45
         with: *build-ref-recursive
 
       # Why: 2026-12-11-the-warm-checkout-s-script-scripts.md
@@ -1695,6 +1705,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: &publish-tooling-scripts
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -2467,6 +2478,7 @@ jobs:
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *build-ref-no-submodules
 
       - &x51
@@ -2524,6 +2536,7 @@ jobs:
       - *github-token-for-git
       - name: Checkout attestation controls
         uses: *a-checkout
+        timeout-minutes: 20
         with: &nightly-with-dup-6
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -2633,6 +2646,7 @@ jobs:
         # Why: 2026-11-26-resolve-nightly-cmux-tui-client-checkout-build-ref.md
         continue-on-error: true
         uses: *a-checkout
+        timeout-minutes: 20
         with: &head-ref-depth-64
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
@@ -2644,6 +2658,7 @@ jobs:
       - name: Checkout build ref into a fresh store
         if: steps.checkout.outcome == 'failure'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *head-ref-depth-64
 
       - &ensure-gh
@@ -2907,6 +2922,7 @@ jobs:
         if: steps.nightly-source.outputs.ok != 'true'
         continue-on-error: true
         uses: *a-checkout
+        timeout-minutes: 20
         with: *build-ref-no-submodules
       - name: Clear the half-made checkout before the retry
         if: steps.shelf-checkout.outcome == 'failure'
@@ -2915,6 +2931,7 @@ jobs:
       - name: Checkout build ref (retry)
         if: steps.shelf-checkout.outcome == 'failure'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -3089,6 +3106,7 @@ jobs:
         continue-on-error: true
         if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -3437,6 +3455,7 @@ jobs:
       - name: Checkout build ref
         if: steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -3452,6 +3471,7 @@ jobs:
       # Why: 2026-11-26-build-sign-notarize-nightly-1.md
       - name: Checkout trusted signing controls
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -4186,6 +4206,7 @@ jobs:
       - &checkout-publication-tooling-a
         name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -4316,6 +4337,7 @@ jobs:
       - &checkout-default
         name: Checkout
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -4688,6 +4710,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -4758,6 +4781,7 @@ jobs:
 
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 45
         with: *build-ref-recursive
 
       - *select-xcode
@@ -4875,6 +4899,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -4945,6 +4970,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with: *sparse-scripts-ci
       - name: File the lint-class reds in the fix-forward issue
         continue-on-error: true
@@ -4965,6 +4991,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with: *publish-tooling-scripts
 
       - name: Wait for the build commit's tree-commit marker
@@ -5033,6 +5060,7 @@ jobs:
       # Why: 2026-12-11-no-live-ref-step-the-matrix.md
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -5116,6 +5144,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with: *matrix-gate-tooling
       - name: Wait for this run's signed DMG
         continue-on-error: true
@@ -5321,6 +5350,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/publish-tooling" && mv "$GITHUB_WORKSPACE/.publish-tooling" "$RUNNER_TEMP/publish-tooling"
       - name: Checkout publish ref
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ steps.source.outputs.build_sha }}
@@ -5861,6 +5891,7 @@ jobs:
       - name: Checkout publish ref
         if: needs.published-build.outputs.publish_source_archive == 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.publish_build_sha }}
@@ -5907,6 +5938,7 @@ jobs:
         name: Checkout publication tooling at the workflow commit
         if: &same-if-70 steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *publish-tooling-scripts
 
       - *gh-app-token-write
@@ -6176,6 +6208,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *publish-tooling-scripts
 
       - *wait-through-github-api-rate-l-2
@@ -6249,6 +6282,7 @@ jobs:
       # Why: 2026-11-27-build-nightly-deltas-1.md
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           filter: blob:none
@@ -6367,6 +6401,7 @@ jobs:
       - &legacy-route-shared-3
         name: Checkout build ref
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
@@ -6377,6 +6412,7 @@ jobs:
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -6499,6 +6535,7 @@ jobs:
       - *legacy-route-shared-3
       - name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -6635,6 +6672,7 @@ jobs:
       - &checkout-nightly-source-admission
         if: steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -7001,6 +7039,7 @@ jobs:
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && runner.environment != 'self-hosted'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with: *build-ref-recursive
       # Why: 2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
       - name: Claim the whole Mac for signing (before the publication tooling)
@@ -7014,6 +7053,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with: *publish-tooling-scripts
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
@@ -8206,6 +8246,7 @@ jobs:
       - *github-token-for-git
       - name: Checkout the build ref's scripts
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.nightly-next-one.outputs.build_sha }}
@@ -8215,6 +8256,7 @@ jobs:
             scripts
       - name: Checkout publication tooling at the workflow commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -8323,6 +8365,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -8488,6 +8531,7 @@ jobs:
       - *github-token-for-git
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       - *nightly-step-dup-8
@@ -8714,6 +8758,7 @@ jobs:
       # Why: steps-run-scripts-outputs-ok-true-steps-mirror-s.md
       - if: *same-if-70
         uses: *a-checkout
+        timeout-minutes: 20
         with: *sparse-scripts-ci
       - *wait-through-github-api-rate-l
       # Why: 2026-11-26-published-build-2.md
@@ -8783,6 +8828,7 @@ jobs:
       - name: Checkout the CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *sparse-scripts-ci
       - *mint-dispatch-pools
       - *mint-dispatch-spare
@@ -8860,6 +8906,7 @@ jobs:
       - name: Checkout the scripts at the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -8927,6 +8974,7 @@ jobs:
       - name: Checkout the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -9044,6 +9092,7 @@ jobs:
       - name: Checkout the build's CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -9074,6 +9123,7 @@ jobs:
       - name: Checkout the gh token wrapper at the workflow commit
         if: steps.mirror-2.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -9155,6 +9205,7 @@ jobs:
       - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -9248,6 +9299,7 @@ jobs:
           echo "ok=true" >> "$GITHUB_OUTPUT"
       - if: steps.mirror-scripts.outputs.ok != 'true' && steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with: *sparse-scripts-ci
 
       # Why: 2026-12-11-retry-dispatch-release-app.md
@@ -9318,6 +9370,7 @@ jobs:
       - name: Checkout failure reporter at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}

@@ -225,6 +225,7 @@ jobs:
         if: env.REACHED == '1' && matrix.group != 'shared'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
@@ -234,6 +235,7 @@ jobs:
         if: env.REACHED == '1' && matrix.group == 'shared'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -247,6 +249,7 @@ jobs:
       - name: Retry checkout in a fresh repository
         if: steps.checkout.outcome == 'failure' || steps.checkout-shared.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
@@ -603,6 +606,7 @@ jobs:
       # (cache-restore, setup-cmux-tui-rust and its runner-cargo-home), so it holds them on either branch
       # (tests/test_ci_sparse_checkout_imports.py reads the literal entries, not the expression).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "${{ env.VIA_STEP == '1' && '/scripts/ci/' || '/*' }}\n/scripts/select-ci-xcode.sh\n/.github/actions/ci-infra-lay/\n/.github/actions/cache-restore/\n/.github/actions/setup-cmux-tui-rust/\n/.github/actions/runner-cargo-home/"
