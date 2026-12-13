@@ -225,7 +225,20 @@ fn cmux_next_terminal_resources_reports_shell_and_children() {
 /// daemon file (registry database, daemon state outside the host records).
 #[test]
 fn cmux_next_terminal_host_owns_its_session_limit_and_descriptors() {
+    // Another test of this binary may hold a descriptor that is not
+    // close-on-exec (an `openpty` master) at the moment this daemon is
+    // spawned, and close it before the check below reads this process's
+    // descriptors. Hold one across the spawn so that race happens every run.
+    #[cfg(target_os = "linux")]
+    // SAFETY: open takes a NUL-terminated path and returns a new descriptor or -1.
+    let sibling = unsafe { libc::open(c"/dev/ptmx".as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
     let daemon = Daemon::start("spawn");
+    #[cfg(target_os = "linux")]
+    {
+        assert!(sibling >= 0, "open /dev/ptmx: {}", std::io::Error::last_os_error());
+        // SAFETY: `sibling` is the descriptor opened above, closed once.
+        unsafe { libc::close(sibling) };
+    }
     let created = request(
         &daemon.socket,
         serde_json::json!({
