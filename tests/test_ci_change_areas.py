@@ -37,6 +37,24 @@ import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts" / "ci" / "detect_ci_change_areas.py"
+
+
+def write_detector(repo: Path) -> Path:
+    """Write the detector into a synthetic repo, with the scripts/ci modules it imports.
+
+    The detector puts its own directory on sys.path and imports siblings
+    (ci_process_tree today). A repo holding only the detector cannot run it.
+    """
+    target_dir = repo / "scripts" / "ci"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    source = HELPER.read_text(encoding="utf-8")
+    for module in sorted(set(re.findall(r"^from ([A-Za-z_][A-Za-z0-9_]*) import ", source, re.M))):
+        sibling = HELPER.parent / f"{module}.py"
+        if sibling.is_file():
+            (target_dir / sibling.name).write_text(sibling.read_text(encoding="utf-8"), encoding="utf-8")
+    helper_copy = target_dir / HELPER.name
+    helper_copy.write_text(source, encoding="utf-8")
+    return helper_copy
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 GUARD_WORKFLOW = ROOT / ".github" / "workflows" / "ci-guards.yml"
 WEB_WORKFLOW = ROOT / ".github" / "workflows" / "ci-web.yml"
@@ -1839,9 +1857,7 @@ def run_detect_step_for_ci_workflow_edit(base: str, head: str) -> tuple[subproce
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.email", "ci@example.test"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.name", "CI Test"], cwd=repo, check=True)
-        helper_copy = repo / "scripts" / "ci" / "detect_ci_change_areas.py"
-        helper_copy.parent.mkdir(parents=True, exist_ok=True)
-        helper_copy.write_text(HELPER.read_text(encoding="utf-8"), encoding="utf-8")
+        helper_copy = write_detector(repo)
         workflow = repo / ".github" / "workflows" / "ci.yml"
         workflow.parent.mkdir(parents=True, exist_ok=True)
         workflow.write_text(base, encoding="utf-8")
@@ -2281,9 +2297,7 @@ def run_detect_step_for_paths(
         subprocess.run(["git", "init", "-q"], cwd=repo, env=git_env, check=True)
         subprocess.run(["git", "config", "user.email", "ci@example.test"], cwd=repo, env=git_env, check=True)
         subprocess.run(["git", "config", "user.name", "CI Test"], cwd=repo, env=git_env, check=True)
-        helper_copy = repo / "scripts" / "ci" / "detect_ci_change_areas.py"
-        helper_copy.parent.mkdir(parents=True, exist_ok=True)
-        helper_copy.write_text(HELPER.read_text(encoding="utf-8"), encoding="utf-8")
+        helper_copy = write_detector(repo)
         for support in (
             CI_WORKFLOW,
             GUARD_WORKFLOW,
@@ -3017,9 +3031,7 @@ def run_detect_step_on_shallow_synthetic_merge(*, stale_event_base: bool) -> tup
         subprocess.run(["git", "config", "user.email", "ci@example.test"], cwd=source, check=True)
         subprocess.run(["git", "config", "user.name", "CI Test"], cwd=source, check=True)
 
-        helper_copy = source / "scripts" / "ci" / "detect_ci_change_areas.py"
-        helper_copy.parent.mkdir(parents=True)
-        helper_copy.write_text(HELPER.read_text(encoding="utf-8"), encoding="utf-8")
+        helper_copy = write_detector(source)
         (source / "common.txt").write_text("common\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=source, check=True)
         subprocess.run(["git", "commit", "-q", "-m", "common"], cwd=source, check=True)
