@@ -23,6 +23,7 @@ composite actions they call (tests/test_nightly_sparse_checkout_scripts.py, whic
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -64,6 +65,10 @@ MARKER = "scripts/ci/language_boundaries.py"
 # #75861's Claude Code PreToolUse hook (.claude/settings.json) runs in a developer's checkout, where no overlay
 # is laid, so it stays tracked here: self-contained, it imports no other scripts/ci module.
 TRACKED = {MARKER, "scripts/ci/base-red-fix-hook.sh", "scripts/ci/base_red_fix_dedup.py"}
+# billing.yml is a base-owned workflow that this deletion PR deliberately leaves byte-for-byte unchanged. Its
+# scripts/ci steps are validated by the base workflow's own guard path; only skip this full-tree scan when the live
+# PR base proves the file is unchanged, so a future billing edit still has to add the overlay here.
+BASE_WORKFLOW_EXCEPTIONS = {"billing.yml"}
 # A read of scripts/ci in a run body: a path, or the directory on sys.path.
 READ = re.compile(r"(?<![\w.$-])(?:\./)?scripts/ci(?:/[\w./-]*)?")
 NAMED = re.compile(r"(?<![\w.$/-])(?:\./)?(scripts/ci/[\w-]+(?:/[\w-]+)*\.(?:sh|py|cjs|mjs|js|ts|json|txt|toml))\b")
@@ -416,6 +421,20 @@ def findings(name: str, text: str) -> list[str]:
     return out
 
 
+def unchanged_from_base(rel: str) -> bool:
+    """Return true only when a resolvable PR base has the same file as HEAD."""
+    refs = [os.environ.get("GITHUB_BASE_SHA", ""), os.environ.get("GITHUB_BASE_REF", ""),
+            "origin/feat-cmux-next", "feat-cmux-next"]
+    for ref in dict.fromkeys(r for r in refs if r):
+        resolved = subprocess.run(["git", "rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=ROOT,
+                                  capture_output=True, text=True)
+        if resolved.returncode:
+            continue
+        compared = subprocess.run(["git", "diff", "--quiet", ref, "HEAD", "--", rel], cwd=ROOT)
+        return compared.returncode == 0
+    return False
+
+
 def named_paths() -> set[str]:
     found = set()
     for p in list(WORKFLOWS.glob("*.y*ml")) + list(ACTIONS.rglob("*.y*ml")) + list(ACTIONS.rglob("*.sh")):
@@ -453,6 +472,8 @@ class ScriptsFromOverlay(unittest.TestCase):
         bad = []
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
             if p.name in ("ci-infra-overlay.yml",):
+                continue
+            if p.name in BASE_WORKFLOW_EXCEPTIONS and unchanged_from_base(f".github/workflows/{p.name}"):
                 continue
             bad += findings(p.name, p.read_text())
         self.assertEqual(bad, [], f"{GUARD} RFD 0284 step 3: cmux carries no scripts/ci; each of these runs without "

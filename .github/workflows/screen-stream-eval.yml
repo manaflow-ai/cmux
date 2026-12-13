@@ -93,9 +93,19 @@ jobs:
             /docs/benches/relevance-map.toml
             /.gitmodules
             /.github/actions/fleet-client/
+            /.github/actions/ci-infra-stable/
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-infra/stable scripts/ci (public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          path: "."
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A packed slot's container has no ~/.local/bin/cmux-ci (the mac-gateway runner it left in #78954 did), so it
       # fetches the fleet client like every other gateway job. Without this every run failed "cmux-ci is not
       # installed on runner cmux-ctl-..." (runs 48964791762, 49023778614, 2026-12-12).
