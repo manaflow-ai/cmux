@@ -26,6 +26,8 @@ const ids = (id: string) =>
     (row) => row.dataset.checklistItem,
   );
 const count = (id: string) => group(id)!.querySelector("[data-checklist-count]")!.textContent;
+const active = () =>
+  [...card().querySelectorAll<HTMLElement>("[data-customize-active-item]")].map((each) => each.dataset.customizeActiveItem);
 
 async function open() {
   page = await renderPage({ path: "/settings/customize" });
@@ -53,6 +55,12 @@ test("one click turns a Labs switch on through settings.set, and the count follo
   expect(toggle("labs.liveTree").getAttribute("aria-checked")).toBe("true");
   expect(page!.store.getSnapshot().rows.get("labs.liveTree")?.value).toBe(true);
   expect(count("labs")).toBe(`1 of ${ids("labs").length} on`);
+  expect(active()).toContain("labs.liveTree");
+  expect(card().querySelector("[data-customize-active-count]")?.textContent).toMatch(/^1 of \d+ on$/);
+  await click(card().querySelector('[data-customize-active-item="labs.liveTree"]')!);
+  await settle();
+  expect(page!.store.getSnapshot().rows.get("labs.liveTree")?.value).toBe(false);
+  expect(active()).not.toContain("labs.liveTree");
 });
 
 test("a library entry's switch runs `customize library off`", async () => {
