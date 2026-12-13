@@ -444,6 +444,57 @@ def test_npm_builder_pins_every_remote_binary_for_ssh_bootstrap(tmp_path: Path) 
     assert result.returncode == 0, result.stderr
 
 
+def test_npm_builder_packages_publish_readable_modes_under_a_strict_umask(tmp_path: Path) -> None:
+    # A runner that checked out under umask 027 shipped bin/cmux.js as 0751
+    # ("packed mode 751 != 755: package/bin/cmux.js") because copytree kept
+    # the checkout's mode, and wrote package.json as 0640. The builder must
+    # give every packed path the published mode itself, whatever the umask
+    # and whatever modes the launcher templates have on disk.
+    binaries = tmp_path / "binaries"
+    for target in (
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-musl",
+    ):
+        write_executable(binaries / f"cmux-tui-{target}", f"cmux-tui {target}")
+        write_executable(binaries / f"cmux-tui-hook-{target}", "hook")
+        write_relay_binary_fixture(binaries / f"chatmux-relay-{target}")
+    # Copy the builder and its launcher templates with the modes a umask 027
+    # checkout leaves (0750 executables, 0640 files, 0750 directories).
+    dist = tmp_path / "dist"
+    shutil.copytree(NPM_BUILDER.parent.parent / "npm", dist / "npm")
+    (dist / "scripts").mkdir()
+    shutil.copy2(NPM_BUILDER, dist / "scripts" / NPM_BUILDER.name)
+    for path in (dist, *dist.rglob("*")):
+        if path.is_dir():
+            path.chmod(0o750)
+        else:
+            path.chmod(0o750 if path.stat().st_mode & stat.S_IXUSR else 0o640)
+    packages = tmp_path / "npm-packages"
+    built = subprocess.run(
+        [
+            sys.executable, str(dist / "scripts" / NPM_BUILDER.name), "--binaries-dir", str(binaries),
+            "--version", VERSION, "--build-commit", BUILD_COMMIT, "--out", str(packages),
+        ],
+        cwd=ROOT, check=False, capture_output=True, text=True,
+        preexec_fn=lambda: os.umask(0o027),
+    )
+    assert built.returncode == 0, built.stderr
+    for path in sorted(packages.rglob("*")):
+        # A setgid temp parent may add 02000 to directories; npm packs files only.
+        mode = stat.S_IMODE(path.lstat().st_mode) & 0o777
+        if path.is_dir():
+            assert mode == 0o755, f"{path}: {mode:o}"
+        else:
+            assert mode in (0o644, 0o755), f"{path}: {mode:o}"
+    for name in ("cmux/package.json", "cmux-tui-linux-x64/package.json", "cmux-relay/package.json"):
+        assert stat.S_IMODE((packages / name).stat().st_mode) == 0o644, name
+    assert stat.S_IMODE((packages / "cmux/bin/cmux.js").stat().st_mode) == 0o755
+    result = run_validator("--npm-packages", str(packages), "--version", VERSION)
+    assert result.returncode == 0, result.stderr
+
+
 def test_relay_launcher_preserves_native_signal_exit_status(tmp_path: Path) -> None:
     """The npm shim must die by the same signal as the native relay."""
 
@@ -549,6 +600,7 @@ def main() -> None:
         test_npm_contract_rejects_extra_file,
         test_npm_contract_rejects_ssh_digest_that_differs_from_the_packaged_binary,
         test_npm_builder_pins_every_remote_binary_for_ssh_bootstrap,
+        test_npm_builder_packages_publish_readable_modes_under_a_strict_umask,
         test_relay_launcher_preserves_native_signal_exit_status,
         test_pypi_contract_requires_all_six_wheels_and_metadata,
         test_pypi_contract_rejects_non_executable_hook,
