@@ -3973,7 +3973,7 @@ jobs:
 
       - name: Check RC DMG aliases before deduplicating upload
         id: rc-dmg-alias
-        if: needs.decide.outputs.track == 'rc' && vars.CMUX_RC_SINGLE_DMG_HANDOFF != '0' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
+        if: needs.decide.outputs.track == 'rc' && vars.CMUX_RC_SINGLE_DMG_HANDOFF == '1' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
         run: bash .nightly-signing-control/scripts/nightly/rc-dmg-alias.sh check . "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
 
       - name: Upload nightly variant artifacts
@@ -6305,7 +6305,11 @@ jobs:
       # Why: 2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
         run: ./.publish-tooling/scripts/select-ci-xcode.sh
-      - *select-xcode-sdk
+      # Not *select-xcode-sdk: that one carries the signing job's `!env.LEFT_SLOT`; here it runs with its Xcode
+      # selection, always (tests/test_nightly_job_sdkroot.py).
+      - name: Select the SDK of the selected Xcode
+        shell: bash
+        run: *select-configured-macos-sdk
       # Why: docs/ci/nightly-workflow-notes.md#note-8
       - name: Download published variant (parallel)
         id: variant-parallel
@@ -8206,7 +8210,11 @@ jobs:
       - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
-      - *select-xcode-sdk
+      # Not *select-xcode-sdk: that one carries the signing job's `!env.LEFT_SLOT`; here it runs with its Xcode
+      # selection, always (tests/test_nightly_job_sdkroot.py).
+      - name: Select the SDK of the selected Xcode
+        shell: bash
+        run: *select-configured-macos-sdk
       - name: Point the deltas job at the keyless prebuild
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
       - name: Isolate the downloaded artifact
