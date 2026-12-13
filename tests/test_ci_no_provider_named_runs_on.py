@@ -73,7 +73,6 @@ VENDOR_KEPT: tuple[str, ...] = (
     ".github/workflows/iroh-v2.yml",
     ".github/workflows/language-boundaries.yml",
     ".github/workflows/nightly-next-canary.yml",
-    ".github/workflows/nightly-next-feed-watch.yml",
     ".github/workflows/nightly-next-launch-smoke.yml",
     ".github/workflows/nightly-next-tick.yml",
     ".github/workflows/nightly-next-train.yml",
