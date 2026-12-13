@@ -2671,115 +2671,119 @@ function Columns({
                       data-col-focus={col === 1 ? "" : undefined}
                       data-locked={locked ? "" : undefined}
                     >
-                    {/* A Cloud Connect row leads with the action and shows a reason when the picker has one. */}
-                    {!query && shown?.logIn && (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
-                      <DrivenRow
-                        kind="button"
-                        className="acpmux-cols-row acpmux-cols-unlock"
-                        data-cloud-connect=""
-                        onPick={() => {
-                          close();
-                          shown.logIn?.();
-                        }}
-                      >
-                        <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
-                        {shown.cloudSoon ? (
-                          <span className="acpmux-cols-detail" data-cloud-coming-soon="">
-                            {t("picker.cloud.comingSoon")}
-                          </span>
-                        ) : (
-                          (shown.cloudReason ?? shown.note) && (
-                            <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
-                          )
-                        )}
-                      </DrivenRow>
-                    )}
-                    {/* The connection row for a Cloud start already waiting for setup. */}
-                    {!query && shown?.connect && (
-                      <DrivenRow
-                        kind="button"
-                        className="acpmux-cols-row acpmux-cols-connect"
-                        aria-disabled={shown.connect.connected || undefined}
-                        onPick={() => {
-                          if (shown.connect?.connected) return;
-                          close();
-                          shown.connect?.onConnect();
-                        }}
-                      >
-                        <ClaudeConnectRow
-                          name={shown.name}
-                          {...(shown.mark ? { mark: shown.mark } : {})}
-                          connected={shown.connect.connected}
-                        />
-                      </DrivenRow>
-                    )}
-                    {/* A harness this Mac lacks (or a signed-out one) leads its list with its note and its
+                      {/* A Cloud Connect row leads with the action and shows a reason when the picker has one. */}
+                      {!query && shown?.logIn && (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
+                        <DrivenRow
+                          kind="button"
+                          className="acpmux-cols-row acpmux-cols-unlock"
+                          data-cloud-connect=""
+                          onPick={() => {
+                            close();
+                            shown.logIn?.();
+                          }}
+                        >
+                          <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
+                          {shown.cloudSoon ? (
+                            <span className="acpmux-cols-detail" data-cloud-coming-soon="">
+                              {t("picker.cloud.comingSoon")}
+                            </span>
+                          ) : (
+                            (shown.cloudReason ?? shown.note) && (
+                              <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
+                            )
+                          )}
+                        </DrivenRow>
+                      )}
+                      {/* The connection row for a Cloud start already waiting for setup. */}
+                      {!query && shown?.connect && (
+                        <DrivenRow
+                          kind="button"
+                          className="acpmux-cols-row acpmux-cols-connect"
+                          aria-disabled={shown.connect.connected || undefined}
+                          onPick={() => {
+                            if (shown.connect?.connected) return;
+                            close();
+                            shown.connect?.onConnect();
+                          }}
+                        >
+                          <ClaudeConnectRow
+                            name={shown.name}
+                            {...(shown.mark ? { mark: shown.mark } : {})}
+                            connected={shown.connect.connected}
+                          />
+                        </DrivenRow>
+                      )}
+                      {/* A harness this Mac lacks (or a signed-out one) leads its list with its note and its
                   Install or Log In row, above its catalog models, where the eye lands first. */}
-                    {tabEmpty && (
-                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                        <span className="acpmux-cols-name">
-                          {shown.setUp
-                            ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
-                            : (shown.note ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
-                        </span>
-                      </div>
-                    )}
-                    {!query && shown?.note && rows.length > 0 && shown.setUp && (
-                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                        <span className="acpmux-cols-name">
-                          {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
-                        </span>
-                      </div>
-                    )}
-                    {!query && !locked && !shown?.cloudSoon && shown?.note && shown.logIn && (
-                      <DrivenRow
-                        kind="button"
-                        className="acpmux-cols-row"
-                        onPick={() => {
-                          if (inPlaceAdd && shown.id === owner?.id) {
-                            openAdd("models");
-                            return;
-                          }
-                          close();
-                          shown.logIn?.();
-                        }}
-                      >
-                        <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
-                      </DrivenRow>
-                    )}
-                    {!query && shown?.cloudSoon && !shown.logIn && (
-                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" data-cloud-coming-soon="">
-                        <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
-                      </div>
-                    )}
-                    {!query && shown?.note && shown.setUp && (
-                      <DrivenRow
-                        kind="button"
-                        className="acpmux-cols-row"
-                        onPick={() => {
-                          close();
-                          shown.setUp?.();
-                        }}
-                      >
-                        <span className="acpmux-cols-name">{t("harnesses.install")}</span>
-                      </DrivenRow>
-                    )}
-                    <ModelRowWindow
-                      list={modelsListElement}
-                      items={items}
-                      focus={focusItem}
-                      followKey={`${tab}:${query}:${hl}`}
-                      resetKey={query}
-                      marksKey={marksKey}
-                      renderItem={renderEntry}
-                      onShown={markStarRooms}
-                      onOwnCommit={recordFlipSlots}
-                    />
-                    {query && rows.length === 0 && (
-                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                        <span className="acpmux-cols-name">{t("picker.noMatches")}</span>
-                      </div>
-                    )}
+                      {tabEmpty && (
+                        <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                          <span className="acpmux-cols-name">
+                            {shown.setUp
+                              ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
+                              : (shown.note ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
+                          </span>
+                        </div>
+                      )}
+                      {!query && shown?.note && rows.length > 0 && shown.setUp && (
+                        <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                          <span className="acpmux-cols-name">
+                            {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
+                          </span>
+                        </div>
+                      )}
+                      {!query && !locked && !shown?.cloudSoon && shown?.note && shown.logIn && (
+                        <DrivenRow
+                          kind="button"
+                          className="acpmux-cols-row"
+                          onPick={() => {
+                            if (inPlaceAdd && shown.id === owner?.id) {
+                              openAdd("models");
+                              return;
+                            }
+                            close();
+                            shown.logIn?.();
+                          }}
+                        >
+                          <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
+                        </DrivenRow>
+                      )}
+                      {!query && shown?.cloudSoon && !shown.logIn && (
+                        <div
+                          className="acpmux-cols-row acpmux-cols-note"
+                          aria-disabled="true"
+                          data-cloud-coming-soon=""
+                        >
+                          <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
+                        </div>
+                      )}
+                      {!query && shown?.note && shown.setUp && (
+                        <DrivenRow
+                          kind="button"
+                          className="acpmux-cols-row"
+                          onPick={() => {
+                            close();
+                            shown.setUp?.();
+                          }}
+                        >
+                          <span className="acpmux-cols-name">{t("harnesses.install")}</span>
+                        </DrivenRow>
+                      )}
+                      <ModelRowWindow
+                        list={modelsListElement}
+                        items={items}
+                        focus={focusItem}
+                        followKey={`${tab}:${query}:${hl}`}
+                        resetKey={query}
+                        marksKey={marksKey}
+                        renderItem={renderEntry}
+                        onShown={markStarRooms}
+                        onOwnCommit={recordFlipSlots}
+                      />
+                      {query && rows.length === 0 && (
+                        <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                          <span className="acpmux-cols-name">{t("picker.noMatches")}</span>
+                        </div>
+                      )}
                     </DrivenList>
                     <hr className="acpmux-cols-sep" />
                     <div
