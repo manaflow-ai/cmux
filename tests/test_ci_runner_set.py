@@ -85,6 +85,7 @@ def raw_runs_on_line(path: Path, job_id: str) -> str:
 class RunnerSetTests(unittest.TestCase):
     def test_changes_router_takes_the_small_gate_route(self) -> None:
         # This GitHub API router has no signing or release secret, so it uses the small gate/overflow ladder.
+        # Leo: "overflow on namespace too"; cmux#80361, cmux#80171.
         # A Blacksmith gate value selects the owned small pool, then the configured gate and overflow values are
         # honored before the persistent Linux fallback.
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
