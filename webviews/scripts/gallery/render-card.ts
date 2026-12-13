@@ -21,8 +21,9 @@ import {
   readShippedThemes,
   readWebThemeBootstrap,
 } from "../../dev-server/galleryHost";
-import { lookFromSetup, readGoldenLooks } from "../../dev-server/goldenLooks";
+import { lookFromSetup, readGoldenLooks, schemeFromThemeFile } from "../../dev-server/goldenLooks";
 import { lookDisplay, lookTheme, type GoldenLook } from "../../src/gallery/golden/look";
+import { parseThemeSpec, themeFor } from "../../src/pages/settings/themeSpec";
 import { WIDTHS } from "../../src/gallery/env";
 import { NO_PLAYWRIGHT_ON_MACS, playwrightRefusedHere, useSystemChrome } from "../../test/support/systemChrome";
 import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
@@ -336,6 +337,27 @@ function hostImportSpec(host: Exclude<GalleryHostKind, "native">): { modulePath:
   }
 }
 
+export function snapshotLook(look: GoldenLook): GoldenLook {
+  const direct = schemeFromThemeFile(look.settings, look.source);
+  const appTheme = look.settings["appearance.appTheme"];
+  const appSpec = appTheme === "followTerminal" ? null : parseThemeSpec(appTheme);
+  const schemes = { ...look.schemes };
+  for (const side of ["dark", "light"] as const) {
+    const file = schemes[side];
+    const spec = appSpec ?? parseThemeSpec(file.theme ?? direct.theme);
+    const accent = file.accent ?? direct.accent;
+    schemes[side] = {
+      ...file,
+      ...(spec && { theme: themeFor(spec, side, "") }),
+      ...(accent && { accent }),
+      surfaces: { ...direct.surfaces, ...file.surfaces },
+    };
+  }
+  const result = { ...look, schemes, settings: lookDisplay(look) };
+  delete result.setupDir;
+  return result;
+}
+
 function selectThemes(
   darkName: string,
   lightName: string,
@@ -380,7 +402,7 @@ function generateVirtualEntry(input: {
   const paneStringsPath = path.join(webviewsRoot, "src/gallery/frame/paneStrings.ts");
   const spec = hostImportSpec(input.host);
   const hostImport = spec
-    ? `import { ${spec.exportName} } from ${JSON.stringify(path.resolve(import.meta.dir, spec.modulePath))};`
+    ? `import { ${spec.exportName} } from ${JSON.stringify(fileURLToPath(new URL(spec.modulePath, import.meta.url)))};`
     : "";
   const paneStringsImport = input.needsPaneCss
     ? `import { installPaneStrings } from ${JSON.stringify(paneStringsPath)};`
@@ -544,11 +566,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
   if (options.setup && (!options.snapshot || resolved.host !== "agent-pane")) {
     throw new Error("--setup is only supported for agent-pane snapshots");
   }
-  const look = options.setup ? lookFromSetup(path.resolve(options.setup)) : undefined;
-  if (look) {
-    look.settings = lookDisplay(look);
-    delete look.setupDir;
-  }
+  const look = options.setup ? snapshotLook(lookFromSetup(path.resolve(options.setup))) : undefined;
   const { dark, light } = selectThemes(options.darkTheme, options.lightTheme, look);
 
   const exportedAt = sourceText.indexOf("export default");

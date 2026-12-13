@@ -7,9 +7,36 @@ import {
   buildGalleryCard,
   detectGalleryHost,
   parseRenderCardArgs,
+  snapshotLook,
 } from "../scripts/gallery/render-card";
 
 describe("gallery render-card CLI and HTML assembler", () => {
+  test("snapshot applies exported appearance before filtering settings for the pane", () => {
+    const look = {
+      id: "test",
+      title: "Test",
+      note: "",
+      source: "test",
+      setupDir: "/private/setup",
+      settings: {
+        "appearance.appTheme": "followTerminal",
+        "appearance.theme": "light:Day,dark:Night",
+        "appearance.accent": "blue",
+        "appearance.surfaces.agentPane.color": "#123456",
+        "agentPane.composerLook": "auto",
+        "unrelated.setting": "private",
+      },
+      schemes: { light: {}, dark: { theme: "File", accent: "theme", surfaces: { sidebar: "#abcdef" } } },
+    };
+    const preview = snapshotLook(look);
+    expect(preview.schemes.light).toMatchObject({ theme: "Day", accent: "blue" });
+    expect(preview.schemes.dark).toMatchObject({ theme: "File", accent: "theme", surfaces: { agentPane: "#123456" } });
+    expect(preview.settings).toEqual({ "agentPane.composerLook": "auto" });
+    expect(preview.setupDir).toBeUndefined();
+    look.settings["appearance.appTheme"] = "light:Paper,dark:Ink";
+    expect(snapshotLook(look).schemes.dark.theme).toBe("Ink");
+  });
+
   test("parseRenderCardArgs parses entry/variant shorthand and flags", () => {
     const opts = parseRenderCardArgs([
       "pages.changelog.go-back/footer-open-scrolling",
