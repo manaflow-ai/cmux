@@ -62,6 +62,11 @@ final class CmuxMobileGhosttyApp {
                 event = .cellSize
             case GHOSTTY_ACTION_RING_BELL:
                 event = .bell
+            case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+                // Only while the screen asks (`TerminalSurfaceView.hyperlinks(at:)`), on the main thread.
+                let link = action.action.mouse_over_link
+                event = .hoverLink(link.len > 0 && link.url != nil
+                    ? String(decoding: UnsafeRawBufferPointer(start: link.url, count: link.len), as: UTF8.self) : nil)
             default:
                 event = nil
             }
@@ -133,6 +138,8 @@ final class CmuxMobileGhosttyApp {
     /// Product settings: no padding (rows land on exact multiples of the cell
     /// height, which native scrolling relies on), the app's black, the
     /// scrollback cap, and no auto-scroll: the screen owns the viewport.
+    /// No regex links (`link-url`): the phone finds links in the text itself
+    /// (`TerminalLinkFinder`), so a hover asks Ghostty for OSC 8 links only.
     private static func loadProductConfig(_ config: ghostty_config_t) {
         let colorLines = (macTheme?.terminalConfigLines ?? ["background = #000000", "foreground = #E6E6E6"])
             .joined(separator: "\n")
@@ -145,6 +152,7 @@ final class CmuxMobileGhosttyApp {
         cursor-style = block
         cursor-style-blink = false
         scroll-to-bottom = no-keystroke,no-output
+        link-url = false
         """
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-ghostty.conf")
         guard (try? Data(text.utf8).write(to: url, options: .atomic)) != nil else { return }
@@ -170,6 +178,8 @@ enum TerminalSurfaceEvent: Sendable {
     case scrollbar(total: Int, offset: Int, visible: Int)
     case cellSize
     case bell
+    /// The OSC 8 link under the pointer, nil when it left one.
+    case hoverLink(String?)
 }
 /// At most one queued main-thread tick for Ghostty's wakeups.
 final class WakeupGate: @unchecked Sendable {

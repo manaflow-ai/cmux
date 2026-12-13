@@ -4,7 +4,8 @@ import UIKit
 /// Text selection over the terminal's rows, scrollback included (G-14,
 /// T-SEL-01/02), with iOS conventions: a long press selects the word under the
 /// finger (moving the finger then extends it), two handles move either end,
-/// and the edit menu offers Copy and Select All. A tap clears it. The
+/// and the edit menu offers Copy and Select All, and Open Link and Copy Link when
+/// the selection touches a link (any part of it). A tap clears it. The
 /// highlight lives in the scroll view's content, so it scrolls with the rows.
 /// The screen supplies the geometry; Ghostty supplies the text.
 @MainActor
@@ -28,16 +29,14 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     /// The page is about to scroll for the selection, and has stopped.
     var autoscrollBegan: () -> Void = {}
     var autoscrollEnded: () -> Void = {}
-    /// The web link that covers a cell (nil: none): a long press on a link offers
-    /// Open Link, the other device and Open in Safari beside Copy, as iOS text does.
-    var linkAt: (TerminalCellPoint) -> URL? = { _ in nil }
+    /// The one link the selection touches, any part of it, a URL a program broke over
+    /// rows or an OSC 8 link included (``TerminalSelectionLink``); nil for none or several.
+    /// Read when the edit menu opens: the selection's own cells, wherever its handles went.
+    var linkIn: (TerminalTextSelection) -> URL? = { _ in nil }
+    /// The menu's rows for that link (``TerminalLinkRoute/menu(for:reach:)``).
+    var linkMenu: (URL) -> [TerminalLinkMenuItem] = { _ in [] }
     /// Opens a link the way the menu row says (``TerminalLinkRoute``).
     var openLink: ((URL, TerminalLinkAction) -> Void)?
-    /// The menu's row for the device Open Link does not open the link on (Open on Mac or
-    /// Open on iPhone), nil for none.
-    var otherLinkDevice: (URL) -> TerminalLinkAction? = { _ in nil }
-    /// The link under the long press that made the selection.
-    private var pressedLink: URL?
 
     private(set) var selection: TerminalTextSelection? {
         didSet {
@@ -57,7 +56,6 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     /// Shows `selection` from code (Copy Mode's cursor and visual selection), with no menu.
     func show(_ selection: TerminalTextSelection?, handles: Bool) {
         menu?.dismissMenu()
-        pressedLink = nil
         showsHandles = handles
         self.selection = selection
     }
@@ -111,7 +109,6 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
 
     func clear() {
         stopAutoscroll()
-        pressedLink = nil
         guard selection != nil else { return }
         selection = nil
         menu?.dismissMenu()
@@ -161,7 +158,6 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         switch press.state {
         case .began:
             guard let cell = cellAt(point) else { return }
-            pressedLink = openLink == nil ? nil : linkAt(cell)
             showsHandles = true
             selection = TerminalTextSelection.word(at: cell, line: rowText(cell.row) ?? "", columns: columns())
             UISelectionFeedbackGenerator().selectionChanged()
@@ -185,8 +181,6 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         guard let host, var current = selection else { return }
         if pan.state == .began {
             menu?.dismissMenu()
-            // The selection leaves the word the press found: no more Open Link.
-            pressedLink = nil
             dragging = pan.view === startHandle ? .start : .end
         }
         // Every report moves the handle, the first and last included (a
@@ -283,6 +277,28 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         isEnabled()
     }
 
+    #if DEBUG
+    /// DEBUG (`-CmuxMobileLinkDemo`): shows `selection` with its handles and the edit menu,
+    /// as a long press that ends there does.
+    func debugSelect(_ selection: TerminalTextSelection) {
+        showsHandles = true
+        self.selection = selection
+        showMenu()
+    }
+
+    /// DEBUG: a cell's rect in the window (UI tests press it).
+    func debugWindowRect(of cell: TerminalCellPoint) -> CGRect {
+        guard let host else { return .null }
+        return host.convert(rectFor(cell), to: nil)
+    }
+
+    /// DEBUG: the link the edit menu offers for the current selection.
+    var debugMenuLink: URL? {
+        guard let selection, openLink != nil else { return nil }
+        return linkIn(selection)
+    }
+    #endif
+
     // MARK: Edit menu
 
     private func showMenu() {
@@ -298,29 +314,31 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         let all = UIAction(title: String(localized: "Select All"), image: UIImage(systemName: "selection.pin.in.out")) { [weak self] _ in
             self?.selectAll()
         }
-        guard let link = pressedLink, openLink != nil else { return UIMenu(children: [copy, all]) }
-        let open = UIAction(title: String(localized: "Open Link"), image: UIImage(systemName: "globe")) { [weak self] _ in
-            self?.clear()
-            self?.openLink?(link, .openLink)
+        guard let selection, openLink != nil, let link = linkIn(selection) else { return UIMenu(children: [copy, all]) }
+        let rows: [UIAction] = linkMenu(link).map { item in
+            switch item {
+            case .openLink:
+                UIAction(title: String(localized: "Open Link"), image: UIImage(systemName: "globe"),
+                         identifier: UIAction.Identifier("terminal.selection.openLink")) { [weak self] _ in
+                    self?.clear()
+                    self?.openLink?(link, .openLink)
+                }
+            case .openInSafari:
+                UIAction(title: String(localized: "Open in Safari"), image: UIImage(systemName: "safari"),
+                         identifier: UIAction.Identifier("terminal.selection.openInSafari")) { [weak self] _ in
+                    self?.clear()
+                    self?.openLink?(link, .openInSafari)
+                }
+            case .copyLink:
+                UIAction(title: link.isFileURL ? String(localized: "Copy Path") : String(localized: "Copy Link"),
+                         image: UIImage(systemName: "link"),
+                         identifier: UIAction.Identifier("terminal.selection.copyLink")) { [weak self] _ in
+                    UIPasteboard.general.string = TerminalSelectionLink.copyText(link)
+                    self?.clear()
+                }
+            }
         }
-        let safari = UIAction(title: String(localized: "Open in Safari"), image: UIImage(systemName: "safari")) { [weak self] _ in
-            self?.clear()
-            self?.openLink?(link, .openInSafari)
-        }
-        let other: [UIAction] = switch otherLinkDevice(link) {
-        case .openOnMac?:
-            [UIAction(title: String(localized: "Open on Mac"), image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
-                self?.clear()
-                self?.openLink?(link, .openOnMac)
-            }]
-        case .openOnPhone?:
-            [UIAction(title: String(localized: "Open on iPhone"), image: UIImage(systemName: "iphone")) { [weak self] _ in
-                self?.clear()
-                self?.openLink?(link, .openOnPhone)
-            }]
-        default: []
-        }
-        return UIMenu(children: [open] + other + [safari, copy, all])
+        return UIMenu(children: rows + [copy, all])
     }
 
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
@@ -336,7 +354,6 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     func selectAll() {
         let rows = documentRows()
         guard !rows.isEmpty else { return }
-        pressedLink = nil
         showsHandles = true
         selection = TerminalTextSelection.all(originRow: rows.lowerBound, endRow: rows.upperBound, columns: columns())
         showMenu()

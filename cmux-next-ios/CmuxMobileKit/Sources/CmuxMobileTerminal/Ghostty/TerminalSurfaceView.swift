@@ -850,7 +850,43 @@ final class TerminalSurfaceView: UIView {
     func requestRedraw() { setNeedsTerminalDraw() }
 
     func receive(_ event: TerminalSurfaceEvent) {
+        if case .hoverLink(let link) = event {
+            if probingHyperlinks { probedHyperlink = link }
+            return
+        }
         onEvent?(event)
+    }
+
+    /// A hyperlink probe is running, and the OSC 8 link its last pointer move found.
+    private var probingHyperlinks = false
+    private var probedHyperlink: String?
+    /// Cells one probe looks under, at most (a selection of a few rows).
+    static let hyperlinkProbeLimit = 2048
+
+    /// The distinct OSC 8 links (`ESC ] 8 ; ; URI`) under `cells` (viewport rows), in order.
+    /// Ghostty reports one only to a pointer over it with Command held, so the pointer
+    /// visits each cell with Command and leaves with none, the hover underline gone. Never
+    /// while a program asked for the mouse: a pointer move would be its motion report.
+    func hyperlinks(at cells: [TerminalCellPoint]) -> [String] {
+        guard let surface, !cells.isEmpty, !ghostty_surface_mouse_captured(surface) else { return [] }
+        let size = cellSize, padding = gridPadding
+        guard size.width > 0, size.height > 0 else { return [] }
+        var found: [String] = []
+        var point = CGPoint.zero
+        probingHyperlinks = true
+        defer {
+            probingHyperlinks = false
+            probedHyperlink = nil
+        }
+        for cell in cells.prefix(Self.hyperlinkProbeLimit) {
+            point = CGPoint(x: padding.x + (CGFloat(cell.column) + 0.5) * size.width,
+                            y: padding.y + (CGFloat(cell.row) + 0.5) * size.height)
+            probedHyperlink = nil
+            ghostty_surface_mouse_pos(surface, Double(point.x), Double(point.y), GHOSTTY_MODS_SUPER)
+            if let link = probedHyperlink, !link.isEmpty, !found.contains(link) { found.append(link) }
+        }
+        ghostty_surface_mouse_pos(surface, Double(point.x), Double(point.y), GHOSTTY_MODS_NONE)
+        return found
     }
 
     // MARK: Input entry points for the key bar and the composer
