@@ -16,6 +16,8 @@ use tokio::runtime::Runtime;
 
 mod browser;
 mod catch_up;
+mod chat_split;
+mod chief_order;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
