@@ -872,10 +872,25 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(out.startswith("error No verdict: the pr pipeline did not start"), out)
         self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
 
-    def test_a_recovery_dispatch_reports_the_explicit_verdict_opt_out(self) -> None:
-        for workflow in ("ios-fast-verdict-dispatch.yml", "pr-router.yml"):
-            jobs = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]
-            post = next(s for s in jobs["ios-fast-status"]["steps"] if s.get("name") == "Post the verdict")
+    def test_every_ios_fast_producer_honors_the_verdict_opt_out(self) -> None:
+        # A gate and its producers must agree (hq docs/handbook/compile-missing-no-producer.md, cause 13). With
+        # vars.CI_IOS_FAST_VERDICT=0 the router posts `cmux/ios-fast` success "verdict is off"; the recovery
+        # dispatch then ran no verdict and posted error "the pr pipeline did not start" over it (cmux#82490 at
+        # 24c44d9b6bab, 2026-12-13 18:17Z), so land-judge refused a head for a check nothing would ever produce.
+        # Every workflow step that posts `cmux/ios-fast` is found here, so a new producer is held to the switch too.
+        posts = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            text = path.read_text()
+            if "ios_fast_verdict.py status" not in text:
+                continue
+            for job in (yaml.safe_load(text).get("jobs") or {}).values():
+                for step in job.get("steps") or ():
+                    if "ios_fast_verdict.py status" in str(step.get("run") or ""):
+                        posts.append((path.name, step))
+        self.assertGreaterEqual({name for name, _ in posts}, {"ios-fast-verdict-dispatch.yml", "pr-router.yml"})
+        for workflow, post in posts:
+            self.assertIn("IOS_FAST_ENABLED", post.get("env") or {},
+                          f"{workflow}: a step posting cmux/ios-fast must read vars.CI_IOS_FAST_VERDICT")
             enabled = gh_expr.condition(post["env"]["IOS_FAST_ENABLED"])
             run = post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status", "echo")
             for value, want in (("0", "success iOS fast verdict is off (CI_IOS_FAST_VERDICT=0)"),
