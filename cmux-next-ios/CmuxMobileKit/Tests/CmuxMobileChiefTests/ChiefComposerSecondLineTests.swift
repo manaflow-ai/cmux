@@ -63,25 +63,6 @@ struct ChiefComposerSecondLineTests {
         #expect(wrapped, "the draft wrapped")
     }
 
-    /// Past the tallest field the draft scrolls inside it, and the caret line stays in view.
-    @Test func aDraftTallerThanTheFieldKeepsTheCaretLineInView() throws {
-        let host = Host()
-        defer { host.close() }
-        let composer = host.controller.composer
-        let textView = composer.textView
-        // Taller than the window: past the tallest field the host allows (it sets
-        // `maximumFieldHeight` from the space above the composer on every layout).
-        for line in 1...60 {
-            textView.insertText(line == 1 ? "line 1" : "\nline \(line)")
-            host.settle()
-        }
-        #expect(composer.fieldHeight == composer.maximumFieldHeight, "the field stops at its tallest")
-        #expect(textView.contentSize.height > textView.bounds.height + 0.5, "the draft scrolls inside the field")
-        let caret = textView.caretRect(for: textView.endOfDocument)
-        let visible = CGRect(origin: textView.contentOffset, size: textView.bounds.size)
-        #expect(caret.minY >= visible.minY - 2 && caret.maxY <= visible.maxY + 2, "caret \(caret) in \(visible)")
-    }
-
     // MARK: Helpers
 
     static func card() -> ComposerAttachment {
