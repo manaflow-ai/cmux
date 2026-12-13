@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A full disk in a cmux-next-ios-sim.sh step is the host's fault, not the change's (2026-12-04).
 
-On cmux10s-mac-mini a UI test step's app install found no space ("This app can't be installed because there isn't
+On a fleet mini a UI test step's app install found no space ("This app can't be installed because there isn't
 enough storage", "No space left on device"), and xcodebuild retried it for 3490 s and ran no test; the step then failed
 as if the commit had. The step now stops at the first sign and exits 75, the script's no-verdict exit (as when the
 SwiftPM packages never resolve): the build-fleet controller reads 75 as no verdict (the check run is neutral, and it does
@@ -45,7 +45,7 @@ import time
 # A full disk as the step's tools say it: strerror(ENOSPC) (git, cp, rustc "(os error 28)", Python "[Errno 28]",
 # xcodebuild's own writes, Foundation's description; the build-fleet controller's disk_full signature), Node's
 # lower-case form, Foundation's NSPOSIXErrorDomain code 28, and the simulator installer refusing an app for storage
-# (MIInstallerErrorDomain, cmux10s-mac-mini 2026-12-04: "This app can't be installed because there isn't enough
+# (MIInstallerErrorDomain, a fleet mini 2026-12-04: "This app can't be installed because there isn't enough
 # storage", either apostrophe).
 FULL_DISK = re.compile(
     r"No space left on device"
@@ -57,7 +57,7 @@ FULL_DISK = re.compile(
 MIN_FREE_BYTES = 64 << 20
 # Free bytes under which a volume is nearly full: a full-disk line counts only while (or after) one is. A compiler
 # that quotes a source line saying "No space left on device", or a test that prints it, on a host with room is not a
-# full disk. The simulator installer refused cmux10s's app with the Data volume at a few MiB; aws-m4pro-1 was at 0.
+# full disk. The simulator installer refused that mini's app with the Data volume at a few MiB; a cloud Mac was at 0.
 LOW_FREE_BYTES = 1 << 30
 # Bytes kept from the end of a log's last read, so a match split across two reads is still found.
 OVERLAP = 4096

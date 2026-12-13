@@ -1518,6 +1518,10 @@ Above `macos-placement: GUI_LAST_RESORT` in `.github/workflows/cmux-next.yml`.
 The GUI jobs' last resort when the placement names neither a GUI route nor a GUI overflow (the shell
 below). Fork branch first, as every runs-on here: a fork never names a Blacksmith label.
 
+swift-test and daemon-test take `mac-std` as that last resort, not `mac-gui`: they need no display, and
+they are among the largest disk writers. On a failed placement they fell to `mac-gui`, landed on a mini's only GUI
+listener, were refused there for disk, and the refusal held that listener off while GUI jobs queued (cmux#79844).
+
 ## note-124
 
 Above `macos-placement: Mark a run on the minis` in `.github/workflows/cmux-next.yml`.
@@ -2097,6 +2101,10 @@ stays as a backstop. The timeout stays 30 min: Leo, "fix that today, not in a wr
 them (cmux#76218). The job uses no tc netem, so it asks for `cmux-owned-build-x64`: a label only our own hosts
 serve, one runner per job, never an overflow runner. Leo, 2026-12-07: "or just use ANY OF THE
 M6 OR M4 BASE MAC MINIS?????" (ask-e403e68776: use the capacity we own).
+
+2026-12-09: backend.yml deploy-staging landed on the offline cmux-has-netem pool and failed before its first step (run 48259939249, The self-hosted runner lost communication with the server). It uses Docker Buildx but no traffic shaping, so it now takes the live ephemeral Namespace Docker label nscloud-ubuntu-24.04-amd64-8x32.
+
+2026-12-10: reverted to owned `cmux-linux` + `cmux-has-netem` (cmux#78697). It is a `# frozen-label` credentialed job (CLOUDFLARE_API_TOKEN, preview JWK, environment cmux-next-preview-deploy), and credentialed jobs never run on overflow; the netem pool serves again (floor fix live on both hosts). tests/test_ci_overflow_holds_no_secret.py now counts a literal nscloud-/namespace-profile-/blacksmith- label as overflow and refuses one on any `# frozen-label` runs-on; it also moved cmux-tui-artifacts.yml's R2 publish off 'blacksmith-8vcpu-ubuntu-2404' to `cmux-linux`.
 
 ## note-207
 
@@ -4008,11 +4016,12 @@ its range.
 
 ## note-412
 
-Above `types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]` in `.github/workflows/cmux-next.yml`.
+Above `types: [opened, synchronize, reopened, ready_for_review, labeled]` in `.github/workflows/cmux-next.yml`.
 
-labeled/unlabeled: adding full-ci re-runs the tiers a feat-cmux-next pull request skips without it
+labeled: adding full-ci re-runs the tiers a feat-cmux-next pull request skips without it
 (scripts/ci/affected_jobs.py PR_SKIP_IF); any other label event skips every job in a group of its own
 (tests/test_ci_label_events_skip_full_ci.py).
+No unlabeled (RFD 0272 phase 0): every job skipped on it, so each label removal was a run with zero jobs.
 ready_for_review: a draft head runs only the Linux tiers (scripts/ci/head_tier.py); marking it ready
 runs the rest on the same head.
 

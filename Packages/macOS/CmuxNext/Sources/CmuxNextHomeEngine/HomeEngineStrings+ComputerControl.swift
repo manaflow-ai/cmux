@@ -12,6 +12,14 @@ nonisolated extension HomeEngineStrings {
     static var editChief: String {
         String(localized: "home.engine.editChief", defaultValue: "Edit Chief…", table: "Home", bundle: .localizedModule)
     }
+    /// The Harness menu's last item (Settings > Chief's Backend menu says the same).
+    static var connectOtherModels: String {
+        String(localized: "home.engine.connectOtherModels", defaultValue: "Connect other models…", table: "Home", bundle: .localizedModule)
+    }
+    /// A Harness menu row whose harness cannot run now.
+    static func backendUnavailable(_ name: String) -> String {
+        String(localized: "home.engine.backendUnavailable", defaultValue: "\(name) (unavailable)", table: "Home", bundle: .localizedModule)
+    }
     static var moreSettings: String {
         String(localized: "home.engine.moreSettings", defaultValue: "More settings...", table: "Home", bundle: .localizedModule)
     }

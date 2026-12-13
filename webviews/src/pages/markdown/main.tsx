@@ -7,6 +7,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { applyDiffViewerAppearance, followHostTerminalTheme, resolveDiffViewerAppearance } from "../../appearance";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings, type Strings } from "../shared/i18n";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { DiagramLibraries, renderDiagram } from "./diagrams";
@@ -436,7 +437,9 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "markdown") mountMarkdownPage(root);
+// The frame the pane shows the page with is the file, not an empty editor or "Loading…" (perceived speed).
+if (root && document.documentElement.dataset.cmuxPage === "markdown")
+  void holdFirstPaint(mountMarkdownPage(root).firstScreen());
 
 /**
  * Find over the page (markdownFind.ts) in the code editor's find state. While the pill shows, an

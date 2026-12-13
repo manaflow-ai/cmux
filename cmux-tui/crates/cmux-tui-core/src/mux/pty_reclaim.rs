@@ -491,13 +491,14 @@ impl Mux {
             .kept_terminals()
             .unwrap_or_default();
         // An agent idle or done with a harness session id: a respawn resumes it
-        // (`terminal_respawn/prefill.rs`), as the app's freeing tier judges it.
-        let resumable: HashSet<TerminalPublicId> = self
+        // (`terminal_respawn/prefill.rs`), as the app's freeing tier judges it. The value: when
+        // the roster stamped its newest report ([`park_eligibility::command_is_agent`]).
+        let resumable: HashMap<TerminalPublicId, u64> = self
             .list_agents(None, None)
             .into_iter()
             .filter(|agent| matches!(agent.state, AgentState::Idle | AgentState::Done))
             .filter(|agent| agent.agent_session_id.is_some())
-            .map(|agent| agent.terminal_id)
+            .map(|agent| (agent.terminal_id, agent.updated_at_ms))
             .collect();
         // Pinned and kept-awake workspaces keep their shells, as the app's planner keeps them.
         let presentation = self.presentation_snapshot();
@@ -505,6 +506,8 @@ impl Mux {
         let rows: Vec<(TerminalPublicId, String, Vec<SurfaceId>, Arc<Surface>, bool)> = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut by_terminal: HashMap<TerminalPublicId, Vec<SurfaceId>> = HashMap::new();
+            #[cfg(test)]
+            crate::walk_counters::park_scan_visited(state.resource_indexes.content_ids.len());
             for (surface, content) in &state.resource_indexes.content_ids {
                 if let ContentPublicId::Terminal(id) = content {
                     by_terminal.entry(id.clone()).or_default().push(*surface);
@@ -538,7 +541,8 @@ impl Mux {
                 let mut all_views = views.to_vec();
                 all_views.extend(surfaces.iter().copied());
                 let (attached, attach_epoch) = self.clients.attach_observation(&all_views);
-                let command_running = runtime.terminal_command_activity().is_some();
+                let activity = runtime.terminal_command_activity();
+                let command_running = activity.is_some();
                 let pid = runtime.process_id();
                 let shell = match runtime.spawn_argv().and_then(|argv| argv.into_iter().next()) {
                     Some(program) => park_eligibility::is_shell_program(&program),
@@ -558,13 +562,23 @@ impl Mux {
                         saved_state_ready: park_eligibility::saved_state_ready(&runtime),
                         program_reported: runtime.shown_program_status().is_some(),
                         command_running,
+                        interactive_command: matches!(
+                            activity,
+                            Some((crate::terminal_activity::CommandActivity::InUse, _))
+                        ),
                         prompt_since_ms: runtime.terminal_prompt_since(),
                         children: None,
                         used: command_running
                             || runtime.terminal_last_input().is_some()
                             || runtime.terminal_last_command().is_some(),
                         shell,
-                        resumable_agent: resumable.contains(&id),
+                        resumable_agent: resumable.contains_key(&id),
+                        command_is_agent: match (activity, resumable.get(&id)) {
+                            (Some((_, since)), Some(reported)) => {
+                                park_eligibility::command_is_agent(since, *reported)
+                            }
+                            _ => false,
+                        },
                     },
                     surfaces,
                 }

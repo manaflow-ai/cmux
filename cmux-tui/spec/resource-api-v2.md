@@ -387,6 +387,28 @@ unadopted record), and `window_record.delete` drops one the app does not
 adopt. The projection stays readable and writable for older apps and is not
 kept in sync after the migration.
 
+A put with `patch` in place of `record` states what changed
+(`window-record-patch-v1`): `set` and `unset` for the record's fields, and for
+each of its two lists the entries to set, insert or remove (`selected_tabs`:
+`{set: {pane: tab}, remove: [pane]}`; `workspace_keys`: `{remove: [key],
+insert: [{key, before}]}`, where an entry the list holds moves and `before:
+null` is last). Removes apply first. A
+patch is one revision of the record under the same `expected_revision`
+rule, creates the record when there is none, and one that changes nothing
+writes nothing. A patch is at most 64 KiB and 1,024 list operations; the
+record's lists have no size limit, and the first write of a long list is
+sent as several patches. The answer's `record` is the record without its
+lists. The journal record of a patch holds the patch, and its subjects are
+the IDs the patch states and the IDs it replaced or removed.
+
+`window_record.list` answers each record whole while it is at most 1 MiB.
+A larger one is answered without its lists, with `parts: 1` and
+`parts_omitted: {list: entries}`. `window_record.list {install_id,
+window_id, part, after, limit}` answers that record alone with one page of
+the list `part` as its `record` (an array of keys for `workspace_keys`, an
+object for `selected_tabs`) and `parts_next`, the key to pass as `after`, or null
+at the end. A record put whole is still at most 1 MiB, and is written whole.
+
 The sidebar section layout is one document per user (`sidebar-layout-v1`):
 ordered sections in the regions `top`, `middle` and `bottom`, each holding
 items (references to apps, built-ins, workspaces, tabs and so on), the
@@ -1054,6 +1076,21 @@ and may run regex only on kind or subjects. A slow subscriber receives
 `stream_end` with reason `gap` and the last recoverable cursor, then reconnects
 from that cursor. Producer, hook, checkpoint, restore-preview, and segment
 operations require a trusted local connection.
+
+A checkpoint's `reducer_version` says what its row stores. Version 1 stores the
+session's state at `source_sequence`: `session.journal.checkpoint.create`
+writes it, and refuses a session with more than 4,096 terminals. Version 2 is a
+boundary: the daemon writes it for journal maintenance, a terminal host's
+reconnect and shutdown, it stores no session state, and it has no terminal
+limit. `session.journal.restore.preview` of a version 1 checkpoint reduces the
+stored state through the records after it. For a version 2 checkpoint the
+daemon builds the session's state when the preview is asked for, which is what
+a stored state and those records reduce to; `applied_required_records` then
+counts the required records after the checkpoint, all of which that state
+holds, and the preview is refused with its reason in a session past the
+terminal limit. A daemon from before version 2 lists, seals, and prunes
+boundary checkpoints and refuses only a restore preview of one, until its own
+next checkpoint.
 
 Terminal and browser attachments have independent decimal-string sequences.
 Their initial snapshot is delivered after the open response. Overflow

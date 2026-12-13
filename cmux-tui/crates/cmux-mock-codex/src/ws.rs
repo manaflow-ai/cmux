@@ -29,12 +29,20 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     }
     msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
     for block in msg.chunks_exact(64) {
-        let mut w = [0u32; 80];
-        for (word, bytes) in w.iter_mut().zip(block.chunks_exact(4)) {
-            *word = bytes.iter().fold(0u32, |acc, b| (acc << 8) | u32::from(*b));
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        let mut w: Vec<u32> = Vec::with_capacity(80);
+        w.extend(
+            block
+                .chunks_exact(4)
+                .map(|bytes| bytes.iter().fold(0u32, |acc, b| (acc << 8) | u32::from(*b))),
+        );
+        // Each next word is made of the ones 3, 8, 14 and 16 back: the last sixteen, read by a
+        // slice pattern so no index can go out of bounds (the panic ratchet's indexing_slicing).
+        while w.len() < 80 {
+            let [.., w16, _, w14, _, _, _, _, _, w8, _, _, _, _, w3, _, _] = w.as_slice() else {
+                break;
+            };
+            let next = (w3 ^ w8 ^ w14 ^ w16).rotate_left(1);
+            w.push(next);
         }
         let [mut a, mut b, mut c, mut d, mut e] = h;
         for (i, word) in w.iter().enumerate() {

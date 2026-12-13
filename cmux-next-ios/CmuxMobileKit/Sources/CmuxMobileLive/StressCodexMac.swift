@@ -105,8 +105,12 @@ public actor StressCodexMac {
     /// The folder the recorded turns worked in: each chat's own folder takes its place.
     let recordedCwd: String
     private let speed: Double
+    private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
     /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
     private let history: Int?
+    /// `CMUX_MOBILE_STRESS_PAGE_MS=N`: a read of older records (one with a `beforeSeq`) is answered N ms
+    /// late, as a Mac far away answers it. The chat's opening read is not.
+    private let pageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_MS"].flatMap(Int.init) ?? 0
     private var stream: Stream
     /// A set history is a fixed-seed run: the same ids, times and pauses each launch.
     private var fixed: Bool { history != nil }
@@ -226,8 +230,20 @@ public actor StressCodexMac {
             ]))
             await opened(sessionID)
         case "_acpmux/events":
+            // `CMUX_MOBILE_STRESS_PAGE_DELAY_MS=N`: an older page takes that long to come, as it does
+            // from a Mac on a slow link (the transcript's top spinner, `ChatEdgeSpinners`).
+            if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
             let page = self.page(sessionID, params)
-            reply(id, .object(["events": .array(page.events), "hasMore": .bool(page.hasMore)]))
+            let result = JSONValue.object(["events": .array(page.events), "hasMore": .bool(page.hasMore)])
+            if pageDelayMs > 0, params["beforeSeq"]?.numberValue != nil {
+                let wait = pageDelayMs
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(wait))
+                    await self?.reply(id, result)
+                }
+            } else {
+                reply(id, result)
+            }
         case "session/prompt":
             guard sessions[sessionID] != nil else { return fail(id, "no session \(sessionID)") }
             let text = (params["prompt"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }.joined(separator: "\n")

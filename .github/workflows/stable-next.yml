@@ -109,6 +109,13 @@ env:
   STABLE_XCODE_APP: /Applications/Xcode_27.2.app
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: stable-next
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # main's copy, every hour of the night: dispatch one publish run on nightly-next.
   tick:
     if: github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux'
@@ -117,6 +124,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+    needs: ci-infra-overlay
     steps:
       # The tooling comes from nightly-next, where the publish run runs.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -129,6 +137,12 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Is this the night window
         id: window
         run: |
@@ -197,6 +211,7 @@ jobs:
       minimum_system_version: ${{ steps.pick.outputs.minimum_system_version }}
       commit: ${{ steps.commit.outputs.commit }}
       go: ${{ steps.go.outputs.go }}
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -214,6 +229,12 @@ jobs:
           curl -fsS --retry 3 -A cmux-stable-next/1 -o "$RUNNER_TEMP/stable-pulled.json" "$STABLE_FEED_BASE/pulled.json" \
             || echo '[]' > "$RUNNER_TEMP/stable-pulled.json"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Pick the candidate build
         id: pick
         env:
@@ -234,16 +255,31 @@ jobs:
         id: commit
         env:
           BUILD: ${{ steps.pick.outputs.build }}
+          SOURCE_COMMIT: ${{ steps.pick.outputs.source_commit }}
         run: |
           set -euo pipefail
-          # nightly.yml publishes the notes a few minutes after the feed names the build (publish-release-notes
-          # follows publish-nightly), so a build picked right after it went live waits for them (run 41153970072).
-          curl -fsS --retry 20 --retry-delay 30 --retry-all-errors -A cmux-stable-next/1 \
-            -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json" \
-            || { echo "::error title=cmux NEXT Stable::notes/$BUILD.json is not published after 10 minutes"; exit 1; }
-          sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
-            "$RUNNER_TEMP/notes.json" "$BUILD")"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "notes/$BUILD.json names no commit" >&2; exit 1; }
+          sha=""
+          if [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            # One-Mac nightly builds stamp <cmux:sourceCommit> directly on the appcast item without a
+            # GitHub Actions sign-release-notes tail; prefer notes/$BUILD.json if present, else fall back
+            # to the appcast sourceCommit (still verified against the signed bundle's CMUXCommit).
+            if curl -fsS --max-time 15 -A cmux-stable-next/1 -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json"; then
+              sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
+                "$RUNNER_TEMP/notes.json" "$BUILD")"
+            else
+              sha="$SOURCE_COMMIT"
+              echo "::notice title=cmux NEXT Stable::notes/$BUILD.json not published; using appcast cmux:sourceCommit $sha"
+            fi
+          else
+            # nightly.yml publishes the notes a few minutes after the feed names the build (publish-release-notes
+            # follows publish-nightly), so a build picked right after it went live waits for them (run 41153970072).
+            curl -fsS --retry 20 --retry-delay 30 --retry-all-errors -A cmux-stable-next/1 \
+              -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json" \
+              || { echo "::error title=cmux NEXT Stable::notes/$BUILD.json is not published after 10 minutes"; exit 1; }
+            sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
+              "$RUNNER_TEMP/notes.json" "$BUILD")"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "build $BUILD resolved no commit" >&2; exit 1; }
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
           echo "build $BUILD was compiled from $sha"
 
@@ -305,6 +341,12 @@ jobs:
             scripts/ci/deadline_http.py
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .stable-tooling/scripts/ci
       - name: Crash-class concurrency rules
         run: scripts/ci/crash-class-gate.sh
       - name: Crash-class rule tests
@@ -342,13 +384,17 @@ jobs:
             echo "::notice title=cmux NEXT Stable::no stable build yet; the crash-class delta has no base"
             exit 0
           fi
-          # Notes of builds from before the feed move (2026-11-05) may sit only in the retired folder.
+          # Notes of builds from before the feed move (2026-11-05) may sit only in the retired folder;
+          # one-Mac nightly builds promoted to stable carry <cmux:sourceCommit> on the stable appcast item.
           notes="$RUNNER_TEMP/served-notes.json"
-          curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_FEED_BASE/notes/$served.json" \
-            || curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_VERDICTS_BASE/notes/$served.json" \
-            || { echo "::error title=cmux NEXT Stable::no notes/$served.json in $NEXT_FEED_BASE or $NEXT_VERDICTS_BASE"; exit 1; }
-          base="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"])' "$notes")"
-          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "notes/$served.json names no commit" >&2; exit 1; }
+          base=""
+          if curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_FEED_BASE/notes/$served.json" \
+             || curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_VERDICTS_BASE/notes/$served.json"; then
+            base="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"])' "$notes")"
+          else
+            base="$(python3 -c 'import re,sys; xml=open(sys.argv[1]).read(); ver=sys.argv[2]; items=re.findall(r"<item\b[^>]*>.*?</item>", xml, re.S); m=[re.search(r"<cmux:sourceCommit\b[^>]*>\s*([0-9a-f]{40})\s*</cmux:sourceCommit>", it) for it in items if f"<sparkle:version>{ver}</sparkle:version>" in it]; print(m[0].group(1) if m and m[0] else "")' "$RUNNER_TEMP/stable.xml" "$served")"
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cmux NEXT Stable::no notes/$served.json or cmux:sourceCommit for $served"; exit 1; }
           git fetch --no-recurse-submodules --no-tags --depth=1 origin "$base" "$COMMIT"
           mkdir -p "$RUNNER_TEMP/base-tree" "$RUNNER_TEMP/head-tree"
           git archive "$base" | tar -x -C "$RUNNER_TEMP/base-tree"
@@ -377,9 +423,11 @@ jobs:
     # Only submits and waits: the measurement runs on the M4 Pro its cmux-ci labels pick (measure + macos-27
     # + ram48 + cmux), never here. mac-gui (#61222) also takes M6 minis, which the old M6 refusal then failed
     # (run 46870053777); a re-run's Blacksmith route had no cmux-ci and failed closed.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 600
-    permissions: {}
+    permissions:
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       - name: Name the submitting runner (the measuring host is the step's M4 Pro)
         run: |
@@ -409,16 +457,34 @@ jobs:
           # Build at light class first, so the M4 Pro's exclusive hold covers only the measuring
           # (split-spring.sh CMUX_MEASURE_PHASE). Only a client that knows the flag sends it.
           build_first=()
-          [[ "$("$client" run --help 2>/dev/null || true)" == *--build-first* ]] && build_first=(--build-first)
+          usage="$("$client" run --help 2>/dev/null || true)"
+          [[ "$usage" == *--build-first* ]] && build_first=(--build-first)
+          # The Stable candidate's own gate asks the build fleet's base-verdict class (cmuxterm-hq
+          # build-fleet/cmd/controller/base_verdict.go), as fleet-compile-check.yml does. At the default
+          # agent rank, its build-first light phase sat queued for the whole 3 h with no worker taking it
+          # (run 48504241149, step cf45ea6c1f4d8be299d42a3c, 2026-12-10), so perf-budgets went red.
+          priority=()
+          [[ "$usage" == *base-verdict* && "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && priority=(--priority base-verdict)
+          echo "request class: ${priority[1]:-agent}"
           # Attempt 1 may wait 3 h for an idle M4 Pro; a retry after a fault gets 1 h (fits the job's 600 min).
           for n in 1 2 3; do
             status=0
             queue=$([ "$n" = 1 ] && echo 10800 || echo 3600)
             "$client" run --class exclusive --measurement --script scripts/measure/split-spring.sh --ref "$COMMIT" \
               --label measure --label macos-27 --label ram48 --label cmux --key "$KEY-$n" \
-              ${build_first[@]+"${build_first[@]}"} --artifact artifacts/split-spring/report.json \
+              ${build_first[@]+"${build_first[@]}"} ${priority[@]+"${priority[@]}"} --artifact artifacts/split-spring/report.json \
               --arg=--suite=budgets --arg=--gate --arg=--profile --arg=--vdisplay=120 \
               --timeout 7200 --queue-timeout "$queue" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+            if [ "$status" != 0 ] && [ "${#priority[@]}" -gt 0 ] && grep -q 'request_class base-verdict' "$log"; then
+              echo "::warning title=stable perf::controller refused --priority base-verdict; retrying at --priority pr"
+              priority=(--priority pr)
+              status=0
+              "$client" run --class exclusive --measurement --script scripts/measure/split-spring.sh --ref "$COMMIT" \
+                --label measure --label macos-27 --label ram48 --label cmux --key "$KEY-$n" \
+                ${build_first[@]+"${build_first[@]}"} ${priority[@]+"${priority[@]}"} --artifact artifacts/split-spring/report.json \
+                --arg=--suite=budgets --arg=--gate --arg=--profile --arg=--vdisplay=120 \
+                --timeout 7200 --queue-timeout "$queue" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+            fi
             case "$status" in
               0) exit 0 ;;
               # Still queued: no idle M4 Pro measured this build yet. Stable ships only measured builds
@@ -492,6 +558,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Parse signing and notarize scripts with /bin/bash 3.2
         run: ./scripts/ci/check-bash32-parse.sh .github/workflows/stable-next.yml
 
@@ -639,8 +711,8 @@ jobs:
       - name: Cleanup keychain
         if: always() && env.SIGN == 'developer-id'
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   # The signed stable app from a fresh home, the way a first install launches it. macOS 27 on an
   # owned M4 Pro mini; smoke-26 below is the same check on Blacksmith macOS 26.
@@ -671,7 +743,9 @@ jobs:
           path: .stable-next-smoke
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
@@ -682,6 +756,12 @@ jobs:
         with:
           name: stable-next-signed
           path: .stable-next-smoke/stable-signed
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .stable-next-smoke/scripts/ci
       - name: UI tests of cmux NEXT Stable (macOS 27)
         id: smoke
         working-directory: .stable-next-smoke
@@ -702,7 +782,9 @@ jobs:
   smoke-26:
     needs: [plan, sign]
     if: needs.plan.outputs.go == 'true' && needs.sign.result == 'success'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # Never vars.CI_SIDE_LANE_RUNNER: the side lane is the glaeda Xcode 27.2 pool on macOS 27, and
+    # the first step below refuses anything but macOS 26 (run 48235870162 landed on 27.2.1).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -722,7 +804,9 @@ jobs:
           path: .stable-next-smoke
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
@@ -733,6 +817,12 @@ jobs:
         with:
           name: stable-next-signed
           path: .stable-next-smoke/stable-signed
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .stable-next-smoke/scripts/ci
       - name: UI tests of cmux NEXT Stable (macOS 26)
         id: smoke
         working-directory: .stable-next-smoke
@@ -768,6 +858,12 @@ jobs:
             scripts/ci/deadline_http.py
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Not "still on the feed": the feed keeps 2 builds, so newer nightlies drop the picked one long
       # before the gates finish (run 41419773317: build 4141347814401 refused for that alone).
       - name: The build was never pulled and has no fail verdict
@@ -841,6 +937,12 @@ jobs:
             [ "$tested" = "$actual" ] || { echo "smoked $tested, publishing $actual: refused" >&2; exit 1; }
           done
           [ "$actual" = "$DMG_SHA256" ] || { echo "the DMG is not the one the sign job made" >&2; exit 1; }
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Again right before the feed write: a rollback may have pulled the build while the gates ran.
       - name: The build is still not pulled and has no fail verdict
         run: |
@@ -918,6 +1020,12 @@ jobs:
             .gitmodules
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Post the run's Slack message
         id: post
         env:
@@ -953,6 +1061,42 @@ jobs:
             .gitmodules
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Answer in the run's Slack thread
         env:
           SLACK_BOT_TOKEN: ${{ secrets.STABLE_NEXT_SLACK_BOT_TOKEN }}
@@ -1057,6 +1201,12 @@ jobs:
             .gitmodules
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Shipped or blocked, in the run's Slack message (a new one when plan failed before it was
       # posted). No GitHub issue: the team follows stable in Slack.
       - name: Edit the run's Slack message with the result

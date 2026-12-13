@@ -43,8 +43,8 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
 
     /// Every path a pick writes, as the step offers them.
     nonisolated static let pickPaths: [[String]] = [
-        NewTabTemplate.configPath, DensitySetting.configPath, InterfaceSizeSetting.configPath, BackdropSelectionSetting.configPath,
-        WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath, newChatsInPath,
+        NewTabTemplate.configPath, ChromeStyleSetting.configPath, DensitySetting.configPath, InterfaceSizeSetting.configPath,
+        BackdropSelectionSetting.configPath, WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath, newChatsInPath,
     ]
     /// `agentPane.newChatsIn` (Settings > Start New Chats In).
     nonisolated static let newChatsInPath = ["agentPane", "newChatsIn"]
@@ -125,7 +125,8 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
                                opacity: snapshot.windowBackground.opacity,
                                material: snapshot.windowBackground.material.flatMap { FirstRunMaterial(rawValue: $0.rawValue) },
                                chatsRunIn: runIn == "cloud" ? .cloud : .local,
-                               textSize: textSize)
+                               textSize: textSize,
+                               chromeStyle: snapshot.chromeStyle)
     }
 
     /// The density setting as a preset id: unset is Settings' Default.
@@ -171,6 +172,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         if new.workStyle != old.workStyle { pickedWorkStyle = new.workStyle }
         var writes: [(path: [String], value: JSONValue?)] = []
         if new.workStyle != old.workStyle { writes.append((NewTabTemplate.configPath, new.workStyle == .terminal ? .string("terminal") : nil)) }
+        if new.chromeStyle != old.chromeStyle { writes.append((ChromeStyleSetting.configPath, ChromeStyleSetting.fileValue(new.chromeStyle))) }
         if new.density != old.density { writes.append((DensitySetting.configPath, .string(new.density))) }
         if new.textSize != old.textSize { writes.append((InterfaceSizeSetting.configPath, new.textSize.map(JSONValue.number))) }
         if new.background != old.background { writes.append((BackdropSelectionSetting.configPath, new.background.map(JSONValue.string))) }

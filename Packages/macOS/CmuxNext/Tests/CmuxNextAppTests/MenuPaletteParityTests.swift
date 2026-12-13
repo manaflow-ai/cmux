@@ -195,7 +195,7 @@ import Testing
     }
 
     /// The simplified Chrome/Firefox-style toolbar profile menu on glass: current profile header first (non-interactive),
-    /// quick-switch profiles (at most 5), then Add Profile…, New Incognito Window, and Manage Profiles….
+    /// quick-switch profiles (at most 5), then Add Profile… and New Incognito Window.
     @Test func browserToolbarProfileMenuIsCompactAndLeadsWithCurrentProfile() throws {
         let services = Self.services()
         let registry = services.registry
@@ -224,11 +224,9 @@ import Testing
         #expect(!menu.items.contains { $0.identifier == ActionRegistry.browserProfileOtherProfilesID }, "no Other Profiles submenu when all profiles fit")
 
         let ids = runs.map(\.1.id)
-        #expect(ids == ["browserProfile.moveTab", "browserProfile.new", "newIncognitoWindow", "openSettings"],
+        #expect(ids == ["browserProfile.moveTab", "browserProfile.new", "newIncognitoWindow"],
                 "expected compact profile menu rows, got \(ids)")
-        let manage = try #require(runs.last)
-        #expect(manage.1.id == "openSettings" && manage.0 === menu.items.last)
-        #expect(manage.1.arguments["section"]?.stringValue == "rooms" && manage.1.arguments["setting"]?.stringValue == "card.browserProfiles")
+        #expect(!ids.contains("openSettings"), "Manage Profiles stays hidden from the profile picker until Settings > Browser Profiles is polished")
         // No separator first, last or doubled.
         let separators = menu.items.map(\.isSeparatorItem)
         #expect(separators.first == false && separators.last == false)
@@ -310,7 +308,8 @@ import Testing
         let menu = BrowserToolbarHandlers.profileMenu(forTab: "tab-1", services: services)
         #expect(!menu.items.contains { $0.view != nil }, "GlassMenu skips items with custom views")
         let ids = Self.rows(menu, "").compactMap { ActionRegistry.menuRun(of: $0.1)?.id }
-        #expect(ids.contains("browserProfile.new") && ids.contains("newIncognitoWindow") && ids.contains("openSettings"))
+        #expect(ids.contains("browserProfile.new") && ids.contains("newIncognitoWindow"))
+        #expect(!ids.contains("openSettings"), "Manage Profiles stays hidden from the profile picker")
         #expect(!ids.contains("importFromBrowser") && !ids.contains("browser.extensions.webStore")
             && !ids.contains("browserProfile.rename") && !ids.contains("browserProfile.delete"),
                 "legacy management/import rows stay in Settings > Browser Profiles and Command Palette")

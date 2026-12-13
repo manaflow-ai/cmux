@@ -71,6 +71,10 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public var nativeRects: [CGRect] = [] {
         didSet { if nativeRects != oldValue { applyNativeRects() } }
     }
+    /// Per-page language override; nil follows `DesignSettings.shared.appLanguage`.
+    public var languageOverride: PageLanguageOverride? {
+        didSet { if languageOverride != oldValue { applyLanguage() } }
+    }
     /// Called after the page's effective visibility changes. Owners use this to revoke native
     /// page proofs on hide/detach and rebind them after the Chromium document is visible again.
     public var onVisibilityChanged: (@MainActor (Bool) -> Void)?
@@ -129,9 +133,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     private lazy var themeFollower = ThemeFollower(self) { [weak self] in self?.applyTheme() }
     /// The wallpaper still the page's glass lenses (`cmuxTheme.backdrop`), pushed after each theme.
     private lazy var glassFeed = GlassBackdropFeed(host: self, zoom: { [weak self] in self?.pageZoom ?? 1 }) { [weak self] in self?.evaluateInPage($0) }
-    private var uiScaleObservation: Task<Void, Never>?
+    private var uiScaleObservation: OwnedTask? // a reassign and the page's release cancel it (on any thread)
     /// The static status look (`WebTheme.statusIndicators`): the setting and Reduce Motion.
-    private var statusLookObservation: Task<Void, Never>?
+    private var statusLookObservation: OwnedTask?
     private var reduceMotionObservers: [MainActorObservation] = []
     /// Runs after each zoom change (the interface scale, the additional zoom): a host that sizes the
     /// page in points from its CSS px reports takes them again.
@@ -592,7 +596,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.pagePainted)
         #endif
-        paintedUptime = ProcessInfo.processInfo.systemUptime
+        paintedUptime = ProcessInfo.processInfo.systemUptime; drawn.painted()
         let waiters = paintWaiters
         paintWaiters = []
         waiters.forEach { $0() }
@@ -613,13 +617,13 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The theme carries the static status look (`data-status-indicators`, cx-sya4n) and the sidebar
     /// cards' sizes (`--cmux-sidebar-card-*`): a change of the setting, of Reduce Motion or of the
     /// sidebar's density or text size pushes the theme again.
-    private func observeStatusLook() {
+    func observeStatusLook() {
         statusLookObservation = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.statusIndicator.animation, SidebarRowTokens.current.card) }) {
                 guard let self else { return }
                 self.applyTheme()
             }
-        }
+        }.owned()
         // Reduce Motion is not observable through Observation.
         reduceMotionObservers = [
             MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
@@ -643,7 +647,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
                 guard let self else { return }
                 self.applyUIScale()
             }
-        }
+        }.owned()
     }
 
     /// Page zoom follows `uiScale` times this page's additional zoom (and Agent Chat Zoom for a page that
@@ -672,7 +676,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func layout() {
         super.layout()
-        _webView?.frame = bounds
+        _webView?.frame = bounds; drawn.reconcile()
+        offscreenParking?.notePageLayout() // a page out of sight laid out: counted where it waits
         // Window entry can precede the offscreen page's first nonempty frame under an alpha-zero workspace.
         setChromiumVisibility(true)
         if !nativeRects.isEmpty { applyNativeRects() } // the unflipped Chromium view's rects move with the height
@@ -742,13 +747,13 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         didSet {
             guard (oldValue == nil) != (paintedUptime == nil) else { return }
             // A new document draws again wherever it is; a page out of sight hides once it drew (AwayDrawing).
-            if paintedUptime == nil { awayDrawing.drawnSize = nil }
+            if paintedUptime == nil { awayDrawing.drawnSize = nil; drawn.forget() }
             awayDrawing.resetUnpaintedBound()
             setChromiumVisibility(true)
         }
     }
-    /// What lets the page draw while it lies out of sight (`PageWebView+AwayDrawing`).
-    let awayDrawing = PageAwayDrawing()
+    /// What lets the page draw while it lies out of sight (`PageWebView+AwayDrawing`); the size of the frame it shows.
+    let awayDrawing = PageAwayDrawing(); public private(set) lazy var drawn = PageDrawnSize(self)
     /// Its owner holds it outside the window until it drew where it will show (a moved chat,
     /// `AgentPaneView.holdsPageAway`): out of sight, it keeps drawing until then.
     public var drawsWhileAway = false {
@@ -769,7 +774,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     func receive(_ message: PageHostMessage) async -> Any? {
         guard PageHostTrust.isTrusted(message, page: descriptor) else {
-            logger.error("page \(self.descriptor.id, privacy: .public) message from an untrusted frame refused: main=\(message.isMainFrame, privacy: .public) url=\(message.frameURL?.absoluteString ?? "-", privacy: .public)")
+            logger.error("page \(self.descriptor.id, privacy: .public) message from an untrusted frame refused: main=\(message.isMainFrame, privacy: .public)")
             return nil
         }
         // A Chromium envelope arrives converted off the main actor. A WebKit one is converted here: `handle` must
@@ -818,7 +823,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         if chromiumSession != nil { evaluateInPage(chromiumZoomScript) }
         // Its tab or window closed: the page's popup ends with it.
         if window == nil { popupHost?.dismiss() }
-        setChromiumVisibility(true)
+        setChromiumVisibility(true); drawn.reconcile()
         let visible = window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
@@ -850,7 +855,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public override func viewDidUnhide() {
         super.viewDidUnhide()
         let visible = window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
-        setChromiumVisibility(true)
+        setChromiumVisibility(true); drawn.reconcile()
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
         applyTheme()

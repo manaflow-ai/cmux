@@ -86,12 +86,33 @@ import Testing
         #expect(ImmersiveOnboardingController.restoredAppFrame(saved: leo, visible: visible, completed: true, keepsSaved: true) == leo)
         #expect(ImmersiveOnboardingController.restoredAppFrame(saved: leo, visible: visible, completed: false, keepsSaved: true) == leo)
         #expect(ImmersiveOnboardingController.restoredAppFrame(saved: leo, visible: visible, completed: false, keepsSaved: false) == leo)
-        // A new person's first window keeps the walk's own finish: centered at generous proportions here.
+        // A new person's first window is the window a fresh launch opens (WindowPlacement.newWindowSize, centered).
         let fresh = ImmersiveOnboardingController.restoredAppFrame(saved: leo, visible: visible, completed: true, keepsSaved: false)
-        #expect(fresh == NSRect(x: 400, y: 176, width: 1760, height: 1120))
+        #expect(fresh == NSRect(x: 730, y: 376, width: 1100, height: 720))
         // A saved frame larger than the desktop now stays on it.
         let big = NSRect(x: -100, y: 0, width: 4000, height: 3000)
         #expect(ImmersiveOnboardingController.restoredAppFrame(saved: big, visible: visible, completed: true, keepsSaved: true) == visible)
+    }
+
+    /// Leo, 2026-12-07, of a new person's first window after the walk: "why is it a square anyways". It used to
+    /// fill the visible desktop up to 1920 points wide (a portrait monitor got a tall window) and 1760x1120
+    /// beyond; it is now the fresh launch's landscape window on every display, centered, never past the desktop.
+    @Test func aNewPersonsFirstWindowIsTheFreshLaunchWindowOnEveryDisplay() {
+        let cases: [(display: String, visible: NSRect, frame: NSRect)] = [
+            ("MacBook 14-inch", NSRect(x: 0, y: 0, width: 1512, height: 944), NSRect(x: 206, y: 112, width: 1100, height: 720)),
+            ("27-inch QHD", NSRect(x: 0, y: 62, width: 2560, height: 1348), NSRect(x: 730, y: 376, width: 1100, height: 720)),
+            ("ultrawide", NSRect(x: 0, y: 0, width: 5120, height: 1416), NSRect(x: 2010, y: 348, width: 1100, height: 720)),
+            ("portrait 1440x2560", NSRect(x: 2560, y: 0, width: 1440, height: 2536), NSRect(x: 2730, y: 908, width: 1100, height: 720)),
+            ("small 1024x768", NSRect(x: 0, y: 0, width: 1024, height: 744), NSRect(x: 0, y: 12, width: 1024, height: 720)),
+        ]
+        for (display, visible, expected) in cases {
+            let frame = ImmersiveOnboardingController.restoredAppFrame(saved: nil, visible: visible, completed: true, keepsSaved: false)
+            #expect(frame == expected, "\(display)")
+            #expect(frame.width >= frame.height, "\(display): a landscape window")
+            #expect(visible.contains(frame), "\(display): on the visible desktop")
+            #expect(frame == WindowPlacement.frame(size: WindowPlacement.newWindowSize, parentFrame: nil, visible: visible),
+                    "\(display): the fresh launch's own rule")
+        }
     }
 
     @Test func eachWindowShowsItsOwnWorkspaceAgainAfterTheWalk() {

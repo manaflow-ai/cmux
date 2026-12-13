@@ -175,6 +175,9 @@ NOT_A_BUILD_INPUT = {
     # daemon_capability_needs.py (the bundle step's static capability check) names it in its docstring as
     # its other caller: nightly_fallback_covers.py imports that script, the app build never runs it.
     "scripts/ci/nightly_fallback_covers.py",
+    # reload.sh's agent fast path (#77184) runs `hot-verify.py plan` to decide whether a build is needed at all; the
+    # build never runs it, so neither it nor what it reads (ci/proof-record/, the look scripts) is a build input.
+    "scripts/cmux-next/hot-verify.py",
 }
 
 
@@ -211,7 +214,8 @@ def native_script_reads() -> dict[str, set[str]]:
     pending = list(NATIVE_SCRIPT_SEEDS)
     while pending:
         script = pending.pop()
-        if script in seen or not (ROOT / script).is_file():
+        # A script listed as no build input is a reader's mention, never walked: what it reads is no build input.
+        if script in seen or script in NOT_A_BUILD_INPUT or not (ROOT / script).is_file():
             continue
         seen.add(script)
         project = script.endswith(".pbxproj")
@@ -452,12 +456,12 @@ class MacReleaseInputs(unittest.TestCase):
 
 class PullRequestTiers(unittest.TestCase):
     def test_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudDaemonRunTests)\.")
+        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/AgentChatJumpTests.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(AgentChatJumpTests)\.")
 
     def test_changed_swift_source_prioritizes_its_matching_suite(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/CloudStartSessionAsks.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudStartSessionAsksTests)\.")
+        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/LaunchCleanup.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(LaunchCleanupTests)\.")
 
     def test_nested_changed_swift_suite_is_prioritized(self):
         result = tiers([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"])
@@ -474,10 +478,6 @@ class PullRequestTiers(unittest.TestCase):
         self.assertEqual(tiers(changed)["swift_priority_filter"], "")
         at_cap = tiers(changed[:MAX_PRIORITY_SUITES])["swift_priority_filter"]
         self.assertEqual(at_cap.count("|") + 1, MAX_PRIORITY_SUITES)
-
-    def test_cloud_bring_back_stays_prioritized_for_new_cases(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudBringBackTests)\.")
 
     def test_ui_pr_runs_its_own_tests_without_the_daemon(self):
         result = tiers(PR_17470)
@@ -862,10 +862,10 @@ class PullRequestTiers(unittest.TestCase):
             self.assertTrue(_runs(line, token, "x.sh"), line)
         self.assertTrue(_runs('source "$(dirname "${BASH_SOURCE[0]}")/lib/x.sh"', "lib/x.sh", "y.sh"))
         self.assertFalse(_runs('cp "${ROOT}/scripts/x.sh" out', "scripts/x.sh", "y.sh"))
-        # Two scripts deep: reload.sh runs build-acpmux.sh, which runs or sources these.
-        self.assertIn("scripts/cmux-next/build-acpmux.sh", reads)
-        self.assertIn("scripts/ci/tailnet-go.sh", reads)
-        self.assertIn("scripts/ci/acpmux-build-features.sh", reads)
+        # Two scripts deep: sign-cmux-bundle.sh runs sign-cmux-bundle-helpers.sh, which runs codesign-retry.sh.
+        # (reload.sh no longer runs build-acpmux.sh: the app bundles the multi-call cmux binary.)
+        self.assertIn("scripts/sign-cmux-bundle.sh", reads["scripts/sign-cmux-bundle-helpers.sh"])
+        self.assertIn("scripts/sign-cmux-bundle-helpers.sh", reads["scripts/codesign-retry.sh"])
         bundle = route_module.WEBVIEW + route_module.BUNDLE_INPUTS + route_module.CHECKED_WEB_BUNDLES
         in_bundle = lambda path: any(fnmatch.fnmatch(path, p) for p in bundle)  # noqa: E731
         # ci-web's bundle --check stands in for the app compile for the web bundles' own inputs, and for what
@@ -931,7 +931,7 @@ class PullRequestTiers(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(tiers([path])["generated"], "true")
         for path in (f"{PACKAGE}/Sources/CmuxNextApp/Windows/WindowManager.swift",
-                     f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift",
+                     f"{PACKAGE}/Tests/CmuxNextAppTests/CommitBoundaryAppKitTests.swift",
                      f"{PACKAGE}/Tests/CmuxNextSettingsTests/OtherSettingsTests.swift"):
             with self.subTest(path=path):
                 result = route(ROOT, "pull_request", [path], set())
@@ -1520,14 +1520,27 @@ class WorkflowRoute(unittest.TestCase):
         self.assertEqual((result["native"], result["scheme"], result["swift"]), ("true", "true", alone["swift"]))
 
     def test_the_job_tiers_cover_what_each_job_gates_on(self):
-        """Each WORKFLOW_JOB_TIERS job is a Mac job of cmux-next.yml, and its tiers include every tier output
-        its `if:` reads, so the tiers a change to it selects make that job run."""
+        """Each WORKFLOW_JOB_TIERS job of cmux-next.yml runs on a Mac or feeds a Mac job (the fleet gateways run
+        on cmux-linux since #77235 and a Mac job needs them), so the router reads a change to it, and its
+        tiers include every tier output its `if:` reads, so the tiers a change to it selects make that job run."""
         from cmux_next_route import WORKFLOW_JOB_TIERS, WORKFLOW_TIER_FIELDS, Route, linux_job
         jobs = yaml_jobs(self.HEAD)
+
+        def needs(job):
+            value = jobs[job].get("needs", [])
+            return [value] if isinstance(value, str) else value
+
+        reach = {name for name, job in jobs.items() if not linux_job(job, ROOT)}
+        pending = list(reach)
+        while pending:
+            for need in needs(pending.pop()):
+                if need in jobs and need not in reach:
+                    reach.add(need)
+                    pending.append(need)
         for job, job_tiers in WORKFLOW_JOB_TIERS.items():
             with self.subTest(job=job):
                 self.assertIn(job, jobs)
-                self.assertFalse(linux_job(jobs[job], ROOT), f"{job} runs only on Linux")
+                self.assertIn(job, reach, f"{job} runs only on Linux and no Mac job needs it")
                 self.assertTrue(set(job_tiers) <= set(WORKFLOW_TIER_FIELDS) and all(hasattr(Route(), t) for t in job_tiers))
                 read = set(re.findall(r"needs\.path_route\.outputs\.(\w+)", str(jobs[job].get("if", ""))))
                 self.assertLessEqual(read & set(WORKFLOW_TIER_FIELDS), set(job_tiers))
@@ -1617,7 +1630,7 @@ class RunnerAndScriptRoutes(unittest.TestCase):
             self.assertEqual(result[tier], "false", tier)
 
     def test_a_python_only_script_runs_no_swift_test_or_daemon(self):
-        for script in ("scripts/ci/owned_pool_rescue.py", "scripts/cmux-next/gen-layout-grid.py"):
+        for script in ("scripts/ci/triage-radar.py", "scripts/cmux-next/gen-layout-grid.py"):
             with self.subTest(script=script):
                 result = tiers([script])
                 self.assertEqual((result["swift"], result["daemon"], result["full"]), ("false", "false", "false"))

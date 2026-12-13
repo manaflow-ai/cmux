@@ -94,7 +94,6 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
           permission-contents: read
-
       - name: Decide
         id: plan
         env:
@@ -169,10 +168,6 @@ jobs:
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
-
-      # Merging needs the history between feat-cmux-next and each PR: feat-cmux-next's, without blobs
-      # (the PR heads come with the script's own fetch). fetch-depth: 0 fetched every branch and tag,
-      # 218 s of a 4-minute job (job 140874728757).
       - name: Fetch feat-cmux-next's history without blobs
         run: scripts/ci/fetch_branch_history.sh feat-cmux-next
 
