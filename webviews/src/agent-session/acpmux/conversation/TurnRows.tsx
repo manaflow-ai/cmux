@@ -308,7 +308,7 @@ function groupNode(
     case "sendGroup": {
       const key = sendGroupDisclosureKey(group);
       return (
-        <SentMessageGroup key={key} entries={group.entries} disclosureKey={key} inherits={runLine} closedBy={runLine}>
+        <SentMessageGroup key={key} entries={group.entries} disclosureKey={key}>
           {group.entries.map((entry, at) =>
             entry.type === "send" ? (
               <AcpmuxSendLine

@@ -36,13 +36,13 @@ import {
   MARK_WORKED,
   rowMark,
   gridScale,
-  transcriptToolRowHeight,
   restBand,
   tailGap,
   TRANSCRIPT_RUN_GAP,
   TRANSCRIPT_FOOTER_CONTROL,
   TRANSCRIPT_INNER_GAP,
   TRANSCRIPT_LINE_ROW,
+  transcriptLineRow,
   liveStepHeight,
   transcriptGap,
 } from "./transcriptGrid";
@@ -2353,11 +2353,13 @@ function foldedRunSteps(
         const edits = group.type === "group" && group.kind === "edits";
         const open =
           key !== undefined &&
-          disclosureOpen(sessionId, key, group.type === "sendGroup" ? false : !edits && !start.groupsClosed, {
-            inherits: edits ? undefined : [runKey],
-            closedBy: edits ? undefined : [runKey],
-            members: callDisclosureKeys("items" in group ? group.items : [group.item]),
-          });
+          (group.type === "sendGroup"
+            ? disclosureOpen(sessionId, key)
+            : disclosureOpen(sessionId, key, !edits && !start.groupsClosed, {
+                inherits: edits ? undefined : [runKey],
+                closedBy: edits ? undefined : [runKey],
+                members: callDisclosureKeys("items" in group ? group.items : [group.item]),
+              }));
         const before = thoughts[stretch.from + offset];
         const last = live && index === stretches.length - 1 && offset === stretch.groups.length - 1;
         return sum + foldedGroupHeight(group, width, !open, sessionId, row.id, before, last);
@@ -4236,7 +4238,7 @@ export function layoutConversation(
 ): ConversationLayout {
   const scale = gridScale();
   chromeScale = scale;
-  lineRowPt = transcriptToolRowHeight();
+  lineRowPt = transcriptLineRow();
   // Gaps also take the transcript look's density and row spacing (1 at cmux).
   const gapFactor = transcriptGapScale();
   const gapScale = scale * gapFactor;
