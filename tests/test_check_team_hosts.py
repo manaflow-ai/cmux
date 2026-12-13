@@ -32,6 +32,22 @@ def repo(files: dict[str, str]) -> Path:
     return root
 
 
+def private_tailnet_files(root: Path, hashes: frozenset[str]) -> list[str]:
+    # Check the tracked source even when CI has overlaid its own copies of test files.
+    result = subprocess.run(
+        ["git", "-C", str(root), "grep", "--cached", "-I", "-i", "-o", "-z", "-E", r"[a-z0-9-]+\.ts\.net"],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode not in (0, 1):
+        result.check_returncode()
+    files = set()
+    for match in result.stdout.splitlines():
+        path, _, suffix = match.partition("\0")
+        if check.matches(suffix.lower(), hashes):
+            files.add(path)
+    return sorted(files)
+
+
 class TeamHosts(unittest.TestCase):
     def test_only_the_configured_tailnet_label_matches(self):
         hashes = frozenset({hashlib.sha256(b"example").hexdigest()})
@@ -40,7 +56,10 @@ class TeamHosts(unittest.TestCase):
             "tests/fixtures/demo.log": "x.example.ts.net y.example.ts.net",
             "other/config": "y.other.ts.net z.example-2.ts.net",
         })
-        self.assertEqual(check.private_tailnet_files(root, hashes), ["docs/guide.md", "tests/fixtures/demo.log"])
+        self.assertEqual(private_tailnet_files(root, hashes), ["docs/guide.md", "tests/fixtures/demo.log"])
+
+    def test_private_tailnet_names_are_absent_even_in_docs_and_fixtures(self):
+        self.assertEqual(private_tailnet_files(ROOT, check.TEAM_HOST_SHA256), [])
 
     def test_a_new_team_host_in_product_code_fails_and_known_ones_pass(self):
         root = repo({

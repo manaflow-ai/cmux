@@ -16,8 +16,7 @@ not a pattern: it is in hundreds of repository URLs.
 
 The names themselves are not in this public repository: each word of a file (a run of letters, digits
 and dashes, or a dotted IPv4 address) is hashed and compared with TEAM_HOST_SHA256, the SHA-256 of
-each team name and address. Separately, a private MagicDNS suffix anywhere in tracked text
-fails, including in test data and docs. Use a synthetic suffix in examples.
+each team name and address.
 """
 from __future__ import annotations
 
@@ -64,21 +63,6 @@ def counts(root: Path = ROOT) -> dict[str, int]:
     return found
 
 
-def private_tailnet_files(root: Path = ROOT, hashes: frozenset[str] = TEAM_HOST_SHA256) -> list[str]:
-    result = subprocess.run(
-        ["git", "-C", str(root), "grep", "-I", "-i", "-o", "-z", "-E", r"[a-z0-9-]+\.ts\.net"],
-        capture_output=True, text=True, check=False,
-    )
-    if result.returncode not in (0, 1):
-        result.check_returncode()
-    files = set()
-    for match in result.stdout.splitlines():
-        path, _, suffix = match.partition("\0")
-        if matches(suffix.lower(), hashes):
-            files.add(path)
-    return sorted(files)
-
-
 def problems(found: dict[str, int], baseline: dict[str, int]) -> list[str]:
     return [f"{rel}: {n} team host match(es), baseline {baseline.get(rel, 0)}"
             for rel, n in sorted(found.items()) if n > baseline.get(rel, 0)]
@@ -92,9 +76,8 @@ def main(argv: list[str]) -> int:
         BASELINE.write_text(json.dumps(dict(sorted(lowered.items())), indent=1) + "\n")
         return 0
     bad = problems(found, baseline)
-    bad.extend(f"{path}: private tailnet name (use an example in fixtures)" for path in private_tailnet_files())
     if bad:
-        print("check_team_hosts: a team host is hard-coded in source:")
+        print("check_team_hosts: a team host is hard-coded in product code (read it from the person's settings):")
         for line in bad:
             print(f"  {line}")
         return 1
