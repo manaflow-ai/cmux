@@ -265,6 +265,27 @@ struct TabCloseSelectionTests {
         #expect(pane.memory.closeRule.isEmpty)
     }
 
+    /// A foreground link tab (`linkOpened(in:)`, #53051) gets no opener of its own (and clears any unconsumed
+    /// new-tab expectation so it cannot steal one), so closing it selects by position, while leaving unrelated
+    /// prior opener relations in the same pane intact.
+    @Test func aForegroundLinkTabHasNoOpenerAndPreservesPriorPaneRelations() {
+        let pane = Pane(["a", "b", "c"], selected: "b")
+        pane.newTab("n")
+        #expect(pane.tabs == ["a", "b", "n", "c"])
+        pane.click("b")
+        // Stale pending Cmd-T expectation on `pane` must not attach to the foreground link tab.
+        pane.memory.closeRule.expect(in: pane.id, opener: "b", listed: pane.tabs, quick: false)
+        pane.memory.closeRule.linkOpened(in: pane.id)
+        pane.tabs.insert("l", at: 2)
+        pane.memory.select("l", in: pane.id)
+        pane.sync()
+        // Closing the link tab selects "n" by position (not "b").
+        #expect(pane.remove("l") == "n")
+        // Closing "n" still returns to its opener "b".
+        #expect(pane.remove("n") == "b")
+        #expect(pane.memory.closeRule.isEmpty)
+    }
+
     // MARK: The press of a close keeps the relation; the committed close ends it
 
     /// A guarded close hides its tab at the press (`TabCloseGuard`, `HiddenTabClose`); a running program's question

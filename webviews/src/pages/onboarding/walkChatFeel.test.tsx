@@ -1,5 +1,5 @@
 // The intro walk's chat feel row (cmux#56827, Leo: "immensely easy ways to undo and redo and whatever turn
-// shit on and off"): on screen 2 a "Sending a Prompt" row picks Instant (as cmux ships) or Pop In over
+// stuff on and off"): on screen 2 a "Sending a Prompt" row picks Instant (as cmux ships) or Pop In over
 // agentPane.display.sendPop; one walk write per click, the opening value back when it means the same;
 // the walk switched off (today's one screen) and the other walk screens show no row.
 import { afterAll, describe, expect, test } from "bun:test";

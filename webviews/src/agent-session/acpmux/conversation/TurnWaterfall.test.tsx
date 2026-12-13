@@ -346,7 +346,7 @@ test("the turn's time outside every call is a last Model row, so the rows add up
 });
 
 // Leo, 2026-11-22, on a 1m 40s turn drawn as a 551ms tick, one 24.5s bar and 1m 15s of stripes:
-// "IF THIS IS THE CASE, THEN DON'T FUCKING DISPLAY THIS BULLSHIT LIKE THIS". A turn charts only with
+// "If this is the case, then don't display this nonsense like this". A turn charts only with
 // two or more visible call bars and the model's time under half the turn; any other is plain lines.
 const sent = (from: number, to: number): AcpmuxActivity => ({
   kind: "tool",

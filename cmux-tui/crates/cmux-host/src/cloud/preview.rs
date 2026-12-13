@@ -73,7 +73,28 @@ impl PreviewAsk {
     }
 }
 
-/// Refresh before selecting a port, so a stopped listener never yields an old URL.
+/// `send`, sent again while nothing comes back, for at most the Cloud reads' patience
+/// ([`super::client::PATIENCE`]). Only for a request that lands once however often it is sent:
+/// the refresh (a read of the machine's listeners) and a grant PUT. A link POST is sent once: a
+/// second would leave a share link nobody was given.
+fn sent_patiently(
+    send: &mut impl FnMut(&str, &str, &Value) -> super::sender::Answer,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> super::sender::Answer {
+    let mut patience =
+        cmux_tui_util::retry::Patience::new("the preview service", super::client::PATIENCE).quiet();
+    loop {
+        let answer = send(method, path, body);
+        if answer != super::sender::Answer::Transport || !patience.sleep(None) {
+            return answer;
+        }
+    }
+}
+
+/// Refresh before selecting a port, so a stopped listener never yields an old URL. A refresh or
+/// grant with no answer is sent again ([`sent_patiently`]) before it reads as unanswered.
 pub fn answer(
     ask: &PreviewAsk,
     machine: &str,
@@ -86,21 +107,18 @@ pub fn answer(
         return refusal("request.invalid", &why);
     }
     let path = format!("/v1/cloud/machines/{machine}/previews/refresh");
-    let inventory = match send("POST", &path, &json!({})) {
+    let inventory = match sent_patiently(&mut send, "POST", &path, &json!({})) {
         Answer::Http { status: 200, body } => body,
         Answer::Http { body, .. } => {
             return refusal(
                 body.pointer("/error/code")
                     .and_then(Value::as_str)
                     .unwrap_or("preview.unavailable"),
-                "The preview could not be refreshed. Check this machine's connection and retry.",
+                "The preview could not be refreshed. Check this machine's connection.",
             );
         }
         Answer::Transport => {
-            return refusal(
-                "preview.unreachable",
-                "The preview service did not answer. Retry the preview request.",
-            );
+            return refusal("preview.unreachable", "The preview service did not answer.");
         }
     };
     if inventory.get("machine").and_then(Value::as_str) != Some(machine)
@@ -144,21 +162,23 @@ pub fn answer(
             ("PUT", format!("{base}/grants"), json!({"kind":"user", "id":id}))
         }
     };
-    let shared = match send(method, &path, &body) {
+    let sent = if method == "PUT" {
+        sent_patiently(&mut send, method, &path, &body)
+    } else {
+        send(method, &path, &body)
+    };
+    let shared = match sent {
         Answer::Http { status: 200..=299, body } => body,
         Answer::Http { body, .. } => {
             return refusal(
                 body.pointer("/error/code")
                     .and_then(Value::as_str)
                     .unwrap_or("preview.share_failed"),
-                "The preview could not be shared. Check the recipient and retry.",
+                "The preview could not be shared. Check the recipient.",
             );
         }
         Answer::Transport => {
-            return refusal(
-                "preview.unreachable",
-                "The preview service did not answer. Retry the preview request.",
-            );
+            return refusal("preview.unreachable", "The preview service did not answer.");
         }
     };
     // A recipient must authenticate as themselves. Never pass on the owner's
@@ -252,36 +272,57 @@ pub fn plain_inventory(inventory: &Value) -> Result<Value, String> {
     Ok(result)
 }
 
-/// One bounded request to the root agent, returning only the preview result.
+/// How long [`ask_agent`] asks again through a refusal the agent marks retryable.
+#[cfg(unix)]
+const AGENT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Bounded requests to the root agent, returning only the preview result. A refusal the agent
+/// marks retryable (`error.retryable`: this machine not bound to cmux Cloud yet, its worker busy,
+/// a rate limit with a short reset) is asked again for up to [`AGENT_PATIENCE`] before it is shown.
 #[cfg(unix)]
 pub fn ask_agent(socket: &std::path::Path, ask: &PreviewAsk) -> Result<Value, String> {
+    use cmux_tui_util::retry::{Attempt, Patience};
+    use std::time::Duration;
+
+    ask.validate()?;
+    Patience::new("the Cloud agent", AGENT_PATIENCE).run(|| {
+        let reply = ask_agent_once(socket, ask).map_err(Attempt::Fail)?;
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+            let missing = || Attempt::Fail("No preview result in the agent answer.".to_owned());
+            return reply.get("value").cloned().ok_or_else(missing);
+        }
+        let message = reply
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or("The Cloud agent refused the preview request; update this machine.")
+            .to_owned();
+        if reply.pointer("/error/retryable") != Some(&Value::Bool(true)) {
+            return Err(Attempt::Fail(message));
+        }
+        Err(match super::github::retry_after_of(&reply) {
+            Some(secs) => Attempt::RetryAfter(message, Duration::from_secs(secs)),
+            None => Attempt::Retry(message),
+        })
+    })
+}
+
+/// One request to the root agent: its reply line.
+#[cfg(unix)]
+fn ask_agent_once(socket: &std::path::Path, ask: &PreviewAsk) -> Result<Value, String> {
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
 
-    ask.validate()?;
-    let mut stream = UnixStream::connect(socket).map_err(|e| {
-        format!("Cloud preview agent unavailable: {e}; update or reconnect this machine.")
-    })?;
+    let mut stream = UnixStream::connect(socket)
+        .map_err(|e| format!("Cloud preview agent unavailable: {e}; update this machine."))?;
     stream.set_read_timeout(Some(Duration::from_secs(240))).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
     stream.write_all(format!("{}\n", ask.to_line()).as_bytes()).map_err(|e| e.to_string())?;
     let mut line = String::new();
     BufReader::new(stream.take(1024 * 1024)).read_line(&mut line).map_err(|e| e.to_string())?;
-    let reply: Value = serde_json::from_str(&line).map_err(|_| {
+    serde_json::from_str(&line).map_err(|_| {
         "The Cloud agent returned an invalid preview answer; update this machine.".to_owned()
-    })?;
-    if reply.get("ok").and_then(Value::as_bool) == Some(true) {
-        return reply
-            .get("value")
-            .cloned()
-            .ok_or_else(|| "No preview result in the agent answer.".to_owned());
-    }
-    Err(reply
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .unwrap_or("The Cloud agent refused the preview request; update this machine and retry.")
-        .to_owned())
+    })
 }
 
 #[cfg(test)]

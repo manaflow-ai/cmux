@@ -14,13 +14,17 @@
 # (ios-appstore-next-review.yml on rc/cnx-ios-appstore-review), which archives
 # with --unsigned --no-asc and signs with --from-archive. The bundle id must be the one
 # project.yml gives the configuration, and the App Store Connect record must
-# have exactly that name and bundle id, or nothing is built.
+# have exactly that name and bundle id, or nothing is built. `--config Beta`
+# (bundle com.cmux.app.beta, App Store Connect app "cmux β") is the public
+# TestFlight beta: AppStore's production build under its own identity, a
+# TestFlight build (never --submittable), built from the dispatch-only RC
+# workflow .github/workflows/ios-beta-testflight.yml (verify/public-beta.md).
 #
 # usage: cmux-next-ios/scripts/testflight-build.sh [--ref <git ref>] [--marketing-version X.Y.Z]
 #          [--build-number N] [--internal-only | --submittable] [--allow-backend-down]
 #          [--unsigned] [--skip-validate] [--upload]
 #          [--no-asc] [--from-archive <CmuxMobileApp.xcarchive>]
-#          [--config TestFlight|TestFlightStaging|AppStore]
+#          [--config TestFlight|TestFlightStaging|AppStore|Beta]
 #          [--app-id <ASC app id>] [--bundle-id <id>] [--app-name <ASC record name>]
 #          [--what-to-test <text>]
 #
@@ -49,7 +53,8 @@
 #                         record and signing, with the development Stack project, the dev
 #                         cmux-mobile-api Worker and cloud-api-staging; project.yml), or
 #                         AppStore (production, bundle com.cmux.app: pass the production
-#                         identity below)
+#                         identity below), or Beta (production, bundle com.cmux.app.beta,
+#                         "cmux β": the public TestFlight beta, never --submittable)
 #   --app-id              App Store Connect app id (default 6791408425, cmux INTERNAL;
 #                         env CMUX_MOBILE_ASC_APP_ID)
 #   --bundle-id           the app's bundle id (default dev.cmux.app.internal; env
@@ -65,6 +70,10 @@
 #
 # Environment:
 #   CMUX_MOBILE_PROD_API_BASE   production Worker URL (default: project.yml)
+#   CMUX_SENTRY_DSN             the iPhone Sentry project's DSN, stamped into Info.plist (CmuxSentryDSN); unset builds
+#                       with Sentry off. Never committed (docs/OBSERVABILITY.md, "Sentry")
+#   SENTRY_AUTH_TOKEN, SENTRY_ORG, SENTRY_PROJECT
+#                       with sentry-cli on the PATH: upload the archive's dSYMs after an archive; skipped when unset
 #   CMUX_MOBILE_PROFILE_PATH    use this .mobileprovision instead of downloading CMUX_MOBILE_PROFILE_NAME (CI)
 #   CMUX_MOBILE_PROFILE_NAME    App Store profile for the bundle id (default
 #                       "cmux Internal Distribution")
@@ -118,6 +127,11 @@ svc_profile_name=${CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME:-cmux Internal Dis
 prod_stack_project=9790718f-14cd-4f7e-824d-eaf527a82b82
 dev_stack_project=454ecd03-1db2-4050-845e-4ce5b0cd9895
 config=TestFlight what_to_test=""
+# CFBundleVersion: all digits (the UTC timestamp every lane but one stamps), or digits.digits: cmux's
+# continuous TestFlight lane (.github/workflows/ios-cmux-testflight.yml) stamps <timestamp>.1 in its own
+# version train. An all-digit build floors on every all-digit build of the record, so this lane's builds never
+# block an App Store upload; a digits.digits build floors on its own train only (below, `latest build`).
+build_number_re='^[0-9]+(\.[0-9]+)?$'
 
 ref=HEAD marketing="" build_number="" internal_only=false submittable=0 allow_backend_down=0
 unsigned=0 skip_validate=0 upload=0 no_asc=0 from_archive=""
@@ -158,12 +172,12 @@ fi
 # production: the production Worker (its address may be overridden with
 # CMUX_MOBILE_PROD_API_BASE and is stamped into the build).
 case "$config" in
-  TestFlight|AppStore)
+  TestFlight|AppStore|Beta)
                      stack_project=$prod_stack_project cloud_api_base=https://cloud-api.cmux.dev
                      api_key=CMUX_MOBILE_PROD_API_BASE stack_env="" binary_mode=--shipping production=1 ;;
   TestFlightStaging) stack_project=$dev_stack_project cloud_api_base=https://cloud-api-staging.cmux.dev
                      api_key=CMUX_MOBILE_STAGING_API_BASE stack_env=development binary_mode=--staging-shipping production=0 ;;
-  *) echo "error: --config must be TestFlight, TestFlightStaging or AppStore" >&2; exit 2 ;;
+  *) echo "error: --config must be TestFlight, TestFlightStaging, AppStore or Beta" >&2; exit 2 ;;
 esac
 [[ "$app_id" =~ ^[0-9]+$ ]] || { echo "error: app id '$app_id' is not an App Store Connect app id" >&2; exit 2; }
 [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "error: bundle id '$bundle_id' is not a bundle id" >&2; exit 2; }
@@ -263,26 +277,23 @@ if [[ $submittable == 1 ]]; then
   floor_kind="the last approved App Store version of" floor_op=gt floor_fail="is not above"
   max_marketing=$(asc_ versions list --app "$app_id" --platform IOS --paginate --output json | json '
 import json,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0].get("data") or []  # an empty list may come back as null
 approved={"ACCEPTED","PENDING_APPLE_RELEASE","PENDING_DEVELOPER_RELEASE","PROCESSING_FOR_APP_STORE",
           "PROCESSING_FOR_DISTRIBUTION","READY_FOR_DISTRIBUTION","READY_FOR_SALE","PREORDER_READY_FOR_SALE",
           "REPLACED_WITH_NEW_VERSION","REMOVED_FROM_SALE","DEVELOPER_REMOVED_FROM_SALE"}
 def state(a): return a.get("appVersionState") or a.get("appStoreState") or ""
 v=[tuple(map(int,x["attributes"]["versionString"].split("."))) for x in d if state(x["attributes"]) in approved]
-print(".".join(map(str,max(v))) if v else "0")')
+print(".".join(map(str,max(v))) if v else "0")') \
+    || die "could not read $app_name's App Store versions from App Store Connect"
 else
   floor_kind="the highest version in" floor_op=ge floor_fail="is below"
   max_marketing=$(asc_ testflight pre-release list --app "$app_id" --paginate --output json | json '
 import json,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]
-v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d["data"]]
-print(".".join(map(str,max(v))) if v else "0")')
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0].get("data") or []  # a record with no train: null
+v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d]
+print(".".join(map(str,max(v))) if v else "0")') \
+    || die "could not read $app_name's TestFlight versions from App Store Connect"
 fi
-max_build=$(asc_ builds list --app "$app_id" --paginate --output json | json '
-import json,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
-v=[int(x["attributes"]["version"]) for x in d if x["attributes"]["version"].isdigit()]
-print(max(v) if v else 0)')
 [[ -n "$marketing" ]] || marketing=$(config_setting MARKETING_VERSION)
 [[ -n "$marketing" ]] || marketing=$(awk '/^    MARKETING_VERSION:/{print $2; exit}' <<<"$project_yml")
 [[ "$marketing" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "marketing version '$marketing' is not X.Y.Z"
@@ -290,14 +301,35 @@ python3 -I -c 'import sys; op,a,b=sys.argv[1],*(tuple(map(int,x.split("."))) for
     "$floor_op" "$marketing" "$max_marketing" \
   || die "marketing version $marketing $floor_fail $max_marketing, $floor_kind $app_name"
 [[ -n "$build_number" ]] || build_number=$(date -u +%Y%m%d%H%M%S)
-[[ "$build_number" =~ ^[0-9]+$ ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps)"
-python3 -I -c 'import sys; sys.exit(0 if int(sys.argv[1])>int(sys.argv[2]) else 1)' "$build_number" "$max_build" \
-  || die "build number $build_number is not above $max_build, the latest $app_name build"
+[[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits (the INTERNAL lane uses UTC timestamps), or digits.digits (cmux's TestFlight lane)"
+if [[ "$build_number" == *.* ]]; then
+  # cmux's TestFlight lane: above every build of its own version train, the order App Store Connect keeps.
+  # Another lane's upload to another train never refuses it: run 47481054744 stamped 20261205045428.1 for
+  # 1.0.1, then App Review's 20261205045900 (1.0.0) landed before its upload and the record-wide floor refused it.
+  build_scope="$app_name build of version $marketing"
+  max_build=$(asc_ builds list --app "$app_id" --version "$marketing" --processing-state all --paginate --output json | json '
+import json,re,sys
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0].get("data") or []
+v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d if re.fullmatch(r"[0-9]+(\.[0-9]+)*",x["attributes"]["version"])]
+print(".".join(map(str,max(v))) if v else 0)') \
+    || die "could not read the builds of $app_name $marketing from App Store Connect"
+else
+  build_scope="$app_name build"
+  max_build=$(asc_ builds list --app "$app_id" --paginate --output json | json '
+import json,sys
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0].get("data") or []
+v=[int(x["attributes"]["version"]) for x in d if x["attributes"]["version"].isdigit()]
+print(max(v) if v else 0)') \
+    || die "could not read $app_name's builds from App Store Connect"
+fi
+# Compared part by part, as TestFlight orders them: 20261205031500.1 is above 20261205031500.
+python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(0 if v(sys.argv[1])>v(sys.argv[2]) else 1)' "$build_number" "$max_build" \
+  || die "build number $build_number is not above $max_build, the latest $build_scope"
 echo "version $marketing ($build_number); floor $max_marketing ($floor_kind $app_name), latest build $max_build"
 else
   log "App Store Connect: skipped (--no-asc)"
   [[ "$marketing" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "marketing version '$marketing' is not X.Y.Z"
-  [[ "$build_number" =~ ^[0-9]+$ ]] || die "build number '$build_number' must be digits"
+  [[ "$build_number" =~ $build_number_re ]] || die "build number '$build_number' must be digits or digits.digits"
   notes+=("Built with --no-asc: version and build number were not checked against App Store Connect here; --from-archive checks them before upload.")
 fi
 
@@ -444,6 +476,13 @@ mkdir -p "$out/logs" "$work/src" "$cache"
 if [[ -n "$from_archive" ]]; then
   log "cmux-next-ios $config: sign the archive $from_archive ($sha) -> $out"
   archive=$from_archive
+  # The Sentry DSN reaches the app here, on the signer, before it signs: the archive job builds a dispatched sha's
+  # code on a shared Mac and holds no secret (tests/test_supplychain_security.py), so it builds with CmuxSentryDSN
+  # empty and the signer, which holds the release environment, stamps the DSN into the unsigned bundle.
+  if [[ -n ${CMUX_SENTRY_DSN:-} ]]; then
+    plutil -replace CmuxSentryDSN -string "$CMUX_SENTRY_DSN" "$archive/Products/Applications/CmuxMobileApp.app/Info.plist"
+    log "sentry DSN: stamped into the signed app's Info.plist"
+  fi
 else
 log "cmux-next-ios $config archive $sha -> $out"
 
@@ -613,6 +652,9 @@ args=(-project CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$co
       MARKETING_VERSION="$marketing" CURRENT_PROJECT_VERSION="$build_number"
       CMUX_MOBILE_SOURCE_COMMIT="$sha")
 [[ $production == 0 ]] || args+=(CMUX_MOBILE_PROD_API_BASE="$api_base")
+# The iPhone Sentry project's DSN (Info.plist CmuxSentryDSN), from the environment: the repository holds none, and a
+# build given none links Sentry but never starts it (docs/OBSERVABILITY.md, "Sentry").
+[[ -z ${CMUX_SENTRY_DSN:-} ]] || args+=(CMUX_SENTRY_DSN="$CMUX_SENTRY_DSN")
 if [[ $unsigned == 1 ]]; then
   args+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=$team)
 else
@@ -696,7 +738,9 @@ archive_build() {
   local settings=() setting
   if [[ $compilation_cache == 1 ]]; then
     settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
-    while IFS= read -r setting; do settings+=("$setting"); done < <(bash "$repo/scripts/ci/fleet-compilation-cache.sh")
+    # DerivedData's own root ($work/dd, the archive's -derivedDataPath) maps too, so a hit holds across builds.
+    while IFS= read -r setting; do settings+=("$setting"); done < <(
+      CMUX_FLEET_CAS_DERIVED_DATA="$work/dd" bash "$repo/scripts/ci/fleet-compilation-cache.sh")
     [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$local_compilation_cache")
   fi
   xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}
@@ -748,6 +792,36 @@ else
 fi
 fi
 archived_app="$archive/Products/Applications/CmuxMobileApp.app"
+if [[ -z "$from_archive" && $unsigned == 1 ]]; then
+  # The same asset catalog inputs ship the same Assets.car bytes: actool names
+  # the icon's generated renditions at random (stable-assets-car.sh). Only
+  # unsigned archives, which --from-archive signs later, so no seal breaks.
+  "$script_dir/stable-assets-car.sh" "$archived_app" "$cache/assets-car" \
+    "config=$config" \
+    "icon=$(git -C "$repo" rev-parse "$sha:AppIcon.icon" 2>/dev/null)" \
+    "catalog=$(git -C "$repo" rev-parse "$sha:cmux-next-ios/App/Assets.xcassets" 2>/dev/null)" \
+    "settings=$(grep -E 'ASSETCATALOG|DEPLOYMENT_TARGET|DEVICE_FAMILY|^    iOS:' <<<"$project_yml" | shasum -a 256)" \
+    | tee -a "$out/logs/assets-car.log" || true
+fi
+# Sentry symbolication: upload the archive's dSYMs so a crash from this build reads as source lines. Only with
+# SENTRY_AUTH_TOKEN (an org auth token with project:releases/org:read; 1Password, never the repository),
+# SENTRY_ORG and SENTRY_PROJECT in the environment and sentry-cli on the PATH; otherwise skipped with a line in the
+# log. A failed upload warns and never fails the build: the build must still reach TestFlight (re-run this command by
+# hand on the archive's dSYMs folder: docs/OBSERVABILITY.md, "Sentry"). The CI archive job holds no Sentry token, so it
+# skips; the signer (--from-archive, the release environment) uploads the same archive's dSYMs.
+if [[ -z ${SENTRY_AUTH_TOKEN:-} || -z ${SENTRY_ORG:-} || -z ${SENTRY_PROJECT:-} ]]; then
+  echo "sentry dSYMs: skipped (SENTRY_AUTH_TOKEN, SENTRY_ORG or SENTRY_PROJECT not set)"
+elif ! command -v sentry-cli >/dev/null 2>&1; then
+  echo "sentry dSYMs: skipped (sentry-cli is not installed)"
+elif [[ ! -d "$archive/dSYMs" ]]; then
+  echo "warning: sentry dSYMs: $archive/dSYMs does not exist"
+else
+  log "sentry dSYMs: upload ($SENTRY_ORG/$SENTRY_PROJECT)"
+  sentry-cli debug-files upload --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" --include-sources "$archive/dSYMs" \
+    > "$out/logs/sentry-dsyms.log" 2>&1 \
+    && echo "sentry dSYMs: uploaded (logs/sentry-dsyms.log)" \
+    || echo "warning: sentry dSYMs: upload failed (logs/sentry-dsyms.log); crashes of this build will not symbolicate"
+fi
 if [[ -z "$from_archive" && -n "${CMUX_MOBILE_SIMULATOR_APP:-}" ]]; then
   # A simulator app of the same commit and configuration, for the fleet
   # simulator check (scripts/verify-remote.sh ios --client-app). Signed ad hoc
@@ -792,10 +866,12 @@ check_app() {  # <CmuxMobileApp.app>
   [[ "$(plutil -extract CmuxMobileCloudAPIBase raw "$info" 2>/dev/null)" == "$cloud_api_base" ]] || bad+=("CmuxMobileCloudAPIBase (want $cloud_api_base)")
   [[ "$(plutil -extract CmuxMobileSourceCommit raw "$info" 2>/dev/null)" == "$sha" ]] || bad+=("CmuxMobileSourceCommit (want $sha)")
   [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$info")" == false ]] || bad+=("ITSAppUsesNonExemptEncryption (project.yml explains false)")
-  local k; for k in NSCameraUsageDescription NSPhotoLibraryUsageDescription NSPhotoLibraryAddUsageDescription \
-      NSMicrophoneUsageDescription NSLocalNetworkUsageDescription UILaunchScreen; do
-    plutil -extract "$k" raw "$info" >/dev/null 2>&1 || plutil -extract "$k" xml1 -o /dev/null "$info" 2>/dev/null || bad+=("$k")
-  done
+  # Which purpose strings the app needs follows its code (I56 took the microphone's out of Release), so
+  # the built commit's checker says, not this script's copy (the builder's stale copy failed every
+  # INTERNAL nightly from 2026-12-04 21:47Z demanding the microphone purpose string).
+  local k usage
+  usage=$(bash "$(built_checker cmux-next-ios/scripts/check-usage-strings.sh)" "$app") || die "$app: the purpose-string check could not run"
+  while IFS= read -r k; do [[ -n $k ]] && bad+=("$k"); done <<< "$usage"
   plutil -extract CFBundleIcons.CFBundlePrimaryIcon xml1 -o /dev/null "$info" 2>/dev/null || bad+=("CFBundleIcons (app icon)")
   [[ -f "$app/Assets.car" ]] || bad+=("Assets.car")
   plutil -lint -s "$app/PrivacyInfo.xcprivacy" 2>/dev/null || bad+=("PrivacyInfo.xcprivacy")

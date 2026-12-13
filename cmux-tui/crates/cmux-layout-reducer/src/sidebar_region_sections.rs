@@ -114,8 +114,8 @@ pub fn move_subject(
     match subject {
         Subject::Item(id) => move_item(id, x, y, layout, sections),
         Subject::Section(id) => {
-            let s = sections.iter().position(|section| &section.id == id)?;
-            let region = &sections[s].region;
+            let (s, moving) = sections.iter().enumerate().find(|(_, section)| &section.id == id)?;
+            let region = &moving.region;
             let t = sections.iter().enumerate().position(|(t, section)| {
                 t != s
                     && &section.region == region
@@ -137,12 +137,12 @@ fn move_item(
     sections: &[Section],
 ) -> Option<Vec<Section>> {
     let (s, i) = crate::sidebar_layout::locate(id, sections)?;
-    let dragged = sections[s].items[i].clone();
+    let dragged = sections.get(s)?.items.get(i)?.clone();
     // An items section takes it, unless it is another one that already shows the same reference.
-    let accepts = |t: usize| {
-        sections[t].content == Content::Items
+    let accepts = |t: usize, candidate: &Section| {
+        candidate.content == Content::Items
             && (t == s
-                || !sections[t].items.iter().any(|item| item.reference.same(&dragged.reference)))
+                || !candidate.items.iter().any(|item| item.reference.same(&dragged.reference)))
     };
     let mut out = sections.to_vec();
     if let Some(row) = layout.row_at(x, y)
@@ -152,25 +152,27 @@ fn move_item(
         if target == id {
             return None;
         }
-        let t = sections.iter().position(|candidate| candidate.id == section)?;
-        if !accepts(t) {
+        let (t, target_section) =
+            sections.iter().enumerate().find(|(_, candidate)| candidate.id == section)?;
+        if !accepts(t, target_section) {
             return None;
         }
-        let ti = sections[t].items.iter().position(|item| item.id == target)?;
-        out[s].items.remove(i);
-        let at = ti.min(out[t].items.len());
-        out[t].items.insert(at, dragged);
+        let ti = target_section.items.iter().position(|item| item.id == target)?;
+        out.get_mut(s)?.items.remove(i);
+        let items = &mut out.get_mut(t)?.items;
+        let at = ti.min(items.len());
+        items.insert(at, dragged);
         return Some(out);
     }
     // The empty part of another section: the item goes last there.
-    let t = (0..sections.len()).find(|&t| {
-        t != s && section_frame(&sections[t].id, layout).is_some_and(|f| contains(&f, x, y))
+    let (t, target_section) = sections.iter().enumerate().find(|&(t, candidate)| {
+        t != s && section_frame(&candidate.id, layout).is_some_and(|f| contains(&f, x, y))
     })?;
-    if !accepts(t) {
+    if !accepts(t, target_section) {
         return None;
     }
-    out[s].items.remove(i);
-    out[t].items.push(dragged);
+    out.get_mut(s)?.items.remove(i);
+    out.get_mut(t)?.items.push(dragged);
     Some(out)
 }
 

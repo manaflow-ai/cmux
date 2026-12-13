@@ -249,7 +249,13 @@ impl Hub {
         };
         match self.pool_spec_in(Some(harness.clone()), preset, cwd, Some(model), &shape).await {
             Ok(spec) if self.spare_admit(&spec.key, who) => {
-                self.pool_want(Role::Spare, spec).await;
+                // A person's new session wants its spare again: one refill per session, paced
+                // by them, never a loop of the daemon's own (`breaker.rs` `admit_paced`).
+                if who == Start::Used {
+                    self.pool_want_paced(Role::Spare, spec).await;
+                } else {
+                    self.pool_want(Role::Spare, spec).await;
+                }
                 true
             }
             Ok(_) => false,

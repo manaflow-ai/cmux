@@ -21,7 +21,7 @@
 # Leo, 2026-11-28: "aren't they on yet? They need to be on, and they need to be serving all of these things."
 #
 # Leo, 2026-11-24: "we also absolutely need to get the ios simulators up and running on our linux ci asap and get
-# that shit in tip top shape ... then we can run ios sims on gcp and dramatically unblock aziz."
+# that stuff in tip top shape ... then we can run ios sims on gcp and dramatically unblock aziz."
 set -uo pipefail
 
 dir="${CMUX_IOS_SIM_POOL_DIR:-${RUNNER_TEMP:?}/sim-pool}"
