@@ -558,7 +558,18 @@ test("file-backed renders wait for Run and load the selected file instead of sta
   }
 });
 
-test("on cmux.agent a render runs inline, drafts a reply and scrolls tall pages without an Expand button", async () => {
+test("scripted render calls wait for Run even in the native Chromium pane", async () => {
+  const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
+  for (const html of ["<script>void 0</script>", '<button onclick="void 0">Test</button>']) {
+    const tool = { id: "active", title: "mcp__cmux__render", status: "completed", inputSummary: JSON.stringify({ html }) };
+    act(() => root!.render(<RenderInlineToolCall tool={tool} />));
+    expect(host.querySelector("iframe")).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Run"]')!.click());
+    expect(host.querySelector(".acpmux-render-card iframe")).not.toBeNull();
+  }
+});
+
+test("on cmux.agent a passive render drafts a reply and scrolls tall pages without an Expand button", async () => {
   const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
   const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
   const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
@@ -587,6 +598,7 @@ test("on cmux.agent a render runs inline, drafts a reply and scrolls tall pages 
   expect(host.querySelector(".acpmux-render-card")).toBeNull();
   expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Run"))).toBe(false);
   const iframe = host.querySelector(".acpmux-render-inline iframe") as HTMLIFrameElement;
+  expect(iframe.title).toBe("Tall");
   expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
   iframe.getBoundingClientRect = () =>
@@ -602,8 +614,8 @@ test("on cmux.agent a render runs inline, drafts a reply and scrolls tall pages 
       toJSON: () => ({}),
     }) as DOMRect;
   const target = iframe.contentWindow!;
-  const posted: { actionToken?: string }[] = [];
-  target.postMessage = ((msg: { actionToken?: string }) => posted.push(msg)) as typeof target.postMessage;
+  const posted: { actionToken?: string; html: string }[] = [];
+  target.postMessage = ((msg: (typeof posted)[number]) => posted.push(msg)) as typeof target.postMessage;
   const send = (data: Record<string, unknown>) =>
     act(
       () =>
@@ -611,6 +623,8 @@ test("on cmux.agent a render runs inline, drafts a reply and scrolls tall pages 
     );
 
   send({ type: "cmux-render-ready" });
+  expect(posted[0]!.html).toContain("script-src 'none'");
+  expect(posted[0]!.html).toContain("data-cmux-draft");
   send({
     type: "cmux-render-action",
     token: posted[0]!.actionToken,
@@ -624,11 +638,23 @@ test("on cmux.agent a render runs inline, drafts a reply and scrolls tall pages 
   });
 
   const viewport = iframe.closest(".cv-scroll-box") as HTMLElement;
-  expect(viewport.tabIndex).toBe(0);
+  expect(viewport.tabIndex).toBe(-1);
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 480 },
+    scrollHeight: { get: () => Number.parseInt(iframe.style.height, 10) },
+  });
   send({ type: "cmux-render-size", height: 3000 });
+  expect(viewport.tabIndex).toBe(0);
   expect(iframe.style.height).toBe("3000px");
+  expect(viewport.hasAttribute("data-more-below")).toBe(true);
+  viewport.scrollTop = 2520;
+  viewport.dispatchEvent(new dom.window.Event("scroll"));
+  expect(viewport.hasAttribute("data-more-below")).toBe(false);
   send({ type: "cmux-render-size", height: 9000 });
   expect(iframe.style.height).toBe("6000px");
+  expect(viewport.hasAttribute("data-more-below")).toBe(true);
+  send({ type: "cmux-render-size", height: 300 });
+  expect(viewport.tabIndex).toBe(-1);
   expect(host.textContent).not.toContain("Expand");
   act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Open preview"]')!.click());
   expect(opened).toEqual([{ kind: "html", lang: "html", code: html }]);

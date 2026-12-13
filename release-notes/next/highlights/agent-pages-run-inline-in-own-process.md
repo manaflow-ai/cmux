@@ -1,5 +1,5 @@
-title: An agent's page runs in the reply, in its own process
-category: security
+title: Preview an agent’s chart inside the reply
+category: improved
 docs: https://cmux.com/docs/next/agents
 
-A page an agent shows with its render tool now draws inside the reply and starts at once, with no card or Run button. It runs offline in a sandboxed frame on a site of its own, so a stuck page cannot freeze the chat.
+See pictures and charts in the conversation without opening another window. Scroll taller previews in place, or open them beside the chat. Scripts and local files still wait for Run.
