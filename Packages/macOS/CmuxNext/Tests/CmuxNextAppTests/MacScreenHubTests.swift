@@ -1004,6 +1004,37 @@ struct MacScreenHubPushTests {
 
 @MainActor
 struct MacScreenDevicesSettingsTests {
+    @Test func stateWatchingCachesReadsAndInvalidatesFromInputs() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "mac-screen-state-cache-\(UUID().uuidString)/mac-screen.json")
+        let pages = MacScreenPages(store: MacScreenStore(file: file), work: BackgroundWork())
+        pages.hubConfigured = false
+        let settings = MacScreenDevicesSettings(pages: pages)
+
+        settings.beginWatching()
+        var watching = true
+        defer { if watching { settings.endWatching() } }
+        let initialRevision = settings.stateRevision
+        let initialState = settings.state
+        for _ in 0..<20 { _ = settings.state }
+        #expect(settings.stateRevision == initialRevision)
+        #expect(settings.state == initialState)
+
+        pages.hubConfigured = true
+        let deadline = ContinuousClock.now + .seconds(2)
+        while settings.stateRevision == initialRevision, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(settings.stateRevision > initialRevision, "the watched state did not invalidate after its configured input changed")
+        #expect(settings.state.available)
+
+        settings.endWatching()
+        watching = false
+        let stoppedRevision = settings.stateRevision
+        pages.hubConfigured = false
+        #expect(settings.stateRevision == stoppedRevision)
+        #expect(!settings.state.available)
+    }
+
     @Test func historyRowsShowMetadataAsPeopleReadIt() {
         let names = [hostID: "Studio", "v1": "Laptop"]
         let ended = AuditEntry(id: "e1", ts: Date(timeIntervalSince1970: 1_800_000_000), event: "ended", viewerId: "v1", hostId: hostID,
