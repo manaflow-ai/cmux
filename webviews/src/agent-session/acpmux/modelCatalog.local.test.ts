@@ -232,7 +232,8 @@ test("a live Fast option fills an omitted model capability without overriding an
       model: "live-custom",
       configOptions: [
         {
-          id: "fast-mode",
+          id: "speed",
+          name: "Fast mode",
           currentValue: "off",
           options: [{ value: "off" }, { value: "on" }],
         },

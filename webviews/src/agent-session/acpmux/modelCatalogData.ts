@@ -10,6 +10,7 @@ import { replacedFrom } from "./sessionIndex";
 import { agentKey } from "../shared/agentKey";
 import { agentBrand } from "../shared/agentBrands.generated";
 import type { SearchWords } from "./modelQuery";
+import { isFastModeOption } from "./heldOptions";
 
 // The composer's model catalog as data (decision M2; contract .cmux-scratch/nx-model-catalog/
 // CONTRACT.md). Three layers meet here: the cmux catalog (the server's projection of the public
@@ -1154,9 +1155,7 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
   const efforts = narrowed && (narrowed.length > 0 || model.own?.efforts) ? narrowed : offered;
   // An adapter can offer fast mode for every model too (Claude Code's, honored on a few). An
   // explicit catalog/profile declaration wins, while an omitted declaration follows the live option.
-  const fast =
-    !model.fastDeclared &&
-    options.some((option) => option.id === "fast" || option.id === "fast_mode" || option.id === "fast-mode");
+  const fast = !model.fastDeclared && options.some(isFastModeOption);
   return {
     ...model,
     ...(efforts && efforts.length > 0 ? { efforts } : {}),
