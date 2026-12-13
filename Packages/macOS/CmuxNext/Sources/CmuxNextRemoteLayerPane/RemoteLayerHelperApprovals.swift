@@ -14,6 +14,8 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
     /// The one build cmux shows of a helper built on this Mac (`reload` moves it to a rebuild); nil for a developer's
     /// helper, whose every build signed by the same team shows.
     public var cdhash: String?
+    /// That build's code for each architecture, when it came from a universal file (the kernel runs one of them).
+    public var cdhashes: [String]?
     public var addedAt: Date
 
     public init(signer: RemoteLayerHelperSigner, name: String, addedAt: Date = Date()) {
@@ -23,6 +25,7 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
         identifier = signer.identifier
         teamID = signer.teamID
         cdhash = signer.builtHere ? signer.cdhash : nil
+        cdhashes = signer.builtHere ? signer.cdhashes : nil
         self.addedAt = addedAt
     }
 
@@ -30,13 +33,18 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
     /// for a helper built on this Mac, the identifier and the one build.
     var requirement: String {
         if let teamID { return "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(teamID)\"" }
-        return "identifier \"\(identifier)\" and cdhash H\"\(cdhash ?? "")\""
+        let any = builds.map { "cdhash H\"\($0)\"" }.joined(separator: " or ")
+        return "identifier \"\(identifier)\" and (\(any.isEmpty ? "cdhash H\"\"" : any))"
     }
+
+    /// The builds cmux shows of a helper built on this Mac: each architecture's (an entry from before cmux kept them:
+    /// its one build).
+    var builds: [String] { cdhashes ?? cdhash.map { [$0] } ?? [] }
 
     /// Whether `signer` is this helper's code, by what it claims (the requirement then confirms it).
     func covers(_ signer: RemoteLayerHelperSigner) -> Bool {
         guard signer.identifier == identifier, signer.teamID == teamID else { return false }
-        return teamID != nil || signer.cdhash == cdhash
+        return teamID != nil || !Set(builds).isDisjoint(with: signer.cdhashes)
     }
 
     /// Whether `signer` is this helper in other code: the same identifier, from the same team or at the same path.
@@ -93,7 +101,7 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
     /// What cmux does with `code`. Off the main thread: it may read the Keychain, and checks the code's signature.
     func verdict(for code: RemoteLayerCode) -> RemoteLayerHelperVerdict {
         let list = loaded()
-        if let entry = list.first(where: { $0.covers(code.signer) }), code.satisfies(entry.requirement) { return .added(entry) }
+        if let entry = list.first(where: { $0.covers(code.signer) && code.satisfies($0.requirement) }) { return .added(entry) }
         if let entry = list.first(where: { $0.isSameHelper(code.signer) }) { return .changed(entry) }
         return .notAdded
     }
@@ -119,6 +127,7 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
         guard signer.builtHere, var entry = loaded().first(where: { $0.teamID == nil && $0.identifier == signer.identifier && $0.path == signer.path })
         else { return nil }
         entry.cdhash = signer.cdhash
+        entry.cdhashes = signer.cdhashes
         change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
         return entry
     }

@@ -12,17 +12,21 @@ public nonisolated struct RemoteLayerHelperSigner: Sendable, Equatable, Codable 
     /// The developer team, only when an Apple-issued certificate carries it (Developer ID, App Store, Apple
     /// Development). Nil for code signed ad hoc: built on this Mac, by no registered developer.
     public var teamID: String?
-    /// The code directory hash, in hex: this one build.
+    /// The code directory hash, in hex: this one build (of a universal file, the architecture macOS reads first).
     public var cdhash: String
+    /// Every build the code holds: a universal file's, one per architecture (the kernel picks the one that runs); a
+    /// thin file's or a running process's, ``cdhash`` alone.
+    public var cdhashes: [String]
     /// The code on disk: the app bundle or the executable.
     public var path: String
     /// The developer's name on the team's certificate ("Jane Doe"); nil without a team.
     public var developer: String?
 
-    public init(identifier: String, teamID: String?, cdhash: String, path: String, developer: String? = nil) {
+    public init(identifier: String, teamID: String?, cdhash: String, path: String, developer: String? = nil, cdhashes: [String]? = nil) {
         self.identifier = identifier
         self.teamID = teamID
         self.cdhash = cdhash
+        self.cdhashes = cdhashes ?? [cdhash]
         self.path = path
         self.developer = developer
     }
@@ -55,7 +59,7 @@ public nonisolated enum RemoteLayerSignatureProblem: Error, Equatable, Sendable,
 /// Code read for its signer, with the one check cmux trusts: whether it satisfies a code requirement. For a running
 /// process the check is the kernel's view of the code that runs, not the file it came from.
 nonisolated struct RemoteLayerCode {
-    let signer: RemoteLayerHelperSigner
+    var signer: RemoteLayerHelperSigner
     private let check: (SecRequirement) -> Bool
 
     /// Whether the code satisfies `requirement` (code requirement language); false for one that does not parse.
@@ -66,8 +70,9 @@ nonisolated struct RemoteLayerCode {
     /// The code at `path`, an executable or an app bundle, checked against its signature.
     static func file(_ path: String) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
         if isScript(path) { return .failure(.script(path)) }
+        let url = URL(fileURLWithPath: path)
         var made: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &made) == errSecSuccess, let code = made else {
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &made) == errSecSuccess, let code = made else {
             return .failure(.invalid(path))
         }
         // concurrency-allow: hashes the file; only the launcher's and `check(path:)`'s @concurrent paths call this.
@@ -75,7 +80,13 @@ nonisolated struct RemoteLayerCode {
         if status == errSecCSUnsigned { return .failure(.unsigned(path)) }
         guard status == errSecSuccess else { return .failure(.invalid(path)) }
         // concurrency-allow: the same @concurrent callers; the file's hashes were read just above.
-        return read(code, path: path) { SecStaticCodeCheckValidity(code, [], $0) == errSecSuccess }
+        let result = read(code, path: path) { SecStaticCodeCheckValidity(code, [], $0) == errSecSuccess }
+        guard case .success(var file) = result, file.signer.builtHere else { return result }
+        // A universal file holds a build per architecture, and the kernel picks the one that runs, not always the one
+        // read above: the person's yes covers each of the file's builds.
+        guard let builds = builds(of: url, identifier: file.signer.identifier) else { return .failure(.invalid(path)) }
+        if !builds.isEmpty { file.signer.cdhashes = builds }
+        return .success(file)
     }
 
     /// Running process `pid`: a helper cmux started, whose pid is not handed out again before cmux reaps it.
@@ -113,10 +124,9 @@ nonisolated struct RemoteLayerCode {
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let fields = info as NSDictionary?,
               let identifier = fields.object(forKey: kSecCodeInfoIdentifier) as? String, isPlain(identifier),
-              let unique = fields.object(forKey: kSecCodeInfoUnique) as? Data, !unique.isEmpty else {
+              let cdhash = hex(fields.object(forKey: kSecCodeInfoUnique) as? Data) else {
             return .failure(.invalid(path))
         }
-        let cdhash = unique.map { String(format: "%02x", $0) }.joined()
         guard requirement("identifier \"\(identifier)\" and cdhash H\"\(cdhash)\"").map(check) == true else { return .failure(.invalid(path)) }
         var team: String?
         if let claimed = fields.object(forKey: kSecCodeInfoTeamIdentifier) as? String, isTeam(claimed),

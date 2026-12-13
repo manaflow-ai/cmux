@@ -29,6 +29,7 @@ struct RemoteLayerControlMethodsTests {
         let approvals = RemoteLayerHelperApprovals(storage: .memory())
         var earlier = try RemoteLayerCode.file(Self.signed).get().signer
         earlier.cdhash = String(repeating: "0", count: 40)
+        earlier.cdhashes = [earlier.cdhash]
         _ = await approvals.add(earlier, name: "sleep")
         let panes = RemoteLayerPanes(approvals: approvals)
         let card = Card(panes, answer: nil)

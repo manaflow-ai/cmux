@@ -32,6 +32,23 @@ nonisolated struct RemoteLayerHelperApprovalTests {
         #expect(!code.satisfies("identifier \"not.\(code.signer.identifier)\""))
     }
 
+    /// A universal file holds a build per architecture, and the kernel picks the one that runs (on Apple silicon not
+    /// the one a read of the file starts with): cmux reads each, so the person's yes covers the one that runs.
+    @Test func aUniversalFileReadsTheBuildOfEachArchitecture() throws {
+        let file = try Self.code(Self.signed).signer
+        let slices = RemoteLayerCode.slices(of: URL(fileURLWithPath: Self.signed))
+        #expect(slices.count > 1, "\(Self.signed) ships universal")
+        #expect(file.cdhashes.count == slices.count)
+        #expect(Set(file.cdhashes).count == file.cdhashes.count)
+        #expect(file.cdhashes.contains(file.cdhash))
+        let entry = RemoteLayerAddedHelper(signer: file, name: "sleep")
+        #expect(entry.builds == file.cdhashes)
+        #expect(entry.requirement.components(separatedBy: " or ").count == slices.count)
+        // A thin file, or no Mach-O at all, holds one build: the one read.
+        let script = try Self.scratch("helper.sh", Data("#!/bin/sh\n".utf8))
+        #expect(RemoteLayerCode.slices(of: URL(fileURLWithPath: script)).isEmpty)
+    }
+
     @Test func aScriptOrUnsignedFileIsNeverAHelper() throws {
         let script = try Self.scratch("helper.sh", Data("#!/bin/sh\nexit 0\n".utf8))
         #expect(throws: RemoteLayerSignatureProblem.script(script)) { try RemoteLayerCode.file(script).get() }
@@ -60,10 +77,12 @@ nonisolated struct RemoteLayerHelperApprovalTests {
         let code = try Self.code(Self.signed)
         var earlier = code.signer
         earlier.cdhash = String(repeating: "0", count: 40)
+        earlier.cdhashes = [earlier.cdhash]
         let entry = await approvals.add(earlier, name: "sleep")
         #expect(approvals.verdict(for: code) == .changed(entry))
         let moved = try #require(await approvals.retrust(code.signer))
         #expect(moved.cdhash == code.signer.cdhash)
+        #expect(moved.builds == code.signer.cdhashes)
         #expect(approvals.verdict(for: code) == .added(moved))
         // Another program's code is no rebuild of it.
         var other = code.signer
@@ -102,7 +121,7 @@ nonisolated struct RemoteLayerHelperApprovalTests {
         await #expect(throws: RemoteLayerHelperLauncher.Failure.self) {
             _ = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]))
         }
-        try await approvals.add(Self.code(Self.signed).signer, name: "sleep")
+        let entry = try await approvals.add(Self.code(Self.signed).signer, name: "sleep")
         let handle = try await launcher.start(.launch(path: Self.signed, arguments: ["30"]))
         defer {
             Darwin.close(handle.fd)
@@ -110,8 +129,11 @@ nonisolated struct RemoteLayerHelperApprovalTests {
             var status: Int32 = 0
             while waitpid(handle.pid, &status, 0) < 0, errno == EINTR {}
         }
+        // The process runs one of the file's builds, which the person added: as added, not in Preview.
         let running = try RemoteLayerCode.process(handle.pid).get()
-        #expect(running.signer.cdhash == (try Self.code(Self.signed)).signer.cdhash)
+        #expect(try Self.code(Self.signed).signer.cdhashes.contains(running.signer.cdhash))
+        #expect(approvals.verdict(for: running) == .added(entry))
+        #expect(handle.preview == nil)
     }
 
     @Test func cmuxsOwnHelperNeedsNoAdding() async throws {

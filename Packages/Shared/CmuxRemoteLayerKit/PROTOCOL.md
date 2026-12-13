@@ -311,8 +311,9 @@ any of them add itself.
 
 - **Identity is the code signature**, never the path. cmux keeps, per helper, its signing identifier and either its
   developer team (a Developer ID or App Store certificate from Apple) or, for a helper built on this Mac (signed ad
-  hoc), the one build the person added (its code directory hash). A developer's update signed by the same team stays
-  added; other code at the same path does not.
+  hoc), the one build the person added (its code directory hash; of a universal file, each architecture's, since the
+  kernel picks the one that runs). A developer's update signed by the same team stays added; other code at the same
+  path does not.
 - **The list lives in cmux's Keychain**, which another program cannot change without macOS asking the person. A file
   would be one any program could add itself to.
 - **Checked twice, on what actually runs.** cmux checks the file before it starts a helper, then the running
