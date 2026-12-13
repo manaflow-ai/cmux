@@ -105,10 +105,11 @@ impl Hub {
             .then(|| session.begin_synthetic_full_access());
         let wire = wire_standin.as_deref().unwrap_or(mode);
         match child
-            .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
+            .request_in_order(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
             .await
         {
-            Ok(_) => {
+            (Ok(_), _) => {
+                let _ = child.drain_inbound().await;
                 let mut writes = vec![ModeWrite::CurrentMode(json!(mode))];
                 if by_cmux {
                     writes.push(ModeWrite::MarkSetByCmux(mode.to_owned()));
@@ -117,7 +118,7 @@ impl Hub {
                 session.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_held = None;
                 true
             }
-            Err(e) => {
+            (Err(e), _) => {
                 tracing::warn!(session = %session.id, "replay mode {mode}: {}; the chat holds it for its next start", e.message);
                 session.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_held =
                     Some(HeldMode { mode: mode.to_owned(), set_by_cmux: by_cmux });

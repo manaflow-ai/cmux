@@ -7,7 +7,28 @@ fn pending() -> Arc<Mutex<Pending>> {
         map: HashMap::new(),
         orphans: Default::default(),
         cancelled: Default::default(),
+        order: Default::default(),
     }))
+}
+
+#[tokio::test]
+async fn answers_take_places_in_the_order_read() {
+    let pending = pending();
+    let (first, _) = oneshot::channel();
+    let (second, _) = oneshot::channel();
+    let (third, _) = oneshot::channel();
+    let mut p = pending.lock().await;
+    p.map.insert(key(&json!(1)), first);
+    p.map.insert(key(&json!(2)), second);
+    p.map.insert(key(&json!(3)), third);
+    p.ask_place(&key(&json!(1)));
+    p.ask_place(&key(&json!(3)));
+    assert!(p.take(&json!(3)).is_some());
+    assert!(p.take(&json!(2)).is_some());
+    assert!(p.take(&json!(1)).is_some());
+    assert_eq!(p.take_place(&key(&json!(1))), 3);
+    assert_eq!(p.take_place(&key(&json!(3))), 1);
+    assert_eq!(p.take_place(&key(&json!(2))), 0);
 }
 
 /// F1: the agent's answer comes between the cancel and the cleanup of its entry (the pending

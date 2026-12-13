@@ -914,12 +914,13 @@ impl Hub {
             }
             let params = json!({"sessionId": sid, "configId": id, "value": value});
             let asked = super::full_access_bound::asked_option(&params);
-            match child.request(method::SESSION_SET_CONFIG_OPTION, params).await {
-                Ok(res) => {
+            match child.request_in_order(method::SESSION_SET_CONFIG_OPTION, params).await {
+                (Ok(res), _) => {
                     // A bare answer took the value asked, as a client's does: under an MDM off
                     // pushed while it was asked, `cap_full_access` then counts it (#26340).
                     super::full_access_bound::record_option_answer(session, &res, asked);
                     if let Some(o) = res.get("configOptions") {
+                        let _ = child.drain_inbound().await;
                         self.write_mode_state(session, [ModeWrite::ConfigOptions(o.clone())]);
                     }
                     // A mode that is its `mode` option is cmux's again once this agent runs it.
@@ -929,7 +930,7 @@ impl Hub {
                         self.restore_mode_mark(session, mode);
                     }
                 }
-                Err(e) => tracing::warn!(session = %session.id, "replay {id}: {}", e.message),
+                (Err(e), _) => tracing::warn!(session = %session.id, "replay {id}: {}", e.message),
             }
         }
         // The harness may announce its defaults on a model set, then only acknowledge

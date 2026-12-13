@@ -828,6 +828,16 @@ pub(crate) enum ModeWrite {
     MarkSetByCmux(String),
 }
 
+impl ModeWrite {
+    pub(crate) fn part(&self) -> usize {
+        match self {
+            Self::Modes(_) => 0,
+            Self::CurrentMode(_) | Self::HarnessCurrentMode(_) | Self::MarkSetByCmux(_) => 1,
+            Self::ConfigOptions(_) => 2,
+        }
+    }
+}
+
 /// RAII guard held while a cmux-initiated synthetic `full-access` `session/set_mode` request is
 /// in flight on a session (`Session::pending_synthetic_full_access`).
 pub(super) struct SyntheticFullAccessGuard<'a> {

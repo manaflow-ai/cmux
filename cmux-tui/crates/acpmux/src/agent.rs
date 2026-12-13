@@ -988,6 +988,7 @@ impl ChildAgent {
             tr: crate::codex_app_server::translator_for_person(codex_for_person),
             inbound: inbound.clone(),
             order: Mutex::new(()),
+            to_hub: Mutex::new(()),
         });
         // A delivery may have updated or removed the machine's secrets since
         // daemon startup. Never build a process env from stale cached values.
@@ -1036,6 +1037,7 @@ impl ChildAgent {
             map: HashMap::new(),
             orphans: Default::default(),
             cancelled: Default::default(),
+            order: Default::default(),
         }));
         let agent = Arc::new(Self {
             name: name.to_owned(),
@@ -1055,6 +1057,7 @@ impl ChildAgent {
             launch: std::sync::Mutex::new(launch),
             retired: std::sync::Mutex::new(false),
             ended_on_purpose: std::sync::atomic::AtomicBool::new(false),
+            answer_writes: std::sync::Mutex::new([0; 3]),
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             preview_format,
             run_class,
@@ -1252,6 +1255,7 @@ impl ChildAgent {
                     if line.trim().is_empty() {
                         continue;
                     }
+                    let mut hub_turn = None;
                     let msgs: Vec<Message> = if let Some(tr) = &agent_for_exit.translator {
                         let raw: Value = match serde_json::from_str(&line) {
                             Ok(v) => v,
@@ -1315,6 +1319,7 @@ impl ChildAgent {
                         let order = cx.order.lock().await;
                         let split = crate::codex_app_server::split(cx.tr.from_server(&raw));
                         agent_for_exit.codex_lines(split.server, None).await;
+                        hub_turn = Some(cx.to_hub.lock().await);
                         drop(order);
                         for m in &split.hub {
                             if !matches!(m, Message::Response { .. }) {
@@ -1380,6 +1385,7 @@ impl ChildAgent {
                             }
                         }
                     }
+                    drop(hub_turn);
                     // Claude Code ended its turn and runs on with steers it had not read: its next
                     // line waits until the hub logged that turn's end and the next one's start
                     // (the next turn's prompt), bounded (`claude_stdio/carry.rs`).

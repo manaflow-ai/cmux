@@ -8,6 +8,19 @@ impl ChildAgent {
         self.request_with_hook(method, params, None, || {}).await
     }
 
+    /// Send a request and return the place its answer took among this agent's answers.
+    pub(crate) async fn request_in_order(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> (Result<Value, RpcError>, u64) {
+        let mut place = 0;
+        let answer = self
+            .request_hook(method, params, None, false, Some(&mut place), || {})
+            .await;
+        (answer, place)
+    }
+
     /// Send a request and run `on_written` only after its frame reached the agent write path.
     /// Used by first-message title generation to start beside the turn, after the harness can
     /// publish its own session title. `fence`: held to the request's write; once cut, the
@@ -19,7 +32,7 @@ impl ChildAgent {
         fence: Option<&Fence>,
         on_written: F,
     ) -> Result<Value, RpcError> {
-        self.request_hook(method, params, fence, false, on_written).await
+        self.request_hook(method, params, fence, false, None, on_written).await
     }
 
     /// Like `request_with_hook`, but the callback requires confirmation from the stdin writer
@@ -34,7 +47,7 @@ impl ChildAgent {
         let own_fence = Fence::default();
         let fence = fence.unwrap_or(&own_fence);
         let _unsent = CutOnDrop(Some(fence));
-        self.request_hook(method, params, Some(fence), true, on_written).await
+        self.request_hook(method, params, Some(fence), true, None, on_written).await
     }
 
     pub(super) async fn request_hook<F: FnOnce()>(
@@ -43,9 +56,11 @@ impl ChildAgent {
         params: Value,
         fence: Option<&Fence>,
         confirmed: bool,
+        mut place: Option<&mut u64>,
         on_written: F,
     ) -> Result<Value, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let request_key = key(&Value::from(id));
         let (tx, rx) = oneshot::channel();
         {
             let mut p = self.pending.lock().await;
@@ -55,7 +70,10 @@ impl ChildAgent {
             if self.is_broken() {
                 return Err(RpcError::internal(LINK_UNLOGGED));
             }
-            p.map.insert(key(&Value::from(id)), tx);
+            p.map.insert(request_key.clone(), tx);
+            if place.is_some() {
+                p.ask_place(&request_key);
+            }
         }
         let mut abandoned = Abandoned {
             pending: self.pending.clone(),
@@ -136,9 +154,30 @@ impl ChildAgent {
             if let Some(f) = fence {
                 f.cut();
             }
-            self.pending.lock().await.map.remove(&key(&Value::from(id)));
+            let mut pending = self.pending.lock().await;
+            pending.map.remove(&request_key);
+        }
+        if let Some(place) = place {
+            let mut pending = self.pending.lock().await;
+            *place = pending.take_place(&request_key);
         }
         answer
+    }
+
+    /// Wait until the inbound loop has handled every notification queued before now.
+    /// Bounded so a stopped or stuck loop never holds a mode answer forever.
+    pub(crate) async fn drain_inbound(&self) -> bool {
+        let (done, handled) = tokio::sync::oneshot::channel();
+        let queued = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.inbound.send(Inbound::Barrier(done)),
+        )
+        .await;
+        matches!(queued, Ok(Ok(())))
+            && matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(5), handled).await,
+                Ok(Ok(()))
+            )
     }
 
     /// [`Self::request`], given up after `limit`: the pending entry goes too, so an agent that
