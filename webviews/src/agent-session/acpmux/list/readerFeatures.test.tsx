@@ -563,6 +563,10 @@ for (const list of LISTS) {
         answer.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true }));
       });
       expect(marked()).toEqual([footer]);
+      chat.rowNode(footer)!.removeAttribute("data-turn-revealed");
+      await chat.render({ clockOffset: 1 });
+      await settle();
+      expect(marked()).toEqual([footer]);
       await act(async () => {
         answer.dispatchEvent(new dom.window.MouseEvent("pointerout", { bubbles: true, relatedTarget: null }));
       });
