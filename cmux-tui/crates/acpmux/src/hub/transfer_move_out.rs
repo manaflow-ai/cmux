@@ -27,6 +27,7 @@ pub const MOVE_OUT_METHOD: &str = "moveOut";
 
 /// How long the circuit's dial may take before the hub is asked instead. A warm circuit opens a
 /// stream at once; a cold one is a full dial, which the hub path's own legs about match.
+// timeout: a dial past this falls back to the hub path, so it bounds only the fast route, never the move
 pub const DIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// What the circuit did with one ask.
