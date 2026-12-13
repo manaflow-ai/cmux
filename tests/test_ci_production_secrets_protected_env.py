@@ -57,7 +57,10 @@ ARTIFACT_JOB_EXTRA_SECRETS = {
 }
 
 NIGHTLY_TRACK_ENVIRONMENT = "${{ needs.decide.outputs.environment }}"
-NIGHTLY_TRACK_ENVIRONMENT_RULE = "core.setOutput('environment', isNextRef ? 'release-next' : 'release');"
+# An RC dry run (rc-dry/**, rc/dry/**) names no environment, so none of its jobs holds a signing or publishing
+# secret (#80049; Leo, 2026-12-10: "make sure it's only for the release candiddate and its workflow an making it
+# good without actually releasing").
+NIGHTLY_TRACK_ENVIRONMENT_RULE = "core.setOutput('environment', isNextRef ? 'release-next' : isRcDryRun ? '' : 'release');"
 # The jobs after the feed run in the dispatched post-publish run too, where decide skips: the same rule by ref.
 NIGHTLY_REF_ENVIRONMENT = "${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}"
 
