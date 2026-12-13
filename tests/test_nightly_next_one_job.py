@@ -381,7 +381,6 @@ echo provenance > "$2.ref"
         self.assertEqual(notarize["env"]["CMUX_NOTARY_PENDING_ON_TIMEOUT"], "false")
 
     def test_it_joins_the_acpmux_build_before_release(self) -> None:
-        # The signer compiles nothing; nightly-next-build, which builds its app, joins acpmux.
         steps = self.jobs["nightly-next-build"].get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
         join = names.index("Finish building in-tree acpmux for the compilation cache")
@@ -870,10 +869,14 @@ echo provenance > "$2.ref"
         split_restore = next(s for s in split if s.get("name") == "Cache Zig packages")
         self.assertEqual(split_restore["with"], steps[restore]["with"])
         self.assertEqual(one_line(split_restore["if"]), "inputs.nightly_next_unsigned_run == ''")
-        # The signer takes nightly-next-build's app and installs no compilation dependencies; the builder does.
+        # The standalone runner installs the same dependencies as the builder, only on a miss.
         build_steps = self.jobs["nightly-next-build"]["steps"]
         build_names = [str(s.get("name") or "") for s in build_steps]
-        self.assertNotIn("Install compilation dependencies", names)
+        install = steps[names.index("Install compilation dependencies")]
+        self.assertEqual(install, build_steps[build_names.index("Install compilation dependencies")])
+        self.assertEqual(install["if"], steps[names.index("Build nightly app (Release)")]["if"])
+        stop = next(i for i, name in enumerate(names) if name.startswith("Stop when no prebuilt app arrived"))
+        self.assertLess(stop, steps.index(install))
         deps = one_line(build_steps[build_names.index("Install compilation dependencies")]["run"])
         self.assertEqual(deps, "bash scripts/ci/nightly-steps/one-job-compile-deps.sh")
         script = (ROOT / "scripts/ci/nightly-steps/one-job-compile-deps.sh").read_text(encoding="utf-8")
