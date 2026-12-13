@@ -4214,7 +4214,7 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.group == 'tui-resolution'"
+        if: ${{ matrix.group == 'tui-resolution' }}
         timeout-minutes: 5
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
