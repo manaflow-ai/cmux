@@ -514,7 +514,12 @@ fn update_file(slot: &mut Slot, path: &Path) -> Vec<ChatKey> {
     let read =
         match crate::adapters::read_changed_file(slot.root.harness, path, slot.files.get(path)) {
             Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory
+                ) =>
+            {
                 slot.files.remove(path);
                 return slot.remove_path(path);
             }

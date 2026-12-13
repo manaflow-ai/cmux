@@ -180,4 +180,8 @@ fn notified_same_stamp_rewrite_refolds_past_the_cached_head() {
     let mut fresh = ChatIndex::new(vec![root(&projects)]);
     fresh.rescan_all();
     assert_eq!(index.chats(), fresh.chats());
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    index.paths_changed(std::slice::from_ref(&file));
+    assert!(index.chats().is_empty(), "a directory cannot remain a cached chat");
 }
