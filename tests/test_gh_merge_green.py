@@ -2926,6 +2926,11 @@ FIXTURE_GH = "#!/usr/bin/env python3\n" + textwrap.dedent(r"""
     FLAGS = {'--squash', '-s', '--merge', '-m', '--rebase', '-r', '--delete-branch', '-d', '--auto', '--admin', '--disable-auto'}
     if a[:2] == ['pr', 'view']:
         merged_now = x.get('merge_lands') and Path(os.environ['MERGE_MARKER']).exists()
+        if merged_now and x.get('merged_late'):
+            # GitHub reports the merge only on a later read: the first read after the merge is still OPEN.
+            seen = Path(os.environ['MERGE_MARKER'] + '.reads')
+            merged_now = seen.exists()
+            seen.touch()
         print(json.dumps({'headRefOid': x['head'], 'baseRefName': x['base'], 'state': 'MERGED' if merged_now else 'OPEN', 'labels': [],
                           'isCrossRepository': False, 'title': 'fix', 'body': ''}))
     elif a[:2] == ['pr', 'comment']:
@@ -3018,7 +3023,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
 
     def run_case(self, *, base_lint="failure", base_red=("Main-thread concurrency", "Type scale"),
                  head_red=("Main-thread concurrency",), args=("--full", "--squash"), merge_error=None, ci_status="success",
-                 lint_conclusion="failure", merge_lands=False):
+                 lint_conclusion="failure", merge_lands=False, merged_late=False):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             marker = directory / "merged"
@@ -3048,14 +3053,16 @@ class BaseRedAndReasonRegression(unittest.TestCase):
             fixture = directory / "fixture.json"
             fixture.write_text(json.dumps({"head": HEAD, "base": "feat-cmux-next", "routes": routes,
                                            "logs": {"7": lint_log(*head_red), "8": lint_log(*base_red)},
-                                           "merge_error": merge_error, "merge_lands": merge_lands}))
+                                           "merge_error": merge_error, "merge_lands": merge_lands,
+                                           "merged_late": merged_late}))
             gh = directory / "gh"
             gh.write_text(FIXTURE_GH)
             gh.chmod(0o755)
             result = subprocess.run(
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *args],
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture),
-                     "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"},
+                     "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
+                     "GH_MERGE_GREEN_MERGED_REREAD_S": "0"},
                 capture_output=True, text=True)
             merged = marker.read_text() if marker.exists() else None
             return result, merged, queries.read_text() if queries.exists() else ""
@@ -3154,6 +3161,31 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertNotIn("refused", result.stderr)
         self.assertIn("handed off to the land executor", self.summary(result)[0])
         self.assertIn("cmux-gh land status manaflow-ai/cmux#42", result.stderr)
+
+    # 2026-12-13, cmux-infra#6788: merged at 06:25Z (d7fd3351), and gh-merge-green printed "refused ...: no error
+    # text": the shim's stderr held only its own progress lines, and GitHub said OPEN on the one read after the merge.
+    def test_a_merge_with_no_error_text_that_github_reports_merged_late_reports_merged(self):
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.SHIM_WAIT + self.SHIM_CHAT, merge_lands=True, merged_late=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("gh-merge-green: merged", self.summary(result)[0])
+
+    def test_a_merge_with_no_error_text_ends_unknown_not_refused(self):
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.SHIM_WAIT + self.SHIM_CHAT)
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("outcome unknown", self.summary(result)[0])
+        self.assertIn("cmux-gh land status manaflow-ai/cmux#42", self.summary(result)[0])
+
+    # 2026-12-13, cmux#82037: the only text was reach's banner "reach: land-local -> land-executor", read as the reason.
+    def test_a_bare_reach_banner_is_no_reason_and_ends_unknown_not_refused(self):
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.SHIM_CHAT + "reach: land-local -> land-executor\n")
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("outcome unknown", self.summary(result)[0])
 
     def test_a_land_executor_that_answered_with_a_refusal_still_refuses(self):
         # Only the shim's "no answer ... may be on the land queue" is a handoff (review of #81865, F1).
