@@ -8526,6 +8526,7 @@ jobs:
       actions: read
     env: *live-code-variant-env
     steps:
+      - *github-token-for-git
       - *checkout-publication-tooling-a
       - name: Download the live code overlay
         uses: *a-download
@@ -8547,6 +8548,7 @@ jobs:
       actions: read
     env: *live-code-variant-env
     steps:
+      - *github-token-for-git
       - *checkout-publication-tooling-a
       - name: Download the notarized variant DMG
         uses: *a-download
