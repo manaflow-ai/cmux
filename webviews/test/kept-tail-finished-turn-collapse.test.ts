@@ -517,15 +517,71 @@ test("kept tail drawn while list still says running stays folded when session_ch
   }
 });
 
+for (const state of [
+  { status: "failed", turn: null },
+  { status: "waiting", turn: null },
+  { status: "idle", turn: null, queuePaused: true },
+  { status: "idle", turn: null, watching: "claude" },
+  { status: "idle", turn: { turnId: "t-1" } },
+]) {
+  test(`a kept tail does not invent a completed turn for ${JSON.stringify(state)}`, async () => {
+    const sessionId = "0190a000-0000-7000-8000-00000000c005";
+    createdChatIds.push(sessionId);
+    const { keptEvents, turnOpener, fullEvents } = buildFinishedTurnEvents(sessionId, false);
+    const session = { ...OTHER_SESSION, sessionId, ...state, turnCount: 1, lastSeq: 13 };
+    rememberTail(sessionId, {
+      events: keptEvents,
+      summary: undefined,
+      turnOpener,
+      historyExhausted: false,
+      queue: [],
+      configSeq: 0,
+      usageFromSeq: 0,
+    });
+    const { factory, control } = createControlledDaemon({
+      sessionId,
+      initialSessions: [session],
+      attachResult: { session, lastSeq: 13, events: fullEvents.slice(0, -2), hasMore: false },
+      holdAttach: true,
+    });
+    const frames: AcpmuxSnapshot[] = [];
+    const client = await AcpmuxDirectClient.connect(
+      {
+        protocolVersion: 1,
+        transport: "acpmux-websocket",
+        endpoint: "ws://127.0.0.1:1/",
+        token: "t",
+        sessionId: OTHER_CHAT,
+      },
+      (snapshot) => {
+        if (snapshot.sessionId === sessionId && snapshot.rows.length) frames.push(snapshot);
+      },
+      undefined,
+      factory,
+    );
+    try {
+      const selection = client.select(sessionId);
+      await waitFor(() => frames.length > 0, "kept tail before attach");
+      expect(frames.some((frame) => frame.rows.some((row) => row.kind === "turnSummary"))).toBe(false);
+      control.release();
+      await selection;
+    } finally {
+      client.close();
+    }
+  });
+}
+
 for (const truncated of [false, true]) {
   test(`kept store stays folded through a replacement before turn_result (truncated: ${truncated})`, async () => {
     const sessionId = "0190a000-0000-7000-8000-00000000c004";
     createdChatIds.push(sessionId);
     const session = { ...OTHER_SESSION, sessionId, turnCount: 1, lastSeq: 15, turn: null };
-    const { factory } = createControlledDaemon({
+    const running = { ...session, status: "running", lastSeq: 13, turn: { turnId: "t-1" } };
+    const attachResult = { session: running as Record<string, unknown>, lastSeq: 13, hold: true };
+    const { factory, control } = createControlledDaemon({
       sessionId,
-      initialSessions: [session],
-      attachResult: { session, lastSeq: 15, hold: true },
+      initialSessions: [running],
+      attachResult,
       holdAttach: false,
       store: true,
     });
@@ -598,6 +654,9 @@ for (const truncated of [false, true]) {
       await waitFor(() => frames.length > 0, "window to cache");
       await client.select(OTHER_CHAT);
       feed(OTHER_CHAT, []);
+      attachResult.session = session;
+      attachResult.lastSeq = 15;
+      control.pushNotification("_acpmux/session_changed", { session });
       frames.length = 0;
       await client.select(sessionId);
       expect(frames.length).toBeGreaterThan(0);

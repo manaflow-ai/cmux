@@ -3950,7 +3950,7 @@ export class AcpmuxDirectClient {
       keptMidTurn && listed === undefined ? { sessionId, generation: this.selectionGeneration } : undefined;
     // Not a paused queue's failure. Even when `turn_started` scrolled off the kept tail so
     // `runningTurnId` is absent, ending the open turn keeps its tool calls folded until attach lands.
-    if (keptMidTurn && listed && !this.turnOpen && listed.queuePaused !== true) this.endKeptTurn(this.runningTurnId);
+    if (keptMidTurn && keptTurnFinished(listed)) this.endKeptTurn(this.runningTurnId);
     this.turnOpenedSeq = undefined;
     // Only attach's `session.pending` is pending; replayed asks are history, their row marks
     // stand till attach.
@@ -9265,7 +9265,7 @@ export class AcpmuxDirectClient {
     const listed = this.sessions.find((session) => session.sessionId === mid.sessionId);
     if (listed === undefined || listed.status === "running") return;
     this.tailMidTurn = undefined;
-    if (listed.queuePaused !== true && !this.keptTurnEnd) this.endKeptTurn(this.runningTurnId);
+    if (keptTurnFinished(listed) && !this.keptTurnEnd) this.endKeptTurn(this.runningTurnId);
   }
 
   /// Whether the open turn is a `/compact` (with or without instructions): it ends with its compaction.
@@ -12154,7 +12154,7 @@ export class AcpmuxDirectClient {
     if (
       this.drewKeptTail &&
       this.attachedGeneration !== this.selectionGeneration &&
-      this.summary?.queuePaused !== true &&
+      keptTurnFinished(this.summary) &&
       !this.keptTurnEnd
     )
       this.endKeptTurn(this.runningTurnId);
@@ -12613,9 +12613,8 @@ export class AcpmuxDirectClient {
         ? fromStore.tailTurnId !== undefined &&
           fromStore.tailTurnId === this.keptStoreTurn &&
           !working &&
-          summary?.status === "idle" &&
-          summary.queuePaused !== true &&
-          hostTurnState(summary) === "ended"
+          keptTurnFinished(summary) &&
+          summary?.turn === null
           ? withKeptStoreTurnEnd(fromStore.rows, fromStore.tailTurnId)
           : fromStore.rows
         : this.rows.sorted();
@@ -19592,6 +19591,15 @@ function renumberedSegment(previous: string, next: string): boolean {
 /// prompt (Leo, 2026-11-25: "this is extremely strange").
 function opensTurn(row: AcpmuxRow): boolean {
   return (row.kind === "user" && !continuesTurn(row)) || row.kind === "backgroundTurn";
+}
+
+function keptTurnFinished(summary: Record<string, unknown> | undefined): boolean {
+  return (
+    summary?.status === "idle" &&
+    !summary.watching &&
+    summary.queuePaused !== true &&
+    (summary.turn === undefined || hostTurnState(summary) === "ended")
+  );
 }
 
 const keptStoreTurnEnds = new WeakMap<readonly AcpmuxRow[], AcpmuxRow[]>();
