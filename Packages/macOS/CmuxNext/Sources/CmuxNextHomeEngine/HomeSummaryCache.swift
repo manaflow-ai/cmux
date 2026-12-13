@@ -44,9 +44,12 @@ nonisolated final class HomeSummaryCache: Sendable {
     /// Every head of an inbox read as its Home row, in order. Heads equal to the ones read before
     /// (same Chief name) make no Rust call; conversations the read no longer lists are dropped.
     func rows(_ heads: [CmuxNextDaemon.ConversationSummary]) -> [CmuxHomeCore.ConversationSummary] {
+        var baseline: [String: Entry]?
+        var preserved: [String: Entry] = [:]
         while true {
             let chief = chiefName()
             let (known, revision) = state.withLock { ($0.rows, $0.revision) }
+            baseline = baseline ?? known
             var next: [String: Entry] = [:]
             next.reserveCapacity(heads.count)
             var crossed = 0
@@ -65,8 +68,23 @@ nonisolated final class HomeSummaryCache: Sendable {
                 return row
             }
             let committed = state.withLock { state -> Bool in
-                guard state.revision == revision else { return false }
-                state.rows = next
+                guard state.revision == revision else {
+                    for (id, entry) in state.rows where baseline?[id] != entry {
+                        preserved[id] = entry
+                    }
+                    return false
+                }
+                var committedRows = next
+                for (id, entry) in preserved {
+                    guard let current = committedRows[id] else {
+                        committedRows[id] = entry
+                        continue
+                    }
+                    if entry.chiefName == current.chiefName, entry.head.rev > current.head.rev {
+                        committedRows[id] = entry
+                    }
+                }
+                state.rows = committedRows
                 state.bridgeCalls += crossed
                 state.revision &+= 1
                 return true
@@ -77,19 +95,34 @@ nonisolated final class HomeSummaryCache: Sendable {
 
     /// One head (an owner event's) as its Home row; an unchanged head makes no Rust call.
     func row(_ head: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
-        let chief = chiefName()
-        let known = state.withLock { $0.rows[head.id] }
-        if let entry = known, entry.chiefName == chief, entry.head == head {
-            return entry.row
-        }
-        let row = map(head)
-        state.withLock {
-            if $0.rows[head.id] == known {
-                $0.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
-                $0.revision &+= 1
+        while true {
+            let chief = chiefName()
+            let (known, revision) = state.withLock { ($0.rows[head.id], $0.revision) }
+            if let entry = known, entry.chiefName == chief, entry.head == head {
+                return entry.row
             }
-            $0.bridgeCalls += 1
+            if let entry = known, entry.chiefName == chief, entry.head.rev > head.rev {
+                return entry.row
+            }
+            let row = map(head)
+            let result = state.withLock { state -> CmuxHomeCore.ConversationSummary? in
+                state.bridgeCalls += 1
+                guard state.revision == revision else {
+                    if let current = state.rows[head.id], current.chiefName == chief,
+                       current.head.rev >= head.rev {
+                        return current.row
+                    }
+                    return nil
+                }
+                if let current = state.rows[head.id], current.chiefName == chief,
+                   current.head.rev > head.rev {
+                    return current.row
+                }
+                state.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
+                state.revision &+= 1
+                return row
+            }
+            if let result { return result }
         }
-        return row
     }
 }
