@@ -2594,9 +2594,20 @@ class MergedHeadChecksRegression(unittest.TestCase):
         bun.chmod(0o755)
         return work, head, directory / "bin"
 
-    def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None, **kwargs):
+    def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None,
+                  partial=False, **kwargs):
         global HEAD
         work, head, bin_dir = self.fixture(directory, pr_files, **kwargs)
+        lazy = os.environ.get("GIT_NO_LAZY_FETCH")
+        if partial:
+            # A blob:none clone, as the helper checkouts are, whose lazy fetch never answers: GIT_NO_LAZY_FETCH
+            # makes each one-blob-at-a-time fetch fail at once instead of stalling the way it did on a Mac.
+            origin = Path(directory) / "origin.git"
+            for key in ("uploadpack.allowfilter", "uploadpack.allowanysha1inwant"):
+                self.git("config", key, "true", cwd=origin)
+            work = Path(directory) / "partial"
+            self.git("clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(work), cwd=directory)
+            os.environ["GIT_NO_LAZY_FETCH"] = "1"
         Path(directory, "pr-head").write_text(head)
         log = Path(directory) / "checks.log"
         log.touch()
@@ -2618,7 +2629,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
         finally:
             HEAD = saved[0]
             os.environ["PATH"] = saved[2]
-            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3])):
+            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("GIT_NO_LAZY_FETCH", lazy)):
                 if value is None:
                     os.environ.pop(name, None)
                 else:
@@ -2738,6 +2749,24 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertEqual(log, "")
             self.assertIn("reviewed fork head", result.stderr)
+
+    def test_a_partial_clone_fetches_the_checked_blobs_in_one_batch_and_merges(self):
+        # 2026-12-13, cmux#81583: from a blob:none clone, git archive of the merged tree fetched its blobs one by
+        # one, ran into the alarm, and the merge ended "cannot materialize the checked merged tree".
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"}, partial=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("cannot materialize", result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertIn("--only swift --base", log)
+
+    def test_a_partial_clone_still_refuses_a_merged_god_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/GOD.swift": "x\n"}, partial=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("god", result.stderr)
+            self.assertNotIn("cannot materialize", result.stderr)
 
     def test_a_merged_head_that_grows_a_god_type_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
