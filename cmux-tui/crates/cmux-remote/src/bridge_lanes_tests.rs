@@ -453,3 +453,51 @@ async fn data_sent_before_a_fallback_open_was_answered_fails_the_open_instead_of
     );
     bridge.abort();
 }
+
+/// A `loopback-open` of a host the splice does not take (a remote egress host) goes to the daemon
+/// on mux-control with every later line of its stream, as on a session that does not resume
+/// tunnels: the daemon's splice refuses every host that is not loopback, while its
+/// `loopback-open` opens an egress host.
+#[tokio::test(start_paused = true)]
+async fn a_remote_egress_open_goes_to_the_daemon_with_its_stream() {
+    let mut session = Session::new(None, true);
+    let client = ServiceMultiplexer::new(session.endpoint.clone(), EndpointRole::Client);
+    let stream = client.open(Service::MuxControl, mux_control_open_metadata()).await.unwrap();
+    let (app, bridge_side) = tokio::io::duplex(64 * 1024);
+    let (reader, writer) = tokio::io::split(bridge_side);
+    let bridge = tokio::spawn(pump_mux_client_buffered(
+        Arc::new(stream),
+        reader,
+        writer,
+        ServiceOpenFeatures::default(),
+        VecDeque::new(),
+        Some(client.clone()),
+    ));
+    let (_app_reader, mut app_writer) = tokio::io::split(app);
+    for line in [
+        r#"{"id":1,"cmd":"set-client-info","capabilities":["loopback-forward-v1","remote-egress-v1"]}"#,
+        r#"{"id":2,"cmd":"loopback-open","stream":9,"host":"example.com","port":443}"#,
+        r#"{"id":3,"cmd":"loopback-data","stream":9,"data":"aGk="}"#,
+        r#"{"id":4,"cmd":"loopback-close","stream":9}"#,
+    ] {
+        app_writer.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+    }
+    let mut forwarded = Vec::new();
+    let mut tunnel_opened = false;
+    while !forwarded.iter().any(|payload: &String| payload.contains("\"id\":4")) {
+        let frame = tokio::time::timeout(STEP, session.sent.recv())
+            .await
+            .expect("the egress stream's lines never reached the daemon")
+            .expect("the session endpoint is gone");
+        tunnel_opened |= frame.lane == Lane::Tunnel && frame.flags.contains(FrameFlags::OPEN);
+        forwarded.push(String::from_utf8_lossy(&frame.payload).into_owned());
+    }
+    assert!(!tunnel_opened, "the bridge opened a tunnel for a host the splice refuses");
+    for id in ["\"id\":2", "\"id\":3", "\"id\":4"] {
+        assert!(
+            forwarded.iter().any(|payload| payload.contains(id)),
+            "{id} did not reach the daemon: {forwarded:?}"
+        );
+    }
+    bridge.abort();
+}

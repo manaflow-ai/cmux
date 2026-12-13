@@ -14,9 +14,10 @@
 //!
 //! A session daemon without the splice refuses the first open as `unsupported`; from then
 //! on this bridge passes every `loopback-*` line through to the daemon, as before.
-//! `loopback-status` always goes to the daemon.
+//! `loopback-status` always goes to the daemon, and so does every line of a stream whose host
+//! the splice does not take (a remote egress host, which only `loopback-open` opens).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
@@ -155,6 +156,8 @@ pub(super) struct Splicer {
     shared: Arc<Shared>,
     tasks: JoinSet<()>,
     declared: bool,
+    /// Streams the daemon opened itself (a host the splice does not take): their lines go to it.
+    daemon_streams: HashSet<u64>,
 }
 
 impl Splicer {
@@ -171,6 +174,7 @@ impl Splicer {
             shared: Arc::default(),
             tasks: JoinSet::new(),
             declared: false,
+            daemon_streams: HashSet::new(),
         })
     }
 
@@ -195,6 +199,25 @@ impl Splicer {
         let Ok(Request { id, command }) = serde_json::from_str::<Request>(text) else {
             return Ok(false);
         };
+        // A host the splice does not take (a remote egress host, `remote-egress-v1`) is the
+        // daemon's to open through `loopback-open`, and every later line of that stream too.
+        let daemon_owned = match &command {
+            Command::Open { stream, host, .. } if splice_takes(host) => {
+                self.daemon_streams.remove(stream);
+                false
+            }
+            Command::Open { stream, .. } => {
+                self.daemon_streams.insert(*stream);
+                true
+            }
+            Command::Close { stream } => self.daemon_streams.remove(stream),
+            Command::Data { stream, .. }
+            | Command::Credit { stream, .. }
+            | Command::Shutdown { stream } => self.daemon_streams.contains(stream),
+        };
+        if daemon_owned {
+            return Ok(false);
+        }
         match command {
             Command::Open { stream, host, port, window } => {
                 self.open(id, stream, host, port, window, line.to_vec()).await?;
@@ -569,6 +592,22 @@ async fn download(
             return Ended::Finished;
         }
     }
+}
+
+/// A host the session daemon's splice takes (cmux-tui-core `classify_target`: `localhost`, a
+/// name under `.localhost`, a loopback IP literal). The splice refuses every other host, while
+/// `loopback-open` on mux-control may open it as a remote egress host.
+fn splice_takes(host: &str) -> bool {
+    if let Some(inner) = host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        return inner
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|address| std::net::IpAddr::V6(address).to_canonical().is_loopback());
+    }
+    if let Ok(address) = host.parse::<std::net::IpAddr>() {
+        return address.to_canonical().is_loopback();
+    }
+    let name = host.strip_suffix('.').unwrap_or(host);
+    name.rsplit('.').next().is_some_and(|label| label.eq_ignore_ascii_case("localhost"))
 }
 
 fn error_reply(id: Option<Value>, code: &str, message: String) -> Value {
