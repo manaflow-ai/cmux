@@ -62,12 +62,25 @@ POOL_FLOOR = 100
 GITHUB_TOKEN_FLOOR = 300
 EVENTS = frozenset(LANE_EVENTS) | {"pull_request_target"}
 SELF_PATH = ".github/workflows/ci-pr-superseded-cancel.yml"
-# Workflows whose superseded pull request runs are kept on purpose (tests/test_ci_pr_runs_cancel_superseded.py
-# ALLOWED has each reason): debounce runs that end themselves, opt-in measurements a new head runs beside.
-KEEP_PATHS = frozenset({
-    ".github/workflows/cmux-next-batch.yml",
-    # A running image bake is never cancelled, so its always() cleanup removes its staging VM and image.
-    ".github/workflows/cloud-vm-image-canary.yml",
+# Workflows whose superseded pull request runs are deliberately not cancelled, each with its reason. This is the one
+# list: tests/test_ci_pr_runs_cancel_superseded.py reads it as ALLOWED (no cancel-in-progress group of their own) and
+# KEEP_PATHS below is made from it, so this script never cancels a run that guard lets keep running (cmux#81972 put
+# private-names.yml in the guard's own copy only, and this script went on cancelling its check runs).
+NO_CANCEL_WORKFLOWS: dict[str, str] = {
+    # Debounce runs supersede themselves and exit 0 (next_batch.py `superseded`); a cancel would read as a red run. cmux#5165
+    # cut this entry before cmux#76370 deleted the workflow, which turned this guard red on every cmux PR (2026-12-12).
+    # It stays while the file exists and is RETIRING, so the ALLOWED check passes once cmux#76370 removes it too.
+    "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
+    # A cancelled check run stays on the head beside the newer run's success, and the bot-approve gate and the land
+    # queue read it as a red (cmux#76115, cmux#76273); each run is a ~10 s read of its own event's title and body.
+    "private-names.yml": "a cancelled check run reads as a red to the approve gate and land queue; each run is ~10 s",
+    # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
+    # cancelled, so its always() cleanup deletes the staging VM and image it made.
+    "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
+}
+# Workflows whose superseded pull request runs are kept on purpose: every NO_CANCEL_WORKFLOWS entry, and opt-in
+# measurements and drills whose own group queues a newer head behind the live run.
+KEEP_PATHS = frozenset({f".github/workflows/{name}" for name in NO_CANCEL_WORKFLOWS} | {
     # Kill-mid-move drills on real staging machines (PR #51760): its group queues a newer head behind a live run
     # (cancel-in-progress: false), since a drill cancelled mid-move uploads nothing and leaves its machines behind.
     ".github/workflows/cloud-move-kill.yml",
