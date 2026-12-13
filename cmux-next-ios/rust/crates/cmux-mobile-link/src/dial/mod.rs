@@ -18,10 +18,10 @@ pub mod diagnosis;
 pub(crate) mod dpi;
 pub mod relay;
 pub(crate) mod turn;
-/// Measurement support (cmux-mobile-path-probe).
-pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
 #[doc(hidden)]
 pub use dpi::dropped_wireguard_datagrams;
+/// Measurement support (cmux-mobile-path-probe).
+pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
 pub mod tailnet;
 pub mod webrtc;
 pub mod wireguard;
