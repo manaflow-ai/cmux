@@ -47,11 +47,11 @@ fn query(conn: &Connection, db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
     }
     let col = |name: &'static str| pick(&cols, name);
     let top_level = if cols.contains("nesting_depth") { "nesting_depth = 0" } else { "1 = 1" };
-    // Normalize offsets and fractional precision before the cutoff; equal instants
-    // use a stable id order so repeated scans select the same conversations.
+    // Read every top-level row and sort parsed instants below. SQLite's datetime
+    // functions do not consistently preserve RFC 3339 offsets and fractions.
     let sql = format!(
         "SELECT conversation_id, {title}, {preview}, {steps}, last_modified_time, {folders} \
-         FROM {TABLE} WHERE {top_level} ORDER BY julianday(last_modified_time) DESC, conversation_id ASC LIMIT {RECENT}",
+         FROM {TABLE} WHERE {top_level}",
         title = col("title"),
         preview = col("preview"),
         steps = col("step_count"),
@@ -97,6 +97,10 @@ fn query(conn: &Connection, db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
             resume: Resume::ReadOnly,
         });
     }
+    entries.sort_by(|a, b| {
+        b.updated_ms.cmp(&a.updated_ms).then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    entries.truncate(RECENT);
     Ok(entries)
 }
 
