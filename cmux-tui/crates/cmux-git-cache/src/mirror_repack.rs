@@ -97,4 +97,21 @@ mod tests {
         assert!(claim_repack(first.path(), at + REPACK_INTERVAL));
         Ok(())
     }
+
+    /// F2: a busy or in-use interactive host defers every consolidation; a quiet server still packs.
+    #[test]
+    fn a_repack_defers_on_a_busy_mac_and_runs_on_a_quiet_server() {
+        use crate::quiet::Host;
+        let busy_mac = Host {
+            interactive: true,
+            user_idle: Some(Duration::from_secs(3600)),
+            cpu_pct: Some(97.0),
+            cpus: 8,
+            free_memory_pct: Some(80),
+        };
+        let sizes = [1u64 << 30, 1 << 20];
+        assert!(matches!(after_fill(true, &busy_mac, &sizes), Consolidate::None));
+        assert!(matches!(after_fill(false, &busy_mac, &sizes), Consolidate::None));
+        assert!(matches!(after_fill(true, &Host::SERVER, &sizes), Consolidate::Full));
+    }
 }
