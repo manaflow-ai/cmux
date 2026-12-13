@@ -29,6 +29,18 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     /// A busy page still waiting for its first response, until the page commits and loads.
     /// Its spinner turns like every other one (same direction and phase); this is state only.
     public var isWaiting = false
+    /// Draws the loading indicator in the leading favicon/icon slot instead of the trailing
+    /// cluster, and grows the icon back into place when loading finishes (browser page loads;
+    /// Leo 2026-12-12). False for agents and terminals, which keep their identity icon on the
+    /// left and their working/busy spinner on the right.
+    public var showsLoadingInIconSlot = false
+
+    /// Marks this item as a loading browser page whose spinner replaces its leading favicon.
+    public mutating func setPageLoading(waiting: Bool) {
+        isBusy = true
+        isWaiting = waiting
+        showsLoadingInIconSlot = true
+    }
     /// The reporter's indicator style hint; nil uses
     /// `appearance.statusIndicator.style`.
     public var busyStyle: StatusIndicatorStyle?

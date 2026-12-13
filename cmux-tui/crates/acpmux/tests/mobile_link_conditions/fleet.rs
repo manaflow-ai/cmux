@@ -39,7 +39,8 @@ struct Variant {
 
 fn variants() -> Vec<Variant> {
     let on = json!({"enabled": true, "limit": WATCH_LIMIT});
-    let delta = json!({"omitTimeBreakdown": true, "sessionChangedDelta": true, "chunkDeltas": true});
+    let delta =
+        json!({"omitTimeBreakdown": true, "sessionChangedDelta": true, "chunkDeltas": true});
     vec![
         Variant { name: "today", meta: json!({}), watch: on.clone() },
         Variant { name: "lean", meta: json!({"omitTimeBreakdown": true}), watch: on.clone() },
@@ -140,7 +141,8 @@ async fn phone(
     let chunk_gaps_ms = chunks.windows(2).map(|w| ms(w[1] - w[0])).collect();
     let first_chunk_ms = chunks.first().map(|at| ms(*at - began));
     if let Some(dir) = capture {
-        let mut out = json!({"attached": open_chat.iter().collect::<Vec<_>>(), "secs": secs}).to_string();
+        let mut out =
+            json!({"attached": open_chat.iter().collect::<Vec<_>>(), "secs": secs}).to_string();
         out.push('\n');
         for n in &t.notices {
             if let Some(body) = &n.body {
@@ -269,7 +271,8 @@ async fn fleet_chat_bytes_to_a_phone_that_shows_no_chat() {
                 json!({"cwd": cwd, "mcpServers": [], "_meta": {"acpmux": {"name": format!("busy {i}")}}}),
             )
             .await;
-        let id = made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        let id =
+            made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
         control.seed(&id, 0, turns).await;
         chats.push(id);
     }
@@ -297,7 +300,8 @@ async fn fleet_chat_bytes_to_a_phone_that_shows_no_chat() {
     let mut phones = Vec::new();
     for (n, v) in variants().into_iter().enumerate() {
         for open_chat in [None, chats.first().cloned()] {
-            let name = if open_chat.is_some() { format!("{}+open", v.name) } else { v.name.to_owned() };
+            let name =
+                if open_chat.is_some() { format!("{}+open", v.name) } else { v.name.to_owned() };
             if !only.is_empty() && !only.contains(&name) {
                 continue;
             }

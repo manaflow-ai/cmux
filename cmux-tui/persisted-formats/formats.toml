@@ -34,6 +34,12 @@
 #
 # The handbook page: cmuxterm-hq docs/handbook/cutover-ships-its-migration.md.
 
+# unreviewed_max is the ratchet: the count of `unreviewed` entries may only go down. CI fails when more are
+# unreviewed than this, when it is raised, and when fewer are (lower it to the new count in the same change).
+# An unreviewed entry may already say its `downgrade` (with a `downgrade_note`), reviewed but not yet
+# fixture-tested as migrate.
+unreviewed_max = 16
+
 [[format]]
 file = "crates/acpmux/src/agent_host/mod.rs"
 const = "RECORD_VERSION"
@@ -50,7 +56,8 @@ downgrade_note = "an older acpmux does not adopt a record whose record_version i
 file = "crates/acpmux/src/catalog/schema.rs"
 const = "SCHEMA_VERSION"
 name = "acpmux/schema#SCHEMA_VERSION"
-policy = "unreviewed"
+policy = "rebuild"
+why = "the harness and model catalog fetched from the server; a newer major version is refused (CatalogError::UnsupportedVersion) and the build uses its bundled catalog until a fetch it reads"
 
 [[format]]
 file = "crates/acpmux/src/login_env.rs"
@@ -65,6 +72,8 @@ file = "crates/acpmux/src/vault/plan.rs"
 const = "STATE_VERSION"
 name = "acpmux/plan#STATE_VERSION"
 policy = "unreviewed"
+downgrade = "reads"
+downgrade_note = "what the machine remembers of the vault env entries it stored: read by key (serde, unknown fields ignored) and an unparsable file falls back to empty (State::load unwrap_or_default), so a shape change that breaks the parse forgets the records; the store itself keeps the secrets"
 
 [[format]]
 file = "crates/cmux-chat-index/src/index.rs"
@@ -79,6 +88,8 @@ file = "crates/cmux-cloud-api/src/sandbox.rs"
 const = "STORE_VERSION"
 name = "cmux-cloud-api/sandbox#STORE_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "the cloud Runs store: another version is not read and the file is moved aside as unreadable-<ms>.json, never written over (Runs::open)"
 
 [[format]]
 file = "crates/cmux-config/src/cache.rs"
@@ -93,6 +104,8 @@ file = "crates/cmux-config/src/migrations/once.rs"
 const = "LEDGER_VERSION"
 name = "cmux-config/once#LEDGER_VERSION"
 policy = "unreviewed"
+downgrade = "reads"
+downgrade_note = "the settings migration ledger: read by key with the version ignored (Ledger::read); an unreadable one is empty and its migrations run again, which only re-move keys still in the old spelling"
 
 [[format]]
 file = "crates/cmux-customize/src/library/doctor.rs"
@@ -106,31 +119,38 @@ why = "a file of another version is carried over by id on the next announce (doc
 file = "crates/cmux-customize/src/setup/check.rs"
 const = "SCHEMA_VERSION"
 name = "cmux-customize/check#SCHEMA_VERSION"
-policy = "unreviewed"
+policy = "rebuild"
+why = "a setup check report returned to the caller; not stored"
 
 [[format]]
 file = "crates/cmux-daemon-launch-core/src/login_env.rs"
 const = "STORE_VERSION"
 name = "cmux-daemon-launch-core/login_env#STORE_VERSION"
-policy = "unreviewed"
+policy = "rebuild"
+why = "the login shell's environment cache; another version reads as none (store_decode) and the shell runs again"
 
 [[format]]
 file = "crates/cmux-history/src/hidden.rs"
 const = "SCHEMA_VERSION"
 name = "cmux-history/hidden#SCHEMA_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "the hidden-history document type, stored as a frontend projection: an older build reads another schema as empty (history_ops::hidden_doc::load), and the daemon refuses its save over a higher schema (put_frontend_projection)"
 
 [[format]]
 file = "crates/cmux-host/src/team_ssh/trust.rs"
 const = "KRL_FORMAT_VERSION"
 name = "cmux-host/trust#KRL_FORMAT_VERSION"
-policy = "unreviewed"
+policy = "rebuild"
+why = "the team's SSH key revocation list (OpenSSH KRL) fetched from the server; another format reads as none and the next fetch replaces it"
 
 [[format]]
 file = "crates/cmux-journal/src/format.rs"
 const = "FORMAT_VERSION"
 name = "cmux-journal/format#FORMAT_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "journal segments: an older build rejects a segment of another format (Segment header: unknown journal format version) and does not append to it"
 
 [[format]]
 file = "crates/cmux-launch-record/src/lib.rs"
@@ -161,42 +181,55 @@ file = "crates/cmux-remote/src/identity.rs"
 const = "AUTH_STATE_VERSION"
 name = "cmux-remote/identity#AUTH_STATE_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "device authorization state: v1 migrates to v2 in place; another version is Unsupported and the daemon refuses to load it, leaving the file"
 
 [[format]]
 file = "crates/cmux-remote/src/identity.rs"
 const = "STATE_VERSION"
 name = "cmux-remote/identity#STATE_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "the device identity, invitations and known daemons: another version is an error (identity version N is unsupported) and the file is left as it is"
 
 [[format]]
 file = "crates/cmux-tui-core/src/agent_hooks.rs"
 const = "AGENT_HOOK_MANIFEST_VERSION"
 name = "cmux-tui-core/agent_hooks#AGENT_HOOK_MANIFEST_VERSION"
 policy = "unreviewed"
+downgrade = "reads"
+downgrade_note = "the agent hook producer's manifest version, carried on each journal ingress; an older daemon reads the records by key"
 
 [[format]]
 file = "crates/cmux-tui-core/src/history_ops/hidden_doc.rs"
 const = "SCHEMA_VERSION"
 name = "cmux-tui-core/hidden_doc#SCHEMA_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "hidden history projection: another schema reads as empty (load), and the daemon refuses a save over a higher schema (put_frontend_projection)"
 
 [[format]]
 file = "crates/cmux-tui-core/src/history_ops/merged.rs"
 const = "AGENT_FOLD_STATE_VERSION"
 name = "cmux-tui-core/merged#AGENT_FOLD_STATE_VERSION"
-policy = "unreviewed"
+policy = "rebuild"
+why = "the saved agent-session fold; another version is dropped and the journal folded again"
 
 [[format]]
 file = "crates/cmux-tui-core/src/history_ops/trail.rs"
 const = "SCHEMA_VERSION"
 name = "cmux-tui-core/trail#SCHEMA_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "the history trail projection: another schema reads as empty (load), and the daemon refuses a save over a higher schema (put_frontend_projection)"
 
 [[format]]
 file = "crates/cmux-tui-core/src/journal_checkpoint.rs"
 const = "JOURNAL_REDUCER_VERSION"
 name = "cmux-tui-core/journal_checkpoint#JOURNAL_REDUCER_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "a journal checkpoint of another reducer version is not replayed (CheckpointReducer::new); the journal records stay"
 
 [[format]]
 file = "crates/cmux-tui-core/src/journal_checkpoint/boundary.rs"
@@ -214,7 +247,8 @@ downgrade_note = "an older daemon starts on a registry that holds a boundary row
 file = "crates/cmux-tui-core/src/language_packs.rs"
 const = "MANIFEST_VERSION"
 name = "cmux-tui-core/language_packs#MANIFEST_VERSION"
-policy = "unreviewed"
+policy = "rebuild"
+why = "downloaded language packs; another manifest version is BadManifest and the pack downloads again"
 
 [[format]]
 file = "crates/cmux-tui-core/src/server/launch_snapshot.rs"
@@ -229,6 +263,8 @@ file = "crates/cmux-tui-core/src/terminal_host_runtime.rs"
 const = "HOST_EXIT_RECORD_VERSION"
 name = "cmux-tui-core/terminal_host_runtime#HOST_EXIT_RECORD_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "a terminal host's exit record: another record_version fails validate_terminal_host_exit_record and the scan skips it, leaving the file"
 
 [[format]]
 file = "crates/cmux-tui-core/src/terminal_host_runtime.rs"
@@ -247,12 +283,16 @@ file = "crates/cmux-tui-core/src/workspace_registry.rs"
 const = "RESOURCE_API_FRONTEND_PROJECTION_SCHEMA_VERSION"
 name = "cmux-tui-core/workspace_registry#RESOURCE_API_FRONTEND_PROJECTION_SCHEMA_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "resource-api frontend projections: schema 1 migrates to 2 at open (schema.rs); an older build's load refuses another schema (public_projection_store: unsupported schema version) and leaves the rows"
 
 [[format]]
 file = "crates/cmux-tui-core/src/workspace_registry/session_journal.rs"
 const = "JOURNAL_RECORD_SCHEMA_VERSION"
 name = "cmux-tui-core/session_journal#JOURNAL_RECORD_SCHEMA_VERSION"
 policy = "unreviewed"
+downgrade = "reads"
+downgrade_note = "each session journal record carries its schema_version; readers decode by kind and key"
 
 [[format]]
 file = "crates/cmux-tui/src/app/window_docks.rs"
@@ -291,9 +331,13 @@ file = "crates/cmux-tui/src/machine_agent/identity.rs"
 const = "STATE_VERSION"
 name = "cmux-tui/identity#STATE_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "the machine-agent identity: another version is an error (unsupported machine-agent state version) and the file is kept"
 
 [[format]]
 file = "crates/cmux-tui/src/provider_notice_identity.rs"
 const = "STATE_VERSION"
 name = "cmux-tui/provider_notice_identity#STATE_VERSION"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "the provider notice consumer id: another version is an error and the file is kept"

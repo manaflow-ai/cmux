@@ -5054,6 +5054,12 @@
       "title" : "Intro Walk",
       "type" : "boolean"
     },
+    "experiments.jumpUp" : {
+      "default" : false,
+      "description" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped.",
+      "title" : "Jump Up Button",
+      "type" : "boolean"
+    },
     "experiments.lookDescriptions" : {
       "default" : "phrase",
       "description" : "How each look in the Looks gallery is described.",
@@ -5421,7 +5427,7 @@
       "type" : "boolean"
     },
     "home.feedInChief" : {
-      "default" : true,
+      "default" : false,
       "description" : "Feed notices show among the Chief's messages. The Chief does not read them.",
       "title" : "Show the Feed in Chief",
       "type" : "boolean"

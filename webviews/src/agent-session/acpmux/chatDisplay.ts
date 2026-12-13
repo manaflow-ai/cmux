@@ -112,8 +112,7 @@ export interface ChatDisplay {
   /// False when the code family is a font pack's own face (first family in the faces map): code then
   /// draws without ligatures so `=>` and `===` read as typed. An installed font keeps its ligatures.
   codeLigatures: boolean;
-  /// Where open Session Info goes (session-info/SessionInfo.tsx): `inline` (default) draws a band under
-  /// the header, `overlay` floats in the right gutter so it never reflows the chat (Leo, 2026-10-20), pushing the chat aside only when the
+  /// Where open Session Info goes (session-info/SessionInfo.tsx): `overlay` (default) floats in the right gutter so it never reflows the chat (Leo, 2026-10-20), pushing the chat aside only when the
   /// gutter lacks room, never lying over text (Leo, 2026-10-21); `push` always moves the chat aside;
   /// `inline` is a band atop the transcript (sessionInfoModel.ts). Not a look: Reset leaves it.
   sessionInfo: SessionInfoPlacement;
@@ -138,9 +137,9 @@ export interface ChatDisplay {
 /// Settings > Agent Chat > Session Info (Swift AgentPaneDisplaySettingsSchema has the same row).
 /// The host maps a value saved under the old key to this one (Swift RenamedSettingKeys).
 export const SESSION_INFO_PLACEMENT_KEY = "agentPane.display.sessionInfo.placement";
-/// A saved Session Info placement; an unset or stale value uses the inline default.
+/// A saved Session Info placement; anything else is `overlay`.
 export const sessionInfoPlacementOf = (value: unknown): SessionInfoPlacement =>
-  value === "push" || value === "overlay" || value === "inline" ? value : "inline";
+  value === "push" || value === "inline" ? value : "overlay";
 export const RAIL_SIDE_KEY = "agentPane.display.rail.side";
 /// Settings > Agent Chat: the machine · folder chip's placement.
 export const ENVIRONMENT_PLACEMENT_KEY = "agentPane.display.environment.placement";
@@ -300,7 +299,7 @@ export const DEFAULT_CHAT_DISPLAY: ChatDisplay = {
   codeFamily: null,
   codeScale: null,
   codeLigatures: true,
-  sessionInfo: "inline",
+  sessionInfo: "overlay",
   railSide: "left",
   minimal: false,
   environmentPlacement: "left",

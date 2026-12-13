@@ -216,7 +216,8 @@ pub const CHIEF_TURN_TOOLS: &str = "agents_snapshot,agents_workspace_create,\
     agents_workspace_select,agents_terminal_split,agents_terminal_focus,agents_tab_select,\
     agents_dialog_list,agents_dialog_answer,agents_events,agents_wait,render,\
     agents_terminal_list,agents_terminal_send,agents_chat_send,agents_chat_read,\
-    agents_chat_state,acpmux_send,acpmux_send_status,acpmux_ls,acpmux_last,acpmux_info,\
+    agents_chat_state,agents_chat_set_model,agents_chat_set_mode,agents_chat_set_effort,\
+    agents_chat_set_config,acpmux_send,acpmux_send_status,acpmux_ls,acpmux_last,acpmux_info,\
     acpmux_inbox_read,acpmux_inbox_reply,acpmux_watch_add,acpmux_watch_ls,acpmux_watch_rm,\
     cloud_machines,cloud_chat_start,cloud_chat_send,\
     cloud_chat_status,cloud_computer,cloud_computer_control,workspace_list,workspace_rename,workspace_move,\
@@ -2033,3 +2034,33 @@ mod tests;
 pub(crate) mod tests_support {
     pub(crate) use super::tests::{codex_answers, fake_codex};
 }
+
+/// The cmux-tui daemon socket of the cmux app that started this acpmux
+/// (`CMUX_BUNDLE_ID`, `CMUX_TAG` in its environment), for an agent chat's
+/// Computer Use bridge when the app named none (`CMUX_TUI_SOCKET`): the app's
+/// daemon runs session [`BuildIdentity::app_session`]
+/// (`cmux-app`, `cmux-app-<tag>`, ...), or the old shared `cmux-app` once the
+/// build adopted it (its legacy marker), in cmux-tui's default runtime folder.
+/// Without it the bridge asked the `main` session, which no app runs, so an
+/// agent chat's Computer Use never reached the worker. `None` outside an app.
+pub(crate) fn app_daemon_socket() -> Option<std::path::PathBuf> {
+    let var = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+    let build = cmux_agent_pane_policy::build_identity::BuildIdentity::new(
+        var("CMUX_BUNDLE_ID").as_deref(),
+        var("CMUX_TAG").as_deref(),
+    );
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    app_daemon_socket_for(&build, home.as_deref())
+}
+
+fn app_daemon_socket_for(
+    build: &cmux_agent_pane_policy::build_identity::BuildIdentity,
+    home: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    let session = crate::computer_use::daemon_socket::app_session(build, home)?;
+    Some(cmux::raw::default_socket_path(&session))
+}
+
+#[cfg(test)]
+#[path = "agent_tools_app_daemon_socket_tests.rs"]
+mod app_daemon_socket_tests;
