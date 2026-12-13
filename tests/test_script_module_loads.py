@@ -118,11 +118,19 @@ def carried(root: Path = ROOT):
     repository's check. With no overlay workflow (cmux-infra's own tree) every file is carried."""
     if not (root / OVERLAY).is_file():
         return lambda rel: True
+    # A git that fails (or answers nothing) must fail this check loudly. Read as "nothing tracked", it held every
+    # cmux-owned test to the check and reported dozens of findings that were none (cmux#81507, run 49049269485).
+    command = ["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"]
     try:
-        tracked = set(subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"],
-                                     capture_output=True, text=True, check=True).stdout.split("\0"))
-    except (OSError, subprocess.CalledProcessError):
-        tracked = set()  # no git: every file is held, the strict side
+        done = subprocess.run(command, capture_output=True, text=True)
+    except OSError as error:
+        raise RuntimeError(f"carried(): cannot run git to list the files cmux tracks: {error}") from error
+    if done.returncode != 0:
+        raise RuntimeError(f"carried(): `{' '.join(command)}` failed (exit {done.returncode}): {done.stderr.strip()}")
+    tracked = {rel for rel in done.stdout.split("\0") if rel}
+    if not tracked:
+        raise RuntimeError(f"carried(): `{' '.join(command)}` lists no tracked file under tests or scripts in a "
+                           "checkout with the overlay workflow: git read the wrong repository or an empty index")
     return lambda rel: rel.startswith(OVERLAY_DIR) or rel not in tracked
 
 
@@ -613,6 +621,36 @@ class ScriptModuleLoadTests(unittest.TestCase):
         # Shrink-only: an entry neither order finds any more is removed with its fix.
         fixed = sorted(rel for rel in set(TWO_OBJECTS_LEFT) - set(found) if not rel.startswith("scripts/ci/"))
         self.assertEqual(fixed, [], "fixed: take these out of TWO_OBJECTS_LEFT")
+
+    def test_a_git_that_fails_is_an_error_not_findings(self):
+        """cmux#81507: `git ls-files` failing made carried() hold every file, so each cmux-owned path load read as a
+        finding. A failed or empty answer is now an error that names git, and the scan makes no findings from it."""
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / OVERLAY).write_text("name: overlay\n")
+            (root / "tests").mkdir()
+            (root / "tests/test_user.py").write_text("import ring\n")
+            (root / "tests/test_owned.py").write_text(
+                "import importlib.util\nfrom pathlib import Path\n"
+                "spec = importlib.util.spec_from_file_location(\"ring\", Path(__file__).parents[1] / \"scripts/ring.py\")\n")
+            (root / "scripts").mkdir()
+            (root / "scripts/ring.py").write_text("")
+            failed = subprocess.CompletedProcess(["git"], 128, stdout="", stderr="fatal: detected dubious ownership")
+            with mock.patch.object(subprocess, "run", return_value=failed):
+                with self.assertRaisesRegex(RuntimeError, "dubious ownership"):
+                    carried(root)
+                with self.assertRaises(RuntimeError):
+                    two_object_loads(root)
+            empty = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
+            with mock.patch.object(subprocess, "run", return_value=empty):
+                with self.assertRaisesRegex(RuntimeError, "no tracked file"):
+                    carried(root)
+            with mock.patch.object(subprocess, "run", side_effect=FileNotFoundError("git")):
+                with self.assertRaisesRegex(RuntimeError, "cannot run git"):
+                    carried(root)
 
     def test_a_file_cmux_owns_is_not_held_but_a_carried_or_new_one_is(self):
         """A path load in a file cmux tracks outside scripts/ci (cmux's own) is no finding of this repository; the same
