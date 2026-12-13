@@ -3146,10 +3146,14 @@ def verify_theme(sock: str, mode: str) -> None:
 
 def theme_frames_differ(stage: str, light: Path, dark: Path) -> None:
     """LookError theme-not-applied when STAGE's light and dark shots are the same pixels (png_pixels): the theme
-    switch never reached the window, so the pair shows one theme twice (cmux#81349, 2026-12-13)."""
-    if png_pixels(light) == png_pixels(dark):
+    switch never reached the window, so the pair shows one theme twice (cmux#81349, 2026-12-13). Both shots are
+    removed first: a pair that shows one theme twice is never posted, and the look never counts as looked."""
+    digest = png_pixels(dark)
+    if png_pixels(light) == digest:
+        light.unlink(missing_ok=True)
+        dark.unlink(missing_ok=True)
         raise LookError(f"theme-not-applied: the {stage} light and dark shots are the same pixels "
-                        f"({png_pixels(dark)[:12]}); the copy did not switch theme")
+                        f"({digest[:12]}); the copy did not switch theme")
 
 
 def png_pixels(path: Path) -> str:
@@ -3753,18 +3757,27 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
         receipt["applied"] = applied
         with phases("after"):
-            for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode, side, pid)
-                # A new copy's first theme may be the one it launched in, as before's was.
-                repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or built_app is None)
-                shoot(pid, out / "after" / f"{mode}.png")
-                repaint.saw(out / "after" / f"{mode}.png")
-                if index == 0:
-                    receipt["edit_to_visible_s"] = round(time.monotonic() - handed, 3)
-                    pushed = commit_time(repo, planned["head"])
-                    if pushed is not None:
-                        receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
-            theme_frames_differ("after", out / "after" / "light.png", out / "after" / "dark.png")
+            try:
+                for index, mode in enumerate(("light", "dark")):
+                    set_theme(sock, mode, side, pid)
+                    # A new copy's first theme may be the one it launched in, as before's was.
+                    repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or built_app is None)
+                    shoot(pid, out / "after" / f"{mode}.png")
+                    repaint.saw(out / "after" / f"{mode}.png")
+                    if index == 0:
+                        receipt["edit_to_visible_s"] = round(time.monotonic() - handed, 3)
+                        pushed = commit_time(repo, planned["head"])
+                        if pushed is not None:
+                            receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
+                theme_frames_differ("after", out / "after" / "light.png", out / "after" / "dark.png")
+            except LookError as error:
+                if not str(error).startswith("theme-not-applied"):
+                    raise
+                # No after pair that shows one theme twice is posted, and the look is not looked (its after
+                # light/dark are gone); the steps below still run, so their own shots and answers come back.
+                for mode in ("light", "dark"):
+                    (out / "after" / f"{mode}.png").unlink(missing_ok=True)
+                receipt["errors"].append(f"LookError: {error}")
         if video is not None and video.recorder is not None and (flow is not None
                                                                  or any("recording" in s for s in steps)):
             # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
