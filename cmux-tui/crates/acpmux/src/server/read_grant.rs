@@ -2,8 +2,10 @@
 //! - `_acpmux/read_grants_get {}` -> `{grants, asks}`: the live grants and the pending asks.
 //! - `_acpmux/read_grant_set {machine, name?, folder, expiresAt?}` -> `{grant}`: the person makes
 //!   a grant here.
-//! - `_acpmux/read_grant_answer {id, allow, expiresAt?}` -> `{grant?}`: the person's answer to a
-//!   card. Allow on a read ask makes its grant; on an owner ask it lets that one call run once.
+//! - `_acpmux/read_grant_answer {id, allow, scope?, expiresAt?}` -> `{grant?}`: the person's answer
+//!   to a card. Allow on a read ask makes its grant: of its folder (`scope` "folder", the default),
+//!   or of every read from that machine (`scope` "all"); on an owner ask it lets that one call run
+//!   once.
 //! - `_acpmux/read_grant_revoke {id}` -> `{revoked}`: drops a grant or a pending ask.
 //!
 //! Reading and widening are the app's person-proven connection on this machine's own socket only
@@ -95,8 +97,20 @@ fn run(m: &str, params: &Value) -> Result<Value, RpcError> {
                 .get("allow")
                 .and_then(Value::as_bool)
                 .ok_or_else(|| RpcError::invalid_params("allow must be true or false"))?;
+            let scope = crate::machine_read_grant::Scope::parse(
+                params.get("scope").and_then(Value::as_str),
+            )
+            .ok_or_else(|| RpcError::invalid_params("scope must be \"folder\" or \"all\""))?;
             crate::machine_files::with_store(|store, now| {
-                store.answer(id, allow, &home, now, expires_at, crate::machine_files::new_id())
+                store.answer(
+                    id,
+                    allow,
+                    scope,
+                    &home,
+                    now,
+                    expires_at,
+                    crate::machine_files::new_id(),
+                )
             })
             .map_err(store_error)?
             .map(|grant| json!({"grant": grant}))
