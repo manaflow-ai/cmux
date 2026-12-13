@@ -4385,7 +4385,7 @@ class BaseLinuxShards(unittest.TestCase):
         load = [sum(s.timeout for s in alone if owner[s.name] == i) for i in range(1, count + 1)]
         self.assertLessEqual(max(load), self.ALONE_LEG_CAP_S, load)
         # every step of the job is on exactly one leg
-        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux"})
+        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux" and not s.workflow})
 
     def test_each_leg_records_its_own_tip_and_names_its_shard(self) -> None:
         legs = self.legs()
