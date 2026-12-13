@@ -387,7 +387,6 @@ jobs:
   nightly-handoff-gate:
     permissions: {}
     # Why: 2026-12-11-rc-no-cancel-zero-network-early-gates.md
-    # A post-publish, promotion or restore dispatch publishes nothing classic: the gate is skipped with decide.
     if: *nightly-decision
     uses: ./.github/workflows/nightly-classic-handoff.yml
     with:
@@ -397,7 +396,6 @@ jobs:
       nightly_fast: ${{ inputs.fast && 'true' || 'false' }}
 
   decide:
-    # Metadata and runner-preflight share the handoff gate.
     needs: nightly-handoff-gate
     environment:
       name: ci-routing-agent
@@ -1483,7 +1481,6 @@ jobs:
           retention-days: 1  # retention-class: handoff
           overwrite: true
 
-      # A failed marker upload must not leave the app queued on the normal fallback.
       - name: Require the Xcode 27.2 route receipt
         if: inputs.verify_xcode_27_2 && (steps.upload-marker.outcome != 'success' || !endsWith(steps.pick.outputs.owned, '-xcode-27.2'))
         run: exit 1
@@ -2984,7 +2981,6 @@ jobs:
         continue-on-error: true
         shell: bash
         run: bash scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
-      # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
       - name: Restore the seeded shelf cargo build from R2
         timeout-minutes: 8
         continue-on-error: true
@@ -5466,7 +5462,6 @@ jobs:
           path: tested
           merge-multiple: true
 
-      # Missing for a variant whose verify-signed-nightly leg failed.
       - name: Download verified variant records
         if: steps.source.outputs.source == 'own'
         continue-on-error: true
@@ -6685,7 +6680,6 @@ jobs:
     environment: &nightly-source-admission-environment
       name: release-next
       deployment: false
-    # One full signer runtime plus time for setup and cleanup.
     timeout-minutes: 370
     permissions:
       contents: read
@@ -6725,7 +6719,6 @@ jobs:
         # Why: block-6602.md
         run: bash .github/scripts/nightly/admit-nightly-next-source.sh
 
-  # A fresh manual NEXT publish signs in one job and publishes in another.
   admit-manual-nightly-next-source:
     needs: [decide, build-nightly-app, resolve-nightly-cmux-tui-client, prepare-nightly-variant]
     if: >-
@@ -6775,7 +6768,6 @@ jobs:
 
   # Why: pick-nightly-next-signer.md
   pick-nightly-next-signer:
-    # Choose when the signer can take the app, so a Release build cannot age the placement.
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-build, nightly-next-prebuild]
     if: >-
       !cancelled() && github.repository == 'manaflow-ai/cmux' &&
@@ -8057,8 +8049,6 @@ jobs:
     continue-on-error: true
     runs-on: *need-secret-runner
     timeout-minutes: 50
-    # The pool tokens stay behind the routing environment, as this file's other routing jobs keep them
-    # (tests/test_supplychain_security.py).
     environment: *routing-agent-environment
     permissions:
       actions: read
@@ -8416,7 +8406,6 @@ jobs:
       overlay_id: ${{ steps.upload-live-code.outputs.artifact-id || steps.upload-live-code-retry.outputs.artifact-id }}
       overlay_digest: ${{ steps.upload-live-code.outputs.artifact-digest || steps.upload-live-code-retry.outputs.artifact-digest }}
     env:
-      # Use the feed writer's build and commit, including a split publisher's recovered DMG.
       BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.build }}
       COMMIT: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.build_sha }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
@@ -9278,8 +9267,6 @@ jobs:
     # Why: 2026-11-26-report-nightly-failure-3.md
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
-    # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
-    # (tests/test_supplychain_security.py).
     environment: *routing-agent-environment
     permissions:
       contents: read
