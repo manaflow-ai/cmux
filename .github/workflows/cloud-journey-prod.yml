@@ -242,6 +242,9 @@ jobs:
           else
             echo "No verified published cmux-tui available; trying the checkout build"
           fi
+      # A failed build never fails the journey: every step to the binary goes on past a failure, and the step after the
+      # build takes a published build instead (Leo, 2026-12-01: "normal cloud working is the gate to launch"; 15 of a
+      # day's 33 red runs were this build, not Cloud).
       - name: Install Linux cmux-tui build dependencies
         if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''
         continue-on-error: true
