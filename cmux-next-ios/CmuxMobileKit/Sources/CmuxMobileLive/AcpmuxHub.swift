@@ -1064,6 +1064,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 let newer = self.kept.filter { Int($0["seq"]?.numberValue ?? 0) > headSeq }
                 self.kept = whole.records + newer
                 self.keptEarlier = whole.earlier
+                // With no link, the turns above the first frame come from these.
+                self.notKeptBefore = nil
             }
             return
         }
@@ -2790,6 +2792,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attached = true
         resumePending()
         keepPagesAhead(pages.result, reset: read.firstAttach)
+        // The link is back: a page a reader waited for while it was down is read now.
+        notKeptBefore = nil
+        if earlierWaitsForLink {
+            earlierWaitsForLink = false
+            if !read.firstAttach, hasReaders, earlierBefore != nil { loadEarlierHistoryDirect() }
+        }
         // Its history is here: a later load of it reads "Loading chat…", not "Starting…".
         hub?.forgetStartedHere(sessionID)
         keptRestored = false
@@ -3103,6 +3111,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var pagesAhead: ChatPagePrefetcher?
     /// When the last live record of this chat came (nil: none yet on this run).
     private var lastLiveAt: ContinuousClock.Instant?
+    /// With the link down, the page before this seq was looked for on this phone and is not
+    /// here: the scroll steps that follow do not look again. Cleared when the link is back, and
+    /// when the kept copy read from disk brings more.
+    private var notKeptBefore: Int?
+    /// A reader asked for a page that is not on this phone while the link was down: it is read
+    /// when the link is back (the attach that catches up), without another scroll.
+    private var earlierWaitsForLink = false
 
     /// Nothing waits for older history any more: the read on the wire stops (its requests are
     /// cancelled) and the page held ahead goes. The next ask reads again.
@@ -3116,6 +3131,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         readingEarlier = nil
         earlierWanted = false
         heldEarlier = nil
+        notKeptBefore = nil
+        earlierWaitsForLink = false
     }
 
     /// An ask while the last failure's delay runs: the read starts when it ends (the chat's
@@ -3167,14 +3184,28 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             retryEarlierLater(at: at)
             return
         }
-        guard let before = earlierBefore, let hub, hub.isReady else {
-            // Nothing to read now (the start is shown, or the link is down): the chat's
-            // loading state ends, so the next scroll up asks again.
+        guard let before = earlierBefore, beginEarlier(before) else {
+            // Nothing to read now (the start is shown, or the link is down and the page is not
+            // on this phone): the chat's loading state ends, so the next scroll up asks again.
             earlierWanted = false
+            if earlierBefore != nil { earlierWaitsForLink = true }
             yieldEarlier([], hasEarlier: earlierBefore != nil)
             return
         }
-        readEarlier(before, hub: hub)
+    }
+
+    /// Starts the read of the page before `before`: from the Mac (through the pages kept ahead)
+    /// when the link is up; with the link down, from this phone alone (``readEarlierKept``).
+    /// False when nothing can be read now.
+    private func beginEarlier(_ before: Int) -> Bool {
+        guard let hub else { return false }
+        if hub.isReady {
+            readEarlier(before, hub: hub)
+            return true
+        }
+        guard notKeptBefore != before, let key = keptKey, hub.pageCache != nil || !kept.isEmpty else { return false }
+        readEarlierKept(before, hub: hub, key: key)
+        return true
     }
 
     private func readEarlier(_ before: Int, hub: AcpmuxHub) {
@@ -3183,8 +3214,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let mapper = records
         let carry = earlierCarry
         earlierTask = Task { [weak self] in
-            let page = await Self.fetchEarlier(hub, sessionID: sessionID, before: before, carry: carry, mapper: mapper,
-                                               kept: self?.pagesAhead)
+            let ahead = self?.pagesAhead
+            let page = await Self.fetchEarlier(before: before, carry: carry, mapper: mapper) { cursor in
+                // Off this phone's disk when the page was kept ahead (`ChatPagePrefetcher`), else from the Mac.
+                if let ahead { return try await ahead.page(before: cursor) }
+                return try await Self.olderPage(hub, sessionID: sessionID, before: cursor, maxBytes: Self.olderBytes)
+            }
             // Cancelled (`stopEarlier`): another read may be on the wire by now, and this one's
             // failure is not the chat's.
             guard !Task.isCancelled else { return }
@@ -3192,14 +3227,57 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
+    /// A page that is not on this phone, asked for with the link down.
+    private struct PageNotKept: Error {}
+
+    /// The read of the page before `before` with the link down (the Mac asleep, a tunnel, a
+    /// relaunch with no link): from what this phone holds of this chat, and nothing else. First
+    /// the kept copy's records the reopened chat did not show (its first frame holds the newest
+    /// only, `AgentTranscriptCache.firstScreen`), then the pages kept ahead on disk
+    /// (``AgentChatPageCache``), read as they were kept when they are this session's. Verdict V2,
+    /// 2026-12-13: with the link down a scroll up showed nothing, 3.2 MB of the chat on disk.
+    private func readEarlierKept(_ before: Int, hub: AcpmuxHub, key: String) {
+        readingEarlier = before
+        let sessionID = sessionID
+        let mapper = records
+        let carry = earlierCarry
+        let kept = kept, keptEarlier = keptEarlier
+        let cache = hub.pageCache
+        // The version the pages were kept under on this run; after a relaunch, the one on disk.
+        let known = pagesAhead?.chat?.version
+        let shapes = Self.pagesShapes
+        earlierTask = Task { [weak self] in
+            var found = known
+            if found == nil, let cache { found = await cache.keptVersion(key, sessionID: sessionID, shapes: shapes) }
+            let version = found
+            var page = await Self.fetchEarlier(before: before, carry: carry, mapper: mapper) { cursor in
+                if let reply = Self.keptPage(kept, before: cursor, limit: Self.pageSize, earlier: keptEarlier) { return reply }
+                guard let cache, let version, let onDisk = await cache.read(key, version: version, before: cursor) else {
+                    throw PageNotKept()
+                }
+                return ChatPagePrefetcher.reply(onDisk)
+            }
+            page.notKept = page.failed
+            guard !Task.isCancelled else { return }
+            self?.landEarlier(page)
+        }
+    }
+
+    /// The kept copy's records just before `cursor` as an older page (its newest `limit` of
+    /// them), nil when it holds none there. `earlier`: the Mac holds records older than the copy's.
+    static func keptPage(_ kept: [JSONValue], before cursor: Int, limit: Int, earlier: Bool) -> JSONValue? {
+        guard let end = kept.lastIndex(where: { (firstSeq($0) ?? .infinity) < Double(cursor) }) else { return nil }
+        let start = max(0, end + 1 - limit)
+        return .object(["events": .array(Array(kept[start ... end])), "hasMore": .bool(start > 0 || earlier)])
+    }
+
     /// Reads byte-capped pages before `before` until one holds a prompt or the log starts.
     /// Each read's records map to chat events off the main actor while the next read is on the
     /// wire, and only those the page shows: the records of the last read before its prompt are
     /// the turn above it, carried raw to the next page. `carry` (the last page's) maps at once,
     /// while the first read is on the wire, and goes in at the end.
-    private static func fetchEarlier(_ hub: AcpmuxHub, sessionID: String, before: Int,
-                                     carry: [JSONValue], mapper: AcpmuxRecords,
-                                     kept: ChatPagePrefetcher? = nil) async -> AcpmuxEarlierPage {
+    private static func fetchEarlier(before: Int, carry: [JSONValue], mapper: AcpmuxRecords,
+                                     read: @MainActor (_ before: Int) async throws -> JSONValue) async -> AcpmuxEarlierPage {
         var page = AcpmuxEarlierPage(before: before)
         let carried = Task.detached(priority: .userInitiated) { carry.flatMap(mapper.map) }
         var cursor = before
@@ -3207,13 +3285,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         var reads: [Task<[AgentSessionEvent], Never>] = []
         do {
             while true {
-                // Off this phone's disk when the page was kept ahead (`ChatPagePrefetcher`), else from the Mac.
-                let reply: JSONValue
-                if let kept {
-                    reply = try await kept.page(before: cursor)
-                } else {
-                    reply = try await olderPage(hub, sessionID: sessionID, before: cursor, maxBytes: olderBytes)
-                }
+                let reply = try await read(cursor)
                 var events = reply["events"]?.arrayValue ?? []
                 let hasMore = reply["hasMore"] == .bool(true)
                 // hasMore means the server promises older records. An empty or
@@ -3274,6 +3346,14 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         return "v1|\(kinds)|tool\(toolOutputMaxBytes)|joined"
     }
 
+    /// Every shape this build asks pages in (with and without the elevation kinds): what a
+    /// reader with no link, who cannot ask the Mac which it speaks, takes kept pages in.
+    static var pagesShapes: [String] {
+        [chatKinds, chatKindsWithElevation].map { kinds in
+            "v1|\((kinds.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ","))|tool\(toolOutputMaxBytes)|joined"
+        }
+    }
+
     /// An attach landed: on a Mac that says its log's stamp (`logStamp`, acpmux `Store::log_stamp`),
     /// the chat's older pages are read ahead to disk and its older reads look there first. A Mac
     /// from before the stamp sends none: nothing is kept or read from disk, as before.
@@ -3318,7 +3398,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func landEarlier(_ page: AcpmuxEarlierPage) {
         readingEarlier = nil
         earlierTask = nil
-        if page.failed {
+        if page.notKept {
+            // Not a failed read: the page is not on this phone, and the link that has it is down.
+            notKeptBefore = page.before
+            if earlierWanted { earlierWaitsForLink = true }
+        } else if page.failed {
             earlierFailures += 1
             earlierRetryAt = ContinuousClock.now + Self.retryDelay(afterFailures: earlierFailures)
         } else {
@@ -3360,7 +3444,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         if !page.events.isEmpty { replay.prepend(page.events) }
         yieldEarlier(page.events, hasEarlier: hasEarlier)
         // One page ahead: read and decode while the reader scrolls toward it.
-        if let next = earlierBefore, readingEarlier == nil, let hub, hub.isReady { readEarlier(next, hub: hub) }
+        if let next = earlierBefore, readingEarlier == nil { _ = beginEarlier(next) }
     }
 
     private func yieldEarlier(_ events: [AgentSessionEvent], hasEarlier: Bool) {
@@ -3378,10 +3462,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         lastLiveAt = ContinuousClock.now
         // History that arrived after a move rewrote the log under the pages kept (acpmux
-        // `adopt_history`): none of them is shown from here. Older pages are read from the Mac
-        // until the next attach says the log's new stamp, which deletes the old ones.
+        // `adopt_history`): they are deleted, so none is shown again with or without a link.
+        // Older pages are read from the Mac until the next attach says the log's new stamp.
         if record["kind"]?.stringValue == "host_notice", record["msg"]?["source"]?.stringValue == "move" {
-            pagesAhead?.forget()
+            pagesAhead?.drop()
         }
         apply(record: record)
         // A turn's start and end are where the kept transcript is saved (not every streamed chunk).
@@ -3601,4 +3685,6 @@ struct AcpmuxEarlierPage: Sendable {
     var records = 0
     /// A read failed: nothing shows, and the next ask reads the same page again.
     var failed = false
+    /// It failed because the link is down and the page is not on this phone.
+    var notKept = false
 }

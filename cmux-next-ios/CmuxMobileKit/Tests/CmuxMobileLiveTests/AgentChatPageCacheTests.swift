@@ -203,6 +203,40 @@ import Testing
         #expect(await cache.read("a", version: Self.version, before: 100) == nil)
     }
 
+    /// A reader with no link takes kept pages as they are only when they are its own session's,
+    /// in a shape this build asks for, under its own chat's key (account, Mac and tab). Asking
+    /// deletes nothing.
+    @Test func keptPagesAreTakenWithNoLinkOnlyAsTheirOwnSessionsAndShape() async {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AgentChatPageCache(directory: directory, freeBytes: { _ in nil })
+        await cache.write("chat", version: Self.version, before: 100, records: Self.records(80...99), hasMore: true)
+        #expect(await cache.keptVersion("chat", sessionID: "s1", shapes: ["v0", "v1"]) == Self.version)
+        #expect(await cache.keptVersion("chat", sessionID: "another", shapes: ["v1"]) == nil)
+        #expect(await cache.keptVersion("chat", sessionID: "s1", shapes: ["v2"]) == nil)
+        #expect(await cache.keptVersion("another-chat", sessionID: "s1", shapes: ["v1"]) == nil)
+        #expect(await cache.pages("chat") == 1)
+        #expect(Self.seqs(await cache.read("chat", version: Self.version, before: 100)) == Array(80...99))
+    }
+
+    /// A chat whose log was rewritten keeps nothing: no page of it can be shown again, with or
+    /// without a link. The other chats keep theirs.
+    @Test func aRemovedChatKeepsNothing() async {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AgentChatPageCache(directory: directory, freeBytes: { _ in nil })
+        await cache.write("moved", version: Self.version, before: 100, records: Self.records(80...99), hasMore: true)
+        await cache.write("other", version: Self.version, before: 100, records: Self.records(80...99), hasMore: true)
+        await cache.remove("moved")
+        #expect(await cache.bytes("moved") == 0)
+        #expect(await cache.keptVersion("moved", sessionID: "s1", shapes: ["v1"]) == nil)
+        #expect(await cache.keptVersion("other", sessionID: "s1", shapes: ["v1"]) == Self.version)
+        // A relaunch finds none either.
+        let again = AgentChatPageCache(directory: directory, freeBytes: { _ in nil })
+        #expect(await again.keptVersion("moved", sessionID: "s1", shapes: ["v1"]) == nil)
+        #expect(await again.pages("other") == 1)
+    }
+
     /// The standard cache is in Caches (data the Mac sends again), not Application Support.
     @Test func theStandardCacheIsInCaches() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

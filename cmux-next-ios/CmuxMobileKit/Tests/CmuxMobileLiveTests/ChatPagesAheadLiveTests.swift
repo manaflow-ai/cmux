@@ -141,6 +141,13 @@ import Testing
         #expect(page.turns == ["t36", "t37"])
         #expect(asks.all.count > askedAhead, "the page came from the Mac, not from the pages kept before the move")
         #expect(asks.all.dropFirst(askedAhead).first == anchor)
+        // And they are gone from this phone: a relaunch with no link shows none of them.
+        var kept = await cache.bytesOnDisk()
+        while kept > 0 {
+            try? await Task.sleep(for: .milliseconds(5)) // test: polls the disk; the suite's time limit bounds it
+            kept = await cache.bytesOnDisk()
+        }
+        #expect(await cache.keptVersion(key, sessionID: "s1", shapes: AcpmuxSessionSource.pagesShapes) == nil)
     }
 
     /// The batch a reader starts from (the attach's page, or the turns this phone kept).

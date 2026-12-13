@@ -152,6 +152,20 @@ final class ChatPagePrefetcher {
         state = .idle
     }
 
+    /// The chat's log was rewritten under its kept pages (history that arrived after a move):
+    /// they are deleted, and nothing is read or served until the next attach says the new stamp.
+    func drop() {
+        let was = chat
+        // The pages on their way were read from the old log: none is kept (`forget` gives them up).
+        let landing = Array(flights.values)
+        forget()
+        guard let was else { return }
+        inOrder {
+            for flight in landing { _ = await flight.value }
+            await $0.remove(was.key)
+        }
+    }
+
     /// The cache's word of which chat is open, in the order it was said: a chat closed right
     /// after it opened is released after it was taken, never before.
     private var said: Task<Void, Never>?
@@ -184,11 +198,12 @@ final class ChatPagePrefetcher {
         defer { readerReads -= 1 }
         readerFromMac += 1
         let reply = try await request(before, readerBytes)
-        _ = await keep(reply, before: before, for: chat)
+        // Forgotten or dropped while it was on the wire (the log was rewritten): it is shown, not kept.
+        if self.chat == chat { _ = await keep(reply, before: before, for: chat) }
         return reply
     }
 
-    private static func reply(_ page: AgentChatPageCache.Page) -> JSONValue {
+    static func reply(_ page: AgentChatPageCache.Page) -> JSONValue {
         .object(["events": .array(page.records), "hasMore": .bool(page.hasMore)])
     }
 

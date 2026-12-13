@@ -241,6 +241,23 @@ public actor AgentChatPageCache {
         return data.count
     }
 
+    /// The version of the pages kept for `key`, when they are session `sessionID`'s and were read
+    /// in one of `shapes`: what a reader with no link reads them as (the Mac cannot say its log's
+    /// stamp now; the next attach does, and pages of another stamp are deleted then). Nil when
+    /// nothing is kept, or what is kept is another session's (the tab was bound to another chat)
+    /// or was read another way.
+    public func keptVersion(_ key: String, sessionID: String, shapes: [String]) -> ChatPagesVersion? {
+        guard let manifest = manifest(Self.safeName(key)), !manifest.spans.isEmpty,
+              manifest.version.sessionID == sessionID, shapes.contains(manifest.version.shape) else { return nil }
+        return manifest.version
+    }
+
+    /// Deletes one chat's pages: its log was rewritten under them (history that arrived after a
+    /// move), so none may be shown again, with or without a link.
+    public func remove(_ key: String) {
+        wipe(Self.safeName(key))
+    }
+
     /// Deletes every chat's pages (sign-out).
     public func removeAll() {
         manifests = [:]
