@@ -18,7 +18,14 @@
 #                own seed), and reads the 1-minute load just before each. Prints L5-PAIR {json} per relaunch (side,
 #                round, load_1m, quit_to_usable_ms, launch_to_usable_ms, relaunch_ms) and L5-PAIRS {json}, per side
 #                medians and how many pairs head was faster (relaunch-restore-pairs.py). rounds= is the pair count.
+#   base_job=ID head_job=ID  with base=SHA head=SHA: take each side's app from a finished cmux-ci build job instead of
+#                building it here (`cmux-ci dev-build --ref SHA --tag l5b`, then its job id): the step checks the job is
+#                a done cmux build at that SHA (a dev-build's patch on its landed base counts), downloads its app zip with `cmux-ci artifact`, checks the zip against the
+#                job's sha256 and unpacks its one app. Both or neither; give each build its own --tag so the two apps
+#                keep their own bundle ids and state. A pair step then measures in minutes instead of building twice.
 #   fronts=LIST  what each round leaves in front at the quit (the check's --fronts; default terminal,chat)
+#   stall_ms=N   the relaunched app's main-thread watchdog threshold (default 50): each round's `stalls` then lists
+#                the short turns (up to 64, app frames named with atos) that add up to a gap between two launch marks
 #   film=1       film the relaunched sidebar per display frame and report its shifts and settle time per round
 #                (sidebar_film in l5.json; a bench-hooks build); shift_gate=1 also fails a round on any shift
 # Prints L5-ROUND lines per relaunch and one L5 {json} verdict; keeps l5.json, report.json and app.log in report.tgz.
@@ -26,19 +33,22 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/relaunch-restore"
 rm -rf "$out" && mkdir -p "$out"
-dmg=nightly config=bench extra=() build_sha="" base_sha="" head_sha="" rounds=""
+dmg=nightly config=bench extra=() build_sha="" base_sha="" head_sha="" rounds="" base_job="" head_job=""
 for arg in "$@"; do
   case "$arg" in
     dmg=nightly|dmg=build|dmg=https://*) dmg="${arg#dmg=}" ;;
     rounds=*) rounds="${arg#rounds=}" ;;
     budget_ms=*) extra+=(--budget-ms "${arg#budget_ms=}") ;;
     fronts=*) extra+=(--fronts "${arg#fronts=}") ;;
+    stall_ms=*) extra+=(--stall-ms "${arg#stall_ms=}") ;;
     film=1) extra+=(--layout-film) ;;
     shift_gate=1) extra+=(--layout-film --fail-on-shift) ;;
     config=bench|config=Release|config=Debug) config="${arg#config=}" ;;
     build=*) build_sha="${arg#build=}" ;;
     base=*) base_sha="${arg#base=}" ;;
     head=*) head_sha="${arg#head=}" ;;
+    base_job=*) base_job="${arg#base_job=}" ;;
+    head_job=*) head_job="${arg#head_job=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -57,6 +67,57 @@ if [[ "$dmg" == build ]]; then
     Release) configuration=(--release) ;;
   esac
 fi
+# l5_fleet_app JOB SHA DIR: the one app of the finished cmux build JOB at SHA, unpacked under DIR (path on stdout).
+l5_fleet_app() {
+  python3 - "$1" "$2" "$3" <<'PY_FLEET_APP'
+import hashlib, json, pathlib, shutil, subprocess, sys, zipfile
+job, sha, folder = sys.argv[1:]
+root = pathlib.Path(folder)
+try:
+    got = json.loads(subprocess.check_output(["cmux-ci", "status", job], timeout=120, text=True))
+    # `cmux-ci dev-build --ref SHA` sends SHA as a patch on the nearest landed commit: its job names that commit as
+    # ref and carries the patch (source.patch in its receipt). `cmux-ci status` shows no source.patch: there the job is
+    # an uploaded tree (source-working-tree-v1, a source_digest that is not its ref). Any other build names SHA itself.
+    patch = (got.get("source") or {}).get("patch") if isinstance(got, dict) else None
+    if isinstance(got, dict) and not patch and "source-working-tree-v1" in (got.get("labels") or []) \
+            and got.get("source_digest") and got.get("source_digest") != got.get("ref"):
+        patch = f"uploaded tree {got['source_digest'][:12]}"
+    if not isinstance(got, dict) or got.get("kind") != "cmux" or got.get("state") != "done" or (got.get("ref") != sha and not patch):
+        raise ValueError(f"job {job} is not a done cmux build at {sha}")
+    if got.get("ref") != sha:
+        print(f"L5 fleet app job={job}: {sha} as patch {patch} on {got.get('ref')} (cmux-ci dev-build)", file=sys.stderr)
+    digest = got.get("artifact") or ""
+    if not digest.startswith("sha256:") or len(digest) != 71:
+        raise ValueError(f"job {job} has no sha256 app artifact")
+    root.mkdir(parents=True, exist_ok=True)
+    archive = root / "app.zip"
+    subprocess.run(["cmux-ci", "artifact", job, str(archive)], check=True, timeout=1800, stdout=sys.stderr)
+    h = hashlib.sha256()
+    with archive.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    if "sha256:" + h.hexdigest() != digest:
+        raise ValueError(f"job {job}: the downloaded zip is not its artifact {digest}")
+    dest = root / "app"
+    dest.mkdir()
+    if shutil.which("ditto"):  # keeps the bundle's symlinks and attributes
+        subprocess.run(["ditto", "-x", "-k", str(archive), str(dest)], check=True, timeout=600, stdout=sys.stderr)
+    else:
+        zipfile.ZipFile(archive).extractall(dest)
+    archive.unlink()
+    apps = [a for pattern in ("*.app", "*/*.app") for a in dest.glob(pattern) if a.is_dir()]
+    if len(apps) != 1:
+        raise ValueError(f"job {job}: want one app in its zip, found {len(apps)}")
+    print(f"L5 fleet app job={job} sha={sha} artifact={digest}", file=sys.stderr)
+    print(apps[0])
+except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+    sys.exit(f"L5 fleet app: {error}")
+PY_FLEET_APP
+}
+if [[ -n "$base_job$head_job" ]]; then
+  [[ -n "$base_sha$head_sha" && "$base_job" =~ ^[0-9a-f]{12,40}$ && "$head_job" =~ ^[0-9a-f]{12,40}$ && "$base_job" != "$head_job" ]] \
+    || { echo "base_job=ID head_job=ID: two different job ids, with base=SHA head=SHA" >&2; exit 2; }
+fi
 if [[ -n "$base_sha$head_sha" ]]; then
   [[ "$dmg" == build && "$base_sha" =~ ^[0-9a-f]{40}$ && "$head_sha" =~ ^[0-9a-f]{40}$ && -z "$build_sha" && "$pair_rounds" =~ ^[1-9][0-9]*$ ]] \
     || { echo "base=SHA head=SHA: both 40-hex commits, with dmg=build, without build=, rounds= a count" >&2; exit 2; }
@@ -65,6 +126,14 @@ if [[ -n "$base_sha$head_sha" ]]; then
   . scripts/measure/app-at-commit.sh
   at_dir="$(mktemp -d)"
   trap 'measure_remove_scratch "$at_dir"' EXIT
+  if [[ -n "$base_job" ]]; then
+    echo "L5 pairs apps from fleet builds: base job $base_job head job $head_job"
+    base_app="$(l5_fleet_app "$base_job" "$base_sha" "$at_dir/base" 2>"$out/reload-base.log")"
+    [[ $? -eq 0 && -d "$base_app" ]] || { echo "L5 fleet app failed: base job $base_job" >&2; tail -n 20 "$out/reload-base.log" >&2; exit 3; }
+    head_app="$(l5_fleet_app "$head_job" "$head_sha" "$at_dir/head" 2>"$out/reload-head.log")"
+    [[ $? -eq 0 && -d "$head_app" ]] || { echo "L5 fleet app failed: head job $head_job" >&2; tail -n 20 "$out/reload-head.log" >&2; exit 3; }
+    cat "$out/reload-base.log" "$out/reload-head.log"  # which commit each app is: the step log names it
+  else
   base_app="$(measure_app_at_commit "$base_sha" l5b "$at_dir/base" --no-global-cli-links ${configuration[@]+"${configuration[@]}"} 2>"$out/reload-base.log")"
   if [[ $? -ne 0 || ! -d "$base_app" ]]; then
     echo "L5 build failed: base $base_sha printed no app path" >&2; tail -n 60 "$out/reload-base.log" >&2; exit 3
@@ -73,6 +142,7 @@ if [[ -n "$base_sha$head_sha" ]]; then
   if [[ $? -ne 0 || ! -d "$head_app" ]]; then
     echo "L5 build failed: head $head_sha printed no app path" >&2; tail -n 60 "$out/reload-head.log" >&2
     python3 scripts/cmux-next/tag_teardown.py "$base_app" >/dev/null 2>&1; exit 3
+  fi
   fi
   [[ "$base_app" != "$head_app" ]] || { echo "L5 base and head built to one path: $base_app" >&2; exit 3; }
   trap 'python3 scripts/cmux-next/tag_teardown.py "$base_app" >/dev/null 2>&1; python3 scripts/cmux-next/tag_teardown.py "$head_app" >/dev/null 2>&1; measure_remove_scratch "$at_dir"' EXIT
@@ -138,7 +208,7 @@ else
     curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-relaunch-restore/1 -H "Cache-Control: no-cache" -o "$out/feed.xml" "$feed" || { echo "L5 feed download failed"; exit 3; }
     picked="$(python3 scripts/ci/nightly_next_launch_smoke.py pick --feed "$out/feed.xml")" || { echo "L5 no nightly build on the feed"; exit 3; }
     echo "$picked" | sed 's/^/L5 pick /'
-    dmg="$(sed -n 's/^url=//p' <<<"$picked")"
+    dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
   fi
   echo "L5 dmg $dmg"
   curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-relaunch-restore/1 -o "$out/in.dmg" "$dmg" || { echo "L5 download failed"; exit 3; }

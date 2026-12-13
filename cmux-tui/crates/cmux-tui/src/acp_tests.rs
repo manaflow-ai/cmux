@@ -113,3 +113,18 @@ fn open_runs_the_acpmux_tui_in_a_new_tab() {
     );
     assert!(open_command(&words(&[]), "/b/cmux").is_err());
 }
+
+/// The app keeps its build's acpmux under the account's home whatever `HOME` is: its session
+/// daemon on a fleet step's own HOME asks that socket (run 48643657323: queued, 0 attempts).
+#[cfg(unix)]
+#[test]
+fn an_app_daemon_on_another_home_asks_the_accounts_acpmux() {
+    let step = Path::new("/tmp/step/home");
+    let account = PathBuf::from("/Users/someone");
+    assert_eq!(app_user_home(step, true, Some(account.clone())), account);
+    // Outside an app bundle (a test binary, a hand-run cmux-tui) HOME stands.
+    assert_eq!(app_user_home(step, false, Some(account)), step);
+    // No passwd entry (some containers): HOME stands.
+    assert_eq!(app_user_home(step, true, None), step);
+    assert_eq!(app_user_home(step, true, Some(PathBuf::new())), step);
+}

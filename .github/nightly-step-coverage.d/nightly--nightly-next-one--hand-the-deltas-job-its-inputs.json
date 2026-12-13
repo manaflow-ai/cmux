@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Hand the deltas job its inputs",
+  "plumbing": true
+}

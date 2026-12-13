@@ -41,7 +41,7 @@ struct MockOutput {
             ("aa4c6c9", "nx-remote: cap Swift parallelism per job", nil),
             ("65770c4", "docs: standardize team secret retrieval", nil),
             ("1a2b3c4", "ghostty-next: restore READY cut at owner resize", nil),
-            ("9e8d7c6", "link: WireGuard relay frames through TeamHub", nil),
+            ("9e8d7c6", "link: relay frames through TeamHub", nil),
             ("5f4e3d2", "hostd: splice daemon channel with allowlist", nil),
             ("0a9b8c7", "ffi: uniffi bindings for cmux-mobile-link", nil),
             ("6d5c4b3", "worker: TURN credentials from /v1/ice", nil),
@@ -68,8 +68,41 @@ struct MockOutput {
 
     static let help: [String] = [
         "mock shell commands:",
-        "  ls [-la]   git log   git status   cargo build   cat <file>",
-        "  htop       vim <file>   clear   echo <text>",
+        "  ls [-la]   cd <dir>   pwd   cat <file>",
+        "  git status | log | branch | diff [--stat]",
+        "  whoami   hostname   uname [-a]   date",
+        "  cargo build   htop   vim <file>",
+        "  echo <text>   clear",
+    ]
+
+    static let gitBranch: [String] = ["  feat-cmux-next-ios", "* \(sgr("32", "main"))"]
+
+    /// The two files `git status` lists as modified, as `git diff` shows them.
+    static let gitDiffStat: [String] = [
+        " cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/TerminalScreen.swift | 3 \(sgr("32", "++"))\(sgr("31", "-"))",
+        " docs/architecture.md | 3 \(sgr("32", "++"))\(sgr("31", "-"))",
+        " 2 files changed, 4 insertions(+), 2 deletions(-)",
+    ]
+
+    static let gitDiff: [String] = [
+        sgr("1", "diff --git a/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/TerminalScreen.swift b/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/TerminalScreen.swift"),
+        sgr("1", "--- a/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/TerminalScreen.swift"),
+        sgr("1", "+++ b/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/TerminalScreen.swift"),
+        sgr("36", "@@ -40,3 +40,4 @@") + " struct TerminalScreen: View {",
+        "     var body: some View {",
+        sgr("31", "-        TerminalView(session: session).padding(4)"),
+        sgr("32", "+        TerminalView(session: session)"),
+        sgr("32", "+            .ignoresSafeArea(.keyboard)"),
+        "     }",
+        sgr("1", "diff --git a/docs/architecture.md b/docs/architecture.md"),
+        sgr("1", "--- a/docs/architecture.md"),
+        sgr("1", "+++ b/docs/architecture.md"),
+        sgr("36", "@@ -12,3 +12,4 @@") + " ## Terminal",
+        " The phone mirrors the Mac's terminal.",
+        sgr("31", "-Resizes go to the Mac first."),
+        sgr("32", "+The phone re-wraps lines itself; the Mac"),
+        sgr("32", "+keeps its grid."),
+        " Scrollback stays on the Mac.",
     ]
 
     static func buildLog() -> [String] {
@@ -81,7 +114,7 @@ struct MockOutput {
             "ryu v1.0.18", "serde_json v1.0.135", "thiserror v2.0.11", "anyhow v1.0.95", "ring v0.17.8",
             "rustls v0.23.21", "webpki-roots v0.26.7", "http v1.2.0", "httparse v1.9.5", "base64 v0.22.1",
             "sha2 v0.10.8", "rand_core v0.6.4", "rand v0.8.5", "x25519-dalek v2.0.1", "chacha20poly1305 v0.10.1",
-            "boringtun v0.6.0", "smoltcp v0.12.0", "webrtc-util v0.9.0", "webrtc-dtls v0.10.0", "webrtc-sctp v0.10.0",
+            "webrtc-util v0.9.0", "webrtc-dtls v0.10.0", "webrtc-sctp v0.10.0",
             "webrtc-data v0.10.0", "webrtc-ice v0.11.0", "webrtc v0.12.0", "uniffi_core v0.28.3", "uniffi v0.28.3",
             "cmux-mobile-proto v0.1.0 (/Users/demo/cmux-next/cmux-next-ios/rust/cmux-mobile-proto)",
             "cmux-mobile-link v0.1.0 (/Users/demo/cmux-next/cmux-next-ios/rust/cmux-mobile-link)",
@@ -123,6 +156,156 @@ struct MockOutput {
     static func file(named name: String) -> [String] {
         MockArtifactSource.sampleText(for: name).map { $0.components(separatedBy: "\n") }
             ?? ["cat: \(name): No such file or directory"]
+    }
+}
+
+// MARK: The demo Mac: its files, user and system (pwd, cd, ls, whoami, hostname, uname, date)
+
+extension MockOutput {
+    static let user = "demo"
+    static let home = "/Users/demo"
+    /// The repository the shell starts in (its prompt, `ls -la` and `git`).
+    static let repository = "/Users/demo/cmux-next"
+    static let hostName = "MacBook-Pro.local"
+    static let kernelRelease = "25.2.0"
+    static let kernelVersion = "Darwin Kernel Version 25.2.0: Tue Nov 18 21:09:56 PST 2025; root:xnu-12377.61.12~1/RELEASE_ARM64_T6041"
+
+    /// What `ls` lists in each folder the shell knows, folders ending in a slash. The repository's
+    /// own listing is `ls(long:)`'s. `cd` goes into any folder named here; one with no entry of its
+    /// own is empty.
+    private static let tree: [String: [String]] = [
+        "/": ["Applications/", "Library/", "System/", "Users/", "Volumes/", "bin/", "etc/", "opt/", "private/", "sbin/",
+              "tmp/", "usr/", "var/"],
+        "/Users": ["Shared/", "demo/"],
+        "/Users/demo": ["Desktop/", "Documents/", "Downloads/", "Library/", "Movies/", "Music/", "Pictures/", "Public/",
+                        "cmux-next/"],
+        "/Users/demo/cmux-next": [".github/", "Cargo.lock", "Cargo.toml", "README.md", "cmux-next-ios/", "docs/",
+                                  "index.html", "recordings/", "screenshots/", "scripts/", "src/", "target/"],
+        "/Users/demo/cmux-next/.github": ["workflows/"],
+        "/Users/demo/cmux-next/cmux-next-ios": ["CmuxMobileKit/", "README.md", "rust/", "verify/"],
+        "/Users/demo/cmux-next/cmux-next-ios/verify": ["recordings/", "screenshots/", "transport-report.html", "transport.md"],
+        "/Users/demo/cmux-next/docs": ["architecture.md", "index.html", "protocol.md"],
+        "/Users/demo/cmux-next/recordings": ["demo.mp4"],
+        "/Users/demo/cmux-next/screenshots": ["terminal.png"],
+        "/Users/demo/cmux-next/scripts": ["dev-setup.sh", "release.sh"],
+        "/Users/demo/cmux-next/src": ["hostd.rs", "lib.rs", "link/", "main.rs"],
+        "/Users/demo/cmux-next/src/link": ["mux.rs"],
+        "/Users/demo/cmux-next/target": ["release/"],
+    ]
+
+    /// `path` from `directory`, as zsh resolves it: `~`, absolute, `.` and `..`.
+    static func resolve(_ path: String, from directory: String) -> String {
+        var parts: [Substring]
+        var rest = Substring(path)
+        if path == "~" || path.hasPrefix("~/") {
+            parts = home.split(separator: "/")
+            rest = rest.dropFirst()
+        } else if path.hasPrefix("/") {
+            parts = []
+        } else {
+            parts = directory.split(separator: "/")
+        }
+        for part in rest.split(separator: "/") {
+            switch part {
+            case ".": continue
+            case "..": if !parts.isEmpty { parts.removeLast() }
+            default: parts.append(part)
+            }
+        }
+        return "/" + parts.joined(separator: "/")
+    }
+
+    static func isDirectory(_ path: String) -> Bool {
+        path == "/" || tree[path] != nil || entries(besides: path).contains(name(of: path) + "/")
+    }
+
+    static func exists(_ path: String) -> Bool {
+        isDirectory(path) || entries(besides: path).contains(name(of: path))
+    }
+
+    /// The folder `cd ARGUMENT` moves to from `directory` (`cd` alone: home), or zsh's error.
+    static func cd(_ argument: String?, from directory: String) -> (directory: String, error: String?) {
+        guard let argument, !argument.isEmpty else { return (home, nil) }
+        let target = resolve(argument, from: directory)
+        if isDirectory(target) { return (target, nil) }
+        return (directory, exists(target) ? "cd: not a directory: \(argument)" : "cd: no such file or directory: \(argument)")
+    }
+
+    /// `ls [TARGET]` in `directory`.
+    static func ls(_ target: String?, in directory: String, long: Bool) -> [String] {
+        let path = target.map { resolve($0, from: directory) } ?? directory
+        guard exists(path) else { return ["ls: \(target ?? path): No such file or directory"] }
+        guard isDirectory(path) else { return [target ?? name(of: path)] }
+        if path == repository { return ls(long: long) }
+        let names = (tree[path] ?? []).filter { !$0.hasPrefix(".") }
+        guard long else {
+            return names.isEmpty ? [] : [names.map { $0.hasSuffix("/") ? sgr("1;34", String($0.dropLast())) : $0 }.joined(separator: "  ")]
+        }
+        let owner = sgr("33", path.hasPrefix(home) ? "demo  staff" : "root  wheel")
+        var lines = ["total \(names.count * 8)"]
+        for name in names {
+            let folder = name.hasSuffix("/")
+            let mode = folder ? "drwxr-xr-x" : "-rw-r--r--"
+            let size = sgr("32", (folder ? "128B" : "2.4K").leftPad(5))
+            let shown = folder ? sgr("1;34", String(name.dropLast())) : name
+            lines.append("\(mode)  \(owner) \(size) \(sgr("2", "Oct 12 09:30")) \(shown)")
+        }
+        return lines
+    }
+
+    /// The prompt's place: home as `~`.
+    static func displayPath(_ path: String) -> String {
+        if path == home { return "~" }
+        return path.hasPrefix(home + "/") ? "~" + String(path.dropFirst(home.count)) : path
+    }
+
+    static func isInRepository(_ path: String) -> Bool {
+        path == repository || path.hasPrefix(repository + "/")
+    }
+
+    /// `uname` with its flags (`-a`, or any of `-mnprsv`), as macOS prints it.
+    static func uname(_ flags: [String]) -> [String] {
+        let letters = flags.flatMap { $0.dropFirst() }
+        if let bad = letters.first(where: { !"amnoprsv".contains($0) }) {
+            return ["uname: illegal option -- \(bad)", "usage: uname [-amnoprsv]"]
+        }
+        if letters.contains("a") { return ["Darwin \(hostName) \(kernelRelease) \(kernelVersion) arm64"] }
+        var fields: [String] = []
+        if letters.isEmpty || letters.contains("s") || letters.contains("o") { fields.append("Darwin") }
+        if letters.contains("n") { fields.append(hostName) }
+        if letters.contains("r") { fields.append(kernelRelease) }
+        if letters.contains("v") { fields.append(kernelVersion) }
+        if letters.contains("m") { fields.append("arm64") }
+        if letters.contains("p") { fields.append("arm") }
+        return [fields.joined(separator: " ")]
+    }
+
+    /// `date`: now, as macOS prints it (`Sun Dec  6 04:55:12 PST 2026`); `-u` in UTC.
+    static func date(_ now: Date = Date(), utc: Bool = false) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = (utc ? TimeZone(identifier: "UTC") : nil) ?? TimeZone.current
+        func part(_ format: String) -> String {
+            formatter.dateFormat = format
+            return formatter.string(from: now)
+        }
+        return "\(part("EEE MMM")) \(part("d").leftPad(2)) \(part("HH:mm:ss")) \(utc ? "UTC" : part("zzz")) \(part("yyyy"))"
+    }
+
+    /// `echo`'s text with the shell's usual variables filled in.
+    static func expand(_ text: String, directory: String) -> String {
+        text.replacingOccurrences(of: "$HOME", with: home)
+            .replacingOccurrences(of: "$USER", with: user)
+            .replacingOccurrences(of: "$PWD", with: directory)
+            .replacingOccurrences(of: "$SHELL", with: "/bin/zsh")
+    }
+
+    private static func name(of path: String) -> String { (path as NSString).lastPathComponent }
+
+    /// The entries of `path`'s parent folder.
+    private static func entries(besides path: String) -> [String] {
+        let parent = (path as NSString).deletingLastPathComponent
+        return tree[parent.isEmpty ? "/" : parent] ?? []
     }
 }
 

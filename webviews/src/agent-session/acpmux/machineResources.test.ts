@@ -78,4 +78,12 @@ describe("AutoCloud Macs", () => {
     ]);
     expect(autoCloudCapLabels(environments[2]!)).toEqual(["Xcode", "Simulator"]);
   });
+
+  test("an enrolled machine stays in AutoCloud even when the legacy Labs value is disabled", () => {
+    const environments: Environment[] = [
+      { id: "studio", label: "studio", kind: "ssh", autoCloud: { accepting: true, caps: ["macos"] } },
+      { id: "local", label: "This Mac", kind: "local" },
+    ];
+    expect(environmentSections(environments).get("studio")).toBe("autocloud");
+  });
 });

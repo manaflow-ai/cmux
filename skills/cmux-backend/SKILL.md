@@ -67,7 +67,7 @@ scripts/cmux-next/cloud-dev-stack.sh down --tag <task-slug>          # when you 
   credentials and branch are deleted by the next `up` of another tag, `down` or `gc` from any Mac; an
   `up` of the same tag reuses its branch and makes new credentials. A re-up of a running stack keeps it
   running until the new code starts; one that fails before that leaves it as it was.
-- **Host.** `CMUX_DEV_STACK_HOST` or `--host` (default `dev-backend`). The VM side,
+- **Host.** Set `CMUX_DEV_STACK_HOST` or pass `--host` with the VM name. The VM side,
   `scripts/cmux-next/cloud-dev-stack/vm_stack.py`, sits beside hq's classic Docker stacks without using
   their registry or containers, takes a port only when they leave it free, and refuses to start below
   24 GiB available memory or 120 GiB free disk, plus 2 GiB for each stack already starting. Each stack

@@ -169,13 +169,13 @@ impl<'a> Writer<'a> {
                 let weights: Vec<u64> = self.tool_kinds.iter().map(|(_, n)| *n).collect();
                 let tk = self.tool_kinds.get(self.rng.weighted(&weights)).map(|(k, _)| k.clone());
                 let tail = self.text(bytes.saturating_sub(300).min(4000));
-                let command = format!("glaeda-gh status pr {} {}", self.calls, tail);
+                let command = format!("cmux-gh status pr {} {}", self.calls, tail);
                 self.open_calls.push(call.clone());
                 if self.open_calls.len() > 8 {
                     self.open_calls.remove(0);
                 }
                 Some(Self::update(json!({
-                    "sessionUpdate": "tool_call", "toolCallId": call, "title": format!("glaeda-gh status pr {}", self.calls),
+                    "sessionUpdate": "tool_call", "toolCallId": call, "title": format!("cmux-gh status pr {}", self.calls),
                     "kind": tk.unwrap_or_else(|| "execute".into()), "status": "in_progress", "rawInput": { "command": command },
                 })))
             }

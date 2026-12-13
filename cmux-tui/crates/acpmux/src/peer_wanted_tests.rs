@@ -164,7 +164,7 @@ async fn an_unwanted_peer_waits_its_whole_delay_and_a_stop_ends_any_wait() {
     assert_eq!(wait.await.unwrap(), BackoffWait::Stopped);
 }
 
-/// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+/// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 /// faster". A peer that failed while the network was down waited out its backoff (up to
 /// `Backoff::CAP`) after the network came back; a change of this computer's network now ends
 /// the wait at once, one change one attempt.

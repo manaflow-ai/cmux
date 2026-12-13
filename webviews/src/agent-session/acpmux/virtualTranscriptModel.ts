@@ -1,5 +1,5 @@
 import { type AcpmuxRow } from "./model";
-import { type ReferenceScope } from "./conversation/bareReferences";
+import { OPEN, type ReferenceScope } from "./conversation/bareReferences";
 import { isEditRow } from "./turnChanges/sessionRows";
 import { LIVE_THINKING, THINKING, WORKING } from "./conversation/turns";
 import { PULSE_FIELDS } from "./conversation/liveLinePulse";
@@ -15,27 +15,11 @@ export const NO_ROWS: readonly AcpmuxRow[] = [];
 /// only the latest row leaves every other mounted row alone.
 export function sameReferenceScope(previous: ReferenceScope | undefined, next: ReferenceScope | undefined): boolean {
   if (previous === next) return true;
-  if (!previous || !next || previous.at !== next.at) return false;
-  if (previous.evidence.linked.length !== next.evidence.linked.length) return false;
-  if (!previous.evidence.linked.every((repo, index) => repo === next.evidence.linked[index])) return false;
-  const sameMap = <K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>, valueEqual: (left: V, right: V) => boolean) => {
-    if (a.size !== b.size) return false;
-    for (const [key, value] of a) {
-      const other = b.get(key);
-      if (other === undefined || !valueEqual(value, other)) return false;
-    }
-    return true;
-  };
-  const sameMentions = (
-    left: readonly { at: number; repo: string }[],
-    right: readonly { at: number; repo: string }[],
-  ) =>
-    left.length === right.length &&
-    left.every((mention, index) => mention.at === right[index]?.at && mention.repo === right[index]?.repo);
-  return (
-    sameMap(previous.evidence.mentions, next.evidence.mentions, sameMentions) &&
-    sameMap(previous.turn, next.turn, (left, right) => left === right)
-  );
+  if (!previous || !next || previous.at !== next.at || previous.end !== next.end) return false;
+  if (previous.evidence.chat !== next.evidence.chat) return false;
+  if (previous.evidence.generation !== next.evidence.generation) return false;
+  // A closed turn's links stay while its reading does; the open one's follow what the chat names.
+  return next.end !== OPEN || previous.evidence.version === next.evidence.version;
 }
 
 /// The fields turns.ts shapes as a new object on every snapshot, compared by what they say. The live

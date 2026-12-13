@@ -41,6 +41,9 @@ impl Brain {
                     .filter(|s| {
                         s.peer.is_none()
                             && s.permission.is_some()
+                            // Its session is on another daemon of the home:
+                            // its request still waits there.
+                            && s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d))
                             && !sessions
                                 .iter()
                                 .any(|session| Some(&session.session_id) == s.session_id.as_ref())

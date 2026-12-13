@@ -51,6 +51,10 @@ import UIKit
         let session = ScriptedSession()
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "probe")
         let screen = TerminalViewController(model: model)
+        // Its own screen's bytes and frames only: a screen another suite leaves alive in this test
+        // process (one that takes no TerminalScreenTestLock) added 28 bytes to the count in a whole-kit
+        // run ("probe.take().processed → 45", against the 17 this screen parsed).
+        probe.measure(only: screen)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = screen
         window.makeKeyAndVisible()
@@ -98,6 +102,23 @@ import UIKit
         #expect(latencies.count == 1, "one keystroke, \(latencies.count) echo latencies")
         let waited = (seen - typed) * 1000
         #expect(latency >= 0 && latency <= waited, "echo \(latency) ms, but it was seen \(waited) ms after the keystroke")
+    }
+
+    /// A probe that names its screen counts that screen alone, even after the screen goes; one that
+    /// names none (the benches) counts every screen.
+    @Test func aProbeThatNamesItsScreenCountsOnlyThatScreen() {
+        let all = TerminalBenchProbe()
+        let own = NSObject()
+        let other = NSObject()
+        #expect(all.counts(own) && all.counts(other), "a probe with no screen named counts every screen")
+
+        let probe = TerminalBenchProbe()
+        var gone: NSObject? = NSObject()
+        probe.measure(only: gone!)
+        #expect(probe.counts(gone!))
+        #expect(!probe.counts(other), "another screen alive beside it adds nothing")
+        gone = nil
+        #expect(!probe.counts(other), "once its screen is gone, no other screen takes its place")
     }
 
     /// The drain is timed when its last byte is parsed, not at the bench's

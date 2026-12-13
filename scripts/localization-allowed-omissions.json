@@ -252,6 +252,18 @@
     "class": "brand",
     "source": "Codex"
   },
+  "home.chiefOnboarding.harness.antigravity.title": {
+    "class": "brand",
+    "source": "Antigravity"
+  },
+  "home.chiefOnboarding.harness.particle.title": {
+    "class": "brand",
+    "source": "Particle-1"
+  },
+  "home.chiefOnboarding.harness.particle.model": {
+    "class": "technical",
+    "source": "Non-ZDR"
+  },
   "cloud.welcome.title.eyebrow": {
     "class": "brand",
     "source": "cmux cloud"
@@ -3254,14 +3266,6 @@
     "identityLocales": {
       "de": "Reviewed native UI spelling, established developer terminology, or the named macOS Dock component; an explicit translated entry remains required."
     }
-  },
-  "sidebar.remoteMachines.cpu": {
-    "class": "technical",
-    "source": "CPU %1$lld/%2$lld"
-  },
-  "sidebar.remoteMachines.resourcesLabel": {
-    "class": "format",
-    "source": "%1$@: %2$@"
   },
   "sidebar.status.compactLabel": {
     "source": "Status: %@",
@@ -8163,13 +8167,6 @@
       "fr": "Cloud is the established French UI noun for the cmux Cloud product area (as sidebar.cloud.button and settings.choice.newChatsInCloud)."
     }
   },
-  "settingsWindow.models.org.agent": {
-    "source": "Agent",
-    "identityLocales": {
-      "de": "Agent is the standard noun for an AI agent in German, spelled as in English (as home.info.agent).",
-      "fr": "Agent is the standard noun for an AI agent in French, spelled as in English (as home.info.agent)."
-    }
-  },
   "sidebar.hoverCard.origin.script": {
     "source": "Script",
     "identityLocales": {
@@ -8585,6 +8582,190 @@
       "fr": "Reviewed native word: Cache is the established term in this language.",
       "it": "Reviewed native word: Cache is the established term in this language.",
       "pt-BR": "Reviewed native word: Cache is the established term in this language."
+    }
+  },
+  "browser.screenShare.size": {
+    "class": "format",
+    "source": "%1$lld × %2$lld"
+  },
+  "menu.menuBar.chat.nameInWorkspace": {
+    "class": "format",
+    "source": "%1$@ · %2$@"
+  },
+  "menu.menuBar.load.cpu": {
+    "class": "technical",
+    "source": "%@ CPU"
+  },
+  "menu.menuBar.chat.cloud": {
+    "source": "Cloud",
+    "identityLocales": {
+      "de": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale.",
+      "fr": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale.",
+      "da": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale.",
+      "it": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale."
+    }
+  },
+  "sidebar.help.feedback.emailPlaceholder": {
+    "class": "syntax",
+    "source": "you@example.com"
+  },
+  "sidebar.help.feedback.message": {
+    "source": "Message",
+    "identityLocales": {
+      "fr": "Message is the standard French word for a written message; a translated entry is still required."
+    }
+  },
+  "settingsPage.cloudEnvironments.scopeTeam": {
+    "source": "Team",
+    "identityLocales": {
+      "da": {
+        "reason": "Team is the standard Danish word for a team.",
+        "values": [
+          "Team"
+        ]
+      },
+      "it": {
+        "reason": "Team is the standard Italian word for a team in software UI.",
+        "values": [
+          "Team"
+        ]
+      },
+      "nb": {
+        "reason": "Team is the standard Norwegian Bokmal word for a team.",
+        "values": [
+          "Team"
+        ]
+      }
+    }
+  },
+  "settingsPage.vault.asSecret": {
+    "source": "Secret",
+    "identityLocales": {
+      "fr": {
+        "reason": "Secret is the standard French word for a secret.",
+        "values": [
+          "Secret"
+        ]
+      }
+    }
+  },
+  "settingsPage.vault.asVariable": {
+    "source": "Variable",
+    "identityLocales": {
+      "de": {
+        "reason": "Variable is the standard German word for an environment variable.",
+        "values": [
+          "Variable"
+        ]
+      },
+      "es": {
+        "reason": "Variable is the standard Spanish word for an environment variable.",
+        "values": [
+          "Variable"
+        ]
+      },
+      "fr": {
+        "reason": "Variable is the standard French word for an environment variable.",
+        "values": [
+          "Variable"
+        ]
+      }
+    }
+  },
+  "settingsPage.vault.name": {
+    "source": "Name",
+    "identityLocales": {
+      "de": {
+        "reason": "Name is the standard German word for a name.",
+        "values": [
+          "Name"
+        ]
+      }
+    }
+  },
+  "settingsPage.vault.secrets": {
+    "source": "Secrets",
+    "identityLocales": {
+      "fr": {
+        "reason": "Secrets is the standard French plural noun for secrets.",
+        "values": [
+          "Secrets"
+        ]
+      }
+    }
+  },
+  "settingsPage.vault.variables": {
+    "source": "Variables",
+    "identityLocales": {
+      "es": {
+        "reason": "Variables is the standard Spanish plural noun for variables.",
+        "values": [
+          "Variables"
+        ]
+      },
+      "fr": {
+        "reason": "Variables is the standard French plural noun for variables.",
+        "values": [
+          "Variables"
+        ]
+      }
+    }
+  },
+  "codeBoxes.label": {
+    "source": "Code",
+    "identityLocales": {
+      "de": {
+        "reason": "Code is the standard German noun for a sign-in or pairing code.",
+        "values": [
+          "Code"
+        ]
+      },
+      "fr": {
+        "reason": "Code is the standard French noun for a sign-in or pairing code.",
+        "values": [
+          "Code"
+        ]
+      }
+    }
+  },
+  "pageTab.title.disambiguated": {
+    "class": "format",
+    "source": "%1$@ — %2$@"
+  },
+  "windowDock.dockWorkspaceName": {
+    "source": "Dock",
+    "identityLocales": {
+      "ar": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "bs": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "da": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "de": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "es": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "fr": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "it": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "ja": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "km": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "ko": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "nb": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "pl": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "pt-BR": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "ru": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "th": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "tr": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "uk": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "vi": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "zh-Hans": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "zh-Hant": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660)."
+    }
+  },
+  "menu.browserMore.closedTabsCount": {
+    "source": "%lld Tabs",
+    "identityLocales": {
+      "de": {
+        "reason": "Tabs is the standard German plural noun for browser tabs.",
+        "values": [
+          "%lld Tabs"
+        ]
+      }
     }
   }
 }

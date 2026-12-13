@@ -70,7 +70,9 @@ CLI = str(Path(APP, "Contents", "Resources", "bin", "cmux"))
 SOCKET = f"/tmp/cmux-debug-{ARGS.tag}.sock"
 ENV = {**os.environ, "CMUX_SOCKET_PATH": SOCKET, "CMUX_NEXT_SOCKET_PATH": SOCKET}
 with open(Path(APP, "Contents", "Info.plist"), "rb") as handle:
-    BUNDLE = plistlib.load(handle)["CFBundleIdentifier"]
+    _plist = plistlib.load(handle)
+    BUNDLE = _plist["CFBundleIdentifier"]
+    BUNDLE_EXE = _plist.get("CFBundleExecutable")
 LOG = open(OUT / "driver.log", "a", encoding="utf-8")
 RESULTS: dict = {"target": ARGS.target, "runs": ARGS.runs, "bundle": BUNDLE, "steps": [], "samples": []}
 
@@ -109,6 +111,26 @@ def as_json(text: str):
         return json.loads(text)
     except ValueError:
         return None
+
+
+def as_table(text: str) -> dict:
+    """A `key  value` table (`cmux app call debug.device_hub '{"action":"state"}'` prints one; its devices
+    and tabs values are JSON), as a dict; a JSON object answer as is. Run 46546421017 read this table as
+    JSON and kept nothing of the hub's devices or its last error."""
+    whole = as_json(text)
+    if isinstance(whole, dict):
+        return whole
+    table: dict = {}
+    for line in text.splitlines():
+        parts = line.strip().split(None, 1)
+        if not parts or not re.fullmatch(r"[a-z_][a-z0-9_]*", parts[0]):
+            continue
+        value = parts[1].strip() if len(parts) > 1 else ""
+        try:
+            table[parts[0]] = json.loads(value)
+        except ValueError:
+            table[parts[0]] = value
+    return table
 
 
 def call(method: str, params: dict, timeout: float = 30):
@@ -383,6 +405,18 @@ hub_seen = {"connection": hub.get("connection"), "status": hub.get("status"), "s
                         for d in (hub.get("devices") or []) if isinstance(d, dict)]}
 if not hub_ok:
     why = ("hub.not_connected" if hub.get("connection") != "connected" else "hub.target_missing")
+    # Run 46678213816's probe: from this same VM the hub's WebSocket upgrade answers 401 in 10 ms over IPv4 and
+    # IPv6, with no proxy, so the network is not it. The app's connect bounds more than the upgrade (the signed
+    # handshake: a device key read, the account token exchange; then the first pong), so its own log says which
+    # part never finished. Only the hub, socket, keychain and egress lines, and never a token (none is logged).
+    exe = BUNDLE_EXE or ""
+    if exe:
+        _, app_log, _ = run(["/usr/bin/log", "show", "--last", "8m", "--style", "compact", "--info", "--debug",
+                             "--predicate", f'process == "{exe}"'], timeout=120)
+        keep = [ln for ln in app_log.splitlines()
+                if re.search(r"(?i)device.?hub|socket|keychain|SecItem|egress|websocket|handshake|auth/stack|pong", ln)]
+        (OUT / "app-hub.log").write_text("\n".join(keep[-400:]) + "\n")
+        hub_seen["log_lines"] = len(keep)
     step("hub lists target", False, why=f"{why}: the app's device hub {'never connected' if why == 'hub.not_connected' else 'does not list ' + str(RESULTS.get('hub_device'))} in 300 s", hub=hub_seen)
     finish(3)
 step("hub lists target", True, connection=hub_seen["connection"])
@@ -420,7 +454,8 @@ if code2 != 0:
     viewing_extra["mac_screen"] = as_json(mac_state) or mac_state[-1500:]
     # Run 46490250259: the tab ended at hubRefused(notFound) for a device the hub had shared on this team; the
     # app's own hub list (ids, names, online, shared; no secret) says whether this app's hub knows it at all.
-    hub = call("debug.device_hub", {"action": "state"}) or {}
+    _, hub_state, _ = cmux("app", "call", "debug.device_hub", json.dumps({"action": "state"}), timeout=30)
+    hub = as_table(hub_state)
     viewing_extra["hub_devices"] = [{k: d.get(k) for k in ("id", "name", "platform", "online", "shared")}
                                     for d in (hub.get("devices") or []) if isinstance(d, dict)]
     viewing_extra["hub_status"] = {k: hub.get(k) for k in ("status", "connection", "last_error") if k in hub}

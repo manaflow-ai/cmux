@@ -417,7 +417,7 @@ fn rereads_after_the_watch_ends_are_not_counted() {
 #[test]
 fn cmux_next_scorecard_replay_fixtures_break_only_what_they_recorded() {
     let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scorecard-replay");
+        std::path::Path::new(crate::manifest_dir()).join("tests/fixtures/scorecard-replay");
     // The store may write beside what it opens: a copy, never the checked-in tree.
     let home = tempfile::tempdir().unwrap();
     crate::lost_home_race_tests::copy_tree(&fixtures, home.path());
@@ -456,7 +456,7 @@ fn cmux_next_scorecard_replay_fixtures_break_only_what_they_recorded() {
 /// are read the way the checks expect, so a clean pass above means something.
 #[test]
 fn cmux_next_scorecard_replay_fixture_with_seeded_breaks_fails() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = std::path::Path::new(crate::manifest_dir())
         .join("tests/fixtures/scorecard-replay/sessions/compacted-short/events/000001.ndjson");
     let mut log: Vec<EventRecord> = std::fs::read_to_string(path)
         .unwrap()

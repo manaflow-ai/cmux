@@ -89,8 +89,8 @@ test("groups keep the daemon's order and the search filters rows", () => {
     "Labs",
     "Experiments",
   ]);
-  expect(featureGroups(sampleFeatures(), "pet").flatMap(([, rows]) => rows.map((row) => row.id))).toEqual([
-    "chief.pet",
+  expect(featureGroups(sampleFeatures(), "minimap").flatMap(([, rows]) => rows.map((row) => row.id))).toEqual([
+    "editor.minimap",
   ]);
 });
 
