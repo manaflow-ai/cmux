@@ -74,3 +74,10 @@ test("one long render that held still for the quiet frames' time ends the burst"
     splitsOf("composer.top", top, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, even).map((split) => split.kind),
   ).toEqual(["restart"]);
 });
+
+test("a short render's rounding under the slack never turns a motion back", () => {
+  // WebKit, a group's header: 0.5 px of rounding in an 8 ms render, then the group opened under it.
+  const head = [424, 423.5, 536.54, 550.92, 555.08, 555.93, 556, 556, 556, 556, 556, 556];
+  const times = [4042, 4050, 4077, 4096, 4116, 4136, 4155, 4175, 4195, 4214, 4233, 4242];
+  expect(splitsOf("head:6", head, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times)).toEqual([]);
+});

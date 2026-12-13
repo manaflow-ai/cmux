@@ -49,12 +49,13 @@ const round = (value: number) => Math.round(value * 10) / 10;
  * too: the eye sees the stop.
  *
  * `times`, when given, are the frames' times (ms): a render sooner than half a display frame after the
- * last is held to its share of `slack` (`ONE_MOTION_SHORT_FRAME_MS`), never more. A glide easing out at
- * 1.1 px a frame moved 0.3 px in a 3 ms render, and judged on the whole slack that render read as a stop
- * (a restart the eye never saw: WebKit, the rows under an opened "Worked for"). Every other frame keeps
- * the whole slack. A stop that held still for `quiet` display frames' time ends the burst too, however few
- * renders drew it: WebKit's headless renderer drew nothing for 526 ms between two lines typed 400 ms apart,
- * and the eye sees that one long frame as the rest between two changes, not a restart.
+ * last carries a burst on its way with a step over its share of `slack` (`ONE_MOTION_SHORT_FRAME_MS`),
+ * though never starts or turns one. A glide easing out at 1.1 px a frame moved 0.3 px in a 3 ms render,
+ * and judged on the whole slack that render read as a stop (a restart the eye never saw: WebKit, the rows
+ * under an opened "Worked for"). Every other frame keeps the whole slack. A stop that held still for
+ * `quiet` display frames' time ends the burst too, however few renders drew it: WebKit's headless renderer
+ * drew nothing for 526 ms between two lines typed 400 ms apart, and the eye sees that one long frame as the
+ * rest between two changes, not a restart.
  */
 export function splitsOf(
   label: string,
@@ -84,7 +85,10 @@ export function splitsOf(
     const before = times?.[frame - 1];
     const gap = at === undefined || before === undefined ? undefined : Math.max(0, at - before);
     const share = gap === undefined ? 1 : Math.min(1, gap / ONE_MOTION_SHORT_FRAME_MS);
-    if (Math.abs(step) <= slack * share) {
+    // A short render's step under the slack only carries a burst on its way: it never starts a burst or
+    // turns one back (a 0.5 px rounding in an 8 ms render read as a reversal: WebKit, a group's header).
+    const carries = way !== 0 && Math.sign(step) === way && still === 0 && Math.abs(step) > slack * share;
+    if (Math.abs(step) <= slack && !carries) {
       still += 1;
       stillMs += gap ?? 0;
       if (still >= quiet || stillMs >= quiet * ONE_MOTION_DISPLAY_FRAME_MS) way = 0;
