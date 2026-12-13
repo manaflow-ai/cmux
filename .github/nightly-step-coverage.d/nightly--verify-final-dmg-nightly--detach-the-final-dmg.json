@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-final-dmg-nightly",
+  "step": "Detach the final DMG",
+  "plumbing": true,
+  "note": "unmounts the final DMG the verify steps mounted (final-dmg-mount.sh detach, if: always); cleanup, no product check (#76114)"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Finish verifying the final DMG",
+  "nightly_only": "joins the final-DMG verification the one-job nightly runs beside the macOS matrix upload; the notarized DMG exists only in a nightly (#76114)"
+}
