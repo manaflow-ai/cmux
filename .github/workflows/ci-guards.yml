@@ -2420,6 +2420,7 @@ jobs:
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_bwrap_jobs_ask_userns.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_compile_ts_runner_fits.py
