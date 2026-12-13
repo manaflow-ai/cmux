@@ -104,8 +104,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: web-validation
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   changes:
     if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}

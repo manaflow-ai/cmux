@@ -65,6 +65,7 @@ cleanly, so the slot compiles the PR's own change, not every commit between the 
 from __future__ import annotations
 
 import argparse
+import base64
 import errno
 import fcntl
 import hashlib
@@ -91,9 +92,13 @@ SCRIPT = Path(__file__).resolve()
 # It is set up on the live code seat (the one a Swift edit switches a Debug slot to) and drops the other seat at once:
 # a lean slot's first edit built a second 15 GB DerivedData beside setup's and took a 228 GB Mac from 23 to 9 GB free.
 HOST_ENV = Path.home() / ".config/cmux-loop/env"
+# A lean slot's cargo profile (`try`) is 9-14 GiB at its smallest real build: a 6 GiB profile cap dropped 12-13 GiB at
+# every keep-warm pass and push ("cargo try over 6 GiB: 391 least recently written entries"), so each next build was
+# a cold cargo of 400-915 s (a lean Mac's slot-a history, 2026-12-12). The profile regrows to that size during every
+# build anyway, so the cap only decides whether the next build starts warm.
 SIZES = {
     "full": {},
-    "lean": {"LOOP_DISK_FLOOR_GB": "20", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
+    "lean": {"LOOP_DISK_FLOOR_GB": "40", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "24", "LOOP_PROFILE_CAP_GB": "16",
              "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
 }
 
@@ -658,6 +663,76 @@ def pushed_tip(repo: Path, branch: str, sha: str) -> bool:
     return got.returncode == 0 and got.stdout.strip() == sha
 
 
+# The new commits travel to the slot inside the apply call itself, as a bundle against the heads the slot already has:
+# no GitHub round trip and no git push negotiation. Leo: "stop uploading/downloading from github all the time". The
+# slot fetching a pushed commit from origin took 0.7 to 16 s (a slot Mac, 2026-12-12: a cold push 9.7 s, 8.8 s
+# of it that fetch), a warm whole push 2.96 s. The pack is not thin: a thin one takes older versions of the changed
+# files as delta bases, which a blob:none clone lacks (wt_push.py push_command; cmux#81726: pack-objects sat 17 min in
+# is_promisor_object). It holds only the objects the slot lacks, so a UI edit's bundle is a few KB.
+BUNDLE_REF = "refs/loop/incoming"
+
+
+def slot_heads(host: str, checkout: str, env: dict) -> list[str]:
+    """The commits the slot's checkout has at its HEAD, its loop ref, its base branch and its own branches; [] when it
+    cannot tell (the bundle then has no base and the push takes the older routes)."""
+    q = shlex.quote(checkout)
+    cmd = (f"git -C {q} rev-parse --verify --quiet HEAD; git -C {q} for-each-ref --count=400 "
+           f"--format='%(objectname)' {BUNDLE_REF} refs/remotes/origin/{BASE_BRANCH} refs/heads")
+    try:
+        got = run_group(["ssh", *SSH_OPTS, host, cmd], env=env, timeout=30)
+    except subprocess.TimeoutExpired:
+        return []
+    return list(dict.fromkeys(w for w in got.stdout.split() if re.fullmatch(r"[0-9a-f]{40}", w)))
+
+
+def make_bundle(repo: Path, sha: str, theirs: list[str], env: dict) -> tuple[bytes | None, str]:
+    """A v2 git bundle carrying SHA as BUNDLE_REF with only the objects not reachable from THEIRS (the slot's heads
+    this repo knows), and why not (None) when it cannot: no common base, an object this clone lacks (a partial clone
+    never fetches one mid-push: GIT_NO_LAZY_FETCH), or more than PUSH_MAX_OBJECTS objects."""
+    env = dict(env, GIT_NO_LAZY_FETCH="1")
+    known = run_group(["git", "-C", str(repo), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                      env=env, timeout=60, stdin="".join(h + "\n" for h in theirs))
+    haves = [w[0] for w in (line.split() for line in known.stdout.splitlines()) if len(w) == 2 and w[1] == "commit"]
+    if not haves:
+        return None, "the slot's base is unknown here (none of its heads is in this clone)"
+    walk = run_group(["git", "-C", str(repo), "rev-list", "--objects", "--boundary", "--stdin", sha], env=env,
+                     timeout=120, stdin="".join("^" + h + "\n" for h in haves))
+    if walk.returncode != 0:
+        return None, f"rev-list: {walk.stderr.strip()[-300:]}"
+    lines = walk.stdout.splitlines()
+    prereqs = [line[1:41] for line in lines if line.startswith("-")]
+    objects = [line for line in lines if line and not line.startswith("-")]
+    if len(objects) > PUSH_MAX_OBJECTS:
+        return None, f"{len(objects)} objects (cap {PUSH_MAX_OBJECTS})"
+    if not prereqs and objects:
+        return None, "no common history with the slot"
+    pack = subprocess.run(["git", "-C", str(repo), "pack-objects", "--stdout", "--quiet", "--delta-base-offset"],
+                          input="".join(o + "\n" for o in objects).encode(), capture_output=True, env=env, timeout=120)
+    if pack.returncode != 0:
+        return None, f"pack-objects: {pack.stderr.decode(errors='replace').strip()[-300:]}"
+    head = "# v2 git bundle\n" + "".join(f"-{p}\n" for p in prereqs) + f"{sha} {BUNDLE_REF}\n\n"
+    return head.encode() + pack.stdout, ""
+
+
+def fetch_bundle(p, data: bytes, want: str | None) -> tuple[str | None, str]:
+    """Fetch BUNDLE_REF from the bundle DATA into the slot's checkout: its sha, or None and why (a base the slot no
+    longer has, a bundle that does not carry WANT)."""
+    fd, path = tempfile.mkstemp(prefix="loop-incoming-", suffix=".bundle")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        got = run(["git", "-C", str(p["checkout"]), "fetch", "--quiet", "--no-recurse-submodules", "--no-write-fetch-head",
+                   path, f"+{BUNDLE_REF}:{BUNDLE_REF}"], check=False, timeout=300)
+        if got.returncode != 0:
+            return None, (got.stderr or got.stdout or "").strip()[-300:] or f"git fetch exit {got.returncode}"
+        sha = git(p, "rev-parse", BUNDLE_REF)
+        if want and sha != want:
+            return None, f"the bundle carried {sha[:12]}, not {want[:12]}"
+        return sha, ""
+    finally:
+        os.unlink(path)
+
+
 def cmd_push(args) -> int:
     t0 = time.monotonic()
     phases: dict[str, float] = {}
@@ -687,10 +762,19 @@ def cmd_push(args) -> int:
     host, slot = resolve_slot(args)
     phases["pick"] = round(time.monotonic() - t0, 2)
     t = time.monotonic()
+    bundle = None
     if sha:
         checkout = f"Projects/cmux-warm/slot-{slot}"
         # GIT_NO_LAZY_FETCH: a partial clone's push never starts a promisor fetch of what it lacks; it fails instead.
         env = dict(os.environ, GIT_SSH_COMMAND="ssh " + " ".join(SSH_OPTS), GIT_NO_LAZY_FETCH="1")
+        if os.environ.get("LOOP_PUSH_BUNDLE", "1") != "0":
+            bundle, why = make_bundle(repo, sha, slot_heads(host, checkout, env), env)
+            phases["bundle"] = round(time.monotonic() - t, 2)
+            if bundle is None:
+                log(f"{host}/{slot}: no bundle ({why}); falling back to git push or the slot's origin fetch")
+            else:
+                log(f"{host}/{slot}: sending {sha[:12]} as a {len(bundle)} B bundle")
+    if sha and bundle is None:
         n = objects_to_send(repo, sha, f"{host}:{checkout}", env)
         if n is not None and n > PUSH_MAX_OBJECTS:
             if origin_has(repo, branch_name, sha, env):
@@ -702,7 +786,7 @@ def cmd_push(args) -> int:
                                  f"{PUSH_MAX_OBJECTS}: no common history with the slot). Push {branch_name} to origin "
                                  f"and run `loop push {branch_name}` so the slot fetches it, or set "
                                  f"LOOP_PUSH_MAX_OBJECTS")
-    if sha:
+    if sha and bundle is None:
         try:
             res = run_group(["git", "-C", str(repo), "push", "--force", "--no-verify", "--quiet",
                              f"{host}:{checkout}", f"{sha}:refs/loop/incoming"], env=env, timeout=PUSH_TIMEOUT_S)
@@ -717,6 +801,12 @@ def cmd_push(args) -> int:
     phases["send"] = round(time.monotonic() - t, 2)
     op = ["apply", "--slot", slot, "--branch", branch_name or ""]
     op += ["--sha", sha] if sha else ["--fetch", fetch_ref] + (["--want-sha", want_sha] if want_sha else [])
+    if bundle is not None:
+        # The bundle rides on the apply call's stdin. Should the slot not take it (a base it has since lost), it
+        # fetches a branch from origin instead and says so; a working-tree snapshot (--diff) is on no branch there.
+        op.append("--bundle-stdin")
+        if branch_name and branch_name != "HEAD" and not args.diff:
+            op += ["--fallback-fetch", branch_name]
     if args.rebuild or args.bundle:
         op.append("--rebuild")
     if args.background:
@@ -728,7 +818,8 @@ def cmd_push(args) -> int:
     if getattr(args, "owner", None):
         op += ["--owner", args.owner]
     log(f"{host}/{slot}: applying {(sha or fetch_ref)[:12]} ({branch_name})")
-    res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600)
+    res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600,
+                 stdin=base64.b64encode(bundle).decode() if bundle is not None else None)
     out = apply_result(res)
     if res.returncode == EXIT_CLEAN:
         out["needs_clean"] = True
@@ -2628,6 +2719,15 @@ def remote_setup(args) -> int:
         phases["checkout"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
         need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
+        if need_build:
+            try:
+                require_disk_room(p, state, phases, owner="setup")
+            except DiskAdmissionRefused as e:
+                state["last"] = {"ok": False, "error": str(e), "ts": time.time(), "owner": "setup"}
+                state["setup"] = {"phases": phases, "ts": time.time()}
+                print(json.dumps({"slot": args.slot, "ok": False, "error": str(e), "phases": phases,
+                                  "state": state}))
+                return 1
         resolve_daemons(p, state, overlap=CARGO_OVERLAP and need_build)
         phases["daemons"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
@@ -2673,12 +2773,14 @@ def snapshot_base(p, state) -> None:
     if not seat_bytes or seat_bytes > SNAPSHOT_CAP_GB * GIB:
         log(f"snapshot skipped for {seat}: size unknown or above {SNAPSHOT_CAP_GB:g} GiB")
         return
-    # A base is replaceable. Retire the previous clone before placing the next one, while Busy holds the slot.
-    for old in snaps.glob(f"base-{seat.name}-*"):
-        drop(old, "superseded base snapshot", [])
-        if old.exists():
-            return
     if clone_derived_data(seat, target):
+        # Keep the old clone until the replacement has been staged. A low-disk refusal or a failed APFS clone must
+        # leave one usable base behind for the next setup.
+        for old in snaps.glob(f"base-{seat.name}-*"):
+            if old != target:
+                drop(old, "superseded base snapshot", [])
+                if old.exists():
+                    return
         state["base_snapshot"] = str(target)
 
 
@@ -2686,6 +2788,13 @@ def clone_derived_data(source: Path, target: Path) -> bool:
     # The slot lock protects both callers. If a process died midway, reuse its staging slot.
     staged = target.parent / ".derived-data-stage"
     try:
+        source_bytes = tree_bytes(source, require_complete=True)
+        free = free_gb(target.parent)
+        required = DISK_FLOOR_GB + source_bytes / GIB
+        if source_bytes and free < required:
+            log(f"could not clone DerivedData from {source}: only {free:.1f} GiB free; "
+                f"needs {required:.1f} GiB to preserve the disk floor")
+            return False
         if staged.exists():
             shutil.rmtree(staged)
         result = run(["cp", "-c", "-R", str(source), str(staged)], check=False, timeout=600)
@@ -2713,6 +2822,28 @@ class CleanBuild(Exception):
     pass
 
 
+class DiskAdmissionRefused(Exception):
+    pass
+
+
+def require_disk_room(p, state, phases: dict, *, owner: str) -> dict:
+    """Trim the current slot while its Busy lock is held, then refuse a build that would start below the floor."""
+    t = time.monotonic()
+    report: list = []
+    trim_slot(p, report)
+    trim_shared([p], report)
+    free = free_gb()
+    result = {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB,
+              "trimmed": report}
+    phases["disk"] = round(time.monotonic() - t, 2)
+    state["disk"] = result
+    if result["low"]:
+        disk_alarm(free, report)
+        raise DiskAdmissionRefused(f"disk admission refused for {owner}: {free:.1f} GiB free, "
+                                   f"under the {DISK_FLOOR_GB:g} GiB floor after trimming")
+    return result
+
+
 def needs_clean(files: list[str]) -> list[str]:
     import fnmatch
     return [f for f in files if any(fnmatch.fnmatch(f, pat) or fnmatch.fnmatch(f.rsplit("/", 1)[-1], pat)
@@ -2720,6 +2851,8 @@ def needs_clean(files: list[str]) -> list[str]:
 
 
 def remote_apply(args) -> int:
+    # Read the pusher's bundle first, before any wait: ssh writes all of stdin before it reads our output.
+    bundle_data = base64.b64decode(sys.stdin.read()) if getattr(args, "bundle_stdin", False) else None
     p = slot_paths(args.slot)
     state = load_state(p)
     if not state.get("ready") and not state.get("app"):
@@ -2771,18 +2904,33 @@ def remote_apply(args) -> int:
             if (waited := time.monotonic() - t_wait) >= 1:
                 phases["wait"] = round(waited, 2)
             t = time.monotonic()
-            if args.fetch:
-                run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin",
-                     f"+{args.fetch}:refs/remotes/origin/{args.fetch}"], timeout=600)
+            fetch, want_sha, sha = args.fetch, args.want_sha, None
+            if bundle_data is not None:
+                sha, why = fetch_bundle(p, bundle_data, args.sha)
                 phases["fetch"] = round(time.monotonic() - t, 2)
-                sha = git(p, "rev-parse", f"refs/remotes/origin/{args.fetch}")
-                if args.want_sha and not sha.startswith(args.want_sha):
+                out["via"] = "bundle"
+                if not sha:
+                    fetch, want_sha = getattr(args, "fallback_fetch", None), args.sha
+                    out["via"], out["bundle_fallback"] = "origin", why
+                    log(f"slot-{args.slot}: the bundle was not taken ({why}); "
+                        + (f"fetching {fetch} from origin" if fetch else "no branch to fetch"))
+                    if not fetch:
+                        raise RuntimeError(f"the pushed bundle was not taken: {why}; push again")
+            if sha:
+                pass
+            elif fetch:
+                run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin",
+                     f"+{fetch}:refs/remotes/origin/{fetch}"], timeout=600)
+                phases["fetch"] = round(time.monotonic() - t, 2)
+                out.setdefault("via", "origin")
+                sha = git(p, "rev-parse", f"refs/remotes/origin/{fetch}")
+                if want_sha and not sha.startswith(want_sha):
                     # The branch moved past the commit the push named: build that commit, never fail. It failed
                     # after the holder's wait instead. An ancestor of the new tip is already here; any other full
                     # SHA is fetched by name.
-                    sha = pinned_commit(p, args.want_sha)
+                    sha = pinned_commit(p, want_sha)
                     if not sha:
-                        raise RuntimeError(f"origin/{args.fetch} moved past {args.want_sha[:12]}, which origin no "
+                        raise RuntimeError(f"origin/{fetch} moved past {want_sha[:12]}, which origin no "
                                            f"longer serves")
             else:
                 sha = args.sha
@@ -2832,6 +2980,7 @@ def remote_apply(args) -> int:
             if web_after:
                 rung = "swift-live"
             if rung == "swift-live":
+                require_disk_room(p, state, phases, owner=owner)
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
                 t = time.monotonic()
                 res = swift_patch(p, state, files)
@@ -2846,6 +2995,7 @@ def remote_apply(args) -> int:
                     rung = "web-live"
                     out["rung"] = "swift-web-live"
             if rung == "rust-swap":
+                require_disk_room(p, state, phases, owner=owner)
                 state["daemons"] = "local"
                 secs = cargo_build(p, state)
                 phases["cargo"] = secs if secs is not None else 0.0
@@ -2871,6 +3021,7 @@ def remote_apply(args) -> int:
                     if web_after:
                         rung = "swift-web-live"
             if rung == "rebuild":
+                require_disk_room(p, state, phases, owner=owner)
                 t = time.monotonic()
                 resolve_daemons(p, state, overlap=CARGO_OVERLAP)
                 phases["daemons"] = round(time.monotonic() - t, 2)
@@ -2899,6 +3050,9 @@ def remote_apply(args) -> int:
             out["app_path"] = state.get("app")
         except CleanBuild:
             pass
+        except DiskAdmissionRefused as e:
+            out["disk_refused"] = True
+            out["error"] = str(e)
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
             out["error"] = str(e)[-2000:]
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
@@ -2988,6 +3142,10 @@ def install_keep_warm() -> None:
 # every 10 minutes, each retry adding incremental sessions. keep-warm runs `trim_disk` first, every 10 minutes,
 # and builds nothing while the volume is under the floor.
 GIB = 1 << 30
+# A speculative background build must not take a Mac under the fleet's free-disk floor: keep-warm filled a host from 39
+# to 11.8 GiB free in about an hour (stopped at the old half-of-20 = 10 GiB bound, six times in 12 h). It starts above
+# DISK_FLOOR_GB and stops at the fleet floor, so one build can take only the gap between them.
+FLEET_FLOOR_GB = float(os.environ.get("LOOP_FLEET_FLOOR_GB") or 30)
 DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
 CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
 CARGO_STALE_H = float(os.environ.get("LOOP_CARGO_STALE_H", "6"))
@@ -3005,15 +3163,15 @@ SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 # The floor gates only the start of a keep-warm build; one build can then grow the slot by tens of GiB, and a
 # disk cleaner cannot reclaim units the build holds open. While it runs, keep-warm's own build stops when the
-# volume falls under this bound (default half the floor).
-DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or DISK_FLOOR_GB / 2)
+# volume falls under this bound (default half the floor, never under the fleet floor).
+DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or max(DISK_FLOOR_GB / 2, FLEET_FLOOR_GB))
 
 
 def apply_size_bounds() -> None:
     """Re-read the disk bounds after setup --size changed the environment in this same run."""
     global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H, DISK_STOP_GB
     DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
-    DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or DISK_FLOOR_GB / 2)
+    DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or max(DISK_FLOOR_GB / 2, FLEET_FLOOR_GB))
     CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
     CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
     SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
@@ -3144,6 +3302,73 @@ def entry_bytes(path: Path) -> int:
     return total
 
 
+RCGU_STALE_S = 900
+
+
+def prune_stale_objects(prof: Path, report: list) -> int:
+    """Drop codegen objects (`<crate>-<hash>.<cgu>.rcgu.o`) older builds of a unit left in deps/. macOS keeps debug
+    info unpacked, so each incremental rebuild of a local crate writes new objects under the same unit hash and never
+    removes the old ones; touch_live_units marks a live unit by hash, so every stale object of it read as live too and
+    budget_profile could free nothing (a slot Mac 2026-12-13: try/deps 24.4 GiB, 19.0 GiB of .rcgu.o in 168171 files,
+    16.6 GiB of them stale). Birth time survives the live mark's utime: an object born more than RCGU_STALE_S before
+    the unit's newest rlib/rmeta/binary, with no hard link left in incremental/, is from an older build and no link
+    reads it. Skipped while a cargo build holds
+    the profile lock, and where the filesystem reports no birth time. Returns the bytes freed."""
+    deps = prof / "deps"
+    if not deps.is_dir():
+        return 0
+    try:
+        lock = os.open(prof / ".cargo-lock", os.O_RDWR)
+    except OSError:
+        lock = None
+    try:
+        if lock is not None:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return 0
+        anchors: dict[str, float] = {}
+        objects: list[tuple[str, float, int, int, str]] = []
+        for e in os.scandir(deps):
+            m = re.match(r"^(?:lib)?(.+?-[0-9a-f]{16})(\..*)?$", e.name)
+            if not m:
+                continue
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            born = getattr(st, "st_birthtime", None)
+            if born is None:
+                return 0
+            unit = m.group(1)
+            if e.name.endswith(".rcgu.o"):
+                objects.append((unit, born, st.st_blocks * 512, st.st_nlink, e.path))
+            elif e.name.endswith(".d"):
+                continue
+            else:
+                anchors[unit] = max(anchors.get(unit, 0.0), born)
+        # A current object rustc reused from incremental/ is a hard link (nlink > 1) whose birth time is the build that
+        # first wrote it: never stale. On the slot Mac every old object had nlink 1.
+        stale = [(b, path) for unit, born, b, nlink, path in objects
+                 if nlink == 1 and unit in anchors and born < anchors[unit] - RCGU_STALE_S]
+        if not stale:
+            return 0
+        aside = prof / f".stale-objects-{os.getpid()}"
+        aside.mkdir(exist_ok=True)
+        moved = 0
+        for b, path in stale:
+            try:
+                os.rename(path, aside / os.path.basename(path))
+                moved += b
+            except OSError:
+                continue
+        drop(aside, f"{len(stale)} codegen objects older builds left in deps/", report)
+        return moved
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
 def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     """The loop's own cargo profile (`try`) under a byte budget, least recently written first. Run at the start of
     every cargo build and by keep-warm. LOOP_CARGO_CAP_GB bounds the whole target at 40 GiB and trim_stale_deps
@@ -3159,6 +3384,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     prof = cargo_out(p)
     if cap <= 0 or not prof.is_dir():
         return 0
+    freed_objects = prune_stale_objects(prof, report)
     entries = []
     for sub in PROFILE_CACHES:
         d = prof / sub
@@ -3174,7 +3400,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     total = sum(b for _, _, b in sized) + sum(
         f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
     if total <= cap:
-        return 0
+        return freed_objects
     goal = cap * 0.8
     live = live_since(prof)
     if live is None:
@@ -3229,7 +3455,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
             f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
-    return freed
+    return freed + freed_objects
 
 
 def trim_snapshots(p, report: list) -> None:
@@ -3346,6 +3572,29 @@ class DiskWatch:
         self._thread.join(timeout=5)
 
 
+def trim_slot(p, report: list) -> None:
+    trim_snapshots(p, report)
+    state = load_state(p)
+    build = state.get("build")
+    if build in ("live", "debug"):
+        inactive = p["dd_debug"] if build == "live" else p["dd"]
+        if (inactive.is_dir() and
+                inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
+                not held(inactive)):
+            drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
+    for seat in (p["dd"], p["dd_debug"]):
+        trim_build_db(seat, report)
+    if not held(p["cargo"]):
+        budget_profile(p, report)
+        trim_cargo(p, report)
+
+
+def trim_shared(slots: list, report: list) -> None:
+    trim_cas(report)
+    trim_tree_store(report)
+    trim_tries(slots, report)
+
+
 def trim_disk(slots: list) -> dict:
     report: list = []
     for p in slots:
@@ -3354,23 +3603,8 @@ def trim_disk(slots: list) -> dict:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
-            trim_snapshots(p, report)
-            state = load_state(p)
-            build = state.get("build")
-            if build in ("live", "debug"):
-                inactive = p["dd_debug"] if build == "live" else p["dd"]
-                if (inactive.is_dir() and
-                        inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
-                        not held(inactive)):
-                    drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
-            for seat in (p["dd"], p["dd_debug"]):
-                trim_build_db(seat, report)
-            if not held(p["cargo"]):
-                budget_profile(p, report)
-                trim_cargo(p, report)
-    trim_cas(report)
-    trim_tree_store(report)
-    trim_tries(slots, report)
+            trim_slot(p, report)
+    trim_shared(slots, report)
     free = free_gb()
     if free < DISK_FLOOR_GB:
         disk_alarm(free, report)
@@ -3554,6 +3788,9 @@ def remote_keep_warm(args) -> int:
         own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh") or \
             str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
+        # A built app a disk prune removed is rebuilt now: no idle gate, no gap, and refresh_slot's "at latest-ish"
+        # (built_sha unchanged) does not apply, since the sha is built but its product is not there.
+        forced = forced or bool(product_missing(state))
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
             continue
@@ -3633,7 +3870,7 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
     slot = state["slot"]
     target = resolve_target(p, exact_tip)
     sha = target["sha"]
-    if not sha or sha == state.get("built_sha"):
+    if not sha or (sha == state.get("built_sha") and not product_missing(state)):
         return {"slot": slot, "skipped": "at latest-ish", **target}
     # A target that already failed here fails again: retrying it every 10 minutes only adds incremental sessions.
     # An asked-for `refresh` tries again.
@@ -3741,10 +3978,20 @@ def capture_refusal() -> str | None:
     return module.capture_refusal()
 
 
+def product_missing(state: dict) -> str | None:
+    """The slot's built app path when its file is gone (a disk prune of DerivedData took it; a disk prune
+    left slots reading `free` and every lease died in `side-instance make`: no app at ...),
+    else None. A slot never built, or one whose app path is unknown, is not read as missing."""
+    app = state.get("app")
+    return str(app) if state.get("ready") and app and not Path(str(app)).exists() else None
+
+
 def slot_unmet(p, state: dict) -> list[str]:
     """What a lease of this slot needs and this Mac lacks. A ready slot with any reads `unhealthy` in status, never
     free, and `lease` refuses it before taking the lease or building (exit 4: the caller tries the next slot)."""
     unmet = []
+    if gone := product_missing(state):
+        unmet.append(f"built app is gone ({gone}); keep-warm rebuilds it")
     if not (p["checkout"] / "scripts/cmux-next/side-instance.sh").is_file():
         unmet.append(f"no scripts/cmux-next/side-instance.sh in {p['checkout']}")
     try:
@@ -4010,6 +4257,12 @@ def _remote_lease(args, claimed: dict) -> int:
         applied = {"ok": False, "error": f"apply exited {code}"}
     out["apply"] = applied
     out["rung"] = applied.get("rung")
+    if applied.get("disk_refused"):
+        drop_initial_lease(p, claimed)
+        out["error"] = applied.get("error") or "disk admission refused"
+        out["lease"] = None
+        print(json.dumps(out))
+        return 1
     state = load_state(p)
     if not applied.get("ok"):
         # The app may still be up from an earlier build: make sure something answers, and say what failed.
@@ -4376,6 +4629,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sha")
     s.add_argument("--fetch")
     s.add_argument("--want-sha")
+    s.add_argument("--bundle-stdin", action="store_true", help="the new commits come as a base64 git bundle on stdin")
+    s.add_argument("--fallback-fetch", help="the branch to fetch from origin when the bundle is not taken")
     s.add_argument("--branch")
     s.add_argument("--rebuild", action="store_true")
     s.add_argument("--background", action="store_true")
@@ -4435,8 +4690,29 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+SHIPPED_COPY = re.compile(r"^loop-[0-9a-f]{16}\.py$")
+
+
+def refresh_stable_from_shipped(args, script: Path | None = None) -> str | None:
+    """A remote op run from a caller's shipped copy (loop-HASH.py) also refreshes the keep-warm agent's loop.py.
+    Only keep-warm called refresh_stable_script, so a Mac whose loop.py predates that function never ran it: its
+    agent kept the 2026-12-12 09:24 copy, without budget_profile's keep-newest pass, and the slot's cargo try/ sat at
+    25.8 GiB over a 6 GiB budget, every tick logging "kept" while the volume was 20 GiB free (a slot Mac, 2026-12-13).
+    Every lease and push runs a shipped copy, so the next one fixes it. Never fails the op."""
+    script = script or SCRIPT
+    if getattr(args, "verb", None) != "remote" or not SHIPPED_COPY.match(script.name):
+        return None
+    try:
+        return refresh_stable_script()
+    except Exception as e:  # noqa: BLE001 - the op the caller asked for still runs
+        log(f"stable loop.py refresh failed: {e}")
+        return None
+
+
 def main() -> int:
     args = build_parser().parse_args()
+    if refreshed := refresh_stable_from_shipped(args):
+        log(refreshed)
     try:
         return args.fn(args)
     except SlotBusy as e:

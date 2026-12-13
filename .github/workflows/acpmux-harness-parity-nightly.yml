@@ -20,6 +20,7 @@ on:
       - scripts/measure/acpmux-overhead-budgets.json
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/fleet-client/action.yml
+      - .github/actions/ci-infra-lay/action.yml
   workflow_dispatch:
     inputs:
       n:
@@ -63,10 +64,17 @@ jobs:
           sparse-checkout: |
             /.gitmodules
             /.github/actions/fleet-client/
+            /.github/actions/ci-infra-lay/
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
             /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci in this job (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
 
       - uses: ./.github/actions/fleet-client
         with:
@@ -118,6 +126,7 @@ jobs:
               --script scripts/measure/acpmux-overhead.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
               --key "acpmux-harness-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt" \
               --arg="n=$N" --arg="harness=$HARNESS" \
+              --artifact .build/acpmux-overhead/report.txt \
               --timeout 5400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
             if [[ "$status" != 0 ]] && grep -q 'cancelled on no worker: sweep' "$out/step.log"; then
               tip="$(gh api repos/manaflow-ai/cmux/commits/feat-cmux-next --jq .sha 2>/dev/null || true)"

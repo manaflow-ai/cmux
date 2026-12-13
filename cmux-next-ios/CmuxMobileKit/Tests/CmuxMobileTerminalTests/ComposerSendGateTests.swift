@@ -23,6 +23,21 @@ import Testing
         #expect(!TerminalConnectionState.offline(mac: nil).showsProgress)
         #expect(TerminalConnectionState.reattaching(mac: nil).showsProgress)
     }
+
+    /// Aziz, 2026-12-12: the notice sat over a terminal that had been working for 6 minutes.
+    /// It is true until the terminal answers the person's next key; after that it reads as
+    /// "still broken".
+    @Test func theDroppedKeysNoticeGoesOnceTypedKeysArrive() {
+        #expect(TerminalConnectionState.noticeAfterInputSent(TerminalConnectionState.inputNotSentNotice) == nil)
+        // Nothing said: nothing to clear.
+        #expect(TerminalConnectionState.noticeAfterInputSent(nil) == nil)
+        // A composer send that did not go is about the composer's own text: typing into the
+        // terminal does not take it back.
+        let composer = TerminalConnectionState.composerSendNotSentNotice
+        #expect(TerminalConnectionState.noticeAfterInputSent(composer) == composer)
+        let offline = TerminalConnectionState.offline(mac: "mini").composerNotSentNotice
+        #expect(TerminalConnectionState.noticeAfterInputSent(offline) == offline)
+    }
 }
 
 #if os(iOS)
@@ -52,6 +67,35 @@ import Foundation
         #expect(model.composerNotice == nil, "a blip says nothing")
         model.ingest(.inputNotSent(bytes: 10))
         #expect(model.composerText == "make test")
+        #expect(model.composerNotice == TerminalConnectionState.inputNotSentNotice)
+    }
+
+    /// The notice outlives the link's return (the person must still learn keys were lost) and
+    /// goes when the next key typed into this terminal reaches the Mac.
+    @Test func theDroppedKeysNoticeStaysUntilATypedKeyArrives() {
+        let model = TerminalModel(session: StubSession(), artifactSource: MockArtifactSource(), title: "a")
+        let other = TerminalModel(session: StubSession(), artifactSource: MockArtifactSource(), title: "b")
+        for terminal in [model, other] {
+            terminal.ingest(.connection(.attached))
+            terminal.ingest(.connection(.reattaching(mac: "mini")))
+            terminal.ingest(.inputNotSent(bytes: 2))
+            #expect(terminal.composerNotice == TerminalConnectionState.inputNotSentNotice)
+        }
+        // The link is back and the program prints: still said.
+        model.ingest(.connection(.attached))
+        model.ingest(.output(Data("$ ".utf8)))
+        #expect(model.composerNotice == TerminalConnectionState.inputNotSentNotice)
+        // Another terminal's key arrives: this one's notice stays.
+        other.ingest(.connection(.attached))
+        other.ingest(.inputSent(bytes: 1))
+        #expect(other.composerNotice == nil)
+        #expect(model.composerNotice == TerminalConnectionState.inputNotSentNotice)
+        // This terminal's next key arrives: gone.
+        model.ingest(.inputSent(bytes: 1))
+        #expect(model.composerNotice == nil)
+        // Keys lost again: said again.
+        model.ingest(.connection(.reattaching(mac: "mini")))
+        model.ingest(.inputNotSent(bytes: 3))
         #expect(model.composerNotice == TerminalConnectionState.inputNotSentNotice)
     }
 

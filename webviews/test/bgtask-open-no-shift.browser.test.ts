@@ -24,93 +24,93 @@ import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
-const PAGE = "/__bgtask-open-no-shift.html";
-const HARNESS = "/__bgtask-open-no-shift.harness.js";
-const RUNS = Number(process.env.BGTASK_SHIFT_RUNS ?? 5);
-/// Set to report without asserting (the before half of the PR's numbers, run on the base's files).
-const REPORT_ONLY = process.env.BGTASK_SHIFT_REPORT_ONLY === "1";
-
-/// One note in a chat-wide column, a row under it, and a registry that answers when told.
-const HARNESS_SOURCE = `
-import { createElement as h } from "react";
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
-import { BackgroundTaskNote } from "/src/agent-session/acpmux/conversation/BackgroundTaskNote.tsx";
-import { BackgroundTaskOutputContext } from "/src/agent-session/acpmux/conversation/backgroundTaskOutput.ts";
-import "/src/pages/shared/desktop.css";
-import "/src/agent-session/shared/styles.css";
-import "/src/agent-session/acpmux/styles.css";
-import "/src/agent-session/acpmux/conversation/conversation.css";
-
-const root = document.getElementById("root");
-document.body.style.margin = "0";
-Object.assign(root.style, { width: "760px", padding: "16px" });
-const view = createRoot(root);
-let run = 0;
-let answer;
-const bytes = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
-window.__bg = {
-  show({ lines, exitKnown }) {
-    run += 1;
-    const id = "bg-" + run;
-    const output = Array.from({ length: lines }, (_, i) => "line " + (i + 1) + " of what the task printed").join("\\n") + "\\n";
-    let release;
-    const held = new Promise((resolve) => (release = resolve));
-    answer = () => release();
-    const reader = {
-      sessionId: "s-" + run,
-      source: {
-        listProcesses: async () => {
-          await held;
-          return { processes: [{ id: "p-" + run, toolCallId: id, harness: "claude", state: "exited", exitCode: 2 }] };
-        },
-        tailProcess: async () => ({ data: bytes(output), fromByte: 0 }),
-      },
-    };
-    const task = {
-      toolCallId: id,
-      command: "",
-      state: "failed",
-      summary: 'Background command "until ssh host grep -q done /tmp/log; do sleep 15; done; ssh host tail -40 /tmp/log" failed with exit code 2',
-      ...(exitKnown ? { exitCode: 2 } : {}),
-    };
-    // Committed before show() returns, so the click that follows finds this run's note.
-    flushSync(() => view.render(
-      h("div", { className: "acpmux-scroll", style: { overflow: "visible" } },
-        h("div", { key: id, className: "cv-turn" },
-          h(BackgroundTaskOutputContext.Provider, { value: reader }, h(BackgroundTaskNote, { task })),
-          h("p", { className: "next-row", style: { margin: "8px 0", height: "40px" } }, "The reply under the call."),
-        ),
-      ),
-    ));
-  },
-  answer() {
-    answer?.();
-  },
-};
-`;
-
-const harnessPlugin = (): Plugin => ({
-  name: "bgtask-open-no-shift-harness",
-  resolveId: (id) => (id === HARNESS ? HARNESS : undefined),
-  load: (id) => (id === HARNESS ? HARNESS_SOURCE : undefined),
-  configureServer(server) {
-    server.middlewares.use(async (request, response, next) => {
-      if (request.url?.split("?")[0] !== PAGE) return next();
-      const html = await server.transformIndexHtml(
-        PAGE,
-        `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>bgtask open no shift</title></head>` +
-          `<body><div id="root"></div><script type="module" src="${HARNESS}"></script></body></html>`,
-      );
-      response.setHeader("Content-Type", "text/html");
-      response.end(html);
-    });
-  },
-});
-
-type Frame = { next: number; foot: number; card: number; exit: number };
-
 await requireBrowserLane("bgtask-open-no-shift.browser.test.ts", async () => {
+  const PAGE = "/__bgtask-open-no-shift.html";
+  const HARNESS = "/__bgtask-open-no-shift.harness.js";
+  const RUNS = Number(process.env.BGTASK_SHIFT_RUNS ?? 5);
+  /// Set to report without asserting (the before half of the PR's numbers, run on the base's files).
+  const REPORT_ONLY = process.env.BGTASK_SHIFT_REPORT_ONLY === "1";
+
+  /// One note in a chat-wide column, a row under it, and a registry that answers when told.
+  const HARNESS_SOURCE = `
+  import { createElement as h } from "react";
+  import { flushSync } from "react-dom";
+  import { createRoot } from "react-dom/client";
+  import { BackgroundTaskNote } from "/src/agent-session/acpmux/conversation/BackgroundTaskNote.tsx";
+  import { BackgroundTaskOutputContext } from "/src/agent-session/acpmux/conversation/backgroundTaskOutput.ts";
+  import "/src/pages/shared/desktop.css";
+  import "/src/agent-session/shared/styles.css";
+  import "/src/agent-session/acpmux/styles.css";
+  import "/src/agent-session/acpmux/conversation/conversation.css";
+
+  const root = document.getElementById("root");
+  document.body.style.margin = "0";
+  Object.assign(root.style, { width: "760px", padding: "16px" });
+  const view = createRoot(root);
+  let run = 0;
+  let answer;
+  const bytes = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+  window.__bg = {
+    show({ lines, exitKnown }) {
+      run += 1;
+      const id = "bg-" + run;
+      const output = Array.from({ length: lines }, (_, i) => "line " + (i + 1) + " of what the task printed").join("\\n") + "\\n";
+      let release;
+      const held = new Promise((resolve) => (release = resolve));
+      answer = () => release();
+      const reader = {
+        sessionId: "s-" + run,
+        source: {
+          listProcesses: async () => {
+            await held;
+            return { processes: [{ id: "p-" + run, toolCallId: id, harness: "claude", state: "exited", exitCode: 2 }] };
+          },
+          tailProcess: async () => ({ data: bytes(output), fromByte: 0 }),
+        },
+      };
+      const task = {
+        toolCallId: id,
+        command: "",
+        state: "failed",
+        summary: 'Background command "until ssh host grep -q done /tmp/log; do sleep 15; done; ssh host tail -40 /tmp/log" failed with exit code 2',
+        ...(exitKnown ? { exitCode: 2 } : {}),
+      };
+      // Committed before show() returns, so the click that follows finds this run's note.
+      flushSync(() => view.render(
+        h("div", { className: "acpmux-scroll", style: { overflow: "visible" } },
+          h("div", { key: id, className: "cv-turn" },
+            h(BackgroundTaskOutputContext.Provider, { value: reader }, h(BackgroundTaskNote, { task })),
+            h("p", { className: "next-row", style: { margin: "8px 0", height: "40px" } }, "The reply under the call."),
+          ),
+        ),
+      ));
+    },
+    answer() {
+      answer?.();
+    },
+  };
+  `;
+
+  const harnessPlugin = (): Plugin => ({
+    name: "bgtask-open-no-shift-harness",
+    resolveId: (id) => (id === HARNESS ? HARNESS : undefined),
+    load: (id) => (id === HARNESS ? HARNESS_SOURCE : undefined),
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        if (request.url?.split("?")[0] !== PAGE) return next();
+        const html = await server.transformIndexHtml(
+          PAGE,
+          `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>bgtask open no shift</title></head>` +
+            `<body><div id="root"></div><script type="module" src="${HARNESS}"></script></body></html>`,
+        );
+        response.setHeader("Content-Type", "text/html");
+        response.end(html);
+      });
+    },
+  });
+
+  type Frame = { next: number; foot: number; card: number; exit: number };
+
   setDefaultTimeout(120_000);
   const engines: [string, BrowserType][] = [];
   for (const engine of [
