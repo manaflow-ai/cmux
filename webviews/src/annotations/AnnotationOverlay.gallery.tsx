@@ -20,7 +20,7 @@ type Sample = {
   word: string;
   attachments?: readonly OverlayAttachment[];
 };
-type Props = { editing?: "create" | "edit"; comment?: string; files?: boolean; scroll?: boolean };
+type Props = { editing?: "create" | "edit"; comment?: string; files?: boolean; scroll?: boolean; above?: boolean };
 
 // A 16 px grey PNG and a log file: the chips a comment's files draw.
 const FILES: OverlayAttachment[] = [
@@ -58,14 +58,16 @@ const EARLIER = [
 const TEXT =
   "Retry uploads three times, then give up and show the error. The client reads the limit from its config, so a slow network can raise it without a new build.";
 
-function OverlayStage({ editing, comment, files, scroll }: Props) {
+function OverlayStage({ editing, comment, files, scroll, above }: Props) {
   const root = useRef<HTMLParagraphElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [samples, setSamples] = useState<Sample[]>([
     { id: "a1", word: "three times", number: 1, annotation: "Take this from config." },
     { id: "a2", word: "without a new build", number: 2, annotation: comment, attachments: files ? FILES : undefined },
   ]);
-  const [open, setOpen] = useState<OverlayEditing | undefined>(editing ? { id: "a2", mode: editing } : undefined);
+  const [open, setOpen] = useState<OverlayEditing | undefined>(
+    editing ? { id: above ? "a1" : "a2", mode: editing } : undefined,
+  );
   const surface: AnnotationSurface<Sample, OverlayCandidate> = {
     candidate: () => undefined,
     range: (doc, sample) => {
@@ -106,11 +108,11 @@ function OverlayStage({ editing, comment, files, scroll }: Props) {
       style={{
         display: "flex",
         flexDirection: "column",
-        justifyContent: scroll ? "flex-start" : "flex-end",
+        justifyContent: scroll || above ? "flex-start" : "flex-end",
         overflowY: scroll ? "auto" : undefined,
         boxSizing: "border-box",
         height: scroll ? "100vh" : "100%",
-        padding: "32px",
+        padding: above ? "96px 32px 32px" : "32px",
         font: "var(--text-content)/var(--text-content--line-height) -apple-system, sans-serif",
         color: "var(--agent-text)",
       }}
@@ -159,6 +161,10 @@ export default componentEntry<Props>({
     "editor-scroll": {
       props: { editing: "create", comment: "Follows the words.", scroll: true },
       note: "The comment editor open in a scrolling reply list: scroll it (the capture sets scrollTop) and the marker and the editor stay on their words.",
+    },
+    "editor-above": {
+      props: { editing: "create", comment: "Take it from config.", above: true },
+      note: "Free space above the words: the comment editor sits 8 px above the marked words, as designed.",
     },
     "editor-edit-files": {
       props: { editing: "edit", comment: "Say which config key.", files: true },

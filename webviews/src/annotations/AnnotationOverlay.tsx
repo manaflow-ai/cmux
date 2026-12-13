@@ -15,6 +15,7 @@ import { Icon } from "../agent-session/acpmux/icons/Icon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
+import { coversText, markerSpot, textLines } from "./markerClearance";
 import "./annotations.css";
 import "../theme/annotationEditor.css";
 
@@ -152,54 +153,6 @@ function anchorable(doc: Document, scroller: Element | null | undefined): Elemen
   return box;
 }
 
-/** Every line of text under `root`, as client rects (text nodes only: an element's own box is not text). */
-function textLines(root: Element): DOMRect[] {
-  const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const probe = doc.createRange();
-  const out: DOMRect[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.nodeValue?.trim()) continue;
-    probe.selectNodeContents(node);
-    for (const rect of Array.from(probe.getClientRects())) if (rect.width > 0 && rect.height > 0) out.push(rect);
-  }
-  return out;
-}
-
-/** A marker sits on its words' last line and rises into the line above it, in this paragraph or the one
- *  before. Where that line has text under the marker, the marker moves right of the text instead of
- *  covering its glyphs; with no room to the right it stays at the words' end. `y` is the marker's centre,
- *  `limit` the most x a marker may have. */
-function clearOfLineAbove(lines: readonly DOMRect[], y: number, x: number, limit: number): number {
-  let next = x;
-  for (let pass = 0; pass <= lines.length; pass++) {
-    // The marker's bottom edge is its words' line top, so that line itself never matches.
-    const hit = lines.find(
-      (rect) =>
-        rect.top < y + HALF - 1 && rect.bottom > y - HALF + 1 && rect.left < next + HALF && rect.right > next - HALF,
-    );
-    if (!hit) return next > limit ? x : next;
-    next = hit.right + HALF + 2;
-  }
-  return x;
-}
-
-/** Whether the editor's one-line slot at `top` would sit on text other than the words themselves. Read once,
- *  as the editor opens; layout only, no listener. */
-function coversText<A extends OverlayAnnotation>(
-  doc: Document,
-  surface: AnnotationSurface<A, OverlayCandidate>,
-  marker: { range: Range },
-  left: number,
-  top: number,
-  height: number,
-): boolean {
-  const root = anchorable(doc, surface.scroller?.(doc, marker.range.startContainer)) ?? doc.body;
-  return textLines(root).some(
-    (rect) => rect.left < left + EDITOR_WIDTH && rect.right > left && rect.top < top + height && rect.bottom > top,
-  );
-}
-
 function placeMarkers<A extends OverlayAnnotation>(
   doc: Document,
   annotations: readonly A[],
@@ -227,7 +180,8 @@ function placeMarkers<A extends OverlayAnnotation>(
       const end = Math.min(right - HALF, Math.max(...rects.map((rect) => rect.right)));
       let lines = texts.get(scroller);
       if (!lines) texts.set(scroller, (lines = textLines(scroller)));
-      const x = clearOfLineAbove(lines, top, end, right - HALF);
+      const spot = markerSpot(lines, rects, end, right - HALF);
+      const x = spot.x;
       const shown = inBand && top >= clip.top && top <= clip.bottom;
       const origin = {
         x: box.left + scroller.clientLeft - scroller.scrollLeft,
@@ -237,7 +191,7 @@ function placeMarkers<A extends OverlayAnnotation>(
         id: annotation.id,
         number: annotation.number ?? index + 1,
         x,
-        y: top,
+        y: spot.y,
         selection: unionOf(rects),
         range,
         shown,
@@ -818,7 +772,12 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     placedOnce.current?.below ??
     (spanBottom + GAP + oneLine <= clip.bottom - GAP &&
       (spanTop - GAP - oneLine < clip.top + GAP ||
-        coversText(doc, surface, marker, left, spanTop - GAP - oneLine, oneLine)));
+        coversText(textLines(anchorable(doc, surface.scroller?.(doc, marker.range.startContainer)) ?? doc.body), {
+          left,
+          right: left + EDITOR_WIDTH,
+          top: spanTop - GAP - oneLine,
+          bottom: spanTop - GAP,
+        })));
   const free = below ? spanBottom + GAP : spanTop - GAP - height;
   const nudge =
     placedOnce.current?.nudge ?? Math.max(clip.top + GAP, Math.min(free, clip.bottom - GAP - height)) - free;

@@ -35,7 +35,9 @@
       "width": 640,
       "height": 320,
       "deviceScaleFactor": 2,
-      "arms": { "default": "" }
+      "arms": {
+        "default": ""
+      }
     },
     {
       "name": "annotation-markers",
@@ -56,7 +58,9 @@
       "width": 640,
       "height": 420,
       "deviceScaleFactor": 2,
-      "arms": { "default": "" }
+      "arms": {
+        "default": ""
+      }
     },
     {
       "name": "annotation-scroll-60",
@@ -66,7 +70,9 @@
       "height": 420,
       "deviceScaleFactor": 2,
       "setup": "document.querySelector('[data-annotation-scroller]').scrollTop = 60",
-      "arms": { "default": "" }
+      "arms": {
+        "default": ""
+      }
     },
     {
       "name": "annotation-scroll-120",
@@ -76,7 +82,20 @@
       "height": 420,
       "deviceScaleFactor": 2,
       "setup": "document.querySelector('[data-annotation-scroller]').scrollTop = 120",
-      "arms": { "default": "" }
+      "arms": {
+        "default": ""
+      }
+    },
+    {
+      "name": "annotation-editor-above",
+      "entry": "annotations.overlay",
+      "variant": "editor-above",
+      "width": 640,
+      "height": 320,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "default": ""
+      }
     }
   ]
 }
