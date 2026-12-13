@@ -471,6 +471,19 @@ def tail(text, most: int = 400) -> str:
     return " ".join((text or "").split())[-most:]
 
 
+def error_excerpt(text, most: int = 500) -> str:
+    """Keep the error's identifying prefix and its final stderr tail in bounded receipts and notices."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    compact = " ".join((text or "").split())
+    if len(compact) <= most:
+        return compact
+    marker = " … "
+    head = min(160, max(1, (most - len(marker)) // 2))
+    tail_length = most - len(marker) - head
+    return f"{compact[:head]}{marker}{compact[-tail_length:]}"
+
+
 def pixel_diff(before: Path, after: Path) -> dict | None:
     """Changed pixels between two shots: {"changed_px", "pct", "bbox"} (bbox: left, top, right, bottom), or
     {"size"} when the sizes differ; None without Pillow or for an unreadable PNG. A lane that cannot open the
@@ -2148,7 +2161,7 @@ class Worker:
     def refuse(self, req: dict, why: str, received: float | None = None) -> dict:
         """REQ's receipt with WHY and no look: nothing fetched, nothing shot."""
         receipt = self.new_receipt(req)
-        receipt["error"] = why[:500]
+        receipt["error"] = error_excerpt(why)
         receipt["stages"] = {"queue": round(time.monotonic() - received, 3) if received is not None else 0.0}
         self.write_receipt(receipt)
         log(f"{req.get('head_sha', '')[:12]}: {receipt['error']}")
@@ -2181,7 +2194,7 @@ class Worker:
         try:
             self._look(req, receipt, stages)
         except LookError as err:
-            receipt["error"] = str(err)[:500]
+            receipt["error"] = error_excerpt(str(err))
             log(f"{req.get('head_sha', '')[:12]}: {receipt['error']}")
             if isinstance(err, NoShotError) and PUSHER_ERROR in receipt["error"]:
                 self.post_error(req, receipt)
@@ -2294,7 +2307,7 @@ class Worker:
         if planned["needs_build"]:
             errors.append(needs_build_reason(planned))  # last: the 500-character error keeps the web side's why
         if errors:
-            receipt["error"] = "; ".join(errors)[:500]
+            receipt["error"] = error_excerpt("; ".join(errors))
         if not any(s.get("before") and s.get("after") for s in scenes):
             raise NoShotError(receipt.get("error") or "no scene was shot")
         with stages("send"):
@@ -2329,11 +2342,11 @@ class Worker:
                 if shot:
                     receipt["swift_posted_at"] = utc_now()
                 if run.error:
-                    receipt["error"] = "; ".join(x for x in (f"swift: {run.error}", receipt.get("error")) if x)[:500]
+                    receipt["error"] = error_excerpt("; ".join(x for x in (f"swift: {run.error}", receipt.get("error")) if x))
                 receipt["swift_sent_to"] = sent
         except LookError as err:
             with self.receipt_lock:
-                receipt["error"] = "; ".join(x for x in (receipt.get("error"), f"swift follow-up: {err}") if x)[:500]
+                receipt["error"] = error_excerpt("; ".join(x for x in (receipt.get("error"), f"swift follow-up: {err}") if x))
         except Exception as err:
             log(f"{head}: swift follow-up: {type(err).__name__}: {err}")
         self.write_receipt(receipt)
@@ -2384,7 +2397,7 @@ class Worker:
             receipt["sent_to"] = self.send(send_targets(req), text)
             receipt["error_posted_at"] = utc_now()
         except LookError as err:
-            receipt["error"] = f"{receipt['error']}; the error note: {err}"[:500]
+            receipt["error"] = error_excerpt(f"{receipt['error']}; the error note: {err}")
 
     def publish_media(self, req: dict, scenes: list[dict], receipt: dict) -> None:
         """Each changed scene's before and after, onto the push's open PR on pr-media (lane-gh call media), so a
