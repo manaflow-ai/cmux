@@ -522,11 +522,13 @@ class CarGuardsWorkflow(unittest.TestCase):
 
     def test_it_runs_on_ci_runners_only_and_holds_no_secret(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        # The dispatchable workflow fetches the public overlay without a key.
-        overlay = self.workflow()["jobs"][workflow_jobs.CI_INFRA_OVERLAY_JOB]
-        self.assertEqual(overlay.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
-        self.assertIs(overlay["with"]["public"], True)
-        self.assertEqual(set(overlay) - {"if", "uses", "with"}, set(), "the overlay caller runs nothing here")
+        # The dispatchable workflow fetches the public overlay without a key, while it has an overlay job; once its
+        # jobs lay ci-stable themselves (.github/actions/ci-infra-lay, RFD 0284) there is none.
+        overlay = self.workflow()["jobs"].get(workflow_jobs.CI_INFRA_OVERLAY_JOB)
+        if overlay is not None:
+            self.assertEqual(overlay.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+            self.assertIs(overlay["with"]["public"], True)
+            self.assertEqual(set(overlay) - {"if", "uses", "with"}, set(), "the overlay caller runs nothing here")
         here = workflow_jobs.without_ci_infra_overlay(self.workflow())
         self.assertEqual(workflow_jobs.secret_names(here), set())
         for name, job in here["jobs"].items():
