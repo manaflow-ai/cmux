@@ -112,7 +112,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: tools
-          sparse: "scripts/ci\n.github/actions/ci-infra-lay"
+          sparse: |
+            scripts/ci
+            .github/actions/ci-infra-lay
       - name: Checkout this workflow's tools
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -414,7 +416,9 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.sha }}
-          sparse: "scripts/ci\n.github/actions/ci-infra-lay"
+          sparse: |
+            scripts/ci
+            .github/actions/ci-infra-lay
       - name: Checkout this workflow's tools
         if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
