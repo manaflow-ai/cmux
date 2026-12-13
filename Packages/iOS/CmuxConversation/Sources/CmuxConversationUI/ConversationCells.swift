@@ -136,10 +136,6 @@ final class MessageCell: UICollectionViewCell {
         // (stack samples of a status-bar tap, 2026-12-10: 8 to 22 ms of a
         // 28 to 48 ms frame in CoreGraphics' glyph drawing on the main thread).
         textLabel.layer.drawsAsynchronously = true
-        // While the transcript moves, a frame that shows a screen of new rows
-        // draws the text of two and of what fits in half the frame; the rest
-        // is drawn in the next (`ConversationTextDrawBudget`).
-        textLabel.drawPacer = .shared
         footerLabel.font = ConversationTheme.footerFont
         footerLabel.textColor = ConversationTheme.timestampText
         footerLabel.textAlignment = .right

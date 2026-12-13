@@ -148,9 +148,6 @@ public struct ChiefBenchPhase: Codable, Sendable {
 
     // Memory.
     public var memoryStartMB = 0.0
-    /// Rows whose text was drawn a display frame or more after the row was shown: the frame
-    /// that showed them had no time left for it (`ConversationTextDrawBudget`).
-    public var textDrawsPutOff = 0
     public var memoryPeakMB = 0.0
     public var memoryEndMB = 0.0
     /// Messages in the store's window, rows built from them, measured layouts, and messages the
@@ -270,7 +267,6 @@ final class ChiefBenchRecorder {
         if open != nil { _ = end() }
         var phase = ChiefBenchPhase(name: name, still: still)
         phase.memoryStartMB = Self.footprintMB()
-        phase.textDrawsPutOff = ConversationViewController.benchTextDrawsPutOff
         phase.memoryPeakMB = phase.memoryStartMB
         open = Open(phase: phase, traced: traced)
         trace = []
@@ -312,7 +308,6 @@ final class ChiefBenchRecorder {
         }
         phase.sectionsMs = sectionSeconds.mapValues { Self.round($0 * 1000) }
         phase.sectionCalls = sectionCalls
-        phase.textDrawsPutOff = ConversationViewController.benchTextDrawsPutOff - phase.textDrawsPutOff
         phase.otherPages = ListApplyProbe.shared.takeCounts()
         phase.otherPageBodies = ChiefBenchPhase.otherPageBodyNames.reduce(0) { $0 + (phase.otherPages[$1] ?? 0) }
         ListApplyProbe.shared.tallying = probeTallied

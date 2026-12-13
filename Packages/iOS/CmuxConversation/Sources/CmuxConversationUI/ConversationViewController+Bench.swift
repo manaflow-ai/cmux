@@ -192,10 +192,6 @@ extension ConversationViewController {
     /// What the transcript holds in memory beside the store's window: measured row layouts.
     public var benchLayoutCount: Int { layoutCache.entryCount }
 
-    /// How many rows' text was put off to a later display frame since launch
-    /// (`ConversationTextDrawBudget`).
-    public static var benchTextDrawsPutOff: Int { ConversationTextDrawPacer.shared.putOffCount }
-
     /// Jumps to the conversation's newest message, as a send does.
     public func benchJumpToNewest() { jumpToNewest() }
 

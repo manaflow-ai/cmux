@@ -2526,10 +2526,6 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // The open's round trip for spare cells is not the reader's scroll.
         if isWarmingCellPools { return }
-        // While the transcript moves, a turn draws the text of two rows and of
-        // what fits in half a frame (`ConversationTextDrawBudget`). The first
-        // placing of a conversation that opens is not movement.
-        if hasPositionedInitially { ConversationTextDrawPacer.shared.transcriptMoved() }
         // The finger drags the keyboard below the safe area, where the guide
         // stops reporting it; the composer follows the finger there.
         if keyboardDragLocation != nil { followKeyboardProgress() }
