@@ -176,7 +176,8 @@ const followers = new WeakMap<HTMLElement, { live: () => void; stop: () => void 
 function followShownPrompt(view: Window, doc: Document, field: HTMLElement, copy: HTMLElement, caret: string): void {
   let live = false;
   let watched: HTMLElement | null | undefined;
-  const observer = typeof view.ResizeObserver === "function" ? new view.ResizeObserver(() => fit()) : undefined;
+  const Observer = (view as Window & typeof globalThis).ResizeObserver;
+  const observer = typeof Observer === "function" ? new Observer(() => fit()) : undefined;
   const watch = (target: HTMLElement | undefined) => {
     if (target === watched) return;
     watched = target;
