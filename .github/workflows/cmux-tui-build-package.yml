@@ -2057,7 +2057,12 @@ jobs:
           export BUILD_RESULT_COMMIT
           paths=(dist)
           shopt -s nullglob
-          for dsym in "cmux-tui/target/$STORE_TARGET/release/"*.dSYM; do paths+=("$dsym"); done
+          # A release/<bin>.dSYM link whose deps/ target is gone is a leftover of an earlier build in a kept
+          # target dir, not this build's symbols (upload-artifact skips it too): it failed the x86_64 pack with
+          # "acpmux-standalone.dSYM does not exist" (cmux run 49114832138), so no Mac leg stored a result.
+          for dsym in "cmux-tui/target/$STORE_TARGET/release/"*.dSYM; do
+            if [[ -e "$dsym" ]]; then paths+=("$dsym"); else echo "::notice::not stored: $dsym is a link to nothing"; fi
+          done
           python3 scripts/ci/build_result.py pack --dir "$RESULT_DIR" --key "$RESULT_KEY" "${paths[@]}"
 
       - name: Save the build result to the store
