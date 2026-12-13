@@ -25,6 +25,7 @@ from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 BUILD = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 STEP = "Hand a cold owned macOS leg to the warm route"
+EARLY = "Hand a crowded owned macOS leg to the warm route"
 WARM = "blacksmith-32vcpu-ubuntu-2404"
 
 
@@ -65,6 +66,31 @@ class ColdDarwinReroute(unittest.TestCase):
                 done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode != 0, stops, (load, threshold, done.stdout))
             self.assertIn("crowded: " if stops else "room: ", done.stdout)
+
+    def test_a_crowded_host_hands_off_before_the_restores(self) -> None:
+        # Run 49073368658 (2026-12-13): 17 min of restores on a host at 1.90 load per core, then the late check spilled.
+        steps = build_steps()
+        names = [step.get("name", "") for step in steps]
+        early = names.index(EARLY)
+        self.assertLess(early, names.index("Install Linux build dependencies"))
+        self.assertLess(early, names.index(STEP))
+        self.assertGreater(early, names.index("Check the stored build result"))
+        step = steps[early]
+        self.assertEqual(step["if"], steps[names.index(STEP)]["if"])
+        self.assertNotIn("COLD", step["env"])
+        for load, threshold, stops in (("242.9", "0.5", True), ("10.0", "0.5", False), ("300.0", "0", False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                loadavg = Path(tmp) / "loadavg"
+                loadavg.write_text(f"{load} 1.0 1.0 1/1 1\n", encoding="utf-8")
+                env = {**os.environ, "CROWDED_LOAD": threshold, "LOADAVG": str(loadavg), "CORES": "128"}
+                done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode != 0, stops, (load, threshold, done.stdout))
+            self.assertIn("crowded: " if stops else "room: ", done.stdout)
+
+    def test_the_plan_reads_the_early_stop_too(self) -> None:
+        plan = load(ARTIFACTS)["jobs"]["darwin-fallback-plan"]
+        script = next(step["run"] for step in plan["steps"] if step.get("id") == "plan")
+        self.assertIn(f'"{EARLY}"', script)
 
     def test_a_pinned_unit_divides_the_host_load_by_the_host_cores(self) -> None:
         # Run 49017385773 (2026-12-12): a unit pinned to 6 of 128 CPUs read "load 301.9 on 6 cores" and spilled; the

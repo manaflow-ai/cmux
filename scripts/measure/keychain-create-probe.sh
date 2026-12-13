@@ -154,7 +154,7 @@ CNF
   dump after-codesign
   echo "--- unified log, codesign/trustd/securityd/secd, last 2 min:"
   sudo -n /usr/bin/log show --last 2m --style compact --predicate 'process == "codesign" OR process == "trustd" OR process == "securityd" OR process == "secd"' 2>&1 \
-    | grep -iE 'identit|keychain|error|fail|denied|partition|not found' | grep -v SecKeyVerifySignature | tail -n 40 | cut -c1-260 | sed 's/^/    /'
+    | grep -iE 'identit|keychain|error|fail|denied|partition|not found' | grep -v 'KeyVerifySignature' | tail -n 40 | cut -c1-260 | sed 's/^/    /'
   echo "--- delete: $(cd "$d" && HOME="$d/home" CMUX_SIGNING_KEYCHAIN_STATE_DIR="$d/state" "$tool" delete 2>&1 | tail -n 2 | tr '\n' ' ')"
 }
 if [ "$codesign_diff" = yes ]; then

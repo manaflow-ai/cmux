@@ -127,6 +127,10 @@ path = "tests/test_nightly_helpers_gitignore_on_disk.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_helpers_joined_before_stray_fence.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_job_budget_covers_overlay.py"
 lane = "linux-guard"
 
@@ -392,6 +396,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_overlay_source_outside_workspace.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_overlay_step_finds_its_script.py"
 lane = "linux-guard"
 
 [[test]]
