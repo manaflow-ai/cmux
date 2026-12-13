@@ -21,8 +21,11 @@ def _overlay_downloads(job: dict) -> list[dict]:
     return [
         step
         for step in job["steps"]
-        if step.get("uses", "").startswith("actions/download-artifact@")
-        and (step.get("with") or {}).get("pattern") == "ci-infra-overlay-*"
+        if (step.get("uses", "").startswith("actions/download-artifact@")
+            and (step.get("with") or {}).get("pattern") == "ci-infra-overlay-*")
+        # .github/actions/ci-infra-lay lays ci-stable scripts/ci in the job itself (RFD 0284)
+        or (step.get("uses", "") == "./.github/actions/ci-infra-lay"
+            and (step.get("with") or {}).get("what", "scripts") == "scripts")
     ]
 
 
@@ -31,7 +34,8 @@ class ReleaseRcHelpers(unittest.TestCase):
         """The overlay is already prepared by ci-infra-overlay and must be laid once."""
         downloads = _overlay_downloads(_job("build-sign-notarize"))
         self.assertEqual(len(downloads), 1)
-        self.assertTrue(downloads[0]["with"]["merge-multiple"])
+        if downloads[0]["uses"].startswith("actions/download-artifact@"):
+            self.assertTrue(downloads[0]["with"]["merge-multiple"])
         self.assertEqual(downloads[0]["with"]["path"], "scripts/ci")
 
 
