@@ -73,6 +73,60 @@ import Testing
         #expect(AcpmuxHubListFollowTests.held(third.hub) == mac.titles)
     }
 
+    /// What a Chats list opened after a relaunch starts from (verifier, 2026-12-13, V7.2: the page
+    /// showed rows from an earlier run for as long as its own read took, 18 s on a frozen service,
+    /// after the hub's follow had already said one chat was deleted, one renamed and one added).
+    /// The hub's list is the one the page starts from: nothing before the Mac answers, and once
+    /// the follow is in, the Mac's newest chats as they are now, with no list page read for it.
+    @Test func aChatsListStartsFromWhatTheHubLearned() async throws {
+        let folder = Self.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let mac = Mac(chats: 366)
+        let first = Self.launch(folder)
+        await Self.linkUp(first.hub, mac)
+        first.disk.flush()
+
+        mac.change("s2", title: "Renamed while the app was closed")
+        mac.change("new-1", title: "Started while the app was closed")
+        mac.purge("s1")
+
+        let second = Self.launch(folder)
+        #expect(second.hub.heldChats(limit: 100) == nil, "rows were offered before the Mac answered")
+        await Self.linkUp(second.hub, mac)
+        let held = try #require(second.hub.heldChats(limit: 100), "the hub followed its list and offers none of it")
+        #expect(held.rows.count == 100)
+        #expect(Array(held.rows.prefix(5).map(\.id)) == ["new-1", "s2", "s0", "s3", "s4"], "not the Mac's newest chats, newest first")
+        #expect(held.rows.first { $0.id == "s2" }?.title == "Renamed while the app was closed")
+        #expect(!held.rows.contains { $0.id == "s1" }, "a chat deleted while the app was closed is offered")
+        #expect(mac.count("_acpmux/sessions", on: 2) == 0)
+
+        // A list read under way (the Mac could not follow): the hub's rows are not yet the Mac's.
+        mac.restart()
+        mac.hangPages = true
+        await second.hub.bind(nil)
+        await second.hub.bind(mac.channel())
+        #expect(second.hub.isReady)
+        #expect(second.hub.heldChats(limit: 100) == nil, "rows of a list still being read were offered as current")
+        await second.hub.bind(nil)
+    }
+
+    /// The hub's row says whether a chat list shows the chat, as a list page's row does: not a
+    /// peer's, a side chat's, a subagent's, or one with no agent.
+    @Test func aRowSaysWhetherAChatListShowsIt() throws {
+        func row(_ extra: String) throws -> AcpmuxSession {
+            let data = Data(#"{"sessionId":"x","harness":"claude","cwd":"/x","status":"idle"\#(extra)}"#.utf8)
+            return try #require(AcpmuxSession(try JSONDecoder().decode(JSONValue.self, from: data)))
+        }
+        #expect(try row("").listed)
+        #expect(try row(#","tags":{"archived":"1"},"startedBy":null"#).listed)
+        #expect(try !row(#","peer":"other-mac""#).listed)
+        #expect(try !row(#","tags":{"side":"y"}"#).listed)
+        #expect(try !row(#","spawnedBy":"y""#).listed)
+        #expect(try !row(#","startedBy":"y""#).listed)
+        let none = try #require(AcpmuxSession(try JSONDecoder().decode(JSONValue.self, from: Data(#"{"sessionId":"x","cwd":"/x"}"#.utf8))))
+        #expect(!none.listed)
+    }
+
     /// The hub shows no row of the copy before the Mac answers: a row from disk may be of a chat
     /// that is gone, hidden from phones since, or no longer waiting on the person. The rows come
     /// in with the follow that makes them current, in one step.

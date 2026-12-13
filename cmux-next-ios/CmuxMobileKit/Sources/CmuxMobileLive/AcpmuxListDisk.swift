@@ -35,7 +35,8 @@ public final class AcpmuxListDisk: @unchecked Sendable { // crash-allow: lock-gu
         public var rows: [AcpmuxSession]
     }
 
-    public static let formatVersion = 1
+    /// 2: a row says whether a chat list shows it (``AcpmuxSession/listed``).
+    public static let formatVersion = 2
     let directory: URL?
     let writeDelay: DispatchTimeInterval
     private let queue = DispatchQueue(label: "dev.cmux.mobile.chat-list-disk", qos: .utility)

@@ -1,7 +1,7 @@
 import Foundation
 
 /// One agent chat the Mac's acpmux knows (`_acpmux/sessions`), as the Chats list shows it.
-public struct AgentChatListing: Identifiable, Hashable, Sendable, Codable {
+public struct AgentChatListing: Identifiable, Hashable, Sendable {
     /// acpmux's session id.
     public var id: String
     /// The chat's title, nil before it has one (the list then says "New chat", as the Mac does).
@@ -95,6 +95,21 @@ public struct AgentChatLive: Hashable, Sendable {
     }
 }
 
+/// What the phone already holds of a Mac's chat list on this connection
+/// (``AgentChatsBackend/heldAgentChats(on:)``): the list it follows for the Feed and the workspace
+/// rows, current to the Mac's last word.
+public struct AgentChatsHeld: Hashable, Sendable {
+    /// The newest chats held, in the Mac's list order (newest first), at most a page of them.
+    public var chats: [AgentChatListing]
+    /// The phone holds every chat of the Mac: one it does not hold is gone.
+    public var complete: Bool
+
+    public init(chats: [AgentChatListing], complete: Bool) {
+        self.chats = chats
+        self.complete = complete
+    }
+}
+
 /// Which chats the Mac told this phone about since a revision
 /// (``AgentChatsBackend/agentChatChanges(on:since:)``).
 public struct AgentChatChanges: Hashable, Sendable {
@@ -130,6 +145,10 @@ extension AgentChatListing {
 public protocol AgentChatsBackend: AnyObject {
     /// Whether the Mac's chats can be listed now (linked, acpmux ready).
     func canListAgentChats(on macID: String) -> Bool
+    /// The Mac's chats as the phone already holds them on this connection, or nil when it holds
+    /// no list that is current (not connected, a list read under way). The Chats list starts from
+    /// these and never from rows older than them: what the phone has learned is what it shows.
+    func heldAgentChats(on macID: String) -> AgentChatsHeld?
     /// A page of the Mac's chats, newest first (`cursor`: a previous page's `nextCursor`).
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage
     /// The chat as a tab of `workspace`: the tab already showing it there, else a new one in
@@ -334,5 +353,18 @@ extension AgentChatsBackend {
             }
         }
         return result
+    }
+}
+
+extension AgentChatsBackend {
+    public func heldAgentChats(on macID: String) -> AgentChatsHeld? { nil }
+}
+
+extension AgentChatsHeld {
+    /// `rows` (what a Chats list shows or kept from an earlier open, newest first; empty: nothing
+    /// yet) brought to what the phone holds. `keepsCursor`: the rows' next-page cursor still reads
+    /// after them.
+    public func laid(over rows: [AgentChatListing], live: (String) -> AgentChatLive?) -> (chats: [AgentChatListing], keepsCursor: Bool) {
+        (rows, true)
     }
 }

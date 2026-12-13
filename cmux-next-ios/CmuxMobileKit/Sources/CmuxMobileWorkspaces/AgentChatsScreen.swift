@@ -28,11 +28,6 @@ public final class AgentChatsModel {
     /// The first page is being read again over the rows shown (the ones this run kept): the
     /// list shows that it is updating. A pull to refresh shows its own progress instead.
     public private(set) var refreshing = false
-    /// The rows shown are the copy kept on disk by an earlier run, and the Mac has not answered yet.
-    public private(set) var fromDisk = false
-    /// The Mac answered that read with a refusal (shown as an alert): nothing is being read now,
-    /// so the rows from disk no longer say they are updating until the list is asked for again.
-    public private(set) var fromDiskReadFailed = false
     public var scope: AgentChatScope = .chats
     public var query = ""
     /// The chat being opened or archived (its row shows progress; others wait).
@@ -88,7 +83,6 @@ public final class AgentChatsModel {
             chats = kept.chats
             nextCursor = kept.nextCursor
             phase = .loaded
-            fromDisk = memory?.isFromDisk(macID) ?? false
         }
     }
 
@@ -121,7 +115,6 @@ public final class AgentChatsModel {
         if chats.isEmpty, !pulled { phase = .loading }
         listGeneration &+= 1
         let generation = listGeneration
-        fromDiskReadFailed = false
         // Changes told while the page is read are laid over it once it lands.
         let revision = backend.agentChatsRevision(on: macID)
         loadingFirstPage = true
@@ -135,13 +128,7 @@ public final class AgentChatsModel {
         do {
             let page = try await backend.agentChats(on: macID, cursor: nil)
             guard generation == listGeneration else { return }
-            if fromDisk {
-                // Rows an earlier run kept on disk: the Mac's page is the list now, so a chat
-                // deleted while the app was closed is gone, wherever it was.
-                chats = page.chats.uniqueChats()
-                nextCursor = page.nextCursor
-                fromDisk = false
-            } else if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
+            if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
                 // Opened again (or pulled) while older pages were read: they stay, and so does the
                 // reader in them; the next cursor still reads after them.
                 chats = merged
@@ -168,7 +155,6 @@ public final class AgentChatsModel {
             reconnecting = false
             let message = Self.message(error)
             if chats.isEmpty { phase = .failed(message) } else { failure = message }
-            if fromDisk { fromDiskReadFailed = true }
         }
     }
 
@@ -495,9 +481,7 @@ struct AgentChatsList: View {
     /// over Updating. Reconnecting and the rows from earlier wait their own bounds in the model
     /// (``ConnectionPatience``); a pull to refresh shows only its wheel (it sets no `refreshing`).
     private var statusToast: ConnectionBannerState? {
-        // Rows an earlier run kept on disk say so from the first frame until the Mac answers.
-        let kept = model.fromDisk && !model.fromDiskReadFailed
-        guard model.refreshing || model.reconnecting || kept else { return nil }
+        guard model.refreshing || model.reconnecting else { return nil }
         if model.stale {
             return .page(String(localized: "Can't reach your Mac. Showing chats from earlier."),
                          symbol: ToastSymbol.warning, id: "agentChats.stale")
@@ -505,7 +489,7 @@ struct AgentChatsList: View {
         if model.reconnecting {
             return .page(String(localized: "Reconnecting to your Mac…"), spinner: true, id: "agentChats.reconnecting")
         }
-        return updatingGate.isShown || kept ? .updating(id: "agentChats.updating") : nil
+        return updatingGate.isShown ? .updating(id: "agentChats.updating") : nil
     }
 
     /// ``statusToast`` as the session timeline's word (its text names nothing, but a word is what is recorded).

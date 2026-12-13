@@ -92,6 +92,9 @@ extension AcpmuxHub {
             epoch: cursor.epoch, seq: cursor.seq, whole: listWhole, savedAt: Date(), rows: Array(sessions.values)), now: now)
     }
 
+    /// The newest `limit` chats a chat list shows, as the hub holds them, when its list is current.
+    func heldChats(limit: Int) -> (rows: [AcpmuxSession], complete: Bool)? { nil }
+
     /// Stops keeping the list (sign-out): nothing is written after it.
     public func stopKeepingList() {
         listKeeper = nil

@@ -504,8 +504,6 @@ public final class LiveCoordinator {
         restoreSnapshot()
         // Which chat each terminal agent shows, read now: an offline relaunch opens on its kept turns.
         if let kept = transcriptCache?.terminalChats { Task { await kept.load() } }
-        // The Chats lists this account's last run kept: a Mac's list opens on them.
-        if !userID.isEmpty { AgentChatsMemory.shared.open(account: userID) }
         watchNetwork()
     }
 
