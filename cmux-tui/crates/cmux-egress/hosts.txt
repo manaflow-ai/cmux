@@ -649,6 +649,11 @@ registry.npmjs.org
 # when: when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub
 # off: no setting yet; the cmux-rd download never runs on a machine that is not joined
 release-assets.githubusercontent.com
+# OpenAI's Codex release channel (`/codex/channels/latest`), which `codex update` reads; acpmux reads it to tell a native Codex install that a newer version exists
+# sends: a plain version lookup, no account data
+# when: when acpmux checks installed agents for updates
+# off: no setting yet
+releases.openai.com
 # the Hugging Face API, when you add Hugging Face in Settings > Models
 # sends: your prompts, the files and output the agent sends, and your Hugging Face key; the key alone when Settings reads its model list
 # when: when you add Hugging Face in Settings > Models, or an agent uses your Hugging Face key
