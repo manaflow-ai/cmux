@@ -36,6 +36,9 @@ import {
   annotationReadsSettled,
   beginAnnotationRead,
   filesTooLargeForMessage,
+  markAnnotationAnswered,
+  numberedAnnotations,
+  trackSentAnnotations,
 } from "./annotationModel";
 import { toolMentionsIn } from "../toolMentions";
 
@@ -98,7 +101,7 @@ test("the bubble reads the annotations and the words back, also without the lead
   const prompt = withAnnotations("please fix\nboth", sent);
   for (const text of [prompt, prompt.slice(1)]) {
     const parsed = parseAnnotatedPrompt(text);
-    expect(parsed?.annotations).toEqual(sent);
+    expect(parsed?.annotations).toEqual(sent.map((item, index) => ({ ...item, number: index + 1 })));
     expect(parsed?.request).toBe("please fix\nboth");
   }
   expect(withoutAnnotationsBlock(withAnnotations("", sent))).toBe("");
@@ -129,6 +132,59 @@ test("a reply's marker finds its annotation by id, else by its place in the late
   expect([...':cmux-annotation{index="0"}'.matchAll(DIRECTIVE_RE)]).toEqual([]);
 });
 
+test("pending annotations keep one running number across sends and reset when cited", () => {
+  resetAnnotationStore();
+  const first: ResponseAnnotation = { id: "pending-1", text: "first", source };
+  const second: ResponseAnnotation = { id: "pending-2", text: "second", source };
+  const third: ResponseAnnotation = { id: "pending-3", text: "third", source };
+  trackSentAnnotations("numbered-chat", [first]);
+  expect(numberedAnnotations([second], "numbered-chat").map((item) => item.number)).toEqual([2]);
+  trackSentAnnotations("numbered-chat", [second]);
+  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([3]);
+  markAnnotationAnswered(1, "pending-1");
+  expect(numberedAnnotations([second, third], "numbered-chat").map((item) => item.number)).toEqual([2, 3]);
+  expect(annotationsBlock([third], "numbered-chat")).toContain('"index":3');
+  markAnnotationAnswered(2, "pending-2");
+  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([1]);
+  resetAnnotationStore();
+});
+
+test("sent rows keep their original numbers while the next pending sequence resets", () => {
+  resetAnnotationStore();
+  const first: ResponseAnnotation = { id: "sent-1", text: "first", source };
+  const second: ResponseAnnotation = { id: "sent-2", text: "second", source };
+  const third: ResponseAnnotation = { id: "sent-3", text: "third", source };
+  const next: ResponseAnnotation = { id: "sent-next", text: "next", source };
+  trackSentAnnotations("sent-chat", [first]);
+  trackSentAnnotations("sent-chat", [second]);
+  trackSentAnnotations("sent-chat", [third]);
+  expect(numberedAnnotations([first, second, third], "sent-chat", false).map((item) => item.number)).toEqual([1, 2, 3]);
+  markAnnotationAnswered(1, first.id);
+  markAnnotationAnswered(2, second.id);
+  markAnnotationAnswered(3, third.id);
+  trackSentAnnotations("sent-chat", [next]);
+  expect(numberedAnnotations([first, second, third], "sent-chat", false).map((item) => item.number)).toEqual([1, 2, 3]);
+  expect(numberedAnnotations([next], "sent-chat", false).map((item) => item.number)).toEqual([1]);
+  resetAnnotationStore();
+});
+
+test("the prompt carries its running index for the agent", () => {
+  resetAnnotationStore();
+  const first: ResponseAnnotation = { id: "prompt-1", text: "first", source };
+  const second: ResponseAnnotation = { id: "prompt-2", text: "second", source };
+  trackSentAnnotations("prompt-chat", [first]);
+  const block = annotationsBlock([second], "prompt-chat");
+  expect(block).toContain('"index":2');
+  resetAnnotationStore();
+  const restored = parseAnnotatedPrompt(block)!.annotations;
+  expect(numberedAnnotations(restored, "prompt-chat", false)[0]?.number).toBe(2);
+  rememberSentAnnotations(restored);
+  expect(sentAnnotation(2)?.id).toBe(second.id);
+  const legacy = parseAnnotatedPrompt(block.replace('"index":2,', ""))!.annotations;
+  resetAnnotationStore();
+  expect(numberedAnnotations(legacy, "prompt-chat", false)[0]?.number).toBe(1);
+});
+
 test("a paste's range moves back by the block, and one inside the block goes", () => {
   const text = withAnnotations("say: PASTED here", sent);
   const at = text.indexOf("PASTED");
@@ -147,7 +203,9 @@ test("a paste's range moves back by the block, and one inside the block goes", (
 test("an edited prompt keeps its block: words replaced, never wrapped twice", () => {
   const text = withAnnotations("old words", sent);
   const edited = withRequest(text, "new words");
-  expect(parseAnnotatedPrompt(edited)?.annotations).toEqual(sent);
+  expect(parseAnnotatedPrompt(edited)?.annotations).toEqual(
+    sent.map((item, index) => ({ ...item, number: index + 1 })),
+  );
   expect(parseAnnotatedPrompt(edited)?.request).toBe("new words");
   expect(withRequest("plain", "other")).toBe("other");
 });
@@ -242,7 +300,7 @@ test("the block names a file annotation's file and lines, and its parse keeps wh
   const block = annotationsBlock([fileAnnotation]);
   expect(block).toContain('"file":"/repo/README.md","lines":"3-4"');
   const parsed = parseAnnotatedPrompt(withAnnotations("fix it", [fileAnnotation]));
-  expect(parsed?.annotations).toEqual([fileAnnotation]);
+  expect(parsed?.annotations).toEqual([{ ...fileAnnotation, number: 1 }]);
   expect(parsed?.request).toBe("fix it");
 });
 
@@ -257,7 +315,9 @@ const diffAnnotation: ResponseAnnotation = {
 test("a diff annotation names its file, lines and side, and its parse keeps where it was made", () => {
   const block = annotationsBlock([diffAnnotation]);
   expect(block).toContain('"file":"/repo/src/a.ts","lines":"7-8","side":"old"');
-  expect(parseAnnotatedPrompt(withAnnotations("fix it", [diffAnnotation]))?.annotations).toEqual([diffAnnotation]);
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [diffAnnotation]))?.annotations).toEqual([
+    { ...diffAnnotation, number: 1 },
+  ]);
   // A diff place with no side or no root is no viewer's annotation.
   const { side: _, ...noSide } = diffAnnotation.where as Record<string, unknown>;
   expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noSide } })).toBeUndefined();
@@ -283,7 +343,9 @@ test("a browser pick names its page and element, and its parse keeps where it wa
   const block = annotationsBlock([browserPick]);
   expect(block).toContain('"page":"https://example.com/"');
   expect(block).toContain('"details":"Element: <button>"');
-  expect(parseAnnotatedPrompt(withAnnotations("fix it", [browserPick]))?.annotations).toEqual([browserPick]);
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [browserPick]))?.annotations).toEqual([
+    { ...browserPick, number: 1 },
+  ]);
   expect(viewerAnnotationChange({ op: "put", annotation: browserPick })).toEqual({
     op: "put",
     annotation: browserPick,
@@ -440,7 +502,7 @@ test("the block names each file as it goes, never its bytes; viewers never see t
   expect(block).not.toContain("SECRETTEXT");
   expect(annotationAttachmentName(3, "plan.pdf")).toBe("Annotation 3 - plan.pdf");
   // The block's names parse back to no files (the bytes went as their own blocks).
-  expect(parseAnnotatedPrompt(block)?.annotations[1]).toEqual({ id: "b2", text: "two", source });
+  expect(parseAnnotatedPrompt(block)?.annotations[1]).toEqual({ id: "b2", text: "two", source, number: 2 });
   applyViewerAnnotation("chat-view", { op: "put", annotation: { ...two, where: fileAnnotation.where } });
   expect(viewerAnnotations(annotationDraft("chat-view"))[0]).not.toHaveProperty("attachments");
   clearAnnotations("chat-view");
