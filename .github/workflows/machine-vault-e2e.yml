@@ -95,6 +95,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault') || (github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-join') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: machine-vault-e2e

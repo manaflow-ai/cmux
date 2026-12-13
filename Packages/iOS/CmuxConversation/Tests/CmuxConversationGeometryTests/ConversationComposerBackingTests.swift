@@ -25,4 +25,34 @@ import Testing
         #expect(!ConversationComposerBacking.messagesAreBehindField(contentBottom: 739.1, fieldTop: 738.67))
         #expect(ConversationComposerBacking.messagesAreBehindField(contentBottom: 739.4, fieldTop: 738.67))
     }
+
+    // MARK: Which surface
+
+    /// The field drew its own surface at every height over the plain background, and its even rim
+    /// became the glass's own (lit at two corners) as soon as a message came behind it: a reader a
+    /// few points up saw the stroke change (a phone on iOS 26, 2026-12-12). Up to the height the
+    /// system's glass keeps one look at, the field is that glass wherever the reader is.
+    @Test func aFieldOfOneOrTwoLinesIsTheSystemsGlassWhereverTheReaderIs() {
+        for height in [40.0, 40.67, 57.0, 64.0, 64.4] as [CGFloat] {
+            #expect(ConversationComposerBacking.glassKeepsOneLook(fieldHeight: height), "\(height) pt")
+            for behind in [false, true] {
+                #expect(!ConversationComposerBacking.fieldDrawsItsSurface(fieldHeight: height, messagesBehind: behind, overBackdrop: false),
+                        "\(height) pt, messages behind: \(behind)")
+            }
+        }
+    }
+
+    @Test func aTallerDraftDrawsItsSurfaceOverThePlainBackgroundOnly() {
+        for height in [64.6, 68.0, 81.0, 200.0, 600.0] as [CGFloat] {
+            #expect(!ConversationComposerBacking.glassKeepsOneLook(fieldHeight: height), "\(height) pt")
+            #expect(ConversationComposerBacking.fieldDrawsItsSurface(fieldHeight: height, messagesBehind: false, overBackdrop: false))
+            // Messages, a photo or a gradient behind it show through the glass, which no drawn color follows.
+            #expect(!ConversationComposerBacking.fieldDrawsItsSurface(fieldHeight: height, messagesBehind: true, overBackdrop: false))
+            #expect(!ConversationComposerBacking.fieldDrawsItsSurface(fieldHeight: height, messagesBehind: false, overBackdrop: true))
+        }
+    }
+
+    @Test func aFieldNotLaidOutYetDrawsNothing() {
+        #expect(!ConversationComposerBacking.fieldDrawsItsSurface(fieldHeight: 0, messagesBehind: false, overBackdrop: false))
+    }
 }
