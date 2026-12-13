@@ -4983,9 +4983,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       move: (kind, session) =>
         shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current()) : Promise.resolve(false),
       policy: async (session, policy) => {
-        if (!shownIs(session)) return;
+        if (!shownIs(session)) return undefined;
         const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());
         if (meta?.moved) setCloudV2Chat(session, { onBridge: true, moved: meta.moved });
+        return meta;
       },
     });
     return () => setCloudV2Mover(undefined);

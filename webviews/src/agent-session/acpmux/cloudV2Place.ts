@@ -6,6 +6,7 @@
 /// Off (no mover set, or its `on` false) every reader gets the app's state back unchanged.
 
 import { useSyncExternalStore } from "react";
+import type { CloudV2Meta } from "./cloudV2Moves";
 import type { OffloadKind } from "./environments";
 import type { MoveView, PlaceMode, PlaceState } from "./place/placeModel";
 
@@ -33,7 +34,7 @@ export type CloudV2Mover = {
   /// Move to Cloud or Bring Back for `session`; false when the move is not Cloud v2's (the app's runs then).
   move(kind: OffloadKind, session: string): Promise<boolean>;
   /// AutoCloud for a moved chat: `auto`, or back to a fixed place.
-  policy(session: string, policy: "here" | "auto" | "cloud"): Promise<void>;
+  policy(session: string, policy: "here" | "auto" | "cloud"): Promise<CloudV2Meta | undefined>;
 };
 
 const moves = new Map<string, CloudV2MoveNow>();
@@ -215,14 +216,13 @@ export async function cloudV2SetMode(session: string, mode: PlaceMode): Promise<
   if (!v2) return false;
   if (mode === "auto") {
     if (!chats.get(session)?.onBridge) return false;
-    await v2.policy(session, "auto");
-    return true;
+    return (await v2.policy(session, "auto")) !== undefined;
   }
   const chat = chats.get(session);
   // Leaving AutoCloud for a fixed place is the policy's; the bridge brings the chat back itself when it must.
   if (chat?.onBridge && chat.moved?.policy === "auto") {
-    await v2.policy(session, mode === "local" ? "here" : "cloud");
-    if (mode === "local" || chat.moved.place === "cloud") return true;
+    const policy = await v2.policy(session, mode === "local" ? "here" : "cloud");
+    if (policy !== undefined && (mode === "local" || chat.moved.place === "cloud")) return true;
   }
   return v2.move(mode === "cloud" ? "move" : "bringBack", session);
 }

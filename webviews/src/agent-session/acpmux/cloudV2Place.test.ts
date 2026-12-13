@@ -26,7 +26,10 @@ function mover(over: Partial<CloudV2Mover> = {}) {
       moved.push([kind, session]);
       return true;
     },
-    policy: async (session, policy) => void policies.push([session, policy]),
+    policy: async (session, policy) => {
+      policies.push([session, policy]);
+      return { moved: { local: session, place: policy === "here" ? "local" : "cloud", policy } };
+    },
     ...over,
   });
   return { moved, policies };
@@ -155,6 +158,13 @@ test("a pick is the bridge's move: Cloud moves, Local brings back, Auto is a mov
   expect(await cloudV2SetMode("b1", "cloud")).toBe(true);
   expect(policies.at(-1)).toEqual(["b1", "cloud"]);
   expect(moved).toEqual([["move", "b1"]]);
+});
+
+test("an unhandled AutoCloud policy falls back to the app", async () => {
+  const { moved } = mover({ policy: async () => undefined });
+  setCloudV2Chat("b1", { onBridge: true, moved: { place: "cloud", policy: "cloud" } });
+  expect(await cloudV2SetMode("b1", "auto")).toBe(false);
+  expect(moved).toEqual([]);
 });
 
 test("Retry runs the failed move again, and only a failed one", async () => {
