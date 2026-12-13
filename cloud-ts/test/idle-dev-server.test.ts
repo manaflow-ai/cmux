@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import type { MachineInfo } from "@cloud-ts/protocol";
 import { NET_NS, type NetConnected } from "@cloud-ts/protocol/ext/index";
-import { parseProcStat, parseProcTcpListeners, probeLinuxWorkload, viewedActiveProcesses } from "../apps/machine/src/workload.ts";
+import { parseLsofCwds, parseProcStat, parseProcTcpListeners, probeLinuxWorkload, viewedActiveProcesses } from "../apps/machine/src/workload.ts";
 import { StreamClient, TermSession } from "../packages/client/src/streams.ts";
 import { netFeature } from "../server/control/src/features/net.ts";
 import { termFeature } from "../server/control/src/features/term.ts";
@@ -94,6 +94,9 @@ test("workload parsers handle proc stat, tcp listeners, viewed terminal children
   ];
   expect(viewedActiveProcesses(procs, [30])).toEqual([]);
   expect(viewedActiveProcesses(procs, [10])).toEqual(["vite"]);
+  expect(
+    [...parseLsofCwds("p100\ncnode\nn/home/m\np200\ncnode\nn/other\np300\ncnode\nn/home/m/project\n", "/home/m")],
+  ).toEqual([100, 300]);
 
   const fakeProc = tempDir("fake-proc");
   try {

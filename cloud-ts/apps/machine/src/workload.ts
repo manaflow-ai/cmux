@@ -293,6 +293,24 @@ async function execText(cmd: string[]): Promise<string> {
   }
 }
 
+export function parseLsofCwds(text: string, localHome: string): Set<number> {
+  const home = resolve(localHome);
+  const prefix = home.endsWith("/") ? home : `${home}/`;
+  const pids = new Set<number>();
+  let pid = 0;
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    const tag = line[0];
+    const value = line.slice(1);
+    if (tag === "p") {
+      pid = Number(value);
+    } else if (tag === "n" && pid > 0 && (value === home || value.startsWith(prefix))) {
+      pids.add(pid);
+    }
+  }
+  return pids;
+}
+
 /** macOS fallback (`ps` + `lsof`) for local tests; real Cloud VMs run Linux `/proc`. */
 async function probeDarwinWorkload(opts: ProbeOpts): Promise<WorkloadResult> {
   const psOut = await execText(["ps", "-Ao", "pid=,ppid=,stat=,comm="]);
@@ -309,7 +327,12 @@ async function probeDarwinWorkload(opts: ProbeOpts): Promise<WorkloadResult> {
     });
   }
   const processes = viewedActiveProcesses(procs, opts.viewedShellPids);
-  const allowed = opts.localHome ? descendantPids(procs, [opts.ownPid]) : null;
+  let allowed: Set<number> | null = null;
+  if (opts.localHome) {
+    allowed = descendantPids(procs, [opts.ownPid]);
+    const cwdOut = await execText(["lsof", "-nP", "-a", "-d", "cwd", "-F", "pn"]);
+    for (const pid of parseLsofCwds(cwdOut, opts.localHome)) allowed.add(pid);
+  }
   const ports = new Set<number>();
   if (!allowed || allowed.size > 0) {
     // Query the table once and filter by the process snapshot below. Passing a comma-separated
