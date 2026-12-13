@@ -38,6 +38,8 @@ THIS_REPO: dict = {
     "workflow": ".github/workflows/changed-tests.yml",
     "needles": [
         "python3 scripts/ci/changed_test_files.py < \"$RUNNER_TEMP/changed-tests-paths\" | tee -a \"$GITHUB_OUTPUT\"",
+        # GitHub checks out the test merge, whose first parent is the target branch even after a PR base update.
+        "git diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed-tests-paths\"",
         # --base HEAD^1: a failed changed file is run again at the merge parent, and a red it shares test for test is
         # the base's, not counted. Base pushes never run this workflow, so no base verdict exists for the land judge
         # to compare with; without it a base red in a changed file stops the PR (cmux#81615, 2026-12-12).

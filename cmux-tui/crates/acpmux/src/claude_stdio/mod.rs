@@ -430,6 +430,16 @@ pub const BACKGROUND_TASKS: &str = "_acpmux/claude/background_tasks";
 /// runningMs}]}`.
 pub const FOREGROUND_WORK: &str = "_acpmux/claude/foreground_work";
 
+/// `MUX_STEP_NOW`'s `by` when acpmux's watchdog for an unread blocker asks, not a person's Send
+/// now (the urgent-steer watcher, removed by #75529). Such a stop never lands on a running tool call, and its turn ends
+/// `end_turn` with `_meta.acpmux.stoppedBy` naming acpmux, never `cancelled` (Leo, 2026-12-01,
+/// on "You stopped after 4m 39s" over a turn the watchdog stopped: "what stop? i never told you
+/// to stop. wtf?").
+pub const STEP_BY_WATCHDOG: &str = "steer_watchdog";
+
+/// What a turn the watchdog's step stop ended says of it, in `_meta.acpmux.stoppedBy.text`.
+pub const STEP_BY_WATCHDOG_TEXT: &str = "acpmux stopped a stalled step so the agent reads a blocker message; the person did not stop it";
+
 /// The internal ACP request that reconnects one of the chat's MCP servers
 /// (`hub/tools.rs`), `{sessionId, server}`: Claude Code's `mcp_reconnect`
 /// control request. The answer is `{}` once Claude Code connected it again,
@@ -754,6 +764,11 @@ pub struct Translator {
     /// A Send now stopped the current step (`step_interrupt`): its result ends the turn and
     /// carries the steer Claude Code has not read (`carry.rs`). Cleared at each result.
     step_stopped: AtomicBool,
+    /// Who stopped the step `step_stopped` names, when no person did: acpmux's watchdog for an
+    /// unread blocker (`STEP_BY_WATCHDOG`, the urgent-steer watcher, removed by #75529). Its turn ends `end_turn`
+    /// with `_meta.acpmux.stoppedBy`, never `cancelled`, which every client draws as the
+    /// person's Stop ("You stopped after 4m 39s"). Cleared with `step_stopped`.
+    step_by: std::sync::Mutex<Option<&'static str>>,
     pub slash_commands: Mutex<Vec<Value>>,
     /// The skills Claude Code names in its system/init (`skills`, names
     /// without "/"): their slash commands are tagged as skills. None until
@@ -863,6 +878,9 @@ pub struct Translator {
     /// When each of the chat's own foreground Bash and Agent calls came, by tool_use id, until
     /// its result or the turn's end (`foreground_work.rs`).
     foreground_since: Mutex<HashMap<String, std::time::Instant>>,
+    /// The chat's own tool calls, of any tool, whose result has not come, by tool_use id
+    /// (`foreground_work.rs` `open_call`).
+    open_calls: Mutex<HashSet<String>>,
     /// The plan usage limit windows Claude Code reported, newest each, by id
     /// (`usage_limits.rs`).
     usage_limits: Mutex<std::collections::BTreeMap<&'static str, Value>>,
@@ -957,6 +975,7 @@ impl Translator {
             carry_owed: tokio::sync::watch::channel((0, 0)).0,
             cancelled: AtomicBool::new(false),
             step_stopped: AtomicBool::new(false),
+            step_by: std::sync::Mutex::new(None),
             slash_commands: Mutex::new(Vec::new()),
             skills: Mutex::new(None),
             sent_commands: Mutex::new(None),
@@ -989,6 +1008,7 @@ impl Translator {
             announced: Mutex::new(HashMap::new()),
             usage_limits: Mutex::new(Default::default()),
             foreground_since: Mutex::new(HashMap::new()),
+            open_calls: Mutex::new(HashSet::new()),
             loops: Mutex::new(Default::default()),
         })
     }
@@ -1025,6 +1045,7 @@ impl Translator {
         drop(steers);
         drop(batches);
         self.foreground_since.lock().await.clear();
+        self.open_calls.lock().await.clear();
         // A carried turn whose prompt has not come yet lost its answer too (`carry.rs`).
         self.carry.lock().await.fail_owed(message);
         held.extend(ids.into_iter().map(|id| {

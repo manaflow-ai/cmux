@@ -74,7 +74,8 @@ OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 CMUX_LINUX = 'cmux-need-secret-nightly'
 CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
                    'check-nightly-webviews',
-                   'early-nightly-webviews', 'nightly-next-hedge-verdict', 'place-nightly-next-hedge')
+                   'early-nightly-webviews', 'nightly-next-one-presign', 'nightly-next-hedge-verdict',
+                   'place-nightly-next-hedge')
 # These publication controls intentionally use the ephemeral nightly Linux label, including re-runs. They are
 # separate from the secret-free light jobs above so the route policy documents their credential-bearing purpose.
 # #81145: place-nightly-next-hedge polls with the CI pool tokens (POOL_TOKENS) on its one-job JIT label (need-secret-runner).
@@ -1065,7 +1066,9 @@ class ManualSourceAdmission(unittest.TestCase):
         publish_fence = next(step for step in publish if step.get('name') == 'Confirm the manual source reservation before publishing')
         self.assertIn("steps.source.outputs.source == 'own'", publish_fence['if'])
         self.assertEqual(publish_fence['env']['BUILD_SHA'], '${{ steps.source.outputs.build_sha }}')
-        self.assertEqual(publish_fence['env']['EXPECTED_BUILD_SHA'], sign_fence['env']['BUILD_SHA'])
+        # The signed build's sha goes in under an OWN_ name: publish reads the own build only as OWN_*
+        # (tests/test_nightly_next_recovery.py, every build detail from the selected source).
+        self.assertEqual(publish_fence['env']['OWN_BUILD_SHA'], sign_fence['env']['BUILD_SHA'])
         for steps, fence, phase in (
             (sign, sign_fence, 'signing'), (publish, publish_fence, 'publication'),
         ):
@@ -1077,7 +1080,7 @@ class ManualSourceAdmission(unittest.TestCase):
         for fence in (sign_fence, publish_fence):
             self.assertIn('acquire --public-owner-status --wait-seconds 0', fence['run'])
             self.assertNotIn('adopt ', fence['run'])
-        self.assertLess(publish_fence['run'].index('test "$BUILD_SHA" = "$EXPECTED_BUILD_SHA"'),
+        self.assertLess(publish_fence['run'].index('test "$BUILD_SHA" = "$OWN_BUILD_SHA"'),
                         publish_fence['run'].index('acquire --'))
         release = jobs['release-manual-nightly-next-source']
         self.assertIn('build-sign-notarize-nightly', release['needs'])

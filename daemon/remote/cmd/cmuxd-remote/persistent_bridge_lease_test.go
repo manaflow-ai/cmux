@@ -61,9 +61,14 @@ func TestPersistentDaemonAuthenticatedBridgeLeaseTakeoverEvictsStaleHolder(t *te
 	if err := stale.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatalf("set stale bridge read deadline: %v", err)
 	}
-	_, err := staleReader.ReadByte()
-	if err == nil {
-		t.Fatal("stale bridge remained connected after authenticated lease takeover")
+	// The stale reader may still hold frames the daemon sent before the
+	// takeover (a later piece of the PTY's output, buffered in staleReader or
+	// the socket), so a byte read here is no proof the bridge stayed connected:
+	// read past them until the connection ends. A bridge that stays connected
+	// never ends it and fails on the read deadline below.
+	var err error
+	for err == nil {
+		_, err = staleReader.ReadByte()
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
