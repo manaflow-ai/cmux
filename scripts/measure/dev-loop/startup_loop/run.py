@@ -50,6 +50,12 @@ class Watcher(threading.Thread):
         self.interval, self.procs, self.live, self.lock, self.stop_flag = interval, {}, {}, threading.Lock(), False
         self.buf = (ctypes.c_int * 16384)()
         self.lib_c = ctypes.CDLL("/usr/lib/libc.dylib")
+        # CPU time of every process started since the watcher began: at first sight (from a 0 at its start) and every
+        # cpu_every-th sweep (100 ms), for uncovered_cpu.
+        self.sweeps, self.cpu_every, self.since = 0, 10, now_ms()
+        timebase = (ctypes.c_uint32 * 2)()
+        self.lib_c.mach_timebase_info(timebase)
+        self.tick_ms = (timebase[0] / timebase[1]) / 1e6 if timebase[1] else 1e-6
 
     def path(self, pid):
         buf = ctypes.create_string_buffer(4096)
@@ -69,6 +75,24 @@ class Watcher(threading.Thread):
         if os.path.basename(path) in SCRIPT_HOSTS:
             rec["script"] = self.script(pid)
         return rec
+
+    def cpu_ms(self, pid):
+        """pid's user + system CPU time in ms (PROC_PIDTASKINFO: pti_total_user, pti_total_system), None when unreadable."""
+        raw = ctypes.create_string_buffer(96)
+        if self.lib.proc_pidinfo(pid, 4, ctypes.c_uint64(0), raw, 96) != 96:
+            return None
+        import struct
+        user, system = struct.unpack_from("<QQ", raw.raw, 16)
+        return (user + system) * self.tick_ms
+
+    def sample_cpu(self, rec, t):
+        if rec["start"] < self.since:
+            return
+        ms = self.cpu_ms(rec["pid"])
+        if ms is None:
+            return
+        samples = rec.setdefault("cpu", [(rec["start"], 0.0)])
+        samples.append((t, ms))
 
     def script(self, pid):
         """The script a shell or interpreter runs: its first argument that is not an option (KERN_PROCARGS2), or ""."""
@@ -115,6 +139,7 @@ class Watcher(threading.Thread):
                     self.procs.setdefault(key, rec)
                     self.live[pid] = key
                     self.label(self.procs[key])
+                    self.sample_cpu(self.procs[key], t)
             for pid in list(self.live):
                 if pid not in pids:
                     self.procs[self.live.pop(pid)]["end"] = t
@@ -133,6 +158,10 @@ class Watcher(threading.Thread):
                     if os.path.basename(rec["path"]) in SCRIPT_HOSTS and (rec.get("script") or "-c").startswith("-c"):
                         rec["script"] = self.script(pid)  # an `sh -c "exec script.sh"` phase became the script
                     self.label(rec)
+            self.sweeps += 1
+            if self.sweeps % self.cpu_every == 0:
+                for key in list(self.live.values()):
+                    self.sample_cpu(self.procs[key], t)
 
     def run(self):
         while not self.stop_flag:
@@ -144,7 +173,7 @@ class Watcher(threading.Thread):
 
     def between(self, t0, t1):
         with self.lock:
-            return [dict(r) for r in self.procs.values() if r["start"] >= t0 - 50 and r["start"] <= t1]
+            return [dict(r, cpu=list(r.get("cpu") or [])) for r in self.procs.values() if r["start"] >= t0 - 50 and r["start"] <= t1]
 
     def find(self, path, since):
         with self.lock:
@@ -621,6 +650,71 @@ def uncovered_by_process(procs, spans, t0, t1, root_pid, top=16):
     return dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
 
 
+def uncovered_cpu(procs, spans, t0, t1, root_pid, top=16, bin_ms=100.0, idle_share=0.05):
+    """(cpu, idle, wall) for the time of [t0, t1] no compile/link/sign/quit span covers (wall ms): the CPU ms each process
+    under root_pid (reload.sh) used in it, by process_label, and the ms of it in which they all used under idle_share of
+    one core (idle: waiting, not working). uncovered_by_process gives each moment to the newest live process, busy or
+    not, so a long-lived process started late took every quiet moment after it: step 1e46ac35's base round named ibtoold
+    19 s, the CI diagnostics wrapper's heartbeat subshell 9.8 s and dev-build.py 6 s. CPU comes from the Watcher's
+    samples (at first sight from a 0 at the start, then every 100 ms), so a process's last 100 ms is not counted."""
+    parents = dict((r["pid"], r["ppid"]) for r in procs)
+
+    def under(pid):
+        for _ in range(64):
+            if pid == root_pid:
+                return True
+            pid = parents.get(pid)
+            if pid is None:
+                return False
+        return False
+    merged = []
+    for _, a, b in sorted(spans, key=lambda s: s[1]):
+        a, b = max(a, t0), min(b, t1)
+        if b <= a:
+            continue
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    gaps, at = [], t0
+    for a, b in merged:
+        if a > at:
+            gaps.append((at, a))
+        at = max(at, b)
+    if at < t1:
+        gaps.append((at, t1))
+
+    def overlap(a, b):
+        return sum(max(0.0, min(b, y) - max(a, x)) for x, y in gaps)
+    nbins = max(1, int(-(-(t1 - t0) // bin_ms)))
+    bins = [0.0] * nbins
+    total = {}
+    for r in procs:
+        if r["pid"] == root_pid or not under(r["pid"]):
+            continue
+        samples = r.get("cpu") or []
+        for (ta, ca), (tb, cb) in zip(samples, samples[1:]):
+            used = cb - ca
+            if tb <= ta or used <= 0:
+                continue
+            share = overlap(ta, tb)
+            if share > 0:
+                total[process_label(r)] = total.get(process_label(r), 0.0) + used * share / (tb - ta)
+            lo, hi = max(ta, t0), min(tb, t1)
+            i = int((lo - t0) // bin_ms) if hi > lo else nbins
+            while i < nbins and t0 + i * bin_ms < hi:
+                ba, bb = t0 + i * bin_ms, min(t0 + (i + 1) * bin_ms, t1)
+                bins[i] += used * max(0.0, min(hi, bb) - max(lo, ba)) / (tb - ta)
+                i += 1
+    idle = 0.0
+    for i, used in enumerate(bins):
+        ba, bb = t0 + i * bin_ms, min(t0 + (i + 1) * bin_ms, t1)
+        if used < idle_share * (bb - ba):
+            idle += overlap(ba, bb)
+    cpu = dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
+    return cpu, round(idle, 1), round(sum(b - a for a, b in gaps), 1)
+
+
 def timed(argv, cwd=None, timeout=600):
     t = time.monotonic()
     p = subprocess.run(argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
@@ -987,19 +1081,22 @@ class Loop:
             spans = classify(procs) + [("quit", span[0], span[1])]
             build = sweep(spans, t0, r1)
             gaps = uncovered_by_process(procs, spans, r0, r1, reload_pid)
+            busy, idle, wall = uncovered_cpu(procs, spans, r0, r1, reload_pid)
             owners = compile_by_owner(procs, t0, r1)
             census = build_log_census(build_log)
             log(label, "compile by owner", owners, "build log", census["task_total"], "tasks", census["tasks"],
                 "script phases", census["script_phases"])
             p, outp, request, pid = self.launch(label, 3600)
             pending = {"label": label, "t0": t0, "reload": [r0, r1], "build": build, "request": request,
-                       "build_log": build_log, "procs": len(procs), "gaps": gaps, "owners": owners, "census": census}
+                       "build_log": build_log, "procs": len(procs), "gaps": gaps, "owners": owners, "census": census,
+                       "busy": busy, "idle": idle, "wall": wall}
             time.sleep(IDLE_S)
             if not alive(pid):
                 raise RuntimeError("round %s: relaunched app %d ended by itself" % (label, pid))
             self.hold_front(label)
             old_p, old_out, old_pid = p, outp, pid
             log(label, "reload", round(r1 - r0), dict((c, round(v)) for c, v in build.items()), "uncovered", gaps)
+            log(label, "uncovered wall", round(wall), "idle", round(idle), "cpu by process", busy)
         os.kill(old_pid, signal.SIGTERM)
         if wait_exit(old_pid, 60) is None:
             raise RuntimeError("last relaunched app %d did not quit in 60 s" % old_pid)
@@ -1027,7 +1124,9 @@ class Loop:
                 (row.get("marks") or {}).get("first_window_frame_committed"),
             "terminal_input_accepted_ms": (row.get("marks") or {}).get("terminal_input_accepted"),
             "processes_sampled": pending["procs"], "reload_uncovered_by_process_ms": pending["gaps"],
-            "compile_by_owner_ms": pending["owners"], "build_log_census": pending["census"]}})
+            "compile_by_owner_ms": pending["owners"], "build_log_census": pending["census"],
+            "reload_uncovered_ms": pending["wall"], "reload_uncovered_idle_ms": pending["idle"],
+            "reload_uncovered_cpu_ms": pending["busy"]}})
         log(label, "end_to_end", round(e2e), stages)
 
     def run_floors_build(self, n):
@@ -1147,6 +1246,14 @@ def main():
         doc["summary_p50_ms"]["reload_uncovered_by_process"] = dict(sorted(
             ((k, p50([r["detail"].get("reload_uncovered_by_process_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in names),
             key=lambda kv: -kv[1]))
+        busy = set(k for r in doc["rounds"] for k in r["detail"].get("reload_uncovered_cpu_ms", {}))
+        doc["summary_p50_ms"]["reload_uncovered_cpu"] = dict(sorted(
+            ((k, p50([r["detail"].get("reload_uncovered_cpu_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in busy),
+            key=lambda kv: -kv[1]))
+        for key in ("reload_uncovered", "reload_uncovered_idle"):
+            values = [r["detail"][key + "_ms"] for r in doc["rounds"] if key + "_ms" in r["detail"]]
+            if values:
+                doc["summary_p50_ms"][key] = p50(values)
         owners = set(k for r in doc["rounds"] for k in r["detail"].get("compile_by_owner_ms", {}))
         doc["summary_p50_ms"]["compile_by_owner"] = dict(sorted(
             ((k, p50([r["detail"].get("compile_by_owner_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in owners),
@@ -1312,6 +1419,17 @@ def self_test():
                {"pid": 21, "ppid": 10, "path": "/bin/sleep", "name": "sleep", "start": 82, "end": 87}]
     got = uncovered_by_process(procs + watcher, [("sign", 31, 45)], 0, 100, 10)
     assert got == {"python3 nightly_version.py": 25.0, "python3 -c": 30.0, "(none)": 26.0, "sleep": 5.0}, got
+    # uncovered_cpu: a lingering idle helper started last gets no CPU; the busy one gets its CPU; quiet bins are idle.
+    cpu_procs = [{"pid": 30, "ppid": 10, "path": "/bin/worker", "name": "worker", "start": 0, "end": 1000,
+                  "cpu": [(0, 0.0), (500, 450.0), (1000, 450.0)]},
+                 {"pid": 31, "ppid": 10, "path": "/bin/lingers", "name": "lingers", "start": 100, "end": None,
+                  "cpu": [(100, 0.0), (1000, 1.0)]},
+                 {"pid": 32, "ppid": 99, "path": "/bin/other", "name": "other", "start": 0, "end": None,
+                  "cpu": [(0, 0.0), (1000, 900.0)]}]
+    busy, idle, wall = uncovered_cpu(cpu_procs, [("sign", 200, 300)], 0, 1000, 10)
+    assert wall == 900.0, wall
+    assert busy == {"worker": 360.0, "lingers": 0.9}, busy
+    assert idle == 500.0, idle  # 500..1000: worker used nothing, lingers 0.1 ms per 100 ms
     assert process_label({"path": "/usr/bin/git", "argv": ["git", "-C", "/r", "status"]}) == "git status"
     assert process_label({"path": "/opt/homebrew/bin/bash", "argv": ["bash", "/r/scripts/ensure-ghosttykit.sh"]}) \
         == "bash ensure-ghosttykit.sh"
