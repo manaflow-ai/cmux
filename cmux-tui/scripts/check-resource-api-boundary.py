@@ -1261,6 +1261,11 @@ def _validate_catalog_type(
                 "types.ClassicImportPlanResult.fields.plan.value",
                 "types.ClassicImportPlanResult.fields.preview.value",
                 "operations.classic_import.record.params.fields.source",
+                # Each terminal resume names a surface and the crate's
+                # model::Agent, passed through unchanged; the router
+                # decodes the list into those types and
+                # refuses any other shape (classic_import_router.rs).
+                "operations.classic_import.record.params.fields.terminal_resumes.items",
                 # A diff review comment is the diff page's own object, kept
                 # until it is sent to the agent; the daemon stamps only id,
                 # createdAt and updatedAt (diff-comments-v1).

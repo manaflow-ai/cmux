@@ -118,6 +118,7 @@ if grep -nF 'git -C "$ROOT" ls-remote' "$notices"; then fail "notices reads orig
 # fetch of the whole tree); a shallow checkout takes the lone fetch.
 # shellcheck source=scripts/cmux-next/lib/rbh-source.sh
 source "$ROOT/scripts/cmux-next/lib/rbh-source.sh"
+export GLAEDA_GIT_MIRROR_DIR="$TMP/no-mirror" CMUX_GIT_MIRROR_LINUX="$TMP/no-linux-mirror"
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c advice.detachedHead=false "$@"; }
 r="$TMP/rbh"; mkdir -p "$r"
 g init -q "$r/remote" && g -C "$r/remote" config uploadpack.allowAnySHA1InWant true
@@ -198,6 +199,44 @@ grep -q "does not read as git objects" < <(printf '%s\n' "$out") || fail "damage
 [[ $(git -C "$r/f.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "damaged pack: fetched instead"
 out=$(rbh_fetch_source "$r/shallow" "$r/g.git" "$third" "file://$r/remote" 2>&1) || fail "unset: $out"
 if grep -q "source cache" < <(printf '%s\n' "$out"); then fail "unset URL read the cache: $out"; fi
+
+# A non-shallow partial clone (promisor, like nightly-source.sh unpack) must never trigger a lazy
+# promisor fetch inside cat-file -e: it skips straight to CMUX_SOURCE_CACHE_URL even when its origin is dead.
+g clone -q "file://$r/remote" "$r/partial"
+g -C "$r/partial" config core.repositoryformatversion 1
+g -C "$r/partial" config extensions.partialClone origin
+g -C "$r/partial" config remote.origin.promisor true
+g -C "$r/partial" config remote.origin.partialclonefilter blob:none
+g -C "$r/partial" remote set-url origin "file://$r/gone"
+cache_put "$third"
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial" "$r/h0.git" "$third" "file://$r/gone" 2>&1) || fail "partial-has cache hit: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial-has skipped cache: $out"
+# Drop third from partial's objects by cloning from $old instead, then making it a promisor pointing at gone:
+g init -q "$r/partial-miss"
+g -C "$r/partial-miss" remote add origin "file://$r/gone"
+g -C "$r/partial-miss" config core.repositoryformatversion 1
+g -C "$r/partial-miss" config extensions.partialClone origin
+g -C "$r/partial-miss" config remote.origin.promisor true
+g -C "$r/partial-miss" config remote.origin.partialclonefilter blob:none
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/h.git" "$third" "file://$r/gone" 2>&1) || fail "partial-miss cache hit: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial-miss skipped cache: $out"
+mkdir -p "$r/h.out" && rbh_extract "$r/h.git" "$r/h.out" || fail "partial-miss extract"
+[[ -f "$r/h.out/cmux-tui/crates/host/lib.rs" ]] || fail "partial-miss extracted file"
+
+# A ready, non-partial local host mirror serves REV with zero network reads before the source cache or remote.
+mkdir -p "$r/mirror-root"
+g clone -q --bare "file://$r/remote" "$r/mirror-root/cmux.git"
+touch "$r/mirror-root/cmux.git/glaeda-verified"
+out=$(GLAEDA_GIT_MIRROR_DIR="$r/mirror-root" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/i.git" "$third" "file://$r/gone" 2>&1) || fail "host mirror hit: $out"
+grep -q "read from host git mirror" < <(printf '%s\n' "$out") || fail "host mirror not used: $out"
+mkdir -p "$r/i.out" && rbh_extract "$r/i.git" "$r/i.out" || fail "host mirror extract"
+[[ -f "$r/i.out/cmux-tui/crates/host/lib.rs" ]] || fail "host mirror extracted file"
+
+# A partial-clone host mirror is skipped safely (falls through to source cache).
+g -C "$r/mirror-root/cmux.git" config core.repositoryformatversion 1
+g -C "$r/mirror-root/cmux.git" config extensions.partialClone origin
+out=$(GLAEDA_GIT_MIRROR_DIR="$r/mirror-root" CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/partial-miss" "$r/j.git" "$third" "file://$r/gone" 2>&1) || fail "partial mirror fallback: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "partial mirror was not skipped: $out"
 
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE '^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)') || true)"
