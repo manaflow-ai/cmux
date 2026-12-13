@@ -2876,6 +2876,10 @@
         }
       },
       "nightly-next-one-presign": {
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays the shared CI scripts after the build-source checkout and before the toolchain and webview checks"
+        },
         "Check out the build source from the host's git mirror": {
           "plumbing": true
         },

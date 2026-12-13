@@ -6965,6 +6965,7 @@ jobs:
       - *nightly-source-unpack
       - *checkout-build-ref
       - *checkout-build-ref-retry
+      - *ci-infra-scripts
       - *restore-pinned-bun
       - *setup-pinned-bun
       - *restore-pinned-node

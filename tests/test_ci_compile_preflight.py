@@ -238,7 +238,9 @@ class FetchDeadline(unittest.TestCase):
             raise subprocess.TimeoutExpired(cmd, timeout)
 
         stderr = io.StringIO()
-        with mock.patch.object(cp.subprocess, "run", fake_run), contextlib.redirect_stderr(stderr):
+        with mock.patch.object(cp, "run_bounded", fake_run, create=True), mock.patch.object(
+            cp.subprocess, "run", fake_run
+        ), contextlib.redirect_stderr(stderr):
             with self.assertRaises(SystemExit) as raised:
                 cp.git_run(Path("."), "fetch", "origin", "main")
         self.assertEqual(attempts, [cp.FETCH_DEADLINE_S, 2 * cp.FETCH_DEADLINE_S])
@@ -529,9 +531,8 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertLess(merge_at, lay_at)
         self.assertEqual((stage.get("with") or {}).get("path"), "${{ runner.temp }}/ci-infra-overlay")
         self.assertIn("$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py", merge["run"])
-        # RFD 0284 step 3: the root lay after the reset is unconditional (no commit carries scripts/ci, and every
-        # later step that runs one needs it); before it, the early check reads the staged copy.
-        self.assertNotIn("if", lay)
+        # No later scripts/ci consumer runs when the early check proves there are no web inputs.
+        self.assertEqual(lay["if"], "steps.touched-early.outputs.web != 'false'")
 
     def test_an_older_source_tree_keeps_current_transport_helpers(self) -> None:
         import yaml
@@ -573,7 +574,7 @@ class SharedWebArtifact(unittest.TestCase):
         compare = next(step for step in steps if step.get("id") == "live-web-key")
         need = next(step for step in steps if step.get("id") == "live-web")
         build = next(step for step in steps if step.get("name") == "Validate the different live-base web sources")
-        self.assertEqual(build["if"], "steps.live-web.outputs.build == 'true'")
+        self.assertEqual(build["if"], "steps.touched-early.outputs.web != 'false' && steps.live-web.outputs.build == 'true'")
         self.assertEqual(need["if"], "steps.live-web-key.outputs.differs == 'true'")
         # Execute the workflow's comparison, the reuse decision and the build command against a stand-in
         # bundler. A stale merge with distinct source inputs must build unless those exact sources already
