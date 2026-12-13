@@ -196,10 +196,14 @@ final class WindowManager {
     /// Opens one window at once (launch snapshot or connecting state), then restores saved windows once loaded.
     func restoreWhenLoaded() {
         registry.isLaunching = !restored
-        if controllers.isEmpty, !LaunchSnapshotWindow(manager: self).show() {
-            let id = UUID().uuidString.lowercased(); launchWindowID = id
-            makeController(for: WindowRegistry.Window(id: id, frame: services.daemon.launchSnapshotWindows?.lastFrame?.rect,
-                                                      display: services.daemon.launchSnapshotWindows?.lastDisplay))
+        if controllers.isEmpty {
+            if LaunchSnapshotWindow(manager: self).show() {
+                deferLaunchPresentation = false
+            } else {
+                let id = UUID().uuidString.lowercased(); launchWindowID = id
+                makeController(for: WindowRegistry.Window(id: id, frame: services.daemon.launchSnapshotWindows?.lastFrame?.rect,
+                                                          display: services.daemon.launchSnapshotWindows?.lastDisplay))
+            }
         }
         let store = services.daemon.store; DebugTimings.markLaunch("window.restore_wait_start") // the wait on the daemon's first tree
         store.whenLoaded { [weak self] in // in the turn the tree applies, not a main-queue job later (DaemonStore.whenLoaded)
@@ -291,9 +295,9 @@ final class WindowManager {
         // Other windows took every workspace: the unregistered launch window
         // has nothing to show and closes.
         if !opensFresh, let launch = launchWindowID, !registry.value.windows.isEmpty, let controller = controller(for: launch) { deferLaunchPresentation = false; launchWindowID = nil; states[launch] = nil; closeProgrammatically(controller) } else { presentDeferredLaunchWindowIfNeeded() }
-        // The adopted window is the frontmost saved one; keep it in front. It was presented at
-        // launch already: raise it, never present it again, which under no-activate orders a
-        // window behind the others and would save it last in the window order.
+        // The adopted window is the frontmost saved one. When it came from the launch
+        // snapshot, it was already presented: raise it, never present it again, which under
+        // no-activate orders a window behind the others and would save it last in the order.
         if let adopted, controllers.count > 1, ordersWindowsIn, let window = adopted.window, stageZeroActive?() != true { WindowActivation.show(window, .raise) }
         WindowActivation.finishRelaunchToFront(window: (adopted ?? active ?? controllers.first)?.window, ordersWindowsIn: ordersWindowsIn, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
         observeMembership()
@@ -443,7 +447,7 @@ final class WindowManager {
         cancelDeferredLaunchFallback()
         let delay = deferredLaunchPresentationFallbackDelay
         deferredLaunchFallback = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: delay) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return } // wakeup-allow: one bounded, cancellable launch fallback; Task.sleep suspends without blocking the main thread.
             guard let self, !self.isTerminating else { return }
             self.presentDeferredLaunchWindowIfNeeded()
         }
