@@ -1835,7 +1835,7 @@ jobs:
 
       - &x18
         name: Fetch the resolved cmux-tui tree companions
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
+        if: &fetch-tree-companions (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         env:
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
@@ -7200,9 +7200,24 @@ jobs:
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
-      - *x18
+      # The standalone runner supplies its own client at bundle time. Only the companion is needed here.
+      - name: Fetch the resolved cmux-tui tree companions
+        if: *fetch-tree-companions
+        env:
+          CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
+          CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
+        run: |
+          set -euo pipefail
+          scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux
+          companion="$(scripts/cmux-next/pin-cmux-tui.sh acpmux-path)"
+          test -x "$companion"
+          echo "CMUX_NEXT_ACPMUX_BIN=$companion" >> "$GITHUB_ENV"
       - *x19
-      - *x21
+      - name: Prepare in-tree acpmux for the standalone build
+        if: *same-if-26
+        env:
+          CMUX_NEXT_ACPMUX_ARCHS: *same-nightly-compile-archs-14
+        run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh build
       - *x22
       - *x23
       - *x24
@@ -7219,7 +7234,6 @@ jobs:
       - *x30
       - *x31
       - *x32
-      - *x33
       # Why: docs/ci/nightly-workflow-notes.md#note-48
       - &one-release-build
         name: Build nightly app (Release)
@@ -7237,14 +7251,39 @@ jobs:
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
-      - *x34
+      - name: Bundle the OptChat Chief and the iPhone host
+        id: chief-bundle
+        if: *shared-if-7
+        run: |
+          set -euo pipefail
+          # A resumed Release can keep the app but lose any subset of the helper processes.
+          # Leave completed verdicts (including failures) for the normal bundle gates.
+          state="$RUNNER_TEMP/nightly-helper-builds"
+          ensure_helper() {
+            local name="$1" pid_file="$state/$1.pid" status="$state/$1.status"
+            shift
+            if [[ -f "$pid_file" ]] && ! kill -0 "$(cat "$pid_file")" 2>/dev/null && [[ ! -f "$status" ]]; then
+              mv "$pid_file" "$pid_file.interrupted"
+            fi
+            [[ -f "$pid_file" || -f "$status" ]] || python3 scripts/ci/background_build.py start --state "$state" "$name" -- \
+              nice -n 10 env "$@"
+          }
+          ensure_helper optchat-chief CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="$NIGHTLY_COMPILE_ARCHS" CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEYED=1 \
+            scripts/cmux-next/build-optchat-chief.sh --output "${CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN:?}"
+          ensure_helper mobile-host CMUX_NEXT_MOBILE_HOST_ARCHS="$NIGHTLY_COMPILE_ARCHS" \
+            scripts/cmux-next/build-mobile-host.sh --output "${CMUX_NEXT_MOBILE_HOST_PENDING_BIN:?}"
+          ensure_helper screen-sharing-helper CMUX_NEXT_SCREEN_HELPER_ARCHS="$NIGHTLY_COMPILE_ARCHS" \
+            scripts/cmux-next/build-screen-sharing-helper.sh --output "${CMUX_NEXT_SCREEN_HELPER_PENDING_BIN:?}"
+          bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - *x37
       # Why: docs/ci/nightly-workflow-notes.md#note-17
-      - &pb5
-        name: Finish the third-party notices
+      - name: Finish the third-party notices
         if: *same-if-62
         continue-on-error: true
-        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
+        run: |
+          # The next step regenerates notices when the handoff is missing.
+          [[ -f "$RUNNER_TEMP/nightly-helper-builds/notices.pid" ]] || exit 0
+          python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
       - *x38
       - *x39
       - *x40
@@ -7831,7 +7870,10 @@ jobs:
       - *mobile-host-save
       # Why: x37.md
       - *x37
-      - *pb5
+      - name: Finish the third-party notices
+        if: *same-if-62
+        continue-on-error: true
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
       - *join-bash32-parse
       - *x38
       - *x39
