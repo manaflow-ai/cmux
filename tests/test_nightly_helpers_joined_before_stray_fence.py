@@ -104,14 +104,11 @@ class HelpersJoinedBeforeStrayFenceTests(unittest.TestCase):
                                  "a background_build.py helper is still running at a stray-process fence; "
                                  "join or stop it in a step before the fence")
 
-    def test_the_size_budget_is_joined_before_the_sparkle_fence(self):
+    def test_the_size_budget_is_not_a_background_helper_before_the_fence(self):
+        # #81609 moved the size budget after publication; it must not be started beside the smoke again.
         steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["nightly-next-one"]["steps"]
         names = [s.get("name") for s in steps]
-        start = names.index("Start the bundle size budget")
-        fence = names.index("Refuse stray processes before the Sparkle key")
-        joins = [i for i, s in enumerate(steps)
-                 if start < i < fence and ("size-budget" in (s.get("run") or "")) and "join" in (s.get("run") or "")]
-        self.assertTrue(joins, "the size budget must be joined before the Sparkle fence (run 49012428062)")
+        self.assertNotIn("Start the bundle size budget", names)
 
     def test_the_lint_sees_a_helper_left_running(self):
         job = {"steps": [
