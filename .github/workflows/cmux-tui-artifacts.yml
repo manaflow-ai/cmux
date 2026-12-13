@@ -2900,8 +2900,33 @@ jobs:
         timeout-minutes: 5
         run: scripts/ci/cmux-tui-test-target.sh floor
 
-      - name: Cache cargo build
+      # The last feat-cmux-next push's whole build, workspace crates too (read only; a miss leaves
+      # cmux-tui/target empty for the rust-cache fallback below): scripts/ci/cmux-tui-test-target.sh.
+      - name: Restore the cargo build from the CI cache bucket
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        run: scripts/ci/cmux-tui-test-target.sh restore
+
+      # Leo: "if it's slow, it's not good enough. improve the speed." rust-cache ran first on every run and
+      # never counted: it downloaded 1.26 GB, its tar failed on .cargo-home ("Cannot utime: Operation not
+      # permitted", "No cache found"), the bucket restore above set its third-party output aside, and its post
+      # step failed to save ("Unable to reserve cache"): 57-73 s plus 26-33 s of each run (jobs 151058468069,
+      # 151059867526, 151061744997, 2026-12-13). It is now the fallback for a bucket miss only.
+      - name: Whether the bucket's workspace build landed
+        id: r2-target
+        if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
+        run: |
+          if compgen -G "cmux-tui/target/debug/.fingerprint/acpmux-*" >/dev/null; then
+            echo "hit=true" >>"$GITHUB_OUTPUT"
+            echo "cmux-tui/target holds a workspace build: the rust-cache fallback is skipped"
+          else
+            echo "hit=false" >>"$GITHUB_OUTPUT"
+            echo "no workspace build in cmux-tui/target: the rust-cache fallback restores third-party crates"
+          fi
+
+      - name: Cache cargo build
+        if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true' && steps.r2-target.outputs.hit != 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -2914,14 +2939,6 @@ jobs:
           # A red or cut test step still saves the compile, so the next run is warm
           # (job 137459375926: a cut run saved nothing and the next ones compiled cold).
           cache-on-failure: true
-
-      # The last feat-cmux-next push's whole build, workspace crates too (read only; a miss or a
-      # GitHub cache hit above keeps what is there): scripts/ci/cmux-tui-test-target.sh.
-      - name: Restore the cargo build from the CI cache bucket
-        if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
-        continue-on-error: true
-        timeout-minutes: 8
-        run: scripts/ci/cmux-tui-test-target.sh restore
 
       - name: cargo test cmux_next_
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
