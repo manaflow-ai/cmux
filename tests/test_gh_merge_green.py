@@ -1497,7 +1497,7 @@ class InstalledHelperRegression(unittest.TestCase):
         router-review got no reviewer slot, the chain went on, and the receipt gate ran only into
         feat-cmux-next. A head merges into any base only with an independent SHIP for that exact head."""
         old = reviews_fixture((f"Review (subagent, correctness first): SHIP at {'b' * 40}", "2026-10-21T05:00:00Z"))
-        for base in ("main",):
+        for base in ("main", "release/next", "feat-cmux-next"):
             for name, reviews in (("none", reviews_fixture()), ("an older head", old)):
                 with self.subTest(base=base, receipt=name), tempfile.TemporaryDirectory() as directory:
                     marker = Path(directory) / "merged"
