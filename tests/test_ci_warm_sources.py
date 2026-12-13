@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Every compile, build or test job names the warm state it starts from (.github/warm-sources.json).
 
-Leo, 2026-10-30: "just make these steps more fucking obvious for next fucking time so we're not
-always inundated wit fucking bullshit cold compiles where we never use the fucking existing
-resources that we fucking have like, all the parts, it's just fucking unacceptable."
+Leo, 2026-10-30: "just make these steps more obvious for next time so we're not
+always inundated wit nonsense cold compiles where we never use the existing
+resources that we have like, all the parts, it's just unacceptable."
 
 The fleet has warm state for most builds: a runner's kept DerivedData, the per-mini SwiftPM
 scratch, the fleet compiler-CAS nodes, the DEV CAS seed, actions/cache on Blacksmith, the

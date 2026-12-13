@@ -12,11 +12,11 @@ extension ActionRegistry {
     ///   - effect: The handler: applies the visible change and returns the rest as a value.
     /// - Returns: False when `id` is not in the catalog.
     @discardableResult
-    public func bindEffect(_ id: ActionID, isEnabled: @escaping @MainActor () -> Bool = { true },
+    public func bindEffect(_ id: ActionID, shortcut: Shortcut? = nil, isEnabled: @escaping @MainActor () -> Bool = { true },
                            effect: @escaping @MainActor (ActionInvocation) -> ActionEffect) -> Bool {
         guard let descriptor = bindingDescriptor(for: id) else { return false }
         noteBinding(descriptor.id, placeholder: false)
-        register(Action(id: descriptor.id, title: descriptor.title, keywords: descriptor.keywords, isEnabled: isEnabled,
+        register(Action(id: descriptor.id, title: descriptor.title, keywords: descriptor.keywords, shortcut: shortcut, isEnabled: isEnabled,
                         handler: {}).withEffect(effect))
         return true
     }

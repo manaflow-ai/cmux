@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import ctypes
 import importlib.util
+import json
 import os
+import tempfile
 import sys
 import unittest
 from unittest import mock
@@ -207,6 +209,40 @@ class SettledPhaseTests(unittest.TestCase):
         self.assertNotIn("incomplete", written)
         self.assertIn("per_chat", written["settled_breakdown"])
 
+    def test_raw_bench_output_does_not_collide_with_report(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            report_path = os.path.join(folder, "memory-agents.json")
+
+            def bench(cmd, cwd):
+                raw = cmd[cmd.index("--out") + 1]
+                self.assertEqual(raw, os.path.join(folder, "memory-agents.raw.json"))
+                with open(raw, "w") as f:
+                    json.dump({"samples": [EMPTY, TEN]}, f)
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(cron.subprocess, "run", side_effect=bench), mock.patch("builtins.print"):
+                self.assertEqual(cron.main(["--app", "/x.app", "--json", report_path, "--out", folder]), 0)
+            with open(report_path) as f:
+                written = json.load(f)
+            self.assertIn("memory.app_agents.ratio_vs_empty", {r["name"] for r in written["rows"]})
+            self.assertTrue(os.path.exists(os.path.join(folder, "memory-agents.raw.json")))
+
+    def test_missing_raw_bench_output_fails_even_when_bench_returns_zero(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            report_path = os.path.join(folder, "report.json")
+            raw_path = os.path.join(folder, "memory-agents.json")
+            with open(raw_path, "w") as f:
+                json.dump({"samples": [EMPTY, TEN]}, f)
+            with mock.patch.object(cron.subprocess, "run", return_value=mock.Mock(returncode=0)), mock.patch("builtins.print"):
+                self.assertEqual(cron.main(["--app", "/x.app", "--json", report_path, "--out", folder]), 1)
+            with open(report_path) as f:
+                written = json.load(f)
+            self.assertTrue(any("no empty-app sample" in item for item in written["incomplete"]))
+
 
 class ChatCountTests(unittest.TestCase):
     """memory-per-chat: every run says how many chats opened of how many asked; a short count fails loudly."""
@@ -380,6 +416,24 @@ class HeapSummaryTests(unittest.TestCase):
         self.assertEqual(got["errors"], ["no live page 4"])
 
 
+class PageMapTests(unittest.TestCase):
+    def test_names_each_pages_renderer_and_the_renderers_no_page_claims(self):
+        pages = [{"browser": 1, "origin": "cmux-page://cmux.agent", "path": "/", "hidden": True, "renderer_clients": [6]},
+                 {"browser": 2, "origin": "cmux-page://cmux.agent", "path": "/", "hidden": False, "on_screen": True}]
+        got = bm.page_map(pages, {501: 6, 502: 16, 503: 21})
+        self.assertEqual(got["pages"][0], {"browser": 1, "path": "/", "origin": "cmux-page://cmux.agent", "hidden": True,
+                                           "on_screen": False, "clients": [6]})
+        self.assertEqual(got["pages"][1]["clients"], [])
+        self.assertEqual(got["unclaimed_renderers"], [{"client": 16, "pid": 502}, {"client": 21, "pid": 503}])
+
+    def test_cef_state_keeps_engine_and_spare_fields_only(self):
+        got = bm.cef_state({"state": "ready", "unavailable": None, "spare_window": "ready", "spare_page": "released",
+                            "spare_release": "idle 60s", "launch_switches": ["--x"], "footprint_mb": 900})
+        self.assertEqual(got, {"state": "ready", "unavailable": None, "spare_window": "ready", "spare_page": "released",
+                               "spare_release": "idle 60s"})
+        self.assertEqual(bm.cef_state(None), {"error": "no debug.cef reply"})
+
+
 class DomSummaryTests(unittest.TestCase):
     def test_sums_pages_averages_hidden_and_counts_errors(self):
         pages = [{"browser": 1, "origin": "cmux-page://agent", "path": "/chat", "hidden": True, "renderer_clients": [7]},
@@ -417,6 +471,12 @@ class DomSummaryTests(unittest.TestCase):
 def windowed(s, disk, gpu):
     """A copy of sample s measured over 30 s, with disk MB/h per kind and the window's GPU reading."""
     out = dict(s, measure_s=30, kinds={k: dict(v, disk_write_mb_per_h=disk.get(k, 0.0)) for k, v in s["kinds"].items()})
+    out["disk_write_unmeasured_pids"] = []
+    process_keys = {"app", *disk}
+    out["processes"] = [
+        dict(p, disk_write_bytes=round(disk.get(p["kind"], 0) * 1_000_000 * out["measure_s"] / 3600))
+        for p in s["processes"] if p["kind"] in process_keys or p["kind"].startswith("cef-")
+    ]
     if gpu is not None:
         out["gpu"] = {"samples": 30, "device_utilization_pct": gpu}
     return out
@@ -437,31 +497,32 @@ class IdleGpuDiskTests(unittest.TestCase):
 
     def test_worst_window_minus_the_mac_with_no_app(self):
         got = self.rows()
-        self.assertEqual(got[cron.GPU_ROW]["p95"], 0.9)
-        self.assertEqual(got[cron.GPU_ROW]["window"], "idle-10")
-        self.assertEqual(got[cron.DISK_ROW]["p95"], 3.25, "every process of the app's writes, summed")
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_gpu_device_pct"]["p95"], 0.9)
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_gpu_device_pct"]["window"], "idle-10")
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h"]["p95"], 3.25, "every process of the app's writes, summed")
 
     def test_gpu_below_the_baseline_reads_zero(self):
-        self.assertEqual(self.rows(base=2.0)[cron.GPU_ROW]["p95"], 0.0)
+        self.assertEqual(self.rows(base=2.0)[cron.BREAKDOWN_PREFIX + "idle_gpu_device_pct"]["p95"], 0.0)
 
     def test_no_baseline_no_gpu_row(self):
         got = self.rows(base=None)
-        self.assertNotIn(cron.GPU_ROW, got, "a whole-Mac reading alone counts whatever else the Mac draws")
+        self.assertNotIn(cron.BREAKDOWN_PREFIX + "idle_gpu_device_pct", got, "a whole-Mac reading alone counts whatever else the Mac draws")
         self.assertIn(cron.BREAKDOWN_PREFIX + "gpu_device_pct_raw", got)
 
     def test_a_partial_count_is_no_window(self):
         got = self.rows(ten_failures=1)
-        self.assertEqual(got[cron.DISK_ROW]["p95"], 0.5)
-        self.assertEqual(got[cron.GPU_ROW]["p95"], 0.2)
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h"]["p95"], 0.5)
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_gpu_device_pct"]["p95"], 0.2)
 
     def test_unmeasured_samples_give_no_rows(self):
         self.assertEqual(cron.idle_rows({"samples": [EMPTY, TEN]}), [])
 
-    def test_goal_rows_are_judged_and_the_gpu_split_is_report_only(self):
-        for r in cron.idle_rows(self.report()):
-            only = bool(perf_cron.REPORT_ONLY_ROW_RE.match(r["name"]))
-            self.assertEqual(only, r["name"] not in (cron.GPU_ROW, cron.DISK_ROW), r["name"])
-            self.assertEqual(perf_cron.part_for_row(r["name"]), "memory-agents")
+    def test_partial_metrics_are_report_only(self):
+        rows = cron.idle_rows(self.report())
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertTrue(perf_cron.REPORT_ONLY_ROW_RE.match(row["name"]), row["name"])
+            self.assertEqual(perf_cron.part_for_row(row["name"]), "memory-agents")
 
     def settled_report(self, launch_disk=577.5, settled_disk=0.25, settled_gpu=0.5):
         rep = self.report()
@@ -473,10 +534,45 @@ class IdleGpuDiskTests(unittest.TestCase):
     def test_a_run_with_settled_samples_reads_them_not_the_launch(self):
         # cmux17, 2026-11-26 (step 6b4a829c): the idle-launch window, 20 s after a fresh launch, read 577.5 MB/h.
         got = {r["name"]: r for r in cron.idle_rows(self.settled_report())}
-        self.assertEqual(got[cron.DISK_ROW]["p95"], 0.5)
-        self.assertEqual(got[cron.DISK_ROW]["window"], "settled-10")
-        self.assertEqual(got[cron.GPU_ROW]["p95"], 0.1, "settled-launch 0.5 minus the no-app 0.4")
-        self.assertEqual(got[cron.GPU_ROW]["window"], "settled-launch")
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h"]["p95"], 0.5)
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h"]["window"], "settled-10")
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_gpu_device_pct"]["p95"], 0.1, "settled-launch 0.5 minus the no-app 0.4")
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_gpu_device_pct"]["window"], "settled-launch")
+
+    def test_full_capture_scores_the_settled_empty_and_ten_chats(self):
+        report = self.settled_report()
+        report["samples"] += [windowed(dict(SETTLED_TEN, label="settled-11", workspaces=11),
+                                       {"tui-daemon": 0.5}, 0.45)]
+        got = {row["name"]: row for row in cron.idle_rows(report)}
+        self.assertEqual((got[cron.GPU_ROW]["p95"], got[cron.GPU_ROW]["window"]), (0.1, "settled-launch"))
+        self.assertAlmostEqual(got[cron.DISK_ROW]["p95"], 0.5, places=3)
+        self.assertEqual(got[cron.DISK_ROW]["window"], "settled-11")
+        self.assertEqual(got[cron.IDLE_COVERAGE_ROW]["p95"], 2)
+
+    def test_partial_capture_keeps_diagnostics_without_goal_values(self):
+        for missing in ("settled-11", "pane", "gpu", "disk", "pid", "engine", "baseline", "empty"):
+            with self.subTest(missing=missing):
+                report = self.settled_report()
+                full = windowed(dict(SETTLED_TEN, label="settled-11", workspaces=11), {"app": 0.4}, 0.5)
+                if missing != "settled-11":
+                    report["samples"].append(full)
+                if missing == "pane":
+                    full["pane_failures"] = 1
+                if missing == "gpu":
+                    del full["gpu"]
+                if missing == "disk":
+                    del full["processes"][0]["disk_write_bytes"]
+                if missing == "pid":
+                    full["disk_write_unmeasured_pids"] = [999]
+                if missing == "engine":
+                    report["samples"][0]["kinds"] = {"app": {}}
+                if missing == "baseline":
+                    report["gpu_no_app"]["samples"] = 0
+                if missing == "empty":
+                    report["samples"][2]["workspaces"] = 2
+                names = {row["name"] for row in cron.idle_rows(report)}
+                self.assertIn(cron.BREAKDOWN_PREFIX + "gpu_device_pct_raw", names)
+                self.assertTrue(names.isdisjoint({cron.GPU_ROW, cron.DISK_ROW, cron.IDLE_COVERAGE_ROW}))
 
     def test_the_launch_writes_stay_as_a_report_only_row(self):
         got = {r["name"]: r for r in cron.idle_rows(self.settled_report())}
@@ -486,14 +582,14 @@ class IdleGpuDiskTests(unittest.TestCase):
 
     def test_a_run_without_settled_samples_keeps_the_settle_windows(self):
         got = {r["name"]: r for r in cron.idle_rows(self.report())}
-        self.assertEqual(got[cron.DISK_ROW]["window"], "idle-10")
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h"]["window"], "idle-10")
         self.assertNotIn(cron.BREAKDOWN_PREFIX + "launch_disk_write_mb_per_h", got)
 
     def test_a_partial_settled_count_is_no_window(self):
         rep = self.settled_report()
         rep["samples"][-1] = dict(rep["samples"][-1], workspaces=8)
         got = {r["name"]: r for r in cron.idle_rows(rep)}
-        self.assertEqual(got[cron.DISK_ROW]["window"], "settled-launch")
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h"]["window"], "settled-launch")
 
     def test_the_worst_window_splits_its_writers_report_only(self):
         rep = self.report()
@@ -532,6 +628,11 @@ class EngineTests(unittest.TestCase):
     def test_no_sample_leaves_it_to_the_empty_check(self):
         self.assertIsNone(cron.engine_missing({}))
 
+    def test_webkit_run_names_debug_cef_reason(self):
+        empty = dict(self.WEBKIT_EMPTY, cef={"unavailable": {"reason": "notBundled"}})
+        why = cron.engine_missing({"samples": [empty, self.WEBKIT_TEN]})
+        self.assertIn('debug.cef unavailable: {"reason": "notBundled"}', why)
+
     def test_main_fails_a_webkit_run(self):
         import json
         import tempfile
@@ -561,6 +662,39 @@ class IdleFilesWrittenTests(unittest.TestCase):
     def test_none_without_a_census(self):
         s = {"label": "idle-launch", "measure_s": 30, "workspaces": 1, "kinds": {"app": {"disk_write_mb_per_h": 1.0}}}
         self.assertIsNone(cron.idle_files_written({"samples": [s]}))
+class ReleaseAppTests(unittest.TestCase):
+    """The memory rows are the Release (bench) app's: a Debug app (the cached `cmux DEV` of the build part, whose
+    bundle carries `<name>.debug.dylib`) read 1035.4 MB where a Release app reads 807-847 MB (ae071ce5 at 824d2970,
+    because the controller ran the part without --config=bench). The part refuses a Debug app instead of storing a row."""
+
+    def bundle(self, d, *files):
+        macos = os.path.join(d, "cmux DEV split-spring.app", "Contents", "MacOS")
+        os.makedirs(macos)
+        for name in files:
+            open(os.path.join(macos, name), "w").close()
+        return os.path.join(d, "cmux DEV split-spring.app")
+
+    def test_a_debug_bundle_is_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            app = self.bundle(d, "cmux DEV", "cmux DEV.debug.dylib", "__preview.dylib")
+            self.assertIn("Debug", cron.app_build_problem(app) or "")
+
+    def test_a_release_bundle_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(cron.app_build_problem(self.bundle(d, "cmux DEV")))
+
+    def test_main_stores_no_row_for_a_debug_app(self):
+        with tempfile.TemporaryDirectory() as d:
+            app = self.bundle(d, "cmux DEV", "cmux DEV.debug.dylib")
+            out = os.path.join(d, "report.json")
+            with mock.patch.object(cron.subprocess, "run") as run, mock.patch("builtins.print"), \
+                    mock.patch.object(cron, "launch_gates", return_value={"CMUX_NEXT_CHAT_RENDERER_RECYCLE": None}):
+                status = cron.main(["--app", app, "--json", out])
+            run.assert_not_called()
+            self.assertEqual(status, 1)
+            report = json.load(open(out))
+            self.assertEqual(report["rows"], [])
+            self.assertIn("Debug", " ".join(report["incomplete"]))
 
 
 if __name__ == "__main__":

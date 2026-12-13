@@ -39,6 +39,36 @@ pub struct Grants {
     pub is_reading: bool,
 }
 
+/// Explicit helper health/readiness status derived from [`Grants`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperStatus {
+    Failed,
+    VersionMismatch,
+    Off,
+    Reading,
+    Ready,
+}
+
+impl HelperStatus {
+    pub fn phase_label(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::VersionMismatch => "version_mismatch",
+            Self::Off => "off",
+            Self::Reading => "reading",
+            Self::Ready => "ready",
+        }
+    }
+
+    /// No Allow can help: the helper failed or speaks another protocol.
+    pub fn is_helpless(self) -> bool {
+        match self {
+            Self::Failed | Self::VersionMismatch => true,
+            Self::Off | Self::Reading | Self::Ready => false,
+        }
+    }
+}
+
 impl Grants {
     pub fn granted(&self, pane: Pane) -> bool {
         match pane {
@@ -47,32 +77,125 @@ impl Grants {
         }
     }
 
+    /// Derives the helper's precedence-ordered [`HelperStatus`].
+    pub fn helper_status(&self) -> HelperStatus {
+        if self.helper_failed {
+            HelperStatus::Failed
+        } else if self.helper_version_mismatch {
+            HelperStatus::VersionMismatch
+        } else if self.is_off {
+            HelperStatus::Off
+        } else if self.is_reading {
+            HelperStatus::Reading
+        } else {
+            HelperStatus::Ready
+        }
+    }
+
+    /// Stable label of the helper status for accessibility and debug inspection.
+    pub fn phase_label(&self) -> &'static str {
+        self.helper_status().phase_label()
+    }
+
     /// No Allow can help: the helper failed or speaks another protocol.
     fn helpless(&self) -> bool {
-        self.helper_failed || self.helper_version_mismatch
+        self.helper_status().is_helpless()
+    }
+}
+
+/// Exclusive interaction phase of the Computer Use setup step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StepPhase {
+    #[default]
+    Browsing,
+    /// The list the drag panel is helping with, while it shows.
+    Helping(Pane),
+    /// Allow found no Developer ID signed helper: Computer Use is unavailable
+    /// in this build.
+    Unavailable,
+}
+
+impl StepPhase {
+    pub fn phase_label(self) -> &'static str {
+        match self {
+            Self::Browsing => "browsing",
+            Self::Helping(_) => "helping",
+            Self::Unavailable => "unavailable",
+        }
     }
 }
 
 /// The Computer Use window's state the app keeps between events.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(from = "ComputerUseWire", into = "ComputerUseWire")]
 pub struct ComputerUse {
     pub grants: Grants,
     /// A grants read came in since the window opened.
     pub received: bool,
-    /// The list the drag panel is helping with, while it shows.
-    pub helping: Option<Pane>,
-    /// Allow found no Developer ID signed helper: Computer Use is
-    /// unavailable in this build.
-    pub unavailable: bool,
+    /// Exclusive step phase replacing the coupled `helping` and `unavailable` fields.
+    pub phase: StepPhase,
     /// The grants the person pressed Allow on in this window.
     pub allowed_here: Vec<Pane>,
-    /// A grant an entry asked for before the first grants read came in.
+    /// A grant an entry asked for before the first non-reading grants read came in.
     pub pending_allow: Option<Pane>,
     /// The app has a grants source (none in a build without the helper).
     pub source: bool,
     /// The source has a Developer ID signed helper app to drag in.
     pub helper: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ComputerUseWire {
+    grants: Grants,
+    received: bool,
+    helping: Option<Pane>,
+    unavailable: bool,
+    allowed_here: Vec<Pane>,
+    pending_allow: Option<Pane>,
+    source: bool,
+    helper: bool,
+}
+
+impl From<ComputerUseWire> for ComputerUse {
+    fn from(wire: ComputerUseWire) -> Self {
+        let phase = if wire.unavailable {
+            StepPhase::Unavailable
+        } else if let Some(pane) = wire.helping {
+            StepPhase::Helping(pane)
+        } else {
+            StepPhase::Browsing
+        };
+        Self {
+            grants: wire.grants,
+            received: wire.received,
+            phase,
+            allowed_here: wire.allowed_here,
+            pending_allow: wire.pending_allow,
+            source: wire.source,
+            helper: wire.helper,
+        }
+    }
+}
+
+impl From<ComputerUse> for ComputerUseWire {
+    fn from(state: ComputerUse) -> Self {
+        let (helping, unavailable) = match state.phase {
+            StepPhase::Browsing => (None, false),
+            StepPhase::Helping(pane) => (Some(pane), false),
+            StepPhase::Unavailable => (None, true),
+        };
+        Self {
+            grants: state.grants,
+            received: state.received,
+            helping,
+            unavailable,
+            allowed_here: state.allowed_here,
+            pending_allow: state.pending_allow,
+            source: state.source,
+            helper: state.helper,
+        }
+    }
 }
 
 /// What happened in the window.
@@ -174,6 +297,32 @@ pub struct Outcome {
 }
 
 impl ComputerUse {
+    /// Stable label of the current step phase for accessibility and debug inspection.
+    pub fn phase_label(&self) -> &'static str {
+        self.phase.phase_label()
+    }
+
+    /// The list the drag panel is currently helping with, if any.
+    pub fn helping(&self) -> Option<Pane> {
+        match self.phase {
+            StepPhase::Helping(pane) => Some(pane),
+            StepPhase::Browsing | StepPhase::Unavailable => None,
+        }
+    }
+
+    /// The grant queued before the first non-reading grants report, if any.
+    pub fn pending_allow(&self) -> Option<Pane> {
+        self.pending_allow
+    }
+
+    /// Whether Allow found no Developer ID signed helper in this build.
+    pub fn is_unavailable(&self) -> bool {
+        match self.phase {
+            StepPhase::Unavailable => true,
+            StepPhase::Browsing | StepPhase::Helping(_) => false,
+        }
+    }
+
     pub fn next_pane(&self) -> Option<Pane> {
         if self.grants.helpless() {
             return None;
@@ -182,12 +331,22 @@ impl ComputerUse {
     }
 
     pub fn is_primary(&self, pane: Pane) -> bool {
-        self.next_pane() == Some(pane) && self.helping != Some(pane) && !self.unavailable
+        self.next_pane() == Some(pane)
+            && match self.phase {
+                StepPhase::Browsing => true,
+                StepPhase::Helping(active) => active != pane,
+                StepPhase::Unavailable => false,
+            }
     }
 
     pub fn all_granted(&self) -> bool {
         let grants = &self.grants;
-        !grants.is_off && !grants.helpless() && PANES.into_iter().all(|pane| grants.granted(pane))
+        match grants.helper_status() {
+            HelperStatus::Failed | HelperStatus::VersionMismatch | HelperStatus::Off => false,
+            HelperStatus::Reading | HelperStatus::Ready => {
+                PANES.into_iter().all(|pane| grants.granted(pane))
+            }
+        }
     }
 
     pub fn finished(&self) -> bool {
@@ -213,16 +372,18 @@ impl ComputerUse {
     }
 
     pub fn note(&self) -> Option<Note> {
-        if self.grants.helper_failed {
-            Some(Note::HelperFailed)
-        } else if self.grants.helper_version_mismatch {
-            Some(Note::HelperVersionMismatch)
-        } else if self.unavailable {
-            Some(Note::Unavailable)
-        } else if self.grants.is_off {
-            Some(Note::Off)
-        } else {
-            None
+        match (self.grants.helper_status(), self.phase) {
+            (HelperStatus::Failed, _) => Some(Note::HelperFailed),
+            (HelperStatus::VersionMismatch, _) => Some(Note::HelperVersionMismatch),
+            (
+                HelperStatus::Off | HelperStatus::Reading | HelperStatus::Ready,
+                StepPhase::Unavailable,
+            ) => Some(Note::Unavailable),
+            (HelperStatus::Off, StepPhase::Browsing | StepPhase::Helping(_)) => Some(Note::Off),
+            (
+                HelperStatus::Reading | HelperStatus::Ready,
+                StepPhase::Browsing | StepPhase::Helping(_),
+            ) => None,
         }
     }
 
@@ -260,14 +421,17 @@ pub fn computer_use(state: &ComputerUse, event: Event) -> Outcome {
         Event::Grants { grants } => {
             state.grants = grants;
             state.received = true;
-            if grants.helper_failed {
-                state.helping = None;
-            }
-            if let Some(pane) = state.helping
-                && grants.granted(pane)
-            {
-                state.helping = None;
-                effects.comeback = true;
+            let status = grants.helper_status();
+            match state.phase {
+                StepPhase::Helping(pane) => {
+                    if status.is_helpless() {
+                        state.phase = StepPhase::Browsing;
+                    } else if grants.granted(pane) {
+                        state.phase = StepPhase::Browsing;
+                        effects.comeback = true;
+                    }
+                }
+                StepPhase::Browsing | StepPhase::Unavailable => {}
             }
             // An entry's Allow waits until the helper answered: grants still
             // being read look missing.
@@ -285,7 +449,7 @@ pub fn computer_use(state: &ComputerUse, event: Event) -> Outcome {
         Event::AllowOnceKnown { pane } => {
             if !state.received || state.grants.is_reading {
                 state.pending_allow = Some(pane);
-            } else if state.next_pane().is_some() && state.helping != Some(pane) {
+            } else if state.next_pane().is_some() && state.helping() != Some(pane) {
                 allow(&mut state, &mut effects, pane);
             }
         }
@@ -297,21 +461,28 @@ pub fn computer_use(state: &ComputerUse, event: Event) -> Outcome {
                 effects.accepted = true;
             }
         }
-        Event::Restart => {
-            if state.grants.helper_failed {
-                state.unavailable = false;
-                state.helping = None;
+        Event::Restart => match state.grants.helper_status() {
+            HelperStatus::Failed => {
+                state.phase = StepPhase::Browsing;
                 effects.restart = state.source;
             }
-        }
-        Event::DismissHelper => {
-            if state.helping.is_some() {
-                state.helping = None;
+            HelperStatus::VersionMismatch
+            | HelperStatus::Off
+            | HelperStatus::Reading
+            | HelperStatus::Ready => {}
+        },
+        Event::DismissHelper => match state.phase {
+            StepPhase::Helping(_) => {
+                state.phase = StepPhase::Browsing;
                 effects.comeback = true;
             }
-        }
+            StepPhase::Browsing | StepPhase::Unavailable => {}
+        },
         Event::Stop => {
-            state.helping = None;
+            state.phase = match state.phase {
+                StepPhase::Helping(_) | StepPhase::Browsing => StepPhase::Browsing,
+                StepPhase::Unavailable => StepPhase::Unavailable,
+            };
             state.pending_allow = None;
             effects.timer = Some(Timer::Cancel);
         }
@@ -337,11 +508,9 @@ fn allow(state: &mut ComputerUse, effects: &mut Effects, pane: Pane) {
         return;
     }
     if !state.helper {
-        state.unavailable = true;
-        state.helping = None;
+        state.phase = StepPhase::Unavailable;
         return;
     }
-    state.unavailable = false;
     // Computer Use is off: the person's Allow turns it on, so the helper that
     // needs the grant starts and its rows turn Done by themselves.
     effects.enable = state.grants.is_off;
@@ -349,7 +518,7 @@ fn allow(state: &mut ComputerUse, effects: &mut Effects, pane: Pane) {
     if !state.allowed_here.contains(&pane) {
         state.allowed_here.push(pane);
     }
-    state.helping = Some(pane);
+    state.phase = StepPhase::Helping(pane);
 }
 
 /// An agent CLI's sign-in, as acpmux reports it.

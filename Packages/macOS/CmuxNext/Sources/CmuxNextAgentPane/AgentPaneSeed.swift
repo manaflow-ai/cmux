@@ -1,7 +1,7 @@
 public import CmuxNextSettings
 public import Foundation
 
-/// What a new agent tab inherits from the tab it was opened from:
+/// What a new agent tab inherits from the tab it was opened from (#16620):
 /// the directory its session starts in, and text the composer starts with.
 /// The draft is only shown; the user sends it. A `prompt` is sent by itself
 /// once the chat connects (onboarding's first task).
@@ -34,6 +34,9 @@ public nonisolated struct AgentPaneSeed: Sendable, Equatable {
     public var mode: String?
     /// The effort a new chat starts on with ``model`` (a Cloud start's picker); nil keeps the default.
     public var effort: String?
+    /// The hosted MCP servers a new Cloud chat gets (the composer's Cloud options): nil every one, empty none. Only the
+    /// caller's own Cloud VM applies it (`agent-session-start` `hosted_mcp_servers`).
+    public var hostedMcpServers: [String]?
     /// The requested destination for a new chat. The native handler consumes this before the
     /// page opens; retaining it in the seed keeps a destination-bearing seed from being treated
     /// as a folder-only New Tab replacement.
@@ -41,10 +44,10 @@ public nonisolated struct AgentPaneSeed: Sendable, Equatable {
     /// A chat that opened without its folder: the page explains it and offers Choose Folder.
     public var folderNeeded: AgentPaneFolderNeeded?
     /// The device-wide chat (its index key, `harness:id`) whose past turns a new chat shows
-    /// read-only until it has a session; an adopted chat shows them while its folder's
+    /// read-only until it has a session (cx-khns1); an adopted chat shows them while its folder's
     /// trust question holds the replay. Kept across page reloads.
     public var pastChat: String?
-    /// The page opens on its Harnesses page (Integrate a Harness…). Handed out once.
+    /// The page opens on its Harnesses page (Integrate a Harness…, cx-uj5g8). Handed out once.
     public var showsHarnesses: Bool
     /// The page picks Cloud for its new chat, as the Where menu's Cloud row does (New Cloud Chat,
     /// `palette.newCloudChat`; handshake `pickCloud`). Handed out once.
@@ -119,20 +122,20 @@ public final class AgentPaneSeedSource {
     /// The seed's surface. Unlike the draft it holds for the page's whole
     /// life, after the chat has a session too.
     public private(set) var surface: AgentPaneSurface?
-    /// The missing folder this pane's chat waits for, until a pick works.
+    /// The missing folder this pane's chat waits for (cx-nn3e.1), until a pick works.
     public internal(set) var folderNeeded: AgentPaneFolderNeeded?
-    /// The chat was opened for its workspace (Cmd-I's chat dock): until the chat has a
+    /// The chat was opened for its workspace (Cmd-I's chat dock, cx-ihyx2): until the chat has a
     /// session the page adds the workspace context to its first prompt, hidden from the
     /// transcript (`_meta.acpmux.context`). Held apart from the read seed, which a slow read drops.
     public var workspaceContext = false
     /// A Sandboxed send that already ended, shown by this new page (``AgentPaneSeed/sandboxResult``).
     public var sandboxResult: AgentPaneSeed.SandboxResult?
-    /// This new page is a Mac tab's own again after the Cloud chat it showed in place went: it says so
-    /// (``AgentPaneView/showCloudChatEnded(machine:promptBack:)``), naming the machine.
-    public var cloudChatEnded: (machine: String?, promptBack: Bool)?
     /// Runs once, when ``take()`` hands the page the seed's draft (not when the source is made: a host
     /// that fails before its handshake never takes it).
     public var onDraftTaken: (() -> Void)?
+    /// What the chat's first prompt waits for (a Cloud home chat's GitHub login, ``CloudStartChat``): the page's handshake hands
+    /// it to its transport (``AgentPaneTransport/firstPromptHold``), so the chat opens and paints at once and only its first turn waits.
+    public var firstPromptHold: (@MainActor @Sendable () async -> Void)?
 
     /// The draft a hand-off gives later (``handingOffDraft(_:now:queued:)``): ``take()`` waits for it.
     private var lateDraft: AgentPaneLateDraft?
@@ -176,13 +179,26 @@ public final class AgentPaneSeedSource {
         guard let value else { return true }
         return value.draft == nil && value.prompt == nil && (value.promptAttachments?.isEmpty ?? true)
             && value.adopt == nil && value.surface == nil
-            && value.harness == nil && value.model == nil && value.mode == nil && value.effort == nil && value.host == nil && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses
+            && value.harness == nil && value.model == nil && value.mode == nil && value.effort == nil && value.hostedMcpServers == nil && value.host == nil && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses
             && !value.picksCloud && value.cloudStartHandoff == nil
+    }
+
+    /// A page that answered its handshake already can take this seed (``AgentPaneSeedAdopter``): it is known now
+    /// (no read from another tab, no hand-off still to come) and holds only what such a page takes from its adopt
+    /// event: a folder, a draft, a prompt with its attachments, a harness, a model, an effort. Anything a handshake
+    /// alone carries or starts (an outside chat to resume, past turns, another machine, a surface, a Cloud pick or
+    /// hand-off, a missing folder, the workspace context, a first-prompt hold) keeps the chat on a page of its own.
+    public var handsAfterHandshake: Bool {
+        guard read == nil, lateDraft == nil, sandboxResult == nil, firstPromptHold == nil,
+              !workspaceContext, folderNeeded == nil, surface == nil, let value else { return false }
+        return value.adopt == nil && value.surface == nil && value.host == nil && value.mode == nil && value.hostedMcpServers == nil
+            && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses && !value.picksCloud
+            && value.cloudStartHandoff == nil && value.autoCloudStartKey == nil && value.sandboxResult == nil && value.revealTurn == nil
     }
 
     /// The seed names a chat of this Mac: an outside chat it resumes (`adopt`) or a past chat of
     /// this Mac's chat list (`pastChat`). Such a seed never opens in a tab of another machine
-    ///. A seed still to be read (another tab's selection) names neither.
+    /// (cx-k21v). A seed still to be read (another tab's selection) names neither.
     public var namesLocalChat: Bool {
         guard read == nil, let value else { return false }
         return value.adopt != nil || value.pastChat != nil
@@ -242,7 +258,7 @@ public final class AgentPaneSeedSource {
         value?.picksCloud = false
         value?.cloudStartHandoff = nil
         value?.autoCloudStartKey = nil
-        // A missing folder is taken once; Choose Folder changes or clears it.
+        // A missing folder is taken once; Choose Folder changes or clears it (cx-nn3e.1).
         if let needed = value?.folderNeeded {
             folderNeeded = needed
             value?.folderNeeded = nil

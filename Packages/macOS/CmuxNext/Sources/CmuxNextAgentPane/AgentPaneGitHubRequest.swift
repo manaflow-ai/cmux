@@ -1,6 +1,7 @@
 public import CmuxNextActions
 public import CmuxNextCloud
 import CmuxNextCompat
+public import CmuxNextSettings
 public import Foundation
 
 /// The new chat folder picker's GitHub section: `github.status {}`, `github.connect {}`,
@@ -24,8 +25,10 @@ public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
 
     /// Clone a credential-free HTTPS URL on this Mac, without creating a worktree.
     case cloneURL(url: String, key: String)
+    /// First-time Cloud GitHub setup choice (`cloud.github.setAuthMode {mode, use_my_github_login?}`).
+    case setAuthMode(mode: String, useMyGitHubLogin: Bool?)
 
-    public static let methods: Set<String> = ["github.status", "github.connect", "github.repos.list", "github.repos.checkout", "repo.clone"]
+    public static let methods: Set<String> = ["github.status", "github.connect", "github.repos.list", "github.repos.checkout", "repo.clone", "cloud.github.setAuthMode"]
 
     /// The page's params, checked; nil for anything else. `query` is the picker's search text, or null.
     init?(method: String, params: [String: Any]?) {
@@ -54,6 +57,16 @@ public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
             guard let url = params?["url"] as? String, url.utf8.count <= 4096, !url.contains("\0"),
                   let key = params?["idempotency_key"] as? String, AgentPaneGitWrite.isKey(key) else { return nil }
             self = .cloneURL(url: url, key: key)
+        case "cloud.github.setAuthMode":
+            guard let mode = params?["mode"] as? String,
+                  mode == "unset" || mode == "app" || mode == "local" || mode == "none" else { return nil }
+            let useMyLogin: Bool?
+            switch params?["use_my_github_login"] {
+            case nil, is NSNull: useMyLogin = nil
+            case let flag as Bool: useMyLogin = flag
+            default: return nil
+            }
+            self = .setAuthMode(mode: mode, useMyGitHubLogin: useMyLogin)
         case "github.repos.checkout":
             guard let repo = params?["repo"] as? String, CloudGitHubRepos.isFullName(repo),
                   let key = params?["idempotency_key"] as? String, AgentPaneGitWrite.isKey(key) else { return nil }
@@ -79,6 +92,7 @@ public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
         case .repos: "github.repos.list"
         case .checkout: "github.repos.checkout"
         case .cloneURL: "repo.clone"
+        case .setAuthMode: "cloud.github.setAuthMode"
         }
     }
 
@@ -91,7 +105,14 @@ public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
         }
         switch self {
         case .status:
-            return Self.statusReply(await gitHub.status(), progress: gitHub.changes?.phase ?? .idle)
+            return Self.statusReply(await gitHub.status(), progress: gitHub.changes?.phase ?? .idle, authMode: gitHub.authModeState?())
+        case .setAuthMode(let mode, let useMyGitHubLogin):
+            guard gesture() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+            guard let save = gitHub.setAuthMode else { return AgentPaneModel.unsupported(method) }
+            guard await save(mode, useMyGitHubLogin) else {
+                return AgentPaneReply.failure(code: "github.auth_mode_failed", message: AgentPaneModel.gitHubUnavailableMessage)
+            }
+            return AgentPaneReply.success(["ok": true, "github_auth_mode": mode])
         case .connect, .addAccount:
             guard gesture() else { return AgentPaneModel.transportFailure(.gestureRequired) }
             let connected: AgentPaneGitHubConnect
@@ -134,14 +155,20 @@ public nonisolated enum AgentPaneGitHubRequest: Equatable, Sendable {
     /// is open in the app's sheet), `finishing`, `connected` (with `account`) or `requested` (with `account`: the
     /// organization asked). The picker shows it in place of Connect, so nothing outside the app says what happened.
     /// `pending_approval`: an organization owner has the request (the picker's approval card).
-    @MainActor static func statusReply(_ status: CloudGitHubPicker.Status, progress: CloudGitHubChanges.Phase = .idle) -> [String: Any] {
+    @MainActor static func statusReply(_ status: CloudGitHubPicker.Status, progress: CloudGitHubChanges.Phase = .idle,
+                                       authMode: (mode: String, useMyGitHubLogin: Bool)? = nil) -> [String: Any] {
         let (step, account) = progressFields(progress)
-        return AgentPaneReply.success(["state": status.state, "repos_scope": status.reposScope.map { $0 as Any } ?? NSNull(),
-                                       "reason": status.reason.map { $0.rawValue as Any } ?? NSNull(),
-                                       "problem": status.problem.map { $0 as Any } ?? NSNull(),
-                                       "message": message(for: status).map { $0 as Any } ?? NSNull(),
-                                       "progress": step, "account": account.map { $0 as Any } ?? NSNull(),
-                                       "pending_approval": status.problem == "requested"])
+        var body: [String: Any] = ["state": status.state, "repos_scope": status.reposScope.map { $0 as Any } ?? NSNull(),
+                                   "reason": status.reason.map { $0.rawValue as Any } ?? NSNull(),
+                                   "problem": status.problem.map { $0 as Any } ?? NSNull(),
+                                   "message": message(for: status).map { $0 as Any } ?? NSNull(),
+                                   "progress": step, "account": account.map { $0 as Any } ?? NSNull(),
+                                   "pending_approval": status.problem == "requested"]
+        if let authMode {
+            body["github_auth_mode"] = authMode.mode
+            body["use_my_github_login"] = authMode.useMyGitHubLogin
+        }
+        return AgentPaneReply.success(body)
     }
 
     /// The wire names of ``CloudGitHubChanges/Phase``.
@@ -194,6 +221,10 @@ public struct AgentPaneGitHub {
     public let changes: CloudGitHubChanges?
     /// The picker's Add organization (``AgentPaneGitHubRequest/addAccount``); nil: Connect GitHub answers it.
     public var addAccount: (@MainActor () async -> AgentPaneGitHubConnect)?
+    /// Current `cloud.githubAuthMode` and `cloud.useMyGitHubLogin` values for first-time Cloud GitHub onboarding.
+    public var authModeState: (@MainActor () -> (mode: String, useMyGitHubLogin: Bool))?
+    /// Persists the person's first-time Cloud GitHub auth choice (`cloud.github.setAuthMode`).
+    public var setAuthMode: (@MainActor (String, Bool?) async -> Bool)?
 
     public init(status: @escaping @MainActor () async -> CloudGitHubPicker.Status,
                 connect: @escaping @MainActor () async -> AgentPaneGitHubConnect,
@@ -215,7 +246,7 @@ public struct AgentPaneGitHub {
     /// opens the page its Connect GitHub answers in the person's browser, and a person signed out gets the app's own
     /// cmux sign-in (``CloudAuth/beginSignIn(selectAccount:)``, which joins one already in progress). Once that sign-in
     /// succeeds, the same connect request is replayed so the person does not need to press Connect again.
-    @MainActor public static func live(_ picker: CloudGitHubPicker, open: @escaping @MainActor (URL) -> Void) -> AgentPaneGitHub {
+    @MainActor public static func live(_ picker: CloudGitHubPicker, settings: SettingsController? = nil, open: @escaping @MainActor (URL) -> Void) -> AgentPaneGitHub {
         var gitHub = AgentPaneGitHub(status: { await picker.status() },
                                      connectRepo: { repo in
                                          AgentPaneGitHubConnect(await picker.connect(repo: repo), open: open) {
@@ -232,6 +263,25 @@ public struct AgentPaneGitHub {
                 _ = Self.signInAndRetry(beginSignIn: { picker.auth.beginSignIn() },
                                         connect: { await picker.connect(addAccount: true) }, open: open,
                                         connected: { picker.auth.gitHubChanges.recordConnected() })
+            }
+        }
+        if let settings {
+            gitHub.authModeState = { [weak settings] in
+                guard let settings else { return ("unset", false) }
+                let mode = CloudNewWorkspaceSetting().githubAuthMode(in: settings.snapshot.root).rawValue
+                return (mode, CloudNewWorkspaceSetting.useMyGitHubLogin(settings))
+            }
+            gitHub.setAuthMode = { [weak settings] mode, useMyGitHubLogin in
+                guard let settings else { return false }
+                do {
+                    try await settings.setSetting(at: CloudNewWorkspaceSetting.githubAuthModePath, to: .string(mode), by: .user)
+                    if let useMyGitHubLogin {
+                        try await settings.setSetting(at: CloudNewWorkspaceSetting.useMyGitHubLoginPath, to: .bool(useMyGitHubLogin), by: .user)
+                    }
+                    return true
+                } catch {
+                    return false
+                }
             }
         }
         return gitHub

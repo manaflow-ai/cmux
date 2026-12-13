@@ -17,14 +17,14 @@ extension TabCell {
         isClosing = true
     }
 
-    /// A closing tab keeps the content it showed when the close began while
-    /// its width springs to 0: it never switches to the narrow icon-and-x
-    /// layout on the way out, and the cell clips what no longer fits.
+    /// A closing tab keeps the content it showed when the close began while its width goes to 0 (`TabClosingForm`):
+    /// it never switches to the narrow icon-and-x layout on the way out, its title stays until the tab's end has
+    /// cut all of it, and the cell clips what no longer fits.
     func closingChanged() {
-        closingVisibility = nil
+        closingForm = nil
         if isClosing {
             layoutLayers()
-            closingVisibility = visibility
+            closingForm = TabClosingForm(visibility: visibility, showsTitle: titleLayer.opacity > 0, marksYield: marksYield)
         }
         layer.masksToBounds = isClosing
         layoutLayers()
@@ -73,10 +73,19 @@ enum TabOcclusion {
         }
 
         var end: CFTimeInterval { max(position.end ?? -.infinity, size.end ?? -.infinity) }
+        var hasSegments: Bool { position.hasSegments || size.hasSegments }
 
         func frame(at time: CFTimeInterval) -> CGRect {
             let origin = position.value(at: time), size = size.value(at: time)
             return CGRect(x: origin.x, y: origin.y, width: max(0, size.x), height: max(0, size.y))
+        }
+
+        func xBounds(from start: CFTimeInterval, to end: CFTimeInterval, rest: CGRect) -> ClosedRange<CGFloat>? {
+            guard let pos = position.xBounds(from: start, to: end),
+                  let width = size.xBounds(from: start, to: end) else { return nil }
+            let lo = min(pos.lowerBound, rest.minX)
+            let hi = max(pos.upperBound + max(0, width.upperBound), rest.maxX)
+            return lo...hi
         }
     }
 
@@ -116,6 +125,36 @@ enum TabOcclusion {
         func pill(_ frame: CGRect) -> CGRect {
             cover.metrics.pillFrame(slotWidth: frame.width, height: height).offsetBy(dx: frame.minX, dy: frame.minY)
         }
+        let coverRestPill = pill(cover.frame)
+        let coverMoves = coverPath.hasSegments
+        struct CoverSamples {
+            let times: [CFTimeInterval]
+            let pills: [CGRect]
+            let minX: CGFloat
+            let maxX: CGFloat
+        }
+        var samplesByEnd: [CFTimeInterval: CoverSamples] = [:]
+        func coverSamples(until end: CFTimeInterval) -> CoverSamples {
+            if let cached = samplesByEnd[end] { return cached }
+            let times = MotionPath.times(from: now, to: end, count: MotionPath.sampleCount(seconds: end - now))
+            let pills: [CGRect]
+            var minX = CGFloat.infinity, maxX = -CGFloat.infinity
+            if coverMoves {
+                pills = times.enumerated().map { index, time in
+                    let p = pill(index == times.count - 1 ? cover.frame : coverPath.frame(at: time))
+                    minX = min(minX, p.minX)
+                    maxX = max(maxX, p.maxX)
+                    return p
+                }
+            } else {
+                pills = Array(repeating: coverRestPill, count: times.count)
+                minX = coverRestPill.minX
+                maxX = coverRestPill.maxX
+            }
+            let samples = CoverSamples(times: times, pills: pills, minX: minX, maxX: maxX)
+            samplesByEnd[end] = samples
+            return samples
+        }
         var masked: [TabID: CFTimeInterval] = [:]
         for (id, cell) in cells {
             guard crosses(cell, id, selected: selected, cover: cover, band: band) else {
@@ -125,15 +164,22 @@ enum TabOcclusion {
             let path = Path(cell, now: now)
             let end = max(coverPath.end, path.end)
             guard end > now + settle else {
-                cell.occlude(visible: visible(frame: cell.frame, cover: pill(cover.frame)))
+                cell.occlude(visible: visible(frame: cell.frame, cover: coverRestPill))
                 continue
             }
-            let times = MotionPath.times(from: now, to: end, count: MotionPath.sampleCount(seconds: end - now))
+            let samples = coverSamples(until: end)
+            if let cellX = path.xBounds(from: now, to: end, rest: cell.frame),
+               cellX.upperBound <= samples.minX || cellX.lowerBound >= samples.maxX {
+                cell.occlude(visible: nil)
+                continue
+            }
+            let times = samples.times
+            let pills = samples.pills
             var crossed = false
             let rects = times.enumerated().map { index, time -> CGRect in
                 let last = index == times.count - 1
                 let frame = last ? cell.frame : path.frame(at: time)
-                let rect = visible(frame: frame, cover: pill(last ? cover.frame : coverPath.frame(at: time)))
+                let rect = visible(frame: frame, cover: pills[index])
                 crossed = crossed || rect != nil
                 return rect ?? CGRect(origin: .zero, size: frame.size)
             }

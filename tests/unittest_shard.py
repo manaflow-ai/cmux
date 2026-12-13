@@ -49,6 +49,7 @@ def parse_shard(argv: list[str]) -> tuple[list[str], tuple[int, int] | None]:
 
 class _ShardProgram(unittest.TestProgram):
     shard: tuple[int, int] | None = None
+    _total_test_count: int = 0
 
     def createTests(self, *args, **kwargs):
         super().createTests(*args, **kwargs)
@@ -56,8 +57,18 @@ class _ShardProgram(unittest.TestProgram):
             return
         index, count = self.shard
         tests = sorted(_flatten(self.test), key=lambda test: test.id())
+        self._total_test_count = len(tests)
         self.test = unittest.TestSuite(test for n, test in enumerate(tests) if n % count == index - 1)
         print(f"shard {index}/{count}: {self.test.countTestCases()} of {len(tests)} tests", file=sys.stderr)
+
+    def runTests(self):
+        # Python 3.12+ exits 5 (NO TESTS RAN) when a suite has 0 cases; an empty slice of a non-empty
+        # sharded file is expected when count > len(tests) and must succeed rather than fail the lane.
+        if self.shard is not None and self._total_test_count > 0 and self.test.countTestCases() == 0:
+            if self.exit:
+                sys.exit(0)
+            return
+        super().runTests()
 
 
 def main(module: str = "__main__") -> None:

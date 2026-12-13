@@ -52,7 +52,7 @@ public struct SidebarMapping {
     }
 
     /// Whether an idle shell at a machine's home names its account there, not the work: this Mac (a new Mac's first
-    /// terminal read "admin", its login name; first-run findings row 19) and a Cloud machine ("cmux"). Such a
+    /// terminal read "admin", its login name; first-run findings row 19) and a Cloud machine ("cmux", #36283). Such a
     /// workspace reads `terminalTitle` ("Terminal"). An SSH computer or a paired server keeps its folder: the account
     /// there names which computer it is.
     public static func homeNamesAccount(_ kind: SidebarMachine.Kind) -> Bool { kind == .local || kind == .cloud }
@@ -72,7 +72,7 @@ public struct SidebarMapping {
     public typealias ListingSource = (WorkspaceModel, @escaping () -> Bool) -> Bool
 
     /// What a browser workspace's row shows of its front tab's page
-    ///: the title in place of a name the user never gave, and the
+    /// (cx-e32b): the title in place of a name the user never gave, and the
     /// favicon in place of an icon the user never chose.
     public struct PageFace {
         public var title: String?
@@ -119,9 +119,9 @@ public struct SidebarMapping {
     /// Cloud machine (`homeNamesAccount`).
     public func sections(_ daemonSections: [DaemonSidebarSection], machine: SidebarMachine,
                                 collapsedGroups: Set<String> = [],
-                                hidesHomeWorkspace: Bool = true,
                                 showsUnread: Bool = true,
                                 muted: Set<String> = [],
+                                isMuted: ((String) -> Bool)? = nil,
                                 statusLine: @escaping (String) -> String? = { _ in nil },
                                 selectedTab: @escaping (PaneModel) -> String? = { _ in nil },
                                 focusedPane: @escaping (WorkspaceModel) -> String? = { _ in nil },
@@ -142,19 +142,20 @@ public struct SidebarMapping {
             newTabTitle: newTabTitle, pageFace: pageFace,
             tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
             homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces))
-        // The home workspace (`kind` "home") and a window's own Home are what
-        // the Home item in the top section shows; neither is also a workspace row (nxdog28)
-        // while that item is in the layout (`hidesHomeWorkspace`).
+        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are the Chief's: the Chief item in
+        // the top section shows them, and neither is ever a workspace row (nxdog28). With the Chief taken off the
+        // sidebar it used to list as an unremovable "home" row (Leo 2026-12-10: "choosing "remove from sidebar" for
+        // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back.
         let listed = daemonSections.map { section in
             section.workspaces.filter { workspace in
-                let lists = { (!hidesHomeWorkspace || !workspace.isAnyHome) && workspaceFilter(workspace) }
+                let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
                 return listing?(workspace, lists) ?? lists()
             }
         }
         let workspaces = Array(listed.joined())
         let makes = workspaces.map { workspace in
             batch.make {
-                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: muted.contains(workspace.id),
+                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
                                newTabPages: isNewTabPage.map { Self.newTabPages(of: workspace, $0) } ?? newTabPages)
             }
         }
@@ -170,7 +171,7 @@ public struct SidebarMapping {
                     id: GroupID(group.id.rawValue),
                     name: group.name,
                     color: color(group.color) ?? .grey,
-                    // A custom `#RRGGBB` or no color (`none`) draws instead of the token. No stored color, or one
+                    // A custom `#RRGGBB` (cx-25az) or no color (`none`) draws instead of the token. No stored color, or one
                     // this Mac cannot read, is no color: a group shows a color only when a person picked one
                     // (Leo 2026-10-31: "WHERE IS ORANGE COMING FROM").
                     custom: color(group.color) != nil ? nil : (group.color.flatMap { GroupTint(wire: $0)?.wire } ?? GroupTint.noneWire),
@@ -242,25 +243,6 @@ public struct SidebarMapping {
         return rows
     }
 
-    /// The band items (pinned tiles, top rows) of `workspaces`, in order: each row as `rows` maps it with `pageFace`,
-    /// the face the list's rows read (`AppServices.sidebarPageFace`), no unread state and its shell's folder as the label.
-    /// Pinning moves a row and never renames it: an item shows the title its list row shows, the workspace's own name
-    /// or the auto name the face gives one nobody named (Lawrence 2026-11-07: "i pinned a workspace and it's name
-    /// disappeared and went back to workspace-936"; the favicon-only face it read fell back to the daemon's name).
-    public func tileInfos(_ workspaces: [(workspace: WorkspaceModel, machine: MachineID)],
-                          pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> PageFace,
-                          homeShellTitle: (MachineID) -> String?, faces: SidebarFaceBatch? = nil) -> [SidebarItemInfo] {
-        let mapped = self.rows(workspaces, showsUnread: false, pageFace: pageFace,
-                               homeShellTitle: homeShellTitle, foldersLabel: true, faces: faces)
-        return zip(workspaces, mapped).map { item, row in
-            var info = SidebarItemInfo(workspaceRow: row, color: color(item.workspace.color))
-            info.activity = row.activity
-            info.activityStyle = row.activityStyle
-            (info.workspace, info.workspaceRow) = (row.id, row) // the row's hover card reads `workspaceRow`
-            return info
-        }
-    }
-
     /// Automatic agent names prefer the name given to the session (acpmux `displayName`, "Mango"), then the
     /// chat title, then its task gist. Explicit workspace and chat (tab) names retain their original text and
     /// win over the given name; the rendered row label is not naming provenance.
@@ -307,7 +289,7 @@ public struct SidebarMapping {
     }
 
     /// Whether a workspace's `name` is a name its chat had before a rename (acpmux `formerNames`) and has no longer.
-    /// `agents chat new --name` pins the workspace to the chat's name (user, revision 1); renaming the chat
+    /// `agents chat new --name` pins the workspace to the chat's name (user, revision 1, #56422); renaming the chat
     /// later moves that name into `formerNames`, and the workspace follows the rename (Leo, 2026-11-22: "RENAMES
     /// NEED TO BE PROPAGATED TO THE VISIBLE AREAS AND IT SHOULD ALL BE REFLECTED"). A name the chat still has
     /// stays pinned, so its first-prompt title never replaces it.
@@ -458,7 +440,7 @@ public struct SidebarMapping {
 
     /// A folder of another computer (SSH, Cloud) as its shell prompt writes it: its account's
     /// home (`/Users/<name>` or `/home/<name>`) as `~`. The app does not know that machine's home
-    /// otherwise, and this Mac's home says nothing about it.
+    /// otherwise, and this Mac's home says nothing about it (cx-gaq9).
     public static func abbreviateRemote(_ path: String) -> String {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count >= 3, parts[0].isEmpty, parts[1] == "Users" || parts[1] == "home", !parts[2].isEmpty,

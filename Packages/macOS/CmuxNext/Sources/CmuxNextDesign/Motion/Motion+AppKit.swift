@@ -121,9 +121,9 @@ extension Motion {
         return animation
     }
 
-    /// The value on screen: the presentation layer's, else the model's.
+    /// The value on screen: the presentation layer's, else an uncommitted basic animation's value, else the model's.
     public static func presentationValue(_ layer: CALayer, _ keyPath: String) -> Any? {
-        (layer.presentation() ?? layer).value(forKeyPath: keyPath)
+        let p = layer.presentation(); if p == nil, let v = MotionPresentation.uncommittedValue(layer, keyPath) { return v }; return (p ?? layer).value(forKeyPath: keyPath)
     }
 
     /// An animation that shows `keyPath` at `value` until it is replaced or

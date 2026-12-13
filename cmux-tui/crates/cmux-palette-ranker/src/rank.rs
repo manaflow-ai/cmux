@@ -673,7 +673,7 @@ pub(crate) fn rank(
             prepared.shortcuts[index].as_deref().is_some_and(|row| shortcut::matches(chord, row))
         })
     };
-    let mut scored: Vec<Scored> = Vec::new();
+    let mut scored: Vec<Scored> = Vec::with_capacity(entries.len());
     // Scores `rows`; with `keep`, also collects the rows a query extending this one may match in
     // this pass (see `Narrowing`).
     let rank_pass = |allows_typo: bool,

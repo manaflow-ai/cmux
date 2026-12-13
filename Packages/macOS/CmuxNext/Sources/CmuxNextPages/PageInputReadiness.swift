@@ -71,9 +71,19 @@ public final class PageInputReadiness {
         }
     }
 
+    /// Creates an engine-neutral readiness tracker without touching WebKit; Chromium pages
+    /// deliver readiness via ``PageWebView``'s Chromium bridge, and WebKit fallback calls
+    /// ``install(on:)`` if needed.
+    public init() {}
+
     /// Installs the script and its message handler on `configuration`
     /// before its web view loads anything.
     public init(configuration: WKWebViewConfiguration) {
+        install(on: configuration)
+    }
+
+    /// Installs the readiness script and message handler on a WebKit configuration.
+    public func install(on configuration: WKWebViewConfiguration) {
         configuration.userContentController.addUserScript(
             WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         configuration.userContentController.add(Handler(owner: self), contentWorld: .page, name: Self.handlerName)

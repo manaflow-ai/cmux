@@ -18,8 +18,10 @@ import os
 /// a path with nothing at it. A directory watch moves back to following the
 /// entry as soon as an event finds one it can open (someone else's link or file
 /// put at the path, a link restored by another path). On each event it runs
-/// one `lstat` on `queue` and calls `onMissing` only when nothing is at the
-/// path; a path that exists is left alone, whoever owns it.
+/// one `lstat` on `queue` and calls `onMissing` when nothing is at the path, or
+/// when `isCurrent` says the entry there is not the one wanted (a socket file
+/// put over the server's own, which left the server listening on a file no
+/// client could reach); `onMissing` decides what it may replace.
 ///
 /// A directory watch on a shared directory (/tmp) wakes on every write there by
 /// any process. It is kept only where it is the point: this app's own socket at
@@ -47,6 +49,9 @@ final class ControlSocketPathWatch: Sendable {
     let path: String
     private let queue: DispatchQueue
     private let onMissing: @Sendable () -> Bool
+    /// Whether the entry at the path (its `lstat`) is the one wanted there. nil: any entry is (only a missing one
+    /// calls `onMissing`).
+    private let isCurrent: (@Sendable (stat) -> Bool)?
     /// Watch nothing while a foreign entry holds the path in a shared directory.
     private let yieldsToHeldPath: Bool
     // Lock carve-out: stop() runs off `queue` and must cancel the installed watch synchronously
@@ -68,10 +73,14 @@ final class ControlSocketPathWatch: Sendable {
         var backoff = Backoff(initial: .seconds(1), maximum: .seconds(60))
     }
 
-    init(path: String, queue: DispatchQueue, yieldsToHeldPath: Bool = false, onMissing: @escaping @Sendable () -> Bool) {
+    /// - Parameter isCurrent: Whether an entry at the path is the one wanted there; when it says no (a socket file
+    ///   put over the server's own), `onMissing` runs as for a missing entry. nil: only a missing entry calls it.
+    init(path: String, queue: DispatchQueue, yieldsToHeldPath: Bool = false, isCurrent: (@Sendable (stat) -> Bool)? = nil,
+         onMissing: @escaping @Sendable () -> Bool) {
         self.path = path
         self.queue = queue
         self.yieldsToHeldPath = yieldsToHeldPath
+        self.isCurrent = isCurrent
         self.onMissing = onMissing
     }
 
@@ -203,7 +212,9 @@ final class ControlSocketPathWatch: Sendable {
         #endif
         if !retrying, failures.withLock({ $0.waiting }) { return false }  // backing off
         var info = stat()
-        guard lstat(path, &info) != 0, errno == ENOENT, !stopped.load(ordering: .sequentiallyConsistent) else {
+        let present = lstat(path, &info) == 0
+        let lost = present ? isCurrent.map { !$0(info) } ?? false : errno == ENOENT
+        guard lost, !stopped.load(ordering: .sequentiallyConsistent) else {
             failures.withLock { $0 = Failures() }
             return false
         }

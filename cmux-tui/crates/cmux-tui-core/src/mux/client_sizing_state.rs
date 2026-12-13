@@ -91,6 +91,10 @@ pub(super) struct TerminalSizingEntry {
     /// does not count yet, each with the size it counts at instead, by
     /// participant id (`terminal_sizing/agent_layout_hold.rs`).
     pub(super) agent_layout_holds: HashMap<String, TerminalGridSize>,
+    /// Phone views that gave their claim back to this Mac's person, each with
+    /// the size they yielded; they count again on their own use or a new size
+    /// (`terminal_sizing/handheld_yield.rs`).
+    pub(super) handheld_yields: HashMap<String, TerminalGridSize>,
     /// Where this terminal's runtime publishes the view a key may skip its sizing note for (stage S1); `None` when
     /// no surface of the runtime was found when the entry was made (its keys always take the slow path).
     pub(super) fast_path_slot: Option<sizing_fast_path::SizingFastPathSlot>,

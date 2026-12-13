@@ -18,8 +18,8 @@ done
 host=$(hostname -s)
 echo "FNH host $host user $(id -un) macOS $(sw_vers -productVersion) session $(launchctl managername 2>/dev/null)"
 xml=$(curl -fsS --max-time 20 "$feed" 2>/dev/null)
-newest=$(grep -oE '<sparkle:version>[0-9]+' <<<"$xml" | head -1 | sed 's/.*>//')
-pub=$(grep -oE '<pubDate>[^<]+' <<<"$xml" | head -1 | sed 's/<pubDate>//')
+newest=$(grep -oE '<sparkle:version>[0-9]+' < <(printf '%s\n' "$xml") | head -1 | sed 's/.*>//')
+pub=$(grep -oE '<pubDate>[^<]+' < <(printf '%s\n' "$xml") | head -1 | sed 's/<pubDate>//')
 pub_epoch=$(date -j -f '%a, %d %b %Y %H:%M:%S %z' "$pub" +%s 2>/dev/null || echo 0)
 echo "FNH feed newest=${newest:-?} published=$(date -u -r "$pub_epoch" +%FT%TZ 2>/dev/null)"
 installed="" landed=0

@@ -162,6 +162,7 @@ pub(super) use structural_move::structural_tab_move_plan;
 struct LayoutMutationContext<'a> {
     coalesce: Option<LayoutMutationKey>,
     expected_revision: Option<u64>,
+    expected_layout_revision: Option<u64>,
     mutation: &'a WorkspaceMutation,
     fingerprint: &'a Value,
 }
@@ -295,6 +296,12 @@ pub(super) struct TerminalExitDetachProjection {
     selection_resync: bool,
     /// The workspace the detach emptied, closed in the same commit.
     pub(super) workspace_close: Option<ResourceWorkspaceClose>,
+    /// Whether `changes` are those of the full projection (a detach whose change the scoped
+    /// walks could not hold).
+    pub(super) restates_all: bool,
+    /// The workspaces of which `changes` state each live value again: the commit marks them
+    /// whole (`WorkspaceRegistry::mark_workspaces_whole`).
+    pub(super) restated: Vec<WorkspacePublicId>,
 }
 
 pub(super) struct TerminalExitDetachEffects {

@@ -50,7 +50,7 @@ fn facts(params: &Value, key: &str) -> Result<Vec<String>, RpcError> {
         Some(Value::Array(list)) => list,
         Some(_) => return Err(RpcError::invalid_params(format!("{key} is a list of facts"))),
     };
-    if list.len() > crate::acpmux_mcp::WRAP_UP_MAX_LEARNED {
+    if list.len() > crate::memory_inbox::WRAP_UP_MAX_LEARNED {
         return Err(RpcError::invalid_params(format!("{key} has more facts than an offer")));
     }
     list.iter()
@@ -60,7 +60,7 @@ fn facts(params: &Value, key: &str) -> Result<Vec<String>, RpcError> {
                 .filter(|f| {
                     !f.is_empty()
                         && !f.contains(['\n', '\r'])
-                        && f.chars().count() <= crate::acpmux_mcp::WRAP_UP_MAX_FACT
+                        && f.chars().count() <= crate::memory_inbox::WRAP_UP_MAX_FACT
                 })
                 .map(str::to_owned)
                 .ok_or_else(|| RpcError::invalid_params(format!("{key} holds one-line facts")))

@@ -115,7 +115,7 @@ public final class WorkspaceModel: Identifiable {
 
     /// True for the daemon's numbered default, `workspace-N`. Never renamed (name revision 0), it is
     /// no one's choice whatever source the daemon recorded: Cmd-N sends the `workspace-N` it already
-    /// shows with its create, and daemons recorded that requested name as the user's.
+    /// shows with its create, and daemons recorded that requested name as the user's (#26680).
     /// Exact, untrimmed, like the daemon's `is_default_workspace_name`: a `workspace-N` padded with
     /// spaces is a person's text, and the daemon refuses an automatic rename over it.
     public nonisolated static func isNumberedDefaultName(_ name: String) -> Bool {
@@ -126,9 +126,10 @@ public final class WorkspaceModel: Identifiable {
 
     /// Whether the sidebar row draws an unread mark (cmux-layout-reducer `sidebar_face.rs` `unread`): an unread
     /// tab, marked unread by hand, or a tab marked unread or asking for the person. The workspace row menu and
-    /// Toggle Unread (Option-Command-U) offer Mark as Read by it, else Mark as Unread.
+    /// Toggle Unread (Option-Command-U) offer Mark as Read by it, else Mark as Unread (#44931).
+    /// Kept counts, never a walk of its tabs: Jump to Latest Unread reads it of every workspace.
     public var showsUnreadDot: Bool {
-        unreadCount > 0 || markedUnread || screens.contains { $0.panes.contains { $0.tabs.contains { $0.markedUnread || $0.attention != nil } } }
+        unreadCount > 0 || markedUnread || mirroredFlaggedTabs > 0
     }
 
     /// Tabs with an unread marker, counted from the mirrored tabs, which
@@ -144,6 +145,8 @@ public final class WorkspaceModel: Identifiable {
 
     /// Unread tabs in the mirrored screens, assigned only when the count changes.
     public private(set) var mirroredUnreadTabs = 0
+    /// Tabs in the mirrored screens marked unread or asked about by an agent, assigned only when the count changes.
+    public private(set) var mirroredFlaggedTabs = 0
     /// Its screens' unread count (``UnreadTally``), kept by ``recountUnread()``.
     @ObservationIgnored private(set) var unread = UnreadTally()
     /// The store that sums this workspace.
@@ -170,6 +173,7 @@ public final class WorkspaceModel: Identifiable {
         if tally != unread {
             unread = tally
             if mirroredUnreadTabs != tally.tabs { mirroredUnreadTabs = tally.tabs }
+            if mirroredFlaggedTabs != tally.flagged { mirroredFlaggedTabs = tally.flagged }
         }
         noteUnreadChange()
     }

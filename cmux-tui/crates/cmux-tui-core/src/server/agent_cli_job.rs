@@ -16,6 +16,7 @@ use super::{
 use crate::WorkspaceMutation;
 use crate::mux::Mux;
 use crate::resource::{MachinePublicId, ResourceError, SessionPublicId};
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 pub(super) const CAPABILITY: &str = "agent-cli-update-job-v1";
 pub(super) const RESOLVE_CAPABILITY: &str = "agent-cli-update-job-resolve-v1";

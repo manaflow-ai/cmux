@@ -97,9 +97,9 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
 
     static func decision(for url: URL?, source: AgentPaneSource, userClicked: Bool, mainFrame: Bool = true,
                          sourceFrameURL: URL? = nil, targetFrameURL: URL? = nil) -> Decision {
-        // CSP blocks resource loads, but not self-navigation. An artifact may never navigate
-        // itself, a sibling or the pane, including to the otherwise allowed loopback previews.
-        if AgentPaneRenderFrame.isArtifact(sourceFrameURL) || AgentPaneRenderFrame.isArtifact(targetFrameURL) {
+        // CSP blocks resource loads, but not self-navigation. Neither a render frame nor an artifact
+        // may navigate itself, a sibling or the pane, including to otherwise allowed loopback previews.
+        if AgentPaneRenderFrame.isFrameOrArtifact(sourceFrameURL) || AgentPaneRenderFrame.isFrameOrArtifact(targetFrameURL) {
             return .cancel
         }
         // A passive artifact is a sandboxed srcdoc frame. Its initial about:srcdoc load is allowed,
@@ -116,13 +116,15 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         // never loads the pane's own page (a dev-server pane is on loopback too), which would make
         // it same-origin with the pane.
         if !mainFrame {
-            // Only the pane may create an artifact's script-capable frame. A loopback preview
-            // must not acquire that endpoint by creating a nested frame of its own.
-            if AgentPaneRenderFrame.isArtifact(url) {
-                if case .bundled = source, source.isTrusted(sourceFrameURL) { return .allow }
+            // Only the trusted pane may create a render or artifact frame, and only into an empty
+            // child frame (never allowing a loopback preview or self-navigation to load it).
+            if AgentPaneRenderFrame.isFrameOrArtifact(url) {
+                if case .bundled = source, AgentPaneRenderFrame.isFrame(url), source.isTrusted(sourceFrameURL),
+                   targetFrameURL == nil || targetFrameURL?.absoluteString == "about:blank" {
+                    return .allow
+                }
                 return .cancel
             }
-            if case .bundled = source, AgentPaneRenderFrame.isFrame(url) { return .allow }
             // A question's HTML option preview (question/HtmlPreview.tsx): the pane's own
             // document, written into a sandboxed frame with no scripts. It loads nothing itself.
             if url.absoluteString == "about:srcdoc" { return .allow }

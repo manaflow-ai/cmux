@@ -19,7 +19,7 @@ extension AppActions {
             guard let workspace = scope(services, invocation).workspace, let key = workspace.key else { return .done }
             if let name = invocation["name"]?.stringValue, !name.isEmpty {
                 // The daemon that owns the workspace (a remote host's row too), not the active window's. The name
-                // shows in its store now; a failure takes it back and says why, as the inline rename does.
+                // shows in its store now; a failure takes it back and says why, as the inline rename does (#26382).
                 let daemon = services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon
                 return daemon.intentEffect("rename-workspace", .renameWorkspace(key: key, name: name)) { _ = try await $0.renameWorkspace(key, to: name) }
             }
@@ -68,10 +68,10 @@ extension AppActions {
         services.pages.register(DebugHomeNativeFixture(openPanel: services.openPanel, homes: services.home.chiefHomes))
         #endif
         registry.bind("home.channels") { _ = HomeChannelsPageTab.open(services) }; services.onboarding.chief.bindMeetChief(into: registry)
-        // Home = the home workspace and its left dock, in the active window or the one that has it;
-        // the sidebar's Home entry, so a dock showing Channels goes back to Messages.
+        // Home = the home workspace and its left dock (cx-ebm.59.5), in the active window or the one that has it;
+        // the sidebar's Home entry, so a dock showing Channels goes back to Messages (cx-frn2y).
         registry.bind("home.show") { if showHome(services), services.home.dockMode == .channels { HomeDockTab.view(services)?.switchTo(.messages) } }
-        HomeSettingActions().bind(into: registry, settings: { [weak services] in services?.settings }, unavailable: RefusalStrings.homeNotReady, summonChiefPet: { [weak services] petOn in services?.notifications.chiefPet?.summon(petOn: petOn) })
+        HomeChannelsSetting().bind(into: registry, settings: { [weak services] in services?.settings }, unavailable: RefusalStrings.homeNotReady)
         // The composer's attach button as an action (home.attachFiles): a path
         // goes to the shown Home composer through its own intake (as a drop);
         // without one the shown composer opens its file picker.
@@ -162,10 +162,6 @@ extension AppActions {
         if decision.inheritsCwd, let focused {
             spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services)
         }
-        // The Cloud toggle: a person's new workspace gets its own new Cloud machine.
-        // Only a window shows the machine's progress; without one, or without Cloud, it opens here and says so.
-        let cloudRoute = CloudHandlers.startNewWorkspaceInCloud(invocation, cwd: spawn.cwd ?? spawn.inheritedCwd, window: focus.shows ? sourceWindow?.state : nil, services)
-        guard case .thisMac(let cloudNotice) = cloudRoute else { return }
 
         // Shown: the active window, or a new one when none is open. Not
         // shown (the CLI default): the most recent window lists it, or a new
@@ -176,7 +172,7 @@ extension AppActions {
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
-        // moment waits for the new page's field, in order, not for the workspace to show.
+        // moment waits for the new page's field, in order (cx-kql5h), not for the workspace to show.
         let input = services.keyRouter.newTabInputCoordinator
         let keys = decision.holdsPageKeys ? input.beginIncoming(in: sourceWindow?.window) : nil
         spawn.inputToken = keys
@@ -212,10 +208,6 @@ extension AppActions {
                 } else if quiet == nil, focus.activatesApp, let target {
                     focusWindow(windows, target)
                 }
-                // In the window the workspace opened in (with every window closed, the new one).
-                if let cloudNotice, let window = target.flatMap(windows.controller(for:))?.window ?? windows.active?.window {
-                    CmuxToastCenter.shared.show(CmuxToast(id: "cloud-new-workspace-here", message: cloudNotice, duration: .seconds(8)), in: window)
-                }
                 return nil
             } catch is CancellationError {
                 return nil // a close took it before it started (WorkspaceLanes)
@@ -230,7 +222,7 @@ extension AppActions {
     /// Close Workspace. With no target, a close pressed while the window's
     /// creates are outstanding takes the newest of them (the workspace the
     /// person just asked for, not yet shown), never the one the window still
-    /// shows. Otherwise it closes the scoped workspace after the
+    /// shows (cx-7cit9). Otherwise it closes the scoped workspace after the
     /// window's earlier creates and closes (`WorkspaceLanes`). The workspace
     /// is resolved at the press. A person's run that may ask about running
     /// programs keeps its row until the answer; otherwise the row leaves at the
@@ -252,10 +244,11 @@ extension AppActions {
         let daemon = services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon, offline = !daemon.isLive && invocation.origin == .user
         let id = workspace.id, owner = services.windows.actingWindow(for: id) // the window the person closes it in
         let controller = owner.flatMap(services.windows.controller(for:)), shownAtPress = controller?.state.workspaceID == id
-        // The unpinned group this close may empty, read before the workspace leaves; `deleteIfEmpty` rechecks.
+        // The unpinned group this close may empty (cx-rcby), read before the workspace leaves; `deleteIfEmpty` rechecks.
         let personalGroup = PersonalGroupLife(machines: services.machines).groupsClosing([id]).first
         let warn = services.settings?.snapshot.warnBeforeClosingTab ?? CmuxConfigSnapshot.warnBeforeClosingTabDefault, selected = WorkspaceCloseSelection()
         let undo = WorkspaceGroupClose.singleCloseUndo(workspace, invocation, services)
+        let pinned = invocation.asksIfRunning ? WorkspaceBulkClose.pinned([(workspace, daemon)], services) : [] // a person's close of a pinned one always asks (as classic)
         let flow = WorkspaceCloseFlow(
             // Instant (ClosingWorkspaces): the row starts closing and the selection moves now, in one sidebar pass.
             hide: {
@@ -267,12 +260,12 @@ extension AppActions {
                 selected.afterPress = controller?.state.workspaceID
                 return hidden
             },
-            // A terminal that may run a program (and the warning on): the row stays until the person answers.
-            mayAsk: { WorkspaceClose.mayAsk([(workspace, daemon)], warn: warn) },
-            // The question, when a terminal runs a program: on the window that lists the workspace, above its pages.
+            // A pinned workspace, or a terminal that may run a program (and the warning on): the row stays until the person answers.
+            mayAsk: { !pinned.isEmpty || WorkspaceClose.mayAsk([(workspace, daemon)], warn: warn) },
+            // The question, when it is pinned or a terminal runs a program: on the window that lists the workspace, above its pages.
             question: {
-                guard var prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn) else { return nil }
-                prompt.returnConfirms = false
+                // Return closes (#74398): a Return typed into the terminal before the question showed presses nothing (CmuxDialogPresentation.isTypedAheadReturn).
+                guard let prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn, pinned: pinned) else { return nil }
                 return {
                     await withCheckedContinuation { answer in
                         DestructiveConfirmation.present(prompt, in: controller?.window ?? services.windows.active?.window,
@@ -297,11 +290,6 @@ extension AppActions {
                     if failure == nil, let personalGroup {
                         PersonalGroupLife(machines: services.machines).deleteIfEmpty(personalGroup, failed: { _ in controller?.sidebar.resync() })
                     }
-                    // A person's close of a Cloud workspace keeps its machine (Leo, 2026-11-08): say so, and until when, once per machine.
-                    if failure == nil, invocation.origin == .user, let session = services.machines.session(daemon.machineID), !session.toldKeptOnClose, let shown = controller?.window ?? services.windows.active?.window {
-                        session.toldKeptOnClose = true
-                        CmuxToastCenter.shared.show(CmuxToast(id: "cloud-close-keeps-machine", message: CloudStrings.closeKeepsMachine(until: session.machine.evictAt), duration: .seconds(8)), in: shown)
-                    }
                     if hidden, failure == nil { ClosingWorkspaces.shared.end(id, refused: false, in: nil) } // refused: the effect's `takeBack`
                     return failure
                 }
@@ -315,7 +303,8 @@ extension AppActions {
                 if shownAtPress, services.workspace(id: id) != nil, let controller, controller.state.workspaceID == selected.afterPress {
                     services.windows.registry.closeSelection.repairing { services.windows.show(workspaceID: id, in: controller.state) } // the close's selection, no gesture
                 }
-            })
+            },
+            closeTarget: offline ? nil : (daemon, !workspace.ephemeral, services.machines.reopenCoordinator))
         return flow.effect(id, asks: invocation.asksIfRunning) { ClosingWorkspaces.shared.end(id, refused: true, reason: WorkspaceClose.shownReason($0), in: controller?.window) }
     }
 
