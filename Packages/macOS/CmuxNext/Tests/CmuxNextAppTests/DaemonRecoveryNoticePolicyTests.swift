@@ -25,10 +25,11 @@ struct DaemonRecoveryNoticePolicyTests {
             recovery.now = { [unowned self] in clock }
         }
 
-        func fail(_ failure: DaemonStartFailure = DaemonRecoveryNoticePolicyTests.failed, after: Duration = .zero) {
+        func fail(_ failure: DaemonStartFailure = DaemonRecoveryNoticePolicyTests.failed, after: Duration = .zero,
+                  socketAnswers: Bool = false) {
             clock += after
             failedInARow += 1
-            recovery.noteStart(failure, failedInARow: failedInARow)
+            recovery.noteStart(failure, failedInARow: failedInARow, socketAnswers: socketAnswers)
         }
 
         func succeed() {
@@ -71,6 +72,30 @@ struct DaemonRecoveryNoticePolicyTests {
         fixture.fail(after: .seconds(150))
         #expect(!fixture.recovery.startFailurePersists, "two failed starts counted as cmux-tui being down")
         fixture.fail(after: .seconds(30))
+        #expect(fixture.recovery.startFailurePersists)
+    }
+
+    /// 2026-12-06: "cmux's background service stopped and couldn't start again" showed for twelve minutes while
+    /// the ensure failed with `server.different_state` and a daemon answered on the socket. Leo: "this shouldn't
+    /// show + this shouldn't happen".
+    private static let differentState = DaemonStartFailure(kind: .failed, detail: #"cmux-tui server ensure failed: exit 1: {"code":"server.different_state","details":{},"message":"the session's running owner serves another state directory (it was deleted or replaced); stop that owner with `cmux daemon stop`","retryable":false}"#)
+
+    @Test func aFailureRetriesCanGetPastNeverShows() {
+        let fixture = Fixture()
+        for _ in 0..<132 { fixture.fail(Self.differentState, after: .seconds(6)) }
+        #expect(fixture.recovery.startFailure != nil)
+        #expect(!fixture.recovery.startFailurePersists, "a transient failure (another owner's state) counted as cmux-tui being down")
+        #expect(fixture.recovery.offersRestart, "the launch window still offers Restart while it retries")
+    }
+
+    @Test func nothingShowsWhileADaemonAnswersOnTheSocket() {
+        let fixture = Fixture()
+        for _ in 0..<10 { fixture.fail(after: .seconds(60), socketAnswers: true) }
+        #expect(!fixture.recovery.startFailurePersists, "the notice showed while a daemon answered on the socket")
+        fixture.fail(Self.diskFull, socketAnswers: true)
+        #expect(!fixture.recovery.startFailurePersists)
+        // The socket went quiet: the failure that kept failing for ten minutes is told.
+        fixture.fail(after: .seconds(1))
         #expect(fixture.recovery.startFailurePersists)
     }
 

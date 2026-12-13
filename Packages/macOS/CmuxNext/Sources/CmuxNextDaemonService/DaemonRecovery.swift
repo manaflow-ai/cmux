@@ -88,13 +88,11 @@ public final class DaemonRecovery {
     public var offersRestart: Bool { access(keyPath: \.offersRestart); return state.offersRestart }
     /// Why the last `server ensure` failed; nil after one that worked.
     public var startFailure: DaemonStartFailure? { access(keyPath: \.startFailure); return state.startFailure }
-    /// The start keeps failing (``NoticePolicy``): cmux-tui is down until the person acts.
+    /// The start keeps failing in a way only the person can end (``LaunchGate/notice(_:failedInARow:failingFor:socketAnswers:)``).
     public var startFailurePersists: Bool { access(keyPath: \.startFailurePersists); return state.startFailurePersists }
     /// When the failed starts of ``startFailurePersists`` began; nil after a start that worked.
     @ObservationIgnored private var failingSince: ContinuousClock.Instant?
-    /// When failed starts count as cmux-tui being down (tests shorten it).
-    @ObservationIgnored var noticePolicy = NoticePolicy.standard
-    /// Now, for ``noticePolicy``'s window (tests move it).
+    /// Now, for the notice's window (tests move it).
     @ObservationIgnored var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
     /// The connected daemon leaves its heartbeat unanswered while its process is alive.
     public var daemonNotAnswering: Bool { access(keyPath: \.daemonNotAnswering); return state.daemonNotAnswering }
@@ -150,24 +148,6 @@ public final class DaemonRecovery {
     /// makes progress): the watch's automatic restart waits; a person's Restart still runs.
     @ObservationIgnored public var holdsReplace: @Sendable () -> Bool = { false }
 
-    /// When failed starts count as cmux-tui being down (``startFailurePersists``): a full disk at once, because only
-    /// the person can free space; any other failure once at least ``failedStarts`` starts in a row failed over at
-    /// least ``sustained``. The reconnect tries at least every 30 s (`RetryPolicy.localReconnect`), so a start that
-    /// stays broken is told within about ``sustained`` plus one attempt.
-    public struct NoticePolicy: Sendable, Equatable {
-        public var failedStarts: Int
-        public var sustained: Duration
-
-        /// Three failed starts over two minutes: past a restart under heavy load (each failed ensure already
-        /// waited 20 s of silence, or the owner's restore bound).
-        public static let standard = NoticePolicy(failedStarts: 3, sustained: .seconds(120))
-
-        public init(failedStarts: Int, sustained: Duration) {
-            self.failedStarts = failedStarts
-            self.sustained = sustained
-        }
-    }
-
     public init() {}
 
     /// True once the local daemon's launcher is known (`DaemonService.start(launch:)`).
@@ -198,9 +178,9 @@ public final class DaemonRecovery {
         let outcome = launcher.ensureOutcome
         outcome.observe { [weak self] in
             guard let self else { return }
-            noteStart(outcome.failure, failedInARow: outcome.failedInARow)
+            noteStart(outcome.failure, failedInARow: outcome.failedInARow, socketAnswers: outcome.socketAnswers)
         }
-        noteStart(outcome.failure, failedInARow: outcome.failedInARow)
+        noteStart(outcome.failure, failedInARow: outcome.failedInARow, socketAnswers: outcome.socketAnswers)
         outcome.observeRestoring { [weak self] in self?.noteRestoring(outcome.restoring) }
         noteRestoring(outcome.restoring)
     }
@@ -257,18 +237,27 @@ public final class DaemonRecovery {
         ownerProbe = nil
     }
 
-    /// The launcher's last ensure ended: `failure` nil when it worked; `failedInARow` ensures failed since one worked.
-    func noteStart(_ failure: DaemonStartFailure?, failedInARow: Int) {
+    /// The launcher's last ensure ended: `failure` nil when it worked; `failedInARow` ensures failed since one worked;
+    /// `socketAnswers`: a daemon accepted a connection on the owner's socket after it failed.
+    ///
+    /// Whether the person is told is the launch gate's rule (cmux-daemon-launch-core `launch_gate::notice`, RFD 0112):
+    /// never while a daemon answers on the socket, never for a failure retries get past by themselves (another
+    /// owner's state, an owner starting, stopping or restoring, a late answer), a full disk at once, an untrusted
+    /// executable after the quiet bound (with what fixes it, no Restart), and any other failure once at least three
+    /// starts in a row failed over at least two minutes. Leo, 2026-12-06: "this shouldn't show + this shouldn't happen".
+    func noteStart(_ failure: DaemonStartFailure?, failedInARow: Int, socketAnswers: Bool = false) {
         if failure == nil {
             failingSince = nil
             restoreBegan = nil
         } else if failingSince == nil {
             failingSince = now()
         }
-        let persists = failure.map { failure in
-            failure.isDiskFull || (failedInARow >= noticePolicy.failedStarts
-                && failingSince.map { now() - $0 >= noticePolicy.sustained } == true)
-        } ?? false
+        let notice = failure.map { failure in
+            LaunchGate.notice(LaunchGate.classify(detail: failure.detail, diskFull: failure.isDiskFull),
+                              failedInARow: failedInARow, failingFor: failingSince.map { now() - $0 } ?? .zero,
+                              socketAnswers: socketAnswers)
+        } ?? LaunchGate.Notice.none
+        let persists = notice != .none
         if let failure {
             // Notice level, so it outlives the in-memory `.info` lines of the connection's reconnect (`log show` finds it).
             logger.notice("cmux-tui start failed (\(failedInARow, privacy: .public) in a row, \(persists ? "down" : "retrying quietly", privacy: .public)): \(failure.detail, privacy: .public)")

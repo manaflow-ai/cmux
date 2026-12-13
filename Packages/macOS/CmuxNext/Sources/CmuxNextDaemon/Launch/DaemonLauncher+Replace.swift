@@ -83,12 +83,16 @@ extension DaemonLauncher {
             }) {
                 try await ensure()
             }
+            ensureOutcome.noteSocket(ensured.socket)
             ensureOutcome.note(nil, pid: ensured.pid)
             return ensured
         } catch {
             // A cancelled ensure (its connection torn down, or shutdown) says nothing about the owner.
             if !Task.isCancelled, !(error is CancellationError) {
                 let free = DaemonStartFailure.freeBytes(at: configuration.stateDirectory ?? configuration.runtimeBase)
+                // Whether a daemon answers on the owner's socket now: then nothing is drawn (``DaemonRecovery``).
+                let socket = ensureOutcome.socket ?? configuration.rememberedSocket
+                ensureOutcome.noteSocketAnswers(socket.map(DaemonSocketMemory.acceptsConnections) ?? false)
                 ensureOutcome.note(error, freeBytes: free)
             }
             throw error
@@ -143,6 +147,10 @@ public final class EnsureOutcome: Sendable {
         /// or an end of an earlier one that lands late changes nothing.
         var restoreEnsure: UInt64 = 0
         var restoringObserver: (@MainActor @Sendable () -> Void)?
+        /// The owner's socket from the last ensure that worked.
+        var socket: String?
+        /// A daemon accepted a connection on ``socket`` when the last ensure failed.
+        var socketAnswers = false
     }
 
     private let state = Mutex(State())
@@ -151,6 +159,20 @@ public final class EnsureOutcome: Sendable {
     public let gate = LaunchGate()
 
     public init() {}
+
+    /// The owner's socket from the last ensure that worked; nil before one.
+    public var socket: String? { state.withLock { $0.socket } }
+
+    /// A daemon accepted a connection on the owner's socket when the last ensure failed.
+    public var socketAnswers: Bool { state.withLock { $0.socketAnswers } }
+
+    func noteSocket(_ socket: String) {
+        state.withLock { $0.socket = socket; $0.socketAnswers = true }
+    }
+
+    func noteSocketAnswers(_ answers: Bool) {
+        state.withLock { $0.socketAnswers = answers }
+    }
 
     /// The last ensure failed as a stuck owner makes it fail; false after one that succeeded.
     public var ownerLooksStuck: Bool { state.withLock { $0.ownerLooksStuck } }
