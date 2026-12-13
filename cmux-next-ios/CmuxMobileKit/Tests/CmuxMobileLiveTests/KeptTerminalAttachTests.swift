@@ -1,4 +1,3 @@
-#if os(iOS)
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTerminal
@@ -304,4 +303,3 @@ private struct NoLinkYetDialer: MacLinkDialer {
         #expect(DaemonTree.surface(tabID: "new-1") == nil)
     }
 }
-#endif
