@@ -97,7 +97,7 @@ page = ph.call("list-workspaces", limit=80, snapshot=True)
 d = page["data"]; cur = {"epoch": d.get("epoch"), "seq": d.get("seq")}
 print("CAP snapshot first page: rows %d bytes %d cursor %s next %s" % (len(d.get("workspaces", [])), ph.last, cur, d.get("next")))
 idle = ph.call("list-workspaces", since=cur, limit=80)
-print("CAP catch-up with nothing started: bytes %d rows %d keys %s" % (ph.last, len(idle["data"].get("workspaces", [])), sorted(idle["data"])))
+print("CAP catch-up with nothing started: bytes %d rows %d" % (ph.last, len(idle["data"].get("changed") or [])))
 pre = tree(c)
 rows = [w for w in pre["workspaces"] if str(w.get("name", "")).startswith("w")]
 third = rows[::3]
@@ -122,7 +122,7 @@ print("CAP after the starts: whole rows changed %d (came %d, went %d); rows whos
 for (lvl, k, s), n in sorted(out.items(), key=lambda kv: -kv[1]):
     print("CAP    %-6s %-28s %-9s x%d   %s -> %s" % (lvl, k, "SLIM" if s else "not-slim", n, *ex[(lvl, k)]))
 up = ph.call("list-workspaces", since=cur, limit=80)
-ud = up.get("data", {}); got = ud.get("workspaces", [])
+ud = up.get("data", {}); got = ud.get("changed") or ud.get("workspaces") or []
 per = (ph.last / len(got)) if got else 0
 print("CAP catch-up since the snapshot (slim reader): ok %s bytes %d rows %d (%.0f bytes/row) keys %s since_stale %s" % (
     up.get("ok"), ph.last, len(got), per, sorted(ud), ud.get("since_stale")))
@@ -133,9 +133,10 @@ if got:
     tabs = [t for w in got for sc in w.get("screens", []) for pn in sc.get("panes", []) for t in pn.get("tabs", [])]
     def weight(objs, keys): return sum(len(json.dumps({k: o[k]}, separators=(",", ":"))) - 1 for o in objs for k in keys if k in o) / max(len(got), 1)
     scr = [sc for w in got for sc in w.get("screens", [])]; pns = [pn for sc in scr for pn in sc.get("panes", [])]
-    print("CAP bytes per row: tab terminal_id/incarnation/resource_id %.0f; tab surface/short_id/tab_resource_id/content_resource_id %.0f; screen id/active_pane/zoomed_pane/layout/columns %.0f; pane id/resource_id/active_tab/focused_at %.0f; whole row %.0f" % (
+    print("CAP bytes per row: tab terminal_id/incarnation/resource_id %.0f; tab surface/short_id/tab_resource_id/content_resource_id %.0f; tab dead/relaunch/cwd %.0f; screen id/active_pane/zoomed_pane/layout/columns %.0f; pane id/resource_id/active_tab/focused_at %.0f; whole row %.0f" % (
         weight(tabs, ["terminal_id", "terminal_incarnation", "terminal_resource_id"]),
         weight(tabs, ["surface", "short_id", "tab_resource_id", "content_resource_id"]),
+        weight(tabs, ["dead", "relaunch", "cwd"]),
         weight(scr, ["id", "active_pane", "zoomed_pane", "layout", "columns"]),
         weight(pns, ["id", "resource_id", "active_tab", "focused_at"]),
         sum(len(json.dumps(w, separators=(",", ":"))) for w in got) / len(got)))
