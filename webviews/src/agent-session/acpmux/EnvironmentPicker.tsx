@@ -120,7 +120,6 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
     return (
       <EnvironmentPickerRows
         {...props}
-        offload={undefined}
         moveTargets={moveTargetsForCloudRelease(props.moveTargets ?? [], currentKind)}
       />
     );
