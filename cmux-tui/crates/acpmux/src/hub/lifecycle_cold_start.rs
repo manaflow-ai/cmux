@@ -873,11 +873,23 @@ impl Hub {
             .map(str::to_owned);
         let mut model_refused = false;
         if let Some(model) = legacy_model.as_deref() {
-            match child
-                .request(method::SESSION_SET_MODEL, json!({"sessionId": sid, "modelId": model}))
-                .await
-            {
+            let (answer, place) = child
+                .request_in_order(
+                    method::SESSION_SET_MODEL,
+                    json!({"sessionId": sid, "modelId": model}),
+                )
+                .await;
+            match answer {
                 Ok(res) => {
+                    child.drain_inbound().await;
+                    let mut writes = Vec::new();
+                    if let Some(modes) = res.get("modes").filter(|v| !v.is_null()) {
+                        writes.push(ModeWrite::Modes(modes.clone()));
+                    }
+                    if let Some(options) = res.get("configOptions").filter(|v| !v.is_null()) {
+                        writes.push(ModeWrite::ConfigOptions(options.clone()));
+                    }
+                    self.write_answer_mode_state(session, child, place, writes);
                     let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(reported) = res.get("models").filter(|v| !v.is_null()) {
                         meta.models = Some(reported.clone());
@@ -914,13 +926,22 @@ impl Hub {
             }
             let params = json!({"sessionId": sid, "configId": id, "value": value});
             let asked = super::full_access_bound::asked_option(&params);
-            match child.request(method::SESSION_SET_CONFIG_OPTION, params).await {
+            let (answer, place) = child
+                .request_in_order(method::SESSION_SET_CONFIG_OPTION, params)
+                .await;
+            match answer {
                 Ok(res) => {
+                    child.drain_inbound().await;
                     // A bare answer took the value asked, as a client's does: under an MDM off
                     // pushed while it was asked, `cap_full_access` then counts it (#26340).
                     super::full_access_bound::record_option_answer(session, &res, asked);
                     if let Some(o) = res.get("configOptions") {
-                        self.write_mode_state(session, [ModeWrite::ConfigOptions(o.clone())]);
+                        self.write_answer_mode_state(
+                            session,
+                            child,
+                            place,
+                            vec![ModeWrite::ConfigOptions(o.clone())],
+                        );
                     }
                     // A mode that is its `mode` option is cmux's again once this agent runs it.
                     if id == "mode"
