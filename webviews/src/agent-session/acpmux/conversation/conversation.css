@@ -4544,7 +4544,7 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
    above. The direct `.cv-tools > .cv-tool` relationship is the top-level row boundary. */
 .acpmux-row .cv-tools > .cv-tool > .cv-disclosure-chevron.cv-tool__chevron {
   order: 6;
-  margin-inline-start: auto;
+  margin-inline-start: calc(var(--cv-disclosure-gap) - var(--cv-tool-gap));
 }
 /* A message line (SentMessageLine.tsx, AgentMessageRow.tsx; the whole line still toggles): the
    sentence takes its words' width, the chevron follows it,

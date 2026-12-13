@@ -92,7 +92,7 @@ await requireBrowserLane("agent-pane-transcript-chevron-column.test.ts", async (
           const chevron = row.querySelector(".cv-tool__chevron")!.getBoundingClientRect();
           return { meta: meta.toJSON(), chevron: chevron.toJSON() };
         });
-        expect(action.chevron.left).toBeLessThan(action.meta.left);
+        expect(action.meta.right).toBeLessThanOrEqual(action.chevron.left + 0.5);
         if (process.env.CMUX_CHEVRON_ARTIFACT_DIR) {
           await mkdir(process.env.CMUX_CHEVRON_ARTIFACT_DIR, { recursive: true });
           await page.locator("[data-chevron-column]").screenshot({
