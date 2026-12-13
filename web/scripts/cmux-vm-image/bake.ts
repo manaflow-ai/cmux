@@ -270,7 +270,7 @@ export function tmpWritersCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"]
  * name at all. `dirs` and `scratch` are for tests.
  */
 export function tmpEmptyCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"], scratch: readonly string[] = ["/tmp/cmux-out", "/tmp/cmux-out-syft", "/root/.cache"]): string {
-  return `${scratch.length ? `rm -rf ${scratch.map(sq).join(" ")} 2>&1 && ` : ""}${tmpLeftovers(dirs)} | head -5; test -z "$(${tmpLeftovers(dirs)})" && echo tmp-no-writer`;
+  return `${scratch.length ? `rm -rf ${scratch.map(sq).join(" ")} 2>&1 && ` : ""}${tmpWritersCommand(dirs)}`;
 }
 // The gh shim (github-auth.ts) comes first so plain `gh` gets a repo-scoped token.
 const STORE_PATH = `${GITHUB_SHIM_DIR}:${CURRENT_BIN}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
