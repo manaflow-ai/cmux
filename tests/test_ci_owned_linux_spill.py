@@ -100,6 +100,24 @@ def protected_environment(job: dict) -> bool:
     return bool(str(name or "").strip()) and "${{" not in str(name)
 
 
+def frozen(path, job_id: str) -> bool:
+    """The job's runs-on line says `# frozen-label`: a credentialed job, kept on its owned label on every attempt.
+
+    tests/test_ci_overflow_holds_no_secret.py refuses a Namespace label on such a line (cmux#80591, 2026-12-11: secrets
+    stay off overflow), so the cmux-linux rung (cmux-infra#4866) skips it, as it skips a release job.
+    """
+    lines = path.read_text().splitlines()
+    head = next((i for i, line in enumerate(lines) if re.match(rf"^  {re.escape(job_id)}:\s*(?:#.*)?$", line)), None)
+    if head is None:
+        return False
+    for line in lines[head + 1:]:
+        if re.match(r"^  \S", line):
+            return False
+        if re.match(r"^    runs-on:", line):
+            return "# frozen-label" in line
+    return False
+
+
 def pull_request_jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         document = yaml.safe_load(path.read_text())
@@ -109,7 +127,7 @@ def pull_request_jobs():
         if not events & RESCUED_EVENTS:
             continue
         for job_id, job in (document.get("jobs") or {}).items():
-            if isinstance(job, dict) and isinstance(job.get("runs-on"), str):
+            if isinstance(job, dict) and isinstance(job.get("runs-on"), str) and not frozen(path, job_id):
                 yield path.name, job_id, job, events
 
 
