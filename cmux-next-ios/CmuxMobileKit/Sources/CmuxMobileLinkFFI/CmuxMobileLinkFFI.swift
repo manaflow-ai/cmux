@@ -1650,6 +1650,203 @@ public func FfiConverterTypeChannelHandle_lower(_ value: ChannelHandle) -> UInt6
 
 
 /**
+ * One conversation's event order over its two channels. `cursor` is always the phone's own: the
+ * `rev` of the last change it applied or read.
+ */
+public protocol ChiefOrderProtocol: AnyObject, Sendable {
+    
+    /**
+     * How many events are held (the phone's glue drops the bodies of the others).
+     */
+    func held()  -> UInt32
+    
+    /**
+     * The held event that is next after `cursor`, if it is held: apply it, move the cursor to it
+     * and ask again. Call after every move of the cursor.
+     */
+    func next(cursor: UInt64, nowMs: UInt64)  -> UInt64?
+    
+    /**
+     * A change event `rev` arrived on the shown channel (`shown`) or the kept one.
+     */
+    func offer(cursor: UInt64, shown: Bool, rev: UInt64, nowMs: UInt64)  -> Step
+    
+    /**
+     * Whether held events have waited [`HOLD_LIMIT_MS`] for the kept channel: read the
+     * conversation again, as for [`Step::Resync`].
+     */
+    func overdue(cursor: UInt64, nowMs: UInt64)  -> Bool
+    
+}
+/**
+ * One conversation's event order over its two channels. `cursor` is always the phone's own: the
+ * `rev` of the last change it applied or read.
+ */
+open class ChiefOrder: ChiefOrderProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_chieforder(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_chieforder_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_chieforder(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * How many events are held (the phone's glue drops the bodies of the others).
+     */
+open func held() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chieforder_held(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The held event that is next after `cursor`, if it is held: apply it, move the cursor to it
+     * and ask again. Call after every move of the cursor.
+     */
+open func next(cursor: UInt64, nowMs: UInt64) -> UInt64?  {
+    return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chieforder_next(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(cursor),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * A change event `rev` arrived on the shown channel (`shown`) or the kept one.
+     */
+open func offer(cursor: UInt64, shown: Bool, rev: UInt64, nowMs: UInt64) -> Step  {
+    return try!  FfiConverterTypeStep_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chieforder_offer(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(cursor),
+        FfiConverterBool.lower(shown),
+        FfiConverterUInt64.lower(rev),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * Whether held events have waited [`HOLD_LIMIT_MS`] for the kept channel: read the
+     * conversation again, as for [`Step::Resync`].
+     */
+open func overdue(cursor: UInt64, nowMs: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chieforder_overdue(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(cursor),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChiefOrder: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ChiefOrder
+
+    public static func lift(_ handle: UInt64) throws -> ChiefOrder {
+        return ChiefOrder(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ChiefOrder) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChiefOrder {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ChiefOrder, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChiefOrder_lift(_ handle: UInt64) throws -> ChiefOrder {
+    return try FfiConverterTypeChiefOrder.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChiefOrder_lower(_ value: ChiefOrder) -> UInt64 {
+    return FfiConverterTypeChiefOrder.lower(value)
+}
+
+
+
+
+
+
+/**
  * Gives one dial up ([`connect_cancellable`]). The app makes one per dial and calls `cancel`
  * when it no longer wants that dial's link: another dial landed first, the link kept beside
  * it answered, the Mac or the transport changed. A Swift task's cancellation does not reach a
@@ -8076,6 +8273,103 @@ public func FfiConverterTypeSendFailureKind_lower(_ value: SendFailureKind) -> R
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What to do with a change event that arrived.
+ */
+
+public enum Step: Equatable, Hashable {
+    
+    /**
+     * The next one: apply it, move the cursor to it, then apply [`ChiefOrder::next`] while it
+     * gives one.
+     */
+    case apply
+    /**
+     * Already applied (the other channel's copy, or older than the last read): nothing.
+     */
+    case drop
+    /**
+     * Ahead of the cursor on the shown channel: keep its body until [`ChiefOrder::next`] gives it.
+     */
+    case hold
+    /**
+     * Events were lost: read the conversation again, then ask [`ChiefOrder::next`].
+     */
+    case resync
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension Step: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStep: FfiConverterRustBuffer {
+    typealias SwiftType = Step
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Step {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .apply
+        
+        case 2: return .drop
+        
+        case 3: return .hold
+        
+        case 4: return .resync
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: Step, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .apply:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .drop:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .hold:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .resync:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStep_lift(_ buf: RustBuffer) throws -> Step {
+    return try FfiConverterTypeStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStep_lower(_ value: Step) -> RustBuffer {
+    return FfiConverterTypeStep.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * One face of a terminal and chat pair.
  */
 
@@ -9668,6 +9962,15 @@ public func tailscaleConnected() -> Bool  {
 })
 }
 /**
+ * How long held events wait, for the phone's timer.
+ */
+public func chiefHoldLimitMs() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_chief_hold_limit_ms($0
+    )
+})
+}
+/**
  * Whether this launch should run the cleanup: the marker is missing, not a
  * number, or from an older version of the rules.
  */
@@ -9900,6 +10203,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_tailscale_connected() != 55466) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_chief_hold_limit_ms() != 4455) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_classic_cleanup_due() != 41191) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10113,6 +10419,18 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_set_on_screen() != 44194) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_held() != 60106) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_next() != 52968) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_offer() != 1807) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_overdue() != 50555) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_sendoutbox_connected() != 37382) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10231,6 +10549,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_dialcancel_new() != 17136) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_chieforder_new() != 60946) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_sendoutbox_new() != 26746) {
