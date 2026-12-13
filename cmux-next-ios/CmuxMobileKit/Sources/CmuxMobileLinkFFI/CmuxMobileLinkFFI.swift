@@ -1628,6 +1628,11 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      */
     func warmMedia() 
     
+    /**
+     * The repair notes of this link's tunnel; nil for a link that has none (WebRTC).
+     */
+    func repairNotes()  -> RepairNotes?
+    
 }
 /**
  * A connected link to one Mac.
@@ -2017,6 +2022,17 @@ open func warmMedia()  {try! rustCall() {
 }
 }
     
+    /**
+     * The repair notes of this link's tunnel; nil for a link that has none (WebRTC).
+     */
+open func repairNotes() -> RepairNotes?  {
+    return try!  FfiConverterOptionTypeRepairNotes.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_repair_notes(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
 
     
 }
@@ -2259,6 +2275,144 @@ public func FfiConverterTypeLinkObserver_lift(_ handle: UInt64) throws -> LinkOb
 #endif
 public func FfiConverterTypeLinkObserver_lower(_ value: LinkObserver) -> UInt64 {
     return FfiConverterTypeLinkObserver.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The notes of one link's tunnel, in order.
+ */
+public protocol RepairNotesProtocol: AnyObject, Sendable {
+    
+    /**
+     * The next note; nil once the tunnel is gone. One caller.
+     */
+    func next() async  -> RepairLine?
+    
+}
+/**
+ * The notes of one link's tunnel, in order.
+ */
+open class RepairNotes: RepairNotesProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_repairnotes(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_repairnotes(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The next note; nil once the tunnel is gone. One caller.
+     */
+open func next()async  -> RepairLine?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_repairnotes_next(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeRepairLine.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRepairNotes: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = RepairNotes
+
+    public static func lift(_ handle: UInt64) throws -> RepairNotes {
+        return RepairNotes(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: RepairNotes) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RepairNotes {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: RepairNotes, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRepairNotes_lift(_ handle: UInt64) throws -> RepairNotes {
+    return try FfiConverterTypeRepairNotes.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRepairNotes_lower(_ value: RepairNotes) -> UInt64 {
+    return FfiConverterTypeRepairNotes.lower(value)
 }
 
 
@@ -5778,6 +5932,116 @@ public func FfiConverterTypePredictionLayout_lower(_ value: PredictionLayout) ->
 
 
 /**
+ * One note: a turn of the repair data, or its counters while it stays on
+ * (`cmux_mobile_link::RepairNote`).
+ */
+public struct RepairLine: Equatable, Hashable {
+    /**
+     * The repair data just turned on or off; false for the note while it stays on.
+     */
+    public var turned: Bool
+    public var on: Bool
+    /**
+     * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
+     * the way in); `clean` when it turned off.
+     */
+    public var why: String
+    public var resent: UInt64
+    public var lost: UInt64
+    public var gaps: UInt64
+    /**
+     * The tunnel's counters now.
+     */
+    public var turnedOn: UInt64
+    public var rebuilt: UInt64
+    public var repairBytes: UInt64
+    public var dataBytes: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The repair data just turned on or off; false for the note while it stays on.
+         */turned: Bool, on: Bool, 
+        /**
+         * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
+         * the way in); `clean` when it turned off.
+         */why: String, resent: UInt64, lost: UInt64, gaps: UInt64, 
+        /**
+         * The tunnel's counters now.
+         */turnedOn: UInt64, rebuilt: UInt64, repairBytes: UInt64, dataBytes: UInt64) {
+        self.turned = turned
+        self.on = on
+        self.why = why
+        self.resent = resent
+        self.lost = lost
+        self.gaps = gaps
+        self.turnedOn = turnedOn
+        self.rebuilt = rebuilt
+        self.repairBytes = repairBytes
+        self.dataBytes = dataBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RepairLine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRepairLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RepairLine {
+        return
+            try RepairLine(
+                turned: FfiConverterBool.read(from: &buf), 
+                on: FfiConverterBool.read(from: &buf), 
+                why: FfiConverterString.read(from: &buf), 
+                resent: FfiConverterUInt64.read(from: &buf), 
+                lost: FfiConverterUInt64.read(from: &buf), 
+                gaps: FfiConverterUInt64.read(from: &buf), 
+                turnedOn: FfiConverterUInt64.read(from: &buf), 
+                rebuilt: FfiConverterUInt64.read(from: &buf), 
+                repairBytes: FfiConverterUInt64.read(from: &buf), 
+                dataBytes: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RepairLine, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.turned, into: &buf)
+        FfiConverterBool.write(value.on, into: &buf)
+        FfiConverterString.write(value.why, into: &buf)
+        FfiConverterUInt64.write(value.resent, into: &buf)
+        FfiConverterUInt64.write(value.lost, into: &buf)
+        FfiConverterUInt64.write(value.gaps, into: &buf)
+        FfiConverterUInt64.write(value.turnedOn, into: &buf)
+        FfiConverterUInt64.write(value.rebuilt, into: &buf)
+        FfiConverterUInt64.write(value.repairBytes, into: &buf)
+        FfiConverterUInt64.write(value.dataBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRepairLine_lift(_ buf: RustBuffer) throws -> RepairLine {
+    return try FfiConverterTypeRepairLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRepairLine_lower(_ value: RepairLine) -> RustBuffer {
+    return FfiConverterTypeRepairLine.lower(value)
+}
+
+
+/**
  * What a failed attempt said, as the phone saw it.
  */
 public struct SendFailure: Equatable, Hashable {
@@ -8289,6 +8553,30 @@ fileprivate struct FfiConverterOptionTypeLinkObserver: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeRepairNotes: FfiConverterRustBuffer {
+    typealias SwiftType = RepairNotes?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRepairNotes.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRepairNotes.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeListFrame: FfiConverterRustBuffer {
     typealias SwiftType = ListFrame?
 
@@ -8377,6 +8665,30 @@ fileprivate struct FfiConverterOptionTypePredictionLayout: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypePredictionLayout.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeRepairLine: FfiConverterRustBuffer {
+    typealias SwiftType = RepairLine?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRepairLine.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRepairLine.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -9531,6 +9843,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_warm_media() != 33318) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_repair_notes() != 17885) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkobserver_on_event() != 31759) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9565,6 +9880,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_browserstream_stats() != 19072) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_repairnotes_next() != 33909) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_sendoutbox_connected() != 37382) {

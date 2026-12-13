@@ -61,6 +61,7 @@ mod paths;
 #[path = "wireguard_repair.rs"]
 mod repair;
 pub(crate) use repair::repair_of;
+pub use repair::{RepairFeed, RepairNote};
 pub use roam::{network_changed, rehome, roam_timeline};
 #[doc(hidden)]
 pub use roam::{

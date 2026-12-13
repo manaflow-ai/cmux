@@ -1231,10 +1231,10 @@ impl Link {
         &self.inner.proof
     }
 
-    /// The tunnel's loss repair counters, while a WireGuard tunnel runs under this link.
-    fn repair(&self) -> Option<crate::link_proof::RepairCounts> {
+    /// What `read` finds in the transport this link holds (a WireGuard tunnel's repair data).
+    pub(crate) fn of_transport<R>(&self, read: impl FnOnce(&(dyn Any + Send)) -> Option<R>) -> Option<R> {
         let transport = self.inner.transport.lock().unwrap_or_else(PoisonError::into_inner);
-        transport.as_deref().and_then(crate::dial::wireguard::repair_of)
+        transport.as_deref().and_then(read)
     }
 
     /// Whether the link is alive, within `timeout`: `Ok(Some(rtt))` on the

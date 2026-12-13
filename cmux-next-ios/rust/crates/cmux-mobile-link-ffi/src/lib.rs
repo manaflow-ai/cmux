@@ -18,6 +18,7 @@ mod browser;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
+mod repair_notes;
 mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;

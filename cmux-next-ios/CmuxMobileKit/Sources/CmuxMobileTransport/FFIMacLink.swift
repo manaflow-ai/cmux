@@ -123,9 +123,12 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
     private let handle: LinkHandle
     private let observer: StateObserver
     private let tags: LinkTimelineTags
+    /// Writes the tunnel's repair notes to this phone's log (`LinkRepairLog`).
+    private let repairLog: Task<Void, Never>?
 
     init(handle: LinkHandle, transport: TransportKind, observer: StateObserver, tags: LinkTimelineTags) {
         self.handle = handle
+        self.repairLog = LinkRepairLog.follow(handle)
         self.tags = tags
         self.transport = transport
         self.observer = observer
@@ -186,6 +189,7 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
     }
 
     func close() async {
+        repairLog?.cancel()
         handle.close()
     }
 }

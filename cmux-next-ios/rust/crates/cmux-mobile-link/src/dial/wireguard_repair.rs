@@ -1,13 +1,16 @@
 //! The tunnel's loss repair as a link sees it: its counters for the link's path report, and a
 //! local log line each time Auto turns the repair data on or off.
 //!
-//! The lines stay in this device's log; nothing here is sent anywhere. They say what turned the
+//! The lines stay in this device's log; nothing here is sent anywhere. A Mac's host keeps what
+//! `tracing` writes; a phone keeps only what its app logs, so the app gets the same notes
+//! through [`crate::Link::repair_feed`]. They say what turned the
 //! repair data on (segments sent again, or datagrams lost on the way in) and what it cost
 //! (repair bytes beside data bytes), which no other line on either end says.
 
 use std::time::Duration;
 
-use cmux_wg::{RepairWatch, WgNet};
+use cmux_wg::{RepairWatch, UltraStats, WgNet};
+use tokio::time::Instant;
 
 use super::Guard;
 
@@ -23,46 +26,119 @@ pub(crate) fn repair_of(transport: &(dyn std::any::Any + Send)) -> Option<crate:
     Some(crate::link_proof::RepairCounts { turned_on: stats.auto_on, rebuilt: stats.recovered })
 }
 
-/// `started`, with its repair turns logged for as long as the tunnel lives.
-pub(super) fn log<E>(started: Result<WgNet, E>) -> Result<WgNet, E> {
-    if let Ok(net) = &started {
-        tokio::spawn(follow(net.repair_watch()));
-    }
-    started
+/// One line about a tunnel's repair data: a turn of Auto, or the counters while it stays on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepairNote {
+    /// Auto just turned (on or off); false for the line every [`BEAT`] while it is on.
+    pub turned: bool,
+    pub on: bool,
+    /// What turned it: `resent`, `lost`, `gap`, or `clean` for off.
+    pub why: &'static str,
+    /// What the turn counted: segments sent again, counters known lost, counters skipped.
+    pub resent: u64,
+    pub lost: u64,
+    pub gaps: u64,
+    /// The tunnel's counters now: times Auto turned on, datagrams rebuilt, repair and data bytes.
+    pub turned_on: u64,
+    pub rebuilt: u64,
+    pub repair_bytes: u64,
+    pub data_bytes: u64,
 }
 
-async fn follow(mut watch: RepairWatch) {
-    let mut on = false;
-    loop {
-        let turn =
-            if on { tokio::time::timeout(BEAT, watch.turned()).await } else { Ok(watch.turned().await) };
+impl RepairNote {
+    fn new(turned: bool, on: bool, why: &'static str, counted: (u64, u64, u64), stats: UltraStats) -> Self {
+        Self {
+            turned,
+            on,
+            why,
+            resent: counted.0,
+            lost: counted.1,
+            gaps: counted.2,
+            turned_on: stats.auto_on,
+            rebuilt: stats.recovered,
+            repair_bytes: stats.overhead_bytes,
+            data_bytes: stats.data_bytes,
+        }
+    }
+}
+
+/// The notes of one tunnel, as they happen. Nothing is read per datagram.
+pub struct RepairFeed {
+    watch: RepairWatch,
+    /// While the repair data is on: when the next "still on" note is due.
+    beat: Option<Instant>,
+    why: &'static str,
+}
+
+impl RepairFeed {
+    fn new(watch: RepairWatch) -> Self {
+        Self { watch, beat: None, why: "clean" }
+    }
+
+    /// The next note; `None` once the tunnel is gone. Safe to drop and call again.
+    pub async fn next(&mut self) -> Option<RepairNote> {
+        let turn = match self.beat {
+            Some(at) => tokio::time::timeout_at(at, self.watch.turned()).await,
+            None => Ok(self.watch.turned().await),
+        };
         match turn {
-            Ok(None) => return,
-            Ok(Some(state)) => {
-                on = state.on;
-                tracing::info!(
-                    on,
-                    why = ?state.why,
-                    resent = state.resent,
-                    lost = state.lost,
-                    gaps = state.gaps,
-                    turned_on = state.stats.auto_on,
-                    rebuilt = state.stats.recovered,
-                    repair_bytes = state.stats.overhead_bytes,
-                    data_bytes = state.stats.data_bytes,
-                    "link repair turned"
-                );
+            Ok(state) => {
+                let state = state?;
+                self.beat = state.on.then(|| Instant::now() + BEAT);
+                self.why = match state.why {
+                    cmux_wg::RepairWhy::Clean => "clean",
+                    cmux_wg::RepairWhy::Resent => "resent",
+                    cmux_wg::RepairWhy::Lost => "lost",
+                    cmux_wg::RepairWhy::Gap => "gap",
+                };
+                let counted = (state.resent, state.lost, state.gaps);
+                Some(RepairNote::new(true, state.on, self.why, counted, state.stats))
             }
             Err(_) => {
-                let Some(stats) = watch.stats() else { return };
-                tracing::info!(
-                    turned_on = stats.auto_on,
-                    rebuilt = stats.recovered,
-                    repair_bytes = stats.overhead_bytes,
-                    data_bytes = stats.data_bytes,
-                    "link repair still on"
-                );
+                self.beat = Some(Instant::now() + BEAT);
+                Some(RepairNote::new(false, true, self.why, (0, 0, 0), self.watch.stats()?))
             }
         }
     }
+}
+
+impl crate::Link {
+    /// The tunnel's loss repair counters, while a WireGuard tunnel runs under this link.
+    pub(crate) fn repair(&self) -> Option<crate::link_proof::RepairCounts> {
+        self.of_transport(repair_of)
+    }
+
+    /// The repair notes of the WireGuard tunnel under this link, for the app to log on its own
+    /// device; `None` for another transport.
+    pub fn repair_feed(&self) -> Option<RepairFeed> {
+        self.of_transport(|transport| {
+            let net = transport.downcast_ref::<Guard>()?.session.net().ok()?;
+            Some(RepairFeed::new(net.repair_watch()))
+        })
+    }
+}
+
+/// `started`, with its repair notes logged for as long as the tunnel lives.
+pub(super) fn log<E>(started: Result<WgNet, E>) -> Result<WgNet, E> {
+    if let Ok(net) = &started {
+        let mut feed = RepairFeed::new(net.repair_watch());
+        tokio::spawn(async move {
+            while let Some(note) = feed.next().await {
+                tracing::info!(
+                    on = note.on,
+                    why = note.why,
+                    resent = note.resent,
+                    lost = note.lost,
+                    gaps = note.gaps,
+                    turned_on = note.turned_on,
+                    rebuilt = note.rebuilt,
+                    repair_bytes = note.repair_bytes,
+                    data_bytes = note.data_bytes,
+                    "{}",
+                    if note.turned { "link repair turned" } else { "link repair still on" }
+                );
+            }
+        });
+    }
+    started
 }
