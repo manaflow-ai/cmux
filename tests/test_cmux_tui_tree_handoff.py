@@ -58,6 +58,8 @@ open(os.environ["FAKE_LOG"], "a").write(json.dumps(args) + "\n")
 open(os.environ["FAKE_LOG"] + ".tokens", "a").write(os.environ.get("GH_TOKEN", "") + "\n")
 if args[:2] == ["run", "rerun"]:
     target = args[3] if args[2] == "--job" else args[2]
+    if target in state.get("rerun_refused", []):
+        print(f"run {target} cannot be rerun; its workflow file may be broken", file=sys.stderr); sys.exit(1)
     sys.exit(0 if target not in state.get("rerun_fails", []) else 1)
 if "-X" in args:
     if state.get("delete_fails"):
@@ -415,6 +417,19 @@ class CommandTests(unittest.TestCase):
         result, _ = self.run_handoff(state, extra=("--published",))
         self.assertEqual(result.returncode, 1)
         self.assertIn("::error title=deferred runs not re-run::", result.stdout)
+
+    # 2026-12-13: run 49120685843 (5f24e6452227) published its tree and went red because GitHub refused to re-run
+    # run 49121067623, a dispatch whose cancel was still ending its jobs. That refusal is the sweep's to retry.
+    def test_published_rerun_github_refuses_is_a_notice_and_keeps_the_marker(self):
+        state = {"artifacts": [marker(31, 12), marker(32, 13)],
+                 "runs": {"12": {"status": "completed", "run_attempt": 1},
+                          "13": {"status": "completed", "run_attempt": 1}},
+                 "rerun_refused": ["12"]}
+        result, calls = self.run_handoff(state, extra=("--published",))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::notice title=re-run refused::", result.stdout)
+        deletes = [c[-1] for c in calls if "-X" in c]
+        self.assertEqual(deletes, ["repos/o/r/actions/artifacts/32"])
 
     def test_published_with_no_markers_makes_one_artifact_read(self):
         result, calls = self.run_handoff({"artifacts": []}, extra=("--published",))
