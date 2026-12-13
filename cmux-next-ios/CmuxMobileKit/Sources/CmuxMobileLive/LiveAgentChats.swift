@@ -167,7 +167,8 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     /// when the phone holds the chat's row; else one read by id, while the row shows its progress.
     private func confirmOnMac(_ chat: AgentChatListing, macID: String) async throws {
         guard acpmux != nil else { return }
-        switch await readyAcpmux(macID).presence(of: chat.id) {
+        let hub = try await readyAcpmux(macID)
+        switch await hub.presence(of: chat.id) {
         case .here: return
         case .gone: throw WorkspaceCreationError("This chat is no longer on your Mac.", isForPerson: true)
         case .unknown: throw WorkspaceCreationError("Couldn't check this chat on your Mac. Try again.", isForPerson: true)
