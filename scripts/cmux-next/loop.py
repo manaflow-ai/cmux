@@ -55,7 +55,8 @@ Verbs (stable; the dev-build router calls them):
         sign-in); run it again to go back. The next push first puts the slot's own build back, then takes its rung
   loop clone (--slot HOST/NAME | --lease ID) NEW [--launch] [--json]
         fork the slot's side instance with its data (APFS clone) as side instance NEW on that Mac, its own bundle
-        id, socket and data from then on (side-instance.sh clone); the slot keeps going
+        id, socket and data from then on (side-instance.sh clone); the slot keeps going. On a leased slot use
+        --lease ID. A launched copy quits with that lease, or after the idle bound on an unleased slot.
   Leo (2026-12-10): "you can roll back and clone and whatever the thing really quickly. we want it to feel as
   ergonomic as an electron app".
 
@@ -92,6 +93,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
@@ -1085,9 +1087,10 @@ def cmd_side(args) -> int:
     else:
         raise SystemExit(f"loop {args.verb}: name the slot (--slot HOST/NAME or --lease ID)")
     op = [args.verb, "--slot", slot]
+    if args.lease:
+        op += ["--lease", args.lease]
     if args.verb == "rollback":
-        op += ["--to", args.to] + (["--lease", args.lease] if args.lease else []) + (
-            ["--holder", args.holder] if args.holder else [])
+        op += ["--to", args.to] + (["--holder", args.holder] if args.holder else [])
     elif args.verb == "clone":
         op += ["--new", args.new] + (["--launch"] if args.launch else [])
     res = remote(host, op, check=False, timeout=900)
@@ -2538,15 +2541,17 @@ def last_use(p, state: dict, lease: dict | None) -> float | None:
     marks = [(lease or {}).get("taken_at"), (lease or {}).get("used_at"), (state.get("released") or {}).get("ts"),
              (state.get("setup") or {}).get("ts"),
              None if last.get("owner") in NOT_USE_OWNERS else last.get("ts"), cli_used(p, side_name(state["slot"]))]
+    if lease:
+        marks.extend(cli_used(p, row["name"]) for row in read_copies(p) if copy_belongs_to(row, lease))
     marks = [m for m in marks if isinstance(m, (int, float))]
     return max(marks) if marks else None
 
 
-def touch_lease(p) -> None:
+def touch_lease(p, claimed: dict | None = None) -> None:
     """Mark the live lease used now (a push, a loop verb, `renew --touch`)."""
     with LeaseLock(p):
         lease = live_lease(p)
-        if lease:
+        if lease and (claimed is None or same_initial_lease(lease, claimed)):
             lease["used_at"] = time.time()
             write_lease(p, lease)
 
@@ -2572,13 +2577,50 @@ def write_copies(p, rows: list[dict]) -> None:
 def record_copy(p, name: str, lease: dict | None) -> None:
     """A side copy this loop launched (`loop clone --launch`): the lease it ran under, so that lease's end quits it."""
     with LeaseLock(p):
+        if lease:
+            require_initial_lease(p, lease)
+        elif live_lease(p):
+            raise RuntimeError("slot leased during launch; clone again with --lease ID")
         rows = [r for r in read_copies(p) if r["name"] != name]
         rows.append({"name": name, "lease": (lease or {}).get("id"), "holder": (lease or {}).get("holder"),
-                     "ts": time.time()})
+                     "taken_at": (lease or {}).get("taken_at"), "ts": time.time()})
         write_copies(p, rows)
 
 
-def stop_app(p, state: dict, why: str, lease: dict | None = None) -> dict:
+def copy_belongs_to(copy: dict, lease: dict | None) -> bool:
+    if not lease or not copy.get("lease") or copy["lease"] != lease.get("id"):
+        return False
+    return "taken_at" not in copy or all(copy.get(key) == lease.get(key) for key in ("taken_at", "holder"))
+
+
+def stop_copies(p, lease: dict | None = None, idle_s: int = IDLE_RELEASE_S) -> list[str]:
+    with LeaseLock(p):
+        held = live_lease(p)
+        rows = read_copies(p)
+    stopped, finished = [], []
+    for row in rows:
+        if lease:
+            if not copy_belongs_to(row, lease):
+                continue
+        elif row.get("lease"):
+            if copy_belongs_to(row, held):
+                continue
+        elif time.time() - max(row.get("ts") or 0, cli_used(p, row["name"]) or 0) < idle_s:
+            continue
+        res = side(p, "stop", row["name"], check=False, timeout=120)
+        if res.returncode:
+            log(f"could not stop {row['name']}; keep-warm will retry: {(res.stderr or '')[-300:]}")
+            continue
+        finished.append(row)
+        if "not running" not in (res.stdout or ""):
+            stopped.append(row["name"])
+    if finished:
+        with LeaseLock(p):
+            write_copies(p, [row for row in read_copies(p) if row not in finished])
+    return stopped
+
+
+def stop_app(p, state: dict, why: str, lease: dict | None = None, idle_s: int = IDLE_RELEASE_S) -> dict:
     """Quit the slot's side instance and the copies this loop launched under LEASE (or, with no lease, every copy it
     launched under a lease that is over, or with none, past the idle bound). Only what side-instance.sh recorded as
     this slot's copies (its own pid file and bundle), never another app. state["stopped"] says why; leases.jsonl
@@ -2589,19 +2631,7 @@ def stop_app(p, state: dict, why: str, lease: dict | None = None) -> dict:
         out["stopped"].append(side_name(state["slot"]))
     elif res.returncode:
         out["error"] = ((res.stderr or "") + (res.stdout or "")).strip()[-300:]
-    with LeaseLock(p):
-        held = live_lease(p)
-        keep, gone = [], []
-        for r in read_copies(p):
-            ended = (r.get("lease") == (lease or {}).get("id") if lease else
-                     (r.get("lease") and r.get("lease") != (held or {}).get("id")) or
-                     (not r.get("lease") and time.time() - (r.get("ts") or 0) >= IDLE_RELEASE_S))
-            (gone if ended else keep).append(r)
-        write_copies(p, keep)
-    for r in gone:
-        res = side(p, "stop", r["name"], check=False, timeout=120)
-        if res.returncode == 0 and "not running" not in (res.stdout or ""):
-            out["stopped"].append(r["name"])
+    out["stopped"].extend(stop_copies(p, lease, idle_s))
     web_off(p, state)
     state["stopped"] = {"ts": time.time(), "why": why, "lease": (lease or {}).get("id")}
     out["ts"] = state["stopped"]["ts"]
@@ -3123,7 +3153,7 @@ def remote_apply(args) -> int:
         with (p["cache"] / "history.jsonl").open("a") as fh:
             fh.write(json.dumps(state["last"]) + "\n")
         if lease and owner not in NOT_USE_OWNERS:
-            touch_lease(p)  # the push's end is use: the idle bound counts from here, not from its start
+            touch_lease(p, lease)  # the push's end is use: the idle bound counts from here, not from its start
         if out.get("ok") and out.get("rung") in UI_LEDGER_RUNGS:
             ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}", out["rung"], out.get("phases"))
     print(json.dumps(out))
@@ -3793,6 +3823,9 @@ def remote_keep_warm(args) -> int:
         forced = False
         ended = None
         building = slot_building(p, state)
+        if not building and copies_file(p).exists():
+            if stopped := stop_copies(p, idle_s=args.idle_release):
+                report.append({"slot": slot, "copies_stopped": stopped})
         with LeaseLock(p):
             lease = read_lease(p)
             if lease and (lease.get("expires_at") or 0) > time.time():
@@ -3823,7 +3856,8 @@ def remote_keep_warm(args) -> int:
             since = last_use(p, state, None)
             if (since is None or time.time() - since >= args.idle_release) and health(p, slot)["ok"]:
                 idle = "never used" if since is None else f"idle {int((time.time() - since) // 60)} min"
-                stopped = stop_app(p, state, f"unleased, {idle} (bound {args.idle_release // 60} min)")
+                stopped = stop_app(p, state, f"unleased, {idle} (bound {args.idle_release // 60} min)",
+                                   idle_s=args.idle_release)
                 fresh = load_state(p)
                 fresh.update(stopped=state["stopped"], web=state.get("web"))
                 save_state(p, fresh)
@@ -3962,7 +3996,11 @@ def remote_refresh(args) -> int:
             ended = json.loads(getattr(args, "ended_lease", None) or "null")
         except ValueError:
             ended = None
-        if isinstance(ended, dict) and not live_lease(p):
+        if live_lease(p):
+            stopped = stop_copies(p, ended) if isinstance(ended, dict) else []
+            print(json.dumps({"ok": True, "slot": args.slot, "skipped": "leased again", "copies_stopped": stopped}))
+            return 0
+        if isinstance(ended, dict):
             end_lease(p, ended, getattr(args, "why", None) or "released")
             state = load_state(p)
         web_off(p, state)
@@ -4090,30 +4128,49 @@ def remote_side(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
     name = side_name(args.slot)
-    if args.op == "history":
-        res = side(p, "history", name, "--json", check=False, timeout=60)
-        out = last_json(res.stdout) or {"ok": False, "error": (res.stderr or "").strip()[-400:]}
-        out.update(slot=args.slot, ok=res.returncode == 0)
-        print(json.dumps(out), flush=True)
-        return res.returncode
     out: dict = {"slot": args.slot, "side": name, "ok": False}
-    if args.op == "rollback":
-        lease = live_lease(p)
-        if not lease_allows(lease, args.lease, args.holder):
-            out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')}; roll back with --lease ID", lease=lease)
-            print(json.dumps(out), flush=True)
-            return 5
     t = time.monotonic()
-    with Busy(p, state, owner=f"{args.op} {name}", slot=args.slot):
+    with nullcontext() if args.op == "history" else Busy(p, state, owner=f"{args.op} {name}", slot=args.slot):
+        lease = live_lease(p)
+        if args.lease and args.lease != (lease or {}).get("id"):
+            out.update(error=f"no live lease {args.lease} on slot-{args.slot}")
+            print(json.dumps(out), flush=True)
+            return EXIT_LEASED
+        if args.op == "history":
+            res = side(p, "history", name, "--json", check=False, timeout=60)
+            if res.returncode == 0 and args.lease:
+                touch_lease(p, lease)
+            out = last_json(res.stdout) or {"ok": False, "error": (res.stderr or "").strip()[-400:]}
+            out.update(slot=args.slot, ok=res.returncode == 0)
+            print(json.dumps(out), flush=True)
+            return res.returncode
+        if not lease_allows(lease, args.lease, args.holder if args.op == "rollback" else None):
+            out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')}; {args.op} with --lease ID", lease=lease)
+            print(json.dumps(out), flush=True)
+            return EXIT_LEASED
         if args.op == "rollback":
             res = side(p, "rollback", name, args.to or "1", check=False, timeout=600)
             if res.returncode == 0:
                 state["rolled_back"] = app_commit(p, args.slot) or "unknown"
         else:
+            if not args.new or args.new.startswith("--"):
+                out.update(error="clone needs a new side instance name")
+                print(json.dumps(out), flush=True)
+                return 1
             res = side(p, "clone", name, args.new, *(["--launch", "--parked"] if args.launch else []), check=False,
                        timeout=600)
             out["clone"] = args.new
+            if res.returncode == 0 and args.launch:
+                try:
+                    record_copy(p, args.new, lease)
+                except (RuntimeError, OSError) as error:
+                    stopped = side(p, "stop", args.new, check=False, timeout=120)
+                    out.update(error=str(error), stopped=stopped.returncode == 0)
+                    print(json.dumps(out), flush=True)
+                    return EXIT_LEASED if isinstance(error, RuntimeError) else 1
             out["path"] = side(p, "path", args.new, check=False).stdout.strip() or None
+        if res.returncode == 0 and lease:
+            touch_lease(p, lease)
     out["seconds"] = round(time.monotonic() - t, 2)
     out["ok"] = res.returncode == 0
     lines = [ln for ln in (res.stdout or "").splitlines() if ln.strip()]
@@ -4540,7 +4597,7 @@ def dev_apps(slots: list[dict], ps_text: str | None = None) -> list[dict]:
                                          "bound_s": st.get("idle_bound_s") or IDLE_RELEASE_S}
         for c in read_copies(p):
             cpath = (side_dir(p, c["name"]))
-            held = lease if lease and lease.get("id") == c.get("lease") else None
+            held = lease if copy_belongs_to(c, lease) else None
             by_path[f"copy:{c['name']}"] = {"kind": "copy", "slot": st["slot"], "name": c["name"], "lease": held,
                                             "dir": str(cpath), "idle_s": st.get("idle_for_s") if held else
                                             int(time.time() - (c.get("ts") or 0)), "bound_s": IDLE_RELEASE_S}
@@ -4705,7 +4762,7 @@ def build_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(verb)
         s.add_argument("--host")
         s.add_argument("--slot", help="HOST/NAME")
-        s.add_argument("--lease", help="the lease's slot (and, for rollback, the right to change it)")
+        s.add_argument("--lease", help="the lease's slot (required to clone or roll back a leased slot)")
         s.add_argument("--json", action="store_true")
         if verb == "rollback":
             s.add_argument("--to", default="1", help="N (1: the build before) or a commit's hex prefix")

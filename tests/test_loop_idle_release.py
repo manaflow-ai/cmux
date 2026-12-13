@@ -7,6 +7,7 @@ from contextlib import ExitStack, redirect_stdout
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -51,6 +52,12 @@ class IdleRelease(unittest.TestCase):
 
     def fake_side(self, p, *args, check=True, timeout=600, touch=True):
         self.side_calls.append(args)
+        if args[0] == "history":
+            return subprocess.CompletedProcess(args, 0, '{"builds": []}', "")
+        if args[0] == "clone" and "--launch" in args:
+            if args[2] in self.running:
+                return subprocess.CompletedProcess(args, 1, "", "copy exists")
+            self.running[args[2]] = True
         if args[0] == "stop":
             was = self.running.pop(args[1], False)
             return subprocess.CompletedProcess(args, 0, f"{args[1]} {'stopped' if was else 'is not running'}\n", "")
@@ -124,16 +131,144 @@ class IdleRelease(unittest.TestCase):
         self.keep_warm()
         self.assertNotIn(("stop", "warm-a"), self.side_calls)
 
+    def command(self, *argv):
+        parser = loop.build_parser()
+
+        def remote(host, op, **kwargs):
+            self.assertEqual(host, "h")
+            args = parser.parse_args(["remote", *op])
+            with redirect_stdout(io.StringIO()) as result:
+                code = args.fn(args)
+            return subprocess.CompletedProcess(op, code, result.getvalue(), "")
+
+        args = parser.parse_args([*argv, "--json"])
+        with mock.patch.object(loop, "remote", remote), redirect_stdout(io.StringIO()) as output:
+            code = args.fn(args)
+        return code, json.loads(output.getvalue())
+
     def test_lease_end_quits_only_the_copies_it_launched(self):
+        self.lease(id="h:a:other")
+        self.assertEqual(self.command("clone", "--lease", "h:a:other", "other", "--launch")[0], 0)
         lease = self.lease()
-        loop.record_copy(self.p, "mine", lease)
-        loop.record_copy(self.p, "other", {"id": "h:a:other"})
-        self.running.update(mine=True, other=True)
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "mine", "--launch")[0], 0)
+        self.assertEqual(loop.read_lease(self.p)["used_at"], NOW)
+        self.assertEqual(loop.read_copies(self.p)[-1]["holder"], lease["holder"])
         loop.write_lease(self.p, None)
         loop.end_lease(self.p, lease, "released")
-        self.assertIn(("stop", "mine"), self.side_calls)
-        self.assertNotIn(("stop", "other"), self.side_calls)
+        self.assertEqual(self.running, {"other": True})
         self.assertEqual([r["name"] for r in loop.read_copies(self.p)], ["other"])
+
+    def test_stale_or_missing_lease_cannot_launch_or_touch(self):
+        lease = self.lease()
+        for selector in (("--slot", "h/a"), ("--lease", "h:a:bad")):
+            self.assertEqual(self.command("clone", *selector, "mine", "--launch")[0], loop.EXIT_LEASED)
+        self.assertEqual(loop.read_lease(self.p), lease)
+        self.clock = lease["expires_at"]
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "mine", "--launch")[0], loop.EXIT_LEASED)
+        self.assertFalse(self.side_calls)
+        self.assertFalse(loop.read_copies(self.p))
+
+    def test_only_successful_launches_are_tracked(self):
+        lease = self.lease()
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "", "--launch")[0], 1)
+        self.assertFalse(self.side_calls)
+        self.running["existing"] = True
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "existing", "--launch")[0], 1)
+        self.assertEqual(loop.read_lease(self.p), lease)
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "cold")[0], 0)
+        self.assertEqual(loop.read_lease(self.p)["used_at"], NOW)
+        self.assertFalse(loop.read_copies(self.p))
+        self.assertEqual(self.running, {"warm-a": True, "existing": True})
+
+    def test_lease_replaced_during_launch_stops_only_the_new_copy(self):
+        lease = self.lease()
+
+        def replace(p, *args, **kwargs):
+            result = self.fake_side(p, *args, **kwargs)
+            if args[0] == "clone":
+                self.lease(taken_at=NOW)
+            return result
+
+        with mock.patch.object(loop, "side", side_effect=replace):
+            code, out = self.command("clone", "--lease", lease["id"], "mine", "--launch")
+        self.assertEqual(code, loop.EXIT_LEASED)
+        self.assertTrue(out["stopped"])
+        self.assertFalse(loop.read_copies(self.p))
+        self.assertEqual(self.running, {"warm-a": True})
+        self.assertEqual(loop.read_lease(self.p), {**lease, "taken_at": NOW})
+
+    def test_delayed_release_preserves_successor_and_its_copy(self):
+        lease = self.lease()
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "mine", "--launch")[0], 0)
+        self.lease(taken_at=NOW)
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "next", "--launch")[0], 0)
+        with redirect_stdout(io.StringIO()):
+            loop.remote_refresh(argparse.Namespace(slot="a", after_release=True, ended_lease=json.dumps(lease)))
+        self.assertEqual(self.running, {"warm-a": True, "next": True})
+        self.assertEqual([row["name"] for row in loop.read_copies(self.p)], ["next"])
+        self.refresh.assert_not_called()
+        loop.web_off.assert_not_called()
+
+    def test_unleased_launch_cannot_be_claimed_by_a_new_lease(self):
+        def claim(p, *args, **kwargs):
+            result = self.fake_side(p, *args, **kwargs)
+            if args[0] == "clone":
+                self.lease(taken_at=NOW)
+            return result
+
+        with mock.patch.object(loop, "side", side_effect=claim):
+            code, out = self.command("clone", "--slot", "h/a", "mine", "--launch")
+        self.assertEqual(code, loop.EXIT_LEASED)
+        self.assertTrue(out["stopped"])
+        self.assertFalse(loop.read_copies(self.p))
+        self.assertEqual(self.running, {"warm-a": True})
+
+    def test_failed_record_stops_the_launch(self):
+        lease = self.lease()
+        with mock.patch.object(loop, "write_copies", side_effect=OSError("disk full")):
+            code, out = self.command("clone", "--lease", lease["id"], "mine", "--launch")
+        self.assertEqual(code, 1)
+        self.assertTrue(out["stopped"])
+        self.assertEqual(self.running, {"warm-a": True})
+        self.assertEqual(loop.read_lease(self.p), lease)
+
+    def test_failed_stop_remains_tracked_for_the_next_sweep(self):
+        lease = self.lease()
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "mine", "--launch")[0], 0)
+        loop.write_lease(self.p, None)
+        with mock.patch.object(loop, "side", return_value=subprocess.CompletedProcess([], 1, "", "busy")):
+            self.assertEqual(loop.stop_copies(self.p, lease), [])
+        self.assertEqual([row["name"] for row in loop.read_copies(self.p)], ["mine"])
+        self.keep_warm()
+        self.assertNotIn("mine", self.running)
+        self.assertFalse(loop.read_copies(self.p))
+
+    def test_clone_cli_use_keeps_the_owner_active(self):
+        lease = self.lease()
+        self.assertEqual(self.command("clone", "--lease", lease["id"], "mine", "--launch")[0], 0)
+        self.clock += loop.IDLE_RELEASE_S
+        marker = loop.side_dir(self.p, "mine") / "cli-used"
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+        os.utime(marker, (self.clock, self.clock))
+        self.keep_warm()
+        self.assertEqual(self.running, {"warm-a": True, "mine": True})
+        self.assertEqual(loop.live_lease(self.p)["id"], lease["id"])
+
+    def test_unleased_copy_ages_out_even_if_the_slot_app_already_quit(self):
+        self.assertEqual(self.command("clone", "--slot", "h/a", "mine", "--launch")[0], 0)
+        self.keep_warm()
+        self.assertEqual(self.running, {"mine": True})
+        self.clock += loop.IDLE_RELEASE_S
+        self.keep_warm()
+        self.assertFalse(self.running)
+        self.assertFalse(loop.read_copies(self.p))
+
+    def test_history_and_rollback_touch_the_owning_lease(self):
+        for verb in ("history", "rollback"):
+            lease = self.lease()
+            self.assertEqual(self.command(verb, "--lease", lease["id"])[0], 0)
+            self.assertEqual(loop.read_lease(self.p)["used_at"], NOW)
 
     def test_stopped_slot_reads_free(self):
         phase, detail = loop.slot_phase({"slot": "a", "ready": True, "running": False,
