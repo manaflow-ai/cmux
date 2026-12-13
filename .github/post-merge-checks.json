@@ -144,6 +144,10 @@
       "kind": "publish",
       "why": "a bot: a request file starts a report of the names people added to Cloud VM images, read from the live platform"
     },
+    "cloud-vm-apt-repin.yml": {
+      "kind": "publish",
+      "why": "opens the daily Ubuntu pin lock pull request; its push only registers the dispatch"
+    },
     "cloud-vm-image-roll.yml": {
       "kind": "publish",
       "why": "rolls the Cloud VM image after its inputs land"
