@@ -46,7 +46,7 @@
   },
   {
    "id": "app-ffi-op-pin",
-   "job": "nightly-next-one",
+   "job": "nightly-next-build",
    "step": "Build nightly app (Release)",
    "mode": "blocking",
    "since": "2026-12-03 (#72903)",
