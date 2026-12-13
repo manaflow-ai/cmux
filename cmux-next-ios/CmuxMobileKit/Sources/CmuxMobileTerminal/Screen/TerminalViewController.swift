@@ -2584,20 +2584,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
     #endif
 
-    /// The embedded status scrim's reach and fade for the page's offset now.
-    private func updateStatusScrim() {
-        guard chrome == .embedded, statusScrim.superview != nil, let heightConstraint = statusScrimHeight else { return }
-        let top = embeddedInsets.top
-        let shape = TerminalStatusScrim.shape(
-            topInset: top, contentYAtInset: scrollView.contentOffset.y + top, rowHeight: cell.height,
-            resting: !model.isTUI && scrollView.contentOffset.y >= maxOffsetY - 0.5, wholeRows: TerminalWholeRows.isEnabled)
-        let locations = shape.locations.map { NSNumber(value: $0) }
-        guard heightConstraint.constant != shape.height || statusScrim.gradient.locations != locations else { return }
-        heightConstraint.constant = shape.height
-        statusScrim.gradient.locations = locations
-        if groundInstalled { scrimGround.setFade(alphas: [1, 1, 0], locations: locations) }
-    }
-
     #if DEBUG
     private var probeTimer: Timer?
     /// The sizes this page sent, newest last (the probe's `termSends`).
