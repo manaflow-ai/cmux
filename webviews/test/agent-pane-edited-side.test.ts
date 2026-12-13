@@ -1,11 +1,4 @@
 // l10n-allow-file: test fixture prompts, replies and file text, not shipped UI.
-// A finished turn's Edited files card (cx-ncc.82, Claude parity). The card's header shows the turn's
-// +/- totals as plain counts, with no View changes beside them and no hover link in their place
-// (Leo, 2026-11-22: "we can support both or one, but stop making it look so stupid"); a file
-// row opens its diff inline, and that diff's Open in Changes icon opens the turn's diff in a tab
-// beside the chat (agent-pane-changes-tab.test.ts covers the tab). The page is the pane's dev entry with its browser host, talking
-// JSON-RPC to a stand-in acpmux daemon.
-//
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
@@ -150,7 +143,7 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
     await daemon?.stop(true);
   });
 
-  test("the card header shows plain totals, and a file row opens its diff inline with one Open in Changes", async () => {
+  test("the edited header previews View changes on hover and collapses the inline diffs after each open", async () => {
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
     await page.goto(url(CHAT));
     await page.getByText("Retry added to the uploader.").waitFor();
@@ -162,20 +155,26 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
     expect(await card.locator(".acpmux-edited-actions button").count()).toBeLessThanOrEqual(1);
     expect(await card.locator(".acpmux-edited-sub .acpmux-diff-add").textContent()).toBe("+2");
     expect(await card.locator(".acpmux-edited-sub .acpmux-diff-del").textContent()).toBe("-1");
-    // The totals are not a control and do not change under the pointer.
     expect(await card.locator(".acpmux-edited-sub button").count()).toBe(0);
+    const header = card.locator(".acpmux-edited-head");
+    const cardHeight = () => card.evaluate((node) => node.getBoundingClientRect().height);
+    const closedHeight = await cardHeight();
     const counts = card.locator(".acpmux-edited-sub .acpmux-diff-counts");
-    const before = await counts.evaluate((node) => [getComputedStyle(node).opacity, node.textContent]);
-    await counts.hover();
-    expect(await counts.evaluate((node) => [getComputedStyle(node).opacity, node.textContent])).toEqual(before);
+    expect(await counts.evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
+    await header.hover();
+    await page.waitForFunction(() => {
+      const label = document.querySelector(".acpmux-edited .acpmux-edited-hover-label");
+      return label && getComputedStyle(label).opacity === "1";
+    });
+    expect(await header.locator(".acpmux-edited-hover-label").textContent()).toBe("View changes");
+    expect(await counts.evaluate((node) => getComputedStyle(node).opacity)).toBe("0");
+    expect(await cardHeight()).toBe(closedHeight);
     // One click on the card's one row stacks every file's diff inside it (Leo, 2026-11-25), each
     // with its own Open in Changes.
     const chevron = card.locator("button.acpmux-edited-chevron");
     expect(await chevron.getAttribute("aria-expanded")).toBe("false");
     expect(await card.locator(".acpmux-edited-stack").count()).toBe(0);
-    const cardHeight = () => card.evaluate((node) => node.getBoundingClientRect().height);
-    const closedHeight = await cardHeight();
-    await card.locator(".acpmux-edited-head").click();
+    await header.click();
     await card.locator(".acpmux-edited-stack .cv-edit-diff").first().waitFor();
     expect(await chevron.getAttribute("aria-expanded")).toBe("true");
     const diffs = await card.locator(".acpmux-edited-stack .cv-edit-diff").count();
@@ -195,13 +194,13 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
     expect(containment.clipped).toContain("paint");
     const closeAndCheckCard = async () => {
       expect(await cardHeight()).toBeGreaterThan(closedHeight);
-      await card.locator(".acpmux-edited-head").click();
+      await header.click();
       expect(await chevron.getAttribute("aria-expanded")).toBe("false");
       await card.locator(".acpmux-edited-stack").waitFor({ state: "detached" });
       expect(await cardHeight()).toBe(closedHeight);
     };
     await closeAndCheckCard();
-    await card.locator(".acpmux-edited-head").click();
+    await header.click();
     await card.locator(".acpmux-edited-stack .cv-edit-diff").first().waitFor();
     expect(await chevron.getAttribute("aria-expanded")).toBe("true");
     await closeAndCheckCard();
