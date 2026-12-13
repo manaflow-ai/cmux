@@ -84,7 +84,7 @@ class CargoKeyTest(unittest.TestCase):
             "CARGO_HOME": "/home/runner/.cargo",
             **extra,
         }
-        subprocess.run(["bash", str(SCRIPT.relative_to(ROOT))], cwd=self.repo, env=env, check=True)
+        subprocess.run(["bash", str(SCRIPT.relative_to(ROOT))], cwd=self.repo, env=env, check=True, stdin=subprocess.DEVNULL)
         return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
 
     def key(self, **extra: str) -> str:

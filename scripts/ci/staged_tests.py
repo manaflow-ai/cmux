@@ -20,6 +20,9 @@ its own test: it can only match bytes cmux-infra already merged.
   staged_tests.py overlay --root DIR --tree DIR
       Lay a trusted ci-stable checkout's scripts and tests over a land-gate worktree. Keep exact staged matches
       in that worktree and skip private-only paths when the source is a private cmux-infra checkout.
+  staged_tests.py check --root DIR --tree DIR (--changed PATH... | --changed-file F) [--pr N]
+      Exit 1, naming each changed tests/ or scripts/ci file ci-stable owns with other bytes and not staged (the
+      overlay would replace it), and the exact staging step. `cmux-ci test` runs it on the pull request's diff.
   staged_tests.py stage --pr N [--infra DIR] [--repo manaflow-ai/cmux] [--open]
       In a cmux-infra checkout: write the pull request's version of each guarded test it changes to cmux/staged/tests
       (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch stage/cmux-N,
@@ -133,6 +136,57 @@ def overlay(root: Path, tree: Path) -> None:
           f"kept {len(matches - excluded)} exact staged matches in the worktree")
 
 
+def owned_edits(root: Path, tree: Path, changed: list[str]) -> list[tuple[str, str]]:
+    """[(rel, why)] for each CHANGED path the overlay would silently replace in TREE: one ci-stable (ROOT) owns under
+    tests/ or scripts/ci/, whose bytes in TREE differ from ci-stable's, unless its exact bytes are staged (the overlay
+    keeps those). A path TREE deleted, or ci-stable does not carry, or infra-only.txt leaves out, is not named."""
+    private = root / "infra-only.txt"
+    excluded = {line for raw in private.read_text().splitlines()
+                if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
+    matches = set(kept(root / STAGED, tree_reader(tree)))
+    read = tree_reader(tree)
+    out = []
+    for rel in sorted(set(changed)):
+        if not (rel.startswith("tests/") or rel.startswith("scripts/ci/")) or rel in excluded or rel in matches:
+            continue
+        src = root / rel
+        mine = read(rel)
+        if mine is None or not src.is_file() or src.is_symlink() or src.read_bytes() == mine:
+            continue
+        out.append((rel, "stage" if rel.startswith("tests/") else "infra"))
+    return out
+
+
+def staging_steps(findings: list[tuple[str, str]], pr: str = "PR") -> str:
+    """The exact cmux-infra step for each finding of owned_edits (RFD 0284: a cmux pull request cannot bless its own
+    test or script; cmux-infra holds the bytes)."""
+    lines = []
+    staged = [rel for rel, why in findings if why == "stage"]
+    for rel, why in findings:
+        if why == "stage":
+            lines.append(f"  {rel}: ci-stable's copy replaces yours at land gates and in every cmux job")
+        else:
+            lines.append(f"  {rel}: cmux-infra owns it; your edit is replaced by ci-stable's copy")
+    if staged:
+        lines.append(f"to run your tests/ edits, stage them: in a cmux-infra checkout run\n"
+                     f"    python3 cmux/scripts/ci/staged_tests.py stage --pr {pr} --open\n"
+                     f"  merge that cmux-infra pull request, wait for ci-stable to carry it (publish_stable), then rerun")
+    if len(staged) != len(findings):
+        lines.append("scripts/ci files: make the same edit in cmux-infra cmux/scripts/ci/ (a cmux pull request cannot change them)")
+    return "\n".join(lines)
+
+
+def check(root: Path, tree: Path, changed: list[str], pr: str = "PR") -> int:
+    """1 and the exact steps when a changed path would be replaced (owned_edits), else 0."""
+    findings = owned_edits(root, tree, changed)
+    if not findings:
+        print(f"staged_tests: none of {len(changed)} changed path(s) is replaced by the ci-stable overlay")
+        return 0
+    print(f"staged_tests: {len(findings)} changed file(s) the ci-stable overlay replaces with other bytes, so land gates "
+          f"will not run your edit:\n{staging_steps(findings, pr)}")
+    return 1
+
+
 def gh_json(*args: str):
     p = run_bounded(["gh", "api", *args], capture_output=True, text=True, timeout=300)
     if p.returncode:
@@ -217,6 +271,12 @@ def main(argv: list[str] | None = None) -> int:
     o = sub.add_parser("overlay")
     o.add_argument("--root", type=Path, required=True)
     o.add_argument("--tree", type=Path, required=True)
+    c = sub.add_parser("check")
+    c.add_argument("--root", type=Path, required=True)
+    c.add_argument("--tree", type=Path, required=True)
+    c.add_argument("--changed", nargs="*", default=[], help="cmux paths the pull request changed")
+    c.add_argument("--changed-file", type=Path, help="a file of changed paths, one per line")
+    c.add_argument("--pr", default="PR")
     s = sub.add_parser("stage")
     s.add_argument("--pr", type=int, required=True)
     s.add_argument("--repo", default="manaflow-ai/cmux")
@@ -229,6 +289,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "overlay":
         overlay(a.root, a.tree)
         return 0
+    if a.cmd == "check":
+        changed = list(a.changed) + (a.changed_file.read_text().split("\n") if a.changed_file else [])
+        return check(a.root, a.tree.resolve(), [c.strip() for c in changed if c.strip()], a.pr)
     if a.cmd == "keep":
         read = git_reader(a.git_dir or a.root, a.git_sha) if a.git_sha else tree_reader(a.tree)
         rels = keep(a.root, read)

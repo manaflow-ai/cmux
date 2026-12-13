@@ -155,7 +155,7 @@ class KeptDerivedDataTests(unittest.TestCase):
             encoding="utf-8",
         )
         done = subprocess.run(["bash", str(harness)], capture_output=True, text=True, check=False,
-                              env={"PATH": f"{root}/bin:/usr/bin:/bin"})
+                              env={"PATH": f"{root}/bin:/usr/bin:/bin"}, stdin=subprocess.DEVNULL)
         read = lambda name: (root / name).read_text(encoding="utf-8") if (root / name).exists() else ""
         runs = read("runs").splitlines()
         builds = [run for run in runs if run.startswith("build-for-testing ")]
@@ -303,15 +303,15 @@ class KeptDerivedDataTests(unittest.TestCase):
                     self.assertRegex(line, STALE_SIGN)
                     log = Path(tmp.name) / "build.log"
                     log.write_text(f"warning: one\n{line}\n{line} again\n", encoding="utf-8")
-                    quiet = subprocess.run(["bash", str(STALE_HELPER), str(log)], capture_output=True, text=True)
+                    quiet = subprocess.run(["bash", str(STALE_HELPER), str(log)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual((quiet.returncode, quiet.stdout), (0, ""))
                     printed = subprocess.run(["bash", str(STALE_HELPER), "--print", str(log)], capture_output=True,
-                                             text=True)
+                                             text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual((printed.returncode, printed.stdout), (0, line + "\n"))
         log = Path(tmp.name) / "green.log"
         log.write_text("** TEST BUILD SUCCEEDED **\n", encoding="utf-8")
         for args in ([], ["--print"]):
-            done = subprocess.run(["bash", str(STALE_HELPER), *args, str(log)], capture_output=True, text=True)
+            done = subprocess.run(["bash", str(STALE_HELPER), *args, str(log)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual((done.returncode, done.stdout), (1, ""))
 
     def test_note_writes_the_step_log_and_the_summary(self):
@@ -322,7 +322,7 @@ class KeptDerivedDataTests(unittest.TestCase):
         summary = Path(tmp.name) / "SUMMARY.md"
         done = subprocess.run(
             ["bash", "-c", f'set -euo pipefail; summary="{summary}"\n' + script_functions(script_text())
-             + 'note "- a line"\n'], capture_output=True, text=True, check=False)
+             + 'note "- a line"\n'], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout, "- a line\n")
         self.assertEqual(summary.read_text(encoding="utf-8"), "- a line\n")
@@ -358,7 +358,7 @@ class KeptDerivedDataTests(unittest.TestCase):
             + f'ios_sim_dd_guard "{dd}"\necho after\n',
             encoding="utf-8",
         )
-        done = subprocess.run(["bash", str(harness)], capture_output=True, text=True, check=False)
+        done = subprocess.run(["bash", str(harness)], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
         return done, (root / "calls").read_text(encoding="utf-8"), dd
 
     def test_guard_notes_kept_or_cold(self):

@@ -38,7 +38,7 @@ class CanonicalCargoHome(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO", "CI_SHARED", "CMUX_FLEET"))}
         env.update(HOME=str(home), PATH=f"{fake}:{env['PATH']}", GITHUB_ENV=str(github_env),
                    RUNNER_TEMP=str(home), GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1")
-        subprocess.run(["bash", str(STEP)], cwd=work, env=env, check=True, capture_output=True, text=True)
+        subprocess.run(["bash", str(STEP)], cwd=work, env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         lines = [l for l in github_env.read_text().splitlines() if l.startswith("CARGO_HOME=")]
         self.assertEqual(len(lines), 1)
         return lines[0].split("=", 1)[1]

@@ -139,7 +139,7 @@ class BuildStepTests(unittest.TestCase):
                            CMUX_GHOSTTY_HELPER_PREFETCH=prefetch, HELPER_CACHE_HIT=hit,
                            NIGHTLY_COMPILE_ARCHS="arm64", GITHUB_STEP_SUMMARY=str(workspace / "summary"))
                 result = subprocess.run(["bash", str(step)], cwd=workspace, env=env,
-                                        capture_output=True, text=True, check=True)
+                                        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(trace.read_text().splitlines(), expected)
                 self.assertEqual((workspace / "nightly-helper/ghostty").read_bytes(), b"helper")
                 self.assertIn(f"ghostty-cli-helper-build={A}\n", result.stdout)

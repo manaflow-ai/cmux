@@ -157,7 +157,7 @@ class WorkflowShape(unittest.TestCase):
                 if not isinstance(run, str) or "${{" in run:
                     continue
                 with self.subTest(job=key, step=step.get("name")):
-                    result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True)
+                    result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True, timeout=60)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_name_job_and_runner(self):
@@ -295,7 +295,7 @@ class WorkflowShape(unittest.TestCase):
             (ws / ".git").mkdir(parents=True)
             (ws / "stale.txt").write_text("from an earlier job")
             env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "SHA": sha, "TOKEN": "t", "SPARSE": step["env"]["SPARSE"]}
-            subprocess.run(["bash", "-c", run], env=env, check=True, capture_output=True, text=True)
+            subprocess.run(["bash", "-c", run], env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(git(ws, "rev-parse", "HEAD").strip(), sha)
             git(ws, "rev-parse", "HEAD^1")
             self.assertTrue((ws / "scripts/ci/d.py").exists() and (ws / "Packages/p/b.swift").exists())
@@ -739,7 +739,7 @@ class WorkflowShape(unittest.TestCase):
             merge = git("rev-parse", "HEAD")
             def run(commit):
                 script = f'set -u; BRANCH=feat-cmux-next; SRC={src}; GH_TOKEN=x\n{func}\nhead_commit_tree {commit}'
-                return subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True).stdout
+                return subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
             self.assertEqual(run(merge), f"{git('rev-parse', merge + '^{tree}')} {git('rev-parse', lane + '^{tree}')}")
             self.assertEqual(run(lane), f"{git('rev-parse', lane + '^{tree}')} ")
 
@@ -1047,7 +1047,7 @@ class WorkflowShape(unittest.TestCase):
                    "RATCHET_REQUIRED": required,
                    "TARGET_URL": "https://example.invalid/run", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
                    "GITHUB_STEP_SUMMARY": str(root / "summary"), "GH_TOKEN": "job"}
-            done = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True)
+            done = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stderr)
             args = (root / "args").read_text().splitlines()
             self.posted_description = next(arg.split("=", 1)[1] for arg in args if arg.startswith("description="))
@@ -1559,7 +1559,7 @@ class ScriptBehavior(unittest.TestCase):
         if summary is not None:
             extra += ["--summary", str(summary)]
         return subprocess.run([sys.executable, str(SCRIPT), *args, *extra, "--repo", str(repo)],
-                              capture_output=True, text=True, env=env)
+                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
     def clone(self, shallow: bool = True) -> Path:
         # Shallow like actions/checkout: a dispatch must deepen until the PR head and the tip meet.
@@ -2646,7 +2646,7 @@ class WebviewsChecksGate(unittest.TestCase):
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool"),
                "BUNDLE_LOG": str(self.tmp / "bundle.log")}
         return subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
-                              capture_output=True, text=True, env=env)
+                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
     def test_matrix_reuses_the_prepared_dependencies_on_both_trees(self):
         red = {"check:bundle-matrix": "  src/a.ts: duplicate binding\n"}
@@ -2900,7 +2900,7 @@ class WebviewsChecksGate(unittest.TestCase):
         self.findings({"typecheck": type_error("TS2307", "Cannot find module './x.json'.", "src/a.ts:4:21")}, "red")
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"}
         result = subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--repo", str(self.repo)],
-                                capture_output=True, text=True, env=env)
+                                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("typecheck failed", result.stdout)
 
@@ -2920,7 +2920,7 @@ class WebviewsChecksGate(unittest.TestCase):
         log = self.tmp / "bun-installs.log"
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "BUN_LOG": str(log)}
         result = subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
-                                capture_output=True, text=True, env=env)
+                                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         merge = str((self.repo / "webviews").resolve())
         return [line for line in log.read_text().splitlines() if line != merge]
@@ -3477,7 +3477,7 @@ class MergedTreeCompile(unittest.TestCase):
         for event, code in (("workflow_dispatch", 1), ("pull_request", 0)):
             got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
                                  env={**os.environ, "word": "none", "why": "", "HEAD_SHA": "a" * 40, "PACKAGES": "CmuxNext",
-                                      "GITHUB_EVENT_NAME": event}, capture_output=True, text=True)
+                                      "GITHUB_EVENT_NAME": event}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(got.returncode, code, (event, got.stdout, got.stderr))
         post = self.jobs["post"]
         self.assertIn("compile-swift-tests", post["needs"])
@@ -3526,7 +3526,7 @@ class MergedTreeCompile(unittest.TestCase):
         for event, code in (("workflow_dispatch", 1), ("pull_request", 0)):
             got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
                                  env={**os.environ, "word": "none", "HEAD_SHA": "4" * 40, "GITHUB_EVENT_NAME": event},
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(got.returncode, code, (event, got.stdout, got.stderr))
         post = self.jobs["post"]
         self.assertIn("compile-swift", post["needs"])
@@ -3683,7 +3683,7 @@ class MergedTreeCompile(unittest.TestCase):
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
                                       "SWIFT_TESTS": swift, "SWIFT_APP": app, "TS": ts, "COMPILE_DEFERRED": deferred,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
-                                 capture_output=True, text=True, check=True).stdout
+                                 capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout
             lines = out.strip().splitlines()
             state = lines[-1].removeprefix("STATE=")
             return (state, lines[-2].removeprefix("DESC=")) if describe else state

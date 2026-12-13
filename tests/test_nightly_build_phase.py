@@ -34,7 +34,7 @@ class BuildPhase(unittest.TestCase):
                       f'echo 103 > {clock}; nightly_phase "setup"\n'
                       f'echo 110 > {clock}; nightly_phase "xcodebuild (status 0)"\n')
             env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
-            out = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, check=True).stderr
+            out = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stderr
         self.assertEqual(out.splitlines(), ['nightly build phase: setup took 3 s (at 3 s)',
                                             'nightly build phase: xcodebuild (status 0) took 7 s (at 10 s)'])
 

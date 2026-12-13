@@ -9411,7 +9411,7 @@ class GitHubQuotaJobRed(unittest.TestCase):
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GH_TOKEN": "t"}
             produced = subprocess.run(
                 [sys.executable, str(handoff_script), "--repo", "o/r", "--run-id", "10", "--key", "k", "--published"],
-                capture_output=True, text=True, env=env)
+                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         annotation = next(line for line in produced.stdout.splitlines()
                            if line.startswith("::error title=deferred runs not re-run::"))
         live_error = annotation.replace("::error title=deferred runs not re-run::", "##[error]", 1)

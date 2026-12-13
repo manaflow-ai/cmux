@@ -1124,7 +1124,7 @@ class WorkflowCommandLines(unittest.TestCase):
                 script = script.replace('>> "$GITHUB_OUTPUT"', ">/dev/null")
                 script = script.replace("python3 scripts/ci/owned_build_state.py",
                                         f"{sys.executable} {ROOT / 'scripts/ci/owned_build_state.py'}")
-                result = subprocess.run(["bash", "-c", script], cwd=base, env=env, capture_output=True, text=True)
+                result = subprocess.run(["bash", "-c", script], cwd=base, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 # adopt runs `defaults` on macOS only after a hit; a miss here is fine.
                 self.assertEqual(result.returncode, 0, f"{step['name']}: {result.stderr[-400:]}")
                 self.assertNotIn("owned_build_state.py check STORE", result.stderr, step["name"])
@@ -1233,7 +1233,7 @@ class Wiring(unittest.TestCase):
             if root is not None:
                 env["CMUX_CI_CANONICAL_ROOT"] = root
             result = subprocess.run(["bash", "-c", self.by_id["build-slot"]["run"]], env=env,
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
             read = lambda path: path.read_text() if path.exists() else ""
             return result.returncode, read(env_file), read(out_file)
 

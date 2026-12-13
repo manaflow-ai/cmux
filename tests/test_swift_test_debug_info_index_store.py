@@ -39,11 +39,11 @@ class SwiftTestDebugInfoTests(unittest.TestCase):
             ],
             env=env,
             capture_output=True,
-            text=True,
+            text=True, stdin=subprocess.DEVNULL,
         )
 
     def test_bash_syntax_valid(self) -> None:
-        res = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+        res = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_defaults_disable_debug_info_and_index_store(self) -> None:

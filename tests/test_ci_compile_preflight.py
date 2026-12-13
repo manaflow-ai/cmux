@@ -171,7 +171,7 @@ class WebTouchedCommand(unittest.TestCase):
         if not (ROOT / "webviews").is_dir():
             self.skipTest("webviews/ is not checked out (sparse checkout)")
         out = subprocess.run([sys.executable, "-I", str(SCRIPT), "web-touched", str(ROOT), "HEAD", "HEAD"],
-                             capture_output=True, text=True, check=True)
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout, "web=false\n")
 
 
@@ -196,7 +196,7 @@ class BuildErrors(unittest.TestCase):
             (root / "scripts/cmux-next/build-web-bundles.sh").write_text(
                 "#!/bin/bash\ncat <<'EOF'\n" + NIGHTLY_57269 + "EOF\nexit 1\n")
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "web-build", str(root), str(root / "out")],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 1, out.stdout)
         self.assertIn("::error title=web bundle build::✘ [ERROR]", out.stdout)
         self.assertIn("NIGHTLY red", out.stdout)
@@ -220,7 +220,7 @@ class BuildErrors(unittest.TestCase):
                                                  env=git_env, text=True).strip()
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "web-build", str(root), str(root / "out")],
                                  capture_output=True, text=True, check=True,
-                                 env={**git_env, "GITHUB_SHA": "different-event-tree", "CMUX_WEB_SOURCE_KEY": "bundle-key"})
+                                 env={**git_env, "GITHUB_SHA": "different-event-tree", "CMUX_WEB_SOURCE_KEY": "bundle-key"}, stdin=subprocess.DEVNULL)
         receipt = json.loads(next(line.removeprefix("CMUX_WEB_BUILD ") for line in out.stdout.splitlines()
                                   if line.startswith("CMUX_WEB_BUILD ")))
         self.assertEqual(receipt["source_sha"], source_sha)
@@ -297,13 +297,13 @@ class LiveBase(unittest.TestCase):
             git_fixture_env.clone_repo(f"file://{origin}", work, "--no-local", "--depth=2", "--branch", "stale")
             self.assertEqual(self.git(work, "rev-parse", "HEAD"), stale)
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "merge-live-base", str(work), "main", "7"],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
             self.assertEqual(self.git(work, "rev-parse", "HEAD^1"), tip)
             self.assertEqual(self.git(work, "rev-parse", "HEAD^2"), head)
             self.assertTrue((work / "b.txt").exists())
             again = subprocess.run([sys.executable, "-I", str(SCRIPT), "merge-live-base", str(work), "main", "7"],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(again.returncode, 0)
             self.assertIn("live tip", again.stderr)
 
@@ -460,7 +460,7 @@ class NeverWebCheck(unittest.TestCase):
         if not (ROOT / "webviews").is_dir():
             self.skipTest("webviews/ is not checked out (sparse checkout)")
         run = subprocess.run([sys.executable, "-I", str(SCRIPT), "never-web-check", str(ROOT)],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_an_ignored_web_input_is_named(self) -> None:
@@ -592,16 +592,16 @@ class SharedWebArtifact(unittest.TestCase):
                 (scripts / "build-web-bundles.sh").write_text("#!/bin/bash\necho build >> builds\n")
                 env = dict(os.environ, CONSUMER_KEY="consumer-key", GITHUB_OUTPUT=str(root / "key-out"),
                            GITHUB_STEP_SUMMARY=str(root / "summary"), RUNNER_TEMP=tmp, CMUX_WEB_SOURCE_KEY=key)
-                subprocess.run(["bash", "-e", "-c", compare["run"]], cwd=root, env=env, check=True)
+                subprocess.run(["bash", "-e", "-c", compare["run"]], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
                 outputs = dict(line.split("=", 1) for line in (root / "key-out").read_text().splitlines())
                 self.assertEqual(outputs["key"], key)
                 if outputs.get("differs") == "true":
                     env.update(KEY=outputs["key"], HIT=hit, GITHUB_OUTPUT=str(root / "out"))
-                    subprocess.run(["bash", "-e", "-c", need["run"]], cwd=root, env=env, check=True)
+                    subprocess.run(["bash", "-e", "-c", need["run"]], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
                 if (root / "out").exists() and "build=true" in (root / "out").read_text().splitlines():
                     command = build["run"].replace("scripts/ci/compile_preflight.py", str(SCRIPT))
                     subprocess.run(["bash", "-e", "-c", command], cwd=root, env=env, check=True,
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 builds = (root / "builds").read_text().splitlines() if (root / "builds").exists() else []
                 self.assertEqual(len(builds), expected)
         for name in ("Setup Bun", "Setup Node"):
@@ -644,9 +644,9 @@ class SharedWebArtifact(unittest.TestCase):
             (root / "live-web-bundles-out").mkdir()
             (root / "live-web-bundles-out" / "live.js").write_text("live")
             env = dict(os.environ, RUNNER_TEMP=tmp)
-            subprocess.run(["bash", "-e", "-c", steps[swap_in]["run"]], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", steps[swap_in]["run"]], env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["live.js"])
-            subprocess.run(["bash", "-e", "-c", steps[swap_out]["run"]], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", steps[swap_out]["run"]], env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["consumer.js"])
             self.assertEqual([p.name for p in (root / "live-web-bundles-out").iterdir()], ["live.js"])
             self.assertFalse((root / "consumer-web-bundles-out").exists())
@@ -690,10 +690,10 @@ class SharedWebArtifact(unittest.TestCase):
             builder.write_text("#!/bin/bash\nif [ \"$1\" = --from ]; then echo install >> events; else echo build >> events; fi\n")
             builder.chmod(0o755)
             env = dict(os.environ, CMUX_WEB_BUNDLES_FROM="", PATH=str(root / "scripts") + os.pathsep + os.environ["PATH"])
-            subprocess.run(["bash", "-c", body + "\nbuild\nbuild"], cwd=root, env=env, check=True)
+            subprocess.run(["bash", "-c", body + "\nbuild\nbuild"], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual((root / "events").read_text().splitlines().count("build"), 2)
             (root / "events").write_text("")
-            subprocess.run(["bash", "-c", body + "\nbuild\nCMUX_WEB_BUNDLES_FROM=artifact build"], cwd=root, env=env, check=True)
+            subprocess.run(["bash", "-c", body + "\nbuild\nCMUX_WEB_BUNDLES_FROM=artifact build"], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual((root / "events").read_text().splitlines(), ["build", "install"])
             self.assertEqual(len((root / "source-checks").read_text().splitlines()), 4)
 
@@ -827,9 +827,9 @@ class SharedWebArtifact(unittest.TestCase):
             (root / "live-web-bundles-out").mkdir()
             (root / "live-web-bundles-out" / "live.js").write_text("live")
             env = dict(os.environ, RUNNER_TEMP=tmp)
-            subprocess.run(["bash", "-e", "-c", swap_in], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", swap_in], env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["live.js"])
-            subprocess.run(["bash", "-e", "-c", swap_out], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", swap_out], env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertFalse((root / "web-bundles-out").exists())
 
 

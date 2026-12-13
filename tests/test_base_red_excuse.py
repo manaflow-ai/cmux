@@ -139,7 +139,7 @@ class CheckFindingPattern(unittest.TestCase):
     def test_compiles_in_the_interpreter_used_by_the_classifier(self):
         done = subprocess.run(
             [sys.executable, "-I", "-c", "import re, sys; re.compile(sys.argv[1])", excuse.CHECK_FINDING.pattern],
-            capture_output=True, text=True)
+            capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stderr)
 
 
@@ -9426,7 +9426,7 @@ class GitHubQuotaJobRed(unittest.TestCase):
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GH_TOKEN": "t"}
             produced = subprocess.run(
                 [sys.executable, str(handoff_script), "--repo", "o/r", "--run-id", "10", "--key", "k", "--published"],
-                capture_output=True, text=True, env=env)
+                capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         annotation = next(line for line in produced.stdout.splitlines()
                            if line.startswith("::error title=deferred runs not re-run::"))
         live_error = annotation.replace("::error title=deferred runs not re-run::", "##[error]", 1)

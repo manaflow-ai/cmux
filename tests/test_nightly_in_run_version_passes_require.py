@@ -35,7 +35,7 @@ def head() -> str:
 
 def tree_key(rev: str) -> str:
     return subprocess.check_output(
-        ["python3", str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev], text=True, cwd=ROOT
+        ["python3", str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev], text=True, cwd=ROOT, stdin=subprocess.DEVNULL
     ).strip()
 
 

@@ -175,7 +175,8 @@ class IosLiveBuildSlots(unittest.TestCase):
         env = dict(self.env, **extra)
         if slot is not None:
             env["IOS_LIVE_SLOT"] = str(slot)
-        return subprocess.run(["bash", str(HOST_SH), *args], env=env, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(["bash", str(HOST_SH), *args], env=env, capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL)
 
     def start(self, slot: int, mode: str = "build", action: str = "build-for-testing", **extra: str) -> Path:
         (self.out / f"ios-live-{slot}.action").write_text(action + "\n")
@@ -828,7 +829,7 @@ class IosLiveWarmYield(unittest.TestCase):
         env = dict(self.env, IOS_LIVE_WARM="1") if warm else self.env
         p = subprocess.Popen([sys.executable, "-I", str(self.script), "run", str(self.locks), "1",
                               str(self.tmp / f"{name}.wait.ms"), f"{name} build", "-", "bash", "-c", cmd],
-                             cwd=self.tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                             cwd=self.tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         self.procs.append(p)
         return p
 
@@ -978,7 +979,7 @@ class IosLiveSimLoadGuards(unittest.TestCase):
                 "IOS_LIVE_XCODE_APPS": f"{root}/Xcode_*.app",
             }
             env.pop("DEVELOPER_DIR", None)
-            r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
+            r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
             if Path("/usr/libexec/PlistBuddy").exists():
                 self.assertEqual(r.stdout.strip(), f"{root}/Xcode_27.2.app/Contents/Developer")
             else:

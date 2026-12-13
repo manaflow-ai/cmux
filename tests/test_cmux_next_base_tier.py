@@ -174,7 +174,7 @@ class KeepQueued(unittest.TestCase):
         for value, expected in ((None, "True"), ("", "True"), ("1", "True"), ("0", "False")):
             run_env = dict(env) if value is None else {**env, "CMUX_NEXT_BASE_TIER_KEEP_QUEUED": value}
             out = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "scripts" / "ci", env=run_env,
-                                 capture_output=True, text=True, check=True).stdout.strip()
+                                 capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
             self.assertEqual(out, expected, value)
 
     def test_a_run_waiting_for_a_mac_is_neither_cancelled_nor_replaced(self):
@@ -1370,7 +1370,7 @@ class RouteStep(unittest.TestCase):
                       "TIP_DAEMON_SUITE": "false", "BASE_TIER": "false", "BASE_TIER_COALESCE": "true",
                       "DEV_LANDING_COMPILE": "", **env}
             subprocess.run(["bash", "-c", route_step()["run"]], cwd=root, env=values, check=True,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
 
     def test_a_feat_cmux_next_push_defers_the_base_tier(self):

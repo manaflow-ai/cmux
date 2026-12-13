@@ -27,7 +27,7 @@ class IosSimCompilationCacheTests(unittest.TestCase):
         self.text = SCRIPT.read_text(encoding="utf-8")
 
     def test_bash_syntax_valid(self) -> None:
-        res = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+        res = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_all_simulator_build_sites_wire_compilation_cache_and_cow_seeding(self) -> None:
@@ -59,7 +59,7 @@ class IosSimCompilationCacheTests(unittest.TestCase):
                 if repo_override is not None:
                     call += f' "{repo_override}"'
                 cmd = f'set -euo pipefail; root="{root}"; {fn}\n{call}\nprintf "%s\\n" "${{sim_cache_settings[@]}}" '
-                res = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True)
+                res = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(res.returncode, 0, res.stderr)
                 return [line for line in res.stdout.splitlines() if line]
 
@@ -109,7 +109,7 @@ class IosSimCompilationCacheTests(unittest.TestCase):
                     ["bash", "-c", cmd],
                     env={**os.environ, **extra_env},
                     capture_output=True,
-                    text=True,
+                    text=True, stdin=subprocess.DEVNULL,
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
                 return summary.read_text(encoding="utf-8") if summary.exists() else ""

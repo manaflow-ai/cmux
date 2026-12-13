@@ -72,7 +72,7 @@ class TipTestCompileTests(unittest.TestCase):
                    WORKFLOW_FILE="cmux-next-tip-test-compile.yml", CMUX_CI_CLIENT=str(fake), TIP_GH_API=str(api),
                    TIP_POLL_SECONDS="0.1", TIP_QUEUE_LIMIT_SECONDS=str(queue_limit), OUT_DIR=str(scratch / "out"),
                    TIP_CANCEL_GRACE_SECONDS="1")
-        proc = subprocess.Popen(["bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.Popen(["bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
         if start_after is not None:
             # The step leaves the queue and starts after a while (a worker took it).
             try:

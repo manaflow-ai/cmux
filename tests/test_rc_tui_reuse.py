@@ -325,7 +325,7 @@ class TestPinAndInstallerUniversalSupplement(unittest.TestCase):
             c2 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
 
             key = subprocess.check_output(
-                ["python3", "scripts/ci/cmux_tui_tree_key.py", "--version", "v2", "HEAD"], cwd=repo, text=True
+                ["python3", "scripts/ci/cmux_tui_tree_key.py", "--version", "v2", "HEAD"], cwd=repo, text=True, stdin=subprocess.DEVNULL
             ).strip()
 
             store = tmp / "store"
@@ -403,7 +403,7 @@ if write_out:
                 env=env,
                 capture_output=True,
                 text=True,
-                check=True,
+                check=True, stdin=subprocess.DEVNULL,
             )
             out = dict(line.split("=", 1) for line in hit.stdout.splitlines() if "=" in line)
             self.assertEqual(out["commit"], c1)

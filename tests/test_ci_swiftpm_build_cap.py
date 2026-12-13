@@ -15,7 +15,7 @@ STEPS = ROOT / "scripts/ci/cmux-next-steps"
 class SwiftpmBuildCapTest(unittest.TestCase):
     def run_cap(self, pkg: Path, cap: str, min_free: str) -> subprocess.CompletedProcess[str]:
         env = dict(os.environ, SWIFTPM_BUILD_MIN_FREE_GIB=min_free)
-        return subprocess.run(["bash", str(CAP), str(pkg), cap], env=env, text=True, capture_output=True, check=False)
+        return subprocess.run(["bash", str(CAP), str(pkg), cap], env=env, text=True, capture_output=True, check=False, stdin=subprocess.DEVNULL)
 
     def make_pkg(self, root: Path) -> Path:
         pkg = root / "pkg"

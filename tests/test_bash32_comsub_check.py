@@ -119,7 +119,7 @@ class UnderBash3(unittest.TestCase):
             f = Path(d) / "s.sh"
             f.write_text("#!/usr/bin/env bash\n" + text)
             return subprocess.run([sys.executable, str(ROOT / "scripts/ci/bash32_comsub_check.py"), "--bash", bash3(),
-                                   str(f)], capture_output=True, text=True)
+                                   str(f)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_bare_case_is_named(self):
         r = self.run_check(BARE)
@@ -146,7 +146,7 @@ class UnderBash3(unittest.TestCase):
             r = subprocess.run(
                 [sys.executable, str(ROOT / "scripts/ci/bash32_comsub_check.py"),
                  "--bash", bash3(), "--check-syntax", "--jobs", "4", str(p1), str(p2), str(p3)],
-                capture_output=True, text=True,
+                capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
             self.assertEqual(r.returncode, 1, r.stderr)
             self.assertIn(f"::error file={p1}::does not parse under", r.stderr)

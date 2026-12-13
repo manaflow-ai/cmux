@@ -23,7 +23,7 @@ class FleetReplayGateTests(unittest.TestCase):
             [sys.executable, str(SCRIPT), "side", "--tree", str(ROOT)],
             check=True,
             capture_output=True,
-            text=True,
+            text=True, stdin=subprocess.DEVNULL,
         )
         metrics = json.loads(result.stdout)
         self.assertEqual(metrics["queue_depth"], 2_988)
@@ -36,7 +36,7 @@ class FleetReplayGateTests(unittest.TestCase):
             cwd=ROOT,
             check=True,
             capture_output=True,
-            text=True,
+            text=True, stdin=subprocess.DEVNULL,
         )
         self.assertIn("wait p95 <= base*1.10+60s", result.stdout)
         self.assertIn("PASS: no regression past the fleet-replay bounds", result.stdout)

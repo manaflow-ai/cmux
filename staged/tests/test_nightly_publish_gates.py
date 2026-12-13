@@ -133,7 +133,7 @@ class ShippingSummaryTest(unittest.TestCase):
                            "PUBLISH_RESULT": "skipped", "PREREQUISITE_FAILED": "false", "DECIDE_RESULT": "success",
                            "SHOULD_PUBLISH": "true", "TAG_STATUS": "updated",
                            **overrides}
-                    subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
+                    subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True, stdin=subprocess.DEVNULL)
                     report = summary.read_text()
                     self.assertIn(expected, report)
                     self.assertEqual("Green for shipping" in report, green)

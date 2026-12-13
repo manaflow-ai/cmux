@@ -630,6 +630,12 @@ if [[ "$mode" == land-gates ]]; then
     git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
       return 1
     if [[ -n "$stable_root" ]]; then
+      # Before the overlay replaces them: a changed tests/ or scripts/ci file ci-stable owns with other bytes (and no
+      # staged copy of those bytes) would run as ci-stable's, never as the pull request's. Fail early, naming the step.
+      lg_rc=0
+      python3 -IB "$stable_root/scripts/ci/staged_tests.py" check --root "$stable_root" --tree "$tree" \
+        --changed-file "$lg_dir/changed" || lg_rc=$?
+      [[ "$lg_rc" -ne 1 ]] || exit 1
       python3 -IB "$stable_root/scripts/ci/staged_tests.py" overlay --root "$stable_root" --tree "$tree" || exit 3
     elif [[ -n "$overlay_dir" ]]; then
       mkdir -p "$tree/scripts/ci" && cp -pR "$overlay_dir/." "$tree/scripts/ci/" || exit 3

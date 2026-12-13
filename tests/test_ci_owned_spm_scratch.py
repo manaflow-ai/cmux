@@ -222,7 +222,7 @@ class Scratch(unittest.TestCase):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import owned_spm_scratch as s; "
                 "s.HOLD_SECONDS = 1; s.main(['x', 'hold', sys.argv[2]])")
         holder = subprocess.Popen([sys.executable, "-c", code, str(ROOT / "scripts/ci"), str(lock)],
-                                  stdout=subprocess.PIPE, text=True)
+                                  stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(holder.stdout.readline().strip(), scratch.HELD)
         holder.wait(timeout=30)
         with open(lock, "a") as handle:

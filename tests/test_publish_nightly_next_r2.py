@@ -1037,7 +1037,7 @@ class PublicationHistoryTests(FeedWriteCase):
             self.assertEqual(self.run_with([old, winner], [r2.CONFLICT, 0], source_sha="a" * 40), 0)
         args = ["previous-nightly-dmg", "--feed", str(self.path), "--build", "200", "--dmg-prefix", prefix]
         result = subprocess.run([sys.executable, str(SCRIPT), *args], env={**os.environ, **ENV},
-                                check=True, capture_output=True, text=True)
+                                check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         url = f"{BASE}/{prefix}-180.dmg"
         # The feed keeps two items and the local item for 190 takes the second slot, so use a HEAD
         # on the receipt's immutable URL for the baseline length.

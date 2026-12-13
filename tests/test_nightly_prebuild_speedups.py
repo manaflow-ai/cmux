@@ -170,7 +170,7 @@ class WebBundlesHostCache(unittest.TestCase):
             # 1. Cold miss: runs --force and populates host cache.
             r1 = subprocess.run(
                 ["bash", "scripts/ci/nightly-steps/app-build-web-bundles.sh"],
-                cwd=repo, env=base_env, check=True, capture_output=True, text=True,
+                cwd=repo, env=base_env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
             self.assertIn("saved web bundles to host cache", r1.stdout)
             self.assertTrue((cache_root / key / ".complete").is_file())
@@ -178,7 +178,7 @@ class WebBundlesHostCache(unittest.TestCase):
             # 2. Warm hit: installs via --from without running --force.
             r2 = subprocess.run(
                 ["bash", "scripts/ci/nightly-steps/app-build-web-bundles.sh"],
-                cwd=repo, env=base_env, check=True, capture_output=True, text=True,
+                cwd=repo, env=base_env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
             self.assertIn("installed the web bundles from the host cache", r2.stdout)
 
@@ -186,7 +186,7 @@ class WebBundlesHostCache(unittest.TestCase):
             (cache_root / key / self.BUNDLE_DIRS[0] / "out.js").unlink()
             r3 = subprocess.run(
                 ["bash", "scripts/ci/nightly-steps/app-build-web-bundles.sh"],
-                cwd=repo, env=base_env, check=True, capture_output=True, text=True,
+                cwd=repo, env=base_env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
             self.assertIn("failed validation; discarding", r3.stdout)
             self.assertTrue((cache_root / key / self.BUNDLE_DIRS[0] / "out.js").is_file())
@@ -194,7 +194,7 @@ class WebBundlesHostCache(unittest.TestCase):
             # 4. COLD_CACHE=true bypasses host cache completely.
             r4 = subprocess.run(
                 ["bash", "scripts/ci/nightly-steps/app-build-web-bundles.sh"],
-                cwd=repo, env={**base_env, "COLD_CACHE": "true"}, check=True, capture_output=True, text=True,
+                cwd=repo, env={**base_env, "COLD_CACHE": "true"}, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
             self.assertNotIn("from the host cache", r4.stdout)
 
