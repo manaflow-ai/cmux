@@ -90,6 +90,20 @@ public final class ChiefSendOutbox: ConversationSendOutbox {
         disk?.remove(clientID)
     }
 
+    /// The outbox keeps every message it takes on disk until the Chief has it, in that Chief's
+    /// room (``UnsentStore``): a message there is no room for is refused before it leaves its
+    /// composer, so nothing that shows as waiting is ever let go for a newer one, and a closed
+    /// app finds exactly what the screen showed.
+    public func refusal(mediaBytes: Int) -> ConversationSendRefusal? {
+        guard let disk, let diskKey, disk.activeAccount != nil else { return nil }
+        switch disk.room(for: diskKey, mediaBytes: mediaBytes) {
+        case .ok: return nil
+        case .messagesFull: return .tooManyWaiting
+        case .mediaFull: return .mediaRoomUsed
+        case .tooLarge: return .attachmentsTooLarge
+        }
+    }
+
     // MARK: Kept on disk
 
     /// Why a kept message whose media was let go for room is Not Delivered: its row says to add

@@ -1849,6 +1849,9 @@ public final class ConversationStore {
     ) -> String? {
         let (trimmed, runs) = ConversationRichText.trimmed(text, runs: textRuns)
         guard (!trimmed.isEmpty || !images.isEmpty || !files.isEmpty), let meID else { return nil }
+        // No room in the outbox: nothing is sent or shown, and the caller keeps the message.
+        let mediaBytes = images.reduce(0) { $0 + $1.data.count } + files.reduce(0) { $0 + $1.data.count }
+        guard sendRefusal(mediaBytes: mediaBytes) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let leading = text.prefix { $0.isWhitespace || $0.isNewline }.utf16.count
@@ -1860,7 +1863,8 @@ public final class ConversationStore {
                 width: image.width,
                 height: image.height,
                 url: nil,
-                localData: image.data
+                localData: image.data,
+                mimeType: image.mimeType
             )
         } + files.enumerated().map { offset, file in
             ConversationAttachment(
@@ -1895,6 +1899,14 @@ public final class ConversationStore {
         setLocalTyping(false)
         transmit(clientID: clientID, images: images, files: files)
         return pending.rowID
+    }
+
+    /// Why a new message with `mediaBytes` of attachments would not be taken now
+    /// (``ConversationSendOutbox/refusal(mediaBytes:)``), or nil. A composer asks before it
+    /// clears, so a refused message stays in it; ``send(text:images:replyToID:mentions:textRuns:linkPreview:effect:files:)``
+    /// and the other sends return nil for one.
+    public func sendRefusal(mediaBytes: Int) -> ConversationSendRefusal? {
+        sendOutbox?.refusal(mediaBytes: mediaBytes)
     }
 
     /// Re-sends a failed message with the same client id (server dedupes).
@@ -2095,7 +2107,7 @@ public final class ConversationStore {
     /// appears at once with the local recording, so it plays before upload.
     @discardableResult
     public func sendAudio(data: Data, info: ConversationAudioInfo, replyToID: String? = nil) -> String? {
-        guard let meID, !data.isEmpty else { return nil }
+        guard let meID, !data.isEmpty, sendRefusal(mediaBytes: data.count) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let clientID = makeClientMessageID()
@@ -2784,7 +2796,7 @@ extension ConversationStore {
     public func sendPoll(question: String, choices: [String], replyToID: String? = nil) -> String? {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         let choices = choices.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard (2...ConversationPoll.maxOptions).contains(choices.count), let meID else { return nil }
+        guard (2...ConversationPoll.maxOptions).contains(choices.count), let meID, sendRefusal(mediaBytes: 0) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let clientID = makeClientMessageID()

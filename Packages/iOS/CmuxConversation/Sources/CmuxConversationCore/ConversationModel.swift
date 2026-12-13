@@ -159,9 +159,12 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
     public var file: ConversationFileInfo?
     /// Video only: its length, size and poster. See `ConversationVideoInfo`.
     public var video: ConversationVideoInfo?
+    /// A picked image's type as it was first sent (`image/png`, `image/heic`...), so a send made
+    /// again from `localData` names the same type. Nil: not known (a received attachment).
+    public var mimeType: String?
 
     public init(id: String, kind: Kind, width: Int, height: Int, url: URL?, localData: Data? = nil, audio: ConversationAudioInfo? = nil,
-                file: ConversationFileInfo? = nil, video: ConversationVideoInfo? = nil) {
+                file: ConversationFileInfo? = nil, video: ConversationVideoInfo? = nil, mimeType: String? = nil) {
         self.id = id
         self.kind = kind
         self.width = width
@@ -171,6 +174,7 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
         self.audio = audio
         self.file = file
         self.video = video
+        self.mimeType = mimeType
     }
 
     public var aspectRatio: Double {

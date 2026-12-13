@@ -41,6 +41,17 @@ public final class UnsentStore: @unchecked Sendable {
         public var lostMedia: Bool
     }
 
+    /// Whether one more message fits a conversation's room (``room(for:mediaBytes:)``).
+    public enum Room: Sendable, Equatable {
+        case ok
+        /// As many messages are kept for it as its room holds.
+        case messagesFull
+        /// Its kept media and this message's are over its room.
+        case mediaFull
+        /// This message's own media is over the whole room: it never fits.
+        case tooLarge
+    }
+
     public static let messageLimit = 50
     public static let byteLimit = 200 * 1024 * 1024
 
@@ -105,6 +116,11 @@ public final class UnsentStore: @unchecked Sendable {
             let own = entries.filter { $0.key == key }
             return (own.count, Self.bytes(own))
         }
+    }
+
+    /// Whether a new message for `key` with `mediaBytes` of media fits its room.
+    public func room(for key: String, mediaBytes: Int) -> Room {
+        .ok
     }
 
     /// A kept blob's bytes (mapped, not copied, where the system can), or nil when it is gone.

@@ -156,7 +156,12 @@ final class FakeDaemon: @unchecked Sendable {
     ]]
     private(set) var ops: [[String: Any]] = []
 
-    init(chiefStarted: Bool = true) {
+    /// The owner's `check_parts`: a sent attachment part must name its hash's record as kept
+    /// (type, size, a claimed poster), else `attachment_mismatch`.
+    private let checksParts: Bool
+
+    init(chiefStarted: Bool = true, checksParts: Bool = false) {
+        self.checksParts = checksParts
         if !chiefStarted { conversations = [] }
     }
     private var messages: [[String: Any]] = []
@@ -374,6 +379,20 @@ final class FakeDaemon: @unchecked Sendable {
                 switch op["kind"] as! String {
                 case "message.send":
                     let parts = op["parts"] as! [[String: Any]]
+                    if checksParts {
+                        for part in parts where part["type"] as? String == "attachment" {
+                            guard let record = records[part["hash"] as? String ?? ""] else {
+                                return [line(["id": id, "ok": false, "error": ["error_code": "conversation_rejected", "message": "unknown_attachment"]])]
+                            }
+                            let claimedPoster = part["poster"] as? [String: Any]
+                            let posterMatches = claimedPoster == nil
+                                || NSDictionary(dictionary: claimedPoster!).isEqual(to: record["poster"] as? [String: Any] ?? [:])
+                            guard part["mime_type"] as? String == record["mime_type"] as? String,
+                                  part["byte_count"] as? Int == record["byte_count"] as? Int, posterMatches else {
+                                return [line(["id": id, "ok": false, "error": ["error_code": "conversation_rejected", "message": "attachment_mismatch"]])]
+                            }
+                        }
+                    }
                     sentParts.append(parts)
                     let text = parts.compactMap { $0["text"] as? String }.joined()
                     let mine = message(author: "user_local", text: text, client: op["client_msg_id"] as! String, parts: parts)

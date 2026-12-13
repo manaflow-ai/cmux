@@ -152,10 +152,15 @@ final class FakeMacChief: @unchecked Sendable { // crash-allow: lock-guarded
     private var _media: [String: [Data]] = [:]
     var media: [String: [Data]] { lock.withLock { _media } }
 
-    func upload(_ data: Data) -> String {
+    /// The type each upload named, in order.
+    private var _uploadTypes: [String] = []
+    var uploadTypes: [String] { lock.withLock { _uploadTypes } }
+
+    func upload(_ data: Data, type: String = "image/jpeg") -> String {
         lock.withLock {
             let id = "att:\(_uploads.count + 1)"
             _uploads[id] = data
+            _uploadTypes.append(type)
             return id
         }
     }
@@ -256,7 +261,7 @@ final class FakeMacLink: ConversationBackend, @unchecked Sendable { // crash-all
     func setTyping(_ isTyping: Bool) async {}
     func markRead(upToSeq: Int) async {}
     func uploadImage(_ data: Data, mimeType: String) async throws -> ConversationAttachment {
-        ConversationAttachment(id: mac.upload(data), kind: .image, width: 0, height: 0, url: nil)
+        ConversationAttachment(id: mac.upload(data, type: mimeType), kind: .image, width: 0, height: 0, url: nil)
     }
     func close() { lock.withLock { continuation }?.finish() }
     func linkPreview(for url: URL) async throws -> ConversationLinkPreview? { nil }

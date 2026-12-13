@@ -1094,6 +1094,8 @@ public final class ChiefSession {
         // Offline, also with a kept transcript (which gives the store a sender): nothing can send,
         // unless the link is only coming back.
         if let offline = backend as? ChiefOfflineBackend, !(offline.waitsForLink && waits) { return false }
+        // No room in this Chief's outbox: nothing is sent or kept, and the caller keeps the message.
+        if sendRefusal(for: message) != nil { return false }
         if asksForAlerts { ChiefAlerts.shared.requestPermissionIfUndetermined() }
         if store.connection != .connected, waits {
             store.sendNow(message)
@@ -1102,6 +1104,13 @@ public final class ChiefSession {
         if store.connection != .connected { awaitingSender.append(message) }
         store.sendWhenConnected(message)
         return true
+    }
+
+    /// Why `message` would not be taken now (this Chief's outbox has no room for it), or nil.
+    public func sendRefusal(for message: ConversationComposeMessage) -> ConversationSendRefusal? {
+        let mediaBytes = message.images.reduce(0) { $0 + $1.data.count } + message.files.reduce(0) { $0 + $1.data.count }
+            + (message.audio?.data.count ?? 0)
+        return store.sendRefusal(mediaBytes: mediaBytes)
     }
 
     // MARK: The outbox
