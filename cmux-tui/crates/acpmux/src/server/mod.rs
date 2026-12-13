@@ -145,6 +145,9 @@ mod link_v2_serve;
 #[cfg(test)]
 #[path = "list_fit_tests.rs"]
 mod list_fit_tests;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "list_flight_tests.rs"]
+mod list_flight_tests;
 #[cfg(test)]
 #[path = "list_follow_link_tests.rs"]
 mod list_follow_link_tests;
@@ -1157,11 +1160,9 @@ impl Conn {
                 if reply_to == Some(controls::METHOD) {
                     self.controls.reply(self, msg, line);
                 } else {
-                    self.out.lock().push_row(
-                        line,
-                        outbound::reply_lane(msg, reply_to, in_order),
-                        row,
-                    );
+                    let line = conn_capture::mark_status(&self.transport, reply_to, msg, line);
+                    let lane = outbound::reply_lane(msg, reply_to, in_order);
+                    self.out.lock().push_row(line, lane, row);
                 }
             }
             Err(bytes) => self.left_out_too_large(msg.method(), bytes),

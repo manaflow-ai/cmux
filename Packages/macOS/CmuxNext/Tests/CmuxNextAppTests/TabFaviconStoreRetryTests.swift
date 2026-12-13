@@ -21,7 +21,7 @@ import Testing
         let store = TabFaviconStore(loader: loader, clock: clock)
 
         #expect(store.image(for: Self.address, profile: .default) == nil, "nothing yet: the first fetch starts")
-        await loader.until { loader.calls == 1 && !store.isFetching(Self.address, profile: .default) }
+        await loader.until { loader.calls == 1 && store.pendingFetch(Self.address, profile: .default) == nil }
         #expect(loader.calls == 1)
 
         // The row reads the icon under its observation, as a sidebar row and a strip do: still the globe.
@@ -40,7 +40,7 @@ import Testing
         #expect(mapsAgain.fired, "the row that shows the globe maps again when the failure memory ends")
 
         _ = store.image(for: Self.address, profile: .default)
-        await loader.until { loader.calls == 2 && !store.isFetching(Self.address, profile: .default) }
+        await loader.until { loader.calls == 2 && store.pendingFetch(Self.address, profile: .default) == nil }
         #expect(loader.calls == 2, "its read fetches the icon again")
         #expect(store.image(for: Self.address, profile: .default) != nil, "the icon shows instead of the globe")
     }
@@ -51,7 +51,7 @@ import Testing
         let loader = FlakyLoader()
         let store = TabFaviconStore(loader: loader, clock: ManualClock())
         _ = store.image(for: Self.address, profile: .default)
-        await loader.until { loader.calls == 1 && !store.isFetching(Self.address, profile: .default) }
+        await loader.until { loader.calls == 1 && store.pendingFetch(Self.address, profile: .default) == nil }
 
         let album = MockBrowserEngine(kind: .cef).makeMockTab(
             BrowserTabConfiguration(initialURL: URL(string: "https://open.example/album/1")))
@@ -79,7 +79,7 @@ import Testing
         let store = TabFaviconStore(loader: loader, clock: clock)
         let addresses = (0..<300).map { "https://site\($0).example/favicon.ico" }
         for address in addresses { _ = store.image(for: address, profile: .default) }
-        await loader.until { loader.calls == addresses.count && !addresses.contains { store.isFetching($0, profile: .default) } }
+        await loader.until { loader.calls == addresses.count && !addresses.contains { store.pendingFetch($0, profile: .default) != nil } }
         try? await clock.waitForSleeper()
         #expect(clock.sleeperCount == 1, "one timer for every failure of a backoff step")
 
@@ -95,7 +95,7 @@ import Testing
         await loader.until { maps.fired }
         _ = store.image(for: addresses[0], profile: .default)
         _ = store.image(for: addresses[1], profile: .default)
-        await loader.until { loader.calls == addresses.count + 1 && !store.isFetching(addresses[0], profile: .default) }
+        await loader.until { loader.calls == addresses.count + 1 && store.pendingFetch(addresses[0], profile: .default) == nil }
         #expect(loader.calls == addresses.count + 1, "only the failure whose memory ended is fetched again")
         let mapsOnceMore = MapsAgain()
         withObservationTracking {

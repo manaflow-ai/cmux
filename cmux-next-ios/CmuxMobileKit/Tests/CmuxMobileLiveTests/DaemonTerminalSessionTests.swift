@@ -993,6 +993,50 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     /// are no keys the person typed. Through an outage they are dropped,
     /// never held, never said as "Keys typed while your Mac was unreachable
     /// were not sent", and never make the session refuse the person's next keys.
+    /// Aziz, 2026-12-12: "Keys typed while your Mac was unreachable were not sent." sat over a
+    /// working terminal for 6 minutes. The session says when the person's keys reached the
+    /// Mac again, so the screen can take the notice down: after the Mac answers the `send`,
+    /// not when the link returns, and never for a reply the terminal wrote by itself.
+    @Test func keysThatReachTheMacAfterAnOutageAreSaidSent() async throws {
+        let daemon = FakeTerminalDaemon()
+        let link = MockMacLink { service, line in daemon.respond(service, line) }
+        let channels = ChannelLog()
+        let session = DaemonTerminalSession.patient(surface: 7) {
+            DaemonClient(channel: try await channels.open(on: link))
+        }
+        var clock: TimeInterval = 1000
+        session.now = { clock }
+        var events: [TerminalSessionEvent] = []
+        session.start { events.append($0) }
+        try await waitUntil { session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
+        let sends = { daemon.recorded.filter { $0["cmd"] as? String == "send" }.count }
+        let saidSent = { events.filter { if case .inputSent = $0 { true } else { false } } }
+
+        // Keys typed in the outage are dropped past the hold, and said so.
+        session.send(Data("ls".utf8))
+        clock += DaemonTerminalSession.inputHoldLimit + 1
+        channels.restoreLink()
+        session.reconnect()
+        try await waitUntil { session.isAttached }
+        try await waitUntil { events.contains(.inputNotSent(bytes: 2)) }
+        #expect(sends() == 0)
+        // The link is back: nothing the person typed has arrived yet.
+        #expect(saidSent().isEmpty)
+
+        // A reply the terminal wrote by itself goes out: no key of the person's.
+        session.sendReply(Data("\u{1B}[I".utf8))
+        try await waitUntil { sends() == 1 }
+        try await Task.sleep(for: .milliseconds(100)) // test: the reply's answer comes back
+        #expect(saidSent().isEmpty)
+
+        // The person's next key reaches the Mac.
+        session.send(Data("pwd".utf8))
+        try await waitUntil { sends() == 2 }
+        try await waitUntil { !saidSent().isEmpty }
+        #expect(saidSent() == [.inputSent(bytes: 3)])
+    }
+
     @Test func terminalRepliesInAnOutageNeverSayKeysWereNotSent() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }

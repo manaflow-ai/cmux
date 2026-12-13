@@ -401,7 +401,7 @@ async fn task_stop_on_a_daemon_task_names_the_call_that_stops_it() {
 /// prompt result's `_meta.harnessMagic.continue`.
 #[tokio::test]
 async fn continue_sends_a_goal_on_while_its_folder_changes() {
-    crate::hub::stop_condition::CONTINUE_FOR_TEST.with(|on| on.set(true));
+    crate::stop_continue::CONTINUE_FOR_TEST.with(|on| on.set(true));
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let git = |args: &[&str]| {
@@ -437,7 +437,7 @@ async fn continue_sends_a_goal_on_while_its_folder_changes() {
     assert_eq!(ended["continue"], false, "nothing changed: the turn ends: {ended}");
     let counts = t.stop_continue.lock().await.turn_ended();
     assert_eq!((counts.continued, counts.spin_stopped), (1, 1));
-    crate::hub::stop_condition::CONTINUE_FOR_TEST.with(|on| on.set(false));
+    crate::stop_continue::CONTINUE_FOR_TEST.with(|on| on.set(false));
 }
 
 /// RFD 0206 (Leo, 2026-11-25: "it can go partial and resume whenever"): the first tool call in a

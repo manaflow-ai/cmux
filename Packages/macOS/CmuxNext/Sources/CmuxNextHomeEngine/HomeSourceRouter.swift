@@ -28,7 +28,9 @@ public nonisolated final class HomeSourceRouter: HomeSource {
 
     private let state = Mutex(State())
 
-    private static let eventBuffer = 1024
+    /// The router is a second subscriber, so its queue must stay bounded too;
+    /// cloud page events can contain hundreds of messages.
+    private static let eventBuffer = 128
     let local: any HomeSource
     let cloud: CloudHomeSource
     // task-owner: one consumer per child stream, cancelled with the router

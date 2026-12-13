@@ -268,6 +268,7 @@ export function attachedImages(attachments: readonly ComposerAttachment[]): Queu
     return [
       {
         id: attachment.id,
+        attachmentId: attachment.id,
         mimeType: attachment.mimeType,
         name: attachment.name,
         src,

@@ -21,7 +21,10 @@ class _UnsetIsEmpty(dict):
 
 
 class _RunnerPools(dict):
-    """Small GitHub-expression stand-in for `fromJSON(vars.RUNNER_POOLS).pool`."""
+    """Small GitHub-expression stand-in for `fromJSON(vars.RUNNER_POOLS).pool` and `fromJSON(vars.CI_LINUX_SPLIT || '{}')[key]`."""
+
+    def __missing__(self, key):
+        return ""
 
     def __getattr__(self, name):
         return self[name]
@@ -43,7 +46,7 @@ def evaluate(expression: str, context: dict):
     """Evaluate a job `if:` or `runs-on:` against literal context values.
 
     Covers the subset of GitHub's expression syntax this workflow uses: `&&`, `||`, `!`,
-    `==`, `!=`, `<=`, contains(), startsWith(), fromJSON(), format() and `!cancelled()` (true: the
+    `==`, `!=`, `<=`, contains(), startsWith(), endsWith(), fromJSON(), format() and `!cancelled()` (true: the
     run was not cancelled). It resolves the github, needs, inputs, vars, env and steps contexts.
     A context name the test does not set reads as '' (unset).
     """
@@ -69,6 +72,7 @@ def evaluate(expression: str, context: dict):
         "always": lambda: True,
         "contains": lambda haystack, needle: needle in haystack,
         "startsWith": lambda value, prefix: str(value).startswith(prefix),
+        "endsWith": lambda value, suffix: str(value).endswith(suffix),
         "fromJSON": lambda value: (
             _RunnerPools(json.loads(value)) if isinstance(json.loads(value), dict) else json.loads(value)
         ),

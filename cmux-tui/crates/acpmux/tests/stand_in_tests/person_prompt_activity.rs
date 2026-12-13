@@ -1,7 +1,6 @@
 //! The Cloud activity report's `last_person_prompt_at` (`hub/person_prompt_at.rs`): a person's
 //! prompt into a chat sets it; another agent's message and a send from inside a session do not.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};

@@ -1,5 +1,6 @@
 //! TCP user timeouts (transport.md section 12a): a link connection (overlay
-//! port 4100, or the phone link's 7420 and 7422) survives up to 10 minutes of a silent peer, for example a
+//! port 4100, or one of the phone link's: 7420, 7422 and its lanes' 7430 to 7432) survives up to
+//! 10 minutes of a silent peer, for example a
 //! phone in the background; every other connection keeps the 60 s timeout.
 //! Keepalive probes stay at 15 s. Paused clock: durations are simulated.
 
@@ -15,8 +16,10 @@ const CLIENT: &str = "192.0.2.90:51820";
 const SERVER: &str = "192.0.2.91:51820";
 const LINK_PORT: u16 = 4100;
 const OTHER_PORT: u16 = 7000;
-/// The phone link's main stream and LAN input lane (cmux-mobile-link).
-const PHONE_LINK_PORTS: [u16; 2] = [7420, 7422];
+/// The phone link's main stream, LAN input lane, and chat, body and list lanes
+/// (cmux-mobile-link). Any stream of a link that ends closes the whole link, so each needs
+/// the link's timeout.
+const PHONE_LINK_PORTS: [u16; 5] = [7420, 7422, 7430, 7431, 7432];
 
 fn addr(text: &str) -> SocketAddr {
     text.parse().expect("literal address")

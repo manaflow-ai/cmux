@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -37,11 +38,21 @@ def pool_for_label(label: str) -> str:
     return f"linux_{re.search(r'[0-9]+', label).group()}"
 
 
+# cmux#79936: a busy job first reads its per-job split label, `fromJSON(vars.CI_LINUX_SPLIT || '{}')['wf/job'] ||`.
+# The repository leaves CI_LINUX_SPLIT unset (as the overrides above), so the read is null and the route goes on to what
+# follows it; the evaluator cannot read a subscript, so the unset read is folded out here.
+SPLIT_READ = re.compile(r"fromJSON\(vars\.CI_LINUX_SPLIT \|\| '\{\}'\)\['[^']*'\] \|\| ")
+
+
+def readable(runs_on: str) -> str:
+    return SPLIT_READ.sub("", runs_on)
+
+
 def resolved(runs_on: str, owner: str, linux_runner: str, overflow: str, trusted: str,
              darwin_cross: str = "") -> set[str]:
     """Resolve the route through RUNNER_POOLS, keeping picker contexts silent."""
     return resolve_labels(
-        runs_on,
+        readable(runs_on),
         owner=owner,
         variables={
             "LINUX_RUNNER": [linux_runner],
@@ -65,7 +76,10 @@ DARWIN_CROSS_HOST = "cmux-need-l"
 NIGHTLY = "cmux-need-xl"
 # The JIT-only nightly label (#47905) runs trusted jobs in isolated one-job VMs.
 NIGHTLY_JIT = "cmux-need-secret-nightly"
-NIGHTLY_JIT_JOBS = {"cmux-next-daemon-tests", "mark-tree-commits"}
+# The two thin trunk watchers wait more than they work, so they take the one-job VM, never an XL slot, and never plain
+# cmux-linux on a trunk run (tests/test_ci_nightly_jobs_own_label.py): the queued-leg watch (cmux#79422) and the
+# rerun-only clear of a stale linux-cross red (cmux#76781, which pull request reruns still clear on the shared pool).
+NIGHTLY_JIT_JOBS = {"cmux-next-daemon-tests", "mark-tree-commits", "queued-leg-watch", "clear-linux-cross"}
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
 LANE_BUILD = "cmux-need-l"
@@ -99,10 +113,15 @@ NIGHTLY_TAIL_JOBS = ("fixit-handoff", "record-input-pass", "publish-ref-notice",
                      "point-machine-channel", "point-mac-live-channel", "request-image-roll", "request-nightly-next",
                      "notify-unpublished-tree", "drop-build-artifacts")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JOBS
-# Rerun-only repair of a non-required check uses the shared pool.
-SHARED_POOL_DIAGNOSTICS = {"clear-linux-cross"}
+# Rerun-only repair of a non-required check that uses the shared pool on every ref (none since clear-linux-cross took
+# the trunk JIT arm).
+SHARED_POOL_DIAGNOSTICS: set[str] = set()
 # #75673: the nightly path's pin is the nightly label itself on every attempt (the workflow reads no override).
-NIGHTLY_ARM = "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || "
+# The release path (release-next and each rc/* cut, cmux#80049 and #80094) takes the same pin.
+NIGHTLY_REFS = ("(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' "
+                "|| github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' "
+                "|| startsWith(github.ref, 'refs/heads/rc/'))")
+NIGHTLY_ARM = NIGHTLY_REFS + " && 'cmux-need-xl' || "
 # #75561: a compound cmux-linux route reads the Linux overflow switch ahead of its one label.
 OVERFLOW_READ = "vars.CI_OVERFLOW_LINUX || "
 # Runner variables these routes read that the repository leaves unset: the overrides (#75617) and the overflow
@@ -111,8 +130,7 @@ UNSET_ROUTE_VARIABLES = {"CMUX_TUI_NIGHTLY_RUNNER": [""], "CMUX_TUI_PUBLISH_RUNN
 # cmux_next_ daemon tests: a nightly rerun leaves the pool that failed it (#64136), and the push that saves the test
 # target follows the overflow switch to where pr-pipeline.yml's linux job restores it (scripts/ci/cmux-tui-test-target.sh).
 # #66718: the nightly path takes the nightly's one-job JIT VM on every attempt (a cmux-linux slot's 14 GiB OOMs it).
-NIGHTLY_JIT_ARM = ("(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' "
-                   "|| github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || ")
+NIGHTLY_JIT_ARM = NIGHTLY_REFS + " && 'cmux-need-secret-nightly' || "
 OVERFLOW_RECORD = '{"probe":"blacksmith-4vcpu-ubuntu-2404"}'
 # The short jobs that sat queued on 2026-10-30; each must stay in the set.
 SHORT_JOBS = (
@@ -315,7 +333,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                 text = text.replace("github.workflow_ref",
                                     "'manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml@refs/heads/x'")
                 for linux_runner in LINUX_RUNNER_VALUES:
-                    labels = resolve_labels(text, owner="manaflow-ai", silent=("needs", "inputs"), variables={
+                    labels = resolve_labels(readable(text), owner="manaflow-ai", silent=("needs", "inputs"), variables={
                         "LINUX_RUNNER": [linux_runner], "CI_CLOUD_OVERFLOW_SAVED": [""], **UNSET_ROUTE_VARIABLES})
                     with self.subTest(workflow=workflow, job=name, case=case, linux_runner=linux_runner):
                         if owned:
@@ -358,6 +376,87 @@ SUDO = re.compile(r"(?<![\w-])sudo(?![\w-])")
 APT_INSTALL = re.compile(r"\bapt(?:-get)?\s+(?:[^|;&\n]*\s)?install\b")
 
 
+def shell_code_only(script: str) -> str:
+    """script with its comments and quoted text blanked, so only what the shell runs is left.
+
+    An unquoted # that starts a word begins a comment to the end of the line; text in single quotes
+    and literal text in double quotes is data (an echo's message), except a $( ... ) inside double
+    quotes, which the shell runs. Blanked characters become spaces and newlines stay, so lines and
+    columns still match the script's.
+    """
+    out = []
+    stack = ["code"]
+    i, n = 0, len(script)
+    while i < n:
+        c = script[i]
+        state = stack[-1]
+        if state == "comment":
+            if c == "\n":
+                stack.pop()
+                out.append(c)
+            else:
+                out.append(" ")
+            i += 1
+            continue
+        if state == "sq":
+            if c == "'":
+                stack.pop()
+            out.append(c if c in "'\n" else " ")
+            i += 1
+            continue
+        if state == "dq":
+            if c == "\\" and i + 1 < n:
+                out.append(" " + ("\n" if script[i + 1] == "\n" else " "))
+                i += 2
+                continue
+            if c == '"':
+                stack.pop()
+                out.append(c)
+            elif script.startswith("$(", i):
+                stack.append("code")
+                out.append("$(")
+                i += 2
+                continue
+            else:
+                out.append(c if c == "\n" else " ")
+            i += 1
+            continue
+        # code
+        if c == "\\" and i + 1 < n:
+            out.append(script[i : i + 2])
+            i += 2
+            continue
+        if c == "#" and (i == 0 or script[i - 1] in " \t\n;|&()"):
+            stack.append("comment")
+            out.append(" ")
+        elif c == "'":
+            stack.append("sq")
+            out.append(c)
+        elif c == '"':
+            stack.append("dq")
+            out.append(c)
+        elif c == "(":
+            stack.append("code")
+            out.append(c)
+        elif c == ")":
+            if len(stack) > 1:
+                stack.pop()
+            out.append(c)
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def sudo_without_n(code_line: str) -> list[str]:
+    """The sudo invocations in a shell_code_only line that do not pass -n first."""
+    return [
+        code_line[match.start():].strip()
+        for match in SUDO.finditer(code_line)
+        if not code_line[match.end():].lstrip().startswith("-n")
+    ]
+
+
 def owned_routable_jobs() -> list[tuple[str, str, dict]]:
     """(workflow, job, body) for every job whose runs-on can resolve to an owned label."""
     found = []
@@ -394,19 +493,37 @@ class OwnedRunnerNeedsNoPasswordTest(unittest.TestCase):
                 run = step.get("run")
                 if not isinstance(run, str) or "github-hosted" in str(step.get("if", "")):
                     continue
-                for line in run.splitlines():
+                for line, code in zip(run.splitlines(), shell_code_only(run).splitlines()):
                     with self.subTest(workflow=workflow, job=name, step=step.get("name"), line=line.strip()):
                         self.assertIsNone(
-                            APT_INSTALL.search(line),
+                            APT_INSTALL.search(code),
                             "install packages with scripts/ci/apt-ensure.sh PACKAGE..., not apt-get install",
                         )
-                        for match in SUDO.finditer(line):
-                            self.assertTrue(line[match.end():].lstrip().startswith("-n"), "use sudo -n")
+                        self.assertEqual(sudo_without_n(code), [], "use sudo -n")
 
     def test_the_detector_flags_the_failing_step(self) -> None:
         self.assertTrue(APT_INSTALL.search("sudo apt-get install -y binutils clang musl-tools"))
         self.assertTrue(APT_INSTALL.search("sudo apt-get -o DPkg::Lock::Timeout=300 install -y zsh"))
         self.assertIsNone(APT_INSTALL.search("bash scripts/ci/apt-ensure.sh musl-tools"))
+
+        def flagged(script: str) -> list[str]:
+            return [hit for line in shell_code_only(script).splitlines() for hit in sudo_without_n(line)]
+
+        # sudo run as a command without -n is flagged, wherever the shell runs it
+        self.assertTrue(flagged("sudo apt-get update"))
+        self.assertTrue(flagged("x && sudo sysctl -w kernel.foo=0"))
+        self.assertTrue(flagged('v="$(sudo cat /etc/shadow)"'))
+        self.assertTrue(flagged("v=$(sudo cat /etc/shadow)"))
+        self.assertTrue(flagged("true; sudo true # sudo -n later"))
+        # sudo -n, and the word sudo in a comment or a message, is not
+        self.assertFalse(flagged("sudo -n true"))
+        self.assertFalse(flagged('if sudo -n true 2>/dev/null; then sudo -n sysctl -w k=0; fi'))
+        self.assertFalse(flagged("# sudo only where the probe fails and sudo needs no password"))
+        self.assertFalse(flagged('  # owned runner user has none ("sudo: a password is required").'))
+        self.assertFalse(flagged('echo "::error::runner has no passwordless sudo: set it up"'))
+        self.assertFalse(flagged("echo 'sudo apt-get install is not allowed'"))
+        self.assertFalse(flagged('echo "multi-line\nsudo text"\nsudo -n true'))
+        self.assertFalse(flagged('[ "$(cat "$f")" != 0 ] && sudo -n true'))
         self.assertTrue(OWNED_ROUTE.search("${{ needs.route.outputs.runner }}"))
         self.assertTrue(OWNED_ROUTE.search("github.run_attempt == 1 && 'cmux-need-l' || vars.LINUX_RUNNER"))
 
