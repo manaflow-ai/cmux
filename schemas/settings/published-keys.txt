@@ -117,6 +117,7 @@ agents.cacheCompact.minContextTokens
 agents.chats.archiveInactive
 agents.chats.coldArchive
 agents.chats.coldArchiveAfterDays
+agents.chats.coldArchiveClosedAfterDays
 agents.chats.coldSegments
 agents.chats.coldSegmentsLevel
 agents.chats.deleteHistoryAfterDays
