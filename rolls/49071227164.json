@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49071227164",
+  "recorded_at": "2026-12-13T05:37:23Z",
+  "reason": "image inputs changed in 599e95f395f986590b59a5d5f2e8873b08a03122..6b1a618d90016a9d7a110b8dd2e210dfbcb5fe7f; cmux-tui 517c076832f7, the commit the Cloud machine channel serves (pinned 56df6bc184de)",
+  "dry_run": false,
+  "cmux_tui": "517c076832f7a162af438f66724033a7b0a022c7",
+  "fixes": [
+    {
+      "sha": "6b1a618d90016a9d7a110b8dd2e210dfbcb5fe7f",
+      "mergedAt": "2026-12-13T05:21:34Z",
+      "subject": "cmux-vm: relock apt.ubuntu.graduated against the current base (snapshot 20261212, libgfortran5 ~24.04.2) (#82039)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-13T05:37:23Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
