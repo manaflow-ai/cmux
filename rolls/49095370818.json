@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49095370818",
+  "recorded_at": "2026-12-13T10:11:01Z",
+  "reason": "cmux-tui 5a7444a44604 changes the image's cmux-tui (pinned 01b3712c87df)",
+  "dry_run": false,
+  "cmux_tui": "5a7444a44604e4e1e8727f1ade62ebf6911249bb",
+  "fixes": [
+    {
+      "sha": "5a7444a44604e4e1e8727f1ade62ebf6911249bb",
+      "mergedAt": "2026-12-13T01:35:38-08:00",
+      "subject": "ci: bound apt installs and retry stalled mirrors (#81927)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T10:11:01Z",
+    "snapshot_id": "sh-4842d729e8254ea38369f5540c015a6b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49095370818): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "126296193b163a0d5810d25bfd65012624f1e2be",
+    "image": "cloud-native-auto-5a7444a4-49095370818-1",
+    "revision": "ci-49095370818-1",
+    "at": "2026-12-13T10:11:01Z"
+  },
+  "rolled_back": false
+}
