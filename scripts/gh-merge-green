@@ -1573,10 +1573,11 @@ merged_head_checks() {
   repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
   # Refs keyed by pull request: parallel runs in one checkout each wrote refs/gh-merge-green/head (2026-12-13).
   # git's own error is kept: three refusals that day read "cannot fetch" with its reason sent to /dev/null.
+  # `|| true`: a silent git leaves grep no line, and its exit 1 under pipefail fired the ERR trap instead of this refusal.
   fetch_err=$(mktemp)
   if [ -z "$repo_dir" ] || ! git -C "$repo_dir" fetch --quiet origin \
       "+refs/heads/$base:refs/gh-merge-green/$num/base" "+refs/pull/$num/head:refs/gh-merge-green/$num/head" 2>"$fetch_err"; then
-    fetch_why=$(grep -v -e 'forced update' -e 'show-forced-updates' -e 'showForcedUpdates' "$fetch_err" | grep -v '^[[:space:]]*$' | head -n 4 | tr '\n' ' ')
+    fetch_why=$(grep -v -e 'forced update' -e 'show-forced-updates' -e 'showForcedUpdates' "$fetch_err" | grep -v '^[[:space:]]*$' | head -n 4 | tr '\n' ' ' || true)
     rm -f "$fetch_err"
     refuse \
       "not merged: cannot fetch $base and $ref to check the merged head${fetch_why:+ (git: ${fetch_why% })}" \
