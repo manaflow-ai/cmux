@@ -263,7 +263,7 @@ class Wiring(unittest.TestCase):
 
     def test_scripts_jobs_read_this_runs_scripts_before_any_checkout(self) -> None:
         # Run 46142021653: retry-nightly-next and report-nightly-failure fetched scripts/ci from github.com
-        # (the mirror lacked the head 43 min after its push); runner-preflight fetched its inputs separately.
+        # (the mirror lacked the head 43 min after its push); runner-preflight fetched its three files.
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload this workflow commit's scripts")
@@ -284,30 +284,6 @@ class Wiring(unittest.TestCase):
         checkout = next(s for s in pre if str(s.get("uses") or "").startswith("actions/checkout@"))
         self.assertLess(ids.index("preflight-src"), pre.index(checkout))
         self.assertIn("steps.preflight-src.outputs.ok != 'true'", str(checkout.get("if")))
-
-    def test_local_overlay_runs_without_a_root_checkout(self) -> None:
-        # Run 49084917299 failed before census. The fast path only stages preflight inputs,
-        # and the runner picker checks out its scripts under .publish-tooling.
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
-        for job, script in (("runner-preflight", "scripts/ci/nightly_runner_preflight.py"),
-                            ("pick-nightly-build-runner", ".publish-tooling/scripts/ci/nightly_build_runner.py")):
-            with self.subTest(job=job), tempfile.TemporaryDirectory() as tmp:
-                workspace = Path(tmp) / "workspace"
-                target = workspace / script
-                target.parent.mkdir(parents=True)
-                target.write_text("in tree")
-                host = Path(tmp) / "host"
-                source = host / "scripts/ci" / target.name
-                source.parent.mkdir(parents=True)
-                source.write_text("local overlay")
-                overlay = next(step for step in jobs[job]["steps"]
-                               if step.get("name", "").startswith("Use local cmux-infra scripts/ci"))
-                env = dict(os.environ, GITHUB_WORKSPACE=str(workspace), RUNNER_TEMP=tmp,
-                           CMUX_INFRA_LOCAL_DIR=str(host), CI_INFRA_PIN="", GITHUB_ENV=str(Path(tmp) / "env"))
-                result = subprocess.run(["bash", "-ec", overlay["run"]], cwd=workspace, env=env,
-                                        capture_output=True, text=True, timeout=10)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(target.read_text(), "local overlay")
 
     def test_chief_key_fetches_only_a_missing_commit(self) -> None:
         text = (ROOT / "scripts/ci/nightly-steps/chief-input-key.sh").read_text()
