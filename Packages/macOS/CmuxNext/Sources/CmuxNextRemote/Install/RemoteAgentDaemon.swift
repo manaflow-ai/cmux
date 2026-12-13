@@ -133,7 +133,7 @@ extension SSHHost {
                              environment: [String: String]) async throws -> (probe: RemoteProbe, need: RemoteUpdateNeed)? {
         if let given { return given }
         guard installed else { return nil }
-        guard let check = await updateCheck(binary: binary, environment: environment) else { return nil } // mutation: the old fail-open
+        guard let check = await updateCheck(binary: binary, environment: environment) else { throw RemoteInstallError.updateCheckFailed }
         return check
     }
 
