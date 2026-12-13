@@ -68,9 +68,11 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             A host reboot (the tab comes back with its name and scrollback) is the `host-reboot` row of
             scripts/cmux-next/remote-host-matrix.py (`--reboot`, a disposable host), not this script: this script never
             reboots the shared test host, where another tag's proof may run at the same time.
-            R17 after a Connect over the live link and an install over it (refused for the build the host already
-            runs, or installed and the daemon handed over), remote.machines reads the link connected again within 20 s
-            (rs-int-19 run 3: an install over the live link left it "connecting" for 12 minutes)
+            R17 after a Connect over the live link, remote.machines reads the link connected again within 20 s
+            (rs-int-19 run 3: an install over the live link left it "connecting" for 12 minutes). With
+            `--r17-install` (off by default: the shared test host must not get a reinstall in each run) an install
+            over the live link (refused for the build the host already runs, or installed and the daemon handed over)
+            must read connected within the same bound.
             R16 (last) a window in the Space of a host the person removed (a real `remote.forget`) never waits with no
             end and never shows a workspace of This Mac there: the run's window in a Space that follows the host and a
             new window with no workspace in another Space, in a Space bound by its default session only, leave for a
@@ -122,6 +124,8 @@ parser.add_argument("--lanes", choices=("all", "reconnect", "chat", "r15"), defa
 parser.add_argument("--r15-loop", type=int, default=20, help="with --lanes r15: how many host daemon restarts (default 20)")
 parser.add_argument("--r15-relaunch", action="store_true",
                     help="with --lanes r15: R14's relaunch (host connected) before each restart, the full run's order")
+parser.add_argument("--r17-install", action="store_true",
+                    help="R17 also installs over the live link (off by default: it reinstalls the shared test host's build)")
 parser.add_argument("--host-session", help="the host's cmux-tui session this run uses (default: rs-proof-<tag>): another run "
                     "against the same host, on its own session, never adds to this run's workspace counts")
 opts = parser.parse_args()
@@ -184,7 +188,7 @@ LANES = {
                   "R13": "a launch with the window in the host's Space and the host offline draws no workspace of This Mac",
                   "R14": "a launch with the window in the host's Space and the host connected stays in that Space; no This Mac workspace shows",
                   "R15": "the host daemon restarts with output in flight: same terminal and tab name, no line lost or doubled, the dev server kept",
-                  "R17": "after a Connect and an install over a live link, the machine reads connected again within 20 s",
+                  "R17": "after a Connect over a live link (and an install with --r17-install), the machine reads connected again within 20 s",
                   "R16": "after a real Forget, windows in the removed host's Spaces (one of another Space instance) leave for This Mac with a workspace; entering is refused (running and after a launch)"},
 }
 NOT_CONNECTED = "the machine is not connected"
@@ -913,6 +917,27 @@ def link_ssh(tree):
     return [(carriers[r[1]], r) for r in tree if r[1] in carriers and "/ssh" in r[2].split()[0]]
 
 
+def link_processes():
+    """Every process on this Mac that can carry the host link, wherever its parent is (round 22: a link with no ssh
+    under the app may run through an orphan or a shared ssh master): `remote connect` carriers, and ssh processes
+    whose command names the host or a control master. Each row: pid, ppid, under_app, command (cut)."""
+    rows = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines()
+    under = {r[0] for r in descendants(app.pid)}
+    found = []
+    for row in rows:
+        parts = row.split(None, 2)
+        if len(parts) < 3:
+            continue
+        command = parts[2]
+        carrier = " remote connect " in f" {command} "
+        first = command.split()[0]
+        ssh_like = "/ssh" in first or first in ("ssh", "ssh:")  # "ssh: <socket> [mux]" is a control master's title
+        if carrier or (ssh_like and any(word in command for word in (opts.host, "ControlMaster", "ControlPath", "[mux]"))):
+            found.append({"pid": int(parts[0]), "ppid": int(parts[1]), "under_app": int(parts[0]) in under,
+                          "rig": int(parts[1]) == os.getpid(), "command": command[:240]})
+    return found
+
+
 def carrier_ssh():
     """The ssh process of the host's link (the app's `remote connect` carrier's child) and its carrier, as (pid, ppid, args)."""
     found = link_ssh(descendants(app.pid))
@@ -1069,12 +1094,13 @@ def outage():
     procs["decoy"] = decoy
     # rs-int-20 run 3: one lookup found no ssh under the app while the chat had just used the link; look again for 15 s.
     carrier, ssh_proc = wait(lambda: (lambda found: found if found[1] else None)(carrier_ssh()), "the link's ssh process", 15) or (None, None)
-    note("the link's ssh process under the app", carrier=carrier and carrier[:2], ssh=ssh_proc and ssh_proc[:2])
+    carriers = link_processes()
+    note("the link's ssh process under the app", carrier=carrier and carrier[:2], ssh=ssh_proc and ssh_proc[:2], link_processes=carriers)
     if not ssh_proc:
-        tree = [r[:3] for r in descendants(app.pid)][:40]
+        tree = [(r[0], r[1], r[2][:200]) for r in descendants(app.pid)][:40]
         for lane, cid in (("terminal", "T5"), ("browser", "B8")):
             record(lane, cid, "UNVERIFIED", why="no ssh process of the host link under the app: the link drop was not made",
-                   link=link_state()[:2], app_tree=tree)
+                   link=link_state()[:2], app_tree=tree, link_processes=carriers)
         return
     S["chat_working_at_drop"] = chat_state(S["chat_pane"]).get("isWorking") if S.get("chat_pane") else None
     dropped = S["dropped"] = time.time()
@@ -2063,8 +2089,10 @@ def live_link_state():
         return record("reconnect", "R17", "UNVERIFIED", why="the host is not connected", machine=machine())
     row = machine() or {}
     rounds = []
-    for label, action, args, target in (("connect", "remote.connect", {"destination": opts.host, "session": HOST_SESSION}, None),
-                                        ("install", "remote.install", {"confirm": True}, {"kind": "machine", "id": row.get("id")})):
+    steps = [("connect", "remote.connect", {"destination": opts.host, "session": HOST_SESSION}, None)]
+    if opts.r17_install:  # off by default: an install reinstalls the shared test host's build
+        steps.append(("install", "remote.install", {"confirm": True}, {"kind": "machine", "id": row.get("id")}))
+    for label, action, args, target in steps:
         seen, done = [], threading.Event()
 
         def sample(seen=seen, done=done):
@@ -2755,10 +2783,11 @@ finally:
         f.write(ssh(f"cat {REMOTE_DIR}/hop.jsonl 2>/dev/null || true") + "\n")
     # The app's remote chat start lines and daemon timeouts, and the host daemon's slow request log (C1, T8 causes).
     try:
-        # `--info` and ssh.link: the link's interruptions and renewals (round 20: the link stalls had no record of them).
+        # `--info` and ssh.link: the link's interruptions and renewals (round 20: the link stalls had no record of them);
+        # app.ssh: the link states, update checks, install offers and install refusals (round 22: why an install started).
         unified = subprocess.run(["/usr/bin/log", "show", "--info", "--style", "compact", "--start", RUN_STARTED, "--predicate",
                                   f'processID IN {{{", ".join(str(p) for p in sorted(set(APP_PIDS + [app.pid])))}}} AND subsystem == "com.cmuxterm.app.next" AND '
-                                  'category IN {"agent-pane.remote", "daemon", "slow-requests", "ssh.link"}'],
+                                  'category IN {"agent-pane.remote", "daemon", "slow-requests", "ssh.link", "app.ssh"}'],
                                  capture_output=True, text=True, timeout=120).stdout
     except subprocess.TimeoutExpired:
         unified = "log show timed out after 120 s\n"
