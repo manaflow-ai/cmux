@@ -90,7 +90,8 @@ pub fn no_progress_since(
     health_fresh_ms: u64,
     grace_ms: u64,
 ) -> Option<u64> {
-    if now_ms.saturating_sub(health_at_ms) >= health_fresh_ms
+    if health_at_ms > now_ms
+        || now_ms - health_at_ms >= health_fresh_ms
         || health
             .get("progressSessions")
             .and_then(Value::as_u64)
@@ -122,6 +123,24 @@ pub struct Dead {
 fn ms(v: &Value) -> Option<u64> {
     let n = v.as_u64().or_else(|| v.as_f64().map(|f| f as u64))?;
     (n > 0).then_some(if n < 100_000_000_000 { n * 1000 } else { n })
+}
+
+pub(crate) fn stalled_turn_since(row: &Value) -> Option<u64> {
+    if row["status"] != "running"
+        || row["state"] == "stopping"
+        || !row["waitingOn"].is_null()
+        || !row["stuckSince"].is_null()
+        || !row["stuckReason"].is_null()
+        || row["pendingPermissions"].as_u64().is_some_and(|count| count > 0)
+        || row["stale"] == true
+        || !row["turn.wchan"].is_null()
+        || !row["turn"]["wchan"].is_null()
+    {
+        return None;
+    }
+    let started = ms(&row["turn"]["startedAt"])?;
+    let stalled = ms(&row["turn"]["stalledSince"])?;
+    (stalled >= started).then_some(stalled)
 }
 
 /// Whether `row` (a session summary) reads dead at `now_ms`, and why.

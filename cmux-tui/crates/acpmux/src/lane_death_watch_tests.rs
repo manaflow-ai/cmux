@@ -68,6 +68,7 @@ fn no_progress_is_unknown_without_a_fresh_non_overloaded_signal() {
 #[test]
 fn no_progress_requires_health_younger_than_two_intervals() {
     let health = json!({"progressSessions": 1, "progressAgeMs": 11 * MIN});
+    assert!(no_progress_since(&health, NOW + 1, NOW, 2 * MIN, GRACE_MS).is_none());
     assert!(no_progress_since(&health, NOW - 2 * MIN + 1, NOW, 2 * MIN, GRACE_MS).is_some());
     assert!(no_progress_since(&health, NOW - 2 * MIN, NOW, 2 * MIN, GRACE_MS).is_none());
 }
