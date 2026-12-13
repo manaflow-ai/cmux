@@ -140,12 +140,16 @@ enum Reads {
 /// counted in `dir/reads`, each tunnel in `dir/tunnels`; the newest tunnel's
 /// pid is in `dir/tunnel.pid`, and a `dir/refuse` file makes the next tunnel
 /// answer its upgrade with a 401 (and removes the file), as a remote whose
-/// dashboard token changed does.
+/// dashboard token changed does. The daemon's host master (`peer_ssh_channel.rs`) is stood in
+/// for by `support/stand_in_master.py`: its login is no token read, and it refuses each forward,
+/// so every stream falls back to a `-W` tunnel this stand-in counts, kills and refuses.
 fn fake_ssh(dir: &Path, remote: &Path, reads: Reads) {
     let script = format!(
         r#"#!/usr/bin/env python3
 import os, socket, sys, threading
 args = sys.argv[1:]
+{master}
+stand_in_master(args, lambda port: None)
 if "-W" in args:
     tunnels = os.path.join({dir}, "tunnels")
     t = int(open(tunnels).read()) if os.path.exists(tunnels) else 0
@@ -188,6 +192,7 @@ else:
     out += open(os.path.join(home, "run", "peer.token"), "rb").read()
 os.write(1, out)
 "#,
+        master = include_str!("../support/stand_in_master.py"),
         home = daemon_env::sh_quote(remote.display()).replace('\'', "\""),
         dir = daemon_env::sh_quote(dir.display()).replace('\'', "\""),
         mode = match reads {
