@@ -440,6 +440,7 @@ jobs:
           path: .fast-checks-tools
           sparse: |
             scripts/ci/swiftpm_prefetch_binary_artifacts.py
+            scripts/ci/ci_process_tree.py
             .gitmodules
       - name: Check out the SwiftPM artifact prefetch
         if: steps.mirror-2.outputs.served != 'true' && (contains(inputs.command, 'swift'))
@@ -453,6 +454,7 @@ jobs:
             /cmux-tui/crates/cmux-github-refs/
             /cmux-tui/rust-toolchain.toml
             scripts/ci/swiftpm_prefetch_binary_artifacts.py
+            scripts/ci/ci_process_tree.py
             .gitmodules
           sparse-checkout-cone-mode: false
 

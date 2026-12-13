@@ -48,3 +48,15 @@ fn host_signal_line_marks_ignored_vs_stopping() {
         "{ignored}"
     );
 }
+
+#[test]
+fn proc_row_reads_ppid_and_command_line() {
+    let stat = "4242 (sys temd) (x)) S 1 4242 4242 0 -1 4194560 0 0";
+    assert_eq!(
+        proc_row(stat, b"/usr/bin/systemctl\0restart\0acpmux\0"),
+        Some((1, "/usr/bin/systemctl restart acpmux".into()))
+    );
+    // A kernel thread has no command line: its name stands in.
+    assert_eq!(proc_row("2 (kthreadd) S 0 0 0", b""), Some((0, "[kthreadd]".into())));
+    assert_eq!(proc_row("garbage", b""), None);
+}

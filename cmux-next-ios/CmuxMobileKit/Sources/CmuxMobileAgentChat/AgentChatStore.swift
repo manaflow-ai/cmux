@@ -709,9 +709,12 @@ public final class AgentChatStore {
     /// `denyingPermission`: the message is "Reply instead" for the pending
     /// permission (SPEC 6.5): deny it so the agent goes on, and send the
     /// message as guidance. A plain message while a permission waits queues.
-    public func send(prompt: String, attachments: [AgentAttachment] = [], steer: Bool = false, denyingPermission: Bool = false) {
+    /// - Returns: the message's prompt id (the one its turn, steer or queue row carries, shown at
+    ///   once and again in the Mac's record of it), nil when there was nothing to send.
+    @discardableResult
+    public func send(prompt: String, attachments: [AgentAttachment] = [], steer: Bool = false, denyingPermission: Bool = false) -> String? {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !attachments.isEmpty else { return }
+        guard !text.isEmpty || !attachments.isEmpty else { return nil }
         clientError = nil
         if denyingPermission, let permission = pendingPermission {
             let options = permission.request.options
@@ -729,7 +732,13 @@ public final class AgentChatStore {
         let steers = steer && !Self.commandWaitsForTurn(text, harness: summary.harness, commands: availableCommands)
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
+        lastSent = (promptID, (lastSent?.serial ?? 0) + 1)
+        return promptID
     }
+
+    /// The message `send` sent last and how many it has sent: a caller that cannot keep `send`'s
+    /// result reads whether its call sent one (the serial moved) and under which prompt id.
+    @ObservationIgnored public private(set) var lastSent: (promptID: String, serial: Int)?
 
     /// Whether `text` is one of a Claude agent's own slash commands (`commands`, its
     /// `available_commands_update`: built-ins, skills, plugin commands such as `/loop`), the Mac's
@@ -953,7 +962,10 @@ public final class AgentChatStore {
         let text = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !turn.attachments.isEmpty else { return }
         withAttachments(of: turn) { store, attachments in
-            guard model != store.currentModelID else { return store.send(prompt: text, attachments: attachments) }
+            guard model != store.currentModelID else {
+                store.send(prompt: text, attachments: attachments)
+                return
+            }
             store.clientError = nil
             let promptID = UUID().uuidString.lowercased()
             store.keepSent(attachments, promptID: promptID)

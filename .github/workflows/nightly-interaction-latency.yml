@@ -66,11 +66,40 @@ jobs:
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
+      # The state read drew on github.token, the repository's one Actions pool every workflow shares: on 2026-12-12
+      # job 150619212851 (run 48966465992) found it spent (core 0 of 5000) and slept 1047 s for the reset, past the
+      # controller's 10 min stall bound for this step, which failed the job. The read now takes a CI pool App token
+      # by headroom (the pool Apps have their own hours; Leo, 2026-12-10: "we need that to be useing all our apps"),
+      # and github.token only when no pool App has calls left.
+      - name: Take a CI pool token for the state read
+        id: state-read-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "200"
+        run: |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; else echo "no pool App over $POOL_FLOOR calls left; github.token"; fi
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.state-read-pool.outputs.token || github.token }}
         run: python3 -I scripts/ci/nightly_interaction_latency.py fetch-state --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/prev"
 
       - name: Plan the touched interactions
@@ -175,11 +204,40 @@ jobs:
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
+      # The state read drew on github.token, the repository's one Actions pool every workflow shares: on 2026-12-12
+      # job 150619212851 (run 48966465992) found it spent (core 0 of 5000) and slept 1047 s for the reset, past the
+      # controller's 10 min stall bound for this step, which failed the job. The read now takes a CI pool App token
+      # by headroom (the pool Apps have their own hours; Leo, 2026-12-10: "we need that to be useing all our apps"),
+      # and github.token only when no pool App has calls left.
+      - name: Take a CI pool token for the state read
+        id: state-read-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "200"
+        run: |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; else echo "no pool App over $POOL_FLOOR calls left; github.token"; fi
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.state-read-pool.outputs.token || github.token }}
         run: python3 -I scripts/ci/nightly_interaction_latency.py fetch-state --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/prev"
 
       - name: Plan the touched interactions
