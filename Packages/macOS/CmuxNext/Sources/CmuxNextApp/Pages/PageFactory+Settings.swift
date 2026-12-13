@@ -123,7 +123,7 @@ extension PageFactory {
                 return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
             }
         }
-        provider.themeOverrides = GhosttyRuntime.shared.configDiagnosticsSnapshot?.colorOverrides ?? []
+        provider.themeOverrides = { GhosttyRuntime.shared.configDiagnosticsSnapshot?.colorOverrides ?? [] }
         provider.openThemeOverride = { [weak services] override in
             services?.linkOpener.openFile(URL(fileURLWithPath: override.file), from: services?.windows.active?.focusedPane, asText: true, at: FilePosition(line: override.line), besideChat: true) ?? false
         }
