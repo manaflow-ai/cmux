@@ -1698,6 +1698,6 @@ pub(super) struct SummaryStamp {
     children: u64,
 }
 
-            // Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
-            // Read after the metadata update: a later close's `status` record marks them stale.
+// Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
+// Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;
