@@ -136,7 +136,7 @@ mod home_is_accounts_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod home_to_pin_tests {
     use super::home_to_pin;
     use std::path::{Path, PathBuf};
