@@ -9,7 +9,10 @@ nightly.yml gains one that is not listed, or a listed gate blocks without its re
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -90,6 +93,50 @@ class PublishGatesTest(unittest.TestCase):
                     if s.get("name") == "Wait for the macOS matrix job's verdict")
         step["if"] = "needs.decide.outputs.should_publish == 'true' && !env.LEFT_SLOT"  # before #73956
         self.assertTrue(any(p.startswith("macos-matrix: advisory, but") for p in problems(workflow, self.registry)))
+
+
+class ShippingSummaryTest(unittest.TestCase):
+    def test_summary_requires_this_attempts_publisher(self) -> None:
+        job = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]["nightly-shipping-summary"]
+        step = job["steps"][0]
+        self.assertIn("publish-nightly", job["needs"])
+        self.assertEqual(step["env"]["PUBLISH_RESULT"], "${{ needs.publish-nightly.result }}")
+        self.assertEqual(step["env"]["PUBLISH_ATTEMPT"], "${{ needs.publish-nightly.outputs.attempt }}")
+        cases = (
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2"}, "Green for shipping", True),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TAG_STATUS": ""}, "marker is unconfirmed", False),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "1"}, "different or unknown attempt", False),
+            ({"PUBLISH_RESULT": "success"}, "different or unknown attempt", False),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "PUBLISH_REFUSED": "true"}, "Publication was refused", False),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "ALREADY_PUBLISHED": "true"}, "already published", False),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "SHOULD_PUBLISH": "false"}, "Build only", False),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TRACK": "nightly-next"}, "unconfirmed", False),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TRACK": "nightly-next", "FEED_WRITTEN": "true", "FEED_CHECK": "failure"}, "unconfirmed", False),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TRACK": "nightly-next", "FEED_WRITTEN": "true", "FEED_CHECK": "success"}, "Green for shipping", True),
+            ({"DECISION_REASON": "Scheduled cache warmup"}, "Scheduled cache warmup", False),
+            ({"PROMOTION": "true", "DECIDE_RESULT": "skipped"}, "Promotion moves the ref", False),
+            ({"DECIDE_RESULT": "skipped"}, "Shipping check incomplete", False),
+            ({"BUILD_SUCCEEDED": "true", "PREREQUISITE_FAILED": "true"}, "Shipping check incomplete", False),
+            ({"BUILD_SUCCEEDED": "true"}, "Build succeeded", False),
+            ({"BUILD_SUCCEEDED": "true", "ONE_JOB_FEED_WRITTEN": "true"},
+             "Shipping check incomplete (attempt 2)\n\n`publish-nightly` was skipped.\n\n"
+             "`nightly-next-one` reports a feed write", False),
+            ({"PUBLISH_RESULT": "failure"}, "Shipping check failed", False),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for overrides, expected, green in cases:
+                with self.subTest(overrides=overrides):
+                    summary = Path(directory) / "summary.md"
+                    summary.write_text("")
+                    env = {**os.environ, **dict.fromkeys(step["env"], ""),
+                           "GITHUB_RUN_ATTEMPT": "2", "GITHUB_STEP_SUMMARY": str(summary),
+                           "PUBLISH_RESULT": "skipped", "PREREQUISITE_FAILED": "false", "DECIDE_RESULT": "success",
+                           "SHOULD_PUBLISH": "true", "TAG_STATUS": "updated",
+                           **overrides}
+                    subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
+                    report = summary.read_text()
+                    self.assertIn(expected, report)
+                    self.assertEqual("Green for shipping" in report, green)
 
 
 if __name__ == "__main__":

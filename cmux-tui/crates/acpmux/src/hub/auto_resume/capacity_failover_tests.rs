@@ -30,7 +30,7 @@ async fn automatic_restart_capacity_switch_and_restore_preserve_background_work(
 
     const OPUS: &str = "claude-opus-5-5";
     const SONNET: &str = "claude-sonnet-5-5";
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"MODEL": "${model}"}}},
         "defaultHarness": "fake",

@@ -435,8 +435,9 @@ public final class WindowMaterialView: NSView {
         washColor = material == .opaque ? nil : color.withAlphaComponent(1).cgColor
         let glass = materialView as? GlassPanelView
         // Liquid Glass takes the new tint once; an overlay blends from the old one on the render
-        // server (appearance.colorTransition).
-        if let glass { glassTint.set(glass, to: color, in: self) }
+        // server (appearance.colorTransition). A light tint goes to the glass as gray: Liquid Glass
+        // makes any color near white very strong (``liquidGlassTint(_:)``).
+        if let glass { glassTint.set(glass, to: Self.liquidGlassTint(color), in: self) }
         // Glass tints itself; a tint view over it would dim the desktop twice.
         let shows = material != .opaque && glass == nil
         tintView.isHidden = !shows

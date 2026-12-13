@@ -193,7 +193,7 @@ fn sending_as(
 /// (`hub/lane_report_subagents.rs`); a Codex one has no hook to take them, so only a reply its
 /// send waits for reaches it.
 fn subagent_line(name: &str, sub: &Subagent, hooked: bool, japanese: bool) -> String {
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     let (label, kind) = (sub.label(), &sub.kind);
     let id = sub.id.chars().take(8).collect::<String>();
     match (hooked, japanese) {

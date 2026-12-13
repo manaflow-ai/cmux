@@ -106,7 +106,6 @@ mod peer_send_filtered_attach;
 mod peer_session_resume;
 mod peer_warm_copy;
 mod permission_json_cli;
-mod permission_matrix;
 mod person_auto_start;
 mod person_policy_grant;
 mod person_prompt_activity;

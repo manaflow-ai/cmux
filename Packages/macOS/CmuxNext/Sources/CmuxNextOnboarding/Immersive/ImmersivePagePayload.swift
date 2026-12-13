@@ -78,7 +78,6 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var nudgeToken: Int
     var nudgeMessage: String?
     var isMuted: Bool
-    var showDevBar: Bool
     var safeInsets: SafeInsets
     var showcaseRect: RectBox
     var splashWindowRect: RectBox

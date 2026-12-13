@@ -357,7 +357,8 @@ class Client : public CefClient,
       EmitAfterNavigationCallback(CMUX_SHIM_AUTH_CALLBACK, id, is_redirect ? 1 : 0, url);
       return true;
     }
-    // An agent-driven tab never commits a Chromium page (passwords.md, section 2).
+    // Inherit opener guard for a Command-click link tab before its first browse commits.
+    if (int opener = PeekUnmatchedLinkOpenOpener(id, url); opener > 0) InheritNavigationGuard(id, opener);
     if (NavigationRefusedForAgent(id, url)) return true;
     if (cmux_shim::CEFHandsOffLocalFile(url)) {
       EmitAfterNavigationCallback(CMUX_SHIM_LOCAL_FILE_HANDOFF, id, 0, url);
@@ -563,9 +564,11 @@ class Client : public CefClient,
     std::string features;
     std::string popup_url;
     int64_t popup = request == 0 ? TakePopup(browser, &features, &popup_url) : 0;
-    // A tab with no URL yet took no popup (a Command-click's, with or without an opener): its popup or link open
-    // goes with its insertion (ForkObserver).
-    if (request == 0 && (popup & 0xffff) == 0) NoteUnmatchedTab(id);
+    if (request == 0) {
+      int opener = static_cast<int>(popup >> 32);
+      InheritNavigationGuard(id, opener > 0 ? opener : browser->GetHost()->GetOpenerIdentifier());
+      if ((popup & 0xffff) == 0) NoteUnmatchedTab(id);
+    }
     Emit(CMUX_SHIM_AFTER_CREATED, id, request, window, popup, features, popup_url);
   }
 
@@ -581,9 +584,10 @@ class Client : public CefClient,
     // Chromium window and the host moves the tab into a pane. window.opener
     // stays either way. AFTER_CREATED carries the disposition and features.
     window_info = CefWindowInfo();
-    // A page opened by a page is past a new tab's first paint: Chromium's
-    // white default (PageBackground; cmux also sets it on adoption).
-    settings.background_color = 0xFFFFFFFF;
+    // Keep the browser on cmux's current pane ground until adoption reads the
+    // document's own background. A page with no background still settles to
+    // Chromium white after its first paint.
+    settings.background_color = BackgroundColor();
     // A popup's tab draws its hovered link in cmux too (cmux_shim_create_window).
     settings.chrome_status_bubble = STATE_DISABLED;
     RememberPopup(browser->GetIdentifier(), popup_id, target_url.ToString(), disposition, user_gesture, features);

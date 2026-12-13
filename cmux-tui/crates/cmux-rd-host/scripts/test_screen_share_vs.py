@@ -789,14 +789,17 @@ class AppViewerArgs(unittest.TestCase):
 class AppViewerHelpers(unittest.TestCase):
     def test_socket_paths_follow_control_socket_path(self):
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.ssultra54ea", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux-debug-ssultra54ea.sock",
-                          "/tmp/cmux-debug-ssultra54ea.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux-debug-ssultra54ea.sock",
+                          "/tmp/cmux-debug-ssultra54ea.sock",
+                          "/Users/u/.local/state/cmux/cmux-debug-ssultra54ea.sock"])
+        # NEXT's folder first: a NIGHTLY from before the move left a dead socket in classic's (12-11).
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.nightly", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux-nightly.sock", "/tmp/cmux-nightly.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux-nightly.sock", "/tmp/cmux-nightly.sock",
+                          "/Users/u/.local/state/cmux/cmux-nightly.sock"])
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.SS Ultra_1", "/Users/u")[1],
                          "/tmp/cmux-debug-ss-ultra-1.sock")
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux.sock", "/Users/u/.local/state/cmux/cmux.sock"])
         long_home = "/Users/" + "u" * 90
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.x", long_home),
                          ["/tmp/cmux-debug-x.sock"])
@@ -986,7 +989,7 @@ class AppViewerRun(unittest.TestCase):
         self.assertIn("app viewer timings p50/p95: decode 2.1/3 (n 120), glass 9.4/14 (n 120), "
                       "decode_present 11.5/16.5 (n 120)", text)
 
-    def release_viewer(self, opened, window=True):
+    def release_viewer(self, opened, window=True, hub_row=None):
         """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields."""
         dev = self.viewer_answer(opened)
         row = {"tab": "t1", "phase": "connected", "has_frame": True, "window_pid": 4242, "window_id": 99,
@@ -1008,9 +1011,11 @@ class AppViewerRun(unittest.TestCase):
                     opened.append(params)
                     return {"status": "done"}
                 if method == "mac_screen.state":
+                    if hub_row and "error" in hub_row:
+                        return hub_row  # the call itself failed
                     hub = {"running": True, "registered": True, "this_device": "V", "devices": [
                         {"id": "H", "name": "cmux20", "online": True, "shared": True, "this": False}]}
-                    return {"tabs": [row] if opened else [], "hub": hub}
+                    return {"tabs": [row] if opened else [], "hub": hub if hub_row is None else hub_row}
             return dev(cmd)
         return answer
 
@@ -1047,6 +1052,54 @@ class AppViewerRun(unittest.TestCase):
             finally:
                 vs.time.sleep = orig
         self.assertIn("no window_id", o.presented_source["null"])
+
+    def release_hub_failure(self, hub_row):
+        """The presented leg's null reason for a Release viewer whose hub row stays HUB_ROW."""
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools)
+            o.HUB_WAIT = 0
+            opened = []
+            o.viewer = FakeMac("viewer-mac", self.release_viewer(opened, hub_row=hub_row))
+            o.host = FakeMac("host-mac", lambda cmd: {})
+            o.rig = lambda req, timeout=30: {"ok": True}
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertIsNone(o.run_presented())
+            finally:
+                vs.time.sleep = orig
+        self.assertEqual(opened, [])  # no pane opened without a registered hub
+        return o.presented_source["null"]
+
+    def test_a_release_viewer_whose_hub_failed_to_start_names_the_startup_error(self):
+        # A signed-in side copy whose device identity failed: the old message blamed the account
+        # and asked for CMUX_AUTH_CREDENTIALS_FILE, which a Release copy does not read.
+        why = self.release_hub_failure({
+            "configured": True, "running": False, "restoring": False,
+            "startup_error": "device_identity_keychain_-34018", "devices": [{"id": "X", "name": "n"}]})
+        self.assertIn("device hub did not start", why)
+        self.assertIn('startup_error="device_identity_keychain_-34018"', why)
+        self.assertNotIn("CMUX_AUTH_CREDENTIALS_FILE", why)
+        self.assertNotIn("devices", why)  # readiness fields only
+
+    def test_a_release_viewer_hub_states_each_name_their_step(self):
+        cases = (
+            ({"configured": False, "running": False}, "no hub address"),
+            ({"configured": True, "running": False, "restoring": True}, "still restoring"),
+            ({"configured": True, "running": False, "restoring": False}, "never started"),
+            ({"configured": True, "running": True, "registered": False, "status": "connecting"},
+             "never registered"),
+            ({"error": {"code": "unauthorized", "message": "m"}}, "hub state call failed"),
+        )
+        for row, want in cases:
+            with self.subTest(want=want):
+                why = self.release_hub_failure(row)
+                self.assertIn(want, why)
+                self.assertNotIn("CMUX_AUTH_CREDENTIALS_FILE", why)
+
+    def test_a_dev_viewer_not_signed_in_still_points_at_the_credentials_file(self):
+        self.assertIn("CMUX_AUTH_CREDENTIALS_FILE",
+                      vs.hub_not_ready({"signed_in": False}, release=False))
 
     def test_host_app_approves_and_names_the_device(self):
         with tempfile.TemporaryDirectory() as tools:
@@ -1782,6 +1835,11 @@ class HostEnv(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vs.checked_env([bad])
 
+    def test_ultra_spend_is_allowed(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_SPEND=off"]), {"CMUX_RD_VT_ULTRA_SPEND": "off"})
+        with self.assertRaises(ValueError):
+            vs.checked_env(["CMUX_RD_VT_ULTRA_SPEND=0"])
+
     def test_ultra_guard_and_min_qp_are_allowed(self):
         self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_GUARD=off"]), {"CMUX_RD_VT_ULTRA_GUARD": "off"})
         self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_MIN_QP=51"]), {"CMUX_RD_VT_ULTRA_MIN_QP": "51"})
@@ -1839,3 +1897,44 @@ class ReachAdmissionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemotePutVerifiesSizeTest(unittest.TestCase):
+    """The relay once dropped stdin (12-11): the harness landed as a 0-byte file and the run died
+    later in the clock probe. put lands a copy only at its full size and retries a short one."""
+
+    def put_with(self, drop_first):
+        vs = load_vs()
+        r = vs.Remote("local-mac", "local")
+        calls = []
+        real = r.argv
+
+        def argv(cmd):
+            calls.append(cmd)
+            if len(calls) <= drop_first:
+                return ["/bin/bash", "-c", f"exec < /dev/null; {cmd}"]
+            return real(cmd)
+        r.argv = argv
+        vs.time.sleep = lambda s: None
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "src.py"), os.path.join(d, "sub", "dst.py")
+            with open(src, "wb") as f:
+                f.write(b"x" * 5000)
+            try:
+                r.put(src, dst)
+            except RuntimeError as e:
+                self.assertEqual(os.listdir(os.path.dirname(dst)), [])
+                return calls, None, str(e)
+            with open(dst, "rb") as f:
+                return calls, f.read(), None
+
+    def test_short_copy_retries_then_lands(self):
+        calls, got, err = self.put_with(drop_first=1)
+        self.assertIsNone(err)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(got, b"x" * 5000)
+
+    def test_always_short_raises_and_leaves_no_file(self):
+        calls, got, err = self.put_with(drop_first=3)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("short copy: 0 of 5000 bytes", err)

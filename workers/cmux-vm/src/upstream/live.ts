@@ -32,7 +32,7 @@ import {
 } from "./client.ts";
 import { execResultStream } from "./exec-stream.ts";
 import { awaitBackground, BACKGROUND_AFTER_HEADER, BACKGROUND_AFTER_SECS, DEFAULT_BACKGROUND_POLL_MS } from "./live-background.ts";
-import { timedStep, timedUpstream, timedUpstreamBody } from "./timing.ts";
+import { noteAdmission, timedStep, timedUpstream, timedUpstreamBody } from "./timing.ts";
 import { afterResponse } from "../db/sql.ts";
 
 const DirListing = Schema.Struct({
@@ -113,8 +113,17 @@ const SLOW_TIMEOUT_MS = 120_000;
 export const START_HEDGE_MS = 1_000;
 export const START_HEDGE_POLL_MS = 250;
 const START_HEDGE_POLL_MAX_MS = 2_000;
-/** The states that show the start has not reached the VM yet (src/api.ts VmState): the only ones resent. */
+/** The states that show the start has not reached the VM yet (src/api.ts VmState). */
 const START_NOT_REACHED: ReadonlySet<string> = new Set(["paused", "stopped"]);
+/**
+ * The states a start can be stuck behind past START_HEDGE_MS: the provider's own `starting`, or a `pausing` (an idle
+ * pause still in flight). The provider's only remedy that keeps the VM's memory is the start itself (openapi.json
+ * `POST /v5/vms/{id}/start`: boot a stopped VM or resume a paused one); a stop and start would boot it cold. A start
+ * that landed behind a hung pause read `starting` at the bound and the hedge only polled; it now resends there too.
+ */
+const START_STUCK: ReadonlySet<string> = new Set(["starting", "pausing"]);
+/** Starts resent at most past the first: one at the bound, one more once a pause in flight has landed. */
+const START_RESENDS_MAX = 2;
 /** File transfers stream; this bounds a stuck one. */
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_EXEC_TIMEOUT_MS = 30_000;
@@ -217,7 +226,16 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     send(operation, vmPath(id), { method: "GET" }).pipe(Effect.flatMap(json(operation, UpstreamVm)));
 
   const admitStart = (priority: { readonly tenant?: string; readonly background: boolean }) => {
-    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority.background, priority.tenant, undefined, "start");
+    // The queue's answer (in flight, queued ahead, its wait) goes on the request's vm_start line beside admitMs.
+    const facts: Record<string, unknown> = {};
+    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, facts, priority.background, priority.tenant, undefined, "start").pipe(
+      Effect.tap(() => {
+        const { admitInFlight: inFlight, admitQueued: queued, admitQueueMs: queueMs } = facts;
+        return typeof inFlight === "number" && typeof queued === "number" && typeof queueMs === "number"
+          ? noteAdmission({ inFlight, queued, queueMs })
+          : Effect.void;
+      }),
+    );
     return Effect.map(config.createAdmission === undefined ? admit : timedStep("admit", admit), (release): StartSlot => () => release());
   };
   const vmAction = (operation: string, id: UpstreamId, action: string) =>
@@ -227,9 +245,11 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
 
   /**
    * A person's start (START_HEDGE_MS). Before the bound the first call's answer, success or failure, is the start's,
-   * unchanged. Past it the VM is read: running answers at once, paused or stopped sends one more start, anything else is
-   * read again (START_HEDGE_POLL_MS, doubling) until a call answers or a read shows it running. A call's failure ends the
-   * start only when no other call is still open. Both calls end by SLOW_TIMEOUT_MS, so the start does too. A call still
+   * unchanged. Past it the VM is read: running answers at once; paused, stopped, starting or pausing sends one more
+   * start; a later read that finds it paused or stopped after a resend sent at starting or pausing sends one more
+   * (START_RESENDS_MAX). It is read again (START_HEDGE_POLL_MS, doubling) until a call answers or a read shows it
+   * running. A call's failure (a resend refused 409 while a pause is in flight) ends the start only when no other call
+   * is still open. Both calls end by SLOW_TIMEOUT_MS, so the start does too. A call still
    * open when the start answers runs on in its own fiber; the provider carries out a start whose caller has gone.
    */
   const hedgedStart = (id: UpstreamId): Effect.Effect<UpstreamVm, UpstreamError> => Effect.gen(function* () {
@@ -237,16 +257,27 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     const first = yield* Effect.forkDaemon(vmAction("startVm", id, "start"));
     const early = yield* Fiber.await(first).pipe(Effect.timeoutOption(hedgeMs));
     if (Option.isSome(early)) return yield* early.value;
-    let resent: Fiber.RuntimeFiber<UpstreamVm, UpstreamError> | null = null;
+    const resent: Array<Fiber.RuntimeFiber<UpstreamVm, UpstreamError>> = [];
+    let resentAt: string | null = null;
     let pollMs = config.startHedgePollMs ?? START_HEDGE_POLL_MS;
     for (;;) {
       const read = yield* getVmById("startVm", id).pipe(Effect.option);
       if (Option.isSome(read) && read.value.state === "running") return read.value;
-      if (resent === null && Option.isSome(read) && START_NOT_REACHED.has(read.value.state)) {
-        yield* Effect.logWarning("cmux-vm start resent: the first start is unanswered and the VM has not started");
-        resent = yield* Effect.forkDaemon(vmAction("startVm", id, "start"));
+      const state = Option.isSome(read) ? read.value.state : null;
+      const resend =
+        state !== null &&
+        resent.length < START_RESENDS_MAX &&
+        (resentAt === null
+          ? START_NOT_REACHED.has(state) || START_STUCK.has(state)
+          : START_NOT_REACHED.has(state) && !START_NOT_REACHED.has(resentAt));
+      if (resend) {
+        yield* Effect.logWarning("cmux-vm start resent: the first start is unanswered and the VM has not started").pipe(
+          Effect.annotateLogs({ state, resend: String(resent.length + 1) }),
+        );
+        resent.push(yield* Effect.forkDaemon(vmAction("startVm", id, "start")));
+        resentAt = state;
       }
-      const calls = resent === null ? [first] : [first, resent];
+      const calls = [first, ...resent];
       yield* Effect.raceAll([Effect.sleep(pollMs), ...calls.map((call) => Effect.asVoid(Fiber.await(call)))]);
       pollMs = Math.min(pollMs * 2, START_HEDGE_POLL_MAX_MS);
       const exits = yield* Effect.forEach(calls, (call) => Fiber.poll(call));
