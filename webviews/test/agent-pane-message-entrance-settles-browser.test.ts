@@ -62,7 +62,10 @@ await requireBrowserLane("agent-pane-message-entrance-settles-browser.test.ts", 
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
       timeout: 90_000,
     });
-    await page.locator('[data-row-id="entrance-history-answer"]').waitFor({ timeout: 60_000 });
+    await page.locator('[data-row-id="entrance-history-answer"]').waitFor({
+      state: "attached",
+      timeout: 60_000,
+    });
     return page;
   };
 
