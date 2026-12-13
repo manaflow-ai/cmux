@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49085646366",
+  "recorded_at": "2026-12-13T08:26:05Z",
+  "reason": "cmux-tui 820940b0c4ac changes the image's cmux-tui (pinned c8f07943cbb1)",
+  "dry_run": false,
+  "cmux_tui": "820940b0c4ac67b89ee3992db94502cb0432e6da",
+  "fixes": [
+    {
+      "sha": "3e595182ad27acc8588be3d011aa52248b0796d0",
+      "mergedAt": "2026-12-13T07:39:05Z",
+      "subject": "acpmux admission: hold on measured cost against measured room, not a session count (#79104)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T08:26:05Z",
+    "snapshot_id": "sh-6a3e27c3c82747f4894db1f81fc23b1e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49085646366): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "22a78ea91db8f47ceb4c6cd6e83ca1733d9be7f1",
+    "image": "cloud-native-auto-820940b0-49085646366-1",
+    "revision": "ci-49085646366-1",
+    "at": "2026-12-13T08:26:05Z"
+  },
+  "rolled_back": false
+}
