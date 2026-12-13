@@ -36,16 +36,41 @@ impl Daemon {
         fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("mux.sock");
         let state = dir.join("state");
-        let child = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cmux-tui"));
+        command
             .args(["--headless", "--socket"])
             .arg(&socket)
             .arg("--state")
             .arg(&state)
             .env("CMUX_TUI_CONFIG", dir.join("config.json"))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null());
+        // Other tests of this binary run on other threads and open
+        // descriptors that are not close-on-exec (`openpty` masters). One
+        // held at this fork would reach the daemon and read as the daemon's
+        // own. The daemon starts with only stdio, as a user's launch gives it.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: the closure makes only async-signal-safe syscalls.
+            unsafe {
+                command.pre_exec(|| {
+                    const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
+                    if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, CLOSE_RANGE_CLOEXEC)
+                        != 0
+                    {
+                        for fd in 3..4096 {
+                            let flags = libc::fcntl(fd, libc::F_GETFD);
+                            if flags >= 0 {
+                                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+                            }
+                        }
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let child = command.spawn().unwrap();
         let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
         while transport::connect(&socket).is_err() {
             assert!(Instant::now() < deadline, "daemon did not create {}", socket.display());
@@ -225,7 +250,20 @@ fn cmux_next_terminal_resources_reports_shell_and_children() {
 /// daemon file (registry database, daemon state outside the host records).
 #[test]
 fn cmux_next_terminal_host_owns_its_session_limit_and_descriptors() {
+    // Another test of this binary may hold a descriptor that is not
+    // close-on-exec (an `openpty` master) at the moment this daemon is
+    // spawned, and close it before the check below reads this process's
+    // descriptors. Hold one across the spawn so that race happens every run.
+    #[cfg(target_os = "linux")]
+    // SAFETY: open takes a NUL-terminated path and returns a new descriptor or -1.
+    let sibling = unsafe { libc::open(c"/dev/ptmx".as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
     let daemon = Daemon::start("spawn");
+    #[cfg(target_os = "linux")]
+    {
+        assert!(sibling >= 0, "open /dev/ptmx: {}", std::io::Error::last_os_error());
+        // SAFETY: `sibling` is the descriptor opened above, closed once.
+        unsafe { libc::close(sibling) };
+    }
     let created = request(
         &daemon.socket,
         serde_json::json!({
@@ -274,22 +312,9 @@ fn cmux_next_terminal_host_owns_its_session_limit_and_descriptors() {
                 .filter(|fd| *fd > 2)
                 .collect::<Vec<_>>()
         };
-        // Descriptors this test process lets children inherit (a runner's
-        // pipe, a jobserver) reach the daemon by inheritance; the daemon
-        // did not open them. Every descriptor the daemon opens must be
-        // close-on-exec.
-        let inherited = fds(std::process::id())
-            .into_iter()
-            .filter(|fd| {
-                fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).is_ok_and(|info| {
-                    info.lines()
-                        .find_map(|line| line.strip_prefix("flags:"))
-                        .and_then(|flags| u64::from_str_radix(flags.trim(), 8).ok())
-                        .is_some_and(|flags| flags & libc::O_CLOEXEC as u64 == 0)
-                })
-            })
-            .collect::<HashSet<_>>();
-        for fd in fds(daemon_pid).into_iter().filter(|fd| !inherited.contains(fd)) {
+        // `Daemon::start` lets the daemon inherit nothing above stdio, so
+        // every descriptor it holds is its own and must be close-on-exec.
+        for fd in fds(daemon_pid) {
             let Ok(info) = fs::read_to_string(format!("/proc/{daemon_pid}/fdinfo/{fd}")) else {
                 continue; // closed meanwhile
             };

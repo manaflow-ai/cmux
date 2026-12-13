@@ -101,6 +101,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-artifacts
+      public: true
       # Every job of this run waits on this one. On the nightly path (dispatches, nightly-next, feat-cmux-next,
       # release-next and rc/* pushes) it takes cmux-need-xl like tree-preflight: on 2026-12-10 it queued 34 min on a
       # full cmux-linux (119 of 119 busy) while cmux-need-xl picked up at once, and nightly-next run 48470228259 waited
@@ -115,8 +116,6 @@ jobs:
         startsWith(github.ref, 'refs/heads/feat-cmux-next-') || github.run_attempt != 1 ||
         format('{0}', vars.CMUX_TUI_BRANCH_ON_REQUEST) == '0' || format('{0}', vars.CMUX_TUI_UNASKED_PUSH_NO_RUNNER) == '0' ||
         contains(github.event.head_commit.message, 'Cmux-Daemon-Tests:')) }}
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   reject-untrusted-pin-ref:
     name: refuse cmux-tui pin ref
@@ -1947,6 +1946,9 @@ jobs:
     # (tests/test_ci_nightly_jobs_own_label.py), as mark-tree-commits routes; it mostly waits, so no XL slot.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 45
+    # The watch runs on push only and reads pool tokens: a push names the routing environment
+    # (tests/test_supplychain_security.py).
+    environment: ${{ github.event_name == 'push' && 'ci-routing-agent' || '' }}
     permissions:
       actions: write # this attempt's jobs; cancel the run on a stalled leg
       contents: read
@@ -3109,7 +3111,7 @@ jobs:
     # PR runs of this workflow only validate the build. Only the refs the
     # artifacts environment admits publish; a dispatch from any other branch
     # is a green build-only run (publish-ref-notice says how to publish).
-    if: ${{ !cancelled() && (needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || ((needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success' || (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' && needs.build-linux.result == 'skipped')) && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true'))) && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
+    if: ${{ !cancelled() && (needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || (((needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') || (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' && needs.build-linux.result == 'skipped')) && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true'))) && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
     needs: [tree-preflight, build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     # Publish takes the owned credentialed label cmux-need-secret-deploy on every run (a literal label:
     # tests/test_ci_linux_runs_on_no_variable.py forbids a variable in runs-on): it holds R2 credentials, and a secret never
@@ -3268,7 +3270,7 @@ jobs:
             --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Fetch reused targets from R2 and verify source attestations
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' || needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || steps.rc-publish-mode.outputs.supplement == 'true')
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' || needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || steps.rc-publish-mode.outputs.supplement == 'true' || steps.rc-publish-mode.outputs.repair_prefixes != '')
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
@@ -3282,6 +3284,7 @@ jobs:
           RC_REUSE_X86_COMMIT: ${{ needs.tree-preflight.outputs.rc_reuse_x86_64_commit }}
           RC_REUSE_X86_MANIFEST: ${{ needs.tree-preflight.outputs.rc_reuse_x86_64_manifest || 'manifest.json' }}
           RC_SUPPLEMENT: ${{ steps.rc-publish-mode.outputs.supplement }}
+          RC_REPAIR_PREFIXES: ${{ steps.rc-publish-mode.outputs.repair_prefixes }}
         run: |
           set -euo pipefail
           base_commit="$RC_REUSE_COMMIT"
@@ -3297,16 +3300,12 @@ jobs:
             x86_args=(--x86-commit "$RC_REUSE_X86_COMMIT" --x86-manifest "$RC_REUSE_X86_MANIFEST")
           fi
           manifests_dir="$RUNNER_TEMP/rc-reused-manifests"
-          python3 scripts/cmux-next/rc_tui_reuse.py fetch-reused \
-            --uploader scripts/ci/upload-r2-object.py \
-            --endpoint-url "$R2_ENDPOINT" \
-            --bucket cmux-binaries \
-            --base-commit "$base_commit" \
-            --base-manifest "$base_manifest" \
-            ${x86_args[@]+"${x86_args[@]}"} \
-            ${extra_args[@]+"${extra_args[@]}"} \
-            --assets-dir assets \
-            --manifests-out "$manifests_dir"
+          fetch_reused() {
+            python3 scripts/cmux-next/rc_tui_reuse.py fetch-reused \
+              --uploader scripts/ci/upload-r2-object.py \
+              --endpoint-url "$R2_ENDPOINT" \
+              --bucket cmux-binaries --assets-dir assets "$@"
+          }
           source scripts/ci/ensure-gh-attestation.sh
           verify_source_manifest() {
             local file="$1" commit="$2" digest bundle
@@ -3322,9 +3321,22 @@ jobs:
               echo "Verified reused source manifest of $commit (GitHub attestations API)."
             fi
           }
-          verify_source_manifest "$manifests_dir/base-cmux-tui-manifest.json" "$base_commit"
-          if [[ -f "$manifests_dir/x86-cmux-tui-manifest.json" && -n "$RC_REUSE_X86_COMMIT" && "$RC_REUSE_X86_COMMIT" != "$base_commit" ]]; then
-            verify_source_manifest "$manifests_dir/x86-cmux-tui-manifest.json" "$RC_REUSE_X86_COMMIT"
+          if [[ -n "$base_commit" || -z "$RC_REPAIR_PREFIXES" ]]; then
+            fetch_reused --base-commit "$base_commit" --base-manifest "$base_manifest" \
+              ${x86_args[@]+"${x86_args[@]}"} ${extra_args[@]+"${extra_args[@]}"} \
+              --manifests-out "$manifests_dir"
+            verify_source_manifest "$manifests_dir/base-cmux-tui-manifest.json" "$base_commit"
+            if [[ -f "$manifests_dir/x86-cmux-tui-manifest.json" && -n "$RC_REUSE_X86_COMMIT" && "$RC_REUSE_X86_COMMIT" != "$base_commit" ]]; then
+              verify_source_manifest "$manifests_dir/x86-cmux-tui-manifest.json" "$RC_REUSE_X86_COMMIT"
+            fi
+          fi
+          if [[ -n "$RC_REPAIR_PREFIXES" ]]; then
+            read -ra prefixes <<< "$RC_REPAIR_PREFIXES"
+            fetch_reused --base-commit "$GITHUB_SHA" --overwrite-base --base-prefixes "${prefixes[@]}" \
+              --manifests-out "$manifests_dir/repair"
+            for prefix in "${prefixes[@]}"; do
+              verify_source_manifest "$manifests_dir/repair/base-$prefix-manifest.json" "$GITHUB_SHA"
+            done
           fi
 
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
@@ -3775,6 +3787,7 @@ jobs:
 
       - name: Upload to R2
         env:
+          RC_REPAIR_PREFIXES: ${{ steps.rc-publish-mode.outputs.repair_prefixes }}
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
@@ -4005,7 +4018,7 @@ jobs:
                 base_name="$(basename "$file")"
                 [[ "$file" == "$claim" || "$base_name" == "$mname" ]] && continue
                 # In supplement mode, non-Intel binaries already exist write-once under $prefix/.
-                if [[ "$mname" == manifest-universal.json && "$base_name" != *-x86_64-apple-darwin ]]; then
+                if [[ "$mname" == manifest-universal.json && -z "${RC_REPAIR_PREFIXES:-}" && "$base_name" != *-x86_64-apple-darwin ]]; then
                   continue
                 fi
                 pool_run upload_object "$file" "$prefix" "$cache" true
@@ -4031,7 +4044,7 @@ jobs:
             for file in "$directory"/*; do
               local base_name
               base_name="$(basename "$file")"
-              if [[ "$mname" == manifest-universal.json && "$base_name" != "$mname" && "$base_name" != *-x86_64-apple-darwin ]]; then
+              if [[ "$mname" == manifest-universal.json && -z "${RC_REPAIR_PREFIXES:-}" && "$base_name" != "$mname" && "$base_name" != *-x86_64-apple-darwin ]]; then
                 continue
               fi
               status=0

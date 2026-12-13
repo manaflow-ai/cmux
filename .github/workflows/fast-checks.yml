@@ -56,11 +56,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: fast-checks
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   checks:
     if: github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free'
@@ -228,7 +228,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.setup == 'webviews' || inputs.setup == 'playwright'"
+        if: "inputs.setup == 'webviews' || inputs.setup == 'playwright' || inputs.setup == 'rust'"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -412,8 +412,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
           ./scripts/install-zig-ci.sh
 
