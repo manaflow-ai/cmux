@@ -14,7 +14,7 @@ trap cleanup EXIT
 stage() {
   local build="$1" sha="$2" source="$3" dir="$root/$1" app bundle version commit assessment
   echo "Verifying $build"
-  mkdir -p "$dir/h/Library/Application Support" "$dir/h/Library/Preferences" "$dir/h/Library/Caches" "$dir/h/Library/Logs" "$dir/t" "$dir/m"
+  mkdir -p "$dir/m"
   curl -fsSL --retry 2 --max-time 150 --proto '=https' --proto-redir '=https' -o "$dir/app.dmg" \
     "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$build.dmg"
   printf '%s  %s\n' "$sha" "$dir/app.dmg" | shasum -a 256 -c -
@@ -43,7 +43,7 @@ stage() {
 probe() {
   local dir="$root/$1"
   echo "Isolated New Tab build=$1"
-  scripts/ci/frame-pacing/console-session.sh env HOME="$dir/h" CFFIXED_USER_HOME="$dir/h" TMPDIR="$dir/t/" \
+  scripts/ci/frame-pacing/console-session.sh \
     scripts/smoke-signed-app-cli.sh "$dir/cmux NIGHTLY.app" --canary
 }
 stage 4905109571101 ac7a00d3aecfe94147d8cd900dd047adb48dc286a02d2e370b1339307f581f78 025d143314c13df5d83c64aee0437879396887a7
