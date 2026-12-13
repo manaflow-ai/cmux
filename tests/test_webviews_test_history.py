@@ -1392,11 +1392,15 @@ class Workflow(unittest.TestCase):
             self.assertEqual(len(re.findall(r"backend: r2\n\s+path: \.webviews-test-history-cache\n", text)),
                              len(re.findall(r"path: \.webviews-test-history-cache\n\s+key:", text)))
         # Optional upkeep: every step keeps going, so a stalled download or save never reddens a push. Only the last
-        # step, which names reds stuck on the base, may turn the job red, and it runs after the history is saved.
+        # two, after the history is saved, may turn the job red: a run that recorded nothing (no verdict is no green,
+        # NoDataIsNoGreen) and the last, which names reds stuck on the base.
         steps = upkeep.split("\n      - name: ")[1:]
         self.assertTrue(steps)
         self.assertTrue(steps[-1].startswith("Name webview reds stuck on the base"), steps[-1])
-        for step in steps[:-1]:
+        self.assertTrue(steps[-2].startswith("A run that recorded nothing is red"), steps[-2])
+        self.assertNotIn("continue-on-error", steps[-2])
+        self.assertIn("if: ${{ steps.history-record.outcome != 'success' }}", steps[-2])
+        for step in steps[:-2]:
             self.assertIn("continue-on-error: true", step, step)
         self.assertNotIn("continue-on-error", steps[-1])
         self.assertIn("if: ${{ steps.history-record.outcome == 'success' }}", steps[-1])
