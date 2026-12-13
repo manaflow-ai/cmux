@@ -468,6 +468,33 @@ class RcVersionBranchStillPublishes(unittest.TestCase):
 
 
 class RcRunnerDependencies(unittest.TestCase):
+    def test_dry_dispatch_cannot_enter_an_alternate_publication_mode(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        for name, branch, option, value in (
+            ("promote-nightly-next", "main", "promote_nightly_next_sha", "a" * 40),
+            ("probe-nightly-tag-permission", "feat-cmux-next", "probe_mode", "github-token"),
+            ("published-build", "nightly-next", "nightly_next_post_publish", "123"),
+            ("restore-historical-notes", "nightly-next", "nightly_next_restore_notes", "123"),
+        ):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": "workflow_dispatch",
+                       "github.repository": "manaflow-ai/cmux", "inputs.verify_xcode_27_2": False,
+                       "inputs.nightly_next_restore_notes": "", f"inputs.{option}": value,
+                       "needs.decide.outputs.should_publish": "false"}
+            for dry in ("", "intel"):
+                with self.subTest(job=name, dry=dry):
+                    context["inputs.rc_dry"] = dry
+                    for job in (name, "runner-preflight", "decide"):
+                        actual = Evaluator(lambda key: context.get(key, "")).evaluate(strip_expr(jobs[job]["if"]))
+                        self.assertIs(actual, not dry if job == name else bool(dry), job)
+
+    def test_dry_refs_cannot_probe_tag_writes(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        condition = strip_expr(jobs["probe-nightly-tag-permission"]["if"])
+        for branch in ("rc-dry/intel", "rc/dry/test", "rc/tui-reuse-x86-64-only"):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": "workflow_dispatch",
+                       "inputs.probe_mode": "github-token"}
+            self.assertIs(Evaluator(lambda key: context.get(key, "")).evaluate(condition), False, branch)
+
     def test_every_runner_reading_the_decision_depends_on_decide(self) -> None:
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         for name, job in jobs.items():
