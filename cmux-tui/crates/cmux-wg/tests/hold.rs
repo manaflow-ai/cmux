@@ -17,8 +17,20 @@ const PHONE: &str = "192.0.2.100:51820";
 const MAC: &str = "192.0.2.101:51820";
 /// Where the Mac moves to after a network change.
 const MAC_MOVED: &str = "192.0.2.102:51820";
-/// Not the link port: these connections have the 60 s user timeout.
-const PORT: u16 = 7420;
+/// Not a link port (`LINK_PORTS`: 4100 and the phone link's own ports, 10 min):
+/// these connections have the 60 s user timeout, which is what a hold lifts.
+const PORT: u16 = 7000;
+
+/// The tests below that say "60 s user timeout" are only about it on a port
+/// outside `LINK_PORTS`. 7420 became a link port (10 min) in #70609 while
+/// this file still dialed it, and the unheld test failed from then on.
+#[test]
+fn the_port_dialed_here_has_the_sixty_second_user_timeout() {
+    assert!(
+        !cmux_wg::LINK_PORTS.contains(&PORT),
+        "{PORT} is a link port: its connections outlive 60 s without any hold"
+    );
+}
 
 fn addr(text: &str) -> SocketAddr {
     text.parse().expect("literal address")
