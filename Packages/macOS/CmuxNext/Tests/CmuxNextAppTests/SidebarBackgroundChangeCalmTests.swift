@@ -102,8 +102,10 @@ struct SidebarBackgroundChangeCalmTests {
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = nil }
 
-        // Move to Top from the palette: the user's run marks the sidebar, its change arrives after.
-        model.noteUserIntent()
+        // Move to Top from the sidebar: the direct intent marks the sidebar, its daemon change arrives after.
+        model.onIntent = { _ in }
+        let moved = try #require(start[0].workspaces.last?.id)
+        model.send(.reorder([moved], to: DropPosition(section: start[0].id, index: 0)))
         model.sections = Self.reordered(start, [3, 0, 1, 2])
         sidebar.renderNow()
 
@@ -159,7 +161,7 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(!model.followsUserIntent, "a change long after the user's request still counted as theirs")
     }
 
-    @Test func aStructuralSidebarIntentMarksTheFollowingChangeAsUserRequested() {
+    @Test func aSidebarIntentMarksTheFollowingChangeAsUserRequested() {
         let model = SidebarModel(sections: Self.sections([1]))
         model.onIntent = { _ in }
 
