@@ -91,7 +91,6 @@ test("Move to Cloud of a local chat opens a bridge chat in its folder and names 
 
 test("AutoCloud of a local chat opens the bridge with the atomic AutoCloud move", async () => {
   const p = pane({ sessionId: "local-1", harness: "claude", cwd: "/Users/me/paint" }, [
-    undefined,
     { move: { state: "done", to: "cloud" }, moved: { local: "local-1", place: "cloud", policy: "auto" } },
   ]);
   expect(await cloudV2Offload("move", p.port, "auto")).toBe(true);

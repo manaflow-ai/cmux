@@ -215,7 +215,9 @@ export async function cloudV2SetMode(session: string, mode: PlaceMode): Promise<
   const v2 = cloudV2Mover();
   if (!v2) return false;
   if (mode === "auto") {
-    if (!chats.get(session)?.onBridge) return v2.move("move", session, "auto");
+    const chat = chats.get(session);
+    if (!chat) return false;
+    if (!chat.onBridge) return v2.move("move", session, "auto");
     return (await v2.policy(session, "auto")) !== undefined;
   }
   const chat = chats.get(session);

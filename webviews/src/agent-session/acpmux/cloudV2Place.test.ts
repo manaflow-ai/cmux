@@ -18,12 +18,12 @@ import {
 afterEach(resetCloudV2Place);
 
 function mover(over: Partial<CloudV2Mover> = {}) {
-  const moved: [string, string][] = [];
+  const moved: ([string, string] | [string, string, "auto"])[] = [];
   const policies: [string, string][] = [];
   setCloudV2Mover({
     on: () => true,
-    move: async (kind, session) => {
-      moved.push([kind, session]);
+    move: async (kind, session, policy) => {
+      moved.push(policy ? [kind, session, policy] : [kind, session]);
       return true;
     },
     policy: async (session, policy) => {
@@ -145,7 +145,7 @@ test("a pick is the bridge's move: Cloud moves, Local brings back, Auto is a mov
   expect(await cloudV2SetMode("c1", "cloud")).toBe(true);
   expect(moved).toEqual([["move", "c1"]]);
   expect(await cloudV2SetMode("c1", "auto")).toBe(true);
-  expect(moved).toEqual([["move", "c1", "auto"]]);
+  expect(moved).toEqual([["move", "c1"], ["move", "c1", "auto"]]);
 
   setCloudV2Chat("b1", { onBridge: true, moved: { place: "cloud", policy: "cloud" } });
   expect(await cloudV2SetMode("b1", "local")).toBe(true);

@@ -317,7 +317,7 @@ test("the composer's AutoCloud move sets policy before the bridge chat is served
   const spare = await until(() => app.sql.get<{ machine_id: string }>("SELECT machine_id FROM lifecycle_spares WHERE size = 'sm' AND state = 'paused'"));
   const local = new Local();
   const b = bridge(local, "auto-page", {}, token);
-  const repo = makeRepo("auto-proj");
+  const repo = makeRepo("auto-move-proj");
   const chat = await local.start(repo);
   expect(await local.say(chat, "the word is heron")).toBe("turn 1: the word is heron");
 
