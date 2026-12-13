@@ -21,7 +21,7 @@ public nonisolated struct HistoryEntry: Identifiable, Hashable, Sendable {
     }
 
     public var isPage: Bool {
-        if case .page = self { return true }
+        if case .page = payload { return true }
         return false
     }
 
