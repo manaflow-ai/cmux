@@ -81,16 +81,9 @@ jobs:
       hold_minutes: 30
       no_coalesce: ${{ format('{0}', vars.CMUX_NEXT_TIP_COMPILE_COALESCE) == '0' }}
 
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-tip-compile
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   compile:
     name: tip compile (cmux-tui workspace)
-    needs: [ci-infra-overlay, coalesce]
+    needs: [coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && (github.repository_owner == 'manaflow-ai' && format('{0}', vars.TIP_COMPILE_WATCH) != '0') }}
     # Never the overflow switch's small label: the whole workspace's acpmux lib test compile was SIGKILLed on it (no verdict, red tip compile).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
@@ -145,10 +138,8 @@ jobs:
           { echo "good=$good"; echo "culprit=$culprit"; } >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install Linux build dependencies
         timeout-minutes: 5
@@ -309,16 +300,15 @@ jobs:
             .gitmodules
             scripts/ci/gh_pages.py
             scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: tip-compile-result
           path: ${{ runner.temp }}/tip-compile
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Comment on the culprit's pull request, once
         env:
