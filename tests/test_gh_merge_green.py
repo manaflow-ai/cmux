@@ -3626,8 +3626,10 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                       exit 0
                     fi
                     if [ "$1" = auth ] && [ "$2" = status ]; then
+                      # An App installation token: gh names the account, then exits 1 on the scopes it cannot read.
                       echo "  - Logged in to github.com account cmux-agents-lanes[bot] (GH_TOKEN)" >&2
-                      exit 0
+                      echo "  X Failed to read token scopes" >&2
+                      exit 1
                     fi
                     if [ "$1" = api ] && [ "$2" = graphql ] && printf '%s' "$*" | grep -q checkSuites \\
                        && [ -n "{checks_graphql}" ]; then

@@ -896,21 +896,26 @@ if [ "$base" = main ] && [ "$has_app_compile" -eq 1 ]; then
     needs_app_compile=1
   fi
 fi
-checks_rest_error=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-checks.XXXXXX")
-checks_graphql_error=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-checks.XXXXXX")
+# In the run's temp dir, which the EXIT trap removes on every path.
+checks_rest_error="$changed_files_cache/checks-rest.err"
+checks_graphql_error="$changed_files_cache/checks-graphql.err"
+: >"$checks_rest_error"
+: >"$checks_graphql_error"
 if ! check_runs_json=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate --slurp 2>"$checks_rest_error"); then
   if ! check_runs_json=$(graphql_check_runs_response 2>"$checks_graphql_error"); then
     # Name the cause: a 403 "Resource not accessible by integration" is the token's App lacking
     # checks:read on this repository, which no retry restores (cmuxterm-hq#56517, 2026-12-13).
-    checks_why_rest=$(grep -v '^gh-quota:' "$checks_rest_error" | tr '\n' ' ' | sed 's/  */ /g; s/ $//' | cut -c1-200)
+    # Each step here exits 0 under set -e and pipefail: an empty REST error or a failing `gh auth status` (an App
+    # installation token's usual answer) must still reach the named refusal, never a bare exit.
+    checks_why_rest=$(sed '/^gh-quota:/d' "$checks_rest_error" | tr '\n' ' ' | sed 's/  */ /g; s/ $//' | cut -c1-200)
     checks_why_graphql=$(tr '\n' ' ' <"$checks_graphql_error" | sed 's/  */ /g; s/ $//' | cut -c1-200)
     checks_next='restore GitHub API access or GraphQL access, then retry the exact-head check'
     if grep -q 'Resource not accessible by integration\|HTTP 403' "$checks_rest_error"; then
-      checks_login=$(gh auth status 2>&1 | sed -n 's/.*account \([^ ]*\).*/\1/p' | head -1)
+      if gh auth status >"$changed_files_cache/auth-status" 2>&1; then :; fi
+      checks_login=$(sed -n 's/.*account \([^ ]*\).*/\1/p' "$changed_files_cache/auth-status" | sed -n 1p)
       checks_why_rest="HTTP 403: the token's App (${checks_login:-unknown login}) lacks checks:read on $repo ($checks_why_rest)"
       checks_next="run it with a token whose App has checks:read on $repo (machines/gh-app-roles.json), or fix the GraphQL read named here; a retry with this token gets the same 403"
     fi
-    rm -f "$checks_rest_error" "$checks_graphql_error"
     refuse \
       "not green: cannot read checks for $sha: REST check-runs: ${checks_why_rest:-failed}; GraphQL fallback: ${checks_why_graphql:-failed}" \
       "$checks_next"
@@ -918,7 +923,6 @@ if ! check_runs_json=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100"
   echo "note: used GraphQL fallback to inspect check runs for $sha" >&2
   fallback_answered
 fi
-rm -f "$checks_rest_error" "$checks_graphql_error"
 # The newest check run of each name, but a completed skipped run never replaces an older one of
 # that name: a skip is no verdict (2026-11-09: a same-tree dispatch of cmux-next.yml on #39027's
 # branch posted newer skipped runs of every job it did not run, which hid an older red). A name
