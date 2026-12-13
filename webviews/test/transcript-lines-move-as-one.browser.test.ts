@@ -268,7 +268,7 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
         frame["dbg.viewStyle"] = scroller.style.cssText.length;
         frame["dbg.listScroll"] = scroller.scrollTop;
         // A disclosure's header (a tool call's), judged: the reader's click holds it where it is.
-        const heads = scroller.querySelectorAll<HTMLElement>(".cv-tool.is-toggle");
+        const heads = scroller.querySelectorAll<HTMLElement>(".cv-tool.is-toggle, .cv-worked.is-toggle");
         heads.forEach((head, index) => {
           const rect = head.getBoundingClientRect();
           if (rect.height > 0.5) frame[`head:${index}`] = rect.top;
@@ -470,21 +470,31 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
           await page.evaluate(() => {
             (window as unknown as { __judgeScroll?: boolean }).__judgeScroll = true;
           });
-          const head = page.locator(".acpmux-scroll .cv-tool.is-toggle").last();
-          await head.waitFor({ timeout: 8000 }).catch(async (error) => {
-            const shape = await page.evaluate(() =>
-              [...document.querySelectorAll(".acpmux-scroll [data-row-id]")].map(
-                (row) =>
-                  `${row.getAttribute("data-row-id")}: ${[...row.querySelectorAll("[class]")]
-                    .slice(0, 6)
-                    .map((n) => `${n.tagName}.${String(n.className).replace(/ /g, ".")}`)
-                    .join(" ")} | ${(row.textContent ?? "").slice(0, 80)}`,
-              ),
-            );
-            console.log(`MOVES_AS_ONE_ROWS ${JSON.stringify(shape)}`);
-            throw error;
-          });
-          for (const step of ["open", "close"] as const) {
+          // A finished turn folds its calls under "Worked for": that disclosure at the bottom opens first
+          // (judged too), then the last call's output opens and closes, then the turn folds again.
+          const worked = page.locator(".acpmux-scroll .cv-worked.is-toggle").last();
+          const tool = page.locator(".acpmux-scroll .cv-tool.is-toggle").last();
+          const folded = !working && (await worked.isVisible());
+          const steps: [string, typeof tool][] = [
+            ...(folded ? ([["worked-open", worked]] as [string, typeof tool][]) : []),
+            ["open", tool],
+            ["close", tool],
+            ...(folded ? ([["worked-close", worked]] as [string, typeof tool][]) : []),
+          ];
+          for (const [step, head] of steps) {
+            await head.waitFor({ timeout: 8000 }).catch(async (error) => {
+              const shape = await page.evaluate(() =>
+                [...document.querySelectorAll(".acpmux-scroll [data-row-id]")].map(
+                  (row) =>
+                    `${row.getAttribute("data-row-id")}: ${[...row.querySelectorAll("[class]")]
+                      .slice(0, 6)
+                      .map((n) => `${n.tagName}.${String(n.className).replace(/ /g, ".")}`)
+                      .join(" ")}`,
+                ),
+              );
+              console.log(`MOVES_AS_ONE_ROWS ${JSON.stringify(shape)}`);
+              throw error;
+            });
             const before = (await head.boundingBox())!.y;
             await probe(page);
             await head.click();
