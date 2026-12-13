@@ -12,6 +12,7 @@ mod account_usage;
 mod activity;
 pub(crate) mod additional_dirs;
 pub(crate) mod admission;
+pub(crate) mod admission_cost;
 mod construct;
 mod event_append;
 mod event_reads;
@@ -1362,6 +1363,8 @@ pub struct Hub {
     pub(super) pending_forks: fork_cancel::PendingForks,
     /// A log retention pass runs (`hub/retention.rs`): one at a time per hub.
     pub(super) retention_running: Arc<AtomicBool>,
+    /// The store pressure check's last walk of the sessions folder (`hub/store_pressure.rs`).
+    pub(super) store_pressure_memo: StdMutex<store_pressure::Memo>,
     pub(super) handoffs: handoff::Handoffs,
     /// New agents run under agent hosts (`enable_agent_hosts`).
     pub(super) agent_hosts: AtomicBool,

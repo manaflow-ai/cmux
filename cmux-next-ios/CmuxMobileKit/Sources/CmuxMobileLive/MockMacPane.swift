@@ -70,6 +70,16 @@ final class MockMacPane: @unchecked Sendable {
     private let wire = DispatchQueue(label: "mock-mac-pane.wire")
     private let latency: Double
     private var lastDeadline = DispatchTime.now()
+    /// What reached the Mac, newest last (the probe's `macLog`): `ch<channel>:<what>`.
+    private var journal: [String] = []
+
+    /// Notes `entry` in the journal and the probe. Under `lock`.
+    private func note(_ entry: String) {
+        journal.append(entry)
+        if journal.count > 24 { journal.removeFirst(journal.count - 24) }
+        let line = journal.joined(separator: ",")
+        DispatchQueue.main.async { EdgeSwipeProbe.set("macLog", line) }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -171,6 +181,7 @@ final class MockMacPane: @unchecked Sendable {
             guard let surface else { return send(channel, [reply([:])]) }
             let (grid, state, participant, changed, layout): (Grid, [String: Any], String, Bool, Grid) = lock.withLock {
                 let viewer = viewers[channel.id]
+                note("ch\(channel.id):attach\(surface)@\(size?.description ?? "-")")
                 viewer?.surfaces.insert(surface)
                 if let size {
                     viewer?.claims[surface] = (size, Date())
@@ -194,6 +205,7 @@ final class MockMacPane: @unchecked Sendable {
         case "resize-surface":
             guard let surface, let size else { return send(channel, [reply([:])]) }
             let changed: Bool = lock.withLock {
+                if viewers[channel.id]?.claims[surface]?.grid != size { note("ch\(channel.id):resize\(surface)@\(size)") }
                 viewers[channel.id]?.claims[surface] = (size, Date())
                 claimedSurface = surface
                 return recompute(surface)
@@ -204,6 +216,7 @@ final class MockMacPane: @unchecked Sendable {
         case "release-surface-size":
             guard let surface else { return send(channel, [reply([:])]) }
             let changed: Bool = lock.withLock {
+                note("ch\(channel.id):release\(surface)")
                 viewers[channel.id]?.claims[surface] = nil
                 return recompute(surface)
             }
@@ -304,11 +317,13 @@ final class MockMacPane: @unchecked Sendable {
             var touched = Set<Int>()
             for (id, viewer) in viewers {
                 if viewer.channel.isClosed {
+                    note("ch\(id):closed")
                     touched.formUnion(viewer.claims.keys)
                     viewers[id] = nil
                     continue
                 }
                 for (surface, claim) in viewer.claims where now.timeIntervalSince(claim.renewed) > Self.leaseSeconds {
+                    note("ch\(id):expired\(surface)")
                     viewer.claims[surface] = nil
                     touched.insert(surface)
                 }

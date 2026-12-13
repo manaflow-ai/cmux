@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -41,6 +42,73 @@ CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 GUARD_WORKFLOW = ROOT / ".github" / "workflows" / "ci-guards.yml"
 WEB_WORKFLOW = ROOT / ".github" / "workflows" / "ci-web.yml"
 MACOS_WORKFLOW = ROOT / ".github" / "workflows" / "ci-macos.yml"
+
+
+@functools.lru_cache(maxsize=None)
+def router_helper_files() -> tuple[tuple[str, str], ...]:
+    """The detector and every scripts/ci module it imports, as (path, text). CI and the fleet lay cmux-infra's
+    scripts/ci over the checkout (.github/workflows/ci-infra-overlay.yml), and that detector imports
+    ci_process_tree; a fixture repository holding the detector alone failed every detect step on import."""
+    files: dict[str, str] = {}
+    todo = [HELPER]
+    while todo:
+        path = todo.pop()
+        relative = path.relative_to(ROOT).as_posix()
+        if relative in files:
+            continue
+        files[relative] = path.read_text(encoding="utf-8")
+        for named in re.findall(r"(?m)^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[ \t]+import|import[ \t]+([A-Za-z_]\w*))", files[relative]):
+            sibling = HELPER.parent / f"{named[0] or named[1]}.py"
+            if sibling.is_file():
+                todo.append(sibling)
+    return tuple(sorted(files.items()))
+
+
+def write_router_helper(repo: Path) -> None:
+    for relative, text in router_helper_files():
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+
+def patch_process_runs(target, fake):
+    """Replaces how `target`, a scripts/ci module, starts a process with `fake` (subprocess.run's arguments and
+    CompletedProcess). cmux-infra's copy, laid over scripts/ci in CI and on the fleet, starts them with
+    ci_process_tree.run_bounded; cmux's own copy with subprocess.run. A patch of only one seam let the other
+    run the real command."""
+    if hasattr(target, "run_bounded"):
+        return patch.object(target, "run_bounded", fake)
+    return patch.object(target.subprocess, "run", fake)
+
+
+def fake_gh(admission, reply=None, **mock):
+    """Stands in for every `gh` find_admitted_build.py runs, so no test needs the gh binary (the fleet has none)
+    and none reaches GitHub. reply(command, timeout) returns gh's stdout or raises; `mock` sets the Mock (e.g.
+    side_effect=FileNotFoundError("gh")). The patch's Mock records each call's arguments."""
+    from unittest.mock import MagicMock
+    request = MagicMock(**mock)
+    if reply is not None:
+        request.side_effect = lambda command, **kwargs: reply(command, kwargs.get("timeout"))
+    elif "side_effect" not in mock:
+        request.return_value = "{}"
+    if hasattr(admission, "run_bounded"):
+        def run(command, **kwargs):
+            return subprocess.CompletedProcess(command, 0, stdout=request(command, **kwargs))
+        bounded = MagicMock(side_effect=run)
+        return _FakeGh(patch.object(admission, "run_bounded", bounded), request)
+    return _FakeGh(patch.object(admission.subprocess, "check_output", request), request)
+
+
+class _FakeGh:
+    def __init__(self, patcher, request):
+        self.patcher, self.request = patcher, request
+
+    def __enter__(self):
+        self.patcher.__enter__()
+        return self.request
+
+    def __exit__(self, *exc):
+        return self.patcher.__exit__(*exc)
 WEB_VALIDATION_WORKFLOW = ROOT / ".github" / "workflows" / "web-validation.yml"
 BROWSER_WORKFLOW = ROOT / ".github" / "workflows" / "cmux-browser.yml"
 REMOTE_DAEMON_WORKFLOW = ROOT / ".github" / "workflows" / "remote-daemon.yml"
@@ -169,12 +237,16 @@ def test_the_router_keeps_guard_references_linux_only() -> None:
     assert module.job_is_plainly_linux(router)
     references = module.macos_job_test_references("\njobs:\n  " + router)
     assert references is not None and references[0] == frozenset(), references
-    # One cmux-fleet-linux-x64-light label, no placement job (hq decisions/junctions.md 2026-11-20); a Mac label or a
-    # needs expression in its place is no longer plainly Linux.
-    assert "'cmux-fleet-linux-x64-light'" in router, router
+    # One owned Linux label for the events no Ubuntu or secret label takes (it was cmux-fleet-linux-x64-light,
+    # now cmux-linux), no placement job (hq decisions/junctions.md 2026-11-20); a Mac label or a needs expression
+    # in its place is no longer plainly Linux.
+    runs_on = re.search(r"(?m)^    runs-on: (.*)$", router)
+    assert runs_on, router
+    fallback = re.search(r"\|\| ('[\w.-]+') \}\}", runs_on.group(1))
+    assert fallback and "linux" in fallback.group(1), runs_on.group(1)
     for unknown in (
-        router.replace("'cmux-fleet-linux-x64-light'", "'macos-26'"),
-        router.replace("'cmux-fleet-linux-x64-light'", "needs.place.outputs.runner"),
+        router.replace(runs_on.group(0), runs_on.group(0).replace(fallback.group(0), "|| 'macos-26' }}")),
+        router.replace(runs_on.group(0), runs_on.group(0).replace(fallback.group(0), "|| needs.place.outputs.runner }}")),
     ):
         assert unknown != router
         assert not module.job_is_plainly_linux(unknown), unknown
@@ -1839,9 +1911,7 @@ def run_detect_step_for_ci_workflow_edit(base: str, head: str) -> tuple[subproce
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.email", "ci@example.test"], cwd=repo, check=True)
         subprocess.run(["git", "config", "user.name", "CI Test"], cwd=repo, check=True)
-        helper_copy = repo / "scripts" / "ci" / "detect_ci_change_areas.py"
-        helper_copy.parent.mkdir(parents=True, exist_ok=True)
-        helper_copy.write_text(HELPER.read_text(encoding="utf-8"), encoding="utf-8")
+        write_router_helper(repo)
         workflow = repo / ".github" / "workflows" / "ci.yml"
         workflow.parent.mkdir(parents=True, exist_ok=True)
         workflow.write_text(base, encoding="utf-8")
@@ -2281,9 +2351,7 @@ def run_detect_step_for_paths(
         subprocess.run(["git", "init", "-q"], cwd=repo, env=git_env, check=True)
         subprocess.run(["git", "config", "user.email", "ci@example.test"], cwd=repo, env=git_env, check=True)
         subprocess.run(["git", "config", "user.name", "CI Test"], cwd=repo, env=git_env, check=True)
-        helper_copy = repo / "scripts" / "ci" / "detect_ci_change_areas.py"
-        helper_copy.parent.mkdir(parents=True, exist_ok=True)
-        helper_copy.write_text(HELPER.read_text(encoding="utf-8"), encoding="utf-8")
+        write_router_helper(repo)
         for support in (
             CI_WORKFLOW,
             GUARD_WORKFLOW,
@@ -2637,7 +2705,7 @@ def test_the_helper_walk_searches_each_token_once_and_ends_by_its_budget() -> No
         return real_run(cmd, *args, **kwargs)
 
     expected = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
-    with patch.object(module.subprocess, "run", counting_run), module._helper_walk_scope():
+    with patch_process_runs(module, counting_run), module._helper_walk_scope():
         first = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
         once = len(searched)
         again = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
@@ -2730,7 +2798,7 @@ def test_a_search_started_inside_the_budget_ends_at_it() -> None:
             raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 0)
         return real_run(cmd, *args, **kwargs)
 
-    with patch.object(module.subprocess, "run", slow_grep), module._helper_walk_scope():
+    with patch_process_runs(module, slow_grep), module._helper_walk_scope():
         assert module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES) is None
     assert timeouts and all(t is not None and 0 <= t <= module._helper_walk_budget_s() for t in timeouts), timeouts
 
@@ -2754,12 +2822,19 @@ def test_helper_a_test_only_unrouted_workflows_run_names_reaches_no_lane() -> No
         "tests/test-execution.toml": 'version = 1\n[[test]]\npath = "tests/test_unrouted.py"\nlane = "macos-shell"\n',
     }
     assert helper_areas(macos_lane) is None
-    # A test a routed job names, or that something else runs, still fails open.
-    run_by_a_script = {**unrouted_test, "scripts/run-it.sh": "python3 tests/test_unrouted.py\n"}
+    # A test a routed job names, or that something else runs, still fails open. The script has a caller
+    # of no known role (a Makefile): a script nothing in the tree runs is a runner people start by hand,
+    # a dead end like the unrouted workflow.
+    run_by_a_script = {
+        **unrouted_test,
+        "scripts/run-it.sh": "python3 tests/test_unrouted.py\n",
+        "Makefile": "test:\n\tbash scripts/run-it.sh\n",
+    }
     assert helper_areas(run_by_a_script) is None
     run_by_a_python_script = {
         **unrouted_test,
         "scripts/run_it.py": 'import subprocess\nsubprocess.run(["python3", "tests/test_unrouted.py"])\n',
+        "Makefile": "test:\n\tpython3 scripts/run_it.py\n",
     }
     assert helper_areas(run_by_a_python_script) is None
     # A scripts/ Python file that names the test only in a comment or docstring
@@ -3017,9 +3092,7 @@ def run_detect_step_on_shallow_synthetic_merge(*, stale_event_base: bool) -> tup
         subprocess.run(["git", "config", "user.email", "ci@example.test"], cwd=source, check=True)
         subprocess.run(["git", "config", "user.name", "CI Test"], cwd=source, check=True)
 
-        helper_copy = source / "scripts" / "ci" / "detect_ci_change_areas.py"
-        helper_copy.parent.mkdir(parents=True)
-        helper_copy.write_text(HELPER.read_text(encoding="utf-8"), encoding="utf-8")
+        write_router_helper(source)
         (source / "common.txt").write_text("common\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=source, check=True)
         subprocess.run(["git", "commit", "-q", "-m", "common"], cwd=source, check=True)
@@ -4776,7 +4849,7 @@ def test_admission_api_limits_each_request_to_the_remaining_budget() -> None:
 
     for remaining, expected in ((30, 10), (3, 3)):
         with patch.object(admission.time, "monotonic", return_value=100), \
-                patch.object(admission.subprocess, "check_output", return_value="{}") as request:
+                fake_gh(admission) as request:
             assert admission.gh_api("example", deadline=100 + remaining) == {}
             assert request.call_args.kwargs["timeout"] == expected
 
@@ -4786,7 +4859,7 @@ def test_admission_api_never_starts_after_the_overall_deadline() -> None:
     admission = admission_helper()
 
     with patch.object(admission.time, "monotonic", return_value=100), \
-            patch.object(admission.subprocess, "check_output") as request:
+            fake_gh(admission) as request:
         try:
             admission.gh_api("example", deadline=100)
         except TimeoutError:
@@ -4801,7 +4874,7 @@ def test_admission_api_discards_a_response_arriving_after_the_deadline() -> None
     admission = admission_helper()
 
     with patch.object(admission.time, "monotonic", side_effect=[100, 130]), \
-            patch.object(admission.subprocess, "check_output", return_value="{}"):
+            fake_gh(admission):
         try:
             admission.gh_api("example", deadline=130)
         except TimeoutError:
@@ -4817,7 +4890,7 @@ def test_admission_lookup_timeout_or_missing_cli_falls_back_to_compiling() -> No
     for error in (subprocess.TimeoutExpired(["gh", "api"], 10), FileNotFoundError("gh")):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "output"
-            with patch.object(admission.subprocess, "check_output", side_effect=error):
+            with fake_gh(admission, side_effect=error):
                 result = admission.main([
                     "--repository", "manaflow-ai/cmux", "--branch", "feature",
                     "--fingerprint", "abc", "--current-run-id", "9",
@@ -4838,7 +4911,7 @@ def test_admission_lookup_shares_one_deadline_across_successive_requests() -> No
     clock = [100.0]
     budgets = []
 
-    def request(command, *, text, timeout):
+    def request(command, timeout):
         budgets.append(timeout)
         if timeout < 9:
             clock[0] += timeout
@@ -4849,7 +4922,7 @@ def test_admission_lookup_shares_one_deadline_across_successive_requests() -> No
     with tempfile.TemporaryDirectory() as temporary:
         output = Path(temporary) / "output"
         with patch.object(admission.time, "monotonic", side_effect=lambda: clock[0]), \
-                patch.object(admission.subprocess, "check_output", side_effect=request):
+                fake_gh(admission, request):
             assert admission.main([
                 "--repository", "manaflow-ai/cmux", "--branch", "feature",
                 "--fingerprint", "abc", "--current-run-id", "9",
@@ -6428,7 +6501,30 @@ def test_the_helper_walk_widens_a_narrow_sparse_checkout_before_it_searches() ->
     module._tree_is_complete.cache_clear()
 
 
+def _share_the_tree_index() -> None:
+    """Builds this repository's name index once, before the tests fork, and answers every classification of
+    this tree from it. The detector keeps an index only for a clean worktree; the fleet and CI lay cmux-infra's
+    scripts/ci over the checkout, so the tree reads dirty and each of ~100 tests that classify real paths
+    rebuilt it (661 test-seconds a run, mostly these reads, in forked workers that start cold). The tree does
+    not change during the run; a test's own fixture repository still builds its own."""
+    build = getattr(module, "_build_name_index", None)
+    if build is None:
+        return
+    index = build(str(ROOT))
+    if index is None:
+        return
+    unshared = module._name_index
+
+    def shared(root: str):
+        if root == str(ROOT) and module._naming_cache is not None:
+            return index
+        return unshared(root)
+
+    module._name_index = shared
+
+
 def _main() -> int:
+    _share_the_tree_index()
     names = sorted(name for name, value in globals().items() if name.startswith("test_") and callable(value))
     # Most of these tests wait on git and the router in subprocesses, so they
     # overlap well. Each runs in its own forked worker: a test that patches
@@ -6511,14 +6607,8 @@ def test_helper_walk_reads_asserted_paths_comments_and_same_named_functions_as_n
     source = (ROOT / "scripts/ci/detect_ci_change_areas.py").read_text(encoding="utf-8")
     assert "module_tokens.add(Path(referrer).stem)" in source
     assert 'if not _names(text, f"{token}.py")' in source
-    assert "_shell_runner_names(root, namer, test) is False" in source
-
-
-if __name__ == "__main__":
-    if _main() == 0:
-        print("PASS: CI change area filter")
-    else:
-        sys.exit(1)
+    # cmux-infra's copy (laid over scripts/ci in CI) moved this check into _cites_only_in_comments(root, runner, test).
+    assert re.search(r"_shell_runner_names\(root, \w+, test\) is False", source)
 
 
 def test_helper_walk_reads_registry_reasons_and_base_red_excuse_strings_as_prose() -> None:
@@ -6556,8 +6646,12 @@ def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table()
     assert module.referrer_role("ci/steps.toml") == "workflow"
     # One step of that table per file (scripts/ci/ci_steps.py ENTRIES); only that exact shape.
     assert module.referrer_role("ci/steps.d/acpmux-skew-matrix.toml") == "workflow"
-    assert module.referrer_role("ci/steps.d/nested/x.toml") is None
-    assert module.referrer_role("ci/steps.d/x.json") is None
+    # Any other shape is not a step. A detector that reads every other ci/ table as data
+    # (ci/required-checks.toml) reads these as data too; an older one cannot place them.
+    other_ci_table = module.referrer_role("ci/required-checks.toml")
+    assert other_ci_table in ("data", None)
+    assert module.referrer_role("ci/steps.d/nested/x.toml") == other_ci_table
+    assert module.referrer_role("ci/steps.d/x.json") == other_ci_table
     text = "// runs scripts/x.sh\n/* scripts/y.sh */\nconst u = 'https://e.com/z';\n"
     stripped = module._without_slash_comments(text)
     assert "x.sh" not in stripped and "y.sh" not in stripped
@@ -6568,3 +6662,11 @@ def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table()
         (root / "real.sh").write_text("#!/bin/sh\npython3 helper.py\n")
         assert module._shell_runner_names(root, "run.sh", "helper.py") is False
         assert module._shell_runner_names(root, "real.sh", "helper.py") is True
+
+
+# Last: _main() collects only the tests defined above it (two below it never ran until this moved here).
+if __name__ == "__main__":
+    if _main() == 0:
+        print("PASS: CI change area filter")
+    else:
+        sys.exit(1)

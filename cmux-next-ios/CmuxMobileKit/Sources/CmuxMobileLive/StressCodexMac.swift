@@ -58,6 +58,8 @@ public actor StressCodexMac {
         var sizes: [Int] = []
         /// Turns this chat ran live (a fixed-seed run names them by this count).
         var liveTurns = 0
+        /// Turns in `records` (`turn_started`): the row's `turnCount`, as acpmux lists a chat.
+        var turnsBegun = 0
     }
 
     /// Whether opened chats run turns by themselves (`CMUX_MOBILE_STRESS_STREAM`).
@@ -77,6 +79,12 @@ public actor StressCodexMac {
         /// scroll bench's `giantstream` pass: what showing more of an answer costs as its last
         /// block grows).
         case giant
+        /// One answer of about 4,000 words (`4k`): eight sections of one shape and a long paragraph
+        /// between them, three words at a time at about 75 words a second (the chat scroll bench's
+        /// `stream4k` passes: what a streamed delta costs as the answer grows).
+        case fourK
+        /// The same answer 2,000 characters at a time, one delta every 0.4 s (`4kburst`).
+        case fourKBurst
 
         public init(environment value: String?) {
             switch value {
@@ -84,6 +92,8 @@ public actor StressCodexMac {
             case "1", "on": self = .continuous
             case "long": self = .long
             case "giant": self = .giant
+            case "4k": self = .fourK
+            case "4kburst": self = .fourKBurst
             default: self = .normal
             }
         }
@@ -105,12 +115,30 @@ public actor StressCodexMac {
     /// The folder the recorded turns worked in: each chat's own folder takes its place.
     let recordedCwd: String
     private let speed: Double
+    /// `CMUX_MOBILE_STRESS_RICH`: `1` or `hosted` (see `StressRichMarkdown`); unset: the recorded turns alone.
+    private static let richMode: String? = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_RICH"].flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
     private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
+    /// `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn of a chat's history has a message steered into
+    /// it (a second `user_message` under another prompt id, the row a phone's first-show check
+    /// measured 4 to 40 times too tall, 2026-12-07 to 12-10). 0: none, as the recorded turns have none.
+    private static let steerEvery = max(0, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0)
+    /// `CMUX_MOBILE_STRESS_STEER_TWICE=1`: a turn with a steered message has a second one, after
+    /// its fourth record (a phone's chats: one cell in six is a SwiftUI row).
+    private static let steersTwice = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER_TWICE"] == "1"
+    private static let steerTexts = [
+        "Also keep the terminal's scroll position.",
+        "Before you change the dialer, check whether the retry timer already backs off, and say which file owns it.",
+        "One more thing: the reconnect banner should not flash when the link comes back in under a second. Keep the old copy.",
+        "Start the backoff at 250 ms.",
+    ]
     /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
     private let history: Int?
     /// `CMUX_MOBILE_STRESS_PAGE_MS=N`: a read of older records (one with a `beforeSeq`) is answered N ms
     /// late, as a Mac far away answers it. The chat's opening read is not.
     private let pageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_MS"].flatMap(Int.init) ?? 0
+    /// `CMUX_MOBILE_STRESS_FIRST_PAGE_MS=N`: a read from the chat's start (an `afterSeq` and no `beforeSeq`:
+    /// the chat's first page, and the reads forward from it) is answered N ms late.
+    private let firstPageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_FIRST_PAGE_MS"].flatMap(Int.init) ?? 0
     private var stream: Stream
     /// A set history is a fixed-seed run: the same ids, times and pauses each launch.
     private var fixed: Bool { history != nil }
@@ -235,8 +263,9 @@ public actor StressCodexMac {
             if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
             let page = self.page(sessionID, params)
             let result = JSONValue.object(["events": .array(page.events), "hasMore": .bool(page.hasMore)])
-            if pageDelayMs > 0, params["beforeSeq"]?.numberValue != nil {
-                let wait = pageDelayMs
+            let forward = params["afterSeq"]?.numberValue != nil && params["beforeSeq"]?.numberValue == nil
+            if (pageDelayMs > 0 && params["beforeSeq"]?.numberValue != nil) || (firstPageDelayMs > 0 && forward) {
+                let wait = forward ? firstPageDelayMs : pageDelayMs
                 Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(wait))
                     await self?.reply(id, result)
@@ -339,9 +368,12 @@ public actor StressCodexMac {
         guard sessions[sessionID] != nil, sessions[sessionID]?.auto == nil, stream != .off else { return }
         let speed = self.speed
         let continuous = stream != .normal
+        // `CMUX_MOBILE_STRESS_STREAM_FIRST_MS=N`: the first of them begins that long after the chat opens (600 by default).
+        var first = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STREAM_FIRST_MS"].flatMap(Double.init).map { $0 / 1000 }
         sessions[sessionID]?.auto = Task { [weak self] in
             while !Task.isCancelled {
-                let wait = continuous ? 0.6 : Double.random(in: 4...12) / speed
+                let wait = continuous ? first ?? 0.6 : Double.random(in: 4...12) / speed
+                first = nil
                 do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                 await self?.autoTurn(sessionID)
             }
@@ -357,6 +389,11 @@ public actor StressCodexMac {
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
             return
         }
+        if stream == .fourK || stream == .fourKBurst {
+            let turn = Self.fourKAnswer(burst: stream == .fourKBurst)
+            start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
+            return
+        }
         let pool = stream == .continuous ? turns.filter { !$0.asks } : turns
         guard !pool.isEmpty else { return }
         let turn = pool[rng.below(pool.count)]
@@ -366,6 +403,13 @@ public actor StressCodexMac {
     private func startNext(_ sessionID: String) {
         guard sessions[sessionID]?.turn == nil, let next = sessions[sessionID]?.queue.first, !turns.isEmpty else { return }
         sessions[sessionID]?.queue.removeFirst()
+        // The scroll bench's own message names its turn (`bench:7 ...`: the recorded turn 7; `bench:4k ...`:
+        // the 4,000-word answer), so each run answers with the same one.
+        if next.text.hasPrefix("bench:") {
+            let name = next.text.dropFirst(6).prefix { !$0.isWhitespace }
+            let turn = name == "4k" ? Self.fourKAnswer(burst: false) : turns[(Int(name) ?? 0) % turns.count]
+            return start(turn, text: next.text, promptID: next.promptID, reply: next.reply, in: sessionID)
+        }
         // A person's message gets any turn; failures are rarer than in the mock's own mix.
         var turn = turns[rng.below(turns.count)]
         if turn.result["status"]?.stringValue == "failed", rng.chance(60) { turn = turns[rng.below(turns.count)] }
@@ -521,6 +565,77 @@ public actor StressCodexMac {
                     afterAllow: nil, afterDecline: nil)
     }
 
+    /// One message of about 4,000 words: sections 1 to 4, one 640-word paragraph, sections 5 to 8.
+    /// Every section has the same shape (two paragraphs, a list, a code block, a table, a longer
+    /// paragraph), so the first tenth of the answer and the last are the same work on a shorter and
+    /// a longer answer. Three words at a time, 25 times a second (about 75 words a second);
+    /// `burst`: 2,000 characters at a time, one delta every 0.4 s.
+    ///
+    /// The prompt ends with `|` and the answer's size in UTF-8 bytes at the end of each of its ten
+    /// parts (the four sections, the paragraph's two halves, the four sections): the chat scroll
+    /// bench cuts its phases where the store has received each.
+    static func fourKAnswer(burst: Bool) -> Turn {
+        let words = ["the", "retry", "budget", "is", "**per host**,", "with", "*full jitter*", "between", "attempts;", "`frame.rs`",
+                     "costs", "five", "and", "six", "a", "turn,", "holds,", "snake_case", "stays,", "[the policy](https://example.com/retry)",
+                     "says", "~~never~~", "once", "when", "rows", "keep", "their", "place", "under"]
+        func prose(_ count: Int, from start: Int) -> String {
+            (0..<count).map { words[(start + $0 * 7) % words.count] }.joined(separator: " ")
+        }
+        func section(_ number: Int) -> String {
+            var text = "## Section \(number): what one streamed delta costs\n\n"
+            text += prose(60, from: number) + ".\n\n" + prose(50, from: number + 3) + ".\n\n"
+            for item in 1...6 { text += "- `row \(number).\(item)`: " + prose(8, from: item) + ".\n" }
+            text += "\n```swift\n"
+            for line in 1...10 {
+                text += "    let height\(line) = measure(rows[\(number * 100 + line)], width: width) // section \(number)\n"
+            }
+            text += "```\n\n| File | Before | After |\n| --- | ---: | ---: |\n"
+            for row in 1...6 { text += "| `src/store/row\(number)_\(row).rs` | \(row * 7) ms | \(row) ms |\n" }
+            return text + "\n" + prose(90, from: number + 5) + ".\n\n"
+        }
+        var text = ""
+        var marks: [Int] = []
+        for number in 1...4 {
+            text += section(number)
+            marks.append(text.utf8.count)
+        }
+        text += prose(320, from: 11) + " "
+        marks.append(text.utf8.count)
+        text += prose(320, from: 13) + ".\n\n"
+        marks.append(text.utf8.count)
+        for number in 5...8 {
+            text += section(number)
+            marks.append(text.utf8.count)
+        }
+        var records: [JSONValue] = []
+        var chunk = ""
+        var spaces = 0
+        func emit() {
+            guard !chunk.isEmpty else { return }
+            let update: JSONValue = .object([
+                "content": .object(["text": .string(chunk), "type": .string("text")]),
+                "messageId": .string("fourk_1"), "sessionUpdate": .string("agent_message_chunk"),
+            ])
+            records.append(.object([
+                "dir": .string("in"), "kind": .string("agent_message_chunk"), "pauseMs": .number(burst ? 400 : 40),
+                "msg": .object(["jsonrpc": .string("2.0"), "method": .string("session/update"),
+                                "params": .object(["sessionId": .string(""), "update": update])]),
+            ]))
+            chunk = ""
+            spaces = 0
+        }
+        for character in text {
+            chunk.append(character)
+            guard character == " " || character == "\n" else { continue }
+            spaces += 1
+            if burst ? chunk.utf8.count >= 2000 : spaces >= 3 { emit() }
+        }
+        emit()
+        let prompt = "bench: one 4,000-word answer |" + marks.map(String.init).joined(separator: ",")
+        return Turn(prompt: prompt, records: records, result: .object(["status": .string("completed")]),
+                    afterAllow: nil, afterDecline: nil)
+    }
+
     /// One message of `parts` sections streamed a word at a time: 40 a second for 8 s, then 150.
     static func longAnswer(parts: Int = 14) -> Turn {
         var text = ""
@@ -649,9 +764,40 @@ public actor StressCodexMac {
             let text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
             append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
             append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]), at: at, notify: false)
-            for record in turn.records {
+            // `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn has a message steered into it after its second record.
+            let steers = Self.steerEvery > 0 && index % Self.steerEvery == Self.steerEvery - 1
+            for (place, record) in turn.records.enumerated() {
                 at += 400
                 append(sessionID, localize(record, tag: tag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
+                if steers, place == min(1, turn.records.count - 1) {
+                    at += 200
+                    append(sessionID, "mux", "user_message", .object([
+                        "turnId": .string(turnID), "promptId": .string(turnID + "-s"), "steer": .bool(true),
+                        "text": .string(Self.steerTexts[(index / Self.steerEvery) % Self.steerTexts.count]),
+                    ]), at: at, notify: false)
+                }
+                if steers, Self.steersTwice, turn.records.count > 4, place == 3 {
+                    at += 200
+                    append(sessionID, "mux", "user_message", .object([
+                        "turnId": .string(turnID), "promptId": .string(turnID + "-s2"), "steer": .bool(true),
+                        "text": .string(Self.steerTexts[(index / Self.steerEvery + 1) % Self.steerTexts.count]),
+                    ]), at: at, notify: false)
+                }
+            }
+            // `CMUX_MOBILE_STRESS_RICH` (`1`, or `hosted` for display math too): one more answer with the
+            // markdown a real chat holds (`StressRichMarkdown`), so the list has the rows a real chat has.
+            if let rich = Self.richMode {
+                at += 400
+                let message = StressRichMarkdown.message(index: chat &* 100_003 &+ index, hosted: rich == "hosted")
+                let update: JSONValue = .object([
+                    "content": .object(["text": .string(message), "type": .string("text")]),
+                    "messageId": .string("\(tag)-rich-\(sessionID)"), "sessionUpdate": .string("agent_message_chunk"),
+                ])
+                let msg: JSONValue = .object([
+                    "jsonrpc": .string("2.0"), "method": .string("session/update"),
+                    "params": .object(["sessionId": .string(sessionID), "update": update]),
+                ])
+                append(sessionID, "in", "agent_message_chunk", msg, at: at, notify: false)
             }
             append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
             at += 600_000
@@ -673,6 +819,7 @@ public actor StressCodexMac {
         fields["at"] = .number(at ?? Date().timeIntervalSince1970 * 1000)
         let stamped = JSONValue.object(fields)
         session.records.append(stamped)
+        if fields["kind"]?.stringValue == "turn_started" { session.turnsBegun += 1 }
         // As acpmux sizes a record in a page (`record_bytes`: its JSON and the reply's share).
         session.sizes.append(((try? JSONEncoder().encode(stamped))?.count ?? 0) + 120)
         session.updatedAt = at ?? Date().timeIntervalSince1970 * 1000
@@ -709,6 +856,8 @@ public actor StressCodexMac {
             "cwd": .string(session.cwd), "status": .string(session.status),
             "pendingPermissions": .number(session.ask == nil ? 0 : 1), "lastSeq": .number(Double(session.seq)),
             "updatedAt": .number(session.updatedAt),
+            // The history is written at the first attach (`writeHistory`): until then, the turns it will have.
+            "turnCount": .number(Double(session.records.isEmpty ? (history ?? 2) : session.turnsBegun)),
         ]
         if !session.title.isEmpty {
             fields["title"] = .string(session.title)
@@ -782,6 +931,9 @@ public enum StressCodexLink {
 
     /// The seeded chats open on the stress Mac now (a launch that opens one by itself waits for this).
     public static var isReady: Bool { hub != nil }
+    /// The stress Mac's chats are listed in the hub (its first `_acpmux/watch` was answered), as they
+    /// are by the time a person opens one from the Workspaces list.
+    public static var isListed: Bool { hub?.isReady == true }
 
     /// Once at launch, before any seed (DEBUG and Demo builds). The stress Mac, and the decoding of its
     /// recorded turns (``StressCodexTurns``), wait for the first seed: decoded here, on the main thread,
@@ -798,7 +950,10 @@ public enum StressCodexLink {
             let on = note.userInfo?["on"] as? Bool ?? false
             let long = note.userInfo?["long"] as? Bool ?? false
             let giant = note.userInfo?["giant"] as? Bool ?? false
-            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? (giant ? .giant : long ? .long : .continuous) : .off) }
+            let fourK = note.userInfo?["fourk"] as? Bool ?? false
+            let burst = note.userInfo?["burst"] as? Bool ?? false
+            let kind: StressCodexMac.Stream = fourK ? (burst ? .fourKBurst : .fourK) : giant ? .giant : long ? .long : .continuous
+            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? kind : .off) }
         }
         makeMac = {
             StressCodexMac.recorded(speed: speed, history: history, stream: stream) { tabID, activity in

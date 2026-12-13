@@ -27,10 +27,13 @@ import XCTest
 ///
 /// Chief's message box and New Message's (one `ConversationComposerView`) showed the same curve on
 /// iOS 26.5: fill 19 and rim 46-47 at one line, 28 and 58-60 at three, 16 and 54-55 from about nine
-/// on, and the first test read only 1, 3, 6 and 16 lines against the loose drift. Both fields now
-/// draw the one-line look over a dark background on iOS 26 (`ComposerFieldSurfaceView`), and their
-/// tests read every line too, each edge within `steadyDrift`; over a light background they keep the
-/// system's glass, judged within `lightGlassDrift`.
+/// on, and the first test read only 1, 3, 6 and 16 lines against the loose drift. Over a dark
+/// background on iOS 26 both fields are the system's glass up to two lines, where it keeps the
+/// one-line look by itself (40 and 60 pt: fill 19, sides 47, top 41, bottom 47), and draw that look
+/// from three lines on (`ComposerFieldSurfaceView`, `ConversationComposerBacking`); their tests read
+/// every line, each edge within `steadyDrift` of its own surface's first reading, and the drawn
+/// field within `steadyDrift` of the glass on its fill, side and bottom and `swapTopDrift` on its
+/// top. Over a light background they keep the system's glass, judged within `lightGlassDrift`.
 final class ComposerTallRimUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -45,6 +48,14 @@ final class ComposerTallRimUITests: XCTestCase {
     /// The terminal field's drift at any height, edge by edge (`judgeSteady`). Its glass moved the
     /// rim by 7 to 14 over the demo's black backing (68 against 56 over a 27 gray, Aziz's).
     static let steadyDrift: Double = 4
+    /// The conversation field's top edge between its two surfaces: the system's glass reads 41 there
+    /// at one and two lines and the drawn rim 47 (iOS 26.5, over black).
+    static let swapTopDrift: Double = 8
+    /// The tallest conversation field that is the system's glass on iOS 26 over a dark background
+    /// (`ConversationComposerBacking.steadyGlassHeight`, 64 pt; the text view read here reaches a few
+    /// points past the field): two lines are 60 pt, three 80. At the largest text size one line is
+    /// taller than this, so the field is drawn at every height there.
+    static let glassHeight: CGFloat = 68
     /// Over a light theme the field keeps the system's glass, which there reads fill 251 and rim 254
     /// at one line and moves by up to 6 as it grows (fill 248, rims 245-249 at four to six lines,
     /// iOS 26.5): a change of 2% on a near-white field, the glass's own.
@@ -305,16 +316,20 @@ final class ComposerTallRimUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1.5)
             read("18-max-kbd-down")
         }
-        // iOS 26: over a dark background the field draws the one-line look at every height
-        // (`ComposerFieldSurface`); over a light one it keeps the system's glass, which barely moves
-        // there. iOS 27 keeps the system's glass: its fill and rim stay near the one-line field's.
+        // iOS 26: over a dark background the field is the system's glass up to two lines and draws
+        // the one-line look from three (`ComposerFieldSurfaceView`); over a light one it keeps the
+        // system's glass, which barely moves there. iOS 27 keeps the system's glass: its fill and rim
+        // stay near the one-line field's.
         if #available(iOS 27.0, *) {
             judge(readings, surface: surface, look: look)
         } else {
             // The "+" beside the field is real glass at 40 pt; New Message's list runs under it, so it
             // takes the rows' light (rim 63 at one line, 57-60 after): judged as the glass's own.
-            judgeSteady(readings, surface: surface, look: look, drift: lightBacking ? Self.lightGlassDrift : Self.steadyDrift,
-                        circleDrift: newMessage ? Self.circleDrift : nil)
+            if lightBacking {
+                judgeSteady(readings, surface: surface, look: look, drift: Self.lightGlassDrift, circleDrift: newMessage ? Self.circleDrift : nil)
+            } else {
+                judgeTwoSurfaces(readings, surface: surface, look: look, circleDrift: newMessage ? Self.circleDrift : nil)
+            }
             if lightBacking {
                 for reading in readings {
                     XCTAssertGreaterThanOrEqual(reading.fill, 200, "\(surface) \(look) \(reading.state): over the light background the field is the light glass, fill \(Int(reading.fill))")
@@ -369,6 +384,49 @@ final class ComposerTallRimUITests: XCTestCase {
             }
             if let rim = reading.circleRim, let base = one.circleRim {
                 XCTAssertLessThanOrEqual(abs(rim - base), circleDrift ?? drift,
+                                         "\(place): the circle beside the field, rim \(Int(rim)) against \(Int(base)) at one line")
+            }
+        }
+    }
+
+    /// The conversation's field over a dark background on iOS 26: the system's glass up to two lines,
+    /// its own drawn surface from three. Each state within `steadyDrift` of the first state of its own
+    /// surface, edge by edge, and the first drawn state against the one-line glass: fill, side and
+    /// bottom within `steadyDrift`, the top edge within `swapTopDrift`.
+    private func judgeTwoSurfaces(_ readings: [Reading], surface: String, look: String, circleDrift: Double? = nil) {
+        guard let one = readings.first(where: { $0.state == "1-line" }) else {
+            XCTFail("\(surface) \(look): no one-line reading")
+            return
+        }
+        guard one.height <= Self.glassHeight else {
+            // One line is already past the glass's steady height: one drawn surface throughout.
+            judgeSteady(readings, surface: surface, look: look, circleDrift: circleDrift)
+            return
+        }
+        let glass = readings.filter { $0.height <= Self.glassHeight }, drawn = readings.filter { $0.height > Self.glassHeight }
+        judgeSteady(glass, surface: surface, look: look, circleDrift: circleDrift)
+        guard let first = drawn.first else {
+            XCTFail("\(surface) \(look): no reading of a draft taller than two lines")
+            return
+        }
+        let place = "\(surface) \(look) \(first.state) (\(Int(first.height)) pt), the drawn field against the one-line glass"
+        XCTAssertLessThanOrEqual(abs(first.fill - one.fill), Self.steadyDrift, "\(place): fill \(Int(first.fill)) against \(Int(one.fill))")
+        for (edge, rim) in first.rims {
+            let base = one.rims[edge] ?? 0
+            XCTAssertLessThanOrEqual(abs(rim - base), edge == "top" ? Self.swapTopDrift : Self.steadyDrift,
+                                     "\(place): the \(edge) rim \(Int(rim)) against \(Int(base))")
+        }
+        for reading in drawn.dropFirst() {
+            let place = "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt)"
+            XCTAssertLessThanOrEqual(abs(reading.fill - first.fill), Self.steadyDrift,
+                                     "\(place): the field's fill \(Int(reading.fill)) against \(Int(first.fill)) at \(first.state)")
+            for (edge, rim) in reading.rims {
+                let base = first.rims[edge] ?? rim
+                XCTAssertLessThanOrEqual(abs(rim - base), Self.steadyDrift,
+                                         "\(place): the \(edge) rim \(Int(rim)) against \(Int(base)) at \(first.state)")
+            }
+            if let rim = reading.circleRim, let base = one.circleRim {
+                XCTAssertLessThanOrEqual(abs(rim - base), circleDrift ?? Self.steadyDrift,
                                          "\(place): the circle beside the field, rim \(Int(rim)) against \(Int(base)) at one line")
             }
         }

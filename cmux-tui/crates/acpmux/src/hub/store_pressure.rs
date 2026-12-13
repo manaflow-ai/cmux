@@ -19,6 +19,15 @@
 //! 2. when pressure rises, cold-archives closed chats oldest first (`store/cold.rs`: one zstd
 //!    file, rehydrated byte for byte on the next read), with a cooldown between attempts.
 //!
+//! A wake (every chat that closes wakes the worker) costs one `statvfs`, no walk, while the store is
+//! clearly under its cap ([`Hub::relieve_store_pressure`]): the last walk, at most [`CHECK_EVERY`]
+//! old, plus what the disk filled since, estimates the store (capped by the disk's used bytes when
+//! those are under the relief line). It is an upper bound unless other files on the disk shrank
+//! since the walk; the walk every [`CHECK_EVERY`] puts that right. Only an estimate over the cap,
+//! or no walk in [`CHECK_EVERY`], walks again. Before (NIGHTLY 4619889819901, 2026-11-28), each
+//! measurement walked the whole store: a daemon taking over 646 chats spent most of a core walking
+//! 20 000 files.
+//!
 //! Nothing is deleted: every chat still opens, lists and resumes. Open and idle chats are never
 //! touched. It stops when the store is back under [`RELIEF`] of its cap and the disk has the
 //! floor plus [`MARGIN_PERCENT`] free (no pass every check at the edge), or when no chat is left
@@ -43,6 +52,15 @@ pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::fro
 const ARCHIVE_RISE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// A losing or failed archive can already have scanned the whole log for its preview.
 const ARCHIVE_RETRY_GAP: Duration = Duration::from_secs(15 * 60);
+
+/// The store pressure check's last walk of the sessions folder.
+#[derive(Debug, Default)]
+pub(crate) struct Memo {
+    /// The last walk: when, its bytes, and the disk's free bytes then.
+    pub(super) walk: Option<(std::time::Instant, u64, u64)>,
+    /// Walks of the sessions folder, for tests.
+    pub(super) walks: u64,
+}
 
 /// The store's size and its disk's room, measured once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,8 +320,37 @@ impl Hub {
     pub(super) fn store_pressure(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
         let root = self.store_root()?;
         let mut pressure = self.store_space(store, None)?;
-        pressure.store_bytes = pressure.cap.map(|_| dir_bytes(&root));
+        pressure.store_bytes = pressure.cap.map(|_| {
+            let bytes = dir_bytes(&root);
+            let mut memo = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner());
+            memo.walk = Some((std::time::Instant::now(), bytes, pressure.free));
+            memo.walks += 1;
+            bytes
+        });
         Some(pressure)
+    }
+
+    /// A wake's measure (module docs): one `statvfs`, and the store's bytes estimated with no walk
+    /// (an upper bound unless other files on the disk shrank since the walk): by the disk's used
+    /// bytes when those are under the relief line, else by the last walk (at most [`CHECK_EVERY`]
+    /// old) plus what the disk filled since. None: no store to measure, or the estimate needs a
+    /// walk (none recent, or it is over the cap).
+    fn store_pressure_bound(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
+        let mut space = self.store_space(store, None)?;
+        let Some(cap) = space.cap else { return Some(space) };
+        let used = space.total.saturating_sub(space.free);
+        let walked = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).walk;
+        // A walk at least every CHECK_EVERY, whatever the bound: on a compressing filesystem
+        // (btrfs zstd, ZFS lz4) or with clones the store's logical bytes can pass the disk's
+        // used bytes.
+        let (_, bytes, free) = walked.filter(|w| w.0.elapsed() < CHECK_EVERY)?;
+        let grown = bytes.saturating_add(free.saturating_sub(space.free));
+        let bound = if used <= cap / 10 * RELIEF { grown.min(used) } else { grown };
+        if bound > cap {
+            return None;
+        }
+        space.store_bytes = Some(bound);
+        Some(space)
     }
 
     /// The disk's room now (one `statvfs`) with `store_bytes` as given: no walk.
@@ -331,6 +378,15 @@ impl Hub {
         store: &crate::config::StoreConfig,
         archive: &mut ArchivePressure,
     ) -> Option<Value> {
+        // Under its limits by a bound from the last walk: no walk (module docs). A bound over
+        // the real bytes that is still under the cap leaves no excess, as a walk would.
+        if let Some(bound) = self.store_pressure_bound(store)
+            && !bound.over()
+        {
+            archive.expire_attempts(Instant::now());
+            archive.observe(bound, false);
+            return None;
+        }
         let before = self.store_pressure(store)?;
         archive.expire_attempts(Instant::now());
         archive.observe(before, false);
