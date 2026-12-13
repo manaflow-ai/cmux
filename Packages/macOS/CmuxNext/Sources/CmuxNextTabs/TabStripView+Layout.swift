@@ -47,13 +47,13 @@ extension TabStripView {
             closingModeWidth: closingModeWidth,
             fullWidthTab: model.showsSelectedFullWidth ? model.selectedID : nil
         )
-        // A new tab (Cmd-T, +, a script's tab) with `ui.animations.newTab` off is there at once, at its
+        // A new tab (Cmd-T, +, a script's tab) with `ui.animations.newTab` off or in a run (`TabOpenBurst`) is there at once, at its
         // slot and full width, and the tabs make room for it in the same frame. A drag or a torn-out
         // tab's drop keeps every move in flight as it was.
-        let insertsAtOnce = !added.isEmpty && drag == nil && pendingDrop == nil && !grows
+        let insertsAtOnce = !added.isEmpty && drag == nil && pendingDrop == nil && (!grows || TabOpenBurst.landsInRun(self, animated: animated))
         // An opening tab's start is placed with the scroll as it was, so the scroll's change moves it as it moves its neighbours.
         let mappingBefore = scrollMapping, targets = TabStripTargets(self)
-        let move = animated && !insertsAtOnce ? stripMove(grows ? .tabOpen : token ?? .tabMove) : nil
+        let move = TabOpenBurst.note(animated && !insertsAtOnce ? stripMove(grows ? .tabOpen : token ?? .tabMove) : nil, opens: grows && !added.isEmpty, in: self)
         // The previous tab's right edge as it is on screen now (Chrome StartInsertTabAnimation reads the
         // previous tab's current bounds): a new tab opens there and slides with it to its slot, so the
         // two move in lockstep on the same tween and never overlap (the proof's open overlap and the

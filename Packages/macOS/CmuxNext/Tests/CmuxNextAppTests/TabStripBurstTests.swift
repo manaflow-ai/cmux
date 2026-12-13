@@ -319,12 +319,18 @@ import Testing
     /// The daemon answers one New Tab key in the apply that shows the next key's stand-in: the answered tab keeps its
     /// stand-in's cell and the new stand-in opens after it. It was the case that paired none (one stand-in leaving,
     /// two tabs arriving): the answered stand-in closed beside its own tab opening.
-    @Test func aStandInReplacedBesideANewStandInKeepsItsCell() throws {
+    ///
+    /// `gap`: the time between the two keys. 90 ms is a held key: the second tab comes while the first still opens, so
+    /// it lands at once (`TabOpenBurst`) and both tabs stand whole at their frames in the swap's frame. 300 ms is after
+    /// the first open rested: the answered tab does not move and the new stand-in opens narrower than it, as before.
+    @Test(arguments: [0.09, 0.3])
+    func aStandInReplacedBesideANewStandInKeepsItsCell(gap: CFTimeInterval) throws {
         try TabCloseMotionTests.withMotion(reduce: false) {
             try #require(Motion.tabs.animatesMovement, "SETUP: animation speed is off on this host")
             var run = Run(tabs: 2)
             run.open()
-            run.watch(0.09)
+            run.watch(gap)
+            let inRun = gap < Motion.tabs.duration(MotionTween.tabOpen, in: nil)
             let strip = run.strip
             let standIn = try #require(run.rig.model.tabs.last)
             let cell = try #require(strip.cells[standIn.id], "SETUP: the stand-in has no cell")
@@ -341,10 +347,19 @@ import Testing
             #expect(strip.cells[answered.id] === cell, "the answered tab got a new cell")
             let at = max(TabCloseMotionTests.latestMoveBegin(Array(strip.cells.values)) ?? now, now)
             let shows = TabCloseMotionTests.shown(cell, at: at)
-            let was = kept.shown(at: at)
-            #expect(abs(shows.x - was.x) < 1 && abs(shows.width - was.width) < 1.5, "the answered tab jumped from \(was) to \(shows) in the swap's frame")
-            let opening = TabCloseMotionTests.shown(try #require(strip.cells[next.id], "the new stand-in has no cell"), at: at)
-            #expect(opening.width < was.width, "the new stand-in shows \(opening.width) pt wide in its first frame, the tab before it \(was.width)")
+            let nextCell = try #require(strip.cells[next.id], "the new stand-in has no cell")
+            let opening = TabCloseMotionTests.shown(nextCell, at: at)
+            if inRun {
+                // A held key: no move is left in flight, and both tabs show their frames whole.
+                #expect(TabCloseMotionTests.moveKeys(strip).isEmpty, "a move is still in flight after a key in a run")
+                for (name, frame, shown) in [("the answered tab", cell.layer.frame, shows), ("the new stand-in", nextCell.layer.frame, opening)] {
+                    #expect(abs(shown.x - frame.minX) < 1 && abs(shown.width - frame.width) < 1.5, "\(name) shows \(shown), its frame is \(frame)")
+                }
+            } else {
+                let was = kept.shown(at: at)
+                #expect(abs(shows.x - was.x) < 1 && abs(shows.width - was.width) < 1.5, "the answered tab jumped from \(was) to \(shows) in the swap's frame")
+                #expect(opening.width < was.width, "the new stand-in shows \(opening.width) pt wide in its first frame, the tab before it \(was.width)")
+            }
             run.watch(Motion.tabs.duration(MotionTween.tabOpen, in: nil) + 2.0 / 120)
             #expect(run.problems.isEmpty, run.report("a stand-in swapped beside a new one"))
         }
