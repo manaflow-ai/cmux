@@ -56,7 +56,9 @@ impl Attention {
                     self.answered += 1;
                     self.wait_ms += wait;
                     self.wait_max_ms = self.wait_max_ms.max(wait);
-                    self.wait_samples.push(wait);
+                    if !question.automatic {
+                        self.wait_samples.push(wait);
+                    }
                 }
             }
             // Every failed turn writes `turn_error` (older logs only it), so
