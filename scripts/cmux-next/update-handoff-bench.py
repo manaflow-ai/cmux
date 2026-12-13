@@ -91,7 +91,9 @@ def show_scene(bench, want):
     the round had, from `debug.focus`."""
     # The app socket has no `workspace.list`: `snapshot.get` publishes the window's workspaces (ControlTopology+JSON:
     # `id` the public id action targets take, `key` the durable key debug.focus reports, screens, panes, tabs).
-    rows = [w for w in ((bench.rpc("snapshot.get", timeout=10) or {}).get("workspaces") or []) if isinstance(w, dict)]
+    # Its answer nests them under topology (drag-lag.py reads it the same way).
+    snap = bench.rpc("snapshot.get", timeout=10) or {}
+    rows = [w for w in ((snap.get("topology") or snap).get("workspaces") or []) if isinstance(w, dict)]
     def tabs(w):
         return [t for s in w.get("screens") or [] for p in s.get("panes") or [] for t in p.get("tabs") or [] if isinstance(t, dict)]
     def label(w):
