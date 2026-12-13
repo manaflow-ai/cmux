@@ -106,7 +106,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
+      - name: Make the laid scripts/ci runnable for github-token probe (RFD 0284)
         if: "inputs.mode != 'app-token'"
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -154,7 +154,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
+      - name: Make the laid scripts/ci runnable for app-token verification (RFD 0284)
         if: "inputs.mode != 'github-token'"
         working-directory: ${{ github.workspace }}
         shell: bash
