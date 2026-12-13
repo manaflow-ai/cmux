@@ -245,7 +245,7 @@ public final class MockTerminalSession: TerminalSession {
             "6 file    /Users/me/App.swift:12: warn",
             "7 punct   (see https://cmux.com/blog).",
             "8 prose   nothing to open here",
-            "9 two     https://a.io and https://b.io",
+            "9 two     https://a.test and https://b.test",
         ].joined(separator: "\r\n") + "\r\n"
     }
 

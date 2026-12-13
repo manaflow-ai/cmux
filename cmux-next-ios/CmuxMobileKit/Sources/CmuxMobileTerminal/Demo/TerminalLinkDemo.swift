@@ -34,7 +34,7 @@ enum TerminalLinkDemo {
         "file": Scenario(row: "6 file", text: "App.swift"),
         "punct": Scenario(row: "7 punct", text: "blog"),
         "prose": Scenario(row: "8 prose", text: "nothing to open here"),
-        "two-links": Scenario(row: "9 two", text: "https://a.io and https://b.io"),
+        "two-links": Scenario(row: "9 two", text: "https://a.test and https://b.test"),
     ]
 
     static func start(on page: TerminalViewController) {
