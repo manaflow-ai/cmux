@@ -4361,7 +4361,7 @@ class BaseLinuxShards(unittest.TestCase):
         coalesce = wf["jobs"]["coalesce"]
         self.assertEqual(coalesce["uses"], "./.github/workflows/base-coalesce.yml")
         self.assertEqual(coalesce["with"]["key"], "cmux-next-base-linux")
-        self.assertEqual(coalesce["with"]["hold_minutes"], 30)
+        self.assertEqual(coalesce["with"]["hold_minutes"], 20)
         self.assertIn("CMUX_NEXT_BASE_LINUX_COALESCE", coalesce["with"]["no_coalesce"])
 
         linux = wf["jobs"]["linux"]
