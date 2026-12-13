@@ -727,6 +727,24 @@ def new_ui(added: list[str], read=None, before: str = "") -> list[str]:
     return out
 
 
+def frame_failures(captures: list[dict], before: dict) -> list[str]:
+    """A change in one theme cannot excuse a duplicate in the other. Steps have no NIGHTLY counterpart."""
+    failures = []
+    after = {}
+    for cap in captures:
+        name = cap.get("name")
+        if not isinstance(name, str) or not name.startswith("after/"):
+            continue
+        frame = name.removeprefix("after/")
+        after[frame] = cap.get("sha256")
+        if cap.get("verdict") == "same":
+            failures.append(f"before/after {frame} unchanged")
+    for stage, hashes in (("before", before), ("after", after)):
+        if hashes.get("light.png") and hashes["light.png"] == hashes.get("dark.png"):
+            failures.append(f"{stage} light/dark identical")
+    return failures
+
+
 def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: list[str], pr: str | int = "N",
             off: bool = False, title: str = "") -> tuple[str, str]:
     """The (state, description) for a head. RECORDS: suite -> the newest trusted record at the head (proof_record.find)."""
@@ -740,8 +758,14 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
         return "success", f"{DECLARED_PREFIX}: {why}"[:140]
     preview = PREVIEW.format(pr=pr)
     got = [r for s in suites_for(need) if (r := records.get(s))]
-    passing = [r for r in got if r.get("verdict") == "pass"]
+    # A rerun can read a pass posted by an older engine. Check the evidence it actually recorded.
+    checked = [(r, frame_failures(r.get("captures") or [], (r.get("baseline") or {}).get("themes") or {}))
+               for r in got]
+    passing = [r for r, failures in checked if r.get("verdict") == "pass" and not failures]
     if got and not passing:
+        for _, failures in checked:
+            if failures:
+                return "failure", f"UI proof failed: {'; '.join(failures)}"[:140]
         if label := record_infra(got):
             return look_infra(label, pr)
         failed = [x["name"] for x in got[0].get("runs", []) if x.get("result") in ("fail", "error")]
@@ -954,6 +978,9 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
     receipt = json.loads(path.read_text()) if path.is_file() else {}
     plan = receipt.get("plan") or {}
     captures, baselined, changed = [], 0, 0
+    # Keep both before hashes even when a corresponding after shot is missing.
+    themes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in (out / "before/light.png", out / "before/dark.png") if p.is_file()}
     shots = sorted((out / "after").glob("*.png")) + sorted((out / "steps").glob("*.png"))
     for shot in shots:
         data = shot.read_bytes()
@@ -962,8 +989,9 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "unbaselined", "diff_ratio": None}
         if before is not None and before.is_file():
             baselined += 1
-            ratio = diff_ratio(before.read_bytes(), data)
-            same = (ratio == 0.0) if ratio is not None else (before.read_bytes() == data)
+            baseline = before.read_bytes()
+            ratio = diff_ratio(baseline, data)
+            same = (ratio == 0.0) if ratio is not None else (baseline == data)
             cap["diff_ratio"] = ratio
             cap["verdict"] = "same" if same else "changed"
             changed += 0 if same else 1
@@ -980,6 +1008,7 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
     broken, unverified = load_check(out)
+    broken.extend(frame_failures(captures, themes))
     stuck = chief_only(receipt)
     if stuck:
         broken.append(stuck)
@@ -1013,7 +1042,7 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         "pr": int(pr), "head_sha": head, "base_sha": base_sha or plan.get("base") or "", "merged_base": False,
         "selection": {"flows": [c["name"] for c in captures], "layers": plan.get("layers") or []},
         "runs": runs, "captures": captures,
-        "baseline": {"source": "nightly", "sha": (receipt.get("app") or {}).get("commit") or "",
+        "baseline": {"source": "nightly", "themes": themes, "sha": (receipt.get("app") or {}).get("commit") or "",
                      "version": (receipt.get("app") or {}).get("version") or ""},
         "visual": {"screens": len(captures), "baselined": baselined, "changed": changed, "video": video,
                    "diffed": baselined > 0},

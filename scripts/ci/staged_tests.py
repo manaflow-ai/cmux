@@ -28,7 +28,11 @@ its own test: it can only match bytes cmux-infra already merged.
       (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch stage/cmux-N,
       pushes and opens the cmux-infra pull request. That PR is the review.
   staged_tests.py promote --cmux DIR [--infra DIR]
-      Once cmux holds a staged copy's bytes (the cmux PR landed), move it over cmux/tests/X and drop the staged file.
+      Once cmux holds a staged copy's bytes (the cmux PR landed), move it over cmux/tests/X and drop every staged
+      copy of X with those bytes; other pull requests' copies of X stay.
+
+Several cmux pull requests may edit the same guarded test: cmux/staged/tests/X is the first copy and each further one
+is cmux/staged/tests/X.pr-N.staged (`stage --pr N`). A tree keeps its tests/X when it equals ANY staged copy.
 
 Detectors: cmux-infra cmux/test_staged_tests.py, cmux tests/test_ci_changed_tests_lay_copied_tests.py.
 """
@@ -39,6 +43,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,16 +58,34 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def staged_files(staged_root: Path) -> dict[str, str]:
-    """{"tests/X": sha256} for each regular file under STAGED_ROOT/tests (STAGED_ROOT is a `staged` folder)."""
+VARIANT = re.compile(r"^(?P<base>.+)\.(?P<tag>[A-Za-z0-9_-]+)\.staged$")
+
+
+def variant_path(rel: str, tag: str) -> str:
+    """A further staged copy of tests/X, next to the primary: tests/X.<tag>.staged (tag: pr-N)."""
+    return f"{rel}.{tag}.staged"
+
+
+def staged_copies(staged_root: Path) -> dict[str, dict[Path, str]]:
+    """{"tests/X": {file: sha256}} for every staged copy of each guarded test under STAGED_ROOT/tests (STAGED_ROOT is
+    a `staged` folder): the primary tests/X and any number of tests/X.<tag>.staged copies, one per cmux pull request."""
     base = staged_root / "tests"
-    out = {}
+    out: dict[str, dict[Path, str]] = {}
     if not base.is_dir():
         return out
     for p in sorted(base.rglob("*")):
         if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts:
-            out[str(Path("tests") / p.relative_to(base))] = sha256(p.read_bytes())
+            rel = str(Path("tests") / p.relative_to(base))
+            m = VARIANT.match(rel)
+            if m:
+                rel = m["base"]
+            out.setdefault(rel, {})[p] = sha256(p.read_bytes())
     return out
+
+
+def staged_files(staged_root: Path) -> dict[str, set[str]]:
+    """{"tests/X": every sha256 staged for it}."""
+    return {rel: set(c.values()) for rel, c in staged_copies(staged_root).items()}
 
 
 def tree_reader(tree: Path):
@@ -85,11 +108,11 @@ def git_reader(repo: Path, sha: str):
 
 
 def kept(staged_root: Path, read) -> list[str]:
-    """The tests/X whose bytes (READ(rel)) equal their staged copy: the run keeps its own file for each."""
+    """The tests/X whose bytes (READ(rel)) equal ANY staged copy of it: the run keeps its own file for each."""
     out = []
-    for rel, digest in staged_files(staged_root).items():
+    for rel, digests in staged_files(staged_root).items():
         data = read(rel)
-        if data is not None and sha256(data) == digest:
+        if data is not None and sha256(data) in digests:
             out.append(rel)
     return out
 
@@ -98,11 +121,12 @@ def keep(root: Path, read) -> list[str]:
     """Drop ROOT/tests/X from the copies to lay for each kept file; return them."""
     rels = kept(root / STAGED, read)
     for rel in rels:
+        data = read(rel)
         p = root / rel
         if p.is_file() or p.is_symlink():
             p.unlink()
         print(f"::notice::{rel}: this tree's copy runs, not ci-stable's (cmux-infra staged these bytes, "
-              f"sha256 {staged_files(root / STAGED)[rel][:12]})")
+              f"sha256 {sha256(data)[:12]})")
     return rels
 
 
@@ -222,30 +246,42 @@ def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str
     return head, out
 
 
-def stage(infra: Path, versions: dict[str, bytes]) -> list[str]:
-    """Write each guarded test (one cmux/tests carries) whose PR bytes differ from it to cmux/staged/tests."""
+def stage(infra: Path, versions: dict[str, bytes], pr: int | None = None) -> list[str]:
+    """Write each guarded test (one cmux/tests carries) whose PR bytes differ from it to cmux/staged/tests.
+    Several pull requests may edit the same test: with PR, bytes already staged for it are left alone, a path with no
+    staged copy gets the primary tests/X, and otherwise PR's own tests/X.pr-N.staged (replaced on a restage), so
+    another pull request's copy is never overwritten."""
     wrote = []
     for rel, data in sorted(versions.items()):
         guarded = infra / "cmux" / rel
-        if not guarded.is_file():
+        if not guarded.is_file() or guarded.read_bytes() == data:
             continue
-        if guarded.read_bytes() == data:
-            continue
-        dest = infra / "cmux" / STAGED / rel
+        root = infra / "cmux" / STAGED
+        copies = staged_copies(root).get(rel, {})
+        dest = root / rel
+        if pr is not None and copies:
+            if sha256(data) in copies.values():
+                continue
+            dest = root / variant_path(rel, f"pr-{pr}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
-        wrote.append(rel)
+        wrote.append(str(dest.relative_to(infra / "cmux" / STAGED)))
     return wrote
 
 
 def promote(infra: Path, cmux: Path) -> list[str]:
-    """Move each staged copy whose bytes cmux now holds over cmux/tests and drop it from staged."""
+    """Move each staged copy whose bytes cmux now holds over cmux/tests and drop every staged copy of that test with
+    those bytes; copies with other bytes stay for their pull requests (they restage after rebasing)."""
     root = infra / "cmux" / STAGED
+    read = tree_reader(cmux)
     done = []
-    for rel in kept(root, tree_reader(cmux)):
-        src = root / rel
-        shutil.copyfile(src, infra / "cmux" / rel)
-        src.unlink()
+    for rel in kept(root, read):
+        data = read(rel)
+        digest = sha256(data)
+        (infra / "cmux" / rel).write_bytes(data)
+        for f, d in staged_copies(root)[rel].items():
+            if d == digest:
+                f.unlink()
         done.append(rel)
     for d in sorted([*(p for p in root.rglob("*") if p.is_dir()), root], reverse=True) if root.is_dir() else []:
         if not any(d.iterdir()):
@@ -307,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"staged_tests: promoted {len(done)}: {done}")
         return 0
     head, versions = pr_test_versions(a.repo, a.pr, infra)
-    wrote = stage(infra, versions)
+    wrote = stage(infra, versions, a.pr)
     if not wrote:
         print(f"staged_tests: {a.repo}#{a.pr} changes no guarded test to new bytes; nothing to stage")
         return 0

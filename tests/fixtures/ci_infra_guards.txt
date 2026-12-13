@@ -34,6 +34,7 @@ scripts/ci/tests/test_relaunch_daemon_diag.py
 scripts/ci/tests/test_relaunch_launch_stalls.py
 scripts/ci/tests/test_stall_step_bounds.py
 scripts/ci/tests/test_swiftpm_dependency_timing.py
+scripts/ci/tests/test_ui_proof_frames.py
 scripts/ci/tests/test_ui_proof_look_reason.py
 scripts/ci/tests/test_swift_suites_evidence_dir.py
 tests/test_acpmux_soak.py
