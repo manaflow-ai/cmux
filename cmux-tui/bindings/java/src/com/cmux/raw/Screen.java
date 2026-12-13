@@ -27,6 +27,8 @@ public final class Screen implements WireValue {
     private final Field<String> icon;
     private final UInt64 id;
     private final Layout layout;
+    /** Monotonic layout revision incremented on structural or ratio changes to this screen. */
+    private final Field<UInt64> layoutRevision;
     private final String name;
     private final List<Pane> panes;
     /** The screen is pinned. */
@@ -57,6 +59,7 @@ public final class Screen implements WireValue {
         this.id = Wire.nonNull(builder.id, "id");
         if (!builder.layoutSet) throw new IllegalArgumentException("layout is required");
         this.layout = Wire.nonNull(builder.layout, "layout");
+        this.layoutRevision = builder.layoutRevision;
         if (!builder.nameSet) throw new IllegalArgumentException("name is required");
         this.name = builder.name;
         if (!builder.panesSet) throw new IllegalArgumentException("panes is required");
@@ -83,6 +86,7 @@ public final class Screen implements WireValue {
     public Field<String> icon() { return icon; }
     public UInt64 id() { return id; }
     public Layout layout() { return layout; }
+    public Field<UInt64> layoutRevision() { return layoutRevision; }
     public String name() { return name; }
     public List<Pane> panes() { return panes; }
     public Field<Boolean> pinned() { return pinned; }
@@ -128,6 +132,10 @@ public final class Screen implements WireValue {
         builder.id(Wire.uint64(rawId, "Screen.id"));
         Object rawLayout = Wire.required(object, "layout");
         builder.layout(Layout.fromWire(rawLayout));
+        Object rawLayoutRevision = Wire.optional(object, "layout_revision");
+        if (!Wire.isMissing(rawLayoutRevision)) {
+            builder.layoutRevision(Wire.uint64(rawLayoutRevision, "Screen.layout_revision"));
+        }
         Object rawName = Wire.required(object, "name");
         builder.name(rawName == null ? null : Wire.string(rawName, "Screen.name"));
         Object rawPanes = Wire.required(object, "panes");
@@ -174,6 +182,7 @@ public final class Screen implements WireValue {
         Wire.put(object, "icon", icon);
         Wire.put(object, "id", id);
         Wire.put(object, "layout", layout);
+        Wire.put(object, "layout_revision", layoutRevision);
         Wire.put(object, "name", name);
         Wire.put(object, "panes", panes);
         Wire.put(object, "pinned", pinned);
@@ -189,11 +198,11 @@ public final class Screen implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof Screen that)) return false;
-        return Objects.equals(active, that.active) && Objects.equals(activePane, that.activePane) && Objects.equals(color, that.color) && Objects.equals(columns, that.columns) && Objects.equals(floating, that.floating) && Objects.equals(group, that.group) && Objects.equals(hiddenDividers, that.hiddenDividers) && Objects.equals(icon, that.icon) && Objects.equals(id, that.id) && Objects.equals(layout, that.layout) && Objects.equals(name, that.name) && Objects.equals(panes, that.panes) && Objects.equals(pinned, that.pinned) && Objects.equals(quickTerminal, that.quickTerminal) && Objects.equals(resourceId, that.resourceId) && Objects.equals(shortId, that.shortId) && Objects.equals(viewportBaseWidth, that.viewportBaseWidth) && Objects.equals(viewportSplits, that.viewportSplits) && Objects.equals(zoomedPane, that.zoomedPane);
+        return Objects.equals(active, that.active) && Objects.equals(activePane, that.activePane) && Objects.equals(color, that.color) && Objects.equals(columns, that.columns) && Objects.equals(floating, that.floating) && Objects.equals(group, that.group) && Objects.equals(hiddenDividers, that.hiddenDividers) && Objects.equals(icon, that.icon) && Objects.equals(id, that.id) && Objects.equals(layout, that.layout) && Objects.equals(layoutRevision, that.layoutRevision) && Objects.equals(name, that.name) && Objects.equals(panes, that.panes) && Objects.equals(pinned, that.pinned) && Objects.equals(quickTerminal, that.quickTerminal) && Objects.equals(resourceId, that.resourceId) && Objects.equals(shortId, that.shortId) && Objects.equals(viewportBaseWidth, that.viewportBaseWidth) && Objects.equals(viewportSplits, that.viewportSplits) && Objects.equals(zoomedPane, that.zoomedPane);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(active, activePane, color, columns, floating, group, hiddenDividers, icon, id, layout, name, panes, pinned, quickTerminal, resourceId, shortId, viewportBaseWidth, viewportSplits, zoomedPane); }
+    public int hashCode() { return Objects.hash(active, activePane, color, columns, floating, group, hiddenDividers, icon, id, layout, layoutRevision, name, panes, pinned, quickTerminal, resourceId, shortId, viewportBaseWidth, viewportSplits, zoomedPane); }
 
     @Override
     public String toString() { return "Screen" + toWire(); }
@@ -213,6 +222,7 @@ public final class Screen implements WireValue {
         private boolean idSet;
         private Layout layout;
         private boolean layoutSet;
+        private Field<UInt64> layoutRevision = Field.omitted();
         private String name;
         private boolean nameSet;
         private List<Pane> panes;
@@ -268,6 +278,10 @@ public final class Screen implements WireValue {
         public Builder layout(Layout value) {
             this.layout = value;
             this.layoutSet = true;
+            return this;
+        }
+        public Builder layoutRevision(UInt64 value) {
+            this.layoutRevision = Field.of(value);
             return this;
         }
         public Builder name(String value) {

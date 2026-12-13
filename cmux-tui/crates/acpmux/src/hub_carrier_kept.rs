@@ -221,6 +221,46 @@ impl HubCarrier {
         }
     }
 
+    /// Open the `lane` kept circuit to `daemon` on the punched connection that just connected,
+    /// while the far side still waits for its handshake. The far side's acceptor gives a punched
+    /// connection `timings.handshake` (10 s) and drops it unhandshaken. Parked for the next dial,
+    /// which on a kept lane whose relay circuit is live comes minutes later, it was dead by then:
+    /// the far side logged "a circuit's handshake took over 10000 ms; dropped", the dial's open
+    /// failed, the miss held the machine off the punch (doubling to an hour), and every call rode
+    /// the relay although the punch had connected.
+    pub(super) async fn keep_punched(&self, daemon: &str, lane: CircuitLane) {
+        let slot = self.direct.kept.slot(daemon, lane);
+        let mut kept = slot.lock().await;
+        if kept.live.as_ref().is_some_and(|mux| !mux.is_closed()) {
+            return;
+        }
+        // A dial that took the punched connection first opened it already.
+        let (mux, said, _stages) = match self.open_kept(daemon, lane, Path::Punched).await {
+            Ok(opened) => opened,
+            Err(e) => {
+                tracing::info!("hub carrier punch: {daemon}'s kept circuit not opened now ({e})");
+                return;
+            }
+        };
+        match tokio::time::timeout(self.timings.handshake, said).await {
+            Ok(Ok(Ok(()))) => {
+                tracing::info!("hub carrier punch: {daemon}'s {} circuit kept direct", lane.name());
+                self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
+                if kept.held {
+                    mux.hold();
+                }
+                kept.live = Some(mux);
+                kept.path = Some(Path::Punched);
+                kept.reopen_at = None;
+                kept.saved_since = None;
+            }
+            _ => {
+                mux.close().await;
+                self.direct.punch.miss(daemon);
+            }
+        }
+    }
+
     /// The iroh path's answer for a dial to `daemon` (`hub_carrier_iroh.rs`), once its kept
     /// circuit is open: a stream on it, or the far machine's own refusal. None (iroh off, the
     /// circuit still opening beside this dial, or the path failed, which holds the machine off
@@ -288,6 +328,9 @@ impl HubCarrier {
             self.timings.keepalive,
             self.timings.kept_idle,
         );
+        if stages.fell_back {
+            mux.fell_back(kept_fallback::REHOME_FIRST);
+        }
         Ok((mux, said, stages))
     }
 
@@ -313,6 +356,11 @@ impl HubCarrier {
     /// One pass of [`Self::keep_reopening`]: every machine at once, each slot locked while its
     /// circuit opens, so a dial to that machine waits on this open rather than racing it.
     pub async fn reopen_closed(&self) -> usize {
+        // While this VM is pausing (`pause_quiet.rs`), never reopen closed dialer circuits:
+        // outbound handshakes mid-pause prep would leave sockets open to wake the frozen VM.
+        if crate::pause_quiet::quiet() {
+            return 0;
+        }
         // Machines with nothing kept go first, so the map is only those with something to keep.
         self.kept.prune();
         self.direct.kept.prune();
@@ -329,7 +377,14 @@ impl HubCarrier {
                 self.reopen(&daemon, lane, &slot).await
             }))
             .await;
-        opened.into_iter().filter(|opened| *opened).count()
+        // A live circuit on a fallback relay, due a try at moving back: one pass, beside the
+        // reopens (`hub_carrier_kept_fallback.rs`).
+        let moved =
+            futures::future::join_all(self.kept.to_rehome().into_iter().map(
+                |(daemon, lane, slot)| async move { self.rehome(&daemon, lane, &slot).await },
+            ))
+            .await;
+        opened.into_iter().chain(moved).filter(|opened| *opened).count()
     }
 
     pub(super) async fn reopen(

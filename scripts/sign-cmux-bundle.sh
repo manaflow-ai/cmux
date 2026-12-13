@@ -300,8 +300,8 @@ fi
 # The Chromium helpers that start pages, extensions and the GPU process can JIT.
 "$SCRIPT_DIR/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
 
-APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" \
-  /dev/stdin <<<"$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")" 2>/dev/null || true)"
+# PlistBuddy reads the file itself (XML or binary): from a pipe it reads only the first 64 KB.
+APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" "$APP_ENTITLEMENTS" 2>/dev/null || true)"
 
 if [[ -n "$APP_ID" ]]; then
   [[ "$(/usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>&1 || true)" == *"$APP_ID"* ]] || {
@@ -333,6 +333,11 @@ trap 'rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUM
   echo "error: unable to read signed app entitlements" >&2
   exit 1
 }
+
+# Every keychain access group the channel requests must reach the signature.
+# cmux, RC and NIGHTLY keep the sign-in session in 7WLXT3NR37.com.cmuxterm.app.shared:
+# a signature without it cannot read the shared item, and each update signs the person out.
+python3 "$SCRIPT_DIR/check-signed-keychain-groups.py" "$APP_ENTITLEMENTS" "$SIGNED_ENTITLEMENTS"
 
 for entitlement in \
   com.apple.security.personal-information.addressbook \

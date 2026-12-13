@@ -48,6 +48,8 @@ export type AcpmuxSessionEntry = {
   host?: string;
   /** The acpmux peer name for a remote daemon. */
   peer?: string;
+  /** Where a hub-discovered peer runs (`"cloud"` for a Cloud machine, `"device"` for a person's own machine). */
+  where?: "cloud" | "device";
   hostKind?: "local" | "cloud";
   branch?: string;
   /** Worktree path; set only when the session runs in a git worktree. */
@@ -102,7 +104,7 @@ export type AcpmuxSessionEntry = {
   forkSeq?: number;
   /** acpmux forks and edits through any completed turn (`forksAnyTurn`), not only the latest; unset from an older acpmux. */
   forksAnyTurn?: boolean;
-  /** Completed turns, the copied ones of a fork included. */
+  /** Turns dispatched (acpmux counts a turn as its prompt goes out), the copied ones of a fork included. */
   turnCount?: number;
   /** Nothing sent yet (no last prompt, turn, queue, or wait, none running): a New Tab chip pick starts such a session before its first prompt. */
   unsent?: boolean;
@@ -179,6 +181,8 @@ const CHECK_STATES = new Set(["passing", "failing", "pending"]);
 export const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 /** "local" or "cloud", else undefined. */
 export const hostKind = (value: unknown) => (value === "local" || value === "cloud" ? value : undefined);
+/** "cloud" or "device" (hub peer location), else undefined. */
+export const peerWhere = (value: unknown) => (value === "cloud" || value === "device" ? value : undefined);
 
 /** The tag that pins a session to the top of the list. */
 export const PINNED_TAG = "pinned";
@@ -343,6 +347,7 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     indicator: INDICATORS.includes(session.indicator) ? session.indicator : undefined,
     host: text(session.host),
     peer: text(session.peer),
+    where: peerWhere(session.where),
     hostKind: hostKind(session.hostKind),
     branch: text(session.branch),
     worktree: text(session.worktree),
@@ -554,6 +559,21 @@ export function isAgentHome(cwd: string | undefined): boolean {
 }
 
 /**
+ * A folder acpmux made for a peer's chat that named none: `<temp>/acpmux-peer-scratch-<uid>-<id>/<name>`
+ * (acpmux `trust.rs` `peer_scratch_root`, `hub/worktree_care/scratch.rs`), on this Mac or the peer
+ * (`/tmp/…` on Linux, `/private/var/folders/…/T/…` on a Mac). Internal: never a project, a recent
+ * folder or a start suggestion (Leo 2026-12-08: "errant suggestions flicker in and out").
+ */
+export function isPeerScratch(cwd: string | undefined): boolean {
+  return /(?:^|\/)acpmux-peer-scratch-\d+-[0-9a-f]+(?:\/|$)/.test(cwd ?? "");
+}
+
+/// A folder no list offers as a place to work: an agent-home folder or a peer's scratch folder.
+export function isInternalFolder(cwd: string | undefined): boolean {
+  return isAgentHome(cwd) || isPeerScratch(cwd);
+}
+
+/**
  * A system temporary folder (`/tmp`, `/private/tmp`, `/var/folders`, under `/private/var`): scratch
  * runs, never a project (cmux#49610: New Tab started on "tmp" instead of the last folder used).
  */
@@ -661,6 +681,31 @@ export function startedByPerson(session: AcpmuxSessionEntry): boolean {
   return !session.startedBy && !session.spawnedBy && !session.chiefChild && !session.chiefTurn;
 }
 
+/// The folders of this Mac's chats the person started (`startedByPerson`), each once, newest chat
+/// first by when it was made (its id: acpmux ids are UUIDv7, time first). Not the list's order: that
+/// moves whenever a chat works, and a list capped after this one (launchRows.ts
+/// `MAX_KNOWN_FOLDERS`) then showed a folder at its edge and hid it again four times a second (Leo
+/// 2026-12-08: "errant suggestions flicker in and out of suggestion"). A chat on a peer or a Cloud
+/// machine names no folder here, nor does a peer's scratch folder or an agent-home folder.
+export function chatFolders(sessions: readonly AcpmuxSessionEntry[]): string[] {
+  const newest = new Map<string, string>();
+  for (const session of sessions) {
+    const cwd = session.cwd;
+    if (typeof cwd !== "string" || !cwd || isInternalFolder(cwd)) continue;
+    if (session.peer || (session.host && session.hostKind !== "local") || session.hostKind === "cloud") continue;
+    // Only person-picked folders: an agent or Chief's chat names its own (cmux#53226).
+    if (!startedByPerson(session)) continue;
+    const id = session.sessionId;
+    const kept = newest.get(cwd);
+    if (kept === undefined || id > kept) newest.set(cwd, id);
+  }
+  return [...newest]
+    .sort(([leftCwd, left], [rightCwd, right]) =>
+      left === right ? (leftCwd < rightCwd ? -1 : 1) : left > right ? -1 : 1,
+    )
+    .map(([cwd]) => cwd);
+}
+
 /// `localFolder` of a chat the person started, the folder menu's recent folders.
 export function pickedFolder(session: AcpmuxSessionEntry): string | undefined {
   return startedByPerson(session) ? localFolder(session) : undefined;
@@ -668,7 +713,7 @@ export function pickedFolder(session: AcpmuxSessionEntry): string | undefined {
 
 export function localFolder(session: AcpmuxSessionEntry): string | undefined {
   const cwd = session.cwd?.replace(/\/+$/, "");
-  if (!cwd || cwd === "~" || isAgentHome(cwd)) return undefined;
+  if (!cwd || cwd === "~" || isInternalFolder(cwd)) return undefined;
   return !session.peer && (!session.hostKind || session.hostKind === "local") && listed(session) ? cwd : undefined;
 }
 

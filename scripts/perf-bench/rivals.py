@@ -367,8 +367,8 @@ def can_purge() -> bool:
 
 
 def make_writable_and_remove(path: str) -> bool:
-    """Removes PATH, read-only parts too; whether it is gone (a launched bundle copy carries `com.apple.macl`, and
-    App Management may refuse to remove it)."""
+    """Removes PATH, read-only parts too; whether it is gone (App Management refuses a chmod inside a launched bundle
+    copy, so a copy has to be writable before its launch: make_removable)."""
     subprocess.run(["chmod", "-R", "u+w", path], capture_output=True)
     shutil.rmtree(path, ignore_errors=True)
     return not os.path.lexists(path)
@@ -390,10 +390,22 @@ def copy_bundle(source: str, dest: str):
     if sys.platform == "darwin":
         cloned = subprocess.run(["cp", "-c", "-R", source, dest], capture_output=True, text=True, timeout=900)
         if cloned.returncode == 0:
+            make_removable(dest)
             return
         log(f"cp -c failed ({cloned.stderr.strip()[:200]}): a plain copy of {source}")
         make_writable_and_remove(dest)
     subprocess.run(["cp", "-R", source, dest], check=True, timeout=900)
+    make_removable(dest)
+
+
+def make_removable(bundle: str):
+    """Makes a new copy writable before its first launch. The cache is read-only, so the copy's folders are too, and
+    once the copy has run, macOS App Management refuses any chmod inside it (EPERM) to a process without App
+    Management: this bench, the fleet worker's step cleanup and the disk-pressure agent all failed, and each rivals
+    step left its copies behind (fleet, 2026-12-06). Unlinking a writable file in a launched
+    copy is still allowed, so a copy made writable here goes at the round's end. Modes are not part of the code
+    signature, and on a clone chmod writes metadata only."""
+    subprocess.run(["chmod", "-R", "u+w", bundle], check=True, capture_output=True, timeout=300)
 
 
 def pid_alive(pid: int) -> bool:

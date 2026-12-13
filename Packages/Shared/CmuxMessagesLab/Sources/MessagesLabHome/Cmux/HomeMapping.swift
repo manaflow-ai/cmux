@@ -90,11 +90,11 @@ enum HomeMapping {
 
     static func message(_ item: TranscriptItem, aliases: [IdempotencyKey: ID], me: ParticipantID,
                         summary: ConversationSummary?, media: Media = { _ in nil }, links: Links = { _ in nil },
-                        roots: Roots = { _ in nil }) -> Message {
+                        roots: Roots = { _ in nil }, videos: HomeWebVideos? = nil) -> Message {
         // An agent's message sent through my CLI or MCP tool: the agent's, without its label (HomeAgentSender).
         let agent = HomeAgentSender(item, me: me)
         let item = agent?.unlabelled(item) ?? item
-        let (parts, owners) = projectedParts(item, summary: summary, media: media, links: links)
+        let (parts, owners) = projectedParts(item, summary: summary, media: media, links: links, videos: videos)
         let messageID = id(item, aliases: aliases)
         // A person's text shows as typed, and so does a part with mentions (their offsets index
         // the text as written): only an agent's text is Markdown (MessagesLab's opt-in
@@ -145,7 +145,7 @@ enum HomeMapping {
     /// stay one text bubble, a URL in a sentence gets no card. So the local
     /// send and the message HomeStore stores show the same bubbles.
     static func projectedParts(_ item: TranscriptItem, summary: ConversationSummary?, media: Media = { _ in nil },
-                               links: Links = { _ in nil }) -> (parts: [Part], owners: [Int]) {
+                               links: Links = { _ in nil }, videos: HomeWebVideos? = nil) -> (parts: [Part], owners: [Int]) {
         guard !item.isRetracted else { return ([], []) }
         // A Feed row in the main Chief's transcript: one muted caption line, not a bubble from the Chief.
         if let row = item.feedRow, let caption = HomeAgentFoldRowProvider.part(feed: row) { return ([caption], [0]) }
@@ -153,7 +153,7 @@ enum HomeMapping {
             // An agents row or a note: a drawn row, no bubble (HomeAgentFoldRowProvider).
             if let caption = HomeAgentFoldRowProvider.part(row) { return ([caption], [0]) }
             // An agent-message row: its words, as Markdown (the fold's link, the bold "Chief → a917" line).
-            let shown = self.parts(.text(agentMessageText(row)), media: media, markdown: true, links: links)
+            let shown = self.parts(.text(agentMessageText(row)), media: media, markdown: true, links: links, videos: videos)
             return (shown, Array(repeating: 0, count: shown.count))
         }
         let markdown = isAgent(item.author, summary)
@@ -172,10 +172,10 @@ enum HomeMapping {
             else if isChief(item.author, summary), case .text(let text, _) = p, let failure = HomeTurnFailure(text: text),
                     let card = HomeTurnFailureRowProvider.part(failure) {
                 let lead = failure.lead.isEmpty ? [] : self.parts(.text(failure.lead), media: media, progress: item.attachmentProgress,
-                                                                   markdown: markdown, links: links)
+                                                                   markdown: markdown, links: links, videos: videos)
                 shown = lead + [card]
             }
-            else { shown = self.parts(p, media: media, progress: item.attachmentProgress, markdown: markdown, links: links) }
+            else { shown = self.parts(p, media: media, progress: item.attachmentProgress, markdown: markdown, links: links, videos: videos) }
             parts += shown
             owners += Array(repeating: i, count: shown.count)
         }
@@ -230,10 +230,21 @@ enum HomeMapping {
     /// A closed ```` ```mermaid ```` fence whose source the installed diagram renderer draws
     /// (`HomeDiagramRowProvider`) is a diagram bubble of its own, between the text before and
     /// after it; without a renderer, or for a source it refuses, the fence stays in the text.
+    ///
+    /// A web video an agent's Markdown links to (CmuxEgress `WebMedia`) is a part of its own, after the paragraph that names it, or in
+    /// place of a line that is only its link (``videoParts(_:videos:_:)``): its bubble or card from `videos` (the
+    /// pane's ``HomeWebVideos``); with none, its Load Video card. One part either way, so the rows are the same.
     static func parts(_ p: MessagePart, media: Media = { _ in nil }, progress: [String: Double] = [:], markdown: Bool = false,
-                      links: Links = { _ in nil }) -> [Part] {
+                      links: Links = { _ in nil }, videos: HomeWebVideos? = nil, splitsVideos: Bool = true,
+                      startsVideoLoads: Bool = true) -> [Part] {
         // A work part shows its preview; its session id is no text (`WorkRef.shownText`).
         if case .work(let work) = p, work.shownText == nil { return [] }
+        // An agent's Markdown only: a person's own text shows as typed, as its local send did (no split).
+        if splitsVideos, markdown, case .text(let whole, let mentions) = p, mentions.isEmpty,
+           let split = videoParts(whole, videos: videos, starts: startsVideoLoads,
+                                  { parts(.text($0), media: media, progress: progress, markdown: markdown, links: links, splitsVideos: false) }) {
+            return split
+        }
         // An agent's pipe tables are cards of their own (HomeTableRowProvider), between its text.
         func tabled(_ piece: String) -> [Part] {
             if markdown, let split = tableParts(piece, media: media, { textParts(.text($0), media: media, progress: progress, markdown: markdown, links: links) }) {

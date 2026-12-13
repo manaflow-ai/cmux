@@ -19,10 +19,10 @@ run() { # <require> -> output of embed-cef.sh under /bin/bash
     CMUX_NEXT_SKIP_UBLOCK=1 CMUX_NEXT_REQUIRE_CEF="$1" /bin/bash "$TMP/scripts/embed-cef.sh" 2>&1 || true
 }
 out=$(run 1)
-grep -q 'stub ensure-cef args=\[\]$' <<<"$out" || { printf 'REQUIRE_CEF=1 did not reach ensure-cef.sh:\n%s\n' "$out" >&2; exit 1; }
-if grep -q 'unbound variable' <<<"$out"; then printf 'unbound variable:\n%s\n' "$out" >&2; exit 1; fi
+grep -q 'stub ensure-cef args=\[\]$' < <(printf '%s\n' "$out") || { printf 'REQUIRE_CEF=1 did not reach ensure-cef.sh:\n%s\n' "$out" >&2; exit 1; }
+if grep -q 'unbound variable' < <(printf '%s\n' "$out"); then printf 'unbound variable:\n%s\n' "$out" >&2; exit 1; fi
 out=$(run 0)
-grep -q 'stub ensure-cef args=\[--optional\]$' <<<"$out" || { printf 'optional mode lost --optional:\n%s\n' "$out" >&2; exit 1; }
+grep -q 'stub ensure-cef args=\[--optional\]$' < <(printf '%s\n' "$out") || { printf 'optional mode lost --optional:\n%s\n' "$out" >&2; exit 1; }
 # The embedded CEF Libraries ship without local symbols or debug stabs
 # (strip -S -x before signing). SwiftShader (libvk_swiftshader.dylib, its ICD
 # manifest and libvulkan.dylib) is not embedded at all. Exported symbols stay.
@@ -75,6 +75,7 @@ echo "$TMP/shim"
 STUB
   chmod +x "$TMP/scripts/"*.sh
   printf 'precomputed cache\n' > "$fw/Resources/gpu_shader_cache.bin"
+  printf 'webui code cache\n' > "$fw/Resources/webui_code_cache.arm64.pak"
   for swiftshader in libvk_swiftshader.dylib vk_swiftshader_icd.json libvulkan.dylib libvulkan.1.dylib; do
     printf 'swiftshader\n' > "$fw/Libraries/$swiftshader"
   done
@@ -88,6 +89,7 @@ STUB
     echo 'embedded resources.pak still has the intro sound, or lost the other resource' >&2; exit 1
   fi
   [[ ! -e "$shader_cache" ]] || { echo 'embedded CEF still carries gpu_shader_cache.bin' >&2; exit 1; }
+  [[ ! -e "$(dirname "$shader_cache")/webui_code_cache.arm64.pak" ]] || { echo 'embedded CEF still carries webui_code_cache.arm64.pak' >&2; exit 1; }
   for swiftshader in libvk_swiftshader.dylib vk_swiftshader_icd.json libvulkan.dylib libvulkan.1.dylib; do
     [[ ! -e "$(dirname "$lib")/$swiftshader" ]] || { echo "embedded CEF still carries $swiftshader" >&2; exit 1; }
   done
@@ -97,9 +99,9 @@ STUB
     echo 'embedded locale.pak still has the AI assistant string, or lost the tab title' >&2; exit 1
   fi
   syms=$(nm -a "$lib")
-  grep -qE ' T _?sandbox_entry$' <<<"$syms" || { printf 'the exported symbol is gone:\n%s\n' "$syms" >&2; exit 1; }
+  grep -qE ' T _?sandbox_entry$' < <(printf '%s\n' "$syms") || { printf 'the exported symbol is gone:\n%s\n' "$syms" >&2; exit 1; }
   # Apple's strip leaves one marker stab (radr://5614542) that says the file was stripped.
-  if grep -v 'radr://5614542' <<<"$syms" | grep -qE ' - |hidden_helper'; then
+  if grep -v 'radr://5614542' < <(printf '%s\n' "$syms") | grep -qE ' - |hidden_helper'; then
     printf 'embedded CEF library keeps local symbols or debug stabs:\n%s\n' "$syms" >&2; exit 1
   fi
 fi

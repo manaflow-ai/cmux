@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
+import { appEnvVars } from "../cloudRun";
+import { sendableEnvVars } from "./cloudOptionsModel";
 import {
   dependencyEnvironments,
   dependencyPicked,
@@ -44,7 +46,21 @@ describe("folder variables", () => {
     // With a host it is a reference too: the app grants it through the vault, never as a value on the machine.
     expect(
       withFolder(undefined, { name: "OPENAI_API_KEY", file: ".env", secret: true, hosts: ["api.openai.com"] }, true),
-    ).toEqual([{ name: "OPENAI_API_KEY", scope: "folder", secretRef: "folder:.env#OPENAI_API_KEY" }]);
+    ).toEqual([{ name: "OPENAI_API_KEY", scope: "folder", secretRef: "folder:.env#OPENAI_API_KEY", secret: true }]);
+    // The app's mark is kept with the pick even when the name does not look like a secret, so a start with no
+    // vault (Cloud v2) can leave it out; the app's own start is sent the pick without the note (appEnvVars).
+    const marked = withFolder(
+      undefined,
+      { name: "SIGNING_PHRASE", file: ".env", secret: true, hosts: ["sign.example.com"] },
+      true,
+    );
+    expect(marked).toEqual([
+      { name: "SIGNING_PHRASE", scope: "folder", secretRef: "folder:.env#SIGNING_PHRASE", secret: true },
+    ]);
+    expect(sendableEnvVars(marked)).toEqual(marked);
+    expect(appEnvVars(marked)).toEqual([
+      { name: "SIGNING_PHRASE", scope: "folder", secretRef: "folder:.env#SIGNING_PHRASE" },
+    ]);
   });
 
   test("include all picks only sendable variables and clears them", () => {

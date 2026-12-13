@@ -46,8 +46,8 @@ nonisolated public struct PulledBuild: Equatable, Sendable, Decodable {
 
 /// The feed's pulled list (nightly train, section 2), read at launch and after every Sparkle update
 /// cycle (scheduled, launch, wake, or asked for); nothing polls. A pulled build never shows a banner
-/// or a rollback choice (Leo 2026-10-29: "why the fuck am I even getting a thing that I can download
-/// that I can just— that was pulled in the first place? Just fucking cancel it"): the updater drops
+/// or a rollback choice (Leo 2026-10-29: "why am I even getting a thing that I can download
+/// that I can just— that was pulled in the first place? Just cancel it"): the updater drops
 /// a staged pulled build and gets the newest good one, and a running pulled build updates to the
 /// newest good one (``UpdaterService/followPulled()``).
 @MainActor

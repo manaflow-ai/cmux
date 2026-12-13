@@ -1,5 +1,7 @@
 import Foundation
 
+// Subscribe-stream events (cmux-tui/spec/events.md). Unknown events decode
+// to `.unknown` with the raw payload so a newer daemon never breaks the app.
 public enum DaemonEvent: Sendable, Hashable {
     // Connection lifecycle, synthesized by `DaemonConnection`.
 
@@ -98,7 +100,7 @@ public enum DaemonEvent: Sendable, Hashable {
     /// `client-attached/changed/detached/list-invalidated`.
     case client(name: String, payload: JSONValue)
     /// The subscription ended because this client fell behind. The connection
-    /// resubscribes; treat it like `treeChanged`.
+    /// subscribes again before it yields this; treat it like `treeChanged`.
     case overflow(String)
     case daemonShutdown
     case unknown(name: String, payload: JSONValue)

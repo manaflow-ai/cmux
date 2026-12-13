@@ -65,7 +65,7 @@ if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   fi
 fi
 [[ -d "$DEVELOPER_DIR" ]] || { echo "error: no Xcode at $DEVELOPER_DIR" >&2; exit 3; }
-read -r runtime device_type <<< "$(xcrun simctl list -j runtimes devicetypes | python3 -I scripts/ci/ios_sim_runtime.py)"
+read -r runtime device_type < <(printf '%s\n' "$(xcrun simctl list -j runtimes devicetypes | python3 -I scripts/ci/ios_sim_runtime.py)")
 
 t0=$SECONDS
 ffi_key="$(python3 -I scripts/ci/ios_ffi_cache.py key "$root" "$work/ffi-inputs.json" 2>/dev/null)" || ffi_key=""

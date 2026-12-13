@@ -55,6 +55,9 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     var refusesBuild: (@MainActor (String) -> Bool)?
     /// The host's bounded refusal-policy read, awaited before any item is accepted.
     var prepareUpdate: (@MainActor () async -> Void)?
+    /// Optional async pre-download security verifier for a found appcast item (CMUX-2531).
+    /// Returns nil to allow, else a plain-language refusal reason (the item is dismissed before download).
+    var verifyUpdateItem: (@MainActor (UpdateVerificationTarget) async -> String?)?
     private var preparedOfferGeneration: UInt64 = 0
     private var preparedOfferReply: (@Sendable (SPUUserUpdateChoice) -> Void)?
     /// The update a background check accepted, and its held install once it is ready.
@@ -158,12 +161,35 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
             reply(.skip)
             return
         }
-        guard let prepareUpdate else { return handleUpdateFound(appcastItem, reply: reply) }
+        guard prepareUpdate != nil || verifyUpdateItem != nil else {
+            return handleUpdateFound(appcastItem, reply: reply)
+        }
         let generation = preparedOfferGeneration
         preparedOfferReply = reply
+        let prepare = prepareUpdate
+        let verify = verifyUpdateItem
         Task { @MainActor [weak self] in
-            await prepareUpdate()
+            if let prepare {
+                await prepare()
+            }
             guard let self, self.preparedOfferGeneration == generation else { return }
+            if let verify {
+                let enclosure = appcastItem.propertiesDictionary["enclosure"] as? [AnyHashable: Any]
+                let target = UpdateVerificationTarget(
+                    version: appcastItem.versionString,
+                    fileURL: appcastItem.fileURL,
+                    contentLength: appcastItem.contentLength > 0 ? Int(clamping: appcastItem.contentLength) : nil,
+                    edSignature: enclosure?["sparkle:edSignature"] as? String
+                )
+                if let refusal = await verify(target) {
+                    guard self.preparedOfferGeneration == generation else { return }
+                    self.preparedOfferReply = nil
+                    self.log.append("not offering \(appcastItem.versionString): \(refusal)")
+                    self.setState(.idle)
+                    return reply(.dismiss)
+                }
+            }
+            guard self.preparedOfferGeneration == generation else { return }
             self.preparedOfferReply = nil
             self.handleUpdateFound(appcastItem, reply: reply)
         }

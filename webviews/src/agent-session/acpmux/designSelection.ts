@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ComposerAttachment } from "./attachments";
 import { postNative } from "./native";
+import type { ResponseAnnotation } from "./annotations/annotationModel";
 
 /// Design mode's card for one browser pick (Swift `AgentPaneDesignSelection`), pushed by the host as
 /// the `designSelection` event (plans/cmux-next/design-mode-DESIGN.md).
@@ -61,4 +62,24 @@ export function useReleasedPicks(attachments: readonly ComposerAttachment[]): vo
     previous.current = attachments;
     if (ids.length) void postNative("designSelection.released", { ids }).catch(() => undefined);
   }, [attachments]);
+}
+
+/// The crops of `annotations` (browser picks) as image attachments, sent after the prompt's text in
+/// the annotations' order, each named for its number in the block the agent reads ("Annotation 2.png":
+/// a file name for the agent, not words for the person).
+export function annotationShots(annotations: readonly ResponseAnnotation[]): ComposerAttachment[] {
+  return annotations.flatMap((annotation, index) =>
+    annotation.image
+      ? [
+          {
+            id: `${annotation.id}-shot`,
+            kind: "image" as const,
+            name: `Annotation ${index + 1}.png`,
+            mimeType: annotation.image.mimeType,
+            size: Math.floor((annotation.image.data.length * 3) / 4),
+            data: annotation.image.data,
+          },
+        ]
+      : [],
+  );
 }

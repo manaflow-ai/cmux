@@ -37,15 +37,15 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
     /// An editable element in the focused page has the keyboard (a text
     /// field, Monaco, a content-editable): bare keys are typing there.
     public var pageEditableFocused = false
+    /// An omnibar in the focused pane (browser chrome, New Tab row, compact pane field,
+    /// or Markdown omnibar) currently holds keyboard focus as first responder.
+    public var omnibarFocused = false
     /// The focused address bar shows its suggestion list: it is a list
     /// for Ctrl-N/P/J/K (R110) until the list closes.
     public var omnibarListOpen = false
     /// The focused internal page's id when its tab id does not name it
     /// (a store page tab, `page-tabs-v1`).
     public var internalPage: String?
-    /// The window shows a page with its own history (`PageHistory`):
-    /// Cmd-[ / Cmd-] run Go Back / Go Forward there.
-    public var showsPageHistory = false
     /// The top page the window shows (`home`), which fills the content
     /// area without a pane: its `surfaceKind`.
     public var topPage: String?
@@ -79,8 +79,8 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
                 primaryInputClaimsKey: Bool = false, pageInputPending: Bool = false,
                 keyInOtherPage: Bool = false, pageID: String? = nil,
                 markdownReadOnly: Bool = false, listFocus: Bool = false,
-                pageEditableFocused: Bool = false, omnibarListOpen: Bool = false,
-                internalPage: String? = nil, showsPageHistory: Bool = false,
+                pageEditableFocused: Bool = false, omnibarFocused: Bool = false, omnibarListOpen: Bool = false,
+                internalPage: String? = nil,
                 topPage: String? = nil, pageKeySequencePending: Bool = false,
                 textBoxFocused: Bool = false, sidebarMultiSelection: Bool = false,
                 fileExplorerFocused: Bool = false, workspacesAsTabs: Bool = false,
@@ -96,9 +96,9 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
         self.markdownReadOnly = markdownReadOnly
         self.listFocus = listFocus
         self.pageEditableFocused = pageEditableFocused
+        self.omnibarFocused = omnibarFocused
         self.omnibarListOpen = omnibarListOpen
         self.internalPage = internalPage
-        self.showsPageHistory = showsPageHistory
         self.topPage = topPage
         self.pageKeySequencePending = pageKeySequencePending
         self.textBoxFocused = textBoxFocused

@@ -26,7 +26,7 @@ import Testing
 
         let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "1.0.0-nightly.e2e", build: "4242",
                                           isDebugBuild: false, telemetryOptIn: true, managedDisablesTelemetry: false,
-                                          processEnvironment: [:])
+                                          processEnvironment: [:], processName: "cmux")
         let reporter = CrashReporter(policy: policy, identity: CrashReportIdentity(installID: "0E2E0E2E-0000-4000-8000-000000000001",
                                                                                    commit: "a893e2e0000000000000000000000000000e2e00"))
         reporter.setTeamMember(CrashTeamMember(id: "a893-e2e", name: "a893 fleet e2e"))

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  KEPT_TRUST_KEY,
   agentHomeTrust,
   readFolderTrust,
   folderOnly,
@@ -85,8 +86,49 @@ export function composerTrustBlock(holds: boolean, blocked: SendBlock | undefine
   return holds ? blocked : undefined;
 }
 
+/// Whether the folder's trust question draws above the composer. An open question waits for a
+/// prompt: it draws once one is held for it or acpmux refused one, or while Send is off under it (a remote chat, Start
+/// Agent), never on a new or idle chat before anything was sent (Lucas 2026-12-10). A failed save, a
+/// remote question and a Don't trust answer always draw.
+export function trustQuestionDrawn(
+  ask: FolderTrustAsk | undefined,
+  sent: { held: boolean; refused: boolean; sendOff: boolean },
+): boolean {
+  if (!ask) return false;
+  if (ask.state === "decided") return ask.level === "untrusted";
+  if (ask.state === "ask") return sent.held || sent.refused || sent.sendOff;
+  return true;
+}
+
+/// Whether the page's trust question still waits for its folder's read, and who waits for that read to end. The host asks through `window.cmuxAcpmuxTrustRead`: a New Tab page that took another folder out of sight shows in its pane once the question is in place, so the composer does not move after it (CmuxNextAgentPane AgentPaneView+NewTabOwedFrame).
+const pageRead = { reading: false, waiting: [] as (() => void)[] };
+
+function notePageRead(reading: boolean): void {
+  pageRead.reading = reading;
+  if (reading) return;
+  const waiting = pageRead.waiting;
+  pageRead.waiting = [];
+  for (const done of waiting) done();
+}
+
+/// Resolves once no read holds the page's trust question back: at once when none is on the way.
+export function pageTrustRead(): Promise<void> {
+  if (!pageRead.reading) return Promise.resolve();
+  return new Promise((done) => {
+    pageRead.waiting.push(done);
+  });
+}
+
+declare global {
+  interface Window {
+    /// The host's wait for the folder's trust question (CmuxNextAgentPane AgentPaneView+NewTabOwedFrame).
+    cmuxAcpmuxTrustRead?: () => Promise<void>;
+  }
+}
+if (typeof window !== "undefined") window.cmuxAcpmuxTrustRead = pageTrustRead;
+
 /// The last answer read per folder, kept for the next chat there (another tab, workspace, or pooled page): a switch draws known trust from its first render and the read only refreshes it (Leo 2026-10-19: the permission UI flickered on every switch while each read was in flight). acpmux still refuses a prompt the current trust disallows (`trust_gate.rs`), and that refusal rereads the folder.
-const KNOWN_KEY = "cmux.agentPane.folderTrust.v1";
+const KNOWN_KEY = KEPT_TRUST_KEY;
 const KNOWN_LIMIT = 200;
 let known: Map<string, FolderTrust> | undefined;
 
@@ -101,7 +143,7 @@ function knownTrust(): Map<string, FolderTrust> {
   return known;
 }
 
-/// The kept answers as written (``keptTrustText``), each under the folder spelling the chat asked with (`key`): acpmux answers for the resolved path (trust.rs `normalize_cwd`: /var is /private/var, no trailing slash). Kept under `cwd` alone, a relaunch found nothing, drew no question until the read ~1 s later, and the chat jumped 91 px at the swap from the copy (relaunch-shift round 3; Leo, 2026-11-11: "this is so wack idk wtf happened after restarting the loading is so wack"). An older page's list has no `key`: `cwd` is it.
+/// The kept answers as written (``keptTrustText``), each under the folder spelling the chat asked with (`key`): acpmux answers for the resolved path (trust.rs `normalize_cwd`: /var is /private/var, no trailing slash). Kept under `cwd` alone, a relaunch found nothing, drew no question until the read ~1 s later, and the chat jumped 91 px at the swap from the copy (relaunch-shift round 3; Leo, 2026-11-11: "this is so wack idk what happened after restarting the loading is so wack"). An older page's list has no `key`: `cwd` is it.
 export function keptTrustFrom(text: string | null | undefined): Map<string, FolderTrust> {
   const kept = new Map<string, FolderTrust>();
   const saved = JSON.parse(text ?? "[]") as unknown;
@@ -278,6 +320,10 @@ export function useFolderTrustAsk(
     visit?: unknown;
     /// Bumped to reread the folder with no other change (a New Tab page Cmd-T adopted with its screen kept: reads made while parked had no tab roots, SHORTCUT FRAMES F2).
     reread?: number;
+    /// The chat's agent already works in its folder: a turn ran or runs (the summary's `turnCount`, a
+    /// working turn, a prompt on screen). acpmux's gate lets such a chat's prompts through with
+    /// no answer (`trust_gate.rs` `pending_passes`), so opening it only to read it never asks.
+    runs?: boolean;
   },
   canAnswer = true,
   /// The chat's folder is on this computer: only then is its answer kept by path.
@@ -286,7 +332,7 @@ export function useFolderTrustAsk(
   blockSend = false,
 ) {
   // A connection/host identity, stable while streaming. Equal paths on another machine are another trust scope, even if a migration keeps the chat id.
-  const { sessionId, family, prompts, authority = source, visit = sessionId, reread = 0 } = chat;
+  const { sessionId, family, prompts, authority = source, visit = sessionId, reread = 0, runs = false } = chat;
   // A live getter also fences the gap between the client's route change and React's render.
   const authorityValue = typeof authority === "function" ? authority() : authority;
   const visitValue = typeof visit === "function" ? visit() : visit;
@@ -332,6 +378,11 @@ export function useFolderTrustAsk(
   const bumpRevision = useCallback(() => setRevision((value) => value + 1), []);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [reading, setReading] = useState(first.reading);
+  // The host's wait follows the question the page has committed (`pageTrustRead`).
+  useLayoutEffect(() => {
+    notePageRead(reading);
+    return () => notePageRead(false);
+  }, [reading]);
   /// Bumped by `recheck` (acpmux refused a prompt the pane did not hold): reread the folder.
   const [reads, setReads] = useState(0);
 
@@ -694,13 +745,19 @@ export function useFolderTrustAsk(
     }
   }, [ask, trusted, blockSend, sessionId, cwd, family, sameAuthority, sameVisit, visitValue]);
 
+  // A running chat's open question is the viewer's read, not the gate's: the gate passes its
+  // prompts (`trust_gate.rs` `pending_passes`), and on another machine its folder is that
+  // machine's. Leo, 2026-12-08, viewing a Codex lane on another machine that had run for 1 h 27 min: "and it
+  // asks for trust". Only acpmux refusing this chat (`refused`) asks again.
+  const quiet = runs && (ask?.state === "ask" || ask?.state === "remote") && !refusedTrust.current.has(sessionId);
+  const shownAsk = quiet ? undefined : ask;
   const blocked: SendBlock | undefined = reading
     ? READING
-    : ask?.state === "ask" || ask?.state === "failed"
+    : shownAsk?.state === "ask" || shownAsk?.state === "failed"
       ? ANSWER_FIRST
-      : ask?.state === "remote"
+      : shownAsk?.state === "remote"
         ? REMOTE
-        : ask?.state === "decided" && ask.level === "untrusted"
+        : shownAsk?.state === "decided" && shownAsk.level === "untrusted"
           ? NOT_TRUSTED
           : undefined;
 
@@ -709,10 +766,20 @@ export function useFolderTrustAsk(
   const launchSeed = cwd
     ? ((remembers ? knownTrust().get(cwd) : undefined) ?? (local ? agentHomeTrust(cwd) : undefined))
     : undefined;
-  const drawnAtLaunch = askDrawnAtLaunch(ask, cwd, launchSeed, family, canAnswer, askFromRefusal.current !== undefined);
+  const drawnAtLaunch = askDrawnAtLaunch(
+    shownAsk,
+    cwd,
+    launchSeed,
+    family,
+    canAnswer,
+    askFromRefusal.current !== undefined,
+  );
 
   return {
-    ask,
+    ask: shownAsk,
+    /// acpmux refused a prompt or start of this chat for its folder's trust: the open question
+    /// draws now (``trustQuestionDrawn``), not before anything was sent.
+    askedOnSend: refusedTrust.current.has(sessionId) || askFromRefusal.current?.sessionId === sessionId,
     /// The next launch's first frame draws this ask too (``askDrawnAtLaunch``).
     drawnAtLaunch,
     revision,
