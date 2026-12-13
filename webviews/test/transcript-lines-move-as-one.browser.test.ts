@@ -470,42 +470,68 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
           await page.evaluate(() => {
             (window as unknown as { __judgeScroll?: boolean }).__judgeScroll = true;
           });
-          // A finished turn folds its calls under "Worked for": that disclosure at the bottom opens first
-          // (judged too), then the last call's output opens and closes, then the turn folds again.
-          const worked = page.locator(".acpmux-scroll .cv-worked.is-toggle").last();
-          const tool = page.locator(".acpmux-scroll .cv-tool.is-toggle").last();
-          const folded = !working && (await worked.isVisible());
-          const steps: [string, typeof tool][] = [
-            ...(folded ? ([["worked-open", worked]] as [string, typeof tool][]) : []),
-            ["open", tool],
-            ["close", tool],
-            ...(folded ? ([["worked-close", worked]] as [string, typeof tool][]) : []),
+          // A finished turn folds its calls under "Worked for", and four commands under "Ran 4 commands": each
+          // disclosure at the bottom opens in turn, then the last command's output, then each closes again.
+          // Each step names its own header (a locator's `.last()` re-resolves once a fold adds headers).
+          const worked = ".acpmux-scroll .cv-worked.is-toggle";
+          const group = ".acpmux-scroll .cv-tool.is-toggle.is-run";
+          const call = ".acpmux-scroll .cv-tool.is-toggle:not(.is-run)";
+          const steps: [string, string][] = [
+            ["worked-open", worked],
+            ["group-open", group],
+            ["open", call],
+            ["close", call],
+            ["group-close", group],
+            ["worked-close", worked],
           ];
-          for (const [step, head] of steps) {
-            await head.waitFor({ timeout: 8000 }).catch(async (error) => {
-              const shape = await page.evaluate(() =>
-                [...document.querySelectorAll(".acpmux-scroll [data-row-id]")].map(
-                  (row) =>
-                    `${row.getAttribute("data-row-id")}: ${[...row.querySelectorAll("[class]")]
-                      .slice(0, 6)
-                      .map((n) => `${n.tagName}.${String(n.className).replace(/ /g, ".")}`)
-                      .join(" ")}`,
-                ),
-              );
-              console.log(`MOVES_AS_ONE_ROWS ${JSON.stringify(shape)}`);
-              throw error;
+          for (const [step, selector] of steps) {
+            const head = page.locator(selector).last();
+            if (!step.endsWith("open") || step === "open") {
+              await head.waitFor({ timeout: 8000 }).catch(async (error) => {
+                const shape = await page.evaluate(() =>
+                  [...document.querySelectorAll(".acpmux-scroll [data-row-id]")].map(
+                    (row) =>
+                      `${row.getAttribute("data-row-id")}: ${[...row.querySelectorAll("[class]")]
+                        .slice(0, 6)
+                        .map((n) => `${n.tagName}.${String(n.className).replace(/ /g, ".")}`)
+                        .join(" ")}`,
+                  ),
+                );
+                console.log(`MOVES_AS_ONE_ROWS ${JSON.stringify(shape)}`);
+                throw error;
+              });
+            } else if (!(await head.isVisible())) continue;
+            // At the bottom, following it: the list scrolled to its end and settled.
+            await page.evaluate(() => {
+              const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+              scroller.scrollTop = scroller.scrollHeight;
             });
-            const before = (await head.boundingBox())!.y;
+            // fixed-wait: the scroll to the end settles.
+            await page.waitForTimeout(400);
+            const box = (await head.boundingBox())!;
+            const x = box.x + Math.min(box.width / 2, 120);
+            const y = box.y + box.height / 2;
+            // The reader's click, where the header is drawn (no scroll into view of the harness's own).
+            const hit = await page.evaluate(
+              ([sel, px, py]) => {
+                const heads = document.querySelectorAll(sel as string);
+                return Boolean(
+                  heads[heads.length - 1]?.contains(document.elementFromPoint(px as number, py as number)),
+                );
+              },
+              [selector, x, y] as const,
+            );
+            expect(hit).toBe(true);
             await probe(page);
-            await head.click();
+            await page.mouse.click(x, y);
             // fixed-wait: the fold plays and the rows settle.
             await page.waitForTimeout(900);
             const result = await judge(page, `${name}/${list}/${state}/${step}`);
             const after = (await head.boundingBox())!.y;
             console.log(
-              `MOVES_AS_ONE_HEAD ${JSON.stringify({ label: `${name}/${list}/${state}/${step}`, before, after })}`,
+              `MOVES_AS_ONE_HEAD ${JSON.stringify({ label: `${name}/${list}/${state}/${step}`, before: box.y, after })}`,
             );
-            results.push({ ...result, drift: Math.abs(after - before) });
+            results.push({ ...result, drift: Math.abs(after - box.y) });
           }
         }
         working = false;
