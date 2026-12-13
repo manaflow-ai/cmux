@@ -390,15 +390,41 @@ def findings(output: str, root: str = "") -> list[tuple[str, str]]:
     return out
 
 
+# A ratchet's over-baseline row prints its count: `new surface bypass (3 > 0): FILE raw-button`, `new design token
+# violation (2 > 1): FILE ...`. A pull request that lowers a row the base is already over prints `(1 > 0)`, which read
+# as a new finding beside the base's `(3 > 0)`: cmux#82104 (raw buttons 20 -> 1 in EnvironmentsSetup.tsx) was charged
+# for the rows it lowered (fast gates run 49087066190). The row is the key; it is new only above the base's count.
+# Same change as cmux#82134 in manaflow-ai/cmux's copy.
+RATCHET_ROW = re.compile(r"^(?P<head>.*?)\((?P<count>\d+) > \d+\)(?P<tail>.*)$")
+
+
+def ratchet_row(found: str) -> tuple[str, int] | None:
+    """(row key, count) of a ratchet row finding, else None."""
+    row = RATCHET_ROW.match(found)
+    return (f"{row['head']}(<n>){row['tail']}", int(row["count"])) if row else None
+
+
 def compare(merge_output: str, base_output: str, merge_root: str = "", base_root: str = "") -> tuple[list, list]:
     """(new, old): the merge's findings beyond the base's, and those the base has too, in the merge's order.
     Counted, not a set: a second finding that reads like one the base already has is still new. The base's
     webviews/node_modules is the merge's (a symlink), so a base frame there names the merge's root: that is <root>
-    too, or the base's vite stack would never match the merge's."""
-    left = Counter(unroot(found, merge_root) for found, _ in findings(base_output, base_root))
+    too, or the base's vite stack would never match the merge's. A ratchet row (RATCHET_ROW) is the base's when
+    its count is not above the base's count for the same row: lowering one is never new."""
+    left: Counter = Counter()
+    rows: dict[str, int] = {}
+    for found, _ in findings(base_output, base_root):
+        found = unroot(found, merge_root)
+        row = ratchet_row(found)
+        if row:
+            rows[row[0]] = max(rows.get(row[0], 0), row[1])
+        else:
+            left[found] += 1
     new, old = [], []
     for found, shown in findings(merge_output, merge_root):
-        if left[found] > 0:
+        row = ratchet_row(found)
+        if row:
+            (old if row[0] in rows and row[1] <= rows[row[0]] else new).append(shown)
+        elif left[found] > 0:
             left[found] -= 1
             old.append(shown)
         else:
