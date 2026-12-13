@@ -1965,6 +1965,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Asks the link to prove itself now (its quick probe), so a link that
     /// really died is redialed at once instead of after its heartbeat.
     public var onLinkSuspect: (@MainActor () -> Void)?
+    /// What the liveness check asks the link before it calls the attach channel stuck
+    /// (``TerminalLinkCheck``). Nil: an unanswered ping alone decides.
+    public var linkCheck: TerminalLinkCheck?
 
     /// The liveness check of the attach channel while it is on screen: a
     /// `send` unanswered for ``livenessSendWait`` or no frame at all for
@@ -1977,6 +1980,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     var livenessSendWait: Duration = .seconds(2)
     var livenessQuietWait: Duration = .seconds(3)
     var livenessPingTimeout: Duration = .seconds(2)
+    /// With a ``linkCheck``: how long the check waits for the link's pong or the channel's answer
+    /// to a second ping before it leaves the silence to the link, and how long the channel's
+    /// answer may trail the link's pong (the daemon's turn after the link's).
+    var livenessLinkWait: Duration = .seconds(6)
+    var livenessLinkGrace: Duration = .milliseconds(500)
     static let livenessTick: Duration = .milliseconds(250)
     /// The oldest `send` written and not answered since (the last answer
     /// moves it), nil with none in flight.
@@ -1994,7 +2002,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// What the running liveness check waits for on ``clock``: its next look at the channel, or
     /// its ping's answer. Nil while it looks at the channel and while no check runs. A test that
     /// moves a test clock moves it again only once the check waits again.
-    enum LivenessWait: Sendable { case tick, ping }
+    enum LivenessWait: Sendable { case tick, ping, link, grace }
     private(set) var livenessWait: LivenessWait?
 
     /// The channel died under an attached session (it ended, a write failed,
