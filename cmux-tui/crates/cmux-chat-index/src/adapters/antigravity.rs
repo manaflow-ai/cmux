@@ -9,7 +9,8 @@
 //! Listing only: the app has no supported way to take a message from another program, and no
 //! transcript this index reads, so a row opens read only.
 
-use std::collections::HashSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::path::Path;
 
@@ -41,39 +42,55 @@ fn pick<'a>(cols: &HashSet<String>, name: &'a str) -> &'a str {
 }
 
 fn query(conn: &Connection, db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
+    // Keep candidate selection and summary decoding on the same WAL snapshot.
+    let snapshot = conn.unchecked_transaction()?;
+    let conn = &snapshot;
     let cols = columns(conn, TABLE)?;
     if !cols.contains("conversation_id") || !cols.contains("last_modified_time") {
         return Ok(Vec::new());
     }
     let col = |name: &'static str| pick(&cols, name);
     let top_level = if cols.contains("nesting_depth") { "nesting_depth = 0" } else { "1 = 1" };
-    // Read every top-level row and sort parsed instants below. SQLite's datetime
-    // functions do not consistently preserve RFC 3339 offsets and fractions.
+    // Bound retained candidates and summary decoding separately: older malformed
+    // summary fields must not prevent listing the newest conversations.
+    let mut recent = BTreeSet::new();
+    {
+        let mut candidates = conn.prepare(&format!(
+            "SELECT conversation_id, last_modified_time FROM {TABLE} WHERE {top_level}"
+        ))?;
+        let rows = candidates.query_map([], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        for row in rows {
+            let (Some(id), modified) = row? else { continue };
+            if id.is_empty() {
+                continue;
+            }
+            let updated_ms = modified.as_deref().and_then(parse_rfc3339_ms).unwrap_or(0);
+            recent.insert((Reverse(updated_ms), id));
+            if recent.len() > RECENT {
+                recent.pop_last();
+            }
+        }
+    }
     let sql = format!(
-        "SELECT conversation_id, {title}, {preview}, {steps}, last_modified_time, {folders} \
-         FROM {TABLE} WHERE {top_level}",
+        "SELECT {title}, {preview}, {steps}, {folders} FROM {TABLE} WHERE conversation_id = ?1",
         title = col("title"),
         preview = col("preview"),
         steps = col("step_count"),
         folders = col("workspace_uris"),
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, Option<String>>(0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<i64>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-        ))
-    })?;
-    let mut entries = Vec::new();
-    for row in rows {
-        let (Some(id), title, preview, steps, modified, folders) = row? else { continue };
-        if id.is_empty() {
-            continue;
-        }
+    let mut entries = Vec::with_capacity(recent.len());
+    for (Reverse(updated_ms), id) in recent {
+        let (title, preview, steps, folders) = stmt.query_row([&id], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?;
         let (title, title_source) = match title.as_deref().and_then(title_line) {
             Some(title) => (Some(title), Some(TitleSource::Ai)),
             None => {
@@ -89,7 +106,7 @@ fn query(conn: &Connection, db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
             title_source,
             cwd: folders.as_deref().and_then(first_folder),
             created_ms: None,
-            updated_ms: modified.as_deref().and_then(parse_rfc3339_ms).unwrap_or(0),
+            updated_ms,
             message_count: steps.and_then(|steps| u64::try_from(steps).ok()),
             source_path: db.to_path_buf(),
             originator: None,
@@ -97,10 +114,6 @@ fn query(conn: &Connection, db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
             resume: Resume::ReadOnly,
         });
     }
-    entries.sort_by(|a, b| {
-        b.updated_ms.cmp(&a.updated_ms).then_with(|| a.session_id.cmp(&b.session_id))
-    });
-    entries.truncate(RECENT);
     Ok(entries)
 }
 
