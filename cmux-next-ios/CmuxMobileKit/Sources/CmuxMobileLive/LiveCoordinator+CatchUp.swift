@@ -1,3 +1,4 @@
+#if os(iOS)
 #if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
 import CmuxMobileTransport
@@ -227,4 +228,5 @@ enum CatchUpWake: Equatable, Sendable {
     case foreground
     case background(pushChat: String?)
 }
+#endif
 #endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 #if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
 import CmuxMobileNotifications
@@ -96,4 +97,5 @@ extension LiveCoordinator {
         return !answer.answers.isEmpty
     }
 }
+#endif
 #endif

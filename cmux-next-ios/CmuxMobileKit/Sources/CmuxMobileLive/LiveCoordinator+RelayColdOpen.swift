@@ -1,3 +1,4 @@
+#if os(iOS)
 #if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
 import CmuxMobileNotifications
@@ -60,4 +61,5 @@ extension LiveCoordinator {
         feedStore.cachedAsOf = nil
     }
 }
+#endif
 #endif
