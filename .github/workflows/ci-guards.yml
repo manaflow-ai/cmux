@@ -623,6 +623,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_router_ios_fast_skip.py
 
+      - name: Validate the kit route on a landing pull request
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_pr_kit_route.py
+
       - name: Validate app build manifest (#64429)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_app_build_manifest.py
