@@ -27,6 +27,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "ci")))
 import gh_expressions  # noqa: E402
 
+# The bench workers come from a fixture fleet registry (perf-cron.py bench_workers), never from the module.
+os.environ["FLEET_REGISTRY"] = os.path.join(HERE, "fixtures", "perf-cron-fleet-registry.json")
+os.environ.pop("PERF_CRON_BENCH_WORKERS", None)
 spec = importlib.util.spec_from_file_location("perf_cron", os.path.join(HERE, "..", "perf-cron.py"))
 cron = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cron)
@@ -6576,11 +6579,16 @@ class UnreadPartFirstTests(unittest.TestCase):
             cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
         cur = state["current"]
         self.assertEqual(seen[0], (self.OLD, self.NEW, ("webviews/src/agent-session",)))
-        self.assertIn("superseded", cur, "no SUPERSEDE_AFTER_HOURS hold")
-        self.assertIn("chat-anim", cur["superseded"]["why"])
-        self.assertFalse([n for n in cur["parts_todo"] if not cron.is_linux_part(n)], "its Mac parts gave way")
+        # 2026-12-13 08:19Z: tip 0213fc206146 gave up all 28 Mac parts for chat-anim's change, tip after tip, and
+        # tabs-keep-speed had no row from 12-08: only the goal's own part gives way, the tip keeps its other Mac parts.
+        self.assertNotIn("superseded", cur, "the tip keeps its other Mac parts")
         self.assertEqual(cur["parts"]["chat-anim"]["state"], "superseded")
+        self.assertIn("chat-anim", cur["parts"]["chat-anim"].get("why", "chat-anim"))
+        self.assertNotIn("chat-anim", cur["parts_todo"])
+        self.assertIn("wake", cur["parts_todo"], "its other Mac parts still run")
         # The next tip runs chat-anim first, and gives way to no later product change before it has.
+        for name in ("wake", "power"):
+            cron.record_part(cur, name, {"state": "done", "worker": cron.BENCH_WORKER}, "u", at(2))
         cron.record_part(cur, "coord-sim", {"state": "done", "worker": cron.LEGACY_LINUX_CLASS}, "u", at(2))
         d = cron.decide(state, at(3), None, None, lambda sha: ALL, None, newest=self.NEW)
         self.assertEqual(d["action"], "finish")
@@ -6644,9 +6652,9 @@ class UnreadPartFirstTests(unittest.TestCase):
         with mock.patch.object(cron, "harness_changed", bench):
             self.assertEqual(cron.goal_product_fixed(state, cur, self.NEW), ["memory-agents"])
             cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
-        self.assertIn("superseded", cur, "the part would run the broken bench: the newer tip runs it")
-        self.assertIn("memory-agents", cur["superseded"]["why"])
+        self.assertNotIn("superseded", cur, "only the part that would run the broken bench gives way")
         self.assertEqual(cur["parts"]["memory-agents"]["state"], "superseded")
+        self.assertNotIn("memory-agents", cur["parts_todo"])
         fresh = cron.empty_state(T0)
         cron.decide(fresh, T0, self.OLD, None, lambda sha: ALL, None)
         with mock.patch.object(cron, "harness_changed", lambda a, b, paths: False):
@@ -6668,7 +6676,7 @@ class UnreadPartFirstTests(unittest.TestCase):
             self.assertTrue(cron.wants_newest(state, state["current"], self.NEW))
             self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), ["chat-anim"])
             cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
-        self.assertIn("superseded", state["current"])
+        self.assertNotIn("chat-anim", state["current"]["parts_todo"])
         self.assertEqual(state["current"]["parts"]["chat-anim"]["state"], "superseded")
 
     def test_an_unread_linux_part_gives_the_tip_in_flight_up_too(self):
@@ -7794,3 +7802,29 @@ class SpeedTests(OneRunRule):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BenchWorkersTest(unittest.TestCase):
+    """Leo, 2026-12-13: "dont hardcode stuff". The bench workers come from the fleet registry's bench role."""
+
+    def test_registry_role_names_the_workers(self):
+        self.assertEqual(cron.BENCH_HOSTS, ("cmux20-bench", "cmux18-bench"))
+        self.assertEqual(cron.BENCH_WORKER, "cmux20-bench")
+        with tempfile.TemporaryDirectory() as d:
+            reg = os.path.join(d, "r.json")
+            with open(reg, "w") as f:
+                json.dump({"role_holders": {"bench": ["cmux18", "x-bench", "bad name"]}}, f)
+            self.assertEqual(cron.bench_workers({"FLEET_REGISTRY": reg, "HOME": d}), ("cmux18-bench", "x-bench"))
+            # The override wins; no registry and no override reads none (the plan then reads the hosts feed).
+            self.assertEqual(cron.bench_workers({"FLEET_REGISTRY": reg, "HOME": d, "PERF_CRON_BENCH_WORKERS": "b1, b2"}),
+                             ("b1", "b2"))
+            self.assertEqual(cron.bench_workers({"FLEET_REGISTRY": os.path.join(d, "none.json"), "HOME": d}), ())
+
+    def test_hosts_feed_names_present_bench_workers(self):
+        raw = {"hosts": {"cmux20-bench": {"idle": False, "why": "unavailable"}, "cmux18-bench": {"idle": False, "why": "running a step"},
+                         "b-bench": {"idle": True, "why": "idle"}, "cmux33": {"idle": True, "why": "idle"}}}
+        self.assertEqual(cron.feed_bench_workers(raw), ("b-bench", "cmux18-bench"))
+        self.assertEqual(cron.feed_bench_workers(None), ())
+
+    def test_legacy_rows_keep_the_worker_of_their_time(self):
+        self.assertEqual(cron.legacy_row_name("panes.x.frame"), "panes.x.frame@cmux20-bench")
