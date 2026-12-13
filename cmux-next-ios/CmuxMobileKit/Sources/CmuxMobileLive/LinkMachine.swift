@@ -475,9 +475,17 @@ public struct LinkMachine: Sendable {
 
     /// What a `presence` frame for the target Mac tells the machine: nil for an offline one (the
     /// target's `isOnline` carries that, ``Event/target``).
+    ///
+    /// The service sends a frame for an online Mac in two opposite cases. Its socket connected,
+    /// or it pings again after a silence (`awake` true, or nil before a new socket's first ping):
+    /// the Mac is newly reachable (``Event/macSignaled``). Or its socket is still open and went
+    /// quiet (`awake` false, sent 46 s after its last ping, team-hub.ts `announceFlips`): the Mac
+    /// is asleep, cut off or stopped, and a dial started now reaches nobody
+    /// (``Event/macQuiet``). Read as the first, that frame restarted a dial in flight while the
+    /// Mac was still away (2026-12-13, verify/T3b).
     public static func presenceEvent(online: Bool, awake: Bool?) -> Event? {
         guard online else { return nil }
-        return .macSignaled
+        return awake == false ? .macQuiet : .macSignaled
     }
 
     /// Whether a link that dial `generation` brought up is the link: the current dial's, or

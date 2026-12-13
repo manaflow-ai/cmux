@@ -964,6 +964,8 @@ public final class LiveCoordinator {
             // The linked Mac's signaling socket is up (again): its host may
             // have restarted under the live link. Probe it now instead of at
             // the next heartbeat (termfix-r13 D2b), or dial now if waiting.
+            // A frame that says the Mac went quiet probes a live link and dials
+            // nothing (``LinkMachine/presenceEvent(online:awake:)``).
             // Only when retarget() did not just dial (a Mac back from offline):
             // a second dial at once would abandon the first, whose offer the
             // host may already be answering (r13 review).
