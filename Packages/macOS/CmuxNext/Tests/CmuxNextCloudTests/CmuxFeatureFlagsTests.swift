@@ -372,7 +372,8 @@ struct CmuxFeatureFlagsTests {
         #expect(args["route"] as? String == "evaluate")
         #expect(args["client_version"] as? String == "1.2.3")
         #expect(args["timeout_ms"] as? Int == 5_000)
-        let payload = try #require(try JSONSerialization.jsonObject(with: Data(try #require(args["body_json"] as? String).utf8)) as? [String: Any])
+        let bodyJSON = try #require(args["body_json"] as? String)
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(bodyJSON.utf8)) as? [String: Any])
         #expect(payload["appVersion"] as? String == "1.2.3")
         #expect(payload["platform"] as? String == "macos")
 
