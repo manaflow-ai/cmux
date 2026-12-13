@@ -71,7 +71,7 @@ public nonisolated enum BrowserHistoryPageRoute: Hashable, Sendable {
         case nil: !newTab && selectedBrowser ? .loadInSelectedTab : .newTab(background: false, profile: profile)
         case .foregroundTab?: .newTab(background: false, profile: profile)
         case .backgroundTab?: .newTab(background: true, profile: profile)
-        case let other?: anyBrowser ? .request(other) : .newTab(background: false, profile: profile)
+        case let other?: profile == nil && anyBrowser ? .request(other) : .newTab(background: false, profile: profile)
         }
     }
 }

@@ -35,7 +35,7 @@ struct HistoryRestorer {
         let clicked = BrowserHistoryEntryClick.opening(button: click.button, command: click.command, shift: click.shift) // only a middle or Cmd-click
         switch BrowserHistoryPageRoute.of(newTab: newTab || leftPage, selectedBrowser: selected != nil, anyBrowser: page != nil, profile: profile, click: clicked) {
         case .loadInSelectedTab: selected?.load(url)
-        case .request(let disposition): if let page { services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition)) }
+        case .request(let disposition): if profile == nil, let page { services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition)) }
         case .newTab(let background, let profile):
             guard let pane else { services.registry.refuse(RefusalStrings.noWindowOpen); return }
             pane.newBrowserTab(url: url, background: background, profile: profile)
