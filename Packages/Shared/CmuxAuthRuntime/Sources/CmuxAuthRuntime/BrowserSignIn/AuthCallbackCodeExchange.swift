@@ -218,9 +218,8 @@ struct HostBrowserPKCE: Sendable, Equatable {
 
     /// A fresh verifier from the system CSPRNG; nil only if it fails.
     static func make() -> HostBrowserPKCE? {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        var generator = SystemRandomNumberGenerator()  // the platform CSPRNG: arc4random_buf, getrandom(2)
-        for index in bytes.indices { bytes[index] = generator.next() }
+        // SystemRandomNumberGenerator, the platform CSPRNG (arc4random_buf, getrandom(2)).
+        let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max) }
         return HostBrowserPKCE(verifier: base64URL(Data(bytes)))
     }
 
