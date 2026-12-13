@@ -7,7 +7,6 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useCardMemory, useStore } from "../context";
-import { AgentMcpServers } from "./AgentMcpServers";
 import type { McpServerRow, McpServersRun, McpServersState } from "../ops";
 import { t } from "../strings";
 
@@ -202,8 +201,6 @@ export function McpServersCard() {
           </div>
         )}
       </section>
-      {/* Claude Code and Codex, under cmux's own (Labs labs.agentCustomization; nothing while it is off). */}
-      <AgentMcpServers />
     </>
   );
 }
