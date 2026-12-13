@@ -2870,6 +2870,20 @@ def main():
         if m == "session/new" and os.environ.get("FAKE_CWD_LOG"):
             with open(os.environ["FAKE_CWD_LOG"], "a") as log:
                 log.write(json.dumps({"process": os.getcwd(), "session": params.get("cwd")}) + "\n")
+        # FAKE_AWS_SDK_CHAIN=1: an agent with no provider picked that falls back to the AWS SDK's
+        # default chain at session/new (Hermes Agent's Bedrock detection): it runs the
+        # credential_process of the profile in AWS_CONFIG_FILE or ~/.aws/config, as botocore does.
+        if m == "session/new" and os.environ.get("FAKE_AWS_SDK_CHAIN") == "1":
+            import configparser, shlex, subprocess
+            path = os.environ.get("AWS_CONFIG_FILE") or os.path.expanduser("~/.aws/config")
+            parser = configparser.ConfigParser()
+            if os.path.isfile(path):
+                parser.read(path)
+            name = os.environ.get("AWS_PROFILE") or "default"
+            section = name if name == "default" else f"profile {name}"
+            helper = parser.get(section, "credential_process", fallback=None)
+            if helper:
+                subprocess.run(shlex.split(helper), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # FAKE_REQUIRE_KEY_AUTH=1: an agent that signs in with an API key (Antigravity's `agy acp`):
         # it lists "gemini-api-key" and starts, loads or resumes a session only after an
         # authenticate with it, and only when GEMINI_API_KEY is set.

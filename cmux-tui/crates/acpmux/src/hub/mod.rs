@@ -12,6 +12,7 @@ mod account_usage;
 mod activity;
 pub(crate) mod additional_dirs;
 pub(crate) mod admission;
+pub(crate) mod admission_cost;
 mod construct;
 mod event_append;
 mod event_reads;

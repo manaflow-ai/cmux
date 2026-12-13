@@ -408,7 +408,11 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 else:
                     runs_on = runs_on_text(job, name)
                 self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on)
-                self.assertIsNone(workflow_jobs.resolve(jobs[name]).environment)
+                # No deployment environment of its own; a job that reads an App key names the routing environment
+                # nightly.yml's other routing jobs name (tests/test_supplychain_security.py), and nothing else.
+                environment = workflow_jobs.resolve(jobs[name]).environment
+                if environment is not None:
+                    self.assertIn("'ci-routing-agent'", str(environment.get("name")), environment)
 
     def test_no_job_takes_a_mac_only_while_the_overflow_switch_is_on(self) -> None:
         """The overflow switch never sends a job to a macOS label it would not take otherwise.
