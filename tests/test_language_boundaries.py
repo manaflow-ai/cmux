@@ -436,6 +436,18 @@ class TeammateTests(unittest.TestCase):
                                author_type=kind)
             self.assertEqual(code, 1, (author, kind))
 
+    def test_teammate_cannot_bypass_check_self_change(self) -> None:
+        code, lines = lb.check(AREAS, records(f"M\t{lb.SELF_PATHS[1]}\n"), [], [], [],
+                               author="lawrencecchen", author_type="User")
+        self.assertEqual(code, 1)
+        self.assertIn("changes the language-boundaries check itself", "\n".join(lines))
+
+    def test_teammate_cannot_bypass_incomplete_file_listing(self) -> None:
+        code, lines = lb.check(AREAS, records(FIXTURE.read_text()), [], [], [], expected_files=99,
+                               author="lawrencecchen", author_type="User")
+        self.assertEqual(code, 1)
+        self.assertIn("changed-file listing", "\n".join(lines))
+
     def test_cli_takes_the_author(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             files = Path(tmp) / "f.tsv"

@@ -488,6 +488,13 @@ def teammate_pass(author: str, lines: list[str]) -> tuple[int, list[str]]:
                f"({TEAMMATE_RULE})."] + notes
 
 
+def teammate_bypass_allowed(records: list[Record], expected_files: int | None) -> bool:
+    """Keep fail-closed checks and the check's own guard outside the teammate bypass."""
+    if expected_files is not None and len(records) < expected_files:
+        return False
+    return not any(record.path in SELF_PATHS or record.old in SELF_PATHS for record in records)
+
+
 REACT_RULE = ("Lawrence, relayed by Leo (2026-11-11): \"also let's not move stuff to react anymore unless we talk "
               "about it / swift->rust is usually fine though\"")
 
@@ -498,7 +505,7 @@ def check(areas: list[Area], records: list[Record], labels: list[str], events: l
     """(exit code, annotation lines). PORT is the manifest's `[[react_port]]` table (None: no React-port rule). A
     teammate's own pull request (AUTHOR, AUTHOR_TYPE: teammate()) always passes, its findings shown as notices."""
     code, lines = _check(areas, records, labels, events, notes, expected_files, port)
-    if code and teammate(author, author_type):
+    if code and teammate(author, author_type) and teammate_bypass_allowed(records, expected_files):
         return teammate_pass(str(author), lines)
     return code, lines
 
