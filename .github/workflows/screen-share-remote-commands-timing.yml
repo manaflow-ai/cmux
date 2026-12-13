@@ -545,7 +545,8 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: remote-commands-timing
-          path: rct-out
+          # The runner's temp directory: a stale comment-linux.md in a persistent workspace would be posted as this run's.
+          path: ${{ runner.temp }}/rct-out
       - name: Comment the p50/p95 table
         env:
           GH_TOKEN: ${{ github.token }}
@@ -561,7 +562,7 @@ jobs:
             echo
             echo "Seconds from the click on More to the command's output (Run Command) or the first prompt (Open Terminal)."
             echo
-            cat rct-out/comment-linux.md 2>/dev/null || echo "No timing came back; see the run."
+            cat "$RUNNER_TEMP/rct-out/comment-linux.md" 2>/dev/null || echo "No timing came back; see the run."
             echo
             echo "A second fleet Mac target is not measured yet."
           } > comment.md

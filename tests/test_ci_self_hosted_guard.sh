@@ -1196,7 +1196,12 @@ PY
       done
       [[ "$allowed" -eq 1 ]] && continue
       echo "FAIL: GitHub-hosted runner label: ${line#"$ROOT_DIR"/}" | cut -c1-260
-    done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*:[[:space:]]|[A-Za-z0-9_-]*_LABEL:[[:space:]]|FLEET_LINUX:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir")
+    # Only lines whose raw value already names a hosted label reach the loop: the loop only deletes text
+    # (comments, the fork branch, the trusted list, the nightly Windows image) before it matches $hosted, so a
+    # line that does not match it raw cannot fail. The per-line forks of ~2,700 lines ran this guard past
+    # CI's 240 s bound (cmux#81535); about a third of them name a hosted label.
+    done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*:[[:space:]]|[A-Za-z0-9_-]*_LABEL:[[:space:]]|FLEET_LINUX:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir" |
+               grep -E "^[^:]*:[0-9]+:.*$hosted" || true)
   }
   local fixture scan_out failed=0
   fixture="$(mktemp -d)"
@@ -1673,7 +1678,12 @@ PYTHON
     { printf '%s\n' "$content_without_allowed" | grep -Eiq "($fleet)" ||
       printf '%s\n' "$content_without_allowed" | grep -Eq "($selfhosted)"; } || continue
     hits+="$line"$'\n'
-  done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]]os:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows")
+  # Only lines whose raw value already matches a fleet or self-hosted label reach the loop (case-insensitive,
+  # a superset of both matches): every step above only deletes text from the value before matching, so a line
+  # that matches neither raw cannot be a hit. The loop forks ~15 processes a line; over all ~1,800 selection
+  # lines it ran this guard past CI's 240 s bound (cmux#81535), and fewer than 1 in 10 match raw.
+  done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]]os:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows" |
+           grep -iE "^[^:]*:[0-9]+:.*($fleet|$selfhosted)" || true)
   if [[ -n "$hits" ]]; then
     echo "FAIL: workflow references a self-hosted mac fleet label or bare self-hosted runner in a runner-selection position."
     echo "      Reach an owned Mac pool (glaeda-[<lane>-]<class>-xcode-<version>) only as a quoted literal in a \${{ }}"
@@ -2314,7 +2324,11 @@ check_background_macos_lane() {
     echo "FAIL: GitHub-hosted macOS label outside the background lane: ${line#"$ROOT_DIR"/}"
     echo "      Use \${{ $lane_expr }} for non-urgent work, or a MACOS_RUNNER_* variable with a Blacksmith fallback."
     failed=1
-  done < <(grep -rnE "(runs-on:|[[:space:]](os|runner|macos_runner):[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows")
+  # Only lines whose raw value names a hosted macOS label: strip_background_lane_expr only deletes text, so
+  # no other line can fail, and the per-line forks over every selection line cost this guard its CI bound
+  # (cmux#81535).
+  done < <(grep -rnE "(runs-on:|[[:space:]](os|runner|macos_runner):[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$)" "$ROOT_DIR/.github/workflows" |
+           grep -E "^[^:]*:[0-9]+:.*$hosted_mac" || true)
 
   # 2. Every reference carries exactly the hosted fallback, so an unset
   #    variable (and every fork) lands on free capacity, never Warp.

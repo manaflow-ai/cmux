@@ -1355,7 +1355,8 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.appearance.uiScale.increase", "Increase App Zoom"),
         keywords: &["appearance", "scale", "interface", "pages", "bigger", "zoom"],
-        default_shortcut: Some(Shortcut { key: "=", modifiers: CTRL | SHIFT | CMD }),
+        // Ctrl-Shift-Cmd-= is Equalize Splits (classic cmux's key), so increase takes Ctrl-Opt-Cmd-=.
+        default_shortcut: Some(Shortcut { key: "=", modifiers: CTRL | OPT | CMD }),
         category: "settings",
         symbol: "plus.magnifyingglass",
         surfaces: PALETTE | KEYBOARD | MENU,

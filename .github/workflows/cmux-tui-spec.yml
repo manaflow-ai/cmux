@@ -1424,6 +1424,8 @@ jobs:
           V2_GATE_OUT: ${{ runner.temp }}/acpmux-v2-pr08.jsonl
           V2_PR08_BUDGET_S: "180"
         run: |
+          # The test step's memory cap holds here too: this cargo test links the gate binaries on the same slot.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           start=$SECONDS
           code=0
           log="$RUNNER_TEMP/acpmux-v2-pr08.log"
