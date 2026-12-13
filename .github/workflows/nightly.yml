@@ -387,6 +387,8 @@ jobs:
   nightly-handoff-gate:
     permissions: {}
     # Why: 2026-12-11-rc-no-cancel-zero-network-early-gates.md
+    # A post-publish, promotion or restore dispatch publishes nothing classic: the gate is skipped with decide.
+    if: *nightly-decision
     uses: ./.github/workflows/nightly-classic-handoff.yml
     with:
       runner_label: *nightly-control-runner
@@ -1435,6 +1437,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
+          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
           ROUTE_TOKEN: ${{ steps.rc-route-token.outputs.token }}
         run: python3 .publish-tooling/scripts/ci/nightly_build_runner.py rc-xl
 
@@ -2205,7 +2208,7 @@ jobs:
           key: ${{ steps.chief-cache-key.outputs.save_key }}
 
       - &mobile-host-save
-        name: Publish the iPhone host for unchanged inputs
+        name: Cache the iPhone host for unchanged inputs
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
         uses: *a-cache-save
@@ -5382,13 +5385,13 @@ jobs:
         if: needs.decide.outputs.manual_source_admission == 'true' && steps.source.outputs.source == 'own'
         env:
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          EXPECTED_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          OWN_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           set -euo pipefail
-          test "$BUILD_SHA" = "$EXPECTED_BUILD_SHA"
+          test "$BUILD_SHA" = "$OWN_BUILD_SHA"
           python3 .publish-tooling/scripts/ci/nightly_next_signer_admission.py acquire --public-owner-status --wait-seconds 0
 
       # Why: 2026-11-26-publish-nightly-checkout-publish-ref-2.md
@@ -7586,15 +7589,6 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-tag-outcome.sh
       - *x101
       - *release-the-nightly-next-publi
-      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
-        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       # Why: 2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
@@ -7646,6 +7640,15 @@ jobs:
           TIP_SHA: *same-tip-sha-12
           REPOSITORY: ${{ github.repository }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
+      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
+        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
+          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       # Why: refuse-stray-processes-before-the-notary-key.md
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence
@@ -8493,7 +8496,7 @@ jobs:
 
   nightly-shipping-summary:
     needs: [decide, runner-preflight, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, nightly-next-build, nightly-next-one, publish-nightly]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.nightly_next_post_publish == '' }}
     runs-on: *nightly-control-runner
     timeout-minutes: 5
     permissions: {}

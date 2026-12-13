@@ -61,6 +61,12 @@ NIGHTLY_TRACK_ENVIRONMENT = "${{ needs.decide.outputs.environment }}"
 # secret (#80049; Leo, 2026-12-10: "make sure it's only for the release candiddate and its workflow an making it
 # good without actually releasing").
 NIGHTLY_TRACK_ENVIRONMENT_RULE = "core.setOutput('environment', isNextRef ? 'release-next' : isRcDryRun ? '' : 'release');"
+# cmux-infra's ci-stable copy of decide.cjs (laid over scripts/ci, RFD 0284) writes the same rule as two lines.
+NIGHTLY_TRACK_ENVIRONMENT_RULES = (
+    NIGHTLY_TRACK_ENVIRONMENT_RULE,
+    "if (isRcDryRun) core.setOutput('environment', '');\n"
+    "else core.setOutput('environment', isNextRef ? 'release-next' : 'release');",
+)
 # The jobs after the feed run in the dispatched post-publish run too, where decide skips: the same rule by ref.
 NIGHTLY_REF_ENVIRONMENT = "${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}"
 
@@ -101,7 +107,8 @@ def main():
                 # release-next only for branch nightly-next, release otherwise. decide's
                 # github-script lives in scripts/ci/nightly-steps/decide.cjs (#73996), so read
                 # the workflow with its moved steps put back inline.
-                _check(NIGHTLY_TRACK_ENVIRONMENT_RULE in nightly_text(),
+                nightly_rules = nightly_text()
+                _check(any(rule in nightly_rules for rule in NIGHTLY_TRACK_ENVIRONMENT_RULES),
                        f"{name} {job} environment is release except release-next for nightly-next")
                 continue
             if name == "nightly.yml" and environment == NIGHTLY_REF_ENVIRONMENT:
