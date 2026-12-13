@@ -251,7 +251,10 @@ impl Drop for PidSlot {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "uncover_tests.rs"]
+mod tests;
+#[cfg(test)]
+mod inline_tests {
     use super::*;
     use crate::desktop::Rect;
 

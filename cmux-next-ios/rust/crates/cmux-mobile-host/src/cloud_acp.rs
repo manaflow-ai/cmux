@@ -585,7 +585,10 @@ fn error(id: Option<Value>, code: i32, message: &str) -> Effects {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "adapter_tests.rs"]
+mod tests;
+#[cfg(test)]
+mod inline_tests {
     use super::*;
 
     fn adapter() -> Adapter {

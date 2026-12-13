@@ -1617,6 +1617,9 @@ pub(crate) fn busy() -> bool {
 }
 
 #[cfg(test)]
+#[path = "mirror_tests.rs"]
+mod tests;
+#[cfg(test)]
 mod busy_tests {
     use super::{BusyState, busy_step, is_busy};
     use std::time::{Duration, Instant};
@@ -1661,7 +1664,7 @@ mod repack;
 use repack::{Consolidate, after_fill, claim_repack, consolidation, pack_sizes};
 
 #[cfg(test)]
-mod tests {
+mod mirror_inline_tests {
     use super::*;
 
     #[test]

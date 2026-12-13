@@ -431,7 +431,10 @@ pub fn respond(request: &Request) -> Reply {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "sidebar_section_customization_tests.rs"]
+mod tests;
+#[cfg(test)]
+mod inline_tests {
     use super::*;
     use serde_json::json;
 
