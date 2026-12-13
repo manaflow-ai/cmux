@@ -31,6 +31,7 @@ jobs:
     name: workflow-guard-submodule-forward-only
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -445,6 +446,10 @@ jobs:
       - name: Validate the pinned gh-merge-green install
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_install_gh_merge_green.py
+
+      - name: Validate the gh-merge-green release bundle (install with no git)
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_gh_merge_green_bundle.py
 
       - name: Validate base-red evidence with a gh that has no --slurp
         if: ${{ matrix.group == 'ci' }}
@@ -2285,6 +2290,7 @@ jobs:
     # parent; the policy does not need the rest of repository history.
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -2397,6 +2403,7 @@ jobs:
     # run them concurrently and aggregate through the reusable-workflow job.
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     permissions:
       contents: read

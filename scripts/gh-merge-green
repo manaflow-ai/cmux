@@ -1030,6 +1030,42 @@ if [ "$has_ci" -eq 0 ]; then
   ' <<<"$statuses_json" 2>/dev/null); then
     refuse "not green: cannot parse status contexts for $sha" 'retry after GitHub returns valid status metadata'
   fi
+  # Land tier on ask (2026-12-13): a pending status whose own description says a label starts it ("Cheap tier: the
+  # full tier runs when ready-to-land (land asks), land-ci or full-ci is added", cmuxterm-hq hq-land-tier.yml) never
+  # finishes by waiting: only that label's `labeled` event runs the tier. With the land queue retired (Leo, 2026-12-11:
+  # "do not ever queue."), nothing asked for it, so every cmuxterm-hq PR with a SHIP receipt sat refused on hq/land-tier
+  # pending until someone added a label by hand (hq#56016, pending from 01:59Z). This merge is the ask: past the review
+  # receipt gate, the first pass adds the repo's tier label (takes it off and adds it again when it is on, so a fresh
+  # `labeled` event runs at this head), then waits for the tier within --wait like any running check
+  # (default 2400 s when no --wait was given). Detector: tests/test_gh_merge_green.py
+  # test_a_label_gated_land_tier_is_started_by_the_merge_ask_and_then_merges; cmuxterm-hq docs/handbook/required-check-pending-with-nothing-running.md.
+  if [ "$full_gate_final" -eq 0 ] && [ -z "${land_tier_started:-}" ]; then
+    land_tier_gate=$(jq -r '
+      (add // []) | sort_by(.context, .id) | group_by(.context)[] | last
+      | select(.state == "pending")
+      | select((.description // "") | test("runs? when\\b.{0,120}?(^|[^\\w-])(ready-to-land|land-ci)([^\\w-]|$).{0,120}?\\bis added\\b"; "is"))
+      | .context' <<<"$statuses_json" 2>/dev/null | head -1 || true)
+    if [ -n "$land_tier_gate" ]; then
+      land_tier_started=1
+      case "$repo" in
+        manaflow-ai/cmuxterm-hq) land_tier_label=land-ci ;;  # hq-land-tier.yml: land-ci runs the suites and posts success
+        *) land_tier_label=ready-to-land ;;
+      esac
+      if [ "$dry_run" -eq 1 ]; then
+        echo "note: '$land_tier_gate' waits for $land_tier_label; a merge (not --dry-run) adds it at $sha" >&2
+      else
+        if jq -e --arg l "$land_tier_label" 'any(.labels[]?; .name == $l)' <<<"$pr_json" >/dev/null 2>&1; then
+          gh api -X DELETE "repos/$repo/issues/$num/labels/$land_tier_label" >/dev/null 2>&1 || true
+        fi
+        if gh api -X POST "repos/$repo/issues/$num/labels" -f "labels[]=$land_tier_label" >/dev/null 2>&1; then
+          echo "note: started the land tier: added $land_tier_label to $repo#$num at $sha ('$land_tier_gate' waits for it)" >&2
+          if [ "$full_wait" -eq 0 ]; then full_wait=$wait_seconds; full_wait_since=$(date +%s); fi
+        else
+          echo "note: could not add $land_tier_label to $repo#$num ('$land_tier_gate' waits for it); add it by hand: gh pr edit $num -R $repo --add-label $land_tier_label" >&2
+        fi
+      fi
+    fi
+  fi
   vercel_reported=0
   while IFS=$'\t' read -r name _ _; do
     [ -n "$name" ] || continue
