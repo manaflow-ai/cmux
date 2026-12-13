@@ -74,6 +74,17 @@ pub const BODY_PORT: u16 = 7431;
 /// The overlay TCP port of the Workspaces list's stream (PROTOCOL.md "Lanes", `list`).
 pub const LIST_PORT: u16 = 7432;
 
+// Every stream of a link is a link connection to the tunnel: one that got the tunnel's
+// 60 s timeout instead ended a minute into a phone's suspension and closed the whole link,
+// though the main stream waits 10 minutes. A port added above goes here too.
+const _: () = assert!(
+    cmux_wg::is_link_port(LINK_PORT)
+        && cmux_wg::is_link_port(CHAT_PORT)
+        && cmux_wg::is_link_port(BODY_PORT)
+        && cmux_wg::is_link_port(LIST_PORT),
+    "a link stream's port is missing from cmux_wg::LINK_PORTS"
+);
+
 /// The tunnel's ranks between this link's TCP streams when more than one has a backlog
 /// (`cmux_wg::WgNet::set_port_rank`; lower first): input ([`INPUT_RANK`]), the Workspaces
 /// list's pages (a full read of the list), what is on screen (the open chats), the main
