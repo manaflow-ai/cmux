@@ -54,8 +54,26 @@ It prints seconds per phase and the side instance's health (`side-instance.sh cl
  "capacity": {"cpu": {"load": [2.0, 1.8, 1.6], "cores": 8, "load_ratio": 0.25,
    "start_below_ratio": 0.5, "startable": true},
    "ram": {"total_gb": 32.0, "available_gb": 18.4}},
- "disk": {"free_gb": 91.2, "floor_gb": 60, "low": false}}
+ "disk": {"free_gb": 91.2, "floor_gb": 60, "low": false},
+ "edit_to_running_s": 9.4, "edit_to_running_target_s": 300.0,
+ "edit_to_running_target_met": true, "receipt_schema": "cmux-next.dev-build/v1",
+ "harness": "cmux-next-loop", "owner": "Prism"}
 ```
+
+The receipt's `edit_to_running_s` is the same completed loop timing already reported as `total_s`. The
+`edit_to_running_target_met` flag requires a healthy side instance and a result at or below 300 seconds. A
+before/after pair must come from the same `cmux-next-loop` harness and receipt schema. Validate a pair with:
+
+```sh
+scripts/cmux-next/loop push --json > before.json
+# edit and save the same checkout, then push it through the same loop harness
+scripts/cmux-next/loop push --json > after.json
+python3 scripts/measure/dev-build-receipt.py --before before.json --after after.json
+```
+
+The validator emits the before and after seconds, improvement, target, and `owner: "Prism"`. Its exit status is
+nonzero when either receipt is malformed, uses a different harness, is unhealthy, or the after result exceeds the
+300-second target.
 
 `capacity.cpu.load_ratio` is the one-minute load divided by the host's logical core count. `startable` uses the
 same 0.5 ratio threshold as build admission, so `pick` and a remote build make the same decision. `capacity.ram`
