@@ -79,10 +79,16 @@ final class TerminalLinkSelectionUITests: XCTestCase {
             _ = ready(app, scenario)
             let copy = app.menuItems[title]
             XCTAssertTrue(menuItem(app, title), "\(scenario): \(title)\n\(app.debugDescription)")
-            UIPasteboard.general.string = ""
             copy.tap()
-            pause(1)
-            XCTAssertEqual(UIPasteboard.general.string, text, scenario)
+            // The runner cannot read the app's pasteboard; the demo probe reports what it copied.
+            let probe = app.descendants(matching: .any)["terminal.linkdemo.probe"]
+            var copied: String?
+            for _ in 0..<10 where copied == nil {
+                let value = probe.value as? String ?? ""
+                copied = value.range(of: " copied=").map { String(value[$0.upperBound...]) }
+                if copied == nil { pause(0.5) }
+            }
+            XCTAssertEqual(copied, text, scenario)
             attach(app, "\(scenario)-copied")
             app.terminate()
         }

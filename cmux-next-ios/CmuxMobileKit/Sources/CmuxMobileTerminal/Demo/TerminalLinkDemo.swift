@@ -6,7 +6,8 @@ import UIKit
 /// selection's edit menu, so a UI test or a screenshot shows what the menu offers there. With
 /// `-CmuxMobileLinkDemoPress` it selects nothing and only says where the fixture's cell is,
 /// for a UI test's real long press. A window element (`terminal.linkdemo.probe`) carries
-/// `ready SCENARIO link=URL|none point=X,Y`.
+/// `ready SCENARIO link=URL|none point=X,Y`, then ` copied=TEXT` once the app copies
+/// something (a UI test runner cannot read the app's pasteboard).
 @MainActor
 enum TerminalLinkDemo {
     /// A fixture row (found by `row`), then `text` on it (or `columns` of the row `below`
@@ -102,6 +103,9 @@ enum TerminalLinkDemo {
     /// The window element UI tests read.
     final class Probe: UIView {
         static var value = "waiting"
+        /// The text the app last put on the pasteboard while the demo ran.
+        static var copied: String?
+        private static var observer: NSObjectProtocol?
 
         static func install(in window: UIWindow?) {
             guard let window, !window.subviews.contains(where: { $0 is Probe }) else { return }
@@ -112,10 +116,15 @@ enum TerminalLinkDemo {
             probe.accessibilityTraits = .staticText
             probe.isUserInteractionEnabled = false
             window.addSubview(probe)
+            observer = observer ?? NotificationCenter.default.addObserver(
+                forName: UIPasteboard.changedNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { copied = UIPasteboard.general.string }
+            }
         }
 
         override var accessibilityValue: String? {
-            get { Self.value }
+            get { Self.value + (Self.copied.map { " copied=\($0)" } ?? "") }
             set {}
         }
     }
