@@ -45,8 +45,7 @@ function useDictationSourceItems(dictation: Dictation): ContextMenuItem[] {
       label: t("dictation.dictateWith", { name: dictationSourceName(id, t) }),
       checked: dictationSource === id,
       onSelect: () => {
-        setDictationSource(id);
-        dictation.startWithSource?.(id);
+        void setDictationSource(id).finally(() => dictation.startWithSource?.(id));
       },
     }));
   }, [t, dictationSource, apps, dictation]);

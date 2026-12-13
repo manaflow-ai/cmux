@@ -22,12 +22,14 @@ import Testing
         var ensuredApps: [URL] = []
         var paces: [Duration] = []
         var system = 0
+        var focused = 0
         var stops = 0
     }
 
     private func handoff(
         installed: Set<String> = ["com.openai.codex"],
         coldLaunch: Bool = false,
+        appActive: Bool = true,
         mayPost: Bool = true,
         files: [String: String] = [:],
         recorded: Recorded,
@@ -46,6 +48,8 @@ import Testing
         handoff.environment = { [:] }
         handoff.readConfigFile = { url in files[url.path].map { Data($0.utf8) } }
         handoff.pace = { duration in recorded.paces.append(duration) }
+        handoff.isAppActive = { appActive }
+        handoff.focusForSystemDictation = { recorded.focused += 1 }
         handoff.mayPost = { mayPost }
         handoff.postTrigger = { trigger in
             recorded.triggers.append(trigger)
@@ -75,11 +79,12 @@ import Testing
         #expect(recorded.triggers == [.chord(keyCode: CGKeyCode(kVK_Space), modifiers: .option)])
     }
 
-    @Test func chatGPTPrefersConfiguredGlobalDictationFromKeybindings() async {
+    @Test func chatGPTPrefersConfiguredSingleTapGlobalDictationOverHold() async {
         let recorded = Recorded()
         let keybindings = """
         [
           {"command": "openAvatarOverlay", "key": "Alt+Space"},
+          {"command": "globalDictationHold", "key": "Fn"},
           {"command": "globalDictationSingleTap", "key": "Control+Shift+D"}
         ]
         """
@@ -88,12 +93,40 @@ import Testing
         #expect(recorded.triggers == [.chord(keyCode: CGKeyCode(kVK_ANSI_D), modifiers: [.control, .shift])])
     }
 
-    @Test func chatGPTSupportsBareModifierGlobalDictation() async {
+    @Test func chatGPTSkipsPushToTalkHoldOnlyBindingAndUsesOverlay() async {
         let recorded = Recorded()
-        let globalState = #"{"globalDictationToggleHotkey": "RightOption", "globalDictationHotkey": "Fn"}"#
+        let keybindings = """
+        [
+          {"command": "globalDictationHold", "key": "RightOption"},
+          {"command": "openAvatarOverlay", "key": "Alt+Space"}
+        ]
+        """
+        let sut = handoff(files: ["/Users/test/.codex/keybindings.json": keybindings], recorded: recorded)
+        #expect(await sut.handOff(setting(.chatgpt)) == nil)
+        #expect(recorded.triggers == [.chord(keyCode: CGKeyCode(kVK_Space), modifiers: .option)])
+    }
+
+    @Test func chatGPTSupportsBareModifierGlobalDictationWithDeviceMask() async {
+        let recorded = Recorded()
+        let globalState = #"{"globalDictationToggleHotkey": "RightOption"}"#
         let sut = handoff(files: ["/Users/test/.codex/.codex-global-state.json": globalState], recorded: recorded)
         #expect(await sut.handOff(setting(.chatgpt)) == nil)
-        #expect(recorded.triggers == [.bareModifier(keyCode: CGKeyCode(kVK_RightOption), flag: .maskAlternate)])
+        #expect(recorded.triggers == [.bareModifier(
+            keyCode: CGKeyCode(kVK_RightOption),
+            flag: AgentPaneDictationHandoff.flagWithDeviceMask(.maskAlternate, AgentPaneDictationHandoff.rightOptionDeviceMask),
+        )])
+    }
+
+    @Test func chatGPTClassicIgnoresCodexKeybindings() async {
+        let recorded = Recorded()
+        let keybindings = #"[{"command": "openAvatarOverlay", "key": null}]"#
+        let sut = handoff(
+            installed: ["com.openai.chat"],
+            files: ["/Users/test/.codex/keybindings.json": keybindings],
+            recorded: recorded,
+        )
+        #expect(await sut.handOff(setting(.chatgpt)) == nil)
+        #expect(recorded.triggers == [.chord(keyCode: CGKeyCode(kVK_Space), modifiers: .option)])
     }
 
     @Test func chatGPTUnboundOverlayWithNoGlobalDictationReportsNotConfigured() async {
@@ -108,7 +141,10 @@ import Testing
         let recorded = Recorded()
         let sut = handoff(installed: ["com.anthropic.claudefordesktop"], recorded: recorded)
         #expect(await sut.handOff(setting(.claude)) == nil)
-        #expect(recorded.triggers == [.doubleTapModifier(keyCode: CGKeyCode(kVK_Option), flag: .maskAlternate)])
+        #expect(recorded.triggers == [.doubleTapModifier(
+            keyCode: CGKeyCode(kVK_Option),
+            flag: AgentPaneDictationHandoff.flagWithDeviceMask(.maskAlternate, AgentPaneDictationHandoff.leftOptionDeviceMask),
+        )])
     }
 
     @Test func claudePrefersQuickEntryVoiceDictationWhenEnabled() async {
@@ -120,7 +156,19 @@ import Testing
             recorded: recorded,
         )
         #expect(await sut.handOff(setting(.claude)) == nil)
-        #expect(recorded.triggers == [.bareModifier(keyCode: CGKeyCode(kVK_CapsLock), flag: .maskAlphaShift)])
+        #expect(recorded.triggers == [.capsLockToggle])
+    }
+
+    @Test func claudeDoubleTapCapsLockUsesTwoTransitionTrigger() async {
+        let recorded = Recorded()
+        let config = #"{"preferences": {"quickEntryDictationShortcut": "double-tap-capslock"}}"#
+        let sut = handoff(
+            installed: ["com.anthropic.claudefordesktop"],
+            files: ["/Users/test/Library/Application Support/Claude/config.json": config],
+            recorded: recorded,
+        )
+        #expect(await sut.handOff(setting(.claude)) == nil)
+        #expect(recorded.triggers == [.capsLockDoubleTap])
     }
 
     @Test func claudeReportsNotConfiguredWhenShortcutsAreOff() async {
@@ -133,6 +181,22 @@ import Testing
         )
         #expect(await sut.handOff(setting(.claude)) == .notConfigured)
         #expect(recorded.triggers.isEmpty)
+    }
+
+    @Test func parseExternalShortcutMatrix() {
+        #expect(AgentPaneDictationHandoff.parseExternalShortcut("CmdOrCtrl+Shift+D") == .chord(keyCode: CGKeyCode(kVK_ANSI_D), modifiers: [.command, .shift]))
+        #expect(AgentPaneDictationHandoff.parseExternalShortcut("Globe+Space") == .chord(keyCode: CGKeyCode(kVK_Space), modifiers: .function))
+        #expect(AgentPaneDictationHandoff.parseExternalShortcut("Fn") == .bareModifier(keyCode: CGKeyCode(kVK_Function), flag: .maskSecondaryFn))
+        #expect(AgentPaneDictationHandoff.parseExternalShortcut("CapsLock") == .capsLockToggle)
+        #expect(AgentPaneDictationHandoff.parseExternalShortcut("DoubleCapsLock") == .capsLockDoubleTap)
+        #expect(AgentPaneDictationHandoff.parseExternalShortcut("DoubleCommand") == .doubleTapModifier(
+            keyCode: CGKeyCode(kVK_Command),
+            flag: AgentPaneDictationHandoff.flagWithDeviceMask(.maskCommand, AgentPaneDictationHandoff.leftCommandDeviceMask),
+        ))
+        #expect(AgentPaneDictationHandoff.parseExternalShortcut("RightCommand") == .bareModifier(
+            keyCode: CGKeyCode(kVK_RightCommand),
+            flag: AgentPaneDictationHandoff.flagWithDeviceMask(.maskCommand, AgentPaneDictationHandoff.rightCommandDeviceMask),
+        ))
     }
 
     @Test func superwhisperUsesURLSchemeWithoutAccessibility() async {
@@ -164,16 +228,39 @@ import Testing
         #expect(recorded.triggers.count == 1)
     }
 
+    @Test func focusLossDuringSettleAbortsPosting() async {
+        let recorded = Recorded()
+        let sut = handoff(installed: ["com.openai.codex"], appActive: false, recorded: recorded)
+        #expect(await sut.handOff(setting(.chatgpt)) == .postFailed)
+        #expect(recorded.triggers.isEmpty)
+    }
+
+    @Test func reentrantHandoffIsCoalescedWhileInFlight() async {
+        let recorded = Recorded()
+        var sut = handoff(installed: ["com.openai.codex"], recorded: recorded)
+        var resumed = false
+        sut.pace = { _ in
+            if !resumed {
+                resumed = true
+                // A second press while the first handoff is pacing is dropped, never interleaved.
+                let nested = await sut.handOff(self.setting(.chatgpt))
+                #expect(nested == nil)
+            }
+        }
+        #expect(await sut.handOff(setting(.chatgpt)) == nil)
+        #expect(recorded.triggers.count == 1)
+    }
+
     @Test func thePersonsChordWins() async {
         let recorded = Recorded()
         #expect(await handoff(recorded: recorded).handOff(setting(.chatgpt, shortcut: "ctrl+opt+d")) == nil)
         #expect(recorded.triggers == [.chord(keyCode: CGKeyCode(kVK_ANSI_D), modifiers: [.control, .option])])
     }
 
-    @Test func macOSStartsSystemDictation() async {
+    @Test func macOSFocusesChatAndStartsSystemDictation() async {
         let recorded = Recorded()
         #expect(await handoff(installed: [], recorded: recorded).handOff(setting(.macos)) == nil)
-        #expect(recorded.system == 1 && recorded.triggers.isEmpty)
+        #expect(recorded.focused == 1 && recorded.system == 1 && recorded.triggers.isEmpty)
     }
 
     @Test func anAppThisMacLacksIsRefused() async {
@@ -241,7 +328,7 @@ import Testing
     }
 
     /// The hand-off posts keys into the app in front: page script, or a gesture only the page saw,
-    /// gets nothing posted; the person's own click or native context menu pick goes through, once.
+    /// gets nothing posted; the person's own click or unreplaced dictation-menu pick goes through once.
     @Test func theHandoffNeedsAUserGesture() async {
         let recorded = Recorded()
         let model = AgentPaneModel(host: NoHost())
@@ -268,6 +355,14 @@ import Testing
         #expect(recorded.triggers.count == 2)
         _ = await model.respond(to: .dictationHandoff, userGesture: true)
         #expect(recorded.triggers.count == 2)
+        // Any intervening typing keystroke after a menu pick invalidates the menu pick credit.
+        var clock: TimeInterval = 100
+        let timedGestures = AgentPaneUserGestures { clock }
+        let timedHandoff = handoff(recorded: recorded)
+        timedHandoff.recordMenuPick(in: timedGestures)
+        clock += 0.2
+        timedGestures.record(click: false)
+        #expect(!timedHandoff.consumeHandoffGesture(in: timedGestures))
     }
 
     @Test func setDictationSourceUpdatesModelEagerlyBeforeHandoff() async {

@@ -47,10 +47,15 @@ extension AgentPaneView {
             // A legacy bridge has no PageCallContext. The menu choice itself is the person's
             // gesture, so renew the one-use credit before a page action such as a user-only setting
             // write runs after this reply; a script cannot synthesize this AppKit event.
-            if picked != nil, let self,
+            if let picked, let self,
                let event = NSApp.currentEvent,
                AgentPanePersonInput.isPerson(event, sources: self.eventSources) {
-                self.model.dictationHandoff.recordMenuPick(in: self.model.transport.gestures)
+                if picked.hasPrefix("dictation-source-") {
+                    self.model.dictationHandoff.focusForSystemDictation = { [weak self] in self?.focusChat() }
+                    self.model.dictationHandoff.recordMenuPick(in: self.model.transport.gestures)
+                } else {
+                    self.model.transport.gestures.record(click: false)
+                }
             }
             reply(["ok": true, "value": ["picked": picked.map { $0 as Any } ?? NSNull()]])
         }

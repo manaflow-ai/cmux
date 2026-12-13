@@ -344,11 +344,15 @@ export function registerDictationSourceHost(write: ((source: DictationSource) =>
 }
 
 /// Sets what every mic dictates with and asks the host to persist it. Applies at once like the ring; the host's next value wins.
-export function setDictationSource(source: DictationSource) {
+export function setDictationSource(source: DictationSource): Promise<void> {
   setComposerSettings({ dictationSource: source });
   try {
-    void Promise.resolve(dictationSourceHost?.(source)).catch(() => undefined);
+    return Promise.resolve(dictationSourceHost?.(source)).then(
+      () => undefined,
+      () => undefined,
+    );
   } catch {
     // The page keeps its choice (above).
+    return Promise.resolve();
   }
 }

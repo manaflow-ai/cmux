@@ -23,6 +23,15 @@ struct AgentPaneDictationHandoff {
         let shortcut: String
     }
 
+    /// Mutable per-pane handoff state shared across struct copies on `@MainActor`.
+    @MainActor final class State {
+        /// Prevents overlapping HID sequences if the user double-clicks while launching or pacing.
+        var inFlight = false
+        /// Timestamp of the person's real native context-menu pick of a `dictation-source-*` item,
+        /// bound to the exact gesture recorded in ``AgentPaneUserGestures``.
+        var menuPickUptime: TimeInterval?
+    }
+
     /// The apps, in the order the mic's menu lists them. Bundle ids and shortcuts are verified
     /// against each app's macOS bundle and docs (design/composer-dictation.md).
     static let apps: [App] = [
@@ -38,14 +47,13 @@ struct AgentPaneDictationHandoff {
 
     /// Where an app is installed (tests pass their own).
     var installedURL: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
-    /// Ensures the target app is running in the background without activating or stealing focus.
-    /// Returns `(ok: true, coldLaunch: true)` when launching a closed app took long enough to need
-    /// a brief hotkey-registration settle, or `(ok: true, coldLaunch: false)` when already running.
+    /// Ensures the target app is running in the background without activating or hiding visible
+    /// windows. Returns `(ok: true, coldLaunch: true)` when launching a closed app took long enough
+    /// to need a brief hotkey-registration settle.
     var ensureAppRunning: @MainActor (URL) async -> (ok: Bool, coldLaunch: Bool) = { appURL in
         let started = ProcessInfo.processInfo.systemUptime
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
-        config.hides = true
         let ok = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
             _ = NSWorkspace.shared.openApplicationInBackground(at: appURL, configuration: config) { launched in
                 done.resume(returning: launched)
@@ -67,6 +75,10 @@ struct AgentPaneDictationHandoff {
     var environment: () -> [String: String] = { ProcessInfo.processInfo.environment }
     /// One-shot pacing hook backed by ``DemandTimer`` (tests override to no-op).
     var pace: @MainActor (Duration) async -> Void = { duration in await Self.paceWithDemandTimer(duration) }
+    /// Whether cmux is still the active app right before synthesizing global keystrokes.
+    var isAppActive: @MainActor () -> Bool = { NSApp.isActive }
+    /// Focuses the chat composer before starting macOS Dictation from a context menu pick.
+    var focusForSystemDictation: @MainActor () -> Void = {}
     /// Whether this app may post key events (Accessibility), asking once when it may not.
     var mayPost: () -> Bool = {
         if CGPreflightPostEventAccess() { return true }
@@ -85,32 +97,46 @@ struct AgentPaneDictationHandoff {
     }
     /// macOS Dictation, in the composer that has the keyboard.
     var systemDictation: () -> Void = { _ = NSApp.tryToPerform(AgentPaneDictationKey.action, with: nil) }
-    /// Tracks a real person's native context-menu pick ("Dictate with ChatGPT") so it authorizes
-    /// one hand-off without granting permission-answer click credit on ``AgentPaneUserGestures``.
-    var menuPickUptime: TimeInterval?
+    let state = State()
 
-    /// Records a real person native context-menu pick alongside standard gesture credits.
+    /// Records a real person native context-menu pick of a `dictation-source-*` row alongside
+    /// standard gesture credits, without granting permission-answer click authority (`lastClick`).
     @MainActor
-    mutating func recordMenuPick(in gestures: AgentPaneUserGestures) {
+    func recordMenuPick(in gestures: AgentPaneUserGestures) {
         gestures.record(click: false)
-        menuPickUptime = gestures.uptime
+        state.menuPickUptime = gestures.uptime
     }
 
-    /// Spends a fresh click on the mic or a fresh native context-menu pick for one hand-off.
+    /// Spends a fresh click on the mic or an unreplaced fresh native context-menu pick of a
+    /// dictation source row for one hand-off. Any intervening typing or consumed gesture invalidates
+    /// `menuPickUptime`.
     @MainActor
-    mutating func consumeHandoffGesture(in gestures: AgentPaneUserGestures) -> Bool {
+    func consumeHandoffGesture(in gestures: AgentPaneUserGestures) -> Bool {
         if gestures.hasFreshAnswerGesture {
-            menuPickUptime = nil
+            state.menuPickUptime = nil
             return gestures.consumeAnswerClick()
         }
-        guard let pickedAt = menuPickUptime,
-              gestures.uptime - pickedAt <= AgentPaneUserGestures.answerWindow else { return false }
-        menuPickUptime = nil
+        guard let pickedAt = state.menuPickUptime else { return false }
+        state.menuPickUptime = nil
+        guard gestures.isAvailable,
+              gestures.uptime - pickedAt <= AgentPaneUserGestures.answerWindow,
+              let age = gestures.debugState.ageSeconds,
+              abs((gestures.uptime - age) - pickedAt) < 0.001 else {
+            return false
+        }
         return gestures.consume()
     }
 
+    /// The bundle id and app URL of `app` this Mac has, or nil (single LaunchServices lookup).
+    func installedApp(_ app: App) -> (bundleId: String, url: URL)? {
+        for bundleId in app.bundleIds {
+            if let url = installedURL(bundleId) { return (bundleId, url) }
+        }
+        return nil
+    }
+
     /// The bundle id of `app` this Mac has, or nil.
-    func installed(_ app: App) -> String? { app.bundleIds.first { installedURL($0) != nil } }
+    func installed(_ app: App) -> String? { installedApp(app)?.bundleId }
 
     /// `dictation.sources`: each app source this Mac has, for the mic's menu. Apps the Mac does not
     /// have are left out, so the page learns nothing about them. Whether one runs is not read: cmux
@@ -141,28 +167,33 @@ struct AgentPaneDictationHandoff {
         switch setting.dictationSource {
         case .cmux: return .ownDictation
         case .macos:
+            focusForSystemDictation()
             stopOwnDictation()
             systemDictation()
             return nil
         default: break
         }
+        guard !state.inFlight else { return nil }
+        state.inFlight = true
+        defer { state.inFlight = false }
         guard let app = Self.app(setting.dictationSource) else { return .ownDictation }
-        guard let bundleId = installed(app), let appURL = installedURL(bundleId) else { return .notInstalled }
+        guard let found = installedApp(app) else { return .notInstalled }
         let trigger: Trigger
-        switch await resolveTrigger(for: app, customShortcut: setting.dictationShortcut) {
+        switch await resolveTrigger(for: app, bundleId: found.bundleId, customShortcut: setting.dictationShortcut) {
         case .trigger(let value): trigger = value
         case .badShortcut: return .badShortcut
         case .notConfigured: return .notConfigured
         }
         if case .url(let url) = trigger {
             stopOwnDictation()
-            return await openURLInBackground(url, appURL) ? nil : .postFailed
+            return await openURLInBackground(url, found.url) ? nil : .postFailed
         }
         guard mayPost() else { return .noAccessibility }
         stopOwnDictation()
-        let launch = await ensureAppRunning(appURL)
+        let launch = await ensureAppRunning(found.url)
         guard launch.ok else { return .postFailed }
         await pace(launch.coldLaunch ? .milliseconds(600) : .milliseconds(40))
+        guard isAppActive() else { return .postFailed }
         return await postTrigger(trigger) ? nil : .postFailed
     }
 
