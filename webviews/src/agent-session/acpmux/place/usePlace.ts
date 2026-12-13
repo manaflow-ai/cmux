@@ -98,6 +98,7 @@ export function evacuateActions(say?: (text: string) => void): EvacuateActions {
   const blocked = () => {
     say?.(translate("composer.offloadNotRun", { action: translate("place.label") }));
   };
+  const currentPlace = (session: string) => cloudV2PlaceOf(headerState().place, session, false);
   return {
     evacuate: (sessions) => {
       if (!releaseFlagOn("cloudRelease")) {
@@ -121,7 +122,8 @@ export function evacuateActions(say?: (text: string) => void): EvacuateActions {
     cancelEvacuate: () => void callNative("action.run", { id: "cloudEvacuate.cancel" }).catch(fail),
     // A row names its chat in `sessions`: `session` is the tab's own chat, which the app refuses once the tab shows another.
     setMode: (session, mode) => {
-      if (!releaseFlagOn("cloudRelease")) {
+      const place = currentPlace(session);
+      if (!cloudReleaseAllowsMove(placeKind(place), modeKind(mode), releaseFlagOn("cloudRelease"))) {
         blocked();
         return;
       }

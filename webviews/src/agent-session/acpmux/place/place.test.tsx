@@ -782,7 +782,7 @@ test("Cloud release off blocks transfer actions but keeps Cancel available", () 
   list.evacuate();
   list.bringBack(["s-1"]);
   list.cancelEvacuate();
-  list.setMode("s-1", "local");
+  list.setMode("s-1", "cloud");
   expect(calls).toEqual([{ id: "chatMove.cancel", session: "s-1" }, { id: "cloudEvacuate.cancel" }]);
 });
 
@@ -803,6 +803,26 @@ test("Cloud release off keeps no-op Local and Auto place picks available", () =>
   expect(calls).toEqual([
     { id: "chatPlace.set", mode: "local", session: "s-1" },
     { id: "chatPlace.set", mode: "auto", session: "s-1" },
+  ]);
+});
+
+test("Cloud release off keeps no-op Local and Auto row picks available", () => {
+  setExperimentSwitches({ cloudRelease: false });
+  setHeaderState({ place: PLACES.local });
+  installDom();
+  const calls: unknown[] = [];
+  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
+    "action.run": (params: unknown) => {
+      calls.push(params);
+      return Promise.resolve();
+    },
+  };
+  const list = evacuateActions();
+  list.setMode("s-1", "local");
+  list.setMode("s-1", "auto");
+  expect(calls).toEqual([
+    { id: "chatPlace.set", mode: "local", sessions: ["s-1"] },
+    { id: "chatPlace.set", mode: "auto", sessions: ["s-1"] },
   ]);
 });
 
