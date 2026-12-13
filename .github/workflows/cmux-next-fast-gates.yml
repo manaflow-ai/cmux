@@ -148,8 +148,8 @@ jobs:
             /scripts/ci/workflow_guard_groups.py
             /scripts/ci/workload_entrypoints.py
             /scripts/ci/fast-check-inputs.json
-
             .github/actions/ci-infra-lay
+
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ github.event_name == 'pull_request' && startsWith(runner.name, 'cmux-runner-pool-') }}
         env:
@@ -395,8 +395,8 @@ jobs:
             /scripts/ci/
             /.gitmodules
             /.github/runners.json
-
             .github/actions/ci-infra-lay
+
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
         id: dispatch-mirror
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -413,11 +413,13 @@ jobs:
       # directory neither cleaned).
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && steps.resolve.outputs.gone != 'true'"
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284, dispatch)
         if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && (steps.dispatch-checkout.outcome == 'success' || steps.dispatch-mirror.outcome == 'success')"
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -751,6 +753,7 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -980,8 +983,8 @@ jobs:
             /scripts/ci/
             /scripts/cmux-next/
             /tests/test-execution.d/
-
             .github/actions/ci-infra-lay
+
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -992,6 +995,7 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
           path: "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci"
@@ -1066,6 +1070,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1183,8 +1188,8 @@ jobs:
           sparse-checkout: &compile-swift-sparse |
             /scripts/ci/fleet_compile_result.py
             /.gitmodules
-
             .github/actions/ci-infra-lay
+
       - name: "Pool mirror: checkout the reader"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -1195,6 +1200,7 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1296,6 +1302,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1509,6 +1516,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -2021,6 +2029,7 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -2132,6 +2141,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -2195,6 +2205,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -2300,6 +2311,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

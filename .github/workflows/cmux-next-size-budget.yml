@@ -547,8 +547,8 @@ jobs:
           filter: blob:limit=1g
           sparse-checkout: |
             scripts/cmux-next
-
             .github/actions/ci-infra-lay
+
       # A cmux-runner-pool VM checks out from its local git mirror (/var/lib/cmux-git) instead, as
       # cmux-next-fast-gates.yml does: actions/checkout's blob:none fetch borrowing the mirror copies ~3 GB of
       # promisor objects (50-140 s of each light job's 1.5-3 min in 2026-11-25 step timings). Unfiltered, the
@@ -560,7 +560,7 @@ jobs:
           TOKEN: ${{ github.token }}
           SPARSE: |
             /scripts/cmux-next/
-            .github/actions/ci-infra-lay
+            /.github/actions/ci-infra-lay/
         run: |
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects

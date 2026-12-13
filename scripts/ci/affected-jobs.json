@@ -121,7 +121,7 @@
       }
     },
     ".github/workflows/cmux-next.yml": {
-      "inputs": [],
+      "inputs": [".github/actions/ci-infra-lay/"],
       "jobs": {
         "daemon-test": {
           "name": "cmux-next daemon tests",
