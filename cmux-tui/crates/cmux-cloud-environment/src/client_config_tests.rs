@@ -368,22 +368,21 @@ fn public_stack_origins_are_one_slots_api_host_only() {
 
 #[test]
 fn a_tailnet_stack_may_name_its_own_host_only_and_no_one_else_may_name_a_tailnet_host() {
-    let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850";
+    let stack = "https://example-stack.tail000000.ts.net:3850";
     let mut own = config(stack);
-    own.configuration.platform_origin = "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
+    own.configuration.platform_origin = "https://example-stack.tail000000.ts.net:3851".into();
     validate(&own, stack).unwrap();
     let mut other = config(stack);
     other.configuration.platform_origin = "https://other-host.tail137216.ts.net".into();
     assert!(validate(&other, stack).is_err());
     let mut from_dev = config(crate::DEVELOPMENT_API);
-    from_dev.configuration.platform_origin =
-        "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
+    from_dev.configuration.platform_origin = "https://example-stack.tail000000.ts.net:3851".into();
     assert!(validate(&from_dev, crate::DEVELOPMENT_API).is_err());
 }
 
 #[test]
 fn a_tailnet_launch_fetches_the_stacks_own_services_once_and_an_outage_never_uses_dev() {
-    let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850";
+    let stack = "https://example-stack.tail000000.ts.net:3850";
     let home = Home::new();
     let resolver = Resolver::new("com.cmuxterm.app.debug.cnx-tag", &home.0).unwrap();
     let selected = resolver.resolve(Some(stack)).unwrap();
@@ -392,9 +391,8 @@ fn a_tailnet_launch_fetches_the_stacks_own_services_once_and_an_outage_never_use
     assert!(without_fetch(&resolver, selected.clone()).is_none());
     // Once fetched, every later launch reads the stack's services from the cache, no network.
     let mut served = config(stack);
-    served.configuration.mobile_origin = "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
-    served.configuration.device_hub_origin =
-        "https://cmux-dev-backend-1.tail137216.ts.net:3852".into();
+    served.configuration.mobile_origin = "https://example-stack.tail000000.ts.net:3851".into();
+    served.configuration.device_hub_origin = "https://example-stack.tail000000.ts.net:3852".into();
     let path = cache_path(&resolver, stack).unwrap();
     atomic_cache(&path, &serde_json::to_vec(&served).unwrap()).unwrap();
     let launch = without_fetch(&resolver, selected.clone()).expect("cached: no fetch");
@@ -417,9 +415,7 @@ fn a_tailnet_launch_fetches_the_stacks_own_services_once_and_an_outage_never_use
 /// refused, the launch's client-config fetch failed and the Mac app ran on the development table.
 #[test]
 fn the_egress_gate_passes_a_tailnet_stack() {
-    for origin in
-        ["https://cmux-dev-backend-1.tail137216.ts.net:4693", "https://api.s7.wdev.cmux.dev"]
-    {
+    for origin in ["https://example-stack.tail000000.ts.net:4693", "https://api.s7.wdev.cmux.dev"] {
         assert_ne!(cmux_egress::verdict(origin), cmux_egress::Verdict::Unlisted, "{origin}");
     }
 }
