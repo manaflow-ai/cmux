@@ -138,13 +138,19 @@ async function press(field: HTMLElement, key: string) {
 // lonely when you see a field of empty"). The row stays one line (a1315, Lawrence 2026-11-21:
 // "drastically simplify all parts of the UI"): the argument shows on the highlighted row only. Two
 // rows of one name keep the tag, the one thing that tells them apart.
+// The chat's / menu lists skills first since #65999 (257d7944ebc2, Lucas 2026-11-25: skills and
+// prompts first, slashCommands.ts `skillsFirst`), so rows are found by name, not by place.
+const named = (name: string) => rows().find((row) => shown(row, ".acpmux-slash-name") === name)!;
+
 test("every row shows what its command does", async () => {
   await composer(chat(), "/");
   const all = rows();
   expect(all.length).toBe(4);
   expect(active()).toBe(0);
-  expect(details(all[0]!)).toEqual(["Clear the history but keep a summary"]);
-  const mention = all.find((row) => shown(row, ".acpmux-slash-name") === "/mention")!;
+  // The skill leads, and keeps its tag: another row has its name.
+  expect(details(all[0]!)).toEqual(["Review with the team checklist", "Skill"]);
+  expect(details(named("/compact"))).toEqual(["Clear the history but keep a summary"]);
+  const mention = named("/mention");
   expect(details(mention)).toEqual(["Mention a file"]);
   // Shown, so not said twice to a screen reader.
   expect(mention.hasAttribute("aria-description")).toBe(false);
@@ -152,11 +158,13 @@ test("every row shows what its command does", async () => {
 
 test("the argument follows the highlight", async () => {
   const field = await composer(chat(), "/");
-  await press(field, "ArrowDown");
-  const all = rows();
-  expect(active()).toBe(1);
-  expect(details(all[0]!)).toEqual(["Clear the history but keep a summary"]);
-  expect(details(all[1]!)).toEqual(["<file>", "Mention a file"]);
+  // Down to /mention, past the skill and /compact (skills first, then the agent's own order).
+  const at = rows().indexOf(named("/mention"));
+  expect(at).toBe(2);
+  for (let step = 0; step < at; step++) await press(field, "ArrowDown");
+  expect(active()).toBe(at);
+  expect(details(named("/compact"))).toEqual(["Clear the history but keep a summary"]);
+  expect(details(named("/mention"))).toEqual(["<file>", "Mention a file"]);
 });
 
 test("two rows of one name keep where each comes from", async () => {
