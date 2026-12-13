@@ -168,10 +168,12 @@ jobs:
         run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py end rc-intel-dry-run/dispatch
 
   # Holds only the cmux-bot App key to dispatch nightly.yml on the ref whose dry-run cmux-tui tree just published.
+  # By path, not name: a run's workflow_run.name is its run-name, so the RC dry run's cmux-tui build arrives as
+  # 'cmux-tui artifacts (RC Intel dry run)' and a name match skipped this job (run 49114865697).
   build:
     if: >-
       github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_run'
-      && github.event.workflow_run.name == 'cmux-tui artifacts' && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.path == '.github/workflows/cmux-tui-artifacts.yml' && github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'workflow_dispatch'
       && (startsWith(github.event.workflow_run.head_branch, 'rc-dry/')
         || github.event.workflow_run.head_branch == 'feat-cmux-next' && contains(github.event.workflow_run.display_title, 'RC Intel dry run'))

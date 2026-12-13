@@ -1023,6 +1023,10 @@ jobs:
         if: ${{ matrix.group == 'release-tooling' }}
         run: python3 tests/test_rc_intel_dry_run_moves_no_ref.py
 
+      - name: Validate workflow_run jobs match their source workflow by path, not run-name
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 tests/test_ci_workflow_run_matches_by_path.py
+
       - name: Validate Classic Release compile script with isolated stubs
         if: ${{ matrix.group == 'release-tooling' }}
         run: python3 tests/test_classic_release_compile_script.py
