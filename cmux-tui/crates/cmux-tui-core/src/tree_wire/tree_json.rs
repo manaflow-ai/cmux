@@ -23,6 +23,8 @@ use crate::model::State;
 use crate::model::Workspace;
 use cmux_tui_util::short_id::short_id_without_set;
 use serde_json::Value;
+
+pub(crate) use super::slim2_row::{slim2_digest, slim2_fields};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -398,7 +400,7 @@ impl RowShape {
 /// reader), plus each tab's `short_id` and `content_resource_id` (the id a tab's content
 /// stream names). Every tab stays. Nested values (`layout`, `columns`, `conversation`,
 /// `notification`, `relaunch`, `tab_groups` entries) stay whole.
-const SLIM_WORKSPACE: &[&str] = &[
+pub(super) const SLIM_WORKSPACE: &[&str] = &[
     "id",
     "key",
     "resource_id",
@@ -413,11 +415,11 @@ const SLIM_WORKSPACE: &[&str] = &[
     "kind",
     "screens",
 ];
-const SLIM_SCREEN: &[&str] =
+pub(super) const SLIM_SCREEN: &[&str] =
     &["id", "name", "active", "active_pane", "zoomed_pane", "layout", "columns", "panes"];
-const SLIM_PANE: &[&str] =
+pub(super) const SLIM_PANE: &[&str] =
     &["id", "resource_id", "name", "dead", "active_tab", "focused_at", "tab_groups", "tabs"];
-const SLIM_TAB: &[&str] = &[
+pub(super) const SLIM_TAB: &[&str] = &[
     "surface",
     "kind",
     "short_id",
@@ -457,116 +459,6 @@ pub(crate) fn slim_fields(workspace: &mut Value) {
     }
 }
 
-/// The fields of a tab that the second slim row (`list-workspaces-slim-v2`) leaves out of
-/// [`SLIM_TAB`]: the terminal's identity (`terminal_id` and `terminal_incarnation` are a new
-/// process's, so they change whenever a terminal starts; `terminal_resource_id` is none until
-/// it does), and two ids no phone reads (`short_id`, `content_resource_id`). A phone that reads
-/// this row names a tab's terminal by the tab (`resolve-terminal {tab}`, `close-terminal {tab}`,
-/// `terminal-by-tab-v1`).
-const SLIM2_TAB_LEFT_OUT: &[&str] = &[
-    "terminal_id",
-    "terminal_incarnation",
-    "terminal_resource_id",
-    "short_id",
-    "content_resource_id",
-];
-
-/// Whether `tab` (a whole or slim tab) is parked: a terminal tab whose shell starts on its first
-/// need (`relaunch.on_show`, mux/terminal_respawn/lazy.rs). It lists as dead until then.
-fn parked(tab: &serde_json::Map<String, Value>) -> bool {
-    tab.get("dead") == Some(&Value::Bool(true))
-        && tab.get("relaunch").and_then(|relaunch| relaunch.get("on_show"))
-            == Some(&Value::Bool(true))
-}
-
-/// The folder a parked tab's shell starts in: the tab's own when it lists one, else the kept
-/// one (`relaunch.cwd`), else home, as the start chooses it (mux/terminal_respawn/launch.rs).
-fn parked_cwd(tab: &serde_json::Map<String, Value>) -> Value {
-    let listed = |value: Option<&Value>| value.filter(|value| value.is_string()).cloned();
-    listed(tab.get("cwd"))
-        .or_else(|| listed(tab.get("relaunch").and_then(|relaunch| relaunch.get("cwd"))))
-        .or_else(|| {
-            crate::platform::home_dir()
-                .map(|home| Value::String(home.to_string_lossy().into_owned()))
-        })
-        .unwrap_or(Value::Null)
-}
-
-/// Leaves only the second slim row's fields (`list-workspaces-slim-v2`) at each level of a
-/// `list-workspaces` row: [`slim_fields`] without [`SLIM2_TAB_LEFT_OUT`], and a parked tab reads
-/// as the tab it becomes on its first need: not dead, no `relaunch`, in the folder its shell
-/// starts in. So a parked terminal that starts changes nothing in this row: after a daemon
-/// restart a third of 1,002 workspaces started theirs while a phone read the list, and each
-/// was sent again, 744 bytes a row, 249 KB (2026-12-13).
-pub(crate) fn slim2_fields(workspace: &mut Value) {
-    slim_fields(workspace);
-    let Some(workspace) = workspace.as_object_mut() else { return };
-    for screen in row_children(workspace, "screens") {
-        for pane in row_children(screen, "panes") {
-            for tab in row_children(pane, "tabs") {
-                if parked(tab) {
-                    let cwd = parked_cwd(tab);
-                    tab.insert("cwd".to_string(), cwd);
-                    tab.insert("dead".to_string(), Value::Bool(false));
-                    tab.remove("relaunch");
-                } else if tab.get("relaunch").is_some_and(Value::is_null) {
-                    tab.remove("relaunch");
-                }
-                tab.retain(|key, _| !SLIM2_TAB_LEFT_OUT.contains(&key.as_str()));
-            }
-        }
-    }
-}
-
-/// [`slim_digest`] of the second slim row ([`slim2_fields`]), read in place.
-pub(crate) fn slim2_digest(workspace: &Value) -> u64 {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = DefaultHasher::new();
-    fn level<'a>(
-        hasher: &mut DefaultHasher,
-        object: &'a Value,
-        fields: &[&str],
-        children: &str,
-    ) -> &'a [Value] {
-        for field in fields.iter().filter(|field| **field != children) {
-            if let Some(value) = object.get(*field) {
-                field.hash(hasher);
-                value.to_string().hash(hasher);
-            }
-        }
-        let items = object.get(children).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-        items.len().hash(hasher);
-        items
-    }
-    for screen in level(&mut hasher, workspace, SLIM_WORKSPACE, "screens") {
-        for pane in level(&mut hasher, screen, SLIM_SCREEN, "panes") {
-            for tab in level(&mut hasher, pane, SLIM_PANE, "tabs") {
-                let Some(tab) = tab.as_object() else { continue };
-                let parked = parked(tab);
-                for field in SLIM_TAB.iter().filter(|field| !SLIM2_TAB_LEFT_OUT.contains(field)) {
-                    // A parked tab as its slim row says it: what it reads once started.
-                    // A started tab's null `relaunch` and a missing one are the same row.
-                    let value = match (parked, *field) {
-                        (true, "dead") => Some(Value::Bool(false)),
-                        (true, "relaunch") => None,
-                        (true, "cwd") => Some(parked_cwd(tab)),
-                        (false, "relaunch") => {
-                            tab.get(*field).filter(|kept| !kept.is_null()).cloned()
-                        }
-                        _ => tab.get(*field).cloned(),
-                    };
-                    if let Some(value) = value {
-                        field.hash(&mut hasher);
-                        value.to_string().hash(&mut hasher);
-                    }
-                }
-            }
-        }
-    }
-    hasher.finish()
-}
-
 /// A digest of the fields of `workspace` (a whole `list-workspaces` row) that its slim row keeps
 /// ([`slim_fields`]), read in place: two rows with the same digest are the same slim row. The
 /// workspace delta ring keeps it beside the whole row's (workspace_delta.rs), so a row that
@@ -604,7 +496,7 @@ pub(crate) fn slim_digest(workspace: &Value) -> u64 {
 }
 
 /// The objects of `object[key]`, an array (a row's screens, a screen's panes, a pane's tabs).
-fn row_children<'a>(
+pub(super) fn row_children<'a>(
     object: &'a mut serde_json::Map<String, Value>,
     key: &'static str,
 ) -> impl Iterator<Item = &'a mut serde_json::Map<String, Value>> {

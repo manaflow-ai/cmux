@@ -6,6 +6,7 @@
 pub(crate) mod home;
 pub(crate) mod raw_tab;
 pub(crate) mod screen_json;
+pub(crate) mod slim2_row;
 pub(crate) mod tree_json;
 
 use std::collections::HashMap;
