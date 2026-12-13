@@ -130,8 +130,8 @@ export function RenderInlineToolCall({ tool }: { tool: NonNullable<AcpmuxActivit
   if (page && page.last !== tool.id) return null;
   const shown = page?.calls.at(-1) ?? renderCall(tool);
   if (!shown) return null;
-  const key = `${sessionId ?? ""}:${shown.html}`;
-  return renderFrameURL() === SHARED_ARTIFACT_FRAME_URL ? (
+  const key = `${sessionId ?? ""}:${shown.path ?? shown.html}`;
+  return !shown.path && renderFrameURL() === SHARED_ARTIFACT_FRAME_URL ? (
     <RenderInline key={key} call={shown} card={page?.first} />
   ) : (
     <RenderCard key={key} call={shown} card={page?.first} />

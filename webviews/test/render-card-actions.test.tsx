@@ -526,6 +526,34 @@ test("Compact render cards shrink to reported content height down to 40px floor"
   expect(iframe.style.height).toBe("40px");
 });
 
+test("file-backed renders wait for Run and load the selected file instead of starting an empty frame", async () => {
+  const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const loads: unknown[] = [];
+  setChipHost(async (method, params) => {
+    loads.push([method, params]);
+    return { html: "<p>File preview</p>" };
+  });
+  try {
+    for (const path of ["/tmp/first.html", "/tmp/second.html"]) {
+      const tool = path === "/tmp/first.html"
+        ? { title: "mcp__cmux__render", inputSummary: JSON.stringify({ path }) }
+        : { title: "mcp__cmux__cmux_exec", output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { path } }] }) };
+      const previous = loads.length;
+      await act(async () => {
+        root!.render(<RenderInlineToolCall tool={{ id: "file-preview", status: "completed", ...tool }} />);
+      });
+      expect(loads).toHaveLength(previous);
+      expect(host.querySelector("iframe")).toBeNull();
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Run"]')!.click());
+      expect(loads.slice(previous)).toEqual([["render.load", { path }]]);
+      expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
+    }
+  } finally {
+    setChipHost(undefined);
+  }
+});
+
 test("on cmux.agent a render tool call runs inline with no Run, a draft chip's text reaches the chat, and a page past the cap stays in the side panel", async () => {
   const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
   const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
