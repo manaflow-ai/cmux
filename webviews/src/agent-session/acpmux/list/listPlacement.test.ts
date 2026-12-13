@@ -8,6 +8,7 @@ import {
   measureHolds,
   placeList,
   roomAround,
+  scrollWarmWindow,
   topFor,
   windowFor,
 } from "./listPlacement";
@@ -105,6 +106,28 @@ describe("windowFor", () => {
       first: 0,
       last: 10,
     });
+  });
+});
+
+describe("scrollWarmWindow", () => {
+  test("keeps a viewport of trail and leads in the direction of motion", () => {
+    const still = scrollWarmWindow(flat, 3000, 400);
+    const up = scrollWarmWindow(flat, 3000, 400, -100);
+    const down = scrollWarmWindow(flat, 3000, 400, 100);
+
+    expect(up.first).toBeLessThan(still.first);
+    expect(up.last).toBe(still.last);
+    expect(down.first).toBe(still.first);
+    expect(down.last).toBeGreaterThan(still.last);
+  });
+
+  test("caps a large fling at four viewports of directional lead", () => {
+    expect(scrollWarmWindow(flat, 3000, 400, 1000)).toEqual(scrollWarmWindow(flat, 3000, 400, 10000));
+  });
+
+  test("mounts nothing without rows or a viewport", () => {
+    expect(scrollWarmWindow(geometryFromHeights([]), 0, 400)).toEqual({ first: 0, last: 0 });
+    expect(scrollWarmWindow(flat, 0, 0)).toEqual({ first: 0, last: 0 });
   });
 });
 
