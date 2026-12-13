@@ -16,7 +16,8 @@ extension SidebarView {
     /// The footer height the look adds above the band's first line.
     var bottomControlsExtraHeight: CGFloat {
         guard let variant = activeBottomControls, let row = footerBand.bandFirstRow else { return 0 }
-        return SidebarBottomControlsGeometry.extraHeight(variant, rowHeight: row.frame.height, gap: Metrics.space1)
+        return SidebarBottomControlsGeometry.extraHeight(variant, rowHeight: row.frame.height, gap: Metrics.space1,
+                                                         showSearchButton: design.sidebarSections.showSearchButton)
     }
 
     func wireBottomControls() {
@@ -57,14 +58,13 @@ extension SidebarView {
         }
         let geometry = SidebarBottomControlsGeometry.layout(
             variant, width: bounds.width, column: newButton.frame.midX, line: row.frame, upper: footer.frame,
-            topButtonSide: SidebarStyle.toolbarButtonSize, scale: window?.backingScaleFactor ?? 2)
+            topButtonSide: SidebarStyle.toolbarButtonSize, scale: window?.backingScaleFactor ?? 2,
+            showSearchButton: design.sidebarSections.showSearchButton)
         bottomControls.apply(geometry, avatar: model.profileAvatar)
         // The shipped tile keeps its place in the region (its id, drag and menu paths) but draws nothing.
         tile?.alphaValue = 0
-        if design.sidebarSections.showSearchButton {
-            searchButton.isHidden = geometry.search == nil
-            if let search = geometry.search { searchButton.frame = search }
-        }
+        searchButton.isHidden = !design.sidebarSections.showSearchButton || geometry.search == nil
+        if let search = geometry.search { searchButton.frame = search }
         var spaces = geometry.spaces
         if variant == .accountRow {
             // The account row takes the band's first line, where the footer placed the Live toggle and the

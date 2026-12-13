@@ -9,9 +9,9 @@ struct SidebarBottomControlsGeometryTests {
     let line = CGRect(x: 0, y: 560, width: 240, height: 28)
     let upper = CGRect(x: 0, y: 528, width: 240, height: 32)
 
-    func layout(_ variant: SidebarBottomControlsVariant) -> SidebarBottomControlsGeometry {
+    func layout(_ variant: SidebarBottomControlsVariant, showSearchButton: Bool = true) -> SidebarBottomControlsGeometry {
         SidebarBottomControlsGeometry.layout(variant, width: width, column: column, line: line, upper: upper,
-                                             topButtonSide: 26, scale: 2)
+                                             topButtonSide: 26, scale: 2, showSearchButton: showSearchButton)
     }
 
     @Test func standardDrawsNothingOfItsOwn() {
@@ -57,6 +57,15 @@ struct SidebarBottomControlsGeometryTests {
         #expect(row.midY == line.midY)
     }
 
+    @Test(arguments: [SidebarBottomControlsVariant.largeTargets, .searchField, .accountRow, .mirrored])
+    func disabledSearchRemovesEverySearchControlAndFreesItsSpace(_ variant: SidebarBottomControlsVariant) {
+        let g = layout(variant, showSearchButton: false)
+        #expect(g.search == nil)
+        #expect(g.searchField == nil)
+        #expect(g.spaces.maxX == width)
+        #expect(variant == .accountRow ? g.accountRow != nil : g.avatar != nil)
+    }
+
     @Test func framesArePixelAligned() {
         let g = SidebarBottomControlsGeometry.layout(.largeTargets, width: 241.3, column: 223.7, line: line.offsetBy(dx: 0, dy: 0.3),
                                                      upper: upper, topButtonSide: 26, scale: 2)
@@ -69,5 +78,7 @@ struct SidebarBottomControlsGeometryTests {
         #expect(SidebarBottomControlsGeometry.extraHeight(.largeTargets, rowHeight: 28, gap: 2) == 0)
         #expect(SidebarBottomControlsGeometry.extraHeight(.searchField, rowHeight: 28, gap: 2) == 30)
         #expect(SidebarBottomControlsGeometry.extraHeight(.standard, rowHeight: 28, gap: 2) == 0)
+        #expect(SidebarBottomControlsGeometry.extraHeight(.searchField, rowHeight: 28, gap: 2, showSearchButton: false) == 0)
+        #expect(SidebarBottomControlsGeometry.extraHeight(.accountRow, rowHeight: 28, gap: 2, showSearchButton: false) == 30)
     }
 }
