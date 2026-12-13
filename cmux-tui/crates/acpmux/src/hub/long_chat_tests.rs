@@ -169,7 +169,11 @@ fn per_turn_reads(turns: u64, print: bool) -> Vec<String> {
     // A later daemon's first open of the chat: Session Info's seed restores the saved fold.
     let later = hub_over(&sessions);
     let again = later.resolve("c").unwrap();
-    later.load_session_log(&again);
+    // Its open resumes from the last quiet load's restore point: a scan of the whole log at
+    // every start (#80353's prompt dedupe seed) cost a god chat's restart 12 MB of reads.
+    measure("a later daemon's open of the chat (log_load.rs)", &mut || {
+        later.load_session_log(&again);
+    });
     measure("a later daemon's Session Info (views.rs seed_time_breakdown)", &mut || {
         later.seed_time_breakdown(&again, false);
         let saved = later.session_detail(&again)["timeBreakdown"].clone();
