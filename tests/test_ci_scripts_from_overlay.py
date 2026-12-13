@@ -47,8 +47,8 @@ ANCHOR = "Run cmux-infra's CI scripts at ci-stable"
 LOCAL = "Use local cmux-infra scripts/ci"
 # The step after each lay: an artifact keeps no file modes, so every laid script is 0644 until it runs.
 RUNNABLE = "Make the laid scripts/ci runnable (RFD 0284)"
-# The token-free lay for jobs that cannot need ci-infra-overlay (no needs allowed, or no secret on the path).
-PUBLIC = "./.github/actions/ci-infra-stable"
+# The public action can run from a nested checkout. Its path input selects the destination.
+PUBLIC_LAY = re.compile(r"\./(?:[\w.-]+/)*\.github/actions/ci-infra-stable")
 # Reads of a commit's scripts/ci that are moot now, each with why (file, job) -> reason.
 ALLOW = {
     ("cmux-tui-artifacts.yml", "darwin-fallback-plan"): "compares the head's scripts/ci/macos-stubs with the base's; "
@@ -442,7 +442,7 @@ def findings(name: str, text: str) -> list[str]:
                 continue
             if step.get("name") == RUNNABLE:
                 continue  # marks the lay just before it runnable; reads nothing
-            if str(step.get("uses", "")) == PUBLIC:
+            if PUBLIC_LAY.fullmatch(uses):
                 lay(trees, norm(str((step.get("with") or {}).get("path", "."))), cond(step))
                 continue
             if str(step.get("name", "")).startswith((ANCHOR, LOCAL)):
@@ -706,6 +706,13 @@ jobs:
         without_nested_lay = wf.replace(nested_lay, "")
         self.assertTrue(any(".fleet-client-src/scripts/ci" in finding
                             for finding in findings("w.yml", without_nested_lay)))
+        public_lay = "      - uses: ./.fleet-client-src/.github/actions/ci-infra-stable\n"
+        public_lay_in_checkout = public_lay + """        with:
+          path: .fleet-client-src
+"""
+        self.assertEqual(findings("w.yml", wf.replace(nested_lay, public_lay_in_checkout)), [])
+        self.assertTrue(any(".fleet-client-src/scripts/ci" in finding
+                            for finding in findings("w.yml", wf.replace(nested_lay, public_lay))))
 
 
 if __name__ == "__main__":
