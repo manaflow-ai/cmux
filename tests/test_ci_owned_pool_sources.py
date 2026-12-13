@@ -194,7 +194,7 @@ def fetch_tip(name: str) -> str | None:
     # Three tries: the checkout's .git is shared with the steps running beside this one (and new_red_only.sh's base
     # worktree), so a fetch can lose to another's shallow or ref lock. The base re-run in post-merge batch
     # 49068474539 (12-13) fetched neither branch, so the head's long-standing twin drift read as a new red.
-    for pause in (2, 5, 0):
+    for pause in FETCH_PAUSES:
         done = git(*args)
         if has_ref(private):
             return private
@@ -206,6 +206,9 @@ def fetch_tip(name: str) -> str | None:
     print(f"owned pool sources: fetching {name} failed: {FETCH_ERRORS[name]}", file=sys.stderr)
     return None
 
+
+# fetch_tip's pauses between tries; the last 0 ends them.
+FETCH_PAUSES: tuple[int, ...] = (2, 5, 0)
 
 # {branch: the failed fetch's last words}, filled by fetch_tip().
 FETCH_ERRORS: dict[str, str] = {}
@@ -713,6 +716,26 @@ class FetchLeavesTheCheckoutAlone(unittest.TestCase):
         self.checkout("--depth=1")
         self.assertEqual(fetch("origin/main"), PRIVATE_REFS + "main")
         self.assertEqual(git("show", f"{PRIVATE_REFS}main:{sources.WORKFLOWS_DIR}/ci.yml").stdout, "name: ci 2\n")
+
+    def test_two_runs_fetching_at_once_never_collide(self) -> None:
+        # The workflow-twins step (WorkflowTwins) and workflow-runner-guards (the whole file, then new_red_only.sh's
+        # base re-run in a worktree) fetch into one shared checkout side by side, and a second fetch of a shallow
+        # checkout fails at once on the first's shallow.lock. With no retry to hide it, eight runs at once all get the tip, three times over.
+        checkout = self.checkout("--depth=1")
+        driver = textwrap.dedent(f"""
+            import importlib.util, sys
+            from pathlib import Path
+            spec = importlib.util.spec_from_file_location("pool_sources_test", {str(Path(__file__).resolve())!r})
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.REPO, module.ON_CI, module.FETCH_PAUSES = Path({str(checkout)!r}), True, (0,)
+            sys.exit(0 if module.fetch_tip("main") else 1)
+        """)
+        for _ in range(3):
+            runs = [subprocess.Popen([sys.executable, "-c", driver], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True) for _ in range(8)]
+            outputs = [run.communicate(timeout=120)[0] for run in runs]
+            self.assertEqual([run.returncode for run in runs], [0] * 8, "\n".join(out for out in outputs if out.strip()))
 
     def test_a_fetch_that_loses_a_lock_to_a_neighbour_tries_again(self) -> None:
         # Post-merge batch 49068474539 (12-13): new_red_only.sh's base re-run, in a worktree of the job's shared
