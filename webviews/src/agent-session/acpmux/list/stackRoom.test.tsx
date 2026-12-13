@@ -1320,6 +1320,30 @@ for (const list of ["shipped", "anchored", "tanstack"] as const) {
           await chat.unmount();
         }
       });
+
+      test("a deferred shrink while scrolled up does not bounce the rows", async () => {
+        const chat = await mount("deferred-shrink", { card: 88 }, { rows: history });
+        const plays = playsOnThread();
+        try {
+          await act(async () => {
+            fieldGrows(chat.stack.field, 62);
+            await nextFrame();
+          });
+          await chat.wheelBy(-600);
+          const before = chat.tops();
+          chat.stack.draw(66);
+          fieldGrows(chat.stack.field, 18);
+          await act(async () => {
+            await nextFrame();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          });
+          expect(moved(before, chat.tops())).toEqual([]);
+          expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
+        } finally {
+          plays.stop();
+          await chat.unmount();
+        }
+      });
     }
 
     test("scrolled up, a new line or an ask moves no row and plays nothing", async () => {
