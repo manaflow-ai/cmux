@@ -91,7 +91,8 @@ pub(super) struct NewConversationTabParams {
     /// `conversation-tab-dock-v1`: the new tab moves into a new column pinned at `dock` before
     /// the reply (as `move-tab-to-column {dock}` would), so Home's page shows docked from its
     /// first tree with no second round trip. `width` is that column's viewport fraction.
-    /// Refused with `split` or `place`; a replay leaves the tab where it is.
+    /// Refused with `split` or `place`; a replay preserves an existing dock or
+    /// completes one that was interrupted after creation.
     #[serde(default)]
     dock: Option<crate::model::ColumnDock>,
     #[serde(default)]
@@ -437,10 +438,11 @@ pub(super) fn create(
     // A replay made no tab: its creation names the tab that was there.
     placing.made(outcome.surface.id);
     let docked = match dock {
-        Some(dock) if !outcome.replayed => {
-            dock_new_tab(mux, &actor, outcome.surface.id, dock, width)
+        Some(dock) if outcome.replayed => {
+            dock_existing_tab(mux, &actor, outcome.surface.id, dock, width)
         }
-        _ => false,
+        Some(dock) => dock_new_tab(mux, &actor, outcome.surface.id, dock, width),
+        None => false,
     };
     let identity = outcome.surface.resource_identity();
     // A replay returns the tab's current record (a bound session included).
@@ -474,6 +476,26 @@ fn dock_new_tab(
     let Some(pane) = mux.with_state(|state| state.pane_of(surface)) else { return false };
     let destination = crate::mux::ColumnMove { pane, after_column: None, width, dock: Some(dock) };
     mux.move_tab_to_column_keyed_as(actor, surface, destination, None, false, None).is_ok()
+}
+
+fn dock_existing_tab(
+    mux: &Arc<Mux>,
+    actor: &Actor,
+    surface: SurfaceId,
+    dock: crate::model::ColumnDock,
+    width: Option<f32>,
+) -> bool {
+    let already_docked = mux.with_state(|state| {
+        let Some(pane) = state.pane_of(surface) else { return false };
+        let Some((workspace, screen)) = state.screen_of(pane) else { return false };
+        state.workspaces[workspace].screens[screen]
+            .layout_columns
+            .iter()
+            .find(|column| column.root.contains(pane))
+            .and_then(|column| column.dock)
+            == Some(dock)
+    });
+    already_docked || dock_new_tab(mux, actor, surface, dock, width)
 }
 
 /// `bind-conversation-tab-session`: set an agent tab's session to `session`

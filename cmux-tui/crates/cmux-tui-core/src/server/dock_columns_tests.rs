@@ -673,7 +673,7 @@ fn move_tab_to_column_pins_the_new_column_in_one_commit() {
 
 /// `conversation-tab-dock-v1`: `new-conversation-tab {dock, width}` makes the tab and docks it
 /// before the reply (Home's page in its pinned dock with no `move-tab-to-column` after it); a
-/// keyed replay leaves it where it is and says so.
+/// keyed replay preserves the dock and reports the requested final state.
 #[test]
 fn new_conversation_tab_with_dock_makes_the_tab_docked() {
     let (mut wire, panes) = Wire::with_columns(1);
@@ -698,8 +698,36 @@ fn new_conversation_tab_with_dock_makes_the_tab_docked() {
     assert_ne!(docked_pane, panes[0], "the tab left the pane it was made in");
     let replay = wire.ok(request);
     assert_eq!(replay["replayed"], true, "{replay}");
-    assert_eq!(replay["docked"], false, "a replay moves nothing: {replay}");
+    assert_eq!(replay["docked"], true, "the replay preserves the dock: {replay}");
     assert_eq!(wire.columns().len(), 2);
+}
+
+#[test]
+fn replayed_conversation_tab_recovers_dock_after_creation_before_move() {
+    let (mut wire, panes) = Wire::with_columns(1);
+    let created = wire.ok(json!({
+        "cmd": "new-conversation-tab",
+        "pane": panes[0],
+        "page": "home-dock-recovery",
+        "origin": "dock-recovery-test",
+        "mutation_id": "dock-recovery-1",
+    }));
+    assert_eq!(created["replayed"], false, "{created}");
+    assert_eq!(wire.columns().len(), 1);
+
+    let retry = wire.ok(json!({
+        "cmd": "new-conversation-tab",
+        "pane": panes[0],
+        "page": "home-dock-recovery",
+        "origin": "dock-recovery-test",
+        "mutation_id": "dock-recovery-1",
+        "dock": {"edge": "left", "mode": "docked", "role": "agent_chat"},
+        "width": 0.5,
+    }));
+    assert_eq!(retry["replayed"], true, "{retry}");
+    assert_eq!(retry["docked"], true, "the retry completes the interrupted dock: {retry}");
+    assert_eq!(wire.columns().len(), 2, "{retry:?}");
+    assert_eq!(wire.columns()[0]["dock"]["edge"], "left", "{}", wire.columns()[0]);
 }
 
 /// `dock` goes without `split` or `place`, and `width` only with `dock`.
