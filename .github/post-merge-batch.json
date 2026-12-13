@@ -611,6 +611,7 @@
         "tests/test_ci_affected_jobs.py",
         "webviews/src/pages/shared/generated/pageRouter.ts",
         ".github/actions/ghostty-zig-packages/**",
+        ".github/actions/ci-infra-lay/**",
         ".github/workflows/nightly.yml",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json",
