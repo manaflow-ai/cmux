@@ -593,7 +593,8 @@ def uncovered_by_process(procs, spans, t0, t1, root_pid, top=16):
     """ms of [t0, t1] no compile/link/sign/quit span covers, each moment to the newest live process under root_pid
     (reload.sh), by executable name: where a round's unattributed build time goes (cargo, node, xcodebuild's own
     planning, a script phase). Moments with none of them live are `(none)`. Sampled at 10 ms, so shorter processes
-    fold into their parent."""
+    fold into their parent. A `sleep` gets a moment only when nothing else is live: reload.sh's log-cap watcher
+    forks `sleep 5` all through the reload, so as the newest process it hid the build steps that ran meanwhile."""
     parents = dict((r["pid"], r["ppid"]) for r in procs)
 
     def under(pid):
@@ -614,6 +615,7 @@ def uncovered_by_process(procs, spans, t0, t1, root_pid, top=16):
         if any(s <= mid < e for _, s, e in spans):
             continue
         live = [r for r in mine if r["start"] <= mid < ends(r)]
+        live = [r for r in live if process_label(r) != "sleep"] or live
         name = process_label(max(live, key=lambda r: r["start"])) if live else "(none)"
         total[name] = total.get(name, 0.0) + (b - a)
     return dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
@@ -1306,6 +1308,10 @@ def self_test():
     procs[2]["argv"] = ["/usr/bin/python3", "-c", "import json"]
     got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
     assert got == {"python3 nightly_version.py": 25.0, "python3 -c": 30.0, "(none)": 31.0}, got
+    watcher = [{"pid": 20, "ppid": 10, "path": "/bin/sleep", "name": "sleep", "start": 6, "end": 11},
+               {"pid": 21, "ppid": 10, "path": "/bin/sleep", "name": "sleep", "start": 82, "end": 87}]
+    got = uncovered_by_process(procs + watcher, [("sign", 31, 45)], 0, 100, 10)
+    assert got == {"python3 nightly_version.py": 25.0, "python3 -c": 30.0, "(none)": 26.0, "sleep": 5.0}, got
     assert process_label({"path": "/usr/bin/git", "argv": ["git", "-C", "/r", "status"]}) == "git status"
     assert process_label({"path": "/opt/homebrew/bin/bash", "argv": ["bash", "/r/scripts/ensure-ghosttykit.sh"]}) \
         == "bash ensure-ghosttykit.sh"
