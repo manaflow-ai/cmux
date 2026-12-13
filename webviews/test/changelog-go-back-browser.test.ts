@@ -33,11 +33,16 @@ await requireBrowserLane("changelog-go-back-browser.test.ts", async () => {
           const rect = el.getBoundingClientRect();
           const row = el.closest("li")!.getBoundingClientRect();
           const hits = (x: number, y: number) => el.contains(document.elementFromPoint(x, y));
+          // Sample the padding on all four sides, clear of the rounded corners.
+          const centerX = row.left + row.width / 2;
+          const centerY = row.top + row.height / 2;
           return {
             height: rect.height,
             right: rect.right,
-            topLeft: hits(row.left + 2, row.top + 2),
-            bottomRight: hits(row.right - 2, row.bottom - 2),
+            leftEdge: hits(row.left + 2, centerY),
+            rightEdge: hits(row.right - 2, centerY),
+            topEdge: hits(centerX, row.top + 2),
+            bottomEdge: hits(centerX, row.bottom - 2),
           };
         });
         const bar = await list.evaluate((el) => {
@@ -46,7 +51,7 @@ await requireBrowserLane("changelog-go-back-browser.test.ts", async () => {
           return { width, left: rect.right - width, y: rect.top + el.clientHeight / 4 };
         });
         expect(target.height).toBeGreaterThanOrEqual(48);
-        expect(target.topLeft && target.bottomRight).toBe(true);
+        expect(target).toMatchObject({ leftEdge: true, rightEdge: true, topEdge: true, bottomEdge: true });
         expect(bar.width).toBeGreaterThanOrEqual(8);
         expect(target.right).toBeLessThan(bar.left);
 
