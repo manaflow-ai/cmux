@@ -8,8 +8,10 @@
 
 SUMMARY has a `RESULT FILE LOG` line per file. A failed file lists each of its `(fail)` tests as
 `FILE > TEST: false`; a complete failed file also lists its explicit `(pass)` tests as true. A file that timed out, or failed without naming a test (it did not load),
-is `FILE: false`; a passing file is `FILE: true`. Results compare by exact name, so a base file
-that crashed or hung says nothing about the tests it never reached: their reds stay the change's.
+is `FILE: false`; a passing file is `FILE: true`. bun prints a hook that throws outside any test (a beforeAll whose
+gallery frame never mounted, a module that failed to load) as `(fail) (unnamed)`: no test ran, so that is the file's
+red (`FILE: false`), never a test named "(unnamed)". Results compare by exact name; a base file red with no test
+named ran none of them, and guards_new_reds.py calls their head reds unknown (no base result), not the change's.
 A file red again on its retry alone keeps a log of both runs; only the retry's outcomes count,
 since the base reruns the file once, alone, too.
 
@@ -39,6 +41,7 @@ LOG_CHUNK_BYTES = 64 * 1024
 TALLY = re.compile(rb"^Ran \d+ tests? across \d+ files?\.", re.M)  # bun's last line once a file ran to its end
 ANSI = re.compile(rb"\x1b\[[0-9;]*m")
 MAX_LINE_BYTES = 1 * 1024 * 1024
+HOOK_FAILURE = "(unnamed)"  # bun's name for a failure outside any test: a beforeAll/afterAll hook or a failed import
 
 
 def _named_outcomes(log: Path) -> tuple[set[str], set[str], bool]:
@@ -127,7 +130,10 @@ def collect(summary: Path) -> dict[str, bool]:
             complete = False
         # A named pass is evidence only after the file reached Bun's closing tally.
         # A cut-short or crashed file remains a file-level red and must not hide it.
-        if result != "FAIL" or not failed:
+        # A hook failure ran no test: it is the file's red, so a base replay that never ran the tests is no verdict.
+        hook_failed = HOOK_FAILURE in failed
+        failed.discard(HOOK_FAILURE)
+        if result != "FAIL" or not failed or hook_failed:
             results[file] = False
         if complete:
             for name in passed:
