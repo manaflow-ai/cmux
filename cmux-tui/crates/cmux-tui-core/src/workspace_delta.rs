@@ -315,6 +315,7 @@ impl WorkspaceDelta {
         read_tree: impl FnOnce() -> anyhow::Result<Value>,
         since: &DeltaCursor,
         stale_without_tree: bool,
+        _slim_rows: bool,
     ) -> anyhow::Result<Value> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if stale_without_tree
