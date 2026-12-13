@@ -474,15 +474,15 @@ test("CloudStartView shows onboarding card on first-time seed.needs_github and h
 
 // ---- CloudRepositoryPicker integration test ----
 
-test("CloudRepositoryPicker keeps search and repo list visible with inline App and Mac login actions when unset", async () => {
+test("CloudRepositoryPicker keeps legacy setup hidden until the repository response loads", async () => {
   const calls: Array<[string, Record<string, unknown>]> = [];
+  let resolveList: ((reply: unknown) => void) | undefined;
   const request = async <T = unknown,>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
     calls.push([method, params]);
     if (method === "cloud.repo.list") {
-      return {
-        repos: [{ fullName: "public/demo", private: false, source: "recent" }],
-        use_my_github_login: false,
-      } as T;
+      return new Promise<T>((resolve) => {
+        resolveList = resolve as (reply: unknown) => void;
+      });
     }
     return { ok: true } as T;
   };
@@ -508,6 +508,14 @@ test("CloudRepositoryPicker keeps search and repo list visible with inline App a
   const root = createRoot(container);
   try {
     await act(async () => root.render(<Harness />));
+    await settle();
+    expect(doc().querySelector("[data-github-cloud-actions]")).toBeNull();
+    expect(resolveList).toBeDefined();
+
+    resolveList?.({
+      repos: [{ fullName: "public/demo", private: false, source: "recent" }],
+      use_my_github_login: false,
+    });
     await settle();
     expect(doc().querySelector("[data-github-cloud-setup]")).toBeNull();
     expect(doc().querySelector(".acpmux-cloud-repository-search")).not.toBeNull();
