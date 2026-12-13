@@ -1112,6 +1112,8 @@ jobs:
           ref: ${{ github.sha }}
           sparse: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/ci_process_tree.py
@@ -1129,6 +1131,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/ci_process_tree.py
@@ -1146,6 +1150,12 @@ jobs:
           name: cmux-next-media
           path: ${{ runner.temp }}/media
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install the clip encoder
         timeout-minutes: 4
         env:
@@ -1153,8 +1163,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v img2webp >/dev/null || ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends webp ffmpeg >/dev/null
+            bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends webp ffmpeg >/dev/null
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -1339,6 +1348,8 @@ jobs:
           ref: ${{ github.sha }}
           sparse: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_status.py
             scripts/ci/pr_media_privacy.py
@@ -1360,6 +1371,8 @@ jobs:
           # privacy check (pr_media_privacy.py, with tesseract OCR on Linux).
           sparse-checkout: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_status.py
             scripts/ci/pr_media_privacy.py
@@ -1436,6 +1449,12 @@ jobs:
               print(f"{key}={' '.join(str(data.get(key, '')).split())}")
           PY
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Without ffmpeg the comment still carries the screenshots, only no
       # video, so a slow or stuck apt never holds the comment back.
       - name: Install ffmpeg
@@ -1443,7 +1462,7 @@ jobs:
         continue-on-error: true
         env:
           DEBIAN_FRONTEND: noninteractive
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null)
+        run: command -v ffmpeg >/dev/null || (bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ffmpeg >/dev/null)
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.publish_run != ''"

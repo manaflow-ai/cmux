@@ -147,8 +147,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Install zig
@@ -483,8 +482,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Install zig
@@ -719,8 +717,7 @@ jobs:
           if dpkg -s valgrind >/dev/null 2>&1; then
             echo "valgrind: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y valgrind
+            bash scripts/ci/apt-retry.sh -y valgrind
           fi
 
       - name: Install zig
@@ -1352,14 +1349,19 @@ jobs:
       - name: Init ghostty submodule
         run: git submodule update --init --depth 1 ghostty-next
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install Linux build dependencies
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -1487,7 +1489,9 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+            # bwrap needs a user namespace: cmux-has-netem keeps it off container runners with none ("bwrap: No
+            # permissions to create new namespace", jobs 150905532228, 150902319399; tests/test_ci_bwrap_jobs_ask_userns.py).
+            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     permissions:
       contents: read
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
@@ -1528,8 +1532,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config bubblewrap >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config bubblewrap: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config bubblewrap
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap
           fi
           # The runner image grants bwrap userns via its scoped AppArmor profile.
           bwrap --unshare-all --ro-bind / / true
@@ -2235,7 +2238,7 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: "scripts/ci"
+          path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -2266,8 +2269,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Install zig

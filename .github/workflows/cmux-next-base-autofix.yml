@@ -1733,7 +1733,7 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.areas.outputs.strings == 'true'"
+        if: "steps.areas.outputs.strings == 'true' || steps.areas.outputs.clippy == 'true'"
         timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -1795,8 +1795,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Init the ghostty-next submodule for clippy

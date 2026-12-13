@@ -2719,6 +2719,15 @@ def remote_setup(args) -> int:
         phases["checkout"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
         need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
+        if need_build:
+            try:
+                require_disk_room(p, state, phases, owner="setup")
+            except DiskAdmissionRefused as e:
+                state["last"] = {"ok": False, "error": str(e), "ts": time.time(), "owner": "setup"}
+                state["setup"] = {"phases": phases, "ts": time.time()}
+                print(json.dumps({"slot": args.slot, "ok": False, "error": str(e), "phases": phases,
+                                  "state": state}))
+                return 1
         resolve_daemons(p, state, overlap=CARGO_OVERLAP and need_build)
         phases["daemons"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
@@ -2764,12 +2773,14 @@ def snapshot_base(p, state) -> None:
     if not seat_bytes or seat_bytes > SNAPSHOT_CAP_GB * GIB:
         log(f"snapshot skipped for {seat}: size unknown or above {SNAPSHOT_CAP_GB:g} GiB")
         return
-    # A base is replaceable. Retire the previous clone before placing the next one, while Busy holds the slot.
-    for old in snaps.glob(f"base-{seat.name}-*"):
-        drop(old, "superseded base snapshot", [])
-        if old.exists():
-            return
     if clone_derived_data(seat, target):
+        # Keep the old clone until the replacement has been staged. A low-disk refusal or a failed APFS clone must
+        # leave one usable base behind for the next setup.
+        for old in snaps.glob(f"base-{seat.name}-*"):
+            if old != target:
+                drop(old, "superseded base snapshot", [])
+                if old.exists():
+                    return
         state["base_snapshot"] = str(target)
 
 
@@ -2777,6 +2788,13 @@ def clone_derived_data(source: Path, target: Path) -> bool:
     # The slot lock protects both callers. If a process died midway, reuse its staging slot.
     staged = target.parent / ".derived-data-stage"
     try:
+        source_bytes = tree_bytes(source, require_complete=True)
+        free = free_gb(target.parent)
+        required = DISK_FLOOR_GB + source_bytes / GIB
+        if source_bytes and free < required:
+            log(f"could not clone DerivedData from {source}: only {free:.1f} GiB free; "
+                f"needs {required:.1f} GiB to preserve the disk floor")
+            return False
         if staged.exists():
             shutil.rmtree(staged)
         result = run(["cp", "-c", "-R", str(source), str(staged)], check=False, timeout=600)
@@ -2802,6 +2820,28 @@ def restore_base(p, state) -> float:
 
 class CleanBuild(Exception):
     pass
+
+
+class DiskAdmissionRefused(Exception):
+    pass
+
+
+def require_disk_room(p, state, phases: dict, *, owner: str) -> dict:
+    """Trim the current slot while its Busy lock is held, then refuse a build that would start below the floor."""
+    t = time.monotonic()
+    report: list = []
+    trim_slot(p, report)
+    trim_shared([p], report)
+    free = free_gb()
+    result = {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB,
+              "trimmed": report}
+    phases["disk"] = round(time.monotonic() - t, 2)
+    state["disk"] = result
+    if result["low"]:
+        disk_alarm(free, report)
+        raise DiskAdmissionRefused(f"disk admission refused for {owner}: {free:.1f} GiB free, "
+                                   f"under the {DISK_FLOOR_GB:g} GiB floor after trimming")
+    return result
 
 
 def needs_clean(files: list[str]) -> list[str]:
@@ -2940,6 +2980,7 @@ def remote_apply(args) -> int:
             if web_after:
                 rung = "swift-live"
             if rung == "swift-live":
+                require_disk_room(p, state, phases, owner=owner)
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
                 t = time.monotonic()
                 res = swift_patch(p, state, files)
@@ -2954,6 +2995,7 @@ def remote_apply(args) -> int:
                     rung = "web-live"
                     out["rung"] = "swift-web-live"
             if rung == "rust-swap":
+                require_disk_room(p, state, phases, owner=owner)
                 state["daemons"] = "local"
                 secs = cargo_build(p, state)
                 phases["cargo"] = secs if secs is not None else 0.0
@@ -2979,6 +3021,7 @@ def remote_apply(args) -> int:
                     if web_after:
                         rung = "swift-web-live"
             if rung == "rebuild":
+                require_disk_room(p, state, phases, owner=owner)
                 t = time.monotonic()
                 resolve_daemons(p, state, overlap=CARGO_OVERLAP)
                 phases["daemons"] = round(time.monotonic() - t, 2)
@@ -3007,6 +3050,9 @@ def remote_apply(args) -> int:
             out["app_path"] = state.get("app")
         except CleanBuild:
             pass
+        except DiskAdmissionRefused as e:
+            out["disk_refused"] = True
+            out["error"] = str(e)
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
             out["error"] = str(e)[-2000:]
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
@@ -3526,6 +3572,29 @@ class DiskWatch:
         self._thread.join(timeout=5)
 
 
+def trim_slot(p, report: list) -> None:
+    trim_snapshots(p, report)
+    state = load_state(p)
+    build = state.get("build")
+    if build in ("live", "debug"):
+        inactive = p["dd_debug"] if build == "live" else p["dd"]
+        if (inactive.is_dir() and
+                inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
+                not held(inactive)):
+            drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
+    for seat in (p["dd"], p["dd_debug"]):
+        trim_build_db(seat, report)
+    if not held(p["cargo"]):
+        budget_profile(p, report)
+        trim_cargo(p, report)
+
+
+def trim_shared(slots: list, report: list) -> None:
+    trim_cas(report)
+    trim_tree_store(report)
+    trim_tries(slots, report)
+
+
 def trim_disk(slots: list) -> dict:
     report: list = []
     for p in slots:
@@ -3534,23 +3603,8 @@ def trim_disk(slots: list) -> dict:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
-            trim_snapshots(p, report)
-            state = load_state(p)
-            build = state.get("build")
-            if build in ("live", "debug"):
-                inactive = p["dd_debug"] if build == "live" else p["dd"]
-                if (inactive.is_dir() and
-                        inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
-                        not held(inactive)):
-                    drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
-            for seat in (p["dd"], p["dd_debug"]):
-                trim_build_db(seat, report)
-            if not held(p["cargo"]):
-                budget_profile(p, report)
-                trim_cargo(p, report)
-    trim_cas(report)
-    trim_tree_store(report)
-    trim_tries(slots, report)
+            trim_slot(p, report)
+    trim_shared(slots, report)
     free = free_gb()
     if free < DISK_FLOOR_GB:
         disk_alarm(free, report)
@@ -4203,6 +4257,12 @@ def _remote_lease(args, claimed: dict) -> int:
         applied = {"ok": False, "error": f"apply exited {code}"}
     out["apply"] = applied
     out["rung"] = applied.get("rung")
+    if applied.get("disk_refused"):
+        drop_initial_lease(p, claimed)
+        out["error"] = applied.get("error") or "disk admission refused"
+        out["lease"] = None
+        print(json.dumps(out))
+        return 1
     state = load_state(p)
     if not applied.get("ok"):
         # The app may still be up from an earlier build: make sure something answers, and say what failed.

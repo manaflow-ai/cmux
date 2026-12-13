@@ -727,15 +727,15 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.language == 'typescript'"
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
         timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: "scripts/ci"
+          path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "matrix.language == 'typescript'"
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
@@ -845,8 +845,7 @@ jobs:
           command -v clang++ >/dev/null 2>&1 || missing+=(clang)
           command -v cmake >/dev/null 2>&1 || missing+=(cmake)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
+            bash scripts/ci/apt-retry.sh -y "${missing[@]}"
           fi
           clang++ --version
           cmake --version
@@ -1035,15 +1034,15 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.language == 'typescript'"
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
         timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: "scripts/ci"
+          path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "matrix.language == 'typescript'"
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
@@ -1155,8 +1154,7 @@ jobs:
           command -v clang++ >/dev/null 2>&1 || missing+=(clang)
           command -v cmake >/dev/null 2>&1 || missing+=(cmake)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
+            bash scripts/ci/apt-retry.sh -y "${missing[@]}"
           fi
           clang++ --version
           cmake --version
@@ -1447,8 +1445,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config cmake >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config cmake: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config cmake
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config cmake
           fi
 
       - name: Set up Python
@@ -1761,7 +1758,10 @@ jobs:
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it.
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((inputs.only == '' || inputs.only == 'code-mode') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Why: bwrap needs a user namespace; plain cmux-linux also starts on container runners with none ("bwrap: No
+    # permissions to create new namespace", job 150870094249). cmux-has-netem keeps it on a one-job VM
+    # (tests/test_ci_bwrap_jobs_ask_userns.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 8
     needs: ci-infra-overlay
     steps:
@@ -1802,8 +1802,7 @@ jobs:
             if dpkg -s bubblewrap >/dev/null 2>&1; then
               echo "bubblewrap: already installed"
             else
-              sudo apt-get update
-              sudo apt-get install -y bubblewrap
+              bash scripts/ci/apt-retry.sh -y bubblewrap
             fi
           fi
           # Only when the host still restricts them: an owned elastic runner host already

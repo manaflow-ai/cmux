@@ -295,6 +295,11 @@ jobs:
           GHOSTTY_ZIG_SOURCE: ghostty-next
         run: ./scripts/install-zig-ci.sh
 
+      - name: Lay ci-stable scripts/ci in this job (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       # Ubuntu's LLVM 18, the dwarfdump the committed graph names.
       - name: Install llvm-dwarfdump and llvm-readobj
         run: |
@@ -302,7 +307,7 @@ jobs:
           if dpkg -s "${need[@]}" >/dev/null 2>&1; then
             echo "${need[*]}: already installed"
           elif sudo -n true 2>/dev/null; then
-            sudo -n apt-get update -qq && sudo -n apt-get install -y -qq "${need[@]}"
+            bash scripts/ci/apt-retry.sh -y -qq "${need[@]}"
           else
             echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
             exit 1

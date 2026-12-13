@@ -97,13 +97,19 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install the musl toolchain
         run: |
           need=(musl-tools clang pkg-config)
           if dpkg -s "${need[@]}" >/dev/null 2>&1; then
             echo "${need[*]}: already installed"
           elif sudo -n true 2>/dev/null; then
-            sudo -n apt-get update -qq && sudo -n apt-get install -y -qq "${need[@]}"
+            bash scripts/ci/apt-retry.sh -y -qq "${need[@]}"
           else
             echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
             exit 1
