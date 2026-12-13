@@ -25,7 +25,8 @@ import CoreGraphics
 /// ``steadyGlassHeight``, so up to there the field is that glass wherever
 /// the reader is, and only a taller draft over the plain background draws
 /// its surface (``fieldDrawsItsSurface(fieldHeight:messagesBehind:overBackdrop:)``).
-public enum ConversationComposerBacking {
+public struct ConversationComposerBacking {
+    public init() {}
     /// How far the content may reach under the field's top edge and still
     /// count as above it: under a pixel, and a bubble's tail hangs that far.
     public static let slack: CGFloat = 0.5
