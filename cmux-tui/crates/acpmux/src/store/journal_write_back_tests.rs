@@ -404,16 +404,22 @@ fn the_seal_syncs_no_segment_the_open_wrote_back() {
     }
     store.save(&meta("chat-b", "renamed")).unwrap_or_else(|e| panic!("{e:#}"));
     assert!(store.wait_durable(WAIT).unwrap_or_else(|e| panic!("{e:#}")), "never durable");
-    // The machine stops: the logs lose the lines not synced, so the open writes them back.
-    let killed = journal.restart(Crash::Os);
+    // The daemon is killed: its logs hold every line (the page cache keeps them), so the open
+    // writes each chat's lines back over themselves and lists the segments to sync.
+    let killed = journal.restart(Crash::Process);
     drop(store);
-    sync_model::os_crash(&home.path().join("sessions"));
     // chat-b's folder takes no new file: the open's checkpoint fails before it syncs the
     // segments it wrote back, as one the seal cuts short does, so the seal finds them listed.
     let folder_b = home.path().join("sessions").join("chat-b");
     set_mode(&folder_b, 0o500);
     let guard = Writable(folder_b);
     let store = open(home.path(), &killed);
+    let (held, closed) = store.written_back();
+    assert!(
+        held + closed >= chats.len(),
+        "the open wrote back {held} + {closed} segments for {} chats",
+        chats.len()
+    );
     assert!(
         store.flush().is_err(),
         "the checkpoint went on although chat-b's image cannot be written"
@@ -421,6 +427,7 @@ fn the_seal_syncs_no_segment_the_open_wrote_back() {
     let before = ALL_SYNCS.with(std::cell::Cell::get);
     store.seal();
     let syncs = ALL_SYNCS.with(std::cell::Cell::get).saturating_sub(before);
+    eprintln!("written back {held} + {closed}, seal syncs {syncs}");
     drop(guard);
     assert!(
         syncs < 4,
