@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49068238173",
+  "recorded_at": "2026-12-13T04:55:39Z",
+  "reason": "cmux-tui 63bac07236ee changes the image's cmux-tui (pinned 0213fc206146)",
+  "dry_run": false,
+  "cmux_tui": "63bac07236eea6670cf12a74637b6553c8758c12",
+  "fixes": [
+    {
+      "sha": "203483e40791e36b5d9d75d763196105a6db3f7a",
+      "mergedAt": "2026-12-13T04:20:40Z",
+      "subject": "acpmux: a user process handed root's HOME takes its account's home at start (#81331)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T04:55:39Z",
+    "snapshot_id": "sh-d42e4f065f0b4a52bc83271c369ef77c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49068238173): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f2b8502c1bf986f169eb7c07fd423e76242029eb",
+    "image": "cloud-native-auto-63bac072-49068238173-1",
+    "revision": "ci-49068238173-1",
+    "at": "2026-12-13T04:55:39Z"
+  },
+  "rolled_back": false
+}
