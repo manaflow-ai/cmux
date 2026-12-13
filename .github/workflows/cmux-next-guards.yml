@@ -1758,6 +1758,7 @@ jobs:
       # missing, naming the runner, instead of as 8 generator test errors.
       - name: Is Go on this machine
         id: go-present
+        shell: bash
         run: |
           if command -v gofmt >/dev/null 2>&1; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
       - name: Set up Go (the machine has none)
@@ -1768,6 +1769,7 @@ jobs:
           go-version-file: cmux-tui/crates/cmux-tailnet/go-version
           cache: false
       - name: The spec checks' tools are on PATH
+        shell: bash
         run: |
           missing=()
           for tool in python3 gofmt; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
