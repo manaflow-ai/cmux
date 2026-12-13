@@ -16,10 +16,11 @@ public enum PaneLoadingMark {
     /// The mark's opacity over its ink: present, never louder than the pane under it.
     public static let defaultOpacity: CGFloat = 0.6
 
-    /// The side every pane draws (``PaneLoadingMarkTunables/side``, ``defaultSide`` unless tuned).
-    public static var side: CGFloat { CGFloat(PaneLoadingMarkTunables.side.value) }
-    /// The opacity every pane draws (``PaneLoadingMarkTunables/opacity``, ``defaultOpacity`` unless tuned).
-    public static var opacity: CGFloat { CGFloat(PaneLoadingMarkTunables.opacity.value) }
+    /// The side every pane draws. A constant, not a tunable: the agent page's copy reads it from
+    /// this file, so a live override would split the two marks again.
+    public static var side: CGFloat { defaultSide }
+    /// The opacity every pane draws.
+    public static var opacity: CGFloat { defaultOpacity }
 
     /// A pane loading mark for Auto Layout: fixed at ``side``, faded to ``opacity``. Call ``StatusIndicatorView/spin(_:)`` to run it.
     public static func make() -> StatusIndicatorView {
@@ -38,17 +39,4 @@ public enum PaneLoadingMark {
     public static func style(_ mark: StatusIndicatorView) {
         mark.alphaValue = opacity
     }
-}
-
-/// Debug Settings tunables for ``PaneLoadingMark`` (section "Status Indicators"), so its look can
-/// be compared live on a DEV build without a rebuild.
-public nonisolated enum PaneLoadingMarkTunables {
-    public static let side = Tunable<Double>.number(
-        "pane.loadingMark.side", .status, "Pane loading mark size",
-        help: "Side of the loading mark every pane (terminal, agent chat, remote, Mac screen) shows while it loads.",
-        default: 16, range: 10...32, step: 1, unit: .points, code: "PaneLoadingMark.defaultSide")
-    public static let opacity = Tunable<Double>.number(
-        "pane.loadingMark.opacity", .status, "Pane loading mark opacity",
-        help: "Opacity of the loading mark every pane shows while it loads.",
-        default: 0.6, range: 0.1...1, step: 0.05, unit: .fraction, code: "PaneLoadingMark.defaultOpacity")
 }
