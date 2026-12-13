@@ -275,7 +275,10 @@ class OptOutsTest(unittest.TestCase):
         }
         # Each line counts, not only a run that is one line: shell-guards-reading-changes ran its map drift test bare
         # as its first line, and a drift the base had (fixed forward by #76265) failed cmux#75457's land gates.
-        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*")
+        # A line chained into a status counts too: workflow-runner-guards ran three files as
+        # `python3 tests/X.py || status=1`, which a bare-line match missed, and test_ci_runner_set.py red on the base
+        # (12-12) failed the land gates of cmux#81507, #81756 and #81777, none of which touch it.
+        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*(\|\|\s*status=1\s*)?")
         bare = [k for k, v in all_steps().items()
                 if v.get("land_gate") and k not in exempt and any(lone.fullmatch(line) for line in v["run"].splitlines())]
         self.assertEqual(bare, [], "run these land gates through scripts/ci/new_red_only.sh NAME -- CMD")
