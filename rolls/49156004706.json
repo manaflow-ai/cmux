@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49156004706",
+  "recorded_at": "2026-12-13T20:07:15Z",
+  "reason": "cmux-tui 0018b98b566d changes the image's cmux-tui (pinned b64c73f60959)",
+  "dry_run": false,
+  "cmux_tui": "0018b98b566df64dd5194edec0dd08a4a7fdb56b",
+  "fixes": [
+    {
+      "sha": "0ca3954b3fe5868cc2883f890b17d08b85d684c0",
+      "mergedAt": "2026-12-13T19:24:06Z",
+      "subject": "acpmux: interruption notes name the real cause, not only 429 (#78586)"
+    },
+    {
+      "sha": "0d502cd939a7b47e165e8c4b9f9db49c66f415ba",
+      "mergedAt": "2026-12-13T19:17:26Z",
+      "subject": "[ask-d085a75db1] cmux-tui: parallel release codegen (#82476)"
+    },
+    {
+      "sha": "92e18bbe8881e864fb159d8ca8505968bbeecc8b",
+      "mergedAt": "2026-12-13T11:14:42-08:00",
+      "subject": "Fix compact sidebar list context menu catalog (#82411)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T20:07:15Z",
+    "snapshot_id": "sh-6fe4af22dd344195ba4a2fcb122a68ff",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49156004706): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b4db6b9f816263670fa0f5bb5ffa55ef962d0434",
+    "image": "cloud-native-auto-0018b98b-49156004706-1",
+    "revision": "ci-49156004706-1",
+    "at": "2026-12-13T20:07:15Z"
+  },
+  "rolled_back": false
+}
