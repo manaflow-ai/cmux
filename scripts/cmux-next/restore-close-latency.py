@@ -64,28 +64,32 @@ def sample(journey, pane, anchor, row):
     server, hold, requested, release, expired = fixture()
     try:
         url = f"http://127.0.0.1:{server.server_port}/restore"
-        opened = journey.action("openBrowser.chromium", args={"url": url}, target=f"pane:{pane}", focus=True)
-        target, = opened["created"]
+        opened = journey.action("openBrowser.chromium", args={"url": url}, target=f"tab:{anchor}", focus=True, origin="script")
+        target, = (item for item in opened["created"] if item.startswith("tab_"))
+        tab = {"kind": "tab", "id": target}
         row.update(target=target, url=url)
 
         def status():
             return journey.rpc("debug.browser.page_status", {"tab": target}, timeout=5)
 
         require(journey.wait(lambda: status().get("title") == "Restore target", 15, 0.1), "initial load failed")
-        journey.action("tab.focus", target=f"tab:{anchor}", focus=True)
+        journey.action("tab.focus", target={"kind": "tab", "id": anchor}, focus=True, origin="script")
         require(journey.wait(lambda: journey.topology()["focus"]["tab"] == anchor, 5), "missing anchor")
-        journey.action("hibernateTab", target=f"tab:{target}", origin="script")
+        journey.action("hibernateTab", target=tab, focus=False, origin="script")
         require(journey.wait(lambda: target in journey.rpc("debug.surfaces")["hibernation"]["hibernated"], 10, 0.1),
                 "tab did not hibernate")
         hold.set()
-        journey.action("wakeTab", target=f"tab:{target}", origin="script")
-        journey.action("tab.focus", target=f"tab:{target}", focus=True)
+        journey.action("wakeTab", target=tab, focus=False, origin="script")
+        journey.action("tab.focus", target=tab, focus=True, origin="script")
         require(requested.wait(15), "no pending restore request")
+        require(journey.wait(lambda: placeholder(status()), 3, 0.05), "no initial blank document on wake")
         require(journey.long_chat_shown() is True, "long chat no longer visible")
+        row["router_before"] = journey.rpc("debug.key", {"last": True}, timeout=5)
         snapshot = journey.topology()
         before = tab_ids(snapshot)
         row.update(focus=snapshot["focus"], status=status())
-        require({anchor, target} <= before and row["focus"]["tab"] == target and row["focus"]["pane"] == pane,
+        require(not snapshot.get("settling") and {anchor, target} <= before
+                and row["focus"]["tab"] == target and row["focus"]["pane"] == pane,
                 "wrong Cmd-W target")
         require(placeholder(row["status"]) and not expired.is_set(), "no unambiguous initial blank document")
         steps = [{"key_code": 55, "down": True}, {"key_code": 13, "down": True, "after_ms": 10},
@@ -97,8 +101,11 @@ def sample(journey, pane, anchor, row):
                 "Cmd-W was not scheduled for the page")
         closed = journey.wait(lambda: removed(journey.topology(), before, target), 8, 0.005)
         elapsed = time.monotonic() - start
-        row["action"] = journey.rpc("debug.key", {"last": True}).get("action")
-        require(closed and elapsed < 8 and row["action"] == "closeTab" and not expired.is_set(),
+        router = journey.rpc("debug.key", {"last": True}, timeout=5)
+        row["router_after"] = router
+        require(router.get("count") == row["router_before"]["count"] + 1
+                and router.get("ran") is True and router.get("action") == "closeTab", "unverified Cmd-W interception")
+        require(closed and elapsed < 8 and not expired.is_set(),
                 "no verified user close with response still held")
         require(removed(journey.topology(), before, target), "close did not persist")
         row["dispatch_to_observed_removal_ms"] = round(elapsed * 1000, 2)
@@ -133,7 +140,12 @@ def main():
     right = journey.split(workspace["pane_id"], "right")
     pane = right["pane_id"]
     journey.cli("pane", pane, "focus")
-    anchor = journey.wait(lambda: journey.topology()["focus"]["tab"] if journey.topology()["focus"]["pane"] == pane else None, 5)
+
+    def adjacent_tab():
+        focus = journey.topology()["focus"]
+        return focus["tab"] if focus["pane"] == pane else None
+
+    anchor = journey.wait(adjacent_tab, 5)
     require(anchor, "no adjacent tab")
     report = {"commit": commit, "tag": journey.APP.tag, "fake_chat_turns": turns, "samples": [], "valid": False}
     try:
