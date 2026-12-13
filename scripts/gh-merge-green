@@ -411,15 +411,18 @@ end_already_merged() { # WHEN
 # A full-gate check with no verdict yet: within --wait, note it and let full_gate end this pass
 # (the caller returns); past it, refuse with the same words as before, naming the wait.
 gate_pending() { # MESSAGE FIX
-  if [ $(( $(date +%s) - full_wait_since )) -lt "$full_wait" ]; then
+  if [ "$full_gate_final" -eq 0 ] && [ "$full_wait" -gt 0 ]; then
     full_gate_pending=$1
     return 0
   fi
+  gate_waiting_since=''
+  waited_seconds=$(( $(date +%s) - full_wait_since ))
   gate_checked="--wait ${full_wait}s ran out with ${1#not green: }"
   refuse "$1 (after waiting ${full_wait}s, --wait)" "$2"
 }
 full_wait_since=$(date +%s)
 full_gate_pending=''
+full_gate_final=0
 full_wait=$wait_seconds
 
 graphql_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
@@ -1338,33 +1341,36 @@ check_paths_gate() {
 if [ "$fast" -eq 1 ]; then
   fast_gate
 else
-  # The full gate reads every check once a pass. A check with no verdict yet (queued, in progress,
-  # not created) ends the pass on gate_pending, and the next pass runs after a pause, up to --wait.
+  # The full gate reads every check once. A check with no verdict yet (queued, in progress, not
+  # created) does not refuse at once while --wait has time left: one event-driven wait on the exact
+  # head (`cmux-gh wait pr ... --until landable --sha`, never a polling loop: the polling guard),
+  # then one final pass, which refuses on whatever still has no verdict.
   # 2026-12-12: --wait 1800 refused at once on one in-progress check ("waited 0m00s": cmux-ci#1473,
-  # cmux#81718, cmux-infra#6662). A PR that merges during the wait (the land executor, another
-  # session) ends merged, not refused.
-  # Without --wait, GH_MERGE_GREEN_FULL_WAIT may set the full gate's own wait (the tests set 0).
-  [ "$wait_explicit" -eq 1 ] || full_wait=${GH_MERGE_GREEN_FULL_WAIT:-$wait_seconds}
+  # cmux#81718, cmux-infra#6662). A PR that merged meanwhile (the land executor, another session)
+  # ends merged, not refused. With no waiter on PATH (a CI job) it refuses at once, as before.
+  # Only an explicit --wait waits here; without it the full gate judges once, as before
+  # (GH_MERGE_GREEN_FULL_WAIT may set its own wait).
+  [ "$wait_explicit" -eq 1 ] || full_wait=${GH_MERGE_GREEN_FULL_WAIT:-0}
   [[ "$full_wait" =~ ^[0-9]+$ ]] || full_wait=$wait_seconds
   full_wait_since=$(date +%s)
-  gate_waiting_since=$full_wait_since
-  full_gate_said=''
-  while :; do
+  full_gate_pending=''
+  full_gate
+  if [ -n "$full_gate_pending" ]; then
+    waiter=${GH_MERGE_GREEN_WAITER:-$(type -P cmux-gh || type -P glaeda-gh || true)}
+    full_left=$(( full_wait - ($(date +%s) - full_wait_since) ))
+    if [ -n "$waiter" ] && [ "$full_left" -gt 0 ]; then
+      printf 'note: waiting (up to %ss in all) for %s\n' "$full_wait" "${full_gate_pending#not green: }" >&2
+      gate_waiting_since=$full_wait_since
+      "$waiter" wait pr "$repo#$num" --until landable --sha "$sha" --timeout "$full_left" >&2 || true
+      gate_waiting_since=''
+      if merged_at_pinned_head; then
+        end_already_merged 'during the full gate wait'
+      fi
+    fi
+    full_gate_final=1
     full_gate_pending=''
     full_gate
-    [ -n "$full_gate_pending" ] || break
-    if [ "$full_gate_pending" != "$full_gate_said" ]; then
-      printf 'note: waiting (up to %ss in all) for %s\n' "$full_wait" "${full_gate_pending#not green: }" >&2
-      full_gate_said=$full_gate_pending
-    fi
-    if merged_at_pinned_head; then
-      end_already_merged 'during the full gate wait'
-    fi
-    full_left=$(( full_wait - ($(date +%s) - full_wait_since) ))
-    full_pause=${GH_MERGE_GREEN_FULL_POLL_INTERVAL:-30}
-    [ "$full_pause" -le "$full_left" ] || full_pause=$full_left
-    [ "$full_pause" -le 0 ] || sleep "$full_pause"
-  done
+  fi
   waited_seconds=$(( $(date +%s) - full_wait_since ))
   gate_waiting_since=''
 fi
