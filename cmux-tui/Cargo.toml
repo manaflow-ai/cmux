@@ -798,10 +798,11 @@ smoltcp = { path = "vendor/smoltcp" }
 # sweep fell from 867 s at one unit to 288 s at 16 units, while the runtime
 # turn overhead stayed within measurement spread; the package overrides below
 # keep one unit for crates where that tradeoff is still worthwhile.
-# Built natively on one fleet Mac (aarch64-apple-darwin), thin took 653 s
-# against fat's 871 s (-25%); the stripped binary grew 116.5 -> 133.3 MB
-# (xz 34.61 -> 36.28 MB) and CLI p50 went ~4.93 -> ~5.20 ms. #27830 measured
-# thin with 16 codegen units on x86_64 at +24% size.
+# Prior one-unit measurement, built natively on one fleet Mac
+# (aarch64-apple-darwin): thin took 653 s against fat's 871 s (-25%); the
+# stripped binary grew 116.5 -> 133.3 MB (xz 34.61 -> 36.28 MB) and CLI p50
+# went ~4.93 -> ~5.20 ms. #27830 measured thin with 16 codegen units on
+# x86_64 at +24% size.
 # cmux-tui-build-package.yml's `lto: fat` input means "this profile"; its
 # `lto: thin` is the machine channel's LTO-off build.
 #

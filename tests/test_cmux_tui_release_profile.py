@@ -249,7 +249,8 @@ class NightlyReleaseProfileTest(unittest.TestCase):
                           if entry.get("codegen-units") == 1)
         self.assertEqual(one_unit, sorted(HEAVY_CRATES))
         # cmux-tui-lib is the `cmux_tui` library, nearly all of cmux-tui's code: its own package, which the
-        # cmux-tui entry does not reach, so it compiles at the profile's one unit.
+        # cmux-tui entry does not reach, so it used to compile at the profile's one unit. The release default
+        # now supplies 16 units, and nightly keeps the explicit package override for this giant crate.
         split = sorted(one_unit + ["cmux-tui-lib"])
         lib = tomllib.loads((ROOT / "cmux-tui/crates/cmux-tui-lib/Cargo.toml").read_text(encoding="utf-8"))
         self.assertEqual((lib["package"]["name"], lib["lib"]["name"]), ("cmux-tui-lib", "cmux_tui"))
