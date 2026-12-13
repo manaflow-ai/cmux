@@ -109,13 +109,20 @@ async fn run_once(
         if let Some(carrier) = weak.upgrade() {
             carrier.set_direct_route(&daemon, address);
             carrier.clear_direct_miss(&daemon);
-            tracing::info!("hub carrier ssh direct: {} via ssh {} on {address}", entry.machine, entry.host);
+            tracing::info!(
+                "hub carrier ssh direct: {} via ssh {} on {address}",
+                entry.machine,
+                entry.host
+            );
         }
         let _ = child.wait().await;
         if let Some(carrier) = weak.upgrade() {
             carrier.remove_direct_route(&daemon, address);
         }
-        tracing::warn!("hub carrier ssh direct: ssh to {} ended; the relay until it is up", entry.host);
+        tracing::warn!(
+            "hub carrier ssh direct: ssh to {} ended; the relay until it is up",
+            entry.host
+        );
     } else {
         tracing::warn!("hub carrier ssh direct: ssh to {} not up in {UP_BOUND:?}", entry.host);
         let _ = child.kill().await;
