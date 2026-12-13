@@ -445,6 +445,12 @@ class RcTestLanePublishesNothing(RcDryRunPublishesNothing):
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcVersionLookingTestLanePublishesNothing(RcDryRunPublishesNothing):
+    """A non-semver rc/v* lane is still a dry test lane, not a publishing RC branch."""
+    REF = "refs/heads/rc/vtest"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcVersionBranchStillPublishes(unittest.TestCase):
     def test_rc_version_branches_publish_the_rc_channel(self) -> None:
         for ref in ("refs/heads/rc/v2.0.1", "refs/heads/rc/v2.1.0-beta.1"):
@@ -453,6 +459,16 @@ class RcVersionBranchStillPublishes(unittest.TestCase):
                 self.assertEqual(out["track"], "rc")
                 self.assertEqual(out["rc_dry_run"], "false")
                 self.assertEqual(out["environment"], "release")
+
+
+class RcRunnerDependencies(unittest.TestCase):
+    def test_every_runner_reading_the_decision_depends_on_decide(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            runner = job.get("runs-on") or job.get("with", {}).get("runs-on")
+            if "needs.decide.outputs.rc_dry_run" in str(runner):
+                needs = job.get("needs", [])
+                self.assertIn("decide", [needs] if isinstance(needs, str) else needs, name)
 
 
 class RcTuiDispatchConcurrencyTests(unittest.TestCase):
