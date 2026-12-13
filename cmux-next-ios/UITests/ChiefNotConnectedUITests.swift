@@ -8,7 +8,8 @@ import XCTest
 ///   the connection (`chief-kept-no-mac`).
 /// - The phone keeps none of it: the conversation's place says "Not Connected to <Mac>" in the
 ///   system's content-unavailable look, where the first-load spinner used to turn without end
-///   (`chief-not-connected`, `chief-not-connected-unnamed`). It stays clear of the header and the
+///   (`chief-not-connected`, `chief-not-connected-unnamed`), with Try Again, which dials the Mac
+///   again. It stays clear of the header and the
 ///   message box with the keyboard up, keeps both lines at the largest text size, and the header's
 ///   "Connecting…" line stays off while it shows.
 ///
@@ -36,6 +37,7 @@ final class ChiefNotConnectedUITests: XCTestCase {
             XCTAssertTrue(app.textViews["conversation.composer.text"].firstMatch.exists, "the message box stays (\(look))")
             XCTAssertFalse(app.descendants(matching: .any)["chief.unavailable"].firstMatch.exists, "no toast or bar over it (\(look))")
             XCTAssertFalse(app.staticTexts["Connecting…"].firstMatch.exists, "the header does not say Connecting over it (\(look))")
+            XCTAssertTrue(app.buttons["Try Again"].firstMatch.exists, "its one action, Try Again (\(look))\n\(app.debugDescription)")
             pause(1)
             attach(app, "chief-not-connected-\(look)")
         }
@@ -71,6 +73,25 @@ final class ChiefNotConnectedUITests: XCTestCase {
         XCTAssertTrue(waitForGone(alert, timeout: 5), "the alert leaves")
         XCTAssertEqual(field.value as? String, "Are you there?", "the draft stays in the message box")
         XCTAssertTrue(title.exists, "the state stays\n\(app.debugDescription)")
+    }
+
+    /// Try Again: the state gives way to the conversation's spinner while the try runs, and is back
+    /// when it ended without a link (the demo's try fails after 2 s, as with the Mac still away).
+    @MainActor
+    func testTryAgainShowsTheSpinnerThenTheStateAgain() {
+        let app = launch("chief-not-connected")
+        defer { app.terminate() }
+        let title = app.staticTexts[Self.title].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 30), "the not-connected title\n\(app.debugDescription)")
+        let tryAgain = app.buttons["Try Again"].firstMatch
+        XCTAssertTrue(tryAgain.waitForExistence(timeout: 5), "Try Again\n\(app.debugDescription)")
+        tryAgain.tap()
+        XCTAssertTrue(waitForGone(title, timeout: 1.5), "the state leaves while the try runs\n\(app.debugDescription)")
+        attach(app, "chief-not-connected-trying")
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "the state is back when the try ended without a link\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Try Again"].firstMatch.exists, "with Try Again")
+        pause(1)
+        attach(app, "chief-not-connected-after-try")
     }
 
     /// A Mac the phone knows no name of: "Your Mac".

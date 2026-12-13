@@ -41,6 +41,7 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
     private let lock = NSLock()
     private var down: Set<String> = []
     private var chief: [String: Int] = [:]
+    private var dialed: [String: Int] = [:]
 
     func setDown(_ macID: String, _ isDown: Bool) {
         lock.withLock { if isDown { down.insert(macID) } else { down.remove(macID) } }
@@ -49,8 +50,12 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
     /// Requests Mac `macID` got on its `chief` service.
     func chiefRequests(_ macID: String) -> Int { lock.withLock { chief[macID] ?? 0 } }
 
+    /// Dials asked for Mac `macID`, the failed ones too.
+    func dials(_ macID: String) -> Int { lock.withLock { dialed[macID] ?? 0 } }
+
     func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
         let mac = endpoint.macDeviceID
+        lock.withLock { dialed[mac, default: 0] += 1 }
         if lock.withLock({ down.contains(mac) }) {
             throw LinkError(code: "timeout", message: "the Mac didn't answer")
         }
@@ -150,6 +155,14 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
         #expect(live.focusedMacID == "other")
         #expect(live.chiefHomeID == "mine")
         await drain()
+        #expect(dialer.chiefRequests("other") == 0)
+
+        // Try Again (Chief's "Not Connected" state and its toast): the link to Chief's Mac is
+        // dialed again, and nothing is asked of the other Mac.
+        let dialed = dialer.dials("mine")
+        live.retryChief()
+        await settle { dialer.dials("mine") > dialed }
+        #expect(live.chiefHomeID == "mine")
         #expect(dialer.chiefRequests("other") == 0)
 
         // Its Mac is back: Chief opens on it again, whatever the focus did meanwhile.

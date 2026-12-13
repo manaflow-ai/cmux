@@ -472,10 +472,10 @@ public final class ChiefSession {
     /// conversation's place says so (``ChiefNotConnected``), where the first-load spinner used to
     /// turn without end. Nil while there is anything to show (kept messages, a message waiting to
     /// send), while the phone's history of this Chief is still being looked for, while a link is
-    /// opening, and while the screen's toast says why Chief can't be reached on a linked Mac
-    /// (``status``).
+    /// opening or its Try Again runs (``isReconnecting``), and while the screen's toast says why
+    /// Chief can't be reached on a linked Mac (``status``).
     public var notConnected: ChiefNotConnected? {
-        guard backend is ChiefOfflineBackend, status == nil, !isLinkOpening,
+        guard backend is ChiefOfflineBackend, status == nil, !isLinkOpening, !isReconnecting,
               store.hasCheckedKeptTranscript, store.messages.isEmpty else { return nil }
         return ChiefNotConnected(macName: macName)
     }

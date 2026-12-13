@@ -541,6 +541,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
             _ = session.isConnected
             // What the not-connected state reads beside the store (``updateNotConnected()``).
             _ = session.isLinkOpening
+            _ = session.isReconnecting
             _ = session.macName
             _ = session.macID
             _ = session.status
@@ -580,14 +581,18 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// anything kept, the conversation shows it and nothing is said here.
     private func updateNotConnected() {
         let state = session.notConnected
-        guard state != notConnectedShown else { return }
+        let retries = state != nil && session.canRetryConnecting
+        guard state != notConnectedShown || retries != notConnectedRetries else { return }
         notConnectedShown = state
-        conversation.unavailableContent = state?.configuration
+        notConnectedRetries = retries
+        // Try Again dials the Mac's link again; the spinner shows while that try runs.
+        conversation.unavailableContent = state?.configuration(tryAgain: retries ? { [weak session] in session?.retryConnecting() } : nil)
         updateConnectionStatusHidden()
     }
 
     /// What ``updateNotConnected()`` last applied.
     private var notConnectedShown: ChiefNotConnected?
+    private var notConnectedRetries = false
 
     /// The root's top toast says why Chief is not answering (``ChiefScreenLink/toastShows``).
     var toastSaysWhy = false {

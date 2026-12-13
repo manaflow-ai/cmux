@@ -27,6 +27,13 @@ extension ChiefSession {
         }
         use(ChiefOfflineBackend(waitsForLink: true))
         status = nil
+        // Try Again: a dial that fails after a moment, as with the Mac still away.
+        reconnect = { [weak self] in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                self?.endReconnect()
+            }
+        }
         self.macName = macName
         // Naming the Mac shows what the phone keeps for it.
         macID = mac

@@ -53,6 +53,20 @@ import Testing
         session.status = nil
         #expect(session.notConnected != nil)
 
+        // Try Again (the state's one action) asks the coordinator to dial again: the spinner shows
+        // while that try runs, and the state is back when it ended without a link.
+        #expect(!session.canRetryConnecting)
+        var tries = 0
+        session.reconnect = { tries += 1 }
+        #expect(session.canRetryConnecting)
+        session.retryConnecting()
+        #expect(tries == 1)
+        #expect(session.isReconnecting)
+        #expect(session.notConnected == nil)
+        session.endReconnect()
+        #expect(session.notConnected == ChiefNotConnected(macName: "Studio"))
+        #expect(session.notConnected?.tryAgainTitle == "Try Again")
+
         // The phone never met this Chief, so it knows no sender for a message: Send keeps the
         // draft and says "Not sent" (the screen's own alert), and the state stays.
         #expect(!session.acceptsSendsNow)

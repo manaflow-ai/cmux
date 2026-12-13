@@ -1445,13 +1445,20 @@ extension LiveCoordinator {
     /// conversation kept on the phone, Chief says it is not connected then, in place of a spinner
     /// that would turn for as long as the Mac is away.
     func publishChiefLink() {
+        let owner = chiefHomeID.flatMap { sessions[$0] }
         let opening: Bool
-        switch chiefHomeID.flatMap({ sessions[$0] })?.link.phase {
+        switch owner?.link.phase {
         case .connecting(_, attempt: 1)?, .connected?: opening = true
         default: opening = false
         }
         let session = ChiefSession.shared
         if session.isLinkOpening != opening { session.isLinkOpening = opening }
+        // Chief's "Not Connected" carries Try Again (``retryChief()``) from the moment Chief has a Mac.
+        if chiefHomeID != nil, session.reconnect == nil { session.reconnect = { [weak self] in self?.retryChief() } }
+        // A Try Again that dialed ends when the dial does (a link that came up ends it when Chief
+        // has opened on it, ``startChief(_:on:)``).
+        if case .connecting? = owner?.link.phase { return }
+        if !chiefStarting || owner?.servedLink == nil { session.endReconnect() }
     }
 
     /// `waitsForLink`: the link of Chief's Mac dropped and is coming back (sends wait in Chief's
@@ -1581,15 +1588,20 @@ extension LiveCoordinator {
         }
     }
 
-    /// Try Again on Chief's unavailable bar: the Chief channel again, on the link of
-    /// Chief's Mac that is up now. Without one, the bar says so.
+    /// Try Again, on Chief's unavailable toast and on its "Not Connected" state: the Chief channel
+    /// again, on the link of Chief's Mac that is up now. Without one, that Mac's link is dialed
+    /// again now (a waiting one redials, an offline or idle one opens), and Chief opens on it when
+    /// it is served.
     func retryChief() {
-        // One open at a time: the one running now ends the try.
-        guard !chiefStarting else { return }
-        guard let owner = chiefHome().flatMap({ sessions[$0] }), let link = owner.servedLink else {
-            ChiefSession.shared.status = String(localized: "Your Mac isn't connected. Chief comes back when it is.")
+        let home = chiefHome()
+        guard let owner = home.flatMap({ sessions[$0] }), let link = owner.servedLink else {
+            if let home { retry(macID: home) }
+            // The try ends here unless a dial is under way now.
+            publishChiefLink()
             return
         }
+        // One open at a time: the one running now ends the try.
+        guard !chiefStarting else { return }
         // Try Again opens it again, on the same link too.
         chiefLink = nil
         Task { [weak self] in await self?.startChief(link, on: owner) }
