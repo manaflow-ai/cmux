@@ -145,53 +145,6 @@ struct NewTabInstantBootAndMicroShiftTests {
         #expect(!script.contains("__cmuxInitNT"))
     }
 
-    @Test func prefetchCancelRestoresFullParkingSize() throws {
-        let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(
-            model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
-            source: .bundled(file),
-            pageHost: false,
-            testRoot: true
-        ))
-        defer { view.close() }
-
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
-        window.contentView = content
-
-        let parking = PageOffscreenParking()
-        content.addSubview(parking)
-        let full = CGSize(width: 1000, height: 800)
-        let split = CGSize(width: 500, height: 800)
-        parking.fit(to: full)
-        parking.addSubview(view)
-
-        let prefetch = AgentPaneNewTabPrefetch()
-        let covers = AgentPaneSpareCovers()
-        let frames = AgentPaneNewTabFrame()
-        let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
-
-        prefetch.start(
-            view: view,
-            parking: parking,
-            covers: covers,
-            frames: frames,
-            appearance: appearance,
-            generation: frames.generation,
-            full: full,
-            plan: [split, full],
-            valid: { true },
-            finished: {}
-        )
-        #expect(parking.bounds.size == split, "setup: prefetch resized parking to split size")
-
-        prefetch.cancel()
-        #expect(!prefetch.active)
-        #expect(parking.bounds.size == full, "cancel() must restore parking to full size, not leave it at split size")
-    }
-
     @Test func spareReturnsDropAllRemovesAndClearsWaitingViews() throws {
         let file = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(

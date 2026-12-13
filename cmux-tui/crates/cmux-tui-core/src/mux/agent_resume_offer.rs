@@ -30,6 +30,10 @@ pub struct AgentResumeMatcher {
     pub agent: fn(&str) -> Option<(&'static str, &'static str)>,
     /// Whether the agent with this provider id has hooks to turn on.
     pub needed: fn(&str) -> bool,
+    /// Rewrites the agent's hooks when an older cmux wrote commands of a
+    /// shape that never reaches cmux (cmux-tui-hooks `refresh_legacy_hooks`),
+    /// whatever the person chose about the offer: they turned the hooks on.
+    pub refresh: fn(&str) -> bool,
 }
 
 static MATCHER: OnceLock<AgentResumeMatcher> = OnceLock::new();
@@ -80,6 +84,11 @@ impl Mux {
     pub(crate) fn offer_agent_resume(&self, surface: &Surface, program: &str) {
         let Some(matcher) = MATCHER.get() else { return };
         let Some((agent, name)) = (matcher.agent)(program) else { return };
+        // Hooks an older installer wrote are rewritten in the background. The
+        // daemon reads the command start (OSC 133 `C`) after the shell wrote
+        // it, so this CLI may read its config first; the rewrite at daemon
+        // start covers that case for the next launch.
+        (matcher.refresh)(agent);
         if !crate::user_settings::agent_resume_ask(agent) || !(matcher.needed)(agent) {
             return;
         }

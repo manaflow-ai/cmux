@@ -10,6 +10,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,9 +19,8 @@ import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "scripts" / "ci"
-spec = importlib.util.spec_from_file_location("changed_test_files", HERE / "changed_test_files.py")
-ctf = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ctf)
+sys.path.insert(0, os.path.dirname(str(HERE / "changed_test_files.py")))
+import changed_test_files as ctf  # by name: one module object per file (tests/test_script_module_loads.py)
 spec = importlib.util.spec_from_file_location("changed_test_files_replay", HERE / "changed_test_files_replay.py")
 replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)
@@ -30,13 +30,22 @@ THIS_REPO: dict = {
     # (changed paths, Python/shell files it must run, suites it must turn on)
     "cases": [
         (["tests/test_ci_changed_test_files.py"], ["tests/test_ci_changed_test_files.py"], []),
-        (["scripts/ci/test_compile_carry.py"], ["scripts/ci/test_compile_carry.py"], []),
+        # The carry CLI is named like a test but defines none. A neighboring unittest still routes.
+        (["scripts/ci/test_compile_carry.py"], [], []),
+        (["scripts/ci/test_launch_tti_check.py"], ["scripts/ci/test_launch_tti_check.py"], []),
         (["scripts/cmux-next/test-gate.sh"], ["scripts/cmux-next/test-gate.sh"], []),
     ],
     "workflow": ".github/workflows/changed-tests.yml",
     "needles": [
         "python3 scripts/ci/changed_test_files.py < \"$RUNNER_TEMP/changed-tests-paths\" | tee -a \"$GITHUB_OUTPUT\"",
-        "python3 scripts/ci/changed_test_files.py --timeout 1500 --run \"${files[@]}\"",
+        # A base update makes the PR head a merge commit; diff from its base parent, not the old PR head, so only the
+        # pull request's own tests are routed (cmux#79104, 2026-12-13).
+        "if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then",
+        "git diff --no-renames --name-only \"$diff_base\" HEAD > \"$RUNNER_TEMP/changed-tests-paths\"",
+        # --base HEAD^1: a failed changed file is run again at the merge parent, and a red it shares test for test is
+        # the base's, not counted. Base pushes never run this workflow, so no base verdict exists for the land judge
+        # to compare with; without it a base red in a changed file stops the PR (cmux#81615, 2026-12-12).
+        "python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run \"${files[@]}\"",
         "python3 tests/test_ci_changed_test_files.py",
     ],
 }
@@ -200,6 +209,47 @@ class RunFailsClosed(unittest.TestCase):
                 self.assertEqual(self.outcome(path), code)
 
 
+# cmux#75241's shape: four failing tests whose assertion messages fill more than the log group's tail, so the tail alone
+# ended at "FAILED (failures=4)" naming none of them.
+LONG_REDS = ("import unittest\nclass T(unittest.TestCase):\n"
+             + "".join(f"    def test_red_{n}(self): self.fail('x' * 25000)\n" for n in range(4))
+             + "if __name__ == '__main__':\n    unittest.main()\n")
+
+
+class FailingRunNamesEachFailingTest(unittest.TestCase):
+    def test_a_failing_runs_log_names_each_failing_test_before_its_summary(self):
+        tree = Tree({"a/test_long_reds.py": LONG_REDS})
+        self.addCleanup(tree._tmp.cleanup)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertEqual(ctf.run(["a/test_long_reds.py"], tree.root, 1, 60), 1)
+        log = printed.getvalue()
+        summary = log.index("FAILED (failures=4)")
+        for n in range(4):
+            with self.subTest(n):
+                named = re.search(rf"^FAIL: test_red_{n} \(", log, re.M)
+                self.assertIsNotNone(named, f"test_red_{n} is not named in the log")
+                self.assertLess(named.start(), summary)
+        # The cut is still a cut: what the old tail printed (its last SHOWN_CHARS) named none of them.
+        _, ok, out = ctf.run_one("a/test_long_reds.py", tree.root, 60)
+        self.assertFalse(ok)
+        self.assertGreater(len(out), ctf.SHOWN_CHARS)
+        self.assertNotRegex(out[-ctf.SHOWN_CHARS:], r"(?m)^FAIL: test_red_")
+
+    def test_output_under_the_bound_prints_whole_and_once(self):
+        out = "FAIL: test_a (m.T.test_a)\nFAILED (failures=1)\n"
+        self.assertEqual(ctf.shown(out), out)
+
+    def test_each_runners_failing_test_line_is_kept(self):
+        lines = ["FAIL: test_a (m.T.test_a)", "ERROR: test_b (m.T.test_b)", "FAILED tests/x_test.py::test_c - boom",
+                 "--- FAIL: TestD (0.00s)", "test e::f ... FAILED"]
+        shown = ctf.shown("\n".join(lines) + "\n" + "z" * 50, limit=10)
+        for line in lines:
+            with self.subTest(line):
+                self.assertIn(line + "\n", shown)
+        self.assertTrue(shown.endswith("z" * 10))
+
+
 class ReplayNames(unittest.TestCase):
     def test_named_by_path_name_glob_or_discover(self):
         self.assertTrue(replay.named("scripts/test-x.py", "suite python3 scripts/test-x.py"))
@@ -284,6 +334,21 @@ class CmuxRoutes(unittest.TestCase):
         files = ctf.tracked(ctf.ROOT)
         p = next(f for f in files if f.startswith("webviews/test/") and ctf.kind_of(f) == "js")
         self.assertIn(p, self.route(p)["routed"])
+
+    def test_a_remote_daemon_go_test_is_routed_to_the_pr_pipeline(self):
+        with unittest.mock.patch.object(sys, "path", [str(HERE), *sys.path]):
+            import ci_steps
+
+        path = "daemon/remote/cmd/cmuxd-remote/tmux_corpus_behavior_test.go"
+        result = self.route(path)
+        self.assertIn("remote-daemon-behavior", result["routed"][path])
+
+        table = ci_steps.load()
+        routed = ci_steps.route(table, [path], pr_scope=True, tier="pr")
+        self.assertIn("remote-daemon-behavior", routed.get("linux", []))
+        self.assertIn("remote-daemon-behavior", ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        self.assertNotIn("remote-daemon-behavior", ci_steps.controller_land_gates(table, [path]))
+        self.assertIn("go -C daemon/remote test -race", table.steps["remote-daemon-behavior"].run)
 
     def test_each_other_kind_routes_or_fails_loudly_never_drops(self):
         files = ctf.tracked(ctf.ROOT)

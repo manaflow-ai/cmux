@@ -29,6 +29,11 @@ public struct WorkspacesListPages: Equatable, Sendable {
     public private(set) var cut = false
     /// The place (0, 1, ...) in the list's order of the next workspace.
     public private(set) var position = 0
+    /// Rows that draw and were passed over before the window (a collapsed group's are not rows),
+    /// and rows the window took: with the list's rows in all, where the window is in the whole
+    /// list (`WorkspacesListGeometry`).
+    public private(set) var rowsBefore = 0
+    public private(set) var rowsTaken = 0
     /// The first row of each page after the window's first, as `mark` was told (a page inside a
     /// collapsed group has none): where the list measures how far a page is from the screen.
     public private(set) var breaks: [String] = []
@@ -66,6 +71,8 @@ public struct WorkspacesListPages: Equatable, Sendable {
         left -= shown
         if passed + shown < list.count { cut = true }
         position += passed + shown
+        rowsBefore += passed
+        rowsTaken += shown
         return list[passed..<(passed + shown)]
     }
 

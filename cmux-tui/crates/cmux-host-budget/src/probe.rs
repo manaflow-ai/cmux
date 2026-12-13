@@ -221,15 +221,11 @@ mod platform {
     use std::ffi::{CStr, CString};
 
     pub(super) fn sample(logical_cpus: u32) -> Sample {
-        let mut load = [0f64; 3];
-        // SAFETY: `load` has room for the 3 values asked for.
-        let load1 = (unsafe { libc::getloadavg(load.as_mut_ptr(), 3) } >= 1).then_some(load[0]);
         // The core counts never change while the daemon runs.
         static CORES: std::sync::OnceLock<(Option<u32>, Option<u32>)> = std::sync::OnceLock::new();
         let (performance_cores, physical_cores) =
             *CORES.get_or_init(|| (perf_level_cores(), count(c"hw.physicalcpu")));
         Sample {
-            load1,
             performance_cores,
             physical_cores,
             logical_cpus,
@@ -479,7 +475,6 @@ mod platform {
             .filter(|_| page > 0)
             .map(|pages| pages.saturating_mul(page as u64));
         Sample {
-            load1: read("/proc/loadavg").and_then(|s| super::parse_loadavg(&s)),
             performance_cores: None,
             physical_cores: None,
             logical_cpus,

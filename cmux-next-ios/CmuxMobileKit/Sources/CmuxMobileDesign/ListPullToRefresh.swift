@@ -105,6 +105,11 @@ public final class ListPullToRefresh {
     private let indicator = ListRefreshIndicator()
     private let panTarget = PanTarget()
     public private(set) var isRefreshing = false
+    /// Called as the wheel starts (`true`, the pull arms) and as it ends (`false`): when the work is
+    /// done, or at ``longestHoldAfterLift`` while the work carries on. A screen whose own status waits
+    /// while the wheel shows (Home's connection toast, #74996) reads this, not its work, so it speaks
+    /// again once the wheel has gone.
+    public var onRefreshingChanged: (@MainActor (Bool) -> Void)?
     /// This pull already started its refresh: no ticks and no second refresh until the finger
     /// lifts or the list is back at its top (a refresh that ended under a held finger started
     /// another one at once, the wheel restarting in place).
@@ -168,6 +173,11 @@ public final class ListPullToRefresh {
         held = 0
         indicator.removeFromSuperview()
         armHaptic = nil
+        // A wheel that goes with its list never turns again: whoever follows it hears so.
+        if isRefreshing {
+            isRefreshing = false
+            onRefreshingChanged?(false)
+        }
         #if DEBUG
         stopWatching()
         #endif
@@ -254,6 +264,7 @@ public final class ListPullToRefresh {
     private func begin(pulled: Bool) {
         guard let scrollView else { return }
         isRefreshing = true
+        onRefreshingChanged?(true)
         workDone = false
         liftedAt = nil
         turn &+= 1
@@ -331,6 +342,7 @@ public final class ListPullToRefresh {
     private func end() {
         guard isRefreshing else { return }
         isRefreshing = false
+        onRefreshingChanged?(false)
         workDone = false
         liftedAt = nil
         endWait?.cancel()
@@ -376,7 +388,8 @@ public final class ListPullToRefresh {
             return setHeld(Self.slotHeight, in: scrollView, pinToTop: true)
         }
         run(Motion(kind: .settle(velocity: velocity), start: now, top: scrollView.adjustedContentInset.top - held,
-                   fromHeld: from, toHeld: Self.slotHeight, written: scrollView.contentOffset.y))
+                   fromHeld: from, toHeld: Self.slotHeight, written: scrollView.contentOffset.y,
+                   lift: slideLift(scrollView)))
     }
 
     /// The slot closes: the rows and the wheel above them ride back up together to the list's top.
@@ -392,7 +405,21 @@ public final class ListPullToRefresh {
         let from = max(distance(scrollView), 0)
         setHeld(from, in: scrollView, pinToTop: true)
         trace("C\(Int(from))", scrollView)
-        run(Motion(kind: .close, start: now, top: top, fromHeld: from, toHeld: 0, written: scrollView.contentOffset.y))
+        run(Motion(kind: .close, start: now, top: top, fromHeld: from, toHeld: 0, written: scrollView.contentOffset.y,
+                   lift: slideLift(scrollView)))
+    }
+
+    /// How far above its top a slide holds the list while it moves: a pixel, so an open search drawer
+    /// never reads the list as scrolled into its rows and gives a point (``motionFrame()``); none while
+    /// the drawer is tucked away under the bar. A tucked drawer read that pixel as a pull and opened a
+    /// point; the next frame followed the higher top and lifted the list a pixel above it again, so a
+    /// slide drew the drawer part-way open, about a point a frame, and left it there: an empty bar,
+    /// without the placeholder and the magnifier UIKit hides in a part-open drawer, until a finger
+    /// pulled it open (a VoiceOver refresh with the drawer tucked, as it is from launch; 2026-12-06).
+    /// A tucked drawer has nothing to give, so the list's own top is safe.
+    private func slideLift(_ scrollView: UIScrollView) -> CGFloat {
+        if let search = PullDownSearch.searchBar(over: scrollView), search.frame.height < 1 { return 0 }
+        return 1 / max(scrollView.traitCollection.displayScale, 1)
     }
 
     private func setHeld(_ value: CGFloat, in scrollView: UIScrollView, pinToTop: Bool) {
@@ -422,6 +449,8 @@ public final class ListPullToRefresh {
         var toHeld: CGFloat
         /// Where this slide last put the list: anything else that moves it stops the slide.
         var written: CGFloat
+        /// How far above its top the list is held while it moves (``slideLift(_:)``).
+        var lift: CGFloat
         /// Frames drawn so far (the DEBUG trace notes the first few).
         var frames = 0
 
@@ -492,10 +521,11 @@ public final class ListPullToRefresh {
         // a fraction of a point into its rows starts the search drawer collapsing, and under Home's
         // SwiftUI list the bar's own offset correction then carried that on, a point a step, until the
         // drawer was shut (the 2026-12-05 runs, `T` steps in the ledger's trace). At rest, at its top.
+        // Over a tucked drawer, at its top all along (`lift` 0): the pixel would open it.
         let scale = max(scrollView.traitCollection.displayScale, 1)
         let value = motion.fromHeld + (motion.toHeld - motion.fromHeld) * progress
         setHeld(done ? motion.toHeld : (value * scale).rounded() / scale, in: scrollView, pinToTop: false)
-        scrollView.contentOffset.y = -(motion.top + held) - (done ? 0 : 1 / scale)
+        scrollView.contentOffset.y = -(motion.top + held) - (done ? 0 : motion.lift)
         motion.written = scrollView.contentOffset.y
         motion.frames += 1
         self.motion = motion

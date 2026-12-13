@@ -63,7 +63,7 @@ pub fn is_uuid(text: &str) -> bool {
 }
 
 /// A Cloud environment id as the platform makes them (`env_` and up to 64 letters, digits, `_`
-/// or `-`): the only `environment` `action.run` passes on.
+/// or `-`), used by `action.run` for `newCloudMachine`.
 pub fn is_cloud_environment_id(id: &str) -> bool {
     id.starts_with("env_")
         && (5..=68).contains(&graphemes(id))
@@ -364,12 +364,6 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
                 .filter(|s| !s.is_empty() && s.len() <= 256)
                 .map(|s| case(name, json!({"sessionId": s})))
         }
-        "agent.mini" => bare("miniSubject"),
-        // A session id is short; null (or absent) is the Chief.
-        "agent.mini.show" => match p.text("sessionId") {
-            Some(s) if s.is_empty() || s.len() > 256 => None,
-            session => Some(case("showInMini", json!({"sessionId": session}))),
-        },
         "chief.face" => p.text("chief").filter(|c| is_chief_id(c)).map(|c| case("chiefFace", json!({"chief": c}))),
         "project.icon" => p
             .text("cwd")
@@ -488,14 +482,53 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
     Some(answer)
 }
 
+/// Builds an app-owned route from validated Settings arguments.
+fn open_settings_route(
+    section: Option<&str>,
+    environment: Option<&str>,
+    team: Option<&str>,
+) -> String {
+    match section {
+        Some("projects") => {
+            let mut route = String::from("#/settings/projects");
+            let mut separator = '?';
+            for (key, value) in [("focus", environment), ("team", team)] {
+                if let Some(value) = value {
+                    route.push(separator);
+                    route.push_str(key);
+                    route.push('=');
+                    route.push_str(value);
+                    separator = '&';
+                }
+            }
+            route
+        }
+        Some("connections") => "#/settings/integrations".into(),
+        Some("machineSize") => "#/settings/machines?focus=cloud.defaultMachineSize".into(),
+        _ => "#/settings/cloud".into(),
+    }
+}
+
 /// `action.run`: each optional key that is there must pass its rule, never be dropped (a dropped
 /// `session` would run the action on whatever the tab shows; a dropped `environment` would make a
 /// machine in another one).
 fn run_action(p: &Params) -> Option<Value> {
     let id = p.text("id").filter(|id| !id.is_empty() && graphemes(id) <= 128)?;
     let session = p.optional("session", |s| !s.is_empty() && graphemes(s) <= 256)?;
-    let environment =
-        p.optional("environment", |e| id == "newCloudMachine" && is_cloud_environment_id(e))?;
+    let settings_token = |token: &str| {
+        (1..=128).contains(&token.len())
+            && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    let section = p.optional("section", |s| id == "openSettings" && settings_token(s))?;
+    let project_settings = section == Some("projects");
+    let environment = p.optional("environment", |e| {
+        (id == "newCloudMachine" && is_cloud_environment_id(e))
+            || (project_settings && settings_token(e))
+    })?;
+    let team = p.optional("team", |t| project_settings && settings_token(t))?;
+    // The pinned library may ship before the app reads this field. Keep the existing fields.
+    let settings_route =
+        (id == "openSettings").then(|| open_settings_route(section, environment, team));
     let handoff = p.optional("handoff", |h| id == "palette.newCloudChat" && is_handoff_token(h))?;
     let app = p.optional("app", |a| EDITOR_ACTIONS.contains(&id) && is_editor_id(a))?;
     // Toggle Terminal and Chat's `chat`: the chat asks for its conversation back from the terminal
@@ -531,6 +564,7 @@ fn run_action(p: &Params) -> Option<Value> {
             "id": id, "session": session, "environment": environment, "handoff": handoff, "app": app,
             "repo": repo, "returnTo": return_to, "org": org, "mode": mode, "queued": queued,
             "hasDraft": has_draft, "sessions": sessions, "priority": priority,
+            "section": section, "team": team, "settingsRoute": settings_route,
         }),
     ))
 }

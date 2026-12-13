@@ -22,17 +22,40 @@ import { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "../chatSnapshot/shared";
  * Whether the transcript in the scroller `ref` has released its rows: a render that reads true mounts none.
  * `onShow` runs in the `flushSync` that takes the rows back, for state the same render reads.
  */
-export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: () => void): boolean {
+export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: () => void, sessionId?: string): boolean {
   const [rowsReleased, setRowsReleased] = useState(false);
   const rowsReleasedRef = useRef(false);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const prevSessionRef = useRef(sessionId);
   const shown = useRef(onShow);
   useLayoutEffect(() => {
     shown.current = onShow;
   });
+  // A prewarmed spare adopted into a real chat (or switched while drawn) must never stay stuck with
+  // its rows released or let a queued hide timer release rows right after adoption.
+  useLayoutEffect(() => {
+    const prev = prevSessionRef.current;
+    prevSessionRef.current = sessionId;
+    const adopted = prev === undefined && sessionId !== undefined;
+    const doc = ref.current?.ownerDocument ?? document;
+    if (adopted || pageDrawn(doc)) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = undefined;
+    }
+    if (!rowsReleasedRef.current) return;
+    if (pageDrawn(doc) || adopted) {
+      rowsReleasedRef.current = false;
+      setRowsReleased(false);
+      shown.current?.();
+    }
+  }, [ref, sessionId]);
   useEffect(() => {
     const node = ref.current;
     const doc = node?.ownerDocument ?? document;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancelHide = () => {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = undefined;
+    };
     const set = (released: boolean) => {
       rowsReleasedRef.current = released;
       flushSync(() => {
@@ -41,16 +64,15 @@ export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: ()
       });
     };
     const changed = () => {
-      clearTimeout(timer);
-      timer = undefined;
+      cancelHide();
       // Hidden to the reader but still drawn (chat tab parked drawn, ../../pages/shared/drawnAway.ts):
       // rows stay, since the pane shows the last drawing the moment the tab returns.
       if (pageDrawn(doc)) {
         if (rowsReleasedRef.current) set(false);
         return;
       }
-      timer = setTimeout(() => {
-        timer = undefined;
+      hideTimerRef.current = setTimeout(() => {
+        hideTimerRef.current = undefined;
         const scroller = ref.current;
         if (pageDrawn(doc) || !scroller || rowsReleasedRef.current) return;
         const active = doc.activeElement;
@@ -61,10 +83,26 @@ export function useHiddenRelease(ref: RefObject<HTMLElement | null>, onShow?: ()
         set(true);
       }, 0);
     };
+    const restoreIfDrawn = () => {
+      if (!pageDrawn(doc)) return;
+      cancelHide();
+      if (rowsReleasedRef.current) set(false);
+    };
+    const restoreOnAdopt = () => {
+      cancelHide();
+      if (rowsReleasedRef.current) set(false);
+    };
     doc.addEventListener("visibilitychange", changed);
+    const view = doc.defaultView;
+    view?.addEventListener("pageshow", restoreIfDrawn);
+    view?.addEventListener("focus", restoreIfDrawn);
+    view?.addEventListener("acpmux-session-adopt", restoreOnAdopt);
     return () => {
-      clearTimeout(timer);
+      cancelHide();
       doc.removeEventListener("visibilitychange", changed);
+      view?.removeEventListener("pageshow", restoreIfDrawn);
+      view?.removeEventListener("focus", restoreIfDrawn);
+      view?.removeEventListener("acpmux-session-adopt", restoreOnAdopt);
     };
   }, [ref]);
   // The released state is also on the scroller for the chat copy's writer (chatSnapshot/live.ts): a

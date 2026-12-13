@@ -2,70 +2,169 @@ public import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 
-/// The composer's views: the form (note, email, message, images, red line, Cancel and Send) or, once sent,
-/// the thanks with Done. ``refresh()`` puts every control in step with the draft.
+/// Hairline Canvas layout for Send Feedback:
+/// - Header (44 pt): "Send Feedback" left, founders@cmux.com copy button + × close button right
+/// - 0.5 pt hairline
+/// - Body: borderless message editor (144 pt), attachment rows, inline error line, near-limit char counter
+/// - 0.5 pt hairline
+/// - Reply to row (38 pt): "Reply to" label + borderless email input
+/// - 0.5 pt hairline
+/// - Bottom bar (48 pt): "Attach files" button left, Cancel + Send ⌘↵ right
 extension SendFeedbackView {
-    static var width: CGFloat { 460 * Typography.userScale }
-    static var messageHeight: CGFloat { 180 * Typography.userScale }
-    var contentWidth: CGFloat { Self.width - 2 * Metrics.space5 }
+    static var width: CGFloat { 468 * Typography.userScale }
+    static var messageHeight: CGFloat { 144 * Typography.userScale }
+    static var horizontalInset: CGFloat { 18 * Typography.userScale }
+    var bodyContentWidth: CGFloat { Self.width - 2 * Self.horizontalInset }
 
     func build() {
-        let padding = Metrics.space5, width = contentWidth
-        titleLabel.font = Typography.title
-        for label in [noteLabel, successBody, problemLabel] {
-            label.font = Typography.body
-            label.preferredMaxLayoutWidth = width
-            label.widthAnchor.constraint(equalToConstant: width).isActive = true
-        }
-        successTitle.font = Typography.bodyEmphasized
-        for label in [emailCaption, messageCaption] { label.font = Typography.bodyEmphasized }
-        counterLabel.font = Typography.captionDigits
-        attachHint.font = Typography.caption
-        for label in [titleLabel, noteLabel, successTitle, successBody, problemLabel] { label.isSelectable = false }
-        successBody.isSelectable = true
+        let scale = Typography.userScale
+        let inset = Self.horizontalInset
+        let width = Self.width
+        let bodyWidth = bodyContentWidth
 
-        emailField.font = Typography.body
+        titleLabel.font = Typography.system(.default, size: 13.5 * scale, weight: .semibold)
+        titleLabel.isSelectable = false
+
+        for label in [successBody, problemLabel] {
+            label.font = Typography.body
+            label.preferredMaxLayoutWidth = bodyWidth
+            label.widthAnchor.constraint(equalToConstant: bodyWidth).isActive = true
+            label.isSelectable = false
+        }
+        successBody.isSelectable = true
+        successBody.focusRingType = .none
+        successTitle.font = Typography.system(.default, size: 14.5 * scale, weight: .semibold)
+        successTitle.isSelectable = false
+
+        emailCaption.font = Typography.system(.default, size: 12 * scale, weight: .regular)
+        emailCaption.setContentHuggingPriority(.required, for: .horizontal)
+        emailCaption.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        counterLabel.font = Typography.captionDigits
+        counterLabel.alignment = .right
+        counterLabel.widthAnchor.constraint(equalToConstant: bodyWidth).isActive = true
+
+        emailField.font = Typography.system(.default, size: 12.5 * scale, weight: .regular)
         emailField.placeholderString = FeedbackStrings.emailPlaceholder
+        emailField.isBordered = false
+        emailField.drawsBackground = false
+        emailField.fill = { .clear }
         emailField.delegate = self
         emailField.stringValue = draft.email
         emailField.setAccessibilityLabel(FeedbackStrings.email)
         emailField.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.email")
-        let emailBox = ThemedFieldBox(field: emailField, height: Metrics.controlHeight)
-        emailBox.widthAnchor.constraint(equalToConstant: width).isActive = true
+        emailField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let messageHeader = NSStackView(views: [messageCaption, NSView(), counterLabel])
-        messageHeader.orientation = .horizontal
-        messageHeader.alignment = .centerY
-        messageHeader.widthAnchor.constraint(equalToConstant: width).isActive = true
-        buildMessage(width: width)
+        // Header band (44 pt)
+        let header = NSStackView(views: [titleLabel, NSView(), foundersButton, closeButton])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 6 * scale
+        header.edgeInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: 12 * scale)
+        header.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            header.widthAnchor.constraint(equalToConstant: width),
+            header.heightAnchor.constraint(equalToConstant: 44 * scale),
+        ])
 
-        attachButton.image = NSImage.icon(.composerAttach, size: 12)
-        attachButton.imagePosition = .imageLeading
-        attachButton.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.attach")
-        let attachRow = NSStackView(views: [attachButton, attachHint])
-        attachRow.orientation = .horizontal
-        attachRow.spacing = Metrics.space2
+        // Body band (borderless editor + attachments + near-limit counter + inline error)
+        buildMessage(width: bodyWidth)
         attachList()
+        let body = NSStackView(views: [messageScroll, attachmentList, counterLabel, problemLabel])
+        body.orientation = .vertical
+        body.alignment = .leading
+        body.spacing = 8 * scale
+        body.edgeInsets = NSEdgeInsets(top: 14 * scale, left: inset, bottom: 12 * scale, right: inset)
+        body.translatesAutoresizingMaskIntoConstraints = false
+        body.widthAnchor.constraint(equalToConstant: width).isActive = true
 
+        // Reply to band (38 pt) with an inset focus ring shown when Send is pressed with feedback text and no valid email
+        replyRow.translatesAutoresizingMaskIntoConstraints = false
+        replyRow.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.replyRow")
+
+        replyFocusRing.translatesAutoresizingMaskIntoConstraints = false
+        replyFocusRing.wantsLayer = true
+        replyFocusRing.layer?.cornerRadius = Metrics.buttonCornerRadius
+        replyFocusRing.layer?.cornerCurve = .continuous
+        replyFocusRing.isHidden = true
+        replyFocusRing.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.replyFocusRing")
+
+        let replyContent = NSStackView(views: [emailCaption, emailField])
+        replyContent.orientation = .horizontal
+        replyContent.alignment = .centerY
+        replyContent.spacing = 8 * scale
+        replyContent.translatesAutoresizingMaskIntoConstraints = false
+
+        replyRow.addSubview(replyFocusRing)
+        replyRow.addSubview(replyContent)
+        NSLayoutConstraint.activate([
+            replyRow.widthAnchor.constraint(equalToConstant: width),
+            replyRow.heightAnchor.constraint(equalToConstant: 38 * scale),
+            replyFocusRing.leadingAnchor.constraint(equalTo: replyRow.leadingAnchor, constant: 10 * scale),
+            replyFocusRing.trailingAnchor.constraint(equalTo: replyRow.trailingAnchor, constant: -10 * scale),
+            replyFocusRing.topAnchor.constraint(equalTo: replyRow.topAnchor, constant: 4 * scale),
+            replyFocusRing.bottomAnchor.constraint(equalTo: replyRow.bottomAnchor, constant: -4 * scale),
+            replyContent.leadingAnchor.constraint(equalTo: replyRow.leadingAnchor, constant: inset),
+            replyContent.trailingAnchor.constraint(equalTo: replyRow.trailingAnchor, constant: -inset),
+            replyContent.centerYAnchor.constraint(equalTo: replyRow.centerYAnchor),
+        ])
+
+        // Footer band (48 pt): Attach files left, Cancel + Send ⌘↵ right
+        attachButton.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.attach")
         cancelButton.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.cancel")
         sendButton.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.send")
         doneButton.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.done")
-        let buttons = NSStackView(views: [NSView(), cancelButton, sendButton])
-        buttons.orientation = .horizontal
-        buttons.spacing = Metrics.space2
-        buttons.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let rightButtons = NSStackView(views: [cancelButton, sendButtonSlot])
+        rightButtons.orientation = .horizontal
+        rightButtons.alignment = .centerY
+        rightButtons.spacing = 8 * scale
+
+        let footer = NSStackView(views: [attachButton, NSView(), rightButtons])
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.spacing = 8 * scale
+        footer.edgeInsets = NSEdgeInsets(top: 0, left: 14 * scale, bottom: 0, right: 12 * scale)
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            footer.widthAnchor.constraint(equalToConstant: width),
+            footer.heightAnchor.constraint(equalToConstant: 48 * scale),
+        ])
+
+        for divider in [headerDivider, replyDivider, footerDivider] {
+            divider.widthAnchor.constraint(equalToConstant: width).isActive = true
+        }
+
+        // Form stack (flush bands separated by hairlines)
+        form.orientation = .vertical
+        form.alignment = .leading
+        form.spacing = 0
+        form.translatesAutoresizingMaskIntoConstraints = false
+        for sub in [body, replyDivider, replyRow, footerDivider, footer] {
+            form.addArrangedSubview(sub)
+        }
+
+        // Success view
         let doneRow = NSStackView(views: [NSView(), doneButton])
         doneRow.orientation = .horizontal
-        doneRow.widthAnchor.constraint(equalToConstant: width).isActive = true
+        doneRow.widthAnchor.constraint(equalToConstant: bodyWidth).isActive = true
+        success.orientation = .vertical
+        success.alignment = .leading
+        success.spacing = 10 * scale
+        success.edgeInsets = NSEdgeInsets(top: 18 * scale, left: inset, bottom: 16 * scale, right: inset)
+        success.translatesAutoresizingMaskIntoConstraints = false
+        for sub in [successTitle, successBody, doneRow] {
+            success.addArrangedSubview(sub)
+        }
 
-        column(form, [noteLabel, emailCaption, emailBox, messageHeader, messageScroll, attachRow, attachmentList,
-                      problemLabel, buttons])
-        form.setCustomSpacing(Metrics.space1, after: emailCaption)
-        form.setCustomSpacing(Metrics.space1, after: messageHeader)
-        column(success, [successTitle, successBody, doneRow])
-        column(stack, [titleLabel, form, success])
-        stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
-        stack.spacing = Metrics.space4
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for sub in [header, headerDivider, form, success] {
+            stack.addArrangedSubview(sub)
+        }
+
         // The content sits in a sibling above the material, not inside the glass's own view (nxdog75).
         surface.translatesAutoresizingMaskIntoConstraints = false
         addSubview(surface)
@@ -75,25 +174,19 @@ extension SendFeedbackView {
             surface.topAnchor.constraint(equalTo: topAnchor), surface.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: Self.width),
+            widthAnchor.constraint(equalToConstant: width),
         ])
     }
 
-    private func column(_ view: NSStackView, _ views: [NSView]) {
-        view.orientation = .vertical
-        view.alignment = .leading
-        view.spacing = Metrics.space3
-        view.translatesAutoresizingMaskIntoConstraints = false
-        views.forEach(view.addArrangedSubview)
-    }
-
     private func buildMessage(width: CGFloat) {
+        let scale = Typography.userScale
         messageView.isRichText = false
         messageView.importsGraphics = false
         messageView.allowsUndo = true // undo-safe: code writes the message only through replaceAllTextUndoably (setMessage)
-        messageView.font = Typography.body
+        messageView.font = Typography.system(.default, size: 14 * scale, weight: .regular)
         messageView.drawsBackground = false
-        messageView.textContainerInset = NSSize(width: Metrics.space2, height: Metrics.space2)
+        messageView.textContainerInset = .zero
+        messageView.textContainer?.lineFragmentPadding = 0
         messageView.isVerticallyResizable = true
         messageView.isHorizontallyResizable = false
         messageView.minSize = NSSize(width: 0, height: Self.messageHeight)
@@ -107,18 +200,17 @@ extension SendFeedbackView {
         messageView.onEdit = { [weak self] in self?.messageChanged() }
         messageView.onCancel = { [weak self] in self?.closePressed() }
         messageView.onSubmit = { [weak self] in self?.submit() }
+        messageView.onPasteFiles = { [weak self] urls in self?.addImages(urls) }
+        messageView.onPasteImageData = { [weak self] data in self?.addPastedImage(data) }
         messageView.onTab = { [weak self] backward in
             guard let self else { return }
-            _ = FocusRoute(.person, "Tab out of the feedback message").moveKeyboard(in: self.window, to: backward ? self.emailField : self.attachButton)
+            _ = FocusRoute(.person, "Tab out of the feedback message").moveKeyboard(in: self.window, to: backward ? self.attachButton : self.emailField)
         }
         messageScroll.documentView = messageView
         messageScroll.hasVerticalScroller = true
         SystemScrollers.follow(messageScroll)
         messageScroll.drawsBackground = false
         messageScroll.borderType = .noBorder
-        messageScroll.wantsLayer = true
-        messageScroll.layer?.cornerRadius = Metrics.controlCornerRadius // radius-allow: a text box, a field, not a button
-        messageScroll.layer?.cornerCurve = .continuous
         messageScroll.translatesAutoresizingMaskIntoConstraints = false
         messageScroll.widthAnchor.constraint(equalToConstant: width).isActive = true
         messageScroll.heightAnchor.constraint(equalToConstant: Self.messageHeight).isActive = true
@@ -127,15 +219,16 @@ extension SendFeedbackView {
     private func attachList() {
         attachmentList.orientation = .vertical
         attachmentList.alignment = .leading
-        attachmentList.spacing = Metrics.space1
+        attachmentList.spacing = 6 * Typography.userScale
         attachmentList.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.attachments")
     }
 
-    /// Puts every control in step with the draft and the send: the count, Send, the image rows, the red line,
+    /// Puts every control in step with the draft and the send: the count, Send, the file rows, the red line,
     /// form or thanks; then fits the modal to its content (the overlay host follows the frame).
     func refresh() {
         let count = draft.message.count
         counterLabel.stringValue = "\(count)/\(settings.maxMessageLength)"
+        counterLabel.isHidden = count <= Int(Double(settings.maxMessageLength) * 0.8)
         sendButton.isEnabled = canSubmit
         sendButton.retitle(isSubmitting ? FeedbackStrings.sending : FeedbackStrings.send)
         attachButton.isEnabled = !isSubmitting
@@ -160,19 +253,31 @@ extension SendFeedbackView {
     }
 
     private func row(for attachment: FeedbackAttachment) -> NSView {
-        let icon = NSImageView(image: NSImage.icon(.sitePermissionImages, size: 12))
+        let scale = Typography.userScale
+        let iconName: IconName = attachment.isVideo ? .mediaPlay : .sitePermissionImages
+        let icon = NSImageView(image: NSImage.icon(iconName, size: 13))
+        icon.setContentHuggingPriority(.required, for: .horizontal)
         let name = ChromeLabel(labelWithString: attachment.fileName)
-        name.font = Typography.body
+        name.font = Typography.system(.default, size: 12 * scale, weight: .regular)
         name.lineBreakMode = .byTruncatingMiddle
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let size = ChromeLabel(labelWithString: attachment.displaySize)
-        size.font = Typography.caption
+        size.font = Typography.captionDigits
+        size.setContentHuggingPriority(.required, for: .horizontal)
         let remove = FeedbackRemoveButton(id: attachment.id, target: self, action: #selector(removePressed(_:)))
         let row = NSStackView(views: [icon, name, NSView(), size, remove])
         row.orientation = .horizontal
-        row.spacing = Metrics.space2
+        row.alignment = .centerY
+        row.spacing = 7 * scale
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 9 * scale, bottom: 0, right: 6 * scale)
+        row.wantsLayer = true
+        row.layer?.cornerRadius = Metrics.buttonCornerRadius
+        row.layer?.cornerCurve = .continuous
         row.identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.attachment.\(attachment.id.uuidString)")
-        row.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+        NSLayoutConstraint.activate([
+            row.widthAnchor.constraint(equalToConstant: bodyContentWidth),
+            row.heightAnchor.constraint(equalToConstant: 30 * scale),
+        ])
         return row
     }
 
@@ -182,16 +287,30 @@ extension SendFeedbackView {
         performWithTheme {
             titleLabel.textColor = Palette.textPrimary
             successTitle.textColor = Palette.textPrimary
-            for label in [emailCaption, messageCaption] { label.textColor = Palette.textPrimary }
-            for label in [noteLabel, successBody, attachHint] { label.textColor = Palette.textSecondary }
+            successBody.textColor = Palette.textSecondary
+            emailCaption.textColor = Palette.textTertiary
+            replyFocusRing.isHidden = !isEmailHighlighted
+            replyFocusRing.layer?.borderColor = Palette.focusRing.cgColor
+            replyFocusRing.layer?.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1.5
+            replyFocusRing.layer?.cornerRadius = Metrics.buttonCornerRadius
+            replyFocusRing.layer?.cornerCurve = .continuous
             counterLabel.textColor = draft.message.count > settings.maxMessageLength ? Palette.danger : Palette.textSecondary
             problemLabel.textColor = Palette.danger
             messageView.textColor = Palette.textPrimary
             messageView.insertionPointColor = Palette.caret
             messageView.placeholderColor = Palette.textTertiary
-            messageScroll.layer?.backgroundColor = Palette.hoverFill.cgColor
+            emailField.applyThemeColors()
+            foundersButton.applyColors()
+            closeButton.applyColors()
+            attachButton.applyColors()
+            for divider in [headerDivider, replyDivider, footerDivider] { divider.applyColors() }
             for row in attachmentList.arrangedSubviews {
-                for case let label as ChromeLabel in row.subviews { label.textColor = Palette.textSecondary }
+                row.layer?.backgroundColor = Palette.hoverFill.cgColor
+                row.layer?.borderWidth = 1 / max(window?.backingScaleFactor ?? 2, 1)
+                row.layer?.borderColor = Palette.separator.cgColor
+                let labels = row.subviews.compactMap { $0 as? ChromeLabel }
+                labels.first?.textColor = Palette.textPrimary
+                if labels.count > 1 { labels.last?.textColor = Palette.textTertiary }
                 for case let button as NSButton in row.subviews { button.contentTintColor = Palette.textSecondary }
                 for case let image as NSImageView in row.subviews { image.contentTintColor = Palette.textSecondary }
             }
@@ -202,14 +321,17 @@ extension SendFeedbackView {
 extension SendFeedbackView: NSTextFieldDelegate {
     public func controlTextDidChange(_ notification: Notification) { emailChanged() }
 
-    /// Return in the email field sends (Classic's default button); Tab goes on to the message.
+    /// Return in the email field sends (Classic's default button); Tab moves to Attach files, Shift-Tab back to Message.
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             submit()
             return true
         case #selector(NSResponder.insertTab(_:)):
-            _ = FocusRoute(.person, "Tab from the feedback email to the message").moveKeyboard(in: window, to: messageView)
+            _ = FocusRoute(.person, "Tab from the feedback email to Attach files").moveKeyboard(in: window, to: attachButton)
+            return true
+        case #selector(NSResponder.insertBacktab(_:)):
+            _ = FocusRoute(.person, "Shift-Tab from the feedback email to the message").moveKeyboard(in: window, to: messageView)
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             closePressed()
@@ -218,27 +340,4 @@ extension SendFeedbackView: NSTextFieldDelegate {
             return false
         }
     }
-}
-
-/// An image row's x: removes that image.
-final class FeedbackRemoveButton: NSButton {
-    let attachmentID: UUID
-
-    init(id: UUID, target: AnyObject, action: Selector) {
-        attachmentID = id
-        super.init(frame: .zero)
-        image = NSImage.icon(.actionClose, size: 10)
-        imagePosition = .imageOnly
-        isBordered = false
-        bezelStyle = .regularSquare
-        focusRingType = .none
-        self.target = target
-        self.action = action
-        setAccessibilityLabel(FeedbackStrings.removeAttachment)
-        toolTip = FeedbackStrings.removeAttachment
-        identifier = NSUserInterfaceItemIdentifier("cmux.sendFeedback.remove")
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }

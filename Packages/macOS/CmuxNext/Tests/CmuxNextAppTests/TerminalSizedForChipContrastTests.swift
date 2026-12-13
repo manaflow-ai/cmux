@@ -44,12 +44,13 @@ import Testing
         return Mounted(window: window, scope: scope, chip: chip)
     }
 
-    private static func numbers(in chip: NSView) throws -> NSTextField {
+    private static func numbers(in chip: NSView) throws -> ChromeLabel {
         func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
-        return try #require(all(chip).compactMap { $0 as? NSTextField }.first)
+        return try #require(all(chip).compactMap { $0 as? ChromeLabel }.first)
     }
 
-    /// The luminance of the label's brightest and darkest pixels in a cached drawing of the chip.
+    /// The luminance of the label's brightest and darkest drawn (at least half opaque) pixels in a cached
+    /// drawing of the chip.
     private static func inkRange(of button: NSView, in chip: NSView) throws -> (min: Double, max: Double) {
         let rep = try #require(chip.bitmapImageRepForCachingDisplay(in: chip.bounds))
         chip.cacheDisplay(in: chip.bounds, to: rep)
@@ -60,6 +61,10 @@ import Testing
             for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
                 // Bitmap rows run top-down; the chip is not flipped.
                 guard let c = rep.colorAt(x: x, y: rep.pixelsHigh - 1 - y)?.usingColorSpace(.sRGB) else { continue }
+                // Liquid Glass composites only on screen, so the cached drawing is clear between the
+                // glyphs; a clear pixel reads as black and would pass the light theme's dark-ink check
+                // whatever the digits' color. Only the drawn ink counts.
+                guard c.alphaComponent >= 0.5 else { continue }
                 let l = 0.2126 * Double(c.redComponent) + 0.7152 * Double(c.greenComponent) + 0.0722 * Double(c.blueComponent)
                 low = min(low, l)
                 high = max(high, l)

@@ -57,7 +57,7 @@ public nonisolated struct MenuBarMenuSpec: Sendable {
     public static let computerUseSessionLimit = 5
 
     /// The most chats one list shows; the rest are behind More….
-    public static let chatLimit = 8
+    public static let chatLimit = 5
 
     public init() {}
 

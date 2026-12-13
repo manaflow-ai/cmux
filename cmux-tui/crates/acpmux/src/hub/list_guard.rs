@@ -636,6 +636,13 @@ impl PageRow for BuiltRow {
             Self::Peer(_, r) => r.summary.top_level(),
         }
     }
+
+    fn active(&self) -> bool {
+        match self {
+            Self::Tree(row) => PageRow::active(row),
+            Self::Peer(..) => true,
+        }
+    }
 }
 
 /// A row [`serialize_in_order`] writes: its text, and its paging keys.
@@ -858,6 +865,8 @@ impl Hub {
 pub(crate) struct ListGuard {
     /// A test's hold on requests (`Hub::hold_requests_for_tests`); unset in a daemon.
     pub(crate) hold: std::sync::OnceLock<RequestHold>,
+    /// Concurrent reads of one list reply, sharing its build (`list_flight.rs`).
+    pub(crate) flights: super::list_flight::ListFlights,
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

@@ -378,6 +378,20 @@ as asked."
 /// Claude Code's own tool that stops its background shells and agents.
 pub const TASK_STOP_TOOL: &str = "TaskStop";
 
+/// The task id a caller names, given as the id itself (`bg-3f2a9c1d0e4b`) or as the canonical
+/// reference chats and tools print for it (`bg:3f2a9c1d0e4b`, cmux-github-refs `agent_refs`). Any
+/// other text comes back as it was, trimmed. Leo, 2026-12-12: "a more canonical
+/// representation/reference schema for helpers and such in acpmux/cmux".
+#[must_use]
+pub fn task_id_from_ref(given: &str) -> String {
+    let given = given.trim();
+    match given.strip_prefix("bg:") {
+        Some(rest) if !rest.is_empty() && !rest.starts_with("bg-") => format!("bg-{rest}"),
+        Some(rest) if !rest.is_empty() => rest.to_owned(),
+        _ => given.to_owned(),
+    }
+}
+
 /// Whether `id` is a daemon task's id ([`crate::bg_run`]): `bg-` and 12 lowercase hex digits.
 pub fn daemon_task_id(id: &str) -> bool {
     id.strip_prefix("bg-").is_some_and(|hex| {
@@ -401,7 +415,8 @@ pub fn task_stop_answer(input: &Value) -> Option<Value> {
         return None;
     }
     let named = |key: &str| input.pointer(&format!("/tool_input/{key}")).and_then(Value::as_str);
-    let id = named("task_id").or_else(|| named("shell_id"))?.trim();
+    let id = task_id_from_ref(named("task_id").or_else(|| named("shell_id"))?);
+    let id = id.as_str();
     if !daemon_task_id(id) {
         return None;
     }
@@ -716,6 +731,14 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         {
             return task_stop_answer(&input);
         }
+        // The lead's message to a subagent its stop cut says the stop was no person's
+        // (`stop_note.rs`).
+        Some("PreToolUse")
+            if input.get("tool_name").and_then(Value::as_str)
+                == Some(crate::stop_note::SEND_MESSAGE_TOOL) =>
+        {
+            return crate::stop_note::send_message_answer(&input);
+        }
         // Harness magic `router` (RFD 0158 §6, `model_router.rs`): a subagent start with no
         // model names the one its kind is routed to.
         Some("PreToolUse") if crate::model_router::starts_subagent(&input) => {
@@ -726,6 +749,12 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     input.pointer("/tool_input/command").and_then(Value::as_str)?;
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
+    }
+    if auto_mode::on(&input) {
+        return auto_mode::answer(home, session, &input);
+    }
+    if let Some(refusal) = crate::bg_run::wait_command::bash_refusal(&input) {
+        return Some(refusal);
     }
     let self_words = || {
         let this = crate::self_command::SelfCommand::current()
@@ -974,6 +1003,9 @@ fn edit_keys<R>(
 ) -> std::io::Result<R> {
     Err(std::io::Error::other("no denied-calls file off unix"))
 }
+
+#[path = "bg_hook_auto_mode.rs"]
+mod auto_mode;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "bg_hook_tests.rs"]

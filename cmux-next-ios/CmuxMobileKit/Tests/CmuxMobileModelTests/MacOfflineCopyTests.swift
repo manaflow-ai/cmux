@@ -70,11 +70,14 @@ import Testing
         #expect(hits.isEmpty, "an offline Mac's words outside MacOfflineCopy:\n\(hits.joined(separator: "\n"))")
         let workspaces = try String(contentsOf: kit.appendingPathComponent("CmuxMobileWorkspaces/WorkspacesList.swift"), encoding: .utf8)
         #expect(workspaces.contains("MacOfflineCopy(macName:"))
-        let home = try String(contentsOf: kit.appendingPathComponent("CmuxMobileChief/MacHome.swift"), encoding: .utf8)
-        #expect(home.contains("MacOfflineCopy(macName:"))
-        // Each tab passes the Mac's reason on, so a reason shows on both or neither.
+        // Workspaces passes the Mac's reason on.
         #expect(workspaces.contains("reason: mac.offlineReason"))
-        #expect(home.contains("reason: macOfflineReason"))
+        // The Chief tab (Home until 2026-12-06) has no list note of its own: its top toast is the
+        // app's link banner, which says why the Mac went (`LiveCoordinator.offlineWhy`).
+        let chief = try String(contentsOf: kit.appendingPathComponent("CmuxMobileShell/Screens.swift"), encoding: .utf8)
+        #expect(chief.contains("linkNotice: { shell.banner"))
+        let links = try String(contentsOf: kit.appendingPathComponent("CmuxMobileLive/LiveCoordinator+Links.swift"), encoding: .utf8)
+        #expect(links.contains("func offlineWhy("))
     }
 
     /// Words only ``MacOfflineCopy`` (and the reasons' short words, ``MacOfflineReason``) spell.

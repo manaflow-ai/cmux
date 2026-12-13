@@ -1,13 +1,13 @@
 {
   "id": "mac-offline-reasons",
-  "title": "A Mac that said why it went offline (cmux quit, asleep, iPhone connections off, signed out; or listed online with sleep) reads as exactly that on Workspaces (its note, empty state, fold line and glyph, the tap on its workspace, the filtered header), Home, Settings > Devices and the Mac picker; several Macs keep \"Your Macs are offline\" with each line its own reason, and a Mac that said nothing still says only \"offline\"",
+  "title": "A Mac that said why it went offline (cmux quit, asleep, iPhone connections off, signed out; or listed online with sleep) reads as exactly that on Workspaces (its note, empty state, fold line and glyph, the tap on its workspace, the filtered header), the Chief tab's top toast, Settings > Devices and the Mac picker; several Macs keep \"Your Macs are offline\" with each line its own reason, and a Mac that said nothing still says only \"offline\"",
   "source": ["request:aziz-2026-12-04", "aziz:T16"],
   "kit": [
     "CmuxMobileModelTests/MacOfflineReasonTests",
     "CmuxMobileModelTests/MacOfflineCopyTests",
     "CmuxMobileLiveTests/MacOfflineReasonWireTests",
     "CmuxMobileLiveTests/MacOfflineReasonCoordinatorTests",
-    "CmuxMobileChiefTests/HomeConnectionStatusTests",
+    "CmuxMobileChiefTests/ChiefTabTests",
     "CmuxMobileWorkspacesTests/WorkspacesOfflineReasonTests"
   ],
   "ui": ["MacOfflineReasonsUITests"],
@@ -25,7 +25,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/MacHome.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHome.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/DevicesPage.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+OfflineReasons.swift",

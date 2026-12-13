@@ -24,6 +24,8 @@ git clone -q --depth=1 "file://$t/pub" "$t/step" 2>/dev/null
 git -C "$t/step" remote remove origin
 git -C "$t/step" config gc.auto 1
 export CMUX_MEASURE_FETCH_URL="file://$t/pub"
+# No fleet mirror unless a case names one: the host running this test may have a real one.
+export CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$t/no-mirror"
 
 check "fetches a commit with no origin" 'measure_fetch_commit "$t/step" "$nightly" 2>"$t/err" && git -C "$t/step" cat-file -e "$nightly^{commit}"'
 check "stays shallow (depth 1, not the whole history)" '[[ "$(git -C "$t/step" rev-parse --is-shallow-repository)" == true ]] && ! git -C "$t/step" cat-file -e "$nightly~1^{commit}" 2>/dev/null'
@@ -65,5 +67,16 @@ base="$(CMUX_MEASURE_FETCH_URL="file://$t/gone" CMUX_CI_GIT_PROXY="file://$t/pro
 check "a dead public repository falls back to the controller's git proxy" '[[ "$base" == "$fork" ]]'
 CMUX_MEASURE_FETCH_URL="file://$t/gone" measure_fetch_commit "$t/stalled" "$bad" 2>"$t/err"
 check "with no proxy named, the refusal names the remote it tried" 'grep -q "file://$t/gone (try 1)" "$t/err"'
+# A warm slot on a fleet Mac (cargo-test-macos.sh, 2026-12-10: "'origin' does not appear to be a
+# git repository"): no origin, and GitHub unreachable, but the fleet's local mirror has the commit.
+mkdir -p "$t/fleet"; git clone -q --bare "file://$t/pub" "$t/fleet/cmux.git"
+git -C "$t/fleet/cmux.git" config uploadpack.allowAnySHA1InWant true
+git clone -q --depth=1 "file://$t/pub" "$t/warm" 2>/dev/null
+git -C "$t/warm" remote remove origin
+CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$t/fleet" CMUX_MEASURE_FETCH_URL="file://$t/gone" measure_fetch_commit "$t/warm" "$nightly" 2>"$t/err"; rc=$?
+check "a warm slot with no origin fetches from the fleet mirror" '(( rc == 0 )) && git -C "$t/warm" cat-file -e "$nightly^{commit}"'
+check "the mirror comes before the public repository" '[[ "$(CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$t/fleet" measure_fetch_remotes "$t/warm" | head -1)" == "$t/fleet/cmux.git" ]]'
+check "an absent mirror is not tried" '! measure_fetch_remotes "$t/warm" | grep -q no-mirror'
+check "cargo-test-macos.sh fetches through measure_fetch_commit, not origin alone" 'grep -q "measure_fetch_commit \"\$root\" \"\$ref\"" "$here/../cargo-test-macos.sh" && ! grep -q "fetch .*origin \"\$ref\"" "$here/../cargo-test-macos.sh"'
 check "the stall bound is the measure's own, not the worker's 300 s" 'grep -q "GIT_HTTP_LOW_SPEED_TIME=\"\${CMUX_MEASURE_FETCH_STALL_S:-60}\"" "$here/../fetch-commit.sh"'
 exit "$fail"

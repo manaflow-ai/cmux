@@ -2,6 +2,32 @@
 
 use super::*;
 
+pub(super) fn split_ratio_changes(
+    root: &Node,
+    columns: &[LayoutColumn],
+    split: SplitId,
+    ratio: f32,
+) -> Result<bool, LayoutRatioError> {
+    if let Some((index, column)) = columns
+        .iter()
+        .enumerate()
+        .find(|(_, column)| column.id == split)
+        .filter(|(index, _)| *index > 0)
+    {
+        let width_before = columns.iter().take(index).map(|column| column.width).sum::<f32>();
+        let width = width_before * (1.0 - ratio) / ratio;
+        if !width.is_finite()
+            || !(MIN_VIEWPORT_PANE_WIDTH..=MAX_VIEWPORT_PANE_WIDTH).contains(&width)
+        {
+            return Err(LayoutRatioError::UnrepresentableViewportWidth { split, ratio, width });
+        }
+        return Ok(column.width != width);
+    }
+
+    let current = root.split_ratio(split).ok_or(LayoutRatioError::UnknownSplit { split })?;
+    Ok(current != ratio)
+}
+
 impl Mux {
     /// Set the deepest split ratio in `dir` on the path to `pane`.
     pub fn set_ratio_as(
@@ -178,34 +204,8 @@ impl Mux {
             if screen.layout_columns.iter().any(|column| column.is_row_split(split)) {
                 return Err(LayoutRatioError::RowSplitCompatReadonly { split });
             }
-            if let Some(index) = screen
-                .layout_columns
-                .iter()
-                .position(|column| column.id == split)
-                .filter(|index| *index > 0)
-            {
-                let width_before =
-                    screen.layout_columns[..index].iter().map(|column| column.width).sum::<f32>();
-                let width = width_before * (1.0 - ratio) / ratio;
-                if !width.is_finite()
-                    || !(MIN_VIEWPORT_PANE_WIDTH..=MAX_VIEWPORT_PANE_WIDTH).contains(&width)
-                {
-                    return Err(LayoutRatioError::UnrepresentableViewportWidth {
-                        split,
-                        ratio,
-                        width,
-                    });
-                }
-                if screen.layout_columns[index].width == width {
-                    return Ok(());
-                }
-            } else {
-                let Some(current) = screen.root.split_ratio(split) else {
-                    return Err(LayoutRatioError::UnknownSplit { split });
-                };
-                if current == ratio {
-                    return Ok(());
-                }
+            if !split_ratio_changes(&screen.root, &screen.layout_columns, split, ratio)? {
+                return Ok(());
             }
             (
                 owner,
@@ -258,17 +258,7 @@ impl Mux {
         if tree_changed {
             self.emit(MuxEvent::TreeChanged);
         }
-        if let Some(screen) = commit
-            .result
-            .get("screen")
-            .and_then(Value::as_str)
-            .and_then(|id| ScreenPublicId::parse(id.to_string()).ok())
-            .and_then(|id| {
-                self.with_state(|state| state.resource_indexes.screens.get(&id).copied())
-            })
-        {
-            self.emit_layout_changed(screen, echo);
-        }
+        self.emit_committed_layout_change(&commit.result, echo);
         Ok(())
     }
 
@@ -457,17 +447,7 @@ impl Mux {
                 )));
                 ViewportWidthError::PaneNotResizable { pane }
             })?;
-        if let Some(screen) = commit
-            .result
-            .get("screen")
-            .and_then(Value::as_str)
-            .and_then(|id| ScreenPublicId::parse(id.to_string()).ok())
-            .and_then(|id| {
-                self.with_state(|state| state.resource_indexes.screens.get(&id).copied())
-            })
-        {
-            self.emit_layout_changed(screen, echo);
-        }
+        self.emit_committed_layout_change(&commit.result, echo);
         Ok(())
     }
 }

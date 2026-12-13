@@ -9,7 +9,7 @@ import type {
   ThreadInfo,
   ToMachine,
 } from "@cloud-ts/protocol";
-import type { Control } from "../control.ts";
+import type { Control, ResumeSample } from "../control.ts";
 import type { MachineDriver } from "../drivers/types.ts";
 import type { RuntimeName, Timers } from "../runtime.ts";
 import type { SqlDb } from "../sql.ts";
@@ -127,6 +127,10 @@ export interface Feature {
   sessionEnv?(thread: ThreadInfo, ctx: FeatureCtx): Record<string, string> | undefined;
   onThreadCreated?(thread: ThreadInfo, principal: Principal | null, ctx: FeatureCtx): void;
   onThreadEvent?(thread: ThreadInfo, e: StoredEvent, ctx: FeatureCtx): void;
+  /** A paused or sleeping machine was woken for someone's work and is ready for it (Control.resumeSamples). */
+  onResume?(sample: ResumeSample, ctx: FeatureCtx): void;
+  /** A provider mark reached a resume sample already written by `onResume` (its agent dialed in first). */
+  onResumeMarked?(sample: ResumeSample, ctx: FeatureCtx): void;
   onMachineExt?(machineId: string, msg: Ext, ctx: FeatureCtx): void;
   onClientExt?(client: LiveClient, msg: Ext, ctx: FeatureCtx): void;
   /**
