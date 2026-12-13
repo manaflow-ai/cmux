@@ -11,8 +11,9 @@
 
 use super::Origin;
 use super::host_power;
-use crate::hub::{Hub, SessionStatus};
+use crate::hub::Hub;
 use crate::rpc::RpcError;
+use crate::store::SessionStatus;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
