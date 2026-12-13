@@ -24,6 +24,23 @@ runs:
         GIT_CONFIG_COUNT: "0"
       run: |
         set -uo pipefail
+        # macOS runners can have BSD utilities only, before any toolchain setup.
+        if ! command -v timeout >/dev/null 2>&1; then
+          timeout() {
+            perl -e '
+              my $seconds = shift;
+              defined(my $pid = fork) or die "fork: $!";
+              if (!$pid) {
+                setpgrp;
+                exec @ARGV or die "exec $ARGV[0]: $!";
+              }
+              $SIG{$_} = sub { kill "KILL", -$pid, $pid; exit 124 } for qw(ALRM INT TERM HUP);
+              alarm $seconds;
+              waitpid $pid, 0;
+              exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+            ' "$@"
+          }
+        fi
         ref=ci-infra/stable
         if [[ "${PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$PIN; fi
         dest="$GITHUB_WORKSPACE/${DEST:-.}/scripts/ci"
