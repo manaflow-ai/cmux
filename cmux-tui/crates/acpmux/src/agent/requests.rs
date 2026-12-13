@@ -43,7 +43,7 @@ impl ChildAgent {
         params: Value,
         fence: Option<&Fence>,
         confirmed: bool,
-        mut place: Option<&mut u64>,
+        place: Option<&mut u64>,
         on_written: F,
     ) -> Result<Value, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);

@@ -216,7 +216,7 @@ impl Hub {
     /// Writes the mode state an answer reported, but never lets an earlier answer overwrite a
     /// part already written by a later answer. The answer place is assigned by the agent reader,
     /// so waiter wake-up order cannot change the resulting state. Place 0 is an unordered write.
-    pub(super) fn write_answer_mode_state(
+    pub(crate) fn write_answer_mode_state(
         &self,
         session: &Session,
         child: &crate::agent::ChildAgent,
