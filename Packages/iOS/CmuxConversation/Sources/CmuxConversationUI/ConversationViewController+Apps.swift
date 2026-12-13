@@ -20,6 +20,9 @@ final class AppsMenuOverlay: UIView {
         /// A full 54 pt row image drawn as is (Messages' app artwork, see
         /// `SendMenuIcons`), replacing `symbol`, `color` and `customIcon`.
         var artwork: UIImage? = nil
+        /// Which send-menu row this is, for the dev switch's prototype icon
+        /// styles (`SendMenuIconStyle`); nil keeps the item's own image.
+        var kind: SendMenuIcons.Kind? = nil
         var handler: () -> Void
     }
 
@@ -37,6 +40,8 @@ final class AppsMenuOverlay: UIView {
     private let plusX = UIView()
     private let plusY = UIImageView()
     private let anchor: CGRect
+    /// The rows' icon style, read once when the menu opens (dev switch).
+    private let iconStyle = SendMenuIconStyle.current
     /// Top of the shown keyboard, which the menu stays above.
     var keyboardTop: CGFloat?
     private var openFrame: CGRect = .zero
@@ -78,19 +83,29 @@ final class AppsMenuOverlay: UIView {
     private func makeRow(_ item: Item) -> UIView {
         let row = UIButton(type: .custom)
         let iconSize = G.iconSize
-        let icon: UIImageView
-        if let artwork = item.artwork {
-            icon = UIImageView(image: artwork)
+        let style = item.kind == nil ? .messages : iconStyle
+        let icon: UIView?
+        if style == .messages {
+            let image: UIImageView
+            if let artwork = item.artwork {
+                image = UIImageView(image: artwork)
+            } else {
+                image = UIImageView(image: item.customIcon ?? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 25, weight: .semibold)))
+                image.tintColor = .white
+                image.backgroundColor = item.color
+                image.layer.cornerRadius = iconSize / 2
+            }
+            image.contentMode = .center
+            icon = image
         } else {
-            icon = UIImageView(image: item.customIcon ?? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 25, weight: .semibold)))
-            icon.tintColor = .white
-            icon.backgroundColor = item.color
-            icon.layer.cornerRadius = iconSize / 2
+            icon = style.iconView(for: item.kind, fallbackArtwork: item.artwork)
         }
-        icon.contentMode = .center
-        icon.frame = CGRect(x: G.iconLeading, y: (G.rowHeight - iconSize) / 2, width: iconSize, height: iconSize)
-        row.addSubview(icon)
-        let labelX = G.iconLeading + iconSize + G.iconToLabel
+        if let icon {
+            icon.frame = CGRect(x: G.iconLeading, y: (G.rowHeight - iconSize) / 2, width: iconSize, height: iconSize)
+            icon.isUserInteractionEnabled = false
+            row.addSubview(icon)
+        }
+        let labelX = style.labelX
         // Centered in the row less 6 pt above and below, room for the larger
         // text sizes (Messages: a 54 pt label at AX3).
         let label = UILabel(frame: CGRect(x: labelX, y: 6, width: G.maximumWidth - labelX - 16, height: G.rowHeight - 12))
@@ -323,6 +338,28 @@ private final class DisplayLinkTarget: NSObject {
     @objc func tick() { overlay?.step() }
 }
 
+#if DEBUG
+/// `-cmux-mobile-open-apps-menu`: the first conversation on screen opens its
+/// "+" menu 1.5 s after it appears, once per launch, so a script can capture
+/// each `devswitch.chief.plusMenuIcons` style in every look and size with
+/// `simctl io screenshot` and no taps.
+@MainActor
+enum AppsMenuLaunchCapture {
+    static var opened = false
+}
+
+extension ConversationViewController {
+    func openAppsMenuForLaunchCapture() {
+        guard CommandLine.arguments.contains("-cmux-mobile-open-apps-menu"), !AppsMenuLaunchCapture.opened else { return }
+        AppsMenuLaunchCapture.opened = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.isOnScreen else { return }
+            self.presentAppsMenu()
+        }
+    }
+}
+#endif
+
 extension ConversationViewController {
     /// Camera (when the device has one), Photos and Files. Messages lists
     /// Camera and Photos first in the same artwork; it has no Files row, so
@@ -335,14 +372,14 @@ extension ConversationViewController {
         // place (Photos) dismiss it themselves.
         var items: [AppsMenuOverlay.Item] = []
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
-            items.append(.init(title: String(localized: "conversation.apps.camera", defaultValue: "Camera", bundle: .module), symbol: "camera.fill", color: .clear, artwork: SendMenuIcons.image(.camera)) { [weak self] in
+            items.append(.init(title: String(localized: "conversation.apps.camera", defaultValue: "Camera", bundle: .module), symbol: "camera.fill", color: .clear, artwork: SendMenuIcons.image(.camera), kind: .camera) { [weak self] in
                 self?.presentCamera()
             })
         }
-        items.append(.init(title: String(localized: "conversation.apps.photos", defaultValue: "Photos", bundle: .module), symbol: "photo.on.rectangle", color: .clear, artwork: SendMenuIcons.image(.photos)) { [weak self] in
+        items.append(.init(title: String(localized: "conversation.apps.photos", defaultValue: "Photos", bundle: .module), symbol: "photo.on.rectangle", color: .clear, artwork: SendMenuIcons.image(.photos), kind: .photos) { [weak self] in
             self?.presentPhotoDrawer()
         })
-        items.append(.init(title: String(localized: "conversation.apps.files", defaultValue: "Files", bundle: .module), symbol: "folder.fill", color: .clear, artwork: SendMenuIcons.image(.files)) { [weak self] in
+        items.append(.init(title: String(localized: "conversation.apps.files", defaultValue: "Files", bundle: .module), symbol: "folder.fill", color: .clear, artwork: SendMenuIcons.image(.files), kind: .files) { [weak self] in
             self?.presentFilePicker()
         })
         view.layoutIfNeeded()

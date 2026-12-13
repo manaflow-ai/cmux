@@ -569,6 +569,7 @@ public final class ConversationViewController: UIViewController {
             autoScrollDriver = driver
             driver.start()
         }
+        openAppsMenuForLaunchCapture()
         #endif
         startDecelerationFill()
     }
