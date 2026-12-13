@@ -58,6 +58,18 @@ public struct TerminalMirrorReplyFilter: Sendable {
         var index = 0
 
         parseLoop: while index < bytes.count {
+            if let utf8Length = Self.utf8SequenceLength(for: bytes[index]) {
+                guard index + utf8Length <= bytes.count else { break }
+                let sequenceEnd = index + utf8Length
+                guard bytes[(index + 1)..<sequenceEnd].allSatisfy(Self.isUTF8Continuation) else {
+                    output.append(bytes[index])
+                    index += 1
+                    continue
+                }
+                output.append(contentsOf: bytes[index..<sequenceEnd])
+                index = sequenceEnd
+                continue
+            }
             guard bytes[index] == Self.escape || Self.isC1Introducer(bytes[index]) else {
                 output.append(bytes[index])
                 index += 1
@@ -209,6 +221,23 @@ public struct TerminalMirrorReplyFilter: Sendable {
 
     private static func isC1Introducer(_ byte: UInt8) -> Bool {
         byte == csi || byte == osc || byte == dcs || byte == apc
+    }
+
+    private static func utf8SequenceLength(for byte: UInt8) -> Int? {
+        switch byte {
+        case 0xC2...0xDF:
+            return 2
+        case 0xE0...0xEF:
+            return 3
+        case 0xF0...0xF4:
+            return 4
+        default:
+            return nil
+        }
+    }
+
+    private static func isUTF8Continuation(_ byte: UInt8) -> Bool {
+        (0x80...0xBF).contains(byte)
     }
 
     private static func pasteEnd(_ bytes: [UInt8], from start: Int) -> Int? {

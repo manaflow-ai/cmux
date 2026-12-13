@@ -86,4 +86,16 @@ import CmuxTerminal
         #expect(filtered("\u{1B}P10;typed\u{07}") == "\u{1B}P10;typed\u{07}")
         #expect(filtered("\u{1B}_11;typed\u{07}") == "\u{1B}_11;typed\u{07}")
     }
+
+    @Test func keepsUnicodeTextContainingC1ContinuationBytes() {
+        #expect(filtered("něco") == "něco")
+    }
+
+    @Test func keepsUnicodeTextWhenItsBytesSplitAcrossWrites() {
+        var filter = TerminalMirrorReplyFilter()
+        var output = filter.append(Data([0x6E, 0xC4]))
+        output.append(filter.append(Data([0x9B, 0x63, 0x6F])))
+        output.append(filter.flush())
+        #expect(String(decoding: output, as: UTF8.self) == "něco")
+    }
 }
