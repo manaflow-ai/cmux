@@ -16,19 +16,19 @@ import { chromium } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { installVirtualClock } from "./support/virtualClock";
 
-const PAGE = `<style>
-  #a{position:absolute;left:0;top:0;width:10px;height:10px;background:#09f;transition:transform 2000ms linear}
-  #a.go{transform:translateX(200px)}
-</style><div id=a></div><div id=b style="position:absolute;left:0;top:40px;width:0;height:10px;background:#f90"></div>
-<div id=c style="position:absolute;left:0;top:80px">wait</div>
-<script>
-  setTimeout(()=>document.getElementById('a').classList.add('go'),0);
-  const t0=performance.now();
-  (function tick(){const p=Math.min(1,(performance.now()-t0)/2000);document.getElementById('b').style.width=200*p+'px';if(p<1)requestAnimationFrame(tick)})();
-  setTimeout(()=>{document.getElementById('c').textContent='done'},1000);
-</script>`;
-
 await requireBrowserLane("virtual-clock-browser.test.ts", async () => {
+  const PAGE = `<style>
+    #a{position:absolute;left:0;top:0;width:10px;height:10px;background:#09f;transition:transform 2000ms linear}
+    #a.go{transform:translateX(200px)}
+  </style><div id=a></div><div id=b style="position:absolute;left:0;top:40px;width:0;height:10px;background:#f90"></div>
+  <div id=c style="position:absolute;left:0;top:80px">wait</div>
+  <script>
+    setTimeout(()=>document.getElementById('a').classList.add('go'),0);
+    const t0=performance.now();
+    (function tick(){const p=Math.min(1,(performance.now()-t0)/2000);document.getElementById('b').style.width=200*p+'px';if(p<1)requestAnimationFrame(tick)})();
+    setTimeout(()=>{document.getElementById('c').textContent='done'},1000);
+  </script>`;
+
   setDefaultTimeout(120_000);
   try {
     await (await chromium.launch({ headless: true })).close();
