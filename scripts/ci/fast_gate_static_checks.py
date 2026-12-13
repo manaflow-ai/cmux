@@ -411,6 +411,41 @@ def export(repo: Path, rev: str, into: Path) -> None:
         if archive.wait() != 0:
             raise subprocess.CalledProcessError(archive.returncode, "git archive")
     give_history(repo, rev, into)
+    lay_head_overlay(repo, into)
+
+
+# The trees that carry the CI overlay: the fleet worker and the cmux-next checks job lay cmux-infra's ci-stable copy
+# over scripts/ci (and the guard tests) in the merge checkout, uncommitted (RFD 0284).
+OVERLAY_ROOTS = ("scripts/ci", "tests")
+
+
+def lay_head_overlay(repo: Path, into: Path) -> int:
+    """Copy the merge checkout's uncommitted files under OVERLAY_ROOTS (changed against HEAD, or untracked) onto the
+    base export, so both sides run one copy of each guard and its tests. Why (2026-12-13): the merge ran ci-stable's
+    scripts/ci and the base export ran the base's own committed copy, so a guard whose code or linted file differs
+    between them read as findings the pull request added: cmux#80844 changed 4 Swift files and failed "Fleet rule
+    lints" (scripts/ci/cmux_next_screen_sharing_host.py) and "Persisted formats" (unreviewed_max) on controller
+    placement, as did 3 more PRs on older bases (jobs 3389de50, 837592a3). guards_reached.sh and new_red_only.sh lay
+    the overlay on their base the same way (cmux-infra#6665, #6452). The change itself is committed, so nothing of it
+    moves. Returns the number of files laid."""
+    listed = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--",
+                             *OVERLAY_ROOTS], capture_output=True, text=True)
+    untracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--",
+                                *OVERLAY_ROOTS], capture_output=True, text=True)
+    if listed.returncode != 0 or untracked.returncode != 0:
+        return 0
+    laid = 0
+    for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0")))):
+        src = repo / rel
+        if not src.is_file() or src.is_symlink():
+            continue
+        dst = into / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        laid += 1
+    if laid:
+        print(f"static checks: laid the merge checkout's overlay ({laid} file(s) under scripts/ci and tests) on the base")
+    return laid
 
 
 def give_history(repo: Path, rev: str, into: Path) -> None:
