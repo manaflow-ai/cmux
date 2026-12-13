@@ -1309,7 +1309,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.topAskWaits = false
+            // A reader following the newest row of a chat taller than the screen cannot see its top
+            // row: shown, it was a pass on the way there (the open's first layout, a jump's hold).
+            let view = self.collectionView
+            let taller = view.contentSize.height > view.bounds.height - view.adjustedContentInset.top - view.adjustedContentInset.bottom
             guard self.source.pagesHistory, self.store.hasEarlierHistory, self.steadyWaitingTurns == 0,
+                  !(self.surface.following && taller),
                   let path = self.dataSource.indexPath(for: "session-start"),
                   self.collectionView.indexPathsForVisibleItems.contains(path) else { return }
             self.store.loadEarlier()
