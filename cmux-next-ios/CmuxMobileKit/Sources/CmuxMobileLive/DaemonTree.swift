@@ -43,7 +43,14 @@ public struct DaemonTree: Sendable {
     /// answer to `resolve-terminal {tab}` for one of them: the terminal that tab shows, unless a
     /// tab outside `closing` shows it too, it never started, or it has ended already.
     public static func terminalEnded(byClosing closing: Set<String>, resolved reply: Data) -> TerminalRef? {
-        nil
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              object["ok"] as? Bool != false, object["error"] == nil else { return nil }
+        let data = object["data"] as? [String: Any] ?? object
+        guard let terminal = data["terminal_id"] as? String, !terminal.isEmpty,
+              let shown = data["tabs"] as? [String], !shown.isEmpty, shown.allSatisfy(closing.contains) else { return nil }
+        if let lifecycle = data["lifecycle"] as? String, lifecycle == "exited" || lifecycle == "tombstoned" { return nil }
+        return TerminalRef(id: terminal, incarnation: data["terminal_incarnation"] as? String,
+                           resourceID: data["terminal_resource_id"] as? String)
     }
 
     public struct TerminalRef: Hashable, Sendable {
@@ -265,6 +272,8 @@ public struct DaemonTree: Sendable {
                         if tab["kind"] as? String == "pty", let terminal = tab["terminal_id"] as? String, !terminal.isEmpty {
                             terminals[id] = TerminalRef(id: terminal, incarnation: tab["terminal_incarnation"] as? String,
                                                         resourceID: tab["terminal_resource_id"] as? String)
+                        } else if tab["kind"] as? String == "pty", let resource = tab["tab_resource_id"] as? String {
+                            terminalTabs[id] = resource
                         }
                         if let marker = tab["notification"] as? [String: Any], let notification = marker["notification"] as? Int {
                             markers[surface] = NotificationMarker(notification: notification, unread: marker["unread"] as? Bool == true,

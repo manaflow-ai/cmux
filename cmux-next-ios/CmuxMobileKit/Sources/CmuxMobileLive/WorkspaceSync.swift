@@ -1804,6 +1804,7 @@ public final class WorkspaceSync {
         let slim = defaults.string(forKey: "devswitch.workspaces.slim")
         if slim != "off" { words.append(slimRowsCapability) }
         // Both: a daemon that knows the second answers it, an older one the first.
+        if slim != "off", slim != "v1" { words.append(slimRowsV2Capability) }
         return words
     }
 

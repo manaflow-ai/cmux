@@ -743,7 +743,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// What `resolve-terminal` is asked with: the terminal's id, else the tab's.
     nonisolated static func resolveParams(terminalID: String?, tabResourceID: String?) -> [String: String]? {
         if let terminalID { return ["terminal_id": terminalID] }
-        return nil
+        return tabResourceID.map { ["tab": $0] }
     }
 
     static func resolved(_ reply: Data) -> Resolved {

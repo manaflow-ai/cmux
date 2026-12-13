@@ -102,9 +102,45 @@ pub(super) fn terminal_named(
 ) -> anyhow::Result<String> {
     match (terminal_id, tab) {
         (Some(terminal_id), None) => Ok(terminal_id),
-        (None, Some(_)) => anyhow::bail!("bad request: tab is not supported"),
+        (None, Some(tab)) => {
+            let placed =
+                mux.terminal_of_tab(&tab).ok_or_else(|| anyhow::anyhow!("terminal_not_found"))?;
+            let resolution = mux
+                .resolve_terminal(&placed.terminal)?
+                .ok_or_else(|| anyhow::anyhow!("terminal_not_found"))?;
+            Ok(resolution.terminal.terminal_id)
+        }
         _ => anyhow::bail!("bad request: exactly one of terminal_id or tab"),
     }
+}
+
+/// `resolve-terminal {tab}` (`terminal-by-tab-v1`): the record of the terminal the tab shows,
+/// with the tab's own slot as `surface` whatever the terminal does (an attach there starts a
+/// parked shell) and every tab showing that terminal as `tabs`.
+/// `terminal_not_found` for an unknown tab or one that shows no terminal; `terminal_not_started`
+/// for a terminal tab whose shell never started, which has no record to give yet.
+fn resolve_terminal_of_tab(mux: &Arc<Mux>, tab: &str) -> anyhow::Result<Value> {
+    let Some(placed) = mux.terminal_of_tab(tab) else {
+        anyhow::bail!("terminal_not_found");
+    };
+    let Some(resolution) = mux.resolve_terminal(&placed.terminal)? else {
+        anyhow::bail!("terminal_not_started");
+    };
+    let (registry_id, generation) = mux.registry_identity();
+    Ok(json!({
+        "surface": placed.surface,
+        "tabs": placed.tabs,
+        "terminal_resource_id": placed.terminal,
+        "terminal_id": resolution.terminal.terminal_id,
+        "terminal_incarnation": resolution.terminal.incarnation,
+        "workspace_key": resolution.terminal.workspace_key,
+        "lifecycle": resolution.terminal.lifecycle,
+        "launch_spec": resolution.terminal.launch_spec,
+        "exit": resolution.terminal.exit,
+        "terminal_revision": resolution.terminal_revision,
+        "registry_id": registry_id,
+        "generation": generation,
+    }))
 }
 
 pub(super) fn resolve_terminal(
@@ -114,7 +150,7 @@ pub(super) fn resolve_terminal(
 ) -> anyhow::Result<Value> {
     let terminal_id = match (terminal_id, tab) {
         (Some(terminal_id), None) => terminal_id,
-        (None, Some(_)) => anyhow::bail!("bad request: tab is not supported"),
+        (None, Some(tab)) => return resolve_terminal_of_tab(mux, &tab),
         _ => anyhow::bail!("bad request: exactly one of terminal_id or tab"),
     };
     let Some(resolution) = mux.resolve_terminal(&terminal_id)? else {
