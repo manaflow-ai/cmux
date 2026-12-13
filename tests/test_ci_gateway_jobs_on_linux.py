@@ -231,20 +231,16 @@ def signs_in(job: dict) -> bool:
 # (ios-sim-linux-build.yml build-fleet, run 48973380617, 2026-12-12).
 INSTALLED_CLIENT = re.compile(r"\.local/bin/cmux-ci\b")
 INLINE_FETCH = re.compile(r"fleet_client_fetch\.py\"?\s+fetch\b")
-# Packed-slot jobs that still read the installed client with no fetch before it: each fails "cmux-ci is not
-# installed" when it runs. The list only shrinks (fleet-compile-check left it with cmux#81447).
-PACKED_NO_CLIENT_KNOWN = frozenset({
-    "cmux-next-agent-conn-chaos.yml#chaos-fleet",
-    "cmux-next-fast-tier-batch.yml#swift-fleet",
-    "cmux-next-ios-energy-nightly.yml#bench",
-    "cmux-next-ios-keyboard-motion.yml#bench",
-    "cmux-next-iphone-clips.yml#record",
-    "cmux-next-perf-bench.yml#bench",
-    "cmux-next-perf-budgets.yml#measure",
-    "cmux-next-web-perf.yml#stress-measure",
-    "ios-review-gate.yml#gate-products-fleet",
-    "stable-next.yml#perf-budgets-fleet",
-})
+# Only a Mac runner host (mac-gateway, a macOS label) has ~/.local/bin/cmux-ci. Every other job that runs the client
+# (a container, a packed cmux-ctl-linux-x64 slot, a Linux pool runner) fetches it first: ten packed-slot jobs carried
+# the installed path with no fetch and each failed "cmux-ci is not installed" when it ran (screen stream eval runs
+# 48964791762 and 49023778614 left feat-cmux-next red for a day). No job is exempt, so the list is gone.
+MAC_RUNNER = re.compile(r"mac-gateway|glaeda-gateway|macos|-mac\b")
+
+
+def runs_without_an_installed_client(job: dict) -> bool:
+    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    return "container" in job or "cmux-ctl-linux-x64" in runs_on or not MAC_RUNNER.search(runs_on)
 
 
 def reads_installed_client(steps: list[dict]) -> bool:
@@ -254,8 +250,7 @@ def reads_installed_client(steps: list[dict]) -> bool:
 def packed_jobs_without_a_client() -> list[str]:
     found = []
     for key, job in jobs():
-        runs_on = yaml.safe_dump(job.get("runs-on", ""))
-        if "cmux-ctl-linux-x64" not in runs_on or "container" not in job:
+        if not runs_without_an_installed_client(job):
             continue
         steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
         fetch = next((i for i, s in enumerate(steps) if str(s.get("uses", "")).endswith("/.github/actions/fleet-client")
@@ -387,13 +382,17 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                 self.assertIn(marker, later, "the fleet step runs after the client is in place")
 
     def test_packed_slot_jobs_fetch_the_client_before_they_run_it(self) -> None:
-        found = set(packed_jobs_without_a_client())
-        self.assertEqual(sorted(found - PACKED_NO_CLIENT_KNOWN), [],
-                         "a packed cmux-ctl-linux-x64 slot runs the steps on a pool machine with no ~/.local/bin/cmux-ci: "
+        self.assertEqual(packed_jobs_without_a_client(), [],
+                         "only a Mac runner host has ~/.local/bin/cmux-ci; a container, packed slot or Linux runner does not: "
                          "run ./.github/actions/fleet-client (sparse-checkout it with /scripts/ci/fleet_client_fetch.py "
                          "and scripts/ci/deadline_http.py) before the step that runs the client")
-        self.assertEqual(sorted(PACKED_NO_CLIENT_KNOWN - found), [],
-                         "fetches the client now: drop it from PACKED_NO_CLIENT_KNOWN")
+
+    def test_the_client_check_names_the_runners_without_one(self) -> None:
+        self.assertTrue(runs_without_an_installed_client({"runs-on": "cmux-linux"}))
+        self.assertTrue(runs_without_an_installed_client({"runs-on": "cmux-ctl-linux-x64", "container": "ubuntu:24.04"}))
+        self.assertTrue(runs_without_an_installed_client({"runs-on": "${{ 'macos-26' || 'cmux-ctl-linux-x64' }}"}))
+        self.assertFalse(runs_without_an_installed_client({"runs-on": "mac-gateway"}))
+        self.assertFalse(runs_without_an_installed_client({"runs-on": "macos-15"}))
 
     def test_no_fleet_client_job_names_only_the_pool(self) -> None:
         bare = []
