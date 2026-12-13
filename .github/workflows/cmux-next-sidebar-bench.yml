@@ -70,14 +70,14 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
-      - uses: ./.github/actions/fleet-client
-        with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Run the sidebar benches on the build fleet
         env:
           REF: ${{ github.event.pull_request.head.sha || github.sha }}

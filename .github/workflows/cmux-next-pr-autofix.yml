@@ -601,12 +601,12 @@ jobs:
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "((steps.checkout.outcome == 'success' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-bot.outputs.token == '') && (steps.base.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
+        if: (steps.checkout.outcome == 'success' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-bot.outputs.token == ''
         continue-on-error: true
-        timeout-minutes: 1
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "base/scripts/ci"
+          path: scripts/ci
       - name: Take a CI pool token over the routing App (read-token)
         id: read-token-pool
         if: (steps.checkout.outcome == 'success' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-bot.outputs.token == ''
@@ -832,6 +832,11 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --no-tags --no-recurse-submodules --filter=tree:0 --unshallow origin "$BASE_SHA" "$HEAD_SHA"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       - name: Refuse stale generator inputs
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -939,6 +944,7 @@ jobs:
         run: git fetch --no-tags --no-recurse-submodules --filter=tree:0 --unshallow origin "$BASE_SHA" "$HEAD_SHA"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-overlay
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -981,6 +987,13 @@ jobs:
         run: |
           python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
           python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
+
+      # The scratch lease mirrors Git's files, and the laid scripts are ignored.
+      - name: Lay ci-stable scripts in the Swift package build root (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: ${{ steps.spm-root.outputs.root || github.workspace }}/scripts/ci
+          pin: ${{ steps.ci-overlay.outputs.ref }}
 
       - name: Set up pinned cmux-tui Rust (sidebar layout reducer)
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -1779,8 +1792,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event.pull_request.head.repo.full_name == github.repository"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: scripts/ci
       # This job reads the files API when the areas job handed it no list.
