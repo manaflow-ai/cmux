@@ -50,6 +50,9 @@ export type ChatVirtualizerApi = {
   /** Refreshes cached sizes for offscreen rows without applying a second scroll correction. */
   refreshItemSizes: (changes: Iterable<{ index: number; size: number }>) => void;
   cancelScroll: () => void;
+  /** Synchronously disables end-anchoring before React commits `following = false` so a row resize
+   *  (e.g., expanding a disclosure at the bottom) cannot jump `scrollTop` to the new end. */
+  disableEndAnchor: () => void;
   measure: () => void;
 };
 
@@ -311,6 +314,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       refreshItemSizesInInstance(instance, changes);
     },
     cancelScroll: () => latestRef.current.cancelScroll(),
+    disableEndAnchor: () => {
+      const instance = latestRef.current;
+      instance.options.scrollEndThreshold = -1;
+      instance.options.followOnAppend = false;
+    },
     measure: () => latestRef.current.measure(),
   }));
 
