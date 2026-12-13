@@ -630,6 +630,22 @@ class LocalCheckPathsReadTests(unittest.TestCase):
         self.assertIn("git fetch", str(caught.exception))
         self.assertEqual(len(calls), 1)
 
+    def test_a_git_failure_reading_the_fetched_tree_is_not_no_list(self):
+        # Review follow-up F1 on #82323: only a path the fetched tree lacks is "no list"; git failing to read the
+        # tree (a corrupt object, a lock) is a read that failed, which would otherwise skip the gate.
+        import subprocess
+        api, calls = self.api(gh_error=gate.Refused("gh api repos/x/contents failed: HTTP 404: Not Found"))
+        real = api._git
+
+        def git(*args):
+            if args[0] in ("fetch", "remote"):
+                return real(*args)
+            return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: unable to read tree 1234")
+        api._git = git
+        with self.assertRaises(gate.Unreadable) as caught:
+            api.check_paths(gate.BRANCH)
+        self.assertIn("unable to read tree", str(caught.exception))
+
     def test_a_404_with_no_checkout_named_is_still_no_list(self):
         for repo_dir in (None, str(Path(self.tmp.name) / "missing")):
             with self.subTest(repo_dir=repo_dir):
