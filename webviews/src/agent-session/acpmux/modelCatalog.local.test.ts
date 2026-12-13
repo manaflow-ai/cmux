@@ -185,7 +185,7 @@ test("an omitted model effort capability stays distinct from explicit no-effort"
       {
         id: "custom-harness",
         name: "Custom",
-        family: "codex",
+        family: "custom",
         models: [
           { id: "live-custom", name: "Live custom" },
           { id: "declared-none", name: "Declared none", efforts: [] },
@@ -220,6 +220,7 @@ test("a live Fast option fills an omitted model capability without overriding an
       {
         id: "custom-harness",
         name: "Custom",
+        endpoint: true,
         family: "codex",
         models: [
           { id: "live-custom", name: "Live custom", efforts: ["low"] },
