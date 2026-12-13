@@ -9,6 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { AnnotationChip, annotationChipLabel, annotationListPlacement } from "./AnnotationChip";
+import { AnnotationRef } from "./AnnotationRef";
 import {
   annotationNumberRuns,
   markAnnotationAnswered,
@@ -30,13 +31,23 @@ const note = (id: string): ResponseAnnotation => ({ id, text: id, source });
 
 function installDom(): HTMLElement {
   dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
-  for (const key of ["window", "document", "navigator", "Node", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"])
+  for (const key of [
+    "window",
+    "document",
+    "navigator",
+    "Node",
+    "NodeFilter",
+    "HTMLElement",
+    "Element",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ])
     saved.set(key, scope[key]);
   Object.assign(scope, {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
     Node: dom.window.Node,
+    NodeFilter: dom.window.NodeFilter,
     HTMLElement: dom.window.HTMLElement,
     Element: dom.window.Element,
     IS_REACT_ACT_ENVIRONMENT: true,
@@ -86,6 +97,32 @@ test("single annotations sent one by one read Annotation 1, 2, 3, and the next a
   trackSentAnnotations(chat, [next]);
   expect(bubbleLabel(chat, [next])).toBe("Annotation 1");
   expect([a, b, c].map((sent) => bubbleLabel(chat, [sent]))).toEqual(["Annotation 1", "Annotation 2", "Annotation 3"]);
+});
+
+test("rendered citations reset the next number and each click finds its own source", async () => {
+  const container = installDom();
+  const chat = "citation-chat";
+  const targets: string[] = [];
+  const items = ["first", "second", "third"].map((id) => {
+    const row = document.createElement("div");
+    row.className = "acpmux-row acpmux-assistant";
+    row.dataset.rowId = id;
+    row.textContent = id;
+    row.scrollIntoView = () => targets.push(id);
+    document.body.append(row);
+    const item = { ...note(id), source: { ...source, messageId: id } };
+    trackSentAnnotations(chat, [item]);
+    return item;
+  });
+  expect(numberedAnnotations([note("next")], chat)[0]?.number).toBe(4);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(items.map((item, index) => <AnnotationRef key={item.id} index={index + 1} id={item.id} />));
+  });
+  expect(numberedAnnotations([note("next")], chat)[0]?.number).toBe(1);
+  trackSentAnnotations(chat, [note("next")]);
+  for (const button of container.querySelectorAll<HTMLElement>(".cv-annotation-ref")) button.click();
+  expect(targets).toEqual(["first", "second", "third"]);
 });
 
 test("a message with several annotations names their range, or the numbers when they are apart", () => {

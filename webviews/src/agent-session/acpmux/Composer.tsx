@@ -2370,7 +2370,7 @@ function ComposerFrame({
     const sentDoneWhen = outcomeAskEnabled && !isCommand ? doneWhen : undefined;
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
-    const sent = [...marked.attachments, ...annotationShots(sentAnnotations)];
+    const sent = [...marked.attachments, ...annotationShots(sentAnnotations, sessionId)];
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
@@ -2645,7 +2645,7 @@ function ComposerFrame({
       if (!remote.canSend || sending.current) return false;
       const taken = onSend(
         withAnnotations("", annotations, sessionId),
-        annotationShots(annotations),
+        annotationShots(annotations, sessionId),
         followUpSteers("return", followUpMode, followUp),
       );
       if (taken === false) return false;

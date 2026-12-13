@@ -5,6 +5,7 @@
 import { useT } from "../i18n";
 import { readAttachments } from "../attachments";
 import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
+import { COMPOSER_LABELS } from "../composerModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
 import {
   AnnotationOverlay,
@@ -63,7 +64,7 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
     delete: t("annotation.delete"),
     cancel: t("annotation.cancel"),
     save: t("annotation.save"),
-    attach: t("composer.attachFiles"),
+    attach: t(COMPOSER_LABELS.attachFiles),
     removeAttachment: (name) => t(ATTACHMENT_LABELS.removeAttachment, { name }),
   };
   const session = sessionId ?? "";
