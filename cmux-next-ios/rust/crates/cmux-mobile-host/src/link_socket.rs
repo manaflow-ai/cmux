@@ -17,24 +17,11 @@
 //! - `{"op":"open","peer":DEVICE_ID,"service":S,"args":{}}`:
 //!   a link to the peer (reused while it lives), `auth` as a Mac with this
 //!   Mac's identity key (the peer may answer `pending` while its person
-//!   decides; each is passed on as `{"pending":true}`), then the channel.
-//!   With `"closeLine":true` the peer's refusal is not lost: when the channel
-//!   closes with a code other than `eof`, one last line
-//!   `{"error":CODE,"message":REASON}` follows its bytes (for line-JSON
-//!   services such as `pair-requests`, `cmux mobile pair-requests`).
-//! - `{"op":"pair-requests","args":{...}}`: the `pair-requests` service's
-//!   list or answer for a request waiting on THIS Mac (`pair_requests.rs`,
-//!   [`crate::pair_requests::answer_locally`]), asked by its own user here, so
-//!   an agent on one Mac needs no click in the app (`cmux mobile pair-requests`
-//!   without `--mac`). One answer line, then the socket closes.
+//!   decides; each asked one is passed on as `{"pending":true}`, a held one
+//!   with `asked: false` is not), then the channel.
 //! - `{"op":"traffic"}`: this host's bytes in and out per service since it
 //!   started, and per second over the last 10 s and 60 s (`traffic.rs`;
 //!   `cmux device traffic`).
-//! - `{"op":"phone-page","device":D|null,"method":M,"params":P}`: an agent's
-//!   `browser.page.*` call on a tab the phone shows in its own web view
-//!   (`phone_page.rs`, RFD 0089; `cmux browser tab_…@phone VERB`). One answer
-//!   line, `{"ok":true,"device_id":D,"value":V}` or a refusal such as
-//!   `phone_not_linked`, then the socket closes.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -56,11 +43,8 @@ use crate::pairing::MacIdentity;
 
 /// How long a dial may take before the CLI hears `timeout`.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long a cached Mac-to-Mac link may hear nothing after a keepalive
-/// ping before it closes (and the next socket dials anew).
-const CACHED_LINK_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long the peer's person may take to decide (its `APPROVAL_WAIT` and a margin).
-const AUTH_TIMEOUT: Duration = Duration::from_secs(150);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(crate::pairing::APPROVAL_WAIT.as_secs() + 30);
 /// A request line's size limit.
 const MAX_REQUEST: usize = 64 * 1024;
 
@@ -79,8 +63,6 @@ pub struct Dialer {
     pub activity: Arc<crate::activity::Activity>,
     /// Live links by peer device id (one per peer, reused by every request).
     pub links: Mutex<HashMap<String, Arc<Link>>>,
-    /// This hostd's pairing, whose waiting requests `{"op":"pair-requests"}` answers.
-    pub pairing: Option<crate::pairing::Pairing>,
 }
 
 /// `<dir>/<session>.link.sock` for the daemon socket `<dir>/<session>.sock`.
@@ -150,23 +132,9 @@ async fn handle(stream: UnixStream, dialer: Arc<Dialer>) -> Result<()> {
         }
         Some("open") => open(&dialer, &request, read, write).await,
         Some("traffic") => reply(&mut write, traffic_reply(Instant::now())).await,
-        Some("phone-page") => {
-            let device = request.get("device").and_then(Value::as_str);
-            let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
-            let params = request.get("params").unwrap_or(&Value::Null);
-            reply(&mut write, crate::phone_page::PHONES.call(device, method, params).await).await
-        }
-        Some("pair-requests") => {
-            // Only this user reaches this socket (`same_user`): the trust of the app's Allow.
-            let args = request.get("args").cloned().unwrap_or_else(|| json!({}));
-            reply(&mut write, crate::pair_requests::answer_locally(dialer.pairing.as_ref(), &args)).await
-        }
         _ => {
-            reply(
-                &mut write,
-                json!({"error": "bad_request", "message": "op is machines, open, pair-requests, phone-page or traffic"}),
-            )
-            .await
+            reply(&mut write, json!({"error": "bad_request", "message": "op is machines, open or traffic"}))
+                .await
         }
     }
 }
@@ -246,8 +214,7 @@ async fn open(
     };
     record(dialer, &peer, &service, origin, "allowed");
     reply(&mut write, json!({"ok": true, "ms": started.elapsed().as_millis() as u64})).await?;
-    let close_line = request.get("closeLine").and_then(Value::as_bool) == Some(true);
-    splice(channel, read.get_mut(), &mut write, close_line).await;
+    splice(channel, read.get_mut(), &mut write).await;
     Ok(())
 }
 
@@ -264,13 +231,10 @@ fn record(dialer: &Dialer, peer: &str, service: &str, origin: &'static str, deci
 }
 
 /// Bytes both ways until either side ends; a channel close ends the socket.
-/// `close_line`: a close other than `eof` is written as one last JSON line
-/// (the peer's refusal code and reason) before the socket ends.
 async fn splice(
     channel: cmux_mobile_link::Channel,
     read: &mut tokio::net::unix::OwnedReadHalf,
     write: &mut tokio::net::unix::OwnedWriteHalf,
-    close_line: bool,
 ) {
     let (mut sender, mut receiver) = channel.split();
     // This Mac's own use of another machine counts as `remote` (traffic.rs).
@@ -292,24 +256,10 @@ async fn splice(
         sender.close("eof", "").await;
     };
     let downstream = async {
-        let mut ended_on_newline = true;
-        let closed = loop {
-            match receiver.recv().await {
-                Some(ChannelEvent::Data(bytes)) => {
-                    ended_on_newline = bytes.last().is_none_or(|b| *b == b'\n');
-                    if write.write_all(&bytes).await.is_err() {
-                        break None;
-                    }
-                }
-                Some(ChannelEvent::Closed(info)) => break Some(info),
-                None => break None,
+        while let Some(ChannelEvent::Data(bytes)) = receiver.recv().await {
+            if write.write_all(&bytes).await.is_err() {
+                break;
             }
-        };
-        if close_line && let Some(info) = closed.filter(|info| info.code != "eof") {
-            let mut line = if ended_on_newline { Vec::new() } else { b"\n".to_vec() };
-            line.extend(json!({"error": info.code, "message": info.reason}).to_string().into_bytes());
-            line.push(b'\n');
-            let _ = write.write_all(&line).await;
         }
         let _ = write.shutdown().await;
     };
@@ -344,10 +294,7 @@ async fn link_to(
         peer,
         TransportKind::WireGuard,
         &options,
-        // The link stays cached and is reused while open: keep the old 20 s
-        // dead-peer bound here, not the phone link's longer one
-        // (`KEEPALIVE_TIMEOUT`, which outlasts a phone's blackout).
-        LinkConfig { keepalive_timeout: CACHED_LINK_KEEPALIVE_TIMEOUT, ..LinkConfig::default() },
+        LinkConfig::default(),
     )
     .await
     .map_err(|error| match error.to_string() {
@@ -417,8 +364,12 @@ async fn authenticate(
             return Ok(());
         }
         if answer.get("pending").and_then(Value::as_bool) == Some(true) {
-            // The CLI says "Allow it on that Mac or on your phone" while it waits.
-            let _ = reply(write, json!({"pending": true})).await;
+            // Held while that Mac's app decides (`asked: false`): it may let this Mac in by
+            // itself, so the CLI says nothing yet. Asked (or an older Mac that says only
+            // `pending`): the CLI says "Allow it on that Mac or on your phone" while it waits.
+            if answer.get("asked").and_then(Value::as_bool) != Some(false) {
+                let _ = reply(write, json!({"pending": true})).await;
+            }
             continue;
         }
         return Err(("bad_reply", answer.to_string()));

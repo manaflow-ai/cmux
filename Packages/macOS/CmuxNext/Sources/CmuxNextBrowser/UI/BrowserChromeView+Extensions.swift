@@ -25,6 +25,10 @@ extension BrowserChromeView {
         set { extensionToolbar.menuHandler = newValue }
     }
 
+    /// Reads the bound tab's extension host again (``BrowserExtensionActionHosting/showsExtensionToolbar``): a tab whose
+    /// extensions came after it was bound (the New Tab page's bar, made before Chromium ran) shows its Extensions button.
+    public func refreshExtensionHost() { extensionToolbar.bind(tab) }
+
     /// Opens the Extensions (puzzle) bubble of a Chromium tab; an open bubble stays open.
     public func showExtensionsMenu() { extensionToolbar.openMenu() }
 
@@ -137,6 +141,8 @@ extension BrowserChromeView {
         if window == nil { extensionToolbar.hidePopups() }
         // A tab shown again repaints: overrides may have changed while it was out (R55).
         else {
+            reparentToolbarScope()
+            syncToolbarChromeTheme(animated: false)
             updateColors()
             renderPrompt()
             if frame.size != .zero, toolbar.frame.size == .zero { layoutSubtreeIfNeeded() } // sized before it had a window
@@ -160,6 +166,7 @@ extension BrowserChromeView {
         // Shown during its pane's key hold (a tab switch): it follows the pane from this frame (FRAME OWNER S3).
         (superview as? PaneContentAreaView)?.followerDidShow()
         guard window != nil else { return }
+        syncToolbarChromeTheme(animated: false)
         updateColors()
         renderPrompt()
         syncPageOverlays()
@@ -175,10 +182,12 @@ extension BrowserChromeView {
     }
 
     /// Collapses the toolbar for the pane's width (BrowserToolbarLayout).
+    /// The sizes are read once for the whole pass: every browser pane lays out on each step of a live resize.
     func applyToolbarLayout() {
+        let metrics = toolbarMetrics
         let resolved = BrowserToolbarLayout.resolve(
-            width: widthLeftByToolbarButtons(), pinned: extensionToolbar.pinnedCount,
-            showsExtensions: extensionToolbar.isShowingExtensions, metrics: toolbarMetrics
+            width: widthLeftByToolbarButtons(metrics: metrics), pinned: extensionToolbar.pinnedCount,
+            showsExtensions: extensionToolbar.isShowingExtensions, metrics: metrics
         )
         guard resolved != toolbarLayout else { return }
         toolbarLayout = resolved
@@ -191,8 +200,8 @@ extension BrowserChromeView {
         let scale = OmnibarStyle.scale(of: self)
         return BrowserToolbarLayout.Metrics(
             button: OmnibarStyle.buttonSize(scale: scale), navigationSpacing: OmnibarStyle.buttonSpacing(scale: scale),
-            extensionSpacing: OmnibarStyle.buttonSpacing(scale: scale), inset: OmnibarStyle.toolbarInset,
-            margin: OmnibarStyle.barMargin(scale: scale), preferredAddress: Metrics.tabMaxWidth,
+            extensionSpacing: OmnibarStyle.buttonSpacing(scale: scale), inset: OmnibarStyle.navigationLeadingInset(scale: scale),
+            margin: OmnibarStyle.toolbarZoneMargin(for: self, scale: scale), preferredAddress: Metrics.tabMaxWidth,
             minimumAddress: BrowserMetrics.minimumAddressWidth
         )
     }

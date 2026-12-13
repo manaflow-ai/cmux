@@ -56,7 +56,7 @@ pub(crate) async fn print_slot(
 ) -> Result<()> {
     let replies = slot_replies(client, id, count).await?;
     if json_out {
-        crate::cli::output::print_json(&json!({"sessionId": id, "replies": replies}));
+        crate::output::print_json(&json!({"sessionId": id, "replies": replies}));
         return Ok(());
     }
     for (i, r) in replies.iter().enumerate() {

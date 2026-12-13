@@ -3098,12 +3098,8 @@ struct DelayProxy {
 }
 
 impl DelayProxy {
-    async fn start(target: SocketAddr, delay: Duration) -> Self {
-        Self::start_with(target, delay, None).await
-    }
-
-    /// [`Self::start`], each connection carrying at most `rate` bytes a second each way (one
-    /// TCP's share of a thin link: what queues in it waits its turn).
+    /// The proxy to `target`; with `rate`, each connection carries at most `rate` bytes a second
+    /// each way (one TCP's share of a thin link: what queues in it waits its turn).
     async fn start_with(target: SocketAddr, delay: Duration, rate: Option<u64>) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -3546,6 +3542,55 @@ async fn hub_carrier_a_held_circuit_is_open_before_the_first_dial_and_never_idle
     assert_eq!(fixture.kept_circuits(), opened + 1, "the dial rode the held circuit");
     assert_eq!(fixture.kept_opens(), opens + 1);
     assert_eq!(fixture.plain_dials(), 0);
+}
+
+/// A warmed circuit (`warm_circuit`, a move's source warming its way back to the machine that
+/// pulled its pages, `transfer_service.rs` `warm_return`) is open before the first dial, so that
+/// dial is a stream on it and no new circuit's set-up; unlike a held one it idles out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hub_carrier_a_warmed_circuit_carries_the_first_dial_and_idles_out() {
+    let _ = HERMETIC;
+    let idle = Duration::from_millis(600);
+    let timings = Timings {
+        control: Duration::from_secs(5),
+        handshake: Duration::from_secs(5),
+        keepalive: Duration::from_millis(150),
+        kept_idle: idle,
+        ..Timings::default()
+    };
+    let fixture = kept_fixture_timed(Duration::ZERO, None, true, true, timings).await;
+    let opened = fixture.kept_circuits();
+
+    let stages = within("the warm", fixture.a.warm_circuit(&fixture.b_key, CircuitLane::Cheap))
+        .await
+        .unwrap()
+        .expect("the warm opened the cheap circuit");
+    assert!(stages.total() > Duration::ZERO);
+    assert!(!fixture.a.holds_circuit(&fixture.b_key, CircuitLane::Cheap), "warmed, not held");
+    assert_eq!(fixture.kept_circuits(), opened + 1);
+    let again = within("a second warm", fixture.a.warm_circuit(&fixture.b_key, CircuitLane::Cheap))
+        .await
+        .unwrap();
+    assert!(again.is_none(), "{again:?}");
+    assert_eq!(fixture.kept_circuits(), opened + 1);
+
+    let opens = fixture.kept_opens();
+    let dialed = std::time::Instant::now();
+    let mut link = within("the peer link", fixture.a.dial(&fixture.b_key)).await.unwrap();
+    echo(&mut link, b"warm\n").await;
+    eprintln!(
+        "warmed circuit: set-up {:?} before the dial, the dial and echo {:?}",
+        stages.total(),
+        dialed.elapsed()
+    );
+    assert_eq!(fixture.kept_circuits(), opened + 1, "the dial rode the warmed circuit");
+    assert_eq!(fixture.kept_opens(), opens + 1);
+    assert_eq!(fixture.plain_dials(), 0);
+    drop(link);
+
+    // Not held: with no stream it idles out as a dialed circuit does.
+    tokio::time::sleep(idle * 4).await;
+    assert_eq!(fixture.a.kept_circuits(&fixture.b_key), 0, "the warmed circuit idled out");
 }
 
 /// `ACPMUX_HUB_HOLD_CIRCUITS` names machines once each; unset or empty holds none.
@@ -4590,6 +4635,7 @@ impl acpmux::mesh::MeshHub for RingPort {
             Ok(acpmux::mesh::HeartbeatReply {
                 daemon_id: self.mesh.names[self.me].to_owned(),
                 ttl_seconds: 90,
+                ..Default::default()
             })
         })
     }

@@ -12,7 +12,7 @@ set -euo pipefail
   printf '<!-- cmux-published-sha: %s -->\n' "$BUILD_SHA"
   printf "Automated %s build for \`%s\` from \`%s\`.\n" "$CHANNEL" "$BUILD_SHORT_SHA" "$REF_NAME"
   printf "Published commit: \`%s\`.\n" "$BUILD_SHA"
-  printf "Branch tip \`%s\`; the build commit is %s commits and %s h behind it. The bundled cmux-tui daemon is in cmux.app/Contents/Resources/bin/cmux-tui.version: its tree is the build commit's, or an older commit's (tree_from=) when that tree was not published.\n" "$TIP_SHA" "$BEHIND" "$BEHIND_HOURS"
+  printf "Branch tip \`%s\`; the build commit is %s commits and %s h behind it. The bundled cmux-tui daemon is in cmux.app/Contents/Resources/bin/cmux-tui.version: its tree is the build commit's, or an older published tree (contract_serves=) that answered cmux --contract with every subcommand this app spawns, when the build commit's own was not published within 2 minutes.\n" "$TIP_SHA" "$BEHIND" "$BEHIND_HOURS"
   printf '%s\n' "$DOWNLOADS"
   # nightly-next only: the PRs since the previous published build (notes step).
   if [ -s "$RUNNER_TEMP/nightly-prs.md" ]; then
@@ -22,7 +22,7 @@ set -euo pipefail
 } > "$RUNNER_TEMP/nightly-release-body.md"
 expect=()
 names=()
-read -ra names <<<"$UPLOADED_ASSETS"
+read -ra names < <(printf '%s\n' "$UPLOADED_ASSETS")
 for name in "${names[@]}"; do expect+=(--expect-asset "$name"); done
 python3 "$PUBLISH_TOOLING/ci/finalize-release.py" publish \
   --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --release-id "$RELEASE_ID" \

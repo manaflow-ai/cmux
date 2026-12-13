@@ -217,6 +217,13 @@ def hidden_in_base(root: str, ref: str, path: str) -> int:
     return max(0, len(matching_lines(text)) - len(matching_lines(text[:cut.start()] if cut else text)))
 
 
+def note(msg: str) -> None:
+    """A judgment that passes (a carried or recorded row): an Actions notice under GITHUB_ACTIONS, so
+    scripts/ci/new_red_only.sh, which drops `::notice` lines, never reads it as a failure the base lacks
+    (#75167: a split's carry note was the one "new" line against a base red for other reasons)."""
+    print(f"::notice title=check-spawn-owner::{msg}" if os.environ.get("GITHUB_ACTIONS") else msg)
+
+
 def judge_against_base(rows: dict[str, int], base: dict[str, int] | None, ref: str,
                        moved: dict[str, str] | None = None, root: str = ".") -> int:
     """1 when the baseline has a row above the base's copy, or one the base had not (a new file's
@@ -235,17 +242,17 @@ def judge_against_base(rows: dict[str, int], base: dict[str, int] | None, ref: s
         moved_from = moved.get(path)
         if base_count is None and moved_from in base and moved_from not in rows:
             base_count = base[moved_from]
-            print(f"check-spawn-owner: {BASELINE} carries {moved_from} -> {path} at {count} "
+            note(f"check-spawn-owner: {BASELINE} carries {moved_from} -> {path} at {count} "
                   f"(base {ref}: {base_count})")
         elif base_count is None and left.get(moved_from, 0) > 0:
             base_count = min(count, left[moved_from])
             left[moved_from] -= base_count
-            print(f"check-spawn-owner: {BASELINE} carries {base_count} of {moved_from}'s base row "
+            note(f"check-spawn-owner: {BASELINE} carries {base_count} of {moved_from}'s base row "
                   f"{base[moved_from]} -> {path} (split; {moved_from} now {rows[moved_from]})")
         if count > (base_count or 0) and count <= (base_count or 0) + hidden_in_base(root, ref, path):
             # Debt the base's own file already held, which the old reading missed (a mid-file inline test
             # module hid everything after it): recorded, not added.
-            print(f"check-spawn-owner: {BASELINE} records {path} at {count}: the old reading missed that "
+            note(f"check-spawn-owner: {BASELINE} records {path} at {count}: the old reading missed that "
                   f"many in {ref}'s own copy (base row {(base_count or 0)})")
         elif count > (base_count or 0):
             status = 1

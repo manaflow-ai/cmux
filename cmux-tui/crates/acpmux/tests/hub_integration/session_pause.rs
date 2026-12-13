@@ -1,7 +1,7 @@
 //! Pause and resume on request (`hub/pause.rs`): `_acpmux/pause` (`acpmux session pause`) ends an
 //! idle session's agent now and `_acpmux/wake` (`acpmux session wake`) or its next prompt starts it
 //! again on the same conversation. Leo (2026-11-03): "i think acpmux ought to be like ultra
-//! conducive to pause/resume. we can absolutely own the fuck out of that layer".
+//! conducive to pause/resume. we can absolutely really own that layer".
 //!
 //! The rig is `session_hibernate.rs`'s: the fake harness under a shell that records its own pid and
 //! its stand-in MCP server's. With Codex's own store (`rig_with_store`), the agent's conversation

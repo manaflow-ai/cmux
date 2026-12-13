@@ -50,10 +50,12 @@ fn a_levels_theme_goes_through_its_theme_action() {
         apply("window", Some("space.setTheme"), &[])
     );
     assert_eq!(appearance(ask("pane", Some("theme"), true)), apply("pane", None, &["theme"]));
+    // A tab has no theme of its own (Lawrence, 2026-12-07: only App Theme and Workspace Theme).
     assert_eq!(
-        appearance(ask("tab", Some("theme"), false)),
-        apply("tab", Some("terminal.clearTheme"), &[])
+        appearance(ask("tab", Some("theme"), true)),
+        Appearance::Refused { refusal: AppearanceRefusal::NotAtLevel }
     );
+    assert_eq!(appearance(ask("tab", Some("theme"), false)), apply("tab", None, &[]));
 }
 
 #[test]
@@ -87,7 +89,7 @@ fn a_reset_skips_a_property_not_set_at_the_level() {
 fn theme_actions_per_level() {
     assert_eq!(theme_action("window", true), Some("space.setTheme"));
     assert_eq!(theme_action("workspace", false), Some("workspace.clearTheme"));
-    assert_eq!(theme_action("tab", true), Some("terminal.setTheme"));
+    assert_eq!(theme_action("tab", true), None);
     assert_eq!(theme_action("pane", true), None);
 }
 

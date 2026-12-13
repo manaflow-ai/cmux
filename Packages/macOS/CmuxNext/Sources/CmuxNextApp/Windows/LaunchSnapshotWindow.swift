@@ -24,6 +24,7 @@ struct LaunchSnapshotWindow {
     }
 
     private func showSaved(_ document: WindowStateDocument) -> Bool {
+        manager.spaceInstances.load(document.spaceInstances) // the space bar's first frame lists only this window's instance
         let saved = WindowRegistry(records: document.windows)
         guard let front = saved.frontOpen(where: manager.hasMirroredWorkspace),
               let record = document.windows.first(where: { $0.id == front }), let window = saved.window(front) else { return false }

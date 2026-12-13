@@ -2,12 +2,13 @@
 import CmuxAgentQuestion
 import CmuxMobileAgentChat
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxSpinner
 import SwiftUI
 import UIKit
 
-/// Under the chat header: Try Again for a failed turn, why Chief is
-/// unavailable, or the Mac away.
+/// Under the chat header: the Mac away. A failed turn is the app's top toast
+/// (``ChiefFailureToast``), and why Chief is unavailable the root's toast.
 struct ChiefQuestionBar: View {
     let session: ChiefSession
     /// The bar grew, shrank or went away: its UIKit host lays it out again.
@@ -72,49 +73,16 @@ struct ChiefQuestionBar: View {
     /// What changes the bar's height: what it shows.
     private var layoutKey: String {
         switch shown {
-        case .failure(let id, _)?: id
         case .macAway(let reason)?: "away\u{0}" + reason
         case .unavailable?, nil: ""
         }
     }
 
     @ViewBuilder private var content: some View {
-        if case .failure(_, let failure)? = shown {
-            failureBar(failure)
-        } else if case .macAway(let reason)? = shown {
+        if case .macAway(let reason)? = shown, CloudGate.enabled {
+            // Ask Cloud Chief: no Cloud on the iPhone for now (CloudGate).
             macAwayBar(reason: reason)
         }
-    }
-
-    /// Chief's newest turn failed: the reason in plain words and Try Again,
-    /// which sends the message it was answering again.
-    private func failureBar(_ failure: ChiefTurnFailure) -> some View {
-        // retry-prompt-ok: re-sends the person's last message to Chief (a new turn, its cost and effects); only they choose it
-        Button { session.retryFailedTurn() } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.bubble.fill").font(.body).foregroundStyle(CmuxMobileTheme.standard.colors.needsYou.color)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(failure.barTitle).font(.footnote.weight(.semibold))
-                    Text("Send your last message again.").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                }
-                Spacer(minLength: 4)
-                // retry-prompt-ok: re-sends the person's message (a new turn, with cost)
-                Text("Try Again").font(.footnote.weight(.semibold))
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-            .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20, style: .continuous))
-        }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .buttonStyle(.cmuxPressFill)
-        .padding(.horizontal, 16)
-        .accessibilityIdentifier("chief.failure.bar")
-        .accessibilityHint("Sends your last message to Chief again")
-        .opacity(visible ? 1 : 0)
-        .allowsHitTesting(visible)
     }
 
     /// The Mac is away: Chief reads its cloud copy, so what is sent waits

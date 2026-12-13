@@ -33,12 +33,12 @@ class DiagArms(unittest.TestCase):
         self.assertEqual(load().DIAG_ARMS, [])
 
     def test_arm_spec_parses(self):
-        bench = load("--diag-arm=fence0:CMUX_CEF_RESIZE_FENCE=0", "--diag-arm=both:A=1;B=2")
-        self.assertEqual(bench.DIAG_ARMS, [("fence0", {"CMUX_CEF_RESIZE_FENCE": "0"}), ("both", {"A": "1", "B": "2"})])
+        bench = load("--diag-arm=fence1:CMUX_CEF_RESIZE_FENCE=1", "--diag-arm=both:A=1;B=2")
+        self.assertEqual(bench.DIAG_ARMS, [("fence1", {"CMUX_CEF_RESIZE_FENCE": "1"}), ("both", {"A": "1", "B": "2"})])
         self.assertEqual(bench.DIAG_TRANSITIONS, ["close_right", "close_down", "bottom_close"])
 
     def test_bad_specs_refuse(self):
-        for spec in ("fence0", "control:A=1", "x y:A=1", "f:=1"):
+        for spec in ("fence1", "control:A=1", "x y:A=1", "f:=1"):
             with self.assertRaises(SystemExit, msg=spec):
                 load(f"--diag-arm={spec}")
         with self.assertRaises(SystemExit):
@@ -47,7 +47,7 @@ class DiagArms(unittest.TestCase):
             load("--diag-arm=f:A=1", "--diag-transitions=close_sideways")
 
     def test_arms_measure_apart_from_the_matrix(self):
-        bench = load("--diag-arm=fence0:CMUX_CEF_RESIZE_FENCE=0", "--diag-arm=broken:X=1", "--rounds=1")
+        bench = load("--diag-arm=fence1:CMUX_CEF_RESIZE_FENCE=1", "--diag-arm=broken:X=1", "--rounds=1")
         launched, closed = [], []
 
         class FakeRun:
@@ -76,22 +76,22 @@ class DiagArms(unittest.TestCase):
         results = {"raw": {"s1-empty-w1": {}}, "errors": {}}
         bench.run_diag_arms(results, {"BASE": "1"})
         arms = results["diagnostic_arms"]["arms"]
-        self.assertEqual(list(arms), ["control", "fence0", "broken"])
-        self.assertEqual(launched, [{"BASE": "1"}, {"BASE": "1", "CMUX_CEF_RESIZE_FENCE": "0"}, {"BASE": "1", "X": "1"}])
+        self.assertEqual(list(arms), ["control", "fence1", "broken"])
+        self.assertEqual(launched, [{"BASE": "1"}, {"BASE": "1", "CMUX_CEF_RESIZE_FENCE": "1"}, {"BASE": "1", "X": "1"}])
         self.assertEqual(len(closed), 3)  # every arm's app ends, the failed one too
-        self.assertEqual(arms["fence0"]["cells"], {"s9-browser-w10": {"close_right": {"rounds": 1}}})
+        self.assertEqual(arms["fence1"]["cells"], {"s9-browser-w10": {"close_right": {"rounds": 1}}})
         self.assertIn("no window", arms["broken"]["errors"]["arm"])
         self.assertEqual(results["raw"], {"s1-empty-w1": {}})  # the matrix's rows are untouched
         self.assertEqual(results["errors"], {})
         self.assertEqual(bench.WANTED, wanted)
 
     def test_an_arm_names_its_own_cell(self):
-        bench = load("--diag-arm=fence0:CMUX_CEF_RESIZE_FENCE=0",
+        bench = load("--diag-arm=fence1:CMUX_CEF_RESIZE_FENCE=1",
                      "--diag-arm=keep@s9-browser-w30/divider_drag:CMUX_CEF_DRAG_KEEP_ATTACHED=1", "--rounds=1")
         self.assertEqual(bench.DIAG_ARMS[1], ("keep", {"CMUX_CEF_DRAG_KEEP_ATTACHED": "1"}))
         groups = bench.diag_groups()
         self.assertEqual([(cell, moves, control, [n for n, _ in arms]) for cell, moves, control, arms in groups], [
-            ("s9-browser-w10", ["close_right", "close_down", "bottom_close"], "control", ["fence0"]),
+            ("s9-browser-w10", ["close_right", "close_down", "bottom_close"], "control", ["fence1"]),
             ("s9-browser-w30", ["divider_drag"], "control@s9-browser-w30", ["keep"])])
         seen = []
 
@@ -113,7 +113,7 @@ class DiagArms(unittest.TestCase):
         bench.ssm = types.SimpleNamespace(summarize=lambda rows: {"rounds": len(rows)})
         results = {"raw": {}, "errors": {}}
         bench.run_diag_arms(results, {})
-        self.assertEqual(list(results["diagnostic_arms"]["arms"]), ["control", "fence0", "control@s9-browser-w30", "keep"])
+        self.assertEqual(list(results["diagnostic_arms"]["arms"]), ["control", "fence1", "control@s9-browser-w30", "keep"])
         self.assertEqual(seen[3], ("s9-browser-w30", ["divider_drag"], {"CMUX_CEF_DRAG_KEEP_ATTACHED": "1"}))
         self.assertEqual(results["diagnostic_arms"]["arms"]["keep"]["cell"], "s9-browser-w30")
 

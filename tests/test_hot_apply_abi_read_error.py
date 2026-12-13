@@ -11,6 +11,8 @@ failure); None stays for a tree that has no web-abi.json.
 """
 from __future__ import annotations
 
+import os
+import sys
 import importlib.util
 import shutil
 import subprocess
@@ -19,15 +21,32 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def load(name: str, file: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts/cmux-next" / file)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # By name, never by path: one module object per file, whichever test loads it first
+    # (tests/test_script_module_loads.py).
+    script = os.fspath(ROOT / "scripts/cmux-next" / file)
+    sys.path.insert(0, os.path.dirname(script))
+    name = os.path.basename(script)[:-3]
+    if "-" not in name:
+        return importlib.import_module(name)
+    canon = name.replace("-", "_")  # a hyphenated script has no import name: one canonical one
+    if canon not in sys.modules:
+        spec = importlib.util.spec_from_file_location(canon, script)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[canon] = module
+        spec.loader.exec_module(module)
+    return sys.modules[canon]
 
 
 ha = load("hot_apply_abi_read_error", "hot-apply.py")

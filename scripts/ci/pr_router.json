@@ -72,8 +72,12 @@
     "Packages/**",
     "vendor/stack-auth-swift-sdk-prerelease/**",
     "cmux-next-ios/CmuxMobileKit/**",
+    "cmux-next-ios/App/**",
+    "cmux-next-ios/NotificationContent/**",
+    "cmux-next-ios/NotificationService/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+    "cmux-next-ios/contract/telemetry/connection_window.json",
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
@@ -113,8 +117,12 @@
     "Packages/macOS/CmuxNext/Tests/CmuxNextTerminalGeometryTests/**",
     "vendor/stack-auth-swift-sdk-prerelease/**",
     "cmux-next-ios/CmuxMobileKit/**",
+    "cmux-next-ios/App/**",
+    "cmux-next-ios/NotificationContent/**",
+    "cmux-next-ios/NotificationService/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+    "cmux-next-ios/contract/telemetry/connection_window.json",
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
@@ -136,7 +144,7 @@
     "cmux-tui/Cargo.lock",
     ".github/workflows/swift-linux-packages.yml"
    ],
-   "affects_why": "Every package it tests (scripts/ci/swift-linux-packages.txt and the matrix's shared, mobile-core and stack-auth groups) lives under Packages/Shared, Packages/iOS or vendor/stack-auth-swift-sdk-prerelease, and their local path dependencies stay inside Packages/Shared (none reaches Packages/macOS, 2026-11-21), except CmuxNext's Linux shape: the targets of linuxTargetNames and their tests, and CCmuxAppFFI, which it links as libcmux_app_ffi.a built from the cmux-tui crates by scripts/ci/app_ffi_linux.py over build-app-ffi.sh's headers (2026-11-26); package-test-lane.sh sources swift-test-debug-info.sh and swiftpm-binary-module-guard.sh. The ios-kit group tests cmux-next-ios/CmuxMobileKit (its only path dependency outside the kit is Packages/Shared/CMUXAuthCore). Last 300 merges: the old filter started it on 96, this on 9. The ios-kit group also reads the connection contract fixture (rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json, cmux-next-ios/contract/README.md): a Rust change to it must run the Swift side. Every file outside the kit its listed test targets read (the Rust fixtures, schemas/deeplinks, schemas/notice-timing, design/icons/source, verify/agent-cli-hybrid) is in EXTRA_INPUTS of scripts/ci/swift_linux_reach.py, which routes it to the ios-kit group and the kit's listed row; before 11-27 the planner sent the fixture to no group, so the Swift side never ran on a Rust-only change (tests/test_swift_linux_reach.py finds every such read)."
+   "affects_why": "Every package it tests (scripts/ci/swift-linux-packages.txt and the matrix's shared, mobile-core and stack-auth groups) lives under Packages/Shared, Packages/iOS or vendor/stack-auth-swift-sdk-prerelease, and their local path dependencies stay inside Packages/Shared (none reaches Packages/macOS, 2026-11-21), except CmuxNext's Linux shape: the targets of linuxTargetNames and their tests, and CCmuxAppFFI, which it links as libcmux_app_ffi.a built from the cmux-tui crates by scripts/ci/app_ffi_linux.py over build-app-ffi.sh's headers (2026-11-26); package-test-lane.sh sources swift-test-debug-info.sh and swiftpm-binary-module-guard.sh. The ios-kit group tests cmux-next-ios/CmuxMobileKit (its only path dependency outside the kit is Packages/Shared/CMUXAuthCore). Last 300 merges: the old filter started it on 96, this on 9. The ios-kit group also reads the connection contract fixture (rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json, cmux-next-ios/contract/README.md): a Rust change to it must run the Swift side. CmuxSpinner's NoSystemSpinnerTests scans the app's sources (cmux-next-ios/App, CmuxMobileKit, NotificationContent, NotificationService, Packages/Shared, Packages/iOS) for a system spinner, so those reach its row (EXTRA_INPUTS); #74353 added one in the kit and ran only the kit row (2026-12-04). Every file outside the kit its listed test targets read (the Rust fixtures, schemas/deeplinks, schemas/notice-timing, design/icons/source, verify/agent-cli-hybrid) is in EXTRA_INPUTS of scripts/ci/swift_linux_reach.py, which routes it to the ios-kit group and the kit's listed row; before 11-27 the planner sent the fixture to no group, so the Swift side never ran on a Rust-only change (tests/test_swift_linux_reach.py finds every such read)."
   },
   "pr-pipeline.yml": {
    "types": [
@@ -207,6 +215,8 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFIFFILinux/**",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkFFILinuxTests/**",
     ".github/workflows/ios-link-ffi-linux.yml",
+    "scripts/ci/ios_link_ffi_inputs_key.py",
+    "cmux-tui/crates/cmux-action-catalog/**",
     "cmux-tui/crates/cmux-agent-pane-policy/**",
     "cmux-tui/crates/cmux-auto-session/**",
     "cmux-tui/crates/cmux-braid-carrier/**",
@@ -221,10 +231,14 @@
     "cmux-tui/crates/cmux-composer-send/**",
     "cmux-tui/crates/cmux-egress/**",
     "cmux-tui/crates/cmux-felt/**",
+    "cmux-tui/crates/cmux-focus-core/**",
     "cmux-tui/crates/cmux-follow-cam/**",
+    "cmux-tui/crates/cmux-layout-reducer/**",
     "cmux-tui/crates/cmux-local-url/**",
     "cmux-tui/crates/cmux-mobile-core/**",
     "cmux-tui/crates/cmux-mobile-last-place/**",
+    "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+    "cmux-tui/crates/cmux-motion/**",
     "cmux-tui/crates/cmux-process/**",
     "cmux-tui/crates/cmux-proxy/**",
     "cmux-tui/crates/cmux-rd-core/**",
@@ -264,6 +278,7 @@
     "cmux-next-ios/rust/crates/cmux-mobile-auto/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link/**",
     "cmux-next-ios/rust/crates/cmux-mobile-tailnet/**",
+    "cmux-tui/crates/cmux-action-catalog/**",
     "cmux-tui/crates/cmux-agent-pane-policy/**",
     "cmux-tui/crates/cmux-auto-session/**",
     "cmux-tui/crates/cmux-braid-carrier/**",
@@ -278,10 +293,14 @@
     "cmux-tui/crates/cmux-composer-send/**",
     "cmux-tui/crates/cmux-egress/**",
     "cmux-tui/crates/cmux-felt/**",
+    "cmux-tui/crates/cmux-focus-core/**",
     "cmux-tui/crates/cmux-follow-cam/**",
+    "cmux-tui/crates/cmux-layout-reducer/**",
     "cmux-tui/crates/cmux-local-url/**",
     "cmux-tui/crates/cmux-mobile-core/**",
     "cmux-tui/crates/cmux-mobile-last-place/**",
+    "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+    "cmux-tui/crates/cmux-motion/**",
     "cmux-tui/crates/cmux-process/**",
     "cmux-tui/crates/cmux-proxy/**",
     "cmux-tui/crates/cmux-rd-core/**",
@@ -311,6 +330,53 @@
    "land_affected": true,
    "land_affected_why": "uniffi folds every exported item's doc comment into its checksum, so any edit to the FFI crate, even a comment, needs the binding regenerated, and only this job regenerates it and diffs it against the checked-in CmuxMobileLinkFFI.swift. Before this, the affected landing tier routed it off (the hourly full tier ran it after the merge): cmux#62170 changed a doc comment in pane_filter.rs and hand-edited the binding, its router run 46093023059 skipped this job, and Swift to Rust FFI on Linux, the Mac FFI seed and the iOS verdict seed stayed red on feat-cmux-next until cmux#64446 regenerated it. It starts only when a changed file is in `affects` (the crate, the binding, the build script, the kit manifest), so a stale binding is red on the PR it came from."
   },
+  "ios-source-scanners-linux.yml": {
+   "draft": true,
+   "draft_why": "Every pull request head that touches the iPhone app, draft or ready, not only the land tier: the scanners take about a minute on one Linux runner, and #74050 merged banned copy because CmuxMobileKit's tests run only after the merge (#72470). Without draft a ready head before land is on the cheap tier and this would start only at land.",
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "cmux-next-ios/**",
+    ".github/workflows/ios-source-scanners-linux.yml"
+   ],
+   "paths_why": "The scanners read the kit's Sources and the app target (cmux-next-ios/CmuxMobileKit/Sources, cmux-next-ios/App) and live in cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests; the whole folder keeps the filter simple, a docs-only change skips it.",
+   "skip_docs_only": true
+  },
+  "nightly-sim.yml": {
+   "draft": true,
+   "draft_why": "Every pull request head that touches the nightly workflows or the scripts they start, draft or ready, as its own pull_request trigger started it before it joined the plan: the simulation takes seconds on one Linux runner and catches a NIGHTLY break on the pull request instead of the next NIGHTLY. Without draft a ready head before land is on the cheap tier and this would start only at land.",
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened"
+   ],
+   "paths": [
+    ".github/workflows/nightly.yml",
+    ".github/workflows/nightly-*.yml",
+    ".github/workflows/nightly-sim.yml",
+    ".github/workflows/cmux-tui-artifacts.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/cmux-next.yml",
+    ".github/workflows/private-names.yml",
+    ".github/workflows/pr-checks.yml",
+    ".github/workflows/pr-router.yml",
+    ".github/actions/**",
+    "scripts/ci/**",
+    "scripts/nightly-sim/**",
+    "tests/test_nightly_sim_scenarios.py",
+    "tests/test_nightly_timing.py",
+    "tests/test_verify_final_dmg_staple_modes.py",
+    ".github/workflows/ci-infra-overlay.yml",
+    "!scripts/nightly-sim/**/*.md",
+    "scripts/cmux-next/lib/origin-net.sh"
+   ],
+   "paths_why": "The filter nightly-sim.yml's own pull_request trigger had: nightly.yml and its sibling workflows, cmux-tui-artifacts.yml (the RC Intel dry run chain runs it), the workflows its expensive-graph gate (workflow_gate.py) simulates (ci.yml, cmux-next.yml, private-names.yml, pr-checks.yml, pr-router.yml), the actions and scripts/ci they start, the simulator and its tests, the cmux-infra overlay (cmux#79754 broke decide through it) and origin-net.sh; the simulator's README is prose.",
+   "skip_docs_only": true
+  },
   "cmux-next-compile-preflight.yml": {
    "types": [
     "opened",
@@ -323,6 +389,7 @@
     ".node-version",
     "webviews/**",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+    "cmux-tui/crates/cmux-github-refs/**",
     "schemas/**",
     "release-notes/next/**",
     "Resources/markdown-viewer/**",
@@ -336,7 +403,10 @@
     "clients/ts/**",
     "config/vite-plus/**",
     "web/data/**",
-    "web/services/upstreamError.ts"
+    "web/services/upstreamError.ts",
+    "cmux-tui/crates/cmux-github-refs",
+    "cmux-tui/crates/cmux-github-refs/**",
+    "cmux-tui/rust-toolchain.toml"
    ],
    "draft": true,
    "paths-ignore": [
@@ -352,6 +422,7 @@
     "!scripts/ci/pr_router.py",
     "!tests/test_ci_compile_preflight.py",
     "!tests/test_webviews_no_duplicate_import_names.py",
+    "!cmux-tui/crates/cmux-github-refs/**",
     "docs/**.md",
     "plans/**.md",
     ".github/workflows/**",
@@ -447,7 +518,15 @@
     "scripts/ci/toolchain-r2.sh",
     "scripts/cmux-next/build-screen-sharing-helper.sh",
     "scripts/cmux-next/build-optchat-chief.sh",
-    "scripts/cmux-next/build-mobile-host.sh"
+    "scripts/cmux-next/build-mobile-host.sh",
+    "scripts/ci/lib/compile-output-cache.sh",
+    "scripts/ci/lib/compile-output-execution.py",
+    "scripts/ci/timeout.sh",
+    "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
+    "schemas/chief-profile/**",
+    "schemas/settings/**",
+    "schemas/theme/**",
+    "schemas/transcript-look/**"
    ],
    "affects": [
     "Packages/**",
@@ -482,7 +561,15 @@
     "scripts/ci/toolchain-r2.sh",
     "scripts/cmux-next/build-screen-sharing-helper.sh",
     "scripts/cmux-next/build-optchat-chief.sh",
-    "scripts/cmux-next/build-mobile-host.sh"
+    "scripts/cmux-next/build-mobile-host.sh",
+    "scripts/ci/lib/compile-output-cache.sh",
+    "scripts/ci/lib/compile-output-execution.py",
+    "scripts/ci/timeout.sh",
+    "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
+    "schemas/chief-profile/**",
+    "schemas/settings/**",
+    "schemas/theme/**",
+    "schemas/transcript-look/**"
    ],
    "affects_why": "The Nightly's app compile reads the packages, vendored sources, resources, the Xcode project and the compile script with what it sources; the helpers read cmux-tui, cmux-next-ios/rust, Native/OptChat and DiffSidecar and the cargo config. nightly_pr_build.py route narrows it per build; nothing else changes what it builds."
   },
@@ -510,7 +597,9 @@
     ".github/workflows/transcript-replay-perf-report.yml"
    ],
    "affects_why": "webviews/bench/transcript-replay-ab.sh replays the long chat into the agent pane built from webviews/src/agent-session (and what it imports) at the merge base and the head, with the head's bench and its imports (browsers, godFixture, perfRow, replayLogs, stability, support/sharedBuilds, test/support foldFrameReport and paintedFrames); the duress reading runs scripts/measure/replay-under-load.sh and its bench; the summary is scripts/ci/transcript_replay_report.py. A change touching none of them moves no number in the report.",
-   "skip_docs_only": true
+   "skip_docs_only": true,
+   "post_merge_only": true,
+   "post_merge_only_why": "Report only (it never fails a pull request) and p50 5.3 min, p90 17.6 min on 88 PR runs in 7 days to 2026-12-09, so it held the PR wall for a number nobody gates on. It runs on the feat-cmux-next push for the same paths (its push trigger), comparing the pushed range's base with the tip. $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests again."
   },
   "cmux-next-motion-frames.yml": {
    "types": [
@@ -611,6 +700,7 @@
     "Packages/macOS/CmuxNext/Sources/**",
     "Prototypes/UiLayerHost/**",
     "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/ui-gallery-diff.py",
     "scripts/cmux-next/check-ui-shell-scenes.py",
     "scripts/cmux-next/ui-preview-worker.py",
     "tests/test_check_ui_shell_scenes.py",
@@ -620,10 +710,15 @@
     "Packages/macOS/CmuxNext/Sources/**",
     "Prototypes/UiLayerHost/**",
     "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/ui-gallery-diff.py",
     "scripts/cmux-next/check-ui-shell-scenes.py",
     "scripts/cmux-next/ui-preview-worker.py",
     "tests/test_check_ui_shell_scenes.py",
     ".github/workflows/cmux-next-ui-shells.yml"
+   ],
+   "land_affected": [
+    "Prototypes/UiLayerHost/**",
+    "scripts/ci/ui-shell-shoot.sh"
    ],
    "affects_why": "The UI shell hosts (Prototypes/UiLayerHost) link the CmuxNext UI modules and draw their scenes; a change to a CmuxNext source, the shell, its shoot script or the worker's scene tables can break a host build or a scene the tables name. A change touching none of them builds the same hosts.",
    "skip_docs_only": true
@@ -684,6 +779,8 @@
    "affects_why": "The walk launches the head's built app and reads the first-run setup card (CmuxNextOnboarding, the app's Onboarding service, the Home setup card and the Classic import prompt it hosts); the harness is the measure script, its Accessibility reader and side-instance.sh. A change elsewhere that breaks first run is still the nightly onboarding walk's to catch."
   },
   "first-run-decisions-check.yml": {
+   "draft": true,
+   "draft_why": "Every PR head that touches onboarding, draft or ready (goal first-run-one-screen: \"On every PR head that touches onboarding, run the first-run flow on a clean macOS VM\"). Without draft a feat-cmux-next head is on a cheap tier (draft, ready head before land, or landing on the affected tier) and the check only ran on the hourly full tier, so no PR got its count (cmux#70435: skipped in every router run). Cost: one ephemeral macOS VM for about 10 min, only when its paths are touched.",
    "types": [
     "opened",
     "synchronize",
@@ -734,6 +831,8 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
     "scripts/cmux-next/build-cef-shim.sh",
     "scripts/cmux-next/ensure-cef.sh",
+    "scripts/cmux-next/cef-cache-root.sh",
+    "scripts/cmux-next/cef_build_flags.py",
     "scripts/cmux-next/cef-manifest.json",
     "scripts/cmux-next/cef-shim-compile-step.sh",
     ".github/workflows/cmux-next-cef-shim-compile.yml"
@@ -743,11 +842,16 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
     "scripts/cmux-next/build-cef-shim.sh",
     "scripts/cmux-next/ensure-cef.sh",
+    "scripts/cmux-next/cef-cache-root.sh",
+    "scripts/cmux-next/cef_build_flags.py",
     "scripts/cmux-next/cef-manifest.json",
     "scripts/cmux-next/cef-shim-compile-step.sh",
     ".github/workflows/cmux-next-cef-shim-compile.yml"
    ],
-   "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check."
+   "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check.",
+   "gate_producer": true,
+   "land_affected": true,
+   "land_affected_why": "land-judge refuses a pull request that changes a shim input until `cef shim compile` (or the Xcode Release compile) passes at its head, and this callee is the only producer of that check on a pull request. Without land_affected the affected landing tier routed it off (\"landing on the affected tier: the full tier runs once an hour on feat-cmux-next's head\"), so no landing head ever got the check and every CEFShim pull request waited on compile_missing forever: cmux#73917 (CEFShim/src/frame_identifier.h, shim_browser.mm) was refused twice at 18e1d19b85e2, router run 47275611025 skipped this callee. It starts only when a changed file is in `affects`, one isolated fleet Mac step of a few minutes (the shim cache is content-addressed)."
   },
   "cmux-relay-bench.yml": {
    "types": [
@@ -765,6 +869,49 @@
     ".github/workflows/cmux-relay-bench.yml"
    ],
    "affects_why": "The relay's at-scale bench (relay::forward_bench::at_scale_budgets) builds cmux-relay alone; nothing else changes its per-frame cost.",
+   "skip_docs_only": true
+  },
+  "cloud-ops-served-by-platform.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "affects": [
+    "backend/catalog/cloud-operations.json",
+    "first-party-apps/cloud/cmux-app.v2.json",
+    "cmux-tui/crates/**/*.rs",
+    "scripts/ci/cloud_ops_served_by_platform.py",
+    "tests/test_cloud_ops_served_by_platform.py",
+    ".github/workflows/cloud-ops-served-by-platform.yml"
+   ],
+   "affects_why": "cloud_ops_served_by_platform.py reads the client's Cloud ops from the catalog, the cmux/cloud app manifest and hand-written op constants in cmux-tui Rust, and compares them with cmux-platform main; a change touching none of those inputs names no new op."
+  },
+  "cmux-next-guards.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review",
+    "labeled"
+   ],
+   "skip_docs_only": true,
+   "tier_why": "Every guards job runs only on a full-tier head (full-ci, the land handoff, or a base other than feat-cmux-next): on a cheap head all 21 skipped, so the router starts it only on the full tier and a cheap head creates one skipped caller entry instead of 21."
+  },
+  "cmux-rd-windows.yml": {
+   "draft": true,
+   "draft_why": "cmux-rd-windows-host-build.yml started on every pull request that touched cmux-rd-host, drafts included; folded into cmux-rd-windows.yml (CI v2 row 3), its `build` job keeps that.",
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened"
+   ],
+   "paths": [
+    "cmux-tui/crates/cmux-rd-host/**",
+    ".github/workflows/cmux-rd-windows.yml"
+   ],
+   "paths_why": "The Windows build compiles cmux-rd-host's own cargo workspace and nothing else; a docs-only change skips it.",
    "skip_docs_only": true
   }
  }

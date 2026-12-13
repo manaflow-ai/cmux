@@ -1,21 +1,40 @@
 use super::*;
 
+/// Whether a daemon started from a process in the cgroup `contents` names (`/proc/self/cgroup`)
+/// must get its own scope. A child stays in its starter's cgroup whatever its session: started
+/// from a chat's session scope it shared that chat's memory cap, and started from a unit's pass
+/// (a `Type=oneshot` timer) it shared the unit's `MemoryHigh` and its kill at the pass's end. A
+/// daemon a timer pass restarted (2026-12-12) kept that pass's 4 GB `MemoryHigh`: at 4.6 GB it sat
+/// in reclaim, `machine ls` hung past 20 s, and lane machines reaching their lane-gh broker
+/// through it read "no ping answer within 5 s" while the broker answered in 30 ms. So any cgroup
+/// under the user manager escapes, except the daemon's own service (systemd tracks its main pid
+/// there) and the manager's own `init.scope`.
 #[cfg(target_os = "linux")]
-fn cgroup_is_in_sessions_scope(contents: &str) -> bool {
+fn cgroup_needs_own_scope(contents: &str) -> bool {
     contents.lines().filter_map(|line| line.splitn(3, ':').nth(2)).any(|path| {
-        path.split('/').any(|component| component == crate::session_scope::SESSIONS_SLICE)
+        let components = || path.split('/').filter(|c| !c.is_empty());
+        if components().any(|c| c == crate::session_scope::SESSIONS_SLICE) {
+            return true;
+        }
+        let under_user_manager =
+            components().any(|c| c.starts_with("user@") && c.ends_with(".service"));
+        let leaf = components().next_back().unwrap_or("");
+        under_user_manager
+            && !(leaf.starts_with("user@") && leaf.ends_with(".service"))
+            && leaf != "acpmux.service"
+            && leaf != "init.scope"
     })
 }
 
 #[cfg(target_os = "linux")]
-fn daemon_started_in_session_scope() -> bool {
+fn daemon_needs_own_scope() -> bool {
     std::fs::read_to_string("/proc/self/cgroup")
-        .is_ok_and(|contents| cgroup_is_in_sessions_scope(&contents))
+        .is_ok_and(|contents| cgroup_needs_own_scope(&contents))
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn daemon_command(this: &crate::self_command::SelfCommand) -> cmux_process::Command {
-    if daemon_started_in_session_scope()
+    if daemon_needs_own_scope()
         && let Some(runner) = crate::session_scope::scope_runner()
         && crate::session_scope::can_make_scope(&runner)
     {
@@ -46,8 +65,7 @@ pub(super) fn daemon_command(this: &crate::self_command::SelfCommand) -> cmux_pr
 /// The starter chat's session marks a daemon never keeps (`spawn_detached`, the upgrade
 /// handover in `daemon/exe_swap.rs`).
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) const STARTER_SESSION_MARKS: [&str; 4] =
-    ["ACPMUX_SESSION_ID", "ACPMUX_SESSION_NAME", "ACPMUX_HOST_NONCE", "ACPMUX_BG_TASK"];
+pub(crate) use crate::starter_session_marks::STARTER_SESSION_MARKS;
 
 /// Name the binary a start runs and why, in the daemon log the new daemon writes to and in this
 /// command's own log, so a daemon that came back from an unexpected build says who chose it.
@@ -87,22 +105,40 @@ pub(super) fn hand_key(mut link: std::os::unix::net::UnixStream, key: &str) {
 
 #[cfg(all(test, acpmux_tests_rest, target_os = "linux"))]
 mod scope_tests {
-    use super::cgroup_is_in_sessions_scope;
+    use super::cgroup_needs_own_scope;
 
     #[test]
     fn daemon_scope_escape_matches_only_an_exact_session_slice_component() {
-        assert!(cgroup_is_in_sessions_scope(
+        assert!(cgroup_needs_own_scope(
             "0::/user.slice/user-1000.slice/user@1000.service/acpmuxsessions.slice/run-a.scope\n"
         ));
-        assert!(!cgroup_is_in_sessions_scope(
-            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-a.scope\n"
-        ));
-        assert!(!cgroup_is_in_sessions_scope(
+        assert!(!cgroup_needs_own_scope(
             "0::/user.slice/acpmuxsessions.slice.backup/run-a.scope\n"
         ));
-        assert!(cgroup_is_in_sessions_scope(
+        assert!(cgroup_needs_own_scope(
             "1:name=systemd:/user.slice/acpmuxsessions.slice/run-a.scope\n"
         ));
+    }
+
+    /// 2026-12-12: a daemon a timer pass restarted kept the pass's MemoryHigh.
+    #[test]
+    fn a_daemon_started_from_any_user_unit_gets_its_own_scope() {
+        let unit = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/";
+        assert!(cgroup_needs_own_scope(&format!("{unit}sync.service\n")));
+        assert!(cgroup_needs_own_scope(&format!("{unit}run-a.scope\n")));
+        assert!(cgroup_needs_own_scope(&format!("{unit}app-cmux-1.scope\n")));
+    }
+
+    #[test]
+    fn the_daemons_own_service_and_cgroups_outside_the_user_manager_stay() {
+        let app = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/";
+        assert!(!cgroup_needs_own_scope(&format!("{app}acpmux.service\n")));
+        assert!(!cgroup_needs_own_scope(
+            "0::/user.slice/user-1000.slice/user@1000.service/init.scope\n"
+        ));
+        assert!(!cgroup_needs_own_scope("0::/user.slice/user-1000.slice/user@1000.service\n"));
+        assert!(!cgroup_needs_own_scope("0::/user.slice/user-1001.slice/session-30554.scope\n"));
+        assert!(!cgroup_needs_own_scope("0::/\n"));
     }
 }
 
@@ -160,7 +196,7 @@ pub(super) fn spawn_detached(
     // override that its own environment would not reproduce, absolute: it changes into
     // its home before it binds (`login_placement::daemon_env`).
     let cwd = std::env::current_dir().context("this command's folder")?;
-    let socket = std::env::var_os("ACPMUX_SOCKET");
+    let socket = crate::config::env_path("ACPMUX_SOCKET");
     cmd.env_remove("ACPMUX_SOCKET");
     // A daemon a command starts has no owner app: only the app's launcher names one
     // (`daemon/owner_exit.rs`), so a CLI run from an agent or a harness never ties the new daemon

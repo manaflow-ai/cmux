@@ -4,7 +4,8 @@
 // The live line's action word ("Writing", "Using repo", "Running") reads in the line's own muted
 // tone, never brighter than the words after it (Leo, 2026-11-07: "The, like, white text, the verb,
 // or whatever the ing verb, why is it white? ... don't make it white"). The same holds for a
-// permission ask's verb ("Run" before its command), which sat in full ink over its quieter row.
+// permission ask's verb ("Run" before its command), which sat in full ink over its quieter row; since
+// Unified C2 it is the card title's own words.
 // Takes back #33241's full-ink lead. Measured in real Chromium on the shipped gallery stages, with
 // the motion on (the shimmer's dim base) and off (the plain muted line).
 //
@@ -80,9 +81,11 @@ await requireBrowserLane("live-line-lead-tone-browser.test.ts", async () => {
         });
     });
 
-  test("a permission ask's verb reads in its row's tone", async () => {
+  // Unified C2: the ask's verb is part of its card's title (permissions/AskCard.tsx `AskTitle`), drawn in
+  // the title's own tone, never a brighter span of its own.
+  test("a permission ask's title words read in its title's tone", async () => {
     const page = await open("agent-pane.permission-panel", "pending", "reduce");
-    const found = await pairs(page, ".acpmux-ask-verb");
+    const found = await pairs(page, ".acpmux-ask-title-text");
     await page.close();
     expect(found.length).toBeGreaterThan(0);
     for (const pair of found)

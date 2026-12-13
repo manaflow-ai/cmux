@@ -83,8 +83,11 @@ test("only the allowlist survives: no handler, style, class, id, form, frame or 
   expect(out).not.toContain("<form");
   expect(out).not.toContain("<input");
   expect(out).toContain("<details><summary>More</summary>");
-  expect(out).toContain('<li data-task="done"><span class="gh-md-task" aria-hidden="true"></span> done</li>');
-  expect(out).toContain('<li data-task="open">');
+  // A task's box is the shared mark: checked with its check, open empty, both hidden from assistive tech.
+  expect(out).toMatch(
+    /<li data-task="done"><span class="gh-md-task is-checked cmux-markdown-checkbox" aria-hidden="true"><svg [^>]*>.*?<\/svg><\/span> done<\/li>/,
+  );
+  expect(out).toContain('<li data-task="open"><span class="gh-md-task cmux-markdown-checkbox" aria-hidden="true"></span> open</li>');
   expect(out).toContain("<kbd>⌘</kbd><sub>low</sub>🤖");
 });
 

@@ -269,6 +269,19 @@ removed phone and its own exit (cmux-next-ios/PROTOCOL.md, "Terminal size
 claims"). A Mac, TUI or desktop view that leaves never holds
 the grid.
 
+The Mac's person takes the grid back at once: input or a focus click (and
+Take over) in one of this Mac's own views of a terminal ends every phone's
+claim on it, whatever the policy, and ends a departed phone's hold. The phone
+stays attached and stops counting; its same-size lease refreshes do not bring
+the claim back. The phone's own input or focus, a new size (rotation) or a
+new claim after a release counts again. So a phone that keeps claiming a
+terminal its person left (a page the app still counts as shown) never pins
+the Mac's grid past the person's next key. Only a phone that lists
+`host-grid-view-v1` yields; an older one keeps its ceiling, since a wider
+grid would garble it. This is a daemon rule (`terminal_sizing/handheld_yield.rs`),
+like the agent layout hold: the engine sees the yielded view without a
+viewport, and the fixtures do not change.
+
 - The hold covers only the terminals the departed view showed; a disconnect
   ends the holds of the terminals it touched, not every hold.
 - A phone or tablet view that arrives with a size (the same phone back, or

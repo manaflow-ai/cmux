@@ -25,8 +25,7 @@ pub const CONTRACT_VERSION: u64 = 1;
 /// The committed contract (`phone-api.json`), built from the protocol IRs by [`lower::build`].
 pub const PHONE_API_JSON: &str = include_str!("../phone-api.json");
 
-/// Fields every daemon line carries that are not part of a command's request
-/// (hostd `policy::ENVELOPE_FIELDS`).
+/// Fields every daemon line carries that are not part of a command's request.
 pub const ENVELOPE_FIELDS: &[&str] = &["id", "cmd", "_meta"];
 
 static CONTRACT_DOC: LazyLock<Contract> =

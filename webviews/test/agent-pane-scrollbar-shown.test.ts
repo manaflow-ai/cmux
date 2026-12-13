@@ -1,7 +1,7 @@
 // cmux-web-test-timeout: 300
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
-// The agent chat transcript keeps its scrollbar (Leo 2026-10-21: "WHY DOES THE FUCKING SCROLLBAR IN
-// THE CHAT AREA KEEP FUCKING HIDING ITSELF ... SCROLLBAR IT SHOULD FUCKING SHOW", and "the scrollbar
+// The agent chat transcript keeps its scrollbar (Leo 2026-10-21: "Why does the scrollbar in
+// the chat area keep hiding itself ... Scrollbar it should show", and "the scrollbar
 // keeps flashing way too much whenever sending off new chats"). The transcript is a shown scroller
 // (scrollers.ts SHOWN_SCROLLER_ATTRIBUTE): a thin thumb on no track that stays drawn while the chat
 // overflows, at rest, after a scroll, and while a new turn comes in and the view follows it, with a
