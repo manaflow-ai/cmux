@@ -60,6 +60,13 @@ struct WorkspacePicker: View {
                 }
                 .accessibilityIdentifier("move-to.\(workspace.id)")
             }
+            .overlay {
+                // The last other workspace closed while the sheet was open.
+                if workspaces.isEmpty {
+                    ContentUnavailableView("No Other Workspaces", systemImage: "rectangle.stack",
+                                           description: Text("Open another workspace on this Mac to move tabs to it."))
+                }
+            }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

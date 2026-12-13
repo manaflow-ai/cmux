@@ -18,7 +18,7 @@ import Testing
 /// made while that page has not drawn.
 ///
 /// No test polls: each waits for the pool's own events (a page was made, the refill's counts changed). A limit on
-/// the wall clock only ends a test that fails. The refill's 250 ms and its frame are the app's own.
+/// the wall clock only ends a test that fails. The refill's waits and its frame are the app's own.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"),
                   .closesItsWindows)
 struct ChatSpareRefillTests {

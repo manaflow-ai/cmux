@@ -183,6 +183,11 @@ impl PlacedPort {
                 permission_id,
                 request,
             }],
+            AgentEvent::BackgroundTurn { session_id, state }
+                if self.placed.contains(&session_id) =>
+            {
+                vec![AgentEvent::BackgroundTurn { session_id, state }]
+            }
             _ => Vec::new(),
         }
     }
@@ -208,11 +213,28 @@ impl AgentPort for PlacedPort {
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         self.port(session).events(session, after)
     }
+    fn daemon(&self) -> Option<String> {
+        self.home.daemon()
+    }
+    fn session_on(&self, daemon: &str, id: &str) -> Result<Option<SessionSummary>, String> {
+        self.home.session_on(daemon, id)
+    }
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        self.home.events_on(daemon, session, after)
+    }
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.port(session).end_session(session)
     }
     fn find(&self, name: &str) -> Result<Option<String>, String> {
         self.home.find(name)
+    }
+    fn session_names(&self) -> Result<Vec<String>, String> {
+        self.home.session_names()
     }
     fn session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         self.port(id).session(id)
@@ -226,6 +248,12 @@ impl AgentPort for PlacedPort {
     fn remove_queued(&self, session: &str, prompt_id: &str) -> Result<bool, String> {
         self.port(session).remove_queued(session, prompt_id)
     }
+    fn withdraw_steer(&self, session: &str, prompt_id: &str) -> Result<bool, String> {
+        self.port(session).withdraw_steer(session, prompt_id)
+    }
+    fn background_work(&self, session: &str) -> Result<bool, String> {
+        self.port(session).background_work(session)
+    }
     fn set_mode(&self, session: &str, mode: &str) -> Result<(), String> {
         self.port(session).set_mode(session, mode)
     }
@@ -234,6 +262,9 @@ impl AgentPort for PlacedPort {
     }
     fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
         self.home.offered_models(harness)
+    }
+    fn default_model(&self, harness: &str) -> Option<String> {
+        self.home.default_model(harness)
     }
     fn harness_catalog(&self) -> Result<Value, String> {
         self.home.harness_catalog()

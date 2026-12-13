@@ -21,6 +21,7 @@ import {
   tokenContrast,
 } from "../../../theme/tokenTuning";
 import { t } from "../strings";
+import { rangeDrag } from "../../../ui/rangeRelease";
 
 const NAMED: ThemeEditToken[] = ["background", "foreground", "cursor", "selection", "accent"];
 
@@ -299,6 +300,8 @@ function Slider({
       <span className="token-tuner-slider-label">{label}</span>
       <input
         type="range"
+        // Ends a drag whose release the page never hears (rangeRelease.ts).
+        {...rangeDrag()}
         aria-label={label}
         min={0}
         max={max}

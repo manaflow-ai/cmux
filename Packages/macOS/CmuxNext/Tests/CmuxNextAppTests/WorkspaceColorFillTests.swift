@@ -39,16 +39,22 @@ struct WorkspaceColorFillTests {
         return result
     }
 
-    /// The default is classic's rail (Lawrence 2026-11-09, "red dot on left feels weird").
-    @Test func theSettingIsListedAndDefaultsToTheRail() throws {
+    /// The default is the glass tint (Lawrence 2026-12-05 picked it from the color styles in #75022); the rail stays
+    /// a choice, and the Settings row lists Glass Tint.
+    @Test func theSettingIsListedAndDefaultsToGlass() throws {
         let row = try #require(SettingsSchema.descriptor(for: ["workspaceColors", "indicatorStyle"]))
-        #expect(row.defaultValue == .string("leftRail"))
-        #expect(Self.preferences(nil).workspaceColorIndicator == .leftRail)
+        #expect(row.defaultValue == .string("glass"))
+        guard case .choice(let choices) = row.kind else { Issue.record("not a choice row"); return }
+        #expect(choices.first?.value == "glass" && choices.first?.titleKey == "settings.choice.workspaceColorGlass")
+        #expect(Self.preferences(nil).workspaceColorIndicator == .glass)
+        #expect(SidebarLayoutOptions().colorIndicator == .glass && SidebarModel(sections: []).colorIndicator == .glass,
+                "the sidebar's own fallbacks match the setting's default")
     }
 
     @Test func eachStyleParsesAndClassicsSolidFillReadsAsFill() {
         #expect(Self.preferences("fill").workspaceColorIndicator == .fill)
-        #expect(Self.preferences("leftRail").workspaceColorIndicator == .leftRail)
+        #expect(Self.preferences("glass").workspaceColorIndicator == .glass)
+        #expect(Self.preferences("leftRail").workspaceColorIndicator == .leftRail, "a chosen rail stays a rail")
         #expect(Self.preferences("solidFill").workspaceColorIndicator == .fill)
         for legacy in ["rail", "border", "wash", "lift", "typography", "washRail", "blueWashColorRail"] {
             let snapshot = CmuxConfigSnapshot.parse(.object(["workspaceColors": .object(["indicatorStyle": .string(legacy)])]),
@@ -58,7 +64,7 @@ struct WorkspaceColorFillTests {
         }
         let root: CmuxNextSettings.JSONValue = .object(["workspaceColors": .object(["indicatorStyle": .string("glow")])])
         let snapshot = CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: [])
-        #expect(snapshot.sidebarSections.workspaceColorIndicator == .leftRail, "a bad value keeps the default")
+        #expect(snapshot.sidebarSections.workspaceColorIndicator == .glass, "a bad value keeps the default")
         #expect(snapshot.diagnostics.contains { $0.path == "workspaceColors.indicatorStyle" })
     }
 
@@ -82,6 +88,24 @@ struct WorkspaceColorFillTests {
         hidden.showColors = false
         model.applyListPreferences(hidden)
         #expect(Self.contents(model)["loose"]?.rowColor == nil)
+    }
+
+    @Test func aPassingPullRequestTintsAnUncoloredWorkspaceGreen() {
+        var options = SidebarLayoutOptions()
+        options.colorIndicator = .fill
+        options.pullRequests = [WorkspaceID("ready"): SidebarPullRequestBadge(count: 1, status: .passing)]
+
+        let ready = SidebarWorkspace(id: WorkspaceID("ready"), title: "ready")
+        #expect(options.rowContent(ready, machine: nil).rowColor == .green)
+
+        var explicitlyColored = ready
+        explicitlyColored.color = .orange
+        #expect(options.rowContent(explicitlyColored, machine: nil).rowColor == .orange,
+                "an explicit workspace color remains authoritative")
+
+        options.pullRequests[ready.id] = SidebarPullRequestBadge(count: 1, status: .failing)
+        #expect(options.rowContent(ready, machine: nil).rowColor == nil,
+                "a failing pull request does not claim review readiness")
     }
 
     /// The row menu, the palette and `cmux workspace set-color --target` all end in `.setColor`: a
@@ -152,10 +176,43 @@ struct WorkspaceColorFillTests {
         [restWindow, plainWindow, selectedWindow].forEach { $0.closeAfterTest() }
     }
 
+    /// The glass row: a wash of the color over the row's own gray steps (so selection reads as on every row), stronger
+    /// at the top, a step stronger when selected; no bar, no swatch, and an uncolored row draws none.
+    @Test func aGlassRowTintsItsRowAndStepsUpWhenSelected() throws {
+        let colored = SidebarWorkspace(id: WorkspaceID("ws"), title: "PR ready", icon: .swatch(.blue), color: .blue)
+        let (rest, restWindow) = Self.rowView(colored, style: "glass")
+        let (selected, selectedWindow) = Self.rowView(colored, style: "glass", selected: true)
+        let (plain, plainWindow) = Self.rowView(SidebarWorkspace(id: WorkspaceID("p"), title: "plain"), style: "glass")
+        let wash = try #require(rest.glassLayer, "a colored glass row draws its wash")
+        #expect(wash.superlayer === rest.layer && wash.frame == rest.layer?.bounds)
+        #expect(rest.colorRail.isHidden, "the glass draws no bar")
+        #expect(rest.rowColor?.style == .glass)
+        #expect(plain.glassLayer == nil, "an uncolored row keeps the plain sidebar")
+        func alpha(_ view: WorkspaceRowView, _ stop: Int) throws -> CGFloat {
+            let colors = try #require(view.glassLayer?.colors as? [CGColor])
+            return colors[stop].alpha
+        }
+        #expect(try alpha(rest, 0) > alpha(rest, 2), "stronger at the lit top than at the bottom")
+        #expect(try alpha(selected, 1) > alpha(rest, 1), "selection steps the wash up")
+        let gray = WorkspaceRowView.badgeBackdrop(nil)
+        #expect(rest.badgeBackdropColor(nil) != gray, "the badge's ring takes the tint, not a gray halo")
+        #expect(plain.badgeBackdropColor(nil) == gray)
+        selected.runsIntoCard = true
+        selected.updateLayer()
+        #expect(selected.glassLayer?.isHidden == true, "a row that runs into the card (flush-goo) draws no wash across the join")
+        var options = SidebarLayoutOptions()
+        options.colorIndicator = .leftRail
+        rest.configure(colored, row: SidebarRow(key: .workspace(colored.id), y: 0, height: 28, section: .pinned, group: nil,
+                                                siblingIndex: 0, parentIndex: nil, isLastInGroup: false, isCollapsed: false,
+                                                childCount: 0, groupColor: nil, content: options.rowContent(colored, machine: nil)))
+        #expect(rest.glassLayer == nil, "a switch to the rail drops the wash")
+        [restWindow, selectedWindow, plainWindow].forEach { $0.closeAfterTest() }
+    }
+
     @Test func aLeftRailRowDrawsABarDownItsEdge() {
         let (view, window) = Self.rowView(SidebarWorkspace(id: WorkspaceID("ws"), title: "PR ready", icon: .swatch(.blue), color: .blue), style: "leftRail")
         #expect(!view.colorRail.isHidden && view.colorRail.superview === view)
-        #expect(view.colorRail.frame.width == WorkspaceRowView.colorRailWidth && view.colorRail.frame.height > 0)
+        #expect(view.colorRail.frame.width == WorkspaceRailLook.standard.barWidth && view.colorRail.frame.height > 0)
         #expect(!view.debugFill, "the rail style leaves the row unfilled")
         window.closeAfterTest()
     }

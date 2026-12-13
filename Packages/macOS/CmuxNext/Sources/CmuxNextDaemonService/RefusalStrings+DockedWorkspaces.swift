@@ -17,7 +17,8 @@ nonisolated extension RefusalStrings {
 
     /// Move Pane to Dock with no pane focused or named.
     public static var noPaneForDock: String {
-        text("handlers.refusal.noPaneForDock", "No pane is focused.")
+        // retry-prompt-ok: refuses the person's own dock command until they pick a tab (their choice, no button)
+        text("handlers.refusal.noPaneForDock", "Click a tab first, then try again.")
     }
 
     /// Move Pane to Dock on a pane that is in a dock already (or holds no tab).
@@ -38,5 +39,18 @@ nonisolated extension RefusalStrings {
     /// Show/Hide Chief while this window has no Home to show the Chief from (classic Home, or Home not ready).
     public static var chiefDockUnavailable: String {
         text("handlers.refusal.chiefDockUnavailable", "The Chief can't dock yet. Open Home first.")
+    }
+}
+
+// The Dock sidebar (cmux#74660): Toggle Right Dock (Cmd-Opt-B) seeds a new right dock from dock.json or classic's Dock.
+nonisolated extension RefusalStrings {
+    /// dock.json is there but does not load (bad JSON, a control with no id or command): says the Dock opened one terminal.
+    public static var dockConfigBroken: String {
+        text("handlers.refusal.dockConfigBroken", "dock.json has an error, so the Dock opened with one terminal.")
+    }
+
+    /// The name of the workspace Toggle Right Dock opens on an empty right edge (the Dock sidebar).
+    public static var dockWorkspaceName: String {
+        text("windowDock.dockWorkspaceName", "Dock")
     }
 }

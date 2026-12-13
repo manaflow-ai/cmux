@@ -37,6 +37,37 @@ impl HostLauncher {
     }
 }
 
+/// A root-owned file whose presence starts every new agent host with no_new_privs (agents without sudo; off
+/// unless an administrator creates it). The host, its harness and every tool under it then gain no
+/// privilege through a setuid binary, so a lane cannot `sudo` even where its user is a sudoer. It is read at each
+/// start: turning it on needs no daemon restart and leaves running sessions as they are. A file not owned by root is
+/// ignored, and a lane cannot write /etc.
+pub(crate) const AGENTS_NO_NEW_PRIVS_FLAG: &str = "/etc/acpmux/agents-no-new-privs";
+
+/// Whether `flag` turns no_new_privs on: a regular file owned by root (Linux only).
+pub(crate) fn agents_no_new_privs(flag: &std::path::Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(flag).is_ok_and(|m| m.is_file() && m.uid() == 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = flag;
+        false
+    }
+}
+
+/// prctl(PR_SET_NO_NEW_PRIVS): async-signal-safe, for a `pre_exec`.
+#[cfg(target_os = "linux")]
+pub(crate) fn set_no_new_privs() -> std::io::Result<()> {
+    // SAFETY: prctl with integer arguments touches no Rust state.
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Start a host for `spec` and return its record once the harness runs.
 ///
 /// The start has no time budget (P-AUSTIN B10). It ends on a signal from the
@@ -109,6 +140,7 @@ pub async fn spawn_with_fds(
         .context("dup the inherited descriptors")?;
     let inherit: Vec<std::os::fd::RawFd> =
         high.iter().map(std::os::fd::AsRawFd::as_raw_fd).collect();
+    let no_new_privs = agents_no_new_privs(std::path::Path::new(AGENTS_NO_NEW_PRIVS_FLAG));
     // SAFETY: setsid and dup2 are async-signal-safe and touch no Rust state. The host
     // leads its own session so it outlives the controller and its group.
     unsafe {
@@ -122,6 +154,12 @@ pub async fn spawn_with_fds(
                     return Err(std::io::Error::last_os_error());
                 }
             }
+            #[cfg(target_os = "linux")]
+            if no_new_privs {
+                set_no_new_privs()?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = no_new_privs;
             Ok(())
         });
     }
@@ -239,10 +277,12 @@ pub struct Adopted {
     pub host_build: String,
     pub incarnation: String,
     pub harness_pid: Option<u32>,
+    pub harness_start: Option<u64>,
     pub last_h: u64,
     pub acked_h: u64,
     pub max_out_id: i64,
     pub exited: Option<Option<i32>>,
+    pub launch_credential: super::LaunchCredential,
 }
 
 pub enum Connect {
@@ -275,6 +315,7 @@ type Queries = Arc<std::sync::Mutex<std::collections::HashMap<u64, oneshot::Send
 /// receipt: its lines wait here for its end, or for their request's answer (review 83).
 type Receipts = std::sync::Mutex<std::collections::HashMap<u64, (String, crate::agent::Fence)>>;
 
+// test-hook-allow: holds no hook; the daemon's runtime fences of sent lines, keyed by receipt, which no test replaces
 static RECEIPTS: std::sync::LazyLock<Receipts> = std::sync::LazyLock::new(Default::default);
 
 /// This daemon's next receipt: random high bits, so a receipt a previous daemon left in a
@@ -446,6 +487,9 @@ pub struct Link {
     detach_ack: Mutex<Option<oneshot::Receiver<()>>>,
     /// Set when the host closed the connection or another owner took over.
     pub closed: Arc<std::sync::atomic::AtomicBool>,
+    /// Set when this link's writer panicked (#54378): lines it took may never have reached the
+    /// host, so their requests get no answer from it; the reader marks the link broken.
+    pub writer_panicked: Arc<std::sync::atomic::AtomicBool>,
     /// The last entry the host sent on this link (`replay_end_within`).
     highest: Arc<std::sync::atomic::AtomicU64>,
     /// The ring offsets the host's entries carried (`HostFrame::Entry::o`, the agent holder),
@@ -553,6 +597,18 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, _max: u16) -> 
     connect_inner(record, resume_after).await
 }
 
+/// A live harness's start time, read here (Linux), when its host still runs it.
+#[cfg(target_os = "linux")]
+fn live_harness_start<E>(harness_pid: Option<u32>, exited: &Option<E>) -> Option<u64> {
+    if exited.is_none() { harness_pid.and_then(crate::owner_exit::process_start) } else { None }
+}
+
+/// Elsewhere there is no process start time to read.
+#[cfg(not(target_os = "linux"))]
+fn live_harness_start<E>(_harness_pid: Option<u32>, _exited: &Option<E>) -> Option<u64> {
+    None
+}
+
 #[cfg(unix)]
 async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> Result<Connect> {
     let stream = UnixStream::connect(&record.socket)
@@ -575,19 +631,25 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
             host_build,
             incarnation,
             harness_pid,
+            harness_start,
             last_h,
             acked_h,
             max_out_id,
             exited,
+            launch_credential,
         }) => Adopted {
             version,
             host_build,
             incarnation,
             harness_pid,
+            // Older hosts already stamp their harness with the session id. Capture the live
+            // start time here, before the attach can yield, and still require that stamp.
+            harness_start: harness_start.or_else(|| live_harness_start(harness_pid, &exited)),
             last_h,
             acked_h,
             max_out_id,
             exited,
+            launch_credential,
         },
         Some(HostFrame::Incompatible { min, max, host_build }) => {
             return Ok(Connect::Incompatible { min, max, host_build });
@@ -626,36 +688,74 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
     // is answered (review 83 of #23322).
     let receipted = adopted.version >= RECEIPT_VERSION;
     let host = record.clone();
+    // Set by a writer that panicked: the reader ends the link too, as a lost one, so its agent
+    // reaches the host again; the socket itself stays open and would never tell it (#54378).
+    let writer_gone = Arc::new(tokio::sync::Notify::new());
+    let gone = writer_gone.clone();
+    let writer_panicked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let panicked = writer_panicked.clone();
     tokio::spawn(async move {
-        while let Some((mut frame, written, fence)) = rx.recv().await {
-            if fence.as_ref().is_some_and(|f| !f.begin()) {
-                continue;
-            }
-            let mut receipt = None;
-            if let (Some(f), ControllerFrame::Line { receipt: asked, .. }) = (&fence, &mut frame) {
-                let r = await_receipt(&host, f);
-                if receipted {
-                    *asked = Some(r);
+        use futures_util::FutureExt as _;
+        // The frame being written and its receipt, settled below if the writer panics on it.
+        let mut in_flight: Option<(crate::agent::Fence, Option<u64>)> = None;
+        let wrote = std::panic::AssertUnwindSafe(async {
+            while let Some((mut frame, written, fence)) = rx.recv().await {
+                if fence.as_ref().is_some_and(|f| !f.begin()) {
+                    continue;
                 }
-                receipt = Some(r);
-            }
-            if write_frame(&mut wr, &frame).await.is_err() {
-                if let Some(r) = receipt {
-                    RECEIPTS.lock_or_recover().remove(&r);
+                let mut receipt = None;
+                if let (Some(f), ControllerFrame::Line { receipt: asked, .. }) =
+                    (&fence, &mut frame)
+                {
+                    let r = await_receipt(&host, f);
+                    if receipted {
+                        *asked = Some(r);
+                    }
+                    receipt = Some(r);
                 }
-                if let Some(f) = fence {
-                    f.failed();
+                in_flight = fence.clone().map(|f| (f, receipt));
+                #[cfg(debug_assertions)]
+                if let ControllerFrame::Line { msg, .. } = &frame {
+                    crate::supervise::panic_point_with("link writer", || msg.to_string());
                 }
-                break;
+                if write_frame(&mut wr, &frame).await.is_err() {
+                    if let Some(r) = receipt {
+                        RECEIPTS.lock_or_recover().remove(&r);
+                    }
+                    if let Some(f) = fence {
+                        f.failed();
+                    }
+                    break;
+                }
+                in_flight = None;
+                if let Some(f) = fence.filter(|_| receipt.is_none()) {
+                    f.written();
+                }
+                // The frame is in the socket: a caller that must not outlive an
+                // unsent frame (the Exit ack before the daemon exits) waits here.
+                if let Some(written) = written {
+                    let _ = written.send(());
+                }
             }
-            if let Some(f) = fence.filter(|_| receipt.is_none()) {
-                f.written();
+        })
+        .catch_unwind()
+        .await;
+        // A writer that panicked never writes the frame it had: its message fails, so its holder
+        // never waits on it (#54378), and its link is cut below like a closed one.
+        if wrote.is_err()
+            && let Some((f, receipt)) = in_flight.take()
+        {
+            if let Some(r) = receipt {
+                RECEIPTS.lock_or_recover().remove(&r);
             }
-            // The frame is in the socket: a caller that must not outlive an
-            // unsent frame (the Exit ack before the daemon exits) waits here.
-            if let Some(written) = written {
-                let _ = written.send(());
-            }
+            f.failed();
+        }
+        if wrote.is_err() {
+            // On stderr too (`daemon.log`): stdout may be gone with the process that read it.
+            eprintln!("acpmux: agent host link writer panicked; its link ends");
+            tracing::error!("agent host link writer panicked; its link ends");
+            panicked.store(true, std::sync::atomic::Ordering::SeqCst);
+            gone.notify_one();
         }
         // Never sent now: what it still queues is cut, so no holder waits on it.
         rx.close();
@@ -675,7 +775,11 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
         tokio::spawn(async move {
             let mut detach_tx = Some(detach_tx);
             loop {
-                match read_frame::<_, HostFrame>(&mut rd).await {
+                let frame = tokio::select! {
+                    frame = read_frame::<_, HostFrame>(&mut rd) => frame,
+                    () = writer_gone.notified() => break,
+                };
+                match frame {
                     Ok(Some(HostFrame::Entry { h, e, o })) => {
                         if let Some(o) = o {
                             offsets.lock_or_recover().push_back((h, o));
@@ -738,6 +842,7 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
             entries: Mutex::new(entries_rx),
             detach_ack: Mutex::new(Some(detach_rx)),
             closed,
+            writer_panicked,
             highest,
             offsets,
         }),
@@ -880,26 +985,6 @@ impl Link {
     }
 }
 
-#[cfg(test)]
-mod launcher_tests {
-    use super::HostLauncher;
-    use std::path::PathBuf;
-
-    /// A daemon whose binary an update replaced still starts agent hosts: on
-    /// Linux its own binary is exec'd from the open inode, never `PATH
-    /// (deleted)`, and argv0 stays the path (a copy named `acpmux` runs as
-    /// acpmux by it). Another binary is exec'd as given.
-    #[test]
-    fn the_host_starts_from_the_open_inode_on_linux() {
-        let launcher = HostLauncher::current().expect("launcher");
-        let exe = std::env::current_exe().expect("current exe");
-        assert_eq!(launcher.exe, exe);
-        if cfg!(target_os = "linux") {
-            assert_eq!(launcher.program(), PathBuf::from("/proc/self/exe"));
-        } else {
-            assert_eq!(launcher.program(), exe);
-        }
-        let other = HostLauncher { exe: PathBuf::from("/opt/cmux/bin/acpmux"), prefix: Vec::new() };
-        assert_eq!(other.program(), PathBuf::from("/opt/cmux/bin/acpmux"));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "link_launcher_tests.rs"]
+mod launcher_tests;

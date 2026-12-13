@@ -3,6 +3,7 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextPages
 import CmuxNextWakeups
+import os
 
 /// App health's page and renderer feed (the shared health contract, kinds `page` and `renderer`):
 /// the page views' reports (``PageHealthFeed``) become the health model's signals, and its
@@ -22,6 +23,7 @@ import CmuxNextWakeups
 ///   the first key or click, and the page beats again once it handled it.
 @MainActor
 final class AppHealthPageFeed: PageHealthFeed {
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.health")
     private let health: AppHealth
     /// Pages that beat at least once, and the visibility each was last reported with.
     private var shown: [ObjectIdentifier: Bool] = [:]
@@ -37,7 +39,11 @@ final class AppHealthPageFeed: PageHealthFeed {
 
     init(health: AppHealth) {
         self.health = health
-        health.setRepair(.page) { action in await Self.repair(action) }
+        // A probe answers from this feed (the page's beat); every other page repair is the page view's.
+        health.setRepair(.page) { [weak self] action in
+            if action.action == .probePage { return await self?.probe(action) ?? false }
+            return await Self.repair(action)
+        }
         health.setRepair(.renderer) { action in await Self.repair(action) }
         let hang: AppHealth.Injector = { id, fault in await Self.inject(id, fault: fault) }
         health.setInjector(.page, hang)
@@ -82,6 +88,15 @@ final class AppHealthPageFeed: PageHealthFeed {
         if renderers.contains(key) { health.visibility(Self.rendererID(page), visible: visible) }
     }
 
+    func pageNavigationStarted(_ page: PageWebView) {
+        let key = ObjectIdentifier(page)
+        guard shown[key] != nil else { return }
+        // The old document's input died with it, and the new one counts its handled input from 0.
+        lastHandled[key] = 0
+        inputSinceBeat.remove(key)
+        health.event(page.healthPartID, .navigationStarted)
+    }
+
     func pageLoaded(_ page: PageWebView) {
         health.event(AppHealth.pageHostID, .loaded)
         let key = ObjectIdentifier(page)
@@ -105,6 +120,11 @@ final class AppHealthPageFeed: PageHealthFeed {
             return
         }
         health.event(page.healthPartID, .crashed)
+    }
+
+    func pageBusy(_ page: PageWebView) {
+        guard shown[ObjectIdentifier(page)] == true else { return }
+        health.event(page.healthPartID, .busy)
     }
 
     func pageRenderer(_ page: PageWebView, unresponsive: Bool) {
@@ -152,6 +172,8 @@ final class AppHealthPageFeed: PageHealthFeed {
 
     static func repair(_ action: AppHealth.Action) async -> Bool {
         guard let page = page(forPart: action.id) else { return false }
+        // Which chat: the page and the daemon tab it shows.
+        logger.notice("health: \(action.action.rawValue, privacy: .public) \(action.id, privacy: .public) is page \(page.descriptor.id, privacy: .public) tab \(page.healthTabKey() ?? "none", privacy: .public)")
         // Unsaved edits a reload would drop: refuse, and the status says the repair did not run.
         guard !page.holdsEdits else { return false }
         switch action.action {
@@ -160,11 +182,20 @@ final class AppHealthPageFeed: PageHealthFeed {
         case .restartRenderer:
             // A renderer can be shared (Chromium keeps one per site): ending it reloads every page in it.
             guard !PageRegistry.pages().contains(where: \.holdsEdits) else { return false }
-            page.restartRenderer()
-            return true
+            return page.restartRenderer()
         default:
             return false
         }
+    }
+
+    /// App health's `probePage`, its first step for a visible page that reads silent or ignoring input: the
+    /// page is asked to answer (``PageWebView/probe(within:)``) and this reports whether it did. The Rust
+    /// model decides: an answer is the beat that came late (a page Chromium throttled) and nothing
+    /// reloads; only a page that does not answer reaches `reloadPage`. Leo, 2026-11-29: "every now and
+    /// then the entire chat re-renders ... we can't be having these weird intermittent refreshes".
+    private func probe(_ action: AppHealth.Action) async -> Bool {
+        guard let page = Self.page(forPart: action.id) else { return false }
+        return await page.probe()
     }
 
     static func inject(_ id: String, fault: String) async -> Bool {

@@ -1,7 +1,9 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextRemote
 import CmuxNextWorkspaceRepair
 import Foundation
@@ -24,19 +26,21 @@ final class MachineRegistry {
         machineID != localID && !nonCloudIDPrefixes.contains { machineID.hasPrefix($0) }
     }
 
+    /// Whether an idle shell at `machineID`'s home names its account, not the work (`SidebarMapping.homeNamesAccount`):
+    /// this Mac and a Cloud machine, never an SSH computer or a paired server.
+    static func homeNamesAccount(_ machineID: String) -> Bool { machineID == localID || isCloudMachineID(machineID) }
+
     /// The id prefixes of machines that are not Cloud machines, from the types that make their ids.
     private static let nonCloudIDPrefixes = [SSHHost.machineIDPrefix, ServerReach.machineIDPrefix]
 
     let local: DaemonService
-    /// Cloud machines in sidebar order (newest last).
-    private(set) var cloud: [CloudMachineSession] = []
-    /// The account's Cloud machine cap from the last `/api/vm` list (nil
-    /// before one, or when the list carried none). Never inferred from `cloud`.
+    @ObservationIgnored let reopenCoordinator = ReopenCoordinator()
+    /// The account's Cloud plan limits from `cloud.plan.get`.
     var cloudLimits: CloudMachineLimits?
     /// SSH machines in the order they were added.
-    private(set) var ssh: [SSHMachineSession] = []
+    private(set) var ssh = KeyedList<SSHMachineSession>()
     /// Paired servers whose Chief brain session the app shows (`ServerReachService`).
-    private(set) var servers: [ServerMachineSession] = []
+    private(set) var servers = KeyedList<ServerMachineSession>()
 
     /// Whether an administrator turned off a feature (`DisabledFeatures`):
     /// a Cloud machine is not reachable with `cloud` off, an SSH machine
@@ -59,29 +63,24 @@ final class MachineRegistry {
     var daemons: [DaemonService] { [local] + remoteDaemons }
 
     /// Every daemon that is not the local one.
-    var remoteDaemons: [DaemonService] { cloud.map(\.daemon) + ssh.map(\.daemon) + servers.map(\.daemon) }
-
-    func session(_ machineID: String) -> CloudMachineSession? {
-        cloud.first { $0.machineID == machineID }
-    }
+    var remoteDaemons: [DaemonService] { ssh.map(\.daemon) + servers.map(\.daemon) }
 
     func sshSession(_ machineID: String) -> SSHMachineSession? {
-        ssh.first { $0.machineID == machineID }
+        ssh[key: machineID]
     }
 
     func server(_ machineID: String) -> ServerMachineSession? {
-        servers.first { $0.machineID == machineID }
+        servers[key: machineID]
     }
 
     /// The machine's daemon even while its feature is turned off (its
     /// endpoint refuses); for routing that must not fall back to this Mac.
     func anyDaemon(machine machineID: String) -> DaemonService? {
-        machineID == Self.localID ? local : session(machineID)?.daemon ?? sshSession(machineID)?.daemon ?? server(machineID)?.daemon
+        machineID == Self.localID ? local : sshSession(machineID)?.daemon ?? server(machineID)?.daemon
     }
 
     func daemon(machine machineID: String) -> DaemonService? {
         if machineID == Self.localID { return local }
-        if let cloud = session(machineID) { return isFeatureDisabled(.cloud) ? nil : cloud.daemon }
         // A server's session rides the remote-hosts carrier.
         return isFeatureDisabled(.remoteHosts) ? nil : sshSession(machineID)?.daemon ?? server(machineID)?.daemon
     }
@@ -90,13 +89,13 @@ final class MachineRegistry {
     /// or an unknown machine).
     func emptyWorkspaceRepair(_ machineID: String?, local fallback: EmptyWorkspaceRepair) -> EmptyWorkspaceRepair {
         guard let machineID else { return fallback }
-        return session(machineID)?.emptyWorkspaces ?? sshSession(machineID)?.emptyWorkspaces ?? server(machineID)?.emptyWorkspaces ?? fallback
+        return sshSession(machineID)?.emptyWorkspaces ?? server(machineID)?.emptyWorkspaces ?? fallback
     }
 
     /// The short name on a remote machine's tabs: the host (never the
-    /// session), or the Cloud machine's title.
+    /// session), or the server's name.
     func machineBadge(_ machineID: String) -> String? {
-        session(machineID)?.machine.title ?? sshSession(machineID)?.host.destination.displayName ?? server(machineID)?.name
+        sshSession(machineID)?.host.destination.displayName ?? server(machineID)?.name
     }
 
     /// The machine name on the tabs of `machineID`'s tree: nil for a tree that runs on this
@@ -109,7 +108,7 @@ final class MachineRegistry {
 
     /// The sidebar name of a remote machine, nil for local.
     func machineName(_ machineID: String) -> String? {
-        session(machineID)?.machine.title ?? sshSession(machineID)?.host.label ?? server(machineID)?.name
+        sshSession(machineID)?.host.label ?? server(machineID)?.name
     }
 
     /// The name a tab's machine badge takes its color from (`TabItem.machineName`): the sidebar
@@ -131,10 +130,7 @@ final class MachineRegistry {
     /// from the app's own tree still read as limited).
     func compatibility(of daemon: DaemonService) -> DaemonCompatibility? {
         guard !daemon.isLocal else { return daemon.compatibility }
-        var notNeeded = Set(DaemonCapability.homeOnly)
-        notNeeded.insert(DaemonCapability.terminalReaperActive.rawValue)
-        if local.supports(DaemonCapability.profiles.rawValue) { notNeeded.formUnion(DaemonCapability.personalOnHome) }
-        return daemon.compatibility(notNeeded: notNeeded)
+        return daemon.compatibility(notNeeded: DaemonService.remoteNotNeeded(personalOnHome: local.supports(DaemonCapability.profiles.rawValue))) // memoized per handshake
     }
 
     /// The daemon serving session `sessionID` (its `registry_id` UUID), on
@@ -143,30 +139,34 @@ final class MachineRegistry {
     /// session id stays the same.
     func daemon(session sessionID: String) -> DaemonService? {
         let wanted = sessionID.lowercased()
-        return daemons.first { $0.identity?.sessionID == wanted }
+        return local.identity?.sessionID == wanted ? local : firstRemote { $0.identity?.sessionID == wanted } // no `daemons` array
     }
 
     /// The daemon whose tree holds workspace `id` (`WorkspaceModel.id`).
     func daemon(forWorkspace id: String) -> DaemonService? { workspace(id: id)?.1 }
     /// The daemon whose tree holds `workspace`, by identity: it reads no workspace list (F6).
-    func daemon(holding w: WorkspaceModel) -> DaemonService? { local.store.holds(w) ? local : remoteDaemons.first { $0.store.holds(w) } }
+    func daemon(holding w: WorkspaceModel) -> DaemonService? { local.store.holds(w) ? local : firstRemote { $0.store.holds(w) } }
 
-    /// O(1) per daemon (`DaemonStore.workspace(id:)`).
+    /// O(1) per daemon (`DaemonStore.workspace(id:)`); a remote's builds no `remoteDaemons` array (field hang b3297c7c65).
     func workspace(id: String) -> (WorkspaceModel, DaemonService)? {
         if let workspace = local.store.workspace(id: id) { return (workspace, local) } // no daemon list for the common case
-        return remoteDaemons.lazy.compactMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }.first
+        return firstRemote { $0.store.workspace(id: id) != nil }.flatMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }
     }
 
-    /// The daemon holding pane `pane` (by object identity).
-    func daemon(forPane pane: PaneModel) -> DaemonService {
-        for daemon in remoteDaemons where daemon.store.pane(pane.handle) === pane { return daemon }
-        return local
+    /// ``workspace(id:)`` for an observer of one workspace: a listed one comes from the indexes (no store's list is read).
+    func workspace(observingID id: String) -> (WorkspaceModel, DaemonService)? {
+        (local.store.workspace(indexedID: id) != nil ? local : firstRemote { $0.store.workspace(indexedID: id) != nil }).flatMap { d in d.store.workspace(indexedID: id).map { ($0, d) } } ?? workspace(id: id)
     }
 
-    /// The daemon holding `tab` (by object identity).
-    func daemon(forTab tab: TabModel) -> DaemonService {
-        for daemon in remoteDaemons where daemon.store.tab(surface: tab.surface) === tab { return daemon }
-        return local
+    /// The daemon holding pane `pane` (by identity): this Mac's by one index lookup, else a remote's (``firstRemote(where:)``).
+    func daemon(forPane pane: PaneModel) -> DaemonService { local.store.pane(pane.handle) === pane ? local : firstRemote { $0.store.pane(pane.handle) === pane } ?? local }
+
+    /// The daemon holding `tab` by its indexed store identity; an unindexed or removed tab takes the identity fallback.
+    func daemon(forTab tab: TabModel) -> DaemonService { tab.storeOwnerID.flatMap { owner in ObjectIdentifier(local.store) == owner ? local : firstRemote { ObjectIdentifier($0.store) == owner } } ?? (local.store.tab(surface: tab.surface) === tab ? local : firstRemote { $0.store.tab(surface: tab.surface) === tab } ?? local) }
+
+    /// The first remote daemon, in `remoteDaemons` order, that `holds` accepts; it builds no array.
+    func firstRemote(where holds: (DaemonService) -> Bool) -> DaemonService? {
+        ssh.lazy.map(\.daemon).first(where: holds) ?? servers.lazy.map(\.daemon).first(where: holds)
     }
 
     /// The daemon of agent tab `tab`, whose record names a host other than this Mac (its chat
@@ -194,30 +194,15 @@ final class MachineRegistry {
         daemons.flatMap { daemon in daemon.store.workspaces.map { ($0, daemon) } }
     }
 
-    // MARK: Cloud sessions (CloudService only)
-
-    func add(_ session: CloudMachineSession) {
-        guard self.session(session.machineID) == nil else { return }
-        cloud.append(session)
-    }
-
-    func remove(_ machineID: String) -> CloudMachineSession? {
-        guard let index = cloud.firstIndex(where: { $0.machineID == machineID }) else { return nil }
-        let removed = cloud.remove(at: index)
-        onDaemonRemoved?(removed.daemon)
-        return removed
-    }
-
     // MARK: SSH sessions (SSHService only)
 
     func add(_ session: SSHMachineSession) {
         guard sshSession(session.machineID) == nil else { return }
-        ssh.append(session)
+        ssh.append(session, key: session.machineID)
     }
 
     func removeSSH(_ machineID: String) -> SSHMachineSession? {
-        guard let index = ssh.firstIndex(where: { $0.machineID == machineID }) else { return nil }
-        let removed = ssh.remove(at: index)
+        guard let removed = ssh.remove(key: machineID) else { return nil }
         onDaemonRemoved?(removed.daemon)
         return removed
     }
@@ -226,12 +211,11 @@ final class MachineRegistry {
 
     func add(_ session: ServerMachineSession) {
         guard server(session.machineID) == nil else { return }
-        servers.append(session)
+        servers.append(session, key: session.machineID)
     }
 
     func removeServer(_ machineID: String) -> ServerMachineSession? {
-        guard let index = servers.firstIndex(where: { $0.machineID == machineID }) else { return nil }
-        let removed = servers.remove(at: index)
+        guard let removed = servers.remove(key: machineID) else { return nil }
         onDaemonRemoved?(removed.daemon)
         return removed
     }

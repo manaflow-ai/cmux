@@ -1,11 +1,13 @@
 import CmuxNextAgentLanes
 import Foundation
+import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPages
+import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextTabs
 
@@ -32,40 +34,15 @@ final class AgentPageChats {
     /// This Mac's saved environments, one store for every page (AgentTabStore.wired); none in a
     /// run with no state folder, where New Tab pages list none.
     var environments: (any AgentPaneEnvironmentStoring)?
-    /// A new chat's Sandboxed send (``AgentPaneModel/onSandboxRun``), one runner for every page.
-    var sandboxRun: (@MainActor (String, String?, String, Bool) async -> [String: Any])?
     /// The signed-in person's platform environment API, through the existing install mint and Rust transport.
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
-    var cloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
-    /// A new chat's first send in Cloud (``CloudStartChat``), one runner for every page, given the pane that sent.
-    var cloudStart: (@MainActor (AgentPaneView?, AgentPaneCloudStart) async -> [String: Any])?
-    /// The app's Cloud account sign-in, awaited by an inline first-send recovery card, and whether it is signed in now.
     var cloudSignIn: (@MainActor () async -> Bool)?
     var cloudSignedIn: (@MainActor () -> Bool)?
-    var cloudSetUp: (@MainActor (CloudSetup.Action, String) async -> Bool)?
+    var cloudSetup: CloudSetup?
     var gitHub: AgentPaneGitHub? // the new chat folder picker's GitHub section (``AgentPaneGitHub``)
-    /// Another machine picked for a Cloud chat whose first send has not run (``CloudStartChat``'s repick), given the pane.
-    var cloudRepick: (@MainActor (AgentPaneView?, AgentPaneCloudRepick) async -> [String: Any])?
-    /// The chats Cloud starts opened, by their tab's key, for this run of the App: a repick moves only one
-    /// of these. A relaunched App has none, and a pick there does what it did before.
-    var cloudStarted: AgentTabMap<AgentPaneCloudStarted> = .init()
-    /// The app-level waiter on every Sandboxed send's Run, and its notification (``SandboxRunNotices``).
-    private(set) var runNotices: SandboxRunNotices?
-    /// A Cloud chat's hand-off turn (``CloudHandoffTurnOpener``), one runner for every page, given the pane that asked.
-    var handoffTurn: (@MainActor (AgentPaneView?, String) async -> [String: Any])?
-    /// The app-level waiter on every hand-off of a chat to a Cloud machine, and its notification.
-    private(set) var handoffNotices: HandoffNotices?
-
-    /// A click on banner `id` of a Run or a hand-off; false when it is neither's.
-    func openNotice(banner id: String) -> Bool {
-        runNotices?.open(banner: id) == true || handoffNotices?.open(banner: id) == true
-    }
-
-    /// The app quits: every Run's and hand-off's wait ends (the saved ones resume at the next launch).
-    func stopNotices() {
-        runNotices?.stop()
-        handoffNotices?.stop()
-    }
+    /// Whether a page sits in an incognito window: nothing of its chat is kept there (its drawn copy,
+    /// ``AgentPaneChatSnapshots``; its sandboxed runs). Unwired, every page reads incognito and keeps nothing.
+    var isIncognito: (@MainActor (AgentPaneView) -> Bool)?
 
     /// Follows `feed` for every page of `tabs`; cards open through `opener`.
     static func wire(_ tabs: AgentTabStore, to feed: ChatsFeed, opener: ChatsOpenCoordinator) {
@@ -96,8 +73,7 @@ final class AgentPageChats {
         self.open = open
         let window = feed.windows.window(AcpmuxChatWindows.Spec.newTabCards.window)
         window.follow(self) { [weak self] rows in
-            guard let self else { return }
-            chats = Self.deviceChats(rows)
+            guard let self, AgentPaneDeviceChat.replace(&chats, with: Self.deviceChats(rows)) else { return }
             for view in views() { view.deviceChats = chats }
         }
         feed.windows.open(.newTabCards)
@@ -109,107 +85,50 @@ final class AgentPageChats {
         view.deviceChats = chats
         view.recentlyClosed = closed
         view.model.startFolders.environments = environments
-        view.model.onSandboxRun = sandboxRun
-        view.model.sendIsIncognito = { [weak self, weak view] in view.flatMap { self?.runNotices?.sendIsIncognito($0) } ?? true }
+        view.model.sendIsIncognito = { [weak self, weak view] in view.flatMap { self?.isIncognito?($0) } ?? true }
         view.model.onCloudEnvironment = cloudEnvironment
-        view.model.onCloudReservation = cloudReservation
-        if let run = handoffTurn {
-            view.model.onCloudHandoffTurn = { @MainActor [weak view] (session: String) async -> [String: Any] in
-                await run(view, session)
-            }
-        } else {
-            view.model.onCloudHandoffTurn = nil
-        }
-        // Written out with its type: Xcode 26.6 could not type the `map` form.
-        if let run = cloudStart {
-            view.model.onCloudStartChat = { @MainActor [weak view] (start: AgentPaneCloudStart) async -> [String: Any] in
-                await run(view, start)
-            }
-        } else {
-            view.model.onCloudStartChat = nil
-        }
         view.model.onCloudSignIn = cloudSignIn
         view.model.onCloudSignedIn = cloudSignedIn
-        view.model.onCloudSetUp = cloudSetUp
-        view.model.gitHub = gitHub
-        if let run = cloudRepick {
-            view.model.onCloudRepickChat = { @MainActor [weak view] (repick: AgentPaneCloudRepick) async -> [String: Any] in
-                await run(view, repick)
-            }
-        } else {
-            view.model.onCloudRepickChat = nil
-        }
+        view.model.useCloudSetup(cloudSetup)
+        view.useGitHub(gitHub)
     }
 
-    /// Sandboxed sends run through `services`' signed-in Cloud client (hq#3367), only while Labs >
-    /// Show Preview Features is on and Cloud isn't turned off by policy. Each waits for its Run's
-    /// receipt through ``CloudAPIClient/runSandbox(task:agent:timeoutMs:idempotencyKey:incognito:teardown:callsMargin:now:follow:)``,
-    /// which answers by the task timeout plus teardown whatever the calls do. The Run's wait is
-    /// ``SandboxRunNotices``': it goes on after the tab closes and notifies when the Run ends.
+    /// Wires New Tab page Cloud v2 / GitHub / environment / setup pickers.
     static func wireSandbox(_ tabs: AgentTabStore, services: AppServices) {
-        let notices = SandboxRunNotices(services: services)
-        tabs.pageChats.runNotices = notices
-        tabs.pageChats.cloudStart = CloudStartChat.runner(tabs, services: services)
+        tabs.cloudMachines.defaultMachineSize = { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } }
         tabs.pageChats.cloudSignIn = { [weak services] in await services?.cloud.auth.signInEndedOnCancel() ?? false }
         tabs.pageChats.cloudSignedIn = { [weak services] in services?.cloud.auth.isSignedIn ?? false }
-        CloudStartChat.wireSetup(services)
-        tabs.pageChats.cloudSetUp = { [weak services] action, family in await services?.cloud.setup.setUp(action, family: family) ?? false }
-        tabs.pageChats.cloudRepick = CloudStartChat.repickRunner(tabs, services: services)
-        tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity)) { LinkRouter.shared.open($0) }
-        tabs.pageChats.cloudReservation = { [weak services] request in
-            guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
-            if !request.release, services.cloud.mayCallCloud { CloudStartChat.warmSpare(services); Task { await services.cloud.capability.prefetch(services.cloud.installIdentity) } } // never awaited (task-owner: fire and forget): Send's gesture ticket waits only on the reserve; the pre-approval while they type
-            return await request.run(allowed: !services.registry.disabledFeatures.contains(.cloud) && services.cloud.mayCallCloud, binary: services.cloud.move.cli,
-                                     configuration: services.cloud.configuration, auth: services.cloud.auth, install: { try await services.cloud.installIdentity.installToken() }) { [weak services] in services?.cloud.spareReadiness.prime($0, team: services?.cloud.auth.teamID) } // no login copy onto the reserve's machine (its agents reach models through its edge); keyed and linked before Send
+        // A page's chat keeps its drawn copy only outside incognito (#76577 dropped this with Cloud v1's run
+        // notices, and every page then read incognito: no chat kept a copy, so none opened from one).
+        tabs.pageChats.isIncognito = { [weak services] view in
+            guard let services, let entry = services.agentTabs.views.first(where: { $0.value === view }) else { return true }
+            return services.cache.browserTabs.isIncognitoTab(services.agentTabs.resolve(entry.key.key))
         }
+        let setup = services.cloud.setup
+        setup.read = { [weak services] in
+            guard let services else { return .init(personal: nil, organization: nil) }
+            let personal = await (services.agentTabs.host as? AcpmuxHost)?.readyCloudConnections()
+            let keys = services.accounts.agentKeys
+            if !keys.scopeIsSignedOut && !keys.isPersonal && !keys.loaded { await keys.refresh() }
+            if keys.scopeIsSignedOut || keys.isPersonal { return .init(personal: personal, organization: []) }
+            let rows = keys.currentAgents.compactMap { row in row["agent"]?.stringValue.map { (agent: $0, set: row["set"]?.boolValue == true) } }
+            return .init(personal: personal, organization: keys.loaded ? CloudSetup.Snapshot.organization(keys: rows) : nil)
+        }
+        setup.accountScope = { [weak services] in services?.cloud.account ?? [] }
+        setup.openConnectionSettings = { [weak services] family, machine, fromSend, environment, recoverySession in
+            try? services?.settingsWindow.show(section: nil, route: DeepLink.cloudModelConnectionsRoute(family: family, fromSend: fromSend, machine: machine, environment: environment, recoverySession: recoverySession))
+        }
+        let connector = SettingsModels.cloudSetup(
+            environment: { [weak services] in services.flatMap(QuitAgents.environment) },
+            openSignInPage: { [weak services] url in DefaultBrowserSignIn.open(url) { services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) } })
+        connector.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }
+        connector.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
+        setup.connectInPlace = { action in await connector.connectInPlace(action.rawValue) }
+        tabs.pageChats.cloudSetup = setup
+        tabs.pageChats.gitHub = .live(CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity), settings: services.settings) { LinkRouter.shared.openGitHubConnect($0) }
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
-            return await request.run(
-                allowed: !services.registry.disabledFeatures.contains(.cloud) && services.cloud.mayCallCloud,
-                connection: services.machines.local.connection, platform: services.cloud.configuration.artifactsAPIBaseURL()) {
-                    let team = try await services.cloud.auth.accessTokenTeam(requested: nil)
-                    return (try await services.cloud.installIdentity.accessToken(team: team)).accessToken
-                }
-        }
-        notices.start()
-        let handoffs = HandoffNotices(services: services)
-        tabs.pageChats.handoffNotices = handoffs
-        handoffs.start()
-        tabs.pageChats.handoffTurn = CloudHandoffTurnOpener.runner(tabs, services: services)
-        tabs.pageChats.sandboxRun = { [weak services] task, agent, key, incognito in
-            guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
-            // Cloud turned off by policy, or the managed team it requires missing: a definite
-            // refusal, nothing was asked of the server.
-            guard !services.registry.disabledFeatures.contains(.cloud), services.cloud.mayCallCloud else {
-                return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled")
-            }
-            // Not behind Labs (Leo, 2026-10-30: "i dont like putting so much stuff in labs"): the
-            // person picked Sandboxed and sent, Cloud is allowed and they are signed in. `account` is the account and team
-            // they sent under, read now: the daemon starts the Run only while the app is still on them (CloudAPIClient.runSandbox).
-            guard services.cloud.isSignedIn, let account = services.cloud.auth.runAccount else { return AgentPaneReply.failure(code: "not_signed_in", message: "not_signed_in") }
-            let team = account.team, api = services.cloud.machineAPI.sending(as: account, classic: services.cloud.api) // the Stack team, as followed
-            let follow: @Sendable (String) async throws -> Data = { id in
-                try await notices.follow(id: id, task: task, key: key, team: team, incognito: incognito)
-            }
-            return await AgentPaneReply.sandbox({ try await api.runSandbox(task: task, agent: agent, idempotencyKey: key, incognito: incognito, follow: follow) },
-                                                code: AgentPageChats.sandboxCode)
-        }
-    }
-
-    /// A Sandboxed send's failure as the page's code (AgentPaneReply keeps only the codes it words).
-    /// A refusal answered before the server stored anything is definite, so the tab may send again.
-    nonisolated static func sandboxCode(_ error: any Error) -> String {
-        switch error as? CloudAPIError {
-        // An expired or revoked session: sign in again.
-        case .notSignedIn?, .http(401, _, _, _, _)?: "not_signed_in"
-        // A rate limit, or no backend configured: nothing was stored or sent.
-        case .http(429, _, _, _, _)?, .noBackend?: "unavailable_now"
-        // A Run API with no sandboxed Runs yet asks for a repository source and recipe. It refuses the
-        // body before storing anything, so Sandboxed isn't enabled here, and the tab may send again.
-        case .http(400, "run_source_required"?, _, _, _)?, .http(400, "run_recipe_required"?, _, _, _)?:
-            "run_sandbox_unavailable"
-        case let other?: other.code
-        case nil: "unavailable"
+            return await services.cloudPlatformAccess.run(request)
         }
     }
 
@@ -219,4 +138,10 @@ final class AgentPageChats {
             AgentPaneDeviceChat(key: $0.id, harness: $0.harness, title: $0.title, updatedAt: $0.updatedAt)
         }
     }
+}
+
+extension AppServices {
+    /// The signed-in team's platform calls (``CloudPlatformAccess``) for the composer's and Settings' Cloud environments
+    /// and vault: refused, with nothing sent, while Cloud is off or not signed in.
+    @MainActor var cloudPlatformAccess: CloudPlatformAccess { CloudPlatformAccess(allowed: { [weak self] in self.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud && $0.cloud.isSignedIn } ?? false }, connection: { [weak self] in self?.machines.local.connection }, platform: { [weak self] in self?.cloud.configuration.artifactsAPIBaseURL() }, accessToken: { [weak self] in guard let cloud = self?.cloud else { throw DaemonError.notConnected }; return try await cloud.installIdentity.accessToken(team: try await cloud.auth.accessTokenTeam(requested: nil)).accessToken }) }
 }

@@ -9,7 +9,8 @@ workflow on any branch can check out feat-cmux-next anywhere and run
 
 Subcommands, all through the public App Store Connect API with the CI key:
 
-  sync-notes          Render AppStoreReview/review-notes-asc.txt and write it to
+  sync-notes          Render AppStoreReview/review-notes-asc.txt (--config
+                      TestFlight: review-notes-asc-internal.txt) and write it to
                       the version's App Review notes. The demo account, public
                       inbox and contact come from App Store Connect (a value
                       it has no field for would come from the environment,
@@ -22,8 +23,19 @@ Subcommands, all through the public App Store Connect API with the CI key:
                       metadata/version/<version>/en-US.json, then read them back
                       and fail on any locale that still differs (a locale left
                       on the home page is a Guideline 1.5 rejection).
+  preflight           Before a submission (ios-review-gate.yml's asc-validate job), read-only
+                      in App Store Connect: the version's App Review Information names
+                      the demo account the app gives the demo to, production sign-in
+                      sends that address a code (a reviewer who deleted the account
+                      gets it back by signing in again: sign-up is open, and the app
+                      gives the demo by address), and the age rating answers are the
+                      ones AppStoreReview/age-rating.json records. --out writes
+                      {"issues": [...]} for app_review_gate.py report; --source-root
+                      reads the judged source as data; --no-send-code sends no code.
 
---version defaults to MARKETING_VERSION in cmux-next-ios/project.yml. The rest
+--version defaults to MARKETING_VERSION in cmux-next-ios/project.yml (the
+AppStore configuration's; `--config TestFlight --app 6791408425` reads cmux
+INTERNAL's, the base one). The rest
 of the listing (description, subtitle, keywords, promotional text) is pushed with
 `asc metadata apply --dir cmux-next-ios/AppStoreReview/metadata`.
 
@@ -58,6 +70,10 @@ IOS_DIR = Path(__file__).resolve().parents[1]
 PROJECT_YML = IOS_DIR / "project.yml"
 REVIEW_DIR = IOS_DIR / "AppStoreReview"
 DEFAULT_NOTES_TEMPLATE = REVIEW_DIR / "review-notes-asc.txt"
+# Each configuration's record gets its own notes: cmux INTERNAL (TestFlight)
+# sells nothing, so its notes promise no purchase (app_review_gate.py
+# iap.review-notes, lane internal-submission).
+NOTES_TEMPLATES = {"AppStore": DEFAULT_NOTES_TEMPLATE, "TestFlight": REVIEW_DIR / "review-notes-asc-internal.txt"}
 METADATA_DIR = REVIEW_DIR / "metadata"
 VERSION_METADATA_DIR = METADATA_DIR / "version"
 NOTES_LIMIT = 4000
@@ -78,8 +94,30 @@ def note(message: str) -> None:
     print(f"asc-review-package: {message}", file=sys.stderr)
 
 
-def marketing_version(project_yml: Path = PROJECT_YML) -> str:
-    match = re.search(r"^\s*MARKETING_VERSION:\s*\"?([0-9][0-9.]*)\"?\s*$", project_yml.read_text(encoding="utf-8"), re.MULTILINE)
+_MARKETING_VERSION = re.compile(r"^\s*MARKETING_VERSION:\s*\"?([0-9][0-9.]*)\"?\s*$", re.MULTILINE)
+
+
+def marketing_version(project_yml: Path = PROJECT_YML, config: str = "AppStore") -> str:
+    """The App Store version: the configuration's MARKETING_VERSION
+    (`settings: configs: <config>:` in project.yml), else the base one. The
+    App Store record (config AppStore) has its own; cmux INTERNAL (config
+    TestFlight, app 6791408425) keeps the base version (app_review_gate.py
+    `version --lane appstore|internal-submission` reads the same)."""
+    text = project_yml.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line != f"    {config}:":
+            continue
+        block = []
+        for follow in lines[i + 1:]:
+            if follow.strip() and len(follow) - len(follow.lstrip()) <= 4:
+                break
+            block.append(follow)
+        match = _MARKETING_VERSION.search("\n".join(block))
+        if match:
+            return match.group(1)
+        break
+    match = _MARKETING_VERSION.search(text)
     if not match:
         raise PackageError(f"{project_yml}: no MARKETING_VERSION")
     return match.group(1)
@@ -331,35 +369,195 @@ def sync_listing(api: Api, app: str, version: str, listing: dict, dry_run: bool)
     return wrong
 
 
+# --- preflight ---------------------------------------------------------------
+
+# Production sign-in (Stack Auth), as the App Store build signs in: AuthConfig.swift's
+# productionProjectId and the magic-link callback (tests/test_asc_review_package.py checks both
+# against Packages/Shared/CmuxAuthRuntime). Production takes no publishable client key.
+STACK_API_BASE = "https://api.stack-auth.com"
+STACK_PRODUCTION_PROJECT_ID = "9790718f-14cd-4f7e-824d-eaf527a82b82"
+STACK_CALLBACK_URL = "https://cmux.com/auth/callback"
+# The app gives the review demo to this address (CmuxMobileAuthModel.reviewDemoAccountEmail).
+DEMO_ACCOUNT_SOURCE = "CmuxMobileKit/Sources/CmuxMobileAuth/CmuxMobileAuthModel.swift"
+DEMO_ACCOUNT_CONSTANT = re.compile(r'\breviewDemoAccountEmail\s*=\s*"([^"]+)"')
+AGE_RATING_RECORD = "AppStoreReview/age-rating.json"
+# A reviewer may be signing in now: a new code would be the newest email in the public inbox,
+# the one the notes tell the reviewer to type.
+REVIEWER_SIGNING_IN_STATES = frozenset({"WAITING_FOR_REVIEW", "IN_REVIEW"})
+
+
+def stack_base() -> str:
+    override = os.environ.get("CMUX_STACK_API_BASE_URL")
+    if not override:
+        return STACK_API_BASE
+    if urllib.parse.urlsplit(override).hostname not in {"127.0.0.1", "::1", "localhost"}:
+        raise PackageError("CMUX_STACK_API_BASE_URL is restricted to loopback tests")
+    return override.rstrip("/")
+
+
+def app_demo_account(source_root: Path) -> str:
+    """The address the app gives the review demo to, read from the judged source as data."""
+    path = source_root / "cmux-next-ios" / DEMO_ACCOUNT_SOURCE
+    try:
+        match = DEMO_ACCOUNT_CONSTANT.search(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise PackageError(f"cannot read {DEMO_ACCOUNT_SOURCE} ({error.strerror})") from None
+    if not match:
+        raise PackageError(f"{DEMO_ACCOUNT_SOURCE} names no reviewDemoAccountEmail")
+    return match.group(1).strip().lower()
+
+
+def send_sign_in_code(email: str, timeout: int) -> tuple[bool, str]:
+    """Production sign-in emails `email` a code, as "Continue with email" does: (sent, why not).
+    Sign-up is open, so a deleted demo account gets a code too and is made again by the sign-in."""
+    body = json.dumps({"email": email, "callback_url": STACK_CALLBACK_URL}).encode()
+    req = urllib.request.Request(stack_base() + "/api/v1/auth/otp/send-sign-in-code", data=body, method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("X-Stack-Project-Id", STACK_PRODUCTION_PROJECT_ID)
+    req.add_header("X-Stack-Access-Type", "client")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            answer = json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        try:
+            code = str((json.loads(error.read() or b"{}") or {}).get("code") or "unknown")
+        except ValueError:
+            code = "unknown"
+        # Only the status and Stack's scalar code: the body could echo the request.
+        return False, f"HTTP {error.code} ({code})"
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        return False, f"no answer ({type(error).__name__})"
+    if not isinstance(answer, dict) or not answer.get("nonce"):
+        return False, "an answer without a nonce"
+    return True, ""
+
+
+def preflight(api: Api, app: str, version: str, source_root: Path, send_code: bool) -> dict:
+    """Read-only in App Store Connect: the version's App Review Information names the demo account
+    the app gives the demo to, production sign-in sends that address a code (skipped with
+    send_code False, and while a reviewer may be signing in), and App Store Connect's age rating
+    answers are the ones AppStoreReview/age-rating.json records. Returns {"issues": [...],
+    "checked": [...]}, each issue with a severity app_review_gate.py report reads ("error" blocks)."""
+    issues: list[dict] = []
+    checked: list[str] = []
+
+    def issue(code: str, message: str, severity: str = "error") -> None:
+        issues.append({"severity": severity, "code": code, "message": message, "resource": app})
+
+    # The demo account (2.1): named in App Store Connect, the one the app knows, and able to sign in.
+    query = urllib.parse.urlencode({"filter[versionString]": version, "filter[platform]": "IOS", "limit": "5"})
+    versions = api.get(f"/v1/apps/{app}/appStoreVersions?{query}").get("data") or []
+    if not versions:
+        issue("review.demo_account.version", f"App Store version {version} not found for app {app}")
+    else:
+        vid = versions[0]["id"]
+        state = str((versions[0].get("attributes") or {}).get("appStoreState") or "")
+        detail = (api.get(f"/v1/appStoreVersions/{vid}/appStoreReviewDetail").get("data") or {}).get("attributes") or {}
+        named = str(detail.get("demoAccountName") or "").strip().lower()
+        expected = app_demo_account(source_root)
+        checked.append("review.demo_account")
+        if not detail.get("demoAccountRequired") or not named:
+            issue("review.demo_account.missing",
+                  f"version {version}'s App Review Information gives no demo account; the reviewer cannot sign in")
+        elif named != expected:
+            issue("review.demo_account.unknown",
+                  f"App Store Connect's demo account is {named}, but the app gives the review demo only to "
+                  f"{expected} (CmuxMobileAuthModel.reviewDemoAccountEmail): the reviewer would get an empty account")
+        elif not send_code:
+            issue("review.demo_account.sign_in", "the demo account's sign-in was not tried (--no-send-code)", "info")
+        elif state in REVIEWER_SIGNING_IN_STATES:
+            issue("review.demo_account.sign_in",
+                  f"the demo account's sign-in was not tried: version {version} is {state}, and a new code would be "
+                  "the newest email in the inbox the reviewer reads", "info")
+        else:
+            checked.append("review.demo_account.sign_in")
+            sent, why = send_sign_in_code(named, api.timeout)
+            if not sent:
+                issue("review.demo_account.sign_in",
+                      f"production sign-in sent {named} no code ({why}): the reviewer cannot sign in to the demo account")
+    # The age rating (2.3.6): App Store Connect's answers are the recorded ones.
+    record_path = source_root / "cmux-next-ios" / AGE_RATING_RECORD
+    try:
+        recorded = json.loads(record_path.read_text(encoding="utf-8"))["answers"]
+    except (OSError, ValueError, KeyError, TypeError):
+        recorded = None
+    if not isinstance(recorded, dict):
+        issue("age_rating.unrecorded", f"cmux-next-ios/{AGE_RATING_RECORD} records no answers")
+    else:
+        infos = api.get(f"/v1/apps/{app}/appInfos").get("data") or []
+        # The app info a submission edits: not the one already live, when there are two.
+        info = next((i for i in infos if (i.get("attributes") or {}).get("state") != "READY_FOR_DISTRIBUTION"),
+                    infos[0] if infos else None)
+        live = (api.get(f"/v1/appInfos/{info['id']}/ageRatingDeclaration").get("data") or {}).get("attributes") if info else None
+        checked.append("age_rating")
+        if not isinstance(live, dict):
+            issue("age_rating.unread", f"app {app} has no age rating declaration in App Store Connect")
+        else:
+            for key in sorted(live):
+                if key not in recorded:
+                    issue("age_rating.unrecorded",
+                          f"App Store Connect answers {key}={live[key]!r}, which cmux-next-ios/{AGE_RATING_RECORD} does not record")
+                elif live[key] != recorded[key]:
+                    issue("age_rating.mismatch",
+                          f"App Store Connect answers {key}={live[key]!r}, but cmux-next-ios/{AGE_RATING_RECORD} records "
+                          f"{recorded[key]!r}: change one so they agree")
+    return {"issues": issues, "checked": checked}
+
+
 # --- CLI ---------------------------------------------------------------------
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", default=os.environ.get("ASC_APP_ID", ""))
+    parser.add_argument("--config", default="AppStore", choices=("AppStore", "TestFlight"),
+                        help="the project.yml configuration whose version is the default --version: AppStore "
+                             "(the public record) or TestFlight (cmux INTERNAL, --app 6791408425)")
     sub = parser.add_subparsers(dest="command", required=True)
     notes_p = sub.add_parser("sync-notes")
     notes_p.add_argument("--version", help="App Store version (default: MARKETING_VERSION in project.yml)")
-    notes_p.add_argument("--template", type=Path, default=DEFAULT_NOTES_TEMPLATE)
+    notes_p.add_argument("--template", type=Path,
+                         help="notes template (default: the --config record's, review-notes-asc.txt for AppStore, "
+                              "review-notes-asc-internal.txt for TestFlight)")
     notes_p.add_argument("--dry-run", action="store_true")
     support_p = sub.add_parser("sync-listing")
     support_p.add_argument("--version", help="App Store version (default: MARKETING_VERSION in project.yml)")
     support_p.add_argument("--dry-run", action="store_true")
+    pre_p = sub.add_parser("preflight")
+    pre_p.add_argument("--version", help="App Store version (default: MARKETING_VERSION in project.yml)")
+    pre_p.add_argument("--source-root", type=Path, default=IOS_DIR.parent,
+                       help="the judged source's checkout, read as data (default: this one)")
+    pre_p.add_argument("--out", type=Path, help="write the result here (app_review_gate.py report --asc-validate)")
+    pre_p.add_argument("--no-send-code", action="store_true",
+                       help="check App Store Connect only; production sign-in emails the demo inbox no code")
     args = parser.parse_args(argv)
 
     if not re.fullmatch(r"[0-9]+", args.app or ""):
         parser.error("--app must be the numeric App Store Connect app id")
     try:
-        version = args.version or marketing_version()
+        version = args.version or marketing_version(config=args.config)
         api = Api()
         if args.command == "sync-notes":
-            sync_notes(api, args.app, version, args.template, args.dry_run)
+            sync_notes(api, args.app, version, args.template or NOTES_TEMPLATES[args.config], args.dry_run)
             return 0
         if args.command == "sync-listing":
             listing = version_listing(version)
             return 1 if sync_listing(api, args.app, version, listing, args.dry_run) else 0
+        if args.command == "preflight":
+            result = preflight(api, args.app, version, args.source_root.resolve(), not args.no_send_code)
+            for item in result["issues"]:
+                note(f"{'BLOCKING' if item['severity'] == 'error' else 'note'}: {item['message']}")
+            if not result["issues"]:
+                note(f"preflight: {', '.join(result['checked'])} as expected")
+            if args.out:
+                args.out.write_text(json.dumps(result, indent=2) + "\n")
+            return 1 if any(item["severity"] == "error" for item in result["issues"]) else 0
     except PackageError as error:
         note(f"error: {error}")
+        if args.command == "preflight" and args.out:
+            # The report reads this file: a preflight that could not finish blocks, never passes.
+            args.out.write_text(json.dumps({"issues": [{"severity": "error", "code": "review.preflight.failed",
+                                                        "message": f"the review preflight did not finish: {error}"}]}) + "\n")
         return 1
     return 2
 

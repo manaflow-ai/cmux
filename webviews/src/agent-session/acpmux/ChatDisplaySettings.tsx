@@ -6,6 +6,7 @@
 // removes every key.
 import { useEffect, useId, useRef, useState } from "react";
 import { Popover, type UiAnchor } from "../../ui/Popover";
+import { Switch } from "../../ui/Switch";
 import { type StringKey, useT } from "./i18n";
 import { CHAT_UI_FONT_KEY, CHAT_UI_FONTS, type ChatUiFont, DEFAULT_CHAT_UI_FONT } from "./chatUiFont";
 import {
@@ -17,6 +18,7 @@ import {
   type ChatFontChoice,
 } from "./chatDisplay";
 import { CODE_FONT_SUGGESTIONS } from "./chatDisplaySettingsModel";
+import { rangeDrag } from "../../ui/rangeRelease";
 const shown = (value: number) => String(Number(value.toFixed(2)));
 
 export function ChatDisplaySettings({
@@ -53,6 +55,9 @@ const UI_FONT_LABEL: Record<ChatUiFont, StringKey> = {
   "source-sans": "chatDisplay.uiFontSourceSans",
   geist: "chatDisplay.uiFontGeist",
   "cmux-sans": "chatDisplay.uiFontCmuxSans",
+  "cmux-sans-squat": "chatDisplay.uiFontCmuxSansSquat",
+  "cmux-sans-candy": "chatDisplay.uiFontCmuxSansCandy",
+  "cmux-sans-open": "chatDisplay.uiFontCmuxSansOpen",
   hanken: "chatDisplay.uiFontHanken",
   atkinson: "chatDisplay.uiFontAtkinson",
   "system-ui": "chatDisplay.uiFontSystemUi",
@@ -91,13 +96,13 @@ export function ChatDisplayRows() {
         onChange={(value) => changeChatDisplay(c.width.key, value)}
       />
       <label className="acpmux-display-row acpmux-display-check">
-        <input
-          type="checkbox"
+        <span>{t("chatDisplay.fullWidth")}</span>
+        <Switch
+          size="sm"
           aria-label={t("chatDisplay.fullWidth")}
           checked={display.fullWidth}
-          onChange={(event) => changeChatDisplay(c.fullWidth.key, event.currentTarget.checked ? true : null)}
+          onCheckedChange={(on) => changeChatDisplay(c.fullWidth.key, on ? true : null)}
         />
-        <span>{t("chatDisplay.fullWidth")}</span>
       </label>
       <label className="acpmux-display-row">
         <span>{t("chatDisplay.font")}</span>
@@ -213,6 +218,8 @@ function Slider({
       <span>{label}</span>
       <input
         type="range"
+        // Ends a drag whose release the page never hears (rangeRelease.ts).
+        {...rangeDrag()}
         aria-label={label}
         min={range.min}
         max={range.max}

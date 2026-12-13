@@ -19,7 +19,8 @@ The other specs, and what each one owns:
 - `design/overlay-surfaces.md`: the roles and the never-opaque rule.
 - `design/menus.md`: menu rows and how menus open.
 
-This page decides only which kind a surface is. The shared non-chat material,
+This page decides only which kind a surface is. The glass levels, their numbers and the audit of
+every glass surface are in [glass-system.md](glass-system.md). The shared non-chat material,
 chat adoption and before/after galleries are specified in
 [transient-material.md](transient-material.md).
 
@@ -44,9 +45,9 @@ chat adoption and before/after galleries are specified in
 | web-content | **web** | clear on the window material; docked bars at the chrome level | chat, New Tab, Settings, Home pages, markdown, diff, history, onboarding |
 | web-host | native shell, web content | real glass under or around the page's content | host glass, popups past a pane's edge (`WebPopupHost`, `DeclarativePopupHost`), the dialog page, web cards, the sidebar's Updated card, Session Info's panel, icon picker, quick composer |
 | sidebar-card | native | card veil | Update Ready, notices, Now Playing |
-| native-overlay | native | real glass | the floating native surfaces that exist today: palette, toasts, find bars, HUDs (which-key, zoom), drag ghosts, browser bubbles and cards, Chief pet, permission request, notifications panel, Home sheets. **A closed set.** |
+| native-overlay | native | real glass | the floating native surfaces that exist today: palette, toasts, find bars, HUDs (which-key, zoom), drag ghosts, browser bubbles and cards, permission request, notifications panel, Home sheets. **A closed set.** |
 | material-source | native | real glass | the shared glass itself and the hosts built on it: `Glass`, `GlassPanelView`, `OverlaySurface`, tooltip, hover card, find pill, shortcut chip |
-| scene-renderer | native | real glass or card veil | the Apps scene renderer, which draws the material each scene node names |
+| scene-renderer | native | real glass or card veil | the Apps scene renderer, which draws the material each scene node names, and the glass card an app overlay (`presentation.overlay`) draws its scene on |
 | debug | native | real glass | Debug fixtures and playgrounds, never shipped |
 
 What the rule means in practice:
@@ -71,16 +72,16 @@ What the rule means in practice:
 
 Leo, 2026-11-11, on the context card over the composer beside the model picker and the native menus:
 
-> Like, man, it's really f***ing ugly when it mixes like this, you know?
+> Like, man, it's really ugly when it mixes like this, you know?
 
-> The whole point is to have things show through to show off the f***ing art. The point is, the
+> The whole point is to have things show through to show off the art. The point is, the
 > styles mix and they don't look good. So they need to look good.
 
 His reference is the account menu of a desktop chat app: one translucent surface, one radius, one row rhythm.
 
 - **Every floating web surface is one material**: menus, context menus, selects, popovers, pickers
   (the model picker included), the combobox, the slash and @ lists, hover cards and the context
-  ring's card are all the menu glass level (`--ds-glass-menu-tint` 78%, `--ds-glass-menu-blur`),
+  ring's card are all the menu glass level (`--ds-glass-menu-tint` 80% light, 72% dark, `--ds-glass-menu-blur`; [glass-system.md](glass-system.md)),
   one radius (`--ui-popup-radius`, the native popovers' 8 pt), one hairline and one drop. On the
   App's glass each lays the same 40% veil of the theme surface (`--host-glass-fill`). No surface
   sets a tint, blur, veil or radius of its own (`webviews/test/glass-levels.test.ts`).
@@ -119,6 +120,18 @@ His reference is the account menu of a desktop chat app: one translucent surface
 - Host glass puts the web menus on the same App material, so the two meet; the web side matches
   the native one, never the reverse.
 
+## One material per surface (2026-11-21)
+
+Each floating web surface draws one material: the App's host glass or the page's `.ui-glass`, never
+both and never neither (`glass-system.md`, "One material per surface", has the rules and the state
+table). In the agent pane's code (`webviews/src/ui`, `webviews/src/agent-session`) every element with
+a floating surface class (`ui-popup`, `ui-tooltip`, `ui-notice`, `ui-dialog`, `acpmux-composer-box`,
+`nt-composer-surface`, `acpmux-minimap__card`) carries `data-host-glass="menu|popover|chip"` and
+`.ui-glass`, or `data-page-glass="<reason>"` saying why it keeps the page's glass. A
+`hostGlass={false}` opt-out needs the same reason. `bun scripts/check-one-material.ts` fails the rest
+(rule `surface`); its backlog is `PENDING` in that script plus `web_floating_pending` here, and only
+shrinks.
+
 ## Inventory (2026-11-09, feat-cmux-next efdf71a9)
 
 `Sources/` is `Packages/macOS/CmuxNext/Sources/`; `W/` is `webviews/src/`.
@@ -134,17 +147,18 @@ His reference is the account menu of a desktop chat app: one translucent surface
 | Dock backdrop | window-chrome | real glass rim around the terminal's background | `CmuxNextLayout/Views/DockBackdropView.swift` |
 | Browser omnibar | window-chrome | real glass | `CmuxNextBrowser/UI/OmnibarViews.swift` |
 | Terminal pane | (content, native Metal) | clear on the window material | `CmuxNextTerminal` |
-| Sidebar cards | sidebar-card | card veil | `SidebarNoticeCardView`, `SidebarUpdateCardView`, `SidebarNowPlayingCardView`, app health's footer chip (`AppHealthIndicatorView`) |
+| Sidebar cards | sidebar-card | card veil | `SidebarNoticeCardView`, `SidebarUpdateCardView`, `SidebarNowPlayingCardView` |
 | Command palette | native-overlay | real glass | `CmuxNextPalette/PaletteContentView.swift` |
 | Tooltips, hover cards | material-source | real glass | `CmuxNextDesign/Tooltip/TooltipPanel.swift`, `HoverCards/HoverCardPanel.swift` |
 | Toasts | native-overlay | real glass (the toast role: Liquid Glass on macOS 26, the blur before it, opaque under Reduce Transparency) | `CmuxNextDesign/Toast/CmuxToastView.swift`, `CmuxToastOverlayHost.swift` |
 | Find bars (terminal, browser) | native-overlay | real glass (the find pill) | `CmuxNextDesign/FindPill/FindPillView.swift` |
+| Terminal dimensions chip ("65×48" while a phone sizes the pane) | native-overlay | real glass (the chip level, a capsule under the find pill) | `CmuxNextTerminal/TerminalSizedForChip.swift` |
 | Which-key HUD, pane zoom, shortcut chips | native-overlay | real glass | `WhichKeyOverlay.swift`, `PaneZoomIndicatorView.swift` |
 | Tab and link drag ghosts, drop overlay | native-overlay | real glass | `TabDragGhostPanel.swift`, `LinkDragGhost.swift`, `DropOverlayGlassRenderers.swift` |
 | Browser bubbles and cards (page info, extensions, bookmarks, downloads, notices, prompt bar) | native-overlay | real glass | `CmuxNextBrowser/UI/*`, `PageInfo/UI/PageInfoPanel.swift` |
 | Permission request, notifications panel, restart notice, update sheet | native-overlay | real glass | `PermissionRequestPanel.swift`, `NotificationsPanelView.swift` |
 | Home sheets, recipient suggestions, agent pill card | native-overlay | real glass | `CmuxNextHome/*` |
-| Chief pet, quick composer | native-overlay / web-host | real glass | `CmuxNextFloating/*` |
+| Quick composer | native-overlay / web-host | real glass | `CmuxNextFloating/*` |
 | Right-click menus | system-menu | system | `CmuxNextDesign/Overlay/WebContextMenu.swift`, `CmuxNextPages/PageMenuPresenter.swift` |
 | Debug Settings | (debug, SwiftUI) | flat | `CmuxNextSettingsWindow/SettingsPane.swift` |
 
@@ -167,7 +181,7 @@ His reference is the account menu of a desktop chat app: one translucent surface
 | New Tab page | web-content | clear; its suggestions at 86% page glass | `W/agent-session/acpmux/newtab/*` |
 | Settings | web-content | clear; its menus page glass (no host glass in that page) | `W/pages/settings`, `W/pages/shared/pageBase.css` |
 | Markdown, diff, files | web-content | clear; headers and toolbar menus page glass | `W/pages/markdown`, `W/pages/diff`, `W/styles.css` |
-| Home messages and channels | web-content | page glass headers | `W/pages/home-messages`, `W/pages/home-channels` |
+| Home messages and channels | web-content | page glass headers | `W/pages/home-channels` |
 | Onboarding | web-content | page glass cards | `W/pages/onboarding/styles.css` |
 | In-page dialogs | web-floating | page glass | `W/ui/Dialog.tsx` |
 

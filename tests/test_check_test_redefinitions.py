@@ -2,7 +2,7 @@
 """scripts/cmux-next/check-test-redefinitions.py: a test file never defines one name twice in one body (F811).
 
 Also its pre-push gate row ("Test redefinitions", prepush-gate.py): only a redefinition a push adds refuses.
-Manual lane: no new CI tests (CLAUDE.md); the gate is local only, like SwiftFormat.
+Manual lane (kept out of CI under the 2026-10-23 no-new-CI rule, since lifted); the gate is local only, like SwiftFormat.
 """
 from __future__ import annotations
 
@@ -21,14 +21,27 @@ SCRIPT = ROOT / "scripts/cmux-next/check-test-redefinitions.py"
 
 
 def _load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # By name, never by path: one module object per file, whichever test loads it first
+    # (tests/test_script_module_loads.py).
+    script = os.fspath(path)
+    sys.path.insert(0, os.path.dirname(script))
+    name = os.path.basename(script)[:-3]
+    if "-" not in name:
+        return importlib.import_module(name)
+    canon = name.replace("-", "_")  # a hyphenated script has no import name: one canonical one
+    if canon not in sys.modules:
+        spec = importlib.util.spec_from_file_location(canon, script)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[canon] = module
+        spec.loader.exec_module(module)
+    return sys.modules[canon]
 
 
 check = _load("check_test_redefinitions", SCRIPT)
-git_fixture_env = _load("git_fixture_env", ROOT / "tests/git_fixture_env.py")
+import importlib.util as _gfe_util  # noqa: E402  private copy, never registered (PRIVATE_COPIES, tests/test_script_module_loads.py)
+_gfe_spec = _gfe_util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+git_fixture_env = _gfe_util.module_from_spec(_gfe_spec)
+_gfe_spec.loader.exec_module(git_fixture_env)
 gate = _load("cmux_next_prepush_gate", ROOT / "scripts/cmux-next/prepush-gate.py")
 py39_names = _load("py39_names", ROOT / "tests/test_py39_names.py")  # its python39(): a real 3.9
 gate.load_push_range(ROOT, ROOT / "scripts/cmux-next")  # gate_own reads it from sys.modules

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { applySwitch, HarnessSwitch, type SwitchPort } from "./harnessSwitch";
 import type { AcpmuxSnapshot } from "./model";
+import { inlineToken, type ComposerAttachment } from "./attachments";
+import { pastedTextAttachment } from "./pastedText";
 
 const trustRefusal = Object.assign(new Error("trust.pending"), {
   reason: "trust.pending",
@@ -249,6 +251,128 @@ test("a new chat's held model goes before its effort, which goes even when the o
   expect(calls[3]).toBe("send fix the tests");
 });
 
+test("a start's direct options go to the opened chat though it lists none of them, before the first prompt", async () => {
+  // Cloud v2's start options (no folder, a repository) are the bridge's own: the chat lists none, so as held
+  // picks they were never sent, and sent through the client they went to whichever chat the pane drew.
+  const calls: string[] = [];
+  const asked: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({
+    // The native relay lets an option through only on the ticket of its exact pick.
+    gesture: async (intent) => {
+      if (intent.method === "session/set_config_option") asked.push(intent.params.configId);
+      return `t-${intent.method}`;
+    },
+  });
+  const port = openedPort(calls);
+  harnessSwitch.connect({
+    ...port,
+    setConfig: async (configId, value, ticket) => {
+      if (!ticket) throw new Error("transport.gesture_required");
+      return port.setConfig(configId, value, ticket);
+    },
+  });
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    options: { unlisted: "x" },
+    direct: { cloud_folder: "none" },
+  });
+  const sent = harnessSwitch.send("fix the tests", [], undefined, undefined, true);
+  expect(await started).toBe("s1");
+  await sent;
+  expect(calls).toEqual(["config cloud_folder=none", "send fix the tests"]);
+  expect(asked).toContain("cloud_folder");
+});
+
+test("a held pick the host refuses says which option and which choice", async () => {
+  // The line was the host's bare reason, "Click the choice again to apply it.", with no word of which choice:
+  // a start that carried a level, a mode and a machine size left the person guessing (cloud-v2 dev build).
+  const said: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({ notice: (text) => void said.push(text) });
+  const port = openedPort([]);
+  const refusal = Object.assign(new Error("no gesture"), { code: "transport.gesture_required" });
+  harnessSwitch.connect({
+    ...port,
+    shown: () => {
+      const shown = port.shown();
+      return (
+        shown && {
+          ...shown,
+          configOptions: [
+            {
+              id: "effort",
+              name: "Effort",
+              category: "thought_level",
+              currentValue: "high",
+              options: [{ value: "low", name: "Low" }, { value: "high" }],
+            },
+          ],
+        }
+      );
+    },
+    setConfig: async () => {
+      throw refusal;
+    },
+  });
+  // `cloud_folder` is the bridge's own option: the chat lists no name for it, so its refusal keeps the bare reason.
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    options: { effort: "low" },
+    direct: { cloud_folder: "none" },
+  });
+  const sent = harnessSwitch.send("fix the tests", [], undefined, undefined, true);
+  expect(await started).toBe("s1");
+  await sent;
+  expect(said.sort()).toEqual([
+    "Click the choice again to apply it.",
+    "Couldn't set Effort to Low: Click the choice again to apply it.",
+  ]);
+});
+
+test("a start's mode takes its gesture ticket before the start goes out", async () => {
+  // The relay grants tickets on the Enter's gesture, and `session/new` spends it: a mode ticket asked for after
+  // the start was refused ("Couldn't switch to auto: Click the choice again to apply it").
+  const order: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({
+    gesture: async (intent) => {
+      order.push(`ticket ${intent.method}`);
+      return "t";
+    },
+  });
+  const calls: string[] = [];
+  harnessSwitch.connect({
+    ...openedPort(calls),
+    create: async () => {
+      order.push("create");
+      return "s1";
+    },
+    setMode: async (mode, ticket) => void calls.push(`mode ${mode} ${ticket}`),
+  });
+  await harnessSwitch.switchTo("claude", "/work", { mode: "auto" });
+  expect(order.indexOf("ticket session/set_mode")).toBeLessThan(order.indexOf("create"));
+  expect(order).toContain("create");
+  expect(calls).toContain("mode auto t");
+});
+
+test("a start with no folder and noProject opens its chat in no project, never the workspace's folder", async () => {
+  const created: unknown[][] = [];
+  for (const folder of [null, "/work"]) {
+    const harnessSwitch = new HarnessSwitch();
+    harnessSwitch.connect({
+      ...openedPort([]),
+      create: async (...args) => {
+        created.push(args);
+        return "s1";
+      },
+    });
+    await harnessSwitch.switchTo("claude", folder, { noProject: true });
+  }
+  expect(created).toEqual([
+    ["claude", undefined, undefined, true],
+    ["claude", "/work", undefined, undefined],
+  ]);
+});
+
 test("the chips keep a new chat's held picks until its session reports them", async () => {
   // The switch ends (its prompt goes) once the agent answered each pick, before the session's own
   // report of them: the chips went from the pick back to the start value, then to the pick again.
@@ -368,4 +492,145 @@ test("pickSession gives up on a start that never answers, and answers none for a
   await Promise.resolve();
   await Promise.resolve();
   expect(await trust.pickSession(1000)).toBeUndefined();
+});
+
+test("a mode picked on a harness comes back when the pane switches away and back to it", async () => {
+  // agent-pane-picks-hold (real acpmux): Full access on Codex, Claude Code, back to Codex read "Mode".
+  const calls: string[] = [];
+  let shown: ReturnType<SwitchPort["shown"]>;
+  let next = 0;
+  const harnessOf = new Map<string, string>();
+  const port: SwitchPort = {
+    ...trustRefusingPort(),
+    shown: () => shown,
+    create: async (harness) => {
+      const id = `s${++next}`;
+      harnessOf.set(id, harness);
+      return id;
+    },
+    open: async (sessionId) => {
+      shown = { sessionId, harness: harnessOf.get(sessionId), modeId: "agent", empty: true, configOptions: [] };
+      return sessionId;
+    },
+    setMode: async (mode) => void calls.push(`mode ${mode}`),
+  };
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.connect(port);
+  void harnessSwitch.switchTo("codex", "/work");
+  harnessSwitch.pickMode("agent-full-access");
+  void harnessSwitch.switchTo("claude", "/work");
+  const back = harnessSwitch.switchTo("codex", "/work");
+  expect(await back).toBeDefined();
+  expect(shown?.harness).toBe("codex");
+  expect(calls).toEqual(["mode agent-full-access"]);
+});
+
+/// A 1x1 PNG, as a pasted screenshot's chip carries it.
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+test("a held first prompt draws its pastes and images from the Enter, as its sent row does (#66280)", () => {
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.connect(startingPort());
+  void harnessSwitch.switchTo("claude", "/work");
+  // A huge paste kept as its chip in the strip, the words typed after it (New Tab, then Return).
+  const view = "<chat>\n" + "0+128|user: tests 1+1, 2+2, hi\n".repeat(800) + "</chat>";
+  const strip = pastedTextAttachment(view);
+  // A second paste placed in the words, and a screenshot.
+  const placed: ComposerAttachment = { ...pastedTextAttachment("second paste ".repeat(2_000)), inline: true };
+  const image: ComposerAttachment = {
+    id: "shot",
+    kind: "image",
+    name: "Screenshot.png",
+    mimeType: "image/png",
+    size: 68,
+    data: PNG,
+  };
+  void harnessSwitch.send("please fix this", [strip])?.catch(() => undefined);
+  void harnessSwitch.send(`look at ${inlineToken(placed.id)} and this`, [placed, image])?.catch(() => undefined);
+  const raw = {
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "connected",
+    origin: "local",
+    isWorking: false,
+    queue: [],
+    catalog: [{ id: "claude", name: "Claude Code", models: [] }],
+    canLoadOlder: false,
+  } as unknown as AcpmuxSnapshot;
+  const [first, second] = applySwitch(raw, harnessSwitch.view()).rows.filter((row) => row.queued !== undefined);
+  // The words, then the paste as the echo joins them, the paste's range marked: never the words alone.
+  expect(first!.text).toBe(`please fix this\n${view}`);
+  expect(first!.pasted).toEqual([{ start: "please fix this\n".length, end: first!.text!.length }]);
+  expect(first!.retryAttachments).toEqual([strip]);
+  // A placed paste keeps its place in the words, and the screenshot draws from its own bytes.
+  expect(second!.text).toContain("second paste");
+  expect(second!.inlineParts?.map((part) => part.kind)).toEqual(["text", "pasted", "text", "image"]);
+  expect(second!.images).toMatchObject([{ id: "shot", mimeType: "image/png", src: `data:image/png;base64,${PNG}` }]);
+});
+
+test("a prompt handed off to an async send stays in rows until the session draws it, never flashing empty", async () => {
+  const harnessSwitch = new HarnessSwitch();
+  let raw = {
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "connected",
+    origin: "local",
+    isWorking: false,
+    queue: [],
+    catalog: [{ id: "claude", name: "Claude Code", models: [] }],
+    canLoadOlder: false,
+    turnsEnded: 0,
+  } as unknown as AcpmuxSnapshot;
+  const observedCounts: number[] = [];
+  const observe = () => observedCounts.push(applySwitch(raw, harnessSwitch.view()).rows.length);
+  harnessSwitch.subscribe(observe);
+
+  let releaseSend!: () => void;
+  const sendPending = new Promise<void>((resolve) => {
+    releaseSend = resolve;
+  });
+  harnessSwitch.connect({
+    turnRunning: () => false,
+    shown: () =>
+      raw.sessionId ? { sessionId: raw.sessionId, harness: "claude", empty: raw.rows.length === 0 } : undefined,
+    create: async () => "s-start",
+    leave: () => {},
+    open: async (id) => {
+      raw = { ...raw, sessionId: id, chatRead: true, chatAttached: true, rows: [] };
+      observe();
+      return id;
+    },
+    send: async (text, _att, promptId) => {
+      await sendPending;
+      raw = {
+        ...raw,
+        rows: [{ id: `local-${promptId}`, version: 1, at: 1, kind: "user", text, pending: true }],
+      };
+      harnessSwitch.reconcile(raw);
+      observe();
+    },
+    setModel: async () => {},
+    setMode: async () => {},
+    setConfig: async () => {},
+    discard: () => {},
+    prewarm: () => {},
+    prewarmSupported: () => false,
+  });
+
+  const started = harnessSwitch.switchTo("claude", "/work");
+  const sent = harnessSwitch.send("first prompt", [], undefined, "p-handoff", true);
+  expect(await started).toBe("s-start");
+  // Between `open` completing and `port.send` publishing `local-p-handoff`, the transcript never drops to 0 rows.
+  expect(applySwitch(raw, harnessSwitch.view()).rows.map((row) => row.id)).toEqual(["local-p-handoff"]);
+  releaseSend();
+  await sent;
+  // After first send row appeared, rows never went back to 0.
+  const firstShown = observedCounts.findIndex((count) => count > 0);
+  expect(firstShown).toBeGreaterThanOrEqual(0);
+  expect(observedCounts.slice(firstShown)).not.toContain(0);
+  expect(harnessSwitch.view().settling).toBeUndefined();
 });

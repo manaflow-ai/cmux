@@ -13,6 +13,36 @@ use crate::adopt::{AdoptRequest, IfLive};
 use cmux_json::JsonSet as _;
 use std::collections::BTreeMap;
 
+/// A temporary load failure is not evidence that a conversation is gone. Keep its id
+/// so the next explicit retry can load it, instead of creating a replacement conversation.
+/// ACP adapters may carry the provider's cause in data.details under "Internal error",
+/// or mark transient failures explicitly with `data.retryable: true`.
+pub(super) fn unavailable_resume(error: &RpcError) -> Option<RpcError> {
+    let retryable = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("retryable"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let detail = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("details").or_else(|| data.get("message")))
+        .and_then(Value::as_str)
+        .filter(|detail| !detail.is_empty());
+    let cause = match detail {
+        Some(detail) if detail != error.message => format!("{}: {detail}", error.message),
+        _ => error.message.clone(),
+    };
+    if !retryable && super::turn_errors::transient_cause(&cause).is_none() {
+        return None;
+    }
+    let mut error = error.clone();
+    error.message =
+        format!("Could not resume the conversation: {cause}. Retry when the service is available.");
+    Some(error)
+}
+
 /// What adopting resolved to before a session is created.
 pub(super) enum Adoption {
     /// A session already adopted this id; `session/new` returns it.
@@ -64,7 +94,7 @@ impl Hub {
     /// `config::store_family`). No adopt resolves to `Found(None)`. `remote` (a Web-class
     /// connection) adopts only from a profile's store, never from another store of the index.
     pub(super) async fn adoption(
-        &self,
+        self: &Arc<Self>,
         adopt: Option<&AdoptRequest>,
         agent: &str,
         family: &str,
@@ -87,11 +117,34 @@ impl Hub {
                 "only Claude Code chats fork on adopt; open this {family} chat anyway or close it where it runs"
             )));
         }
+        // Only one process runs a conversation acpmux cannot follow: the terminal that runs it
+        // ends before anything here loads it (`terminal_owner.rs`). A watch runs nothing.
+        let ends = a.ends_terminal.filter(|_| !a.watch && !crate::adopt::reads_transcript(family));
         let stores = store_families(&*self.config.read().await);
         // A fork is a new conversation, never the chat that already adopted (or views) this one.
-        if a.if_live != IfLive::Fork
-            && let Some(existing) = self.adopted_session(&stores, family, &a.agent_session_id)
-        {
+        let existing = (a.if_live != IfLive::Fork)
+            .then(|| self.adopted_session(&stores, family, &a.agent_session_id))
+            .flatten();
+        if let Some(ends) = ends {
+            // Nothing ends for a conversation that cannot open here: a chat holds it, or its
+            // store does. An id that names none is refused with the terminal's agent running.
+            if existing.is_none() {
+                self.in_store(family, &a.agent_session_id, env, remote).await?;
+            }
+            super::terminal_owner::end_terminal_agent(family, ends).await?;
+        }
+        if let Some(existing) = existing {
+            // The chat that handed the conversation to that terminal takes it back. Its owner's
+            // exit does the same (`owner_ended`), so whichever comes second finds nothing to do.
+            if ends.is_some() && Self::held_by_terminal(&existing) {
+                let taken = self.watch_take_over(&existing, IfLive::Refuse, None).await;
+                if let Err(error) = taken {
+                    tracing::debug!(session = %existing.id, %error, "adopt: the chat did not take its conversation back");
+                }
+            } else if ends.is_some() {
+                // The terminal ran the conversation beside a chat that never handed it over.
+                self.reload_after_terminal(&existing).await;
+            }
             return Ok(Adoption::Existing(existing));
         }
         // The store the resuming harness reads: its spawn env's home, else
@@ -99,7 +152,8 @@ impl Hub {
         // store walk, the record read and the holder check are blocking I/O.
         let homes = self.harness_homes.lock().unwrap().with_env(env);
         let index = self.chats.get().filter(|_| !remote).cloned();
-        if a.watch && !matches!(family, "claude" | "codex") {
+        // A watch follows a transcript acpmux reads itself.
+        if a.watch && !crate::adopt::reads_transcript(family) {
             return Err(RpcError::invalid_params(format!(
                 "only Claude Code and Codex chats can be watched, not {family}"
             )));
@@ -120,7 +174,8 @@ impl Hub {
             // exited does not count (hq#2569 item 7).
             let live = check
                 .then(|| match fam.as_str() {
-                    "opencode" => {
+                    // Neither records a holder: a process that names the chat is the signal.
+                    "opencode" | "antigravity" => {
                         crate::adopt_live::named_use(&id, &crate::adopt_live::processes())
                     }
                     "claude" => {
@@ -154,9 +209,7 @@ impl Hub {
         // This acpmux's own Claude Code session runs the chat: it opens, as for an adopt of
         // the id it records (one chat, one session).
         if let Some(existing) = own
-            .and_then(|own| {
-                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&own).cloned()
-            })
+            .and_then(|own| self.session_get(&own))
             .filter(|s| session_store(&stores, &s.meta()).is_some_and(|f| f == "claude"))
         {
             return Ok(Adoption::Existing(existing));
@@ -173,6 +226,26 @@ impl Hub {
             file: Some(found.file),
             store,
         })
+    }
+
+    /// Refuses a `family` conversation `id` that no store the adopt reads holds (`adoption`).
+    async fn in_store(
+        &self,
+        family: &str,
+        id: &str,
+        env: &[&BTreeMap<String, String>],
+        remote: bool,
+    ) -> Result<(), RpcError> {
+        let homes = self.harness_homes.lock().unwrap().with_env(env);
+        let index = self.chats.get().filter(|_| !remote).cloned();
+        let (fam, id) = (family.to_owned(), id.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let others = indexed_stores(index.as_deref(), &fam, &id);
+            crate::adopt::find_any(&fam, &id, &homes, &others).map(|_| ())
+        })
+        .await
+        .map_err(|e| RpcError::internal(e.to_string()))?
+        .map_err(RpcError::invalid_params)
     }
 
     /// The session that already adopted `agent_session_id` in store `family`, so
@@ -199,7 +272,9 @@ impl Hub {
         super::titles::keep_adopted_title(
             &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()),
         );
-        if session.meta().agent_session_id.as_deref() == Some(adopt.agent_session_id.as_str()) {
+        if session.read_meta(|m| m.agent_session_id.clone()).as_deref()
+            == Some(adopt.agent_session_id.as_str())
+        {
             return Ok(());
         }
         // Another Codex still writing the thread (classic cmux's terminal, a bare `codex` the
@@ -465,9 +540,10 @@ pub(super) fn store_families(cfg: &crate::config::Config) -> StoreFamilies {
 /// that names a store, else unknown (a profile gone from this config, such as a refused user
 /// file): such a session is never the one an adopt opens.
 pub(super) fn session_store(stores: &StoreFamilies, m: &SessionMeta) -> Option<String> {
-    stores.get(&m.harness).cloned().or_else(|| {
-        m.family.clone().filter(|f| matches!(f.as_str(), "claude" | "codex" | "opencode"))
-    })
+    stores
+        .get(&m.harness)
+        .cloned()
+        .or_else(|| m.family.clone().filter(|f| crate::adopt::has_store(f)))
 }
 
 /// The session in `sessions` that adopted or ran `agent_session_id` in store `family`, on
@@ -499,21 +575,70 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 impl Hub {
+    /// An adopted Claude Code chat shows its past before its harness starts: the newest turns are
+    /// read from the transcript alone ([`Hub::replay_adopted`]) and Claude Code's resume replays
+    /// nothing, so a client that reads the chat while `claude` starts already has its rows. A
+    /// start that fails removes the session, and these records with it. `early` is the adopt and
+    /// its transcript, None for a fork. Codex replays after its load
+    /// ([`Hub::replay_adopted_own`]): a harness that sends its own history then keeps it.
+    pub(super) async fn show_adopted_early(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        early: Option<(&AdoptRequest, &PathBuf)>,
+        (shown, kind): (Option<&AdoptShown>, crate::config::HarnessKind),
+    ) -> bool {
+        // Claude Code itself only (`claude-stdio`): another agent on Claude's store keeps the
+        // replay after its load, which leaves out a history that agent sent.
+        let claude = family == "claude" && kind == crate::config::HarnessKind::ClaudeStdio;
+        let Some((adopt, file)) = early.filter(|_| claude) else { return false };
+        // A transcript that gave no turn shows nothing: nobody is told, and the start replays it.
+        if !self.replay_adopted(session, family, file.clone()).await {
+            return false;
+        }
+        // The creating connection learns the session's id here (`_acpmux/adopt_shown`): its
+        // `session/new` answers only once the harness runs, and the chat reads from now on.
+        if let Some(shown) = shown {
+            shown.tell(json!({
+                "sessionId": session.id,
+                "harness": family,
+                "agentSessionId": adopt.agent_session_id,
+            }));
+        }
+        true
+    }
+
+    /// The adopted chat shows its past once its harness resumed it: Claude Code's resume replays
+    /// nothing, and a Codex session/load's history is logged as `.replay` records no client shows,
+    /// so both replay their own transcript (a store acpmux cannot read as turns showed what its
+    /// agent replayed on the load: `load_history.rs`). A
+    /// Claude Code chat shown early ([`Hub::show_adopted_early`], `shown_early`) has its past
+    /// already and is not replayed again: [`Hub::replay_adopted`]'s own check reads messages
+    /// only, and a past of tool calls alone has none.
+    pub(super) async fn replay_adopted_own(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        file: Option<PathBuf>,
+        shown_early: bool,
+    ) {
+        let reads = crate::adopt::reads_transcript(family);
+        if let (false, true, Some(file)) = (shown_early, reads, file) {
+            self.replay_adopted(session, family, file).await;
+        }
+    }
+
     /// Appends the adopted conversation's past turns (`adopt_replay::read`) as this session's
     /// history, unless the session already shows some (a harness that sent history after its load).
-    pub(super) async fn replay_adopted(&self, session: &Arc<Session>, family: &str, file: PathBuf) {
-        // Stops at the first message; no other record is parsed.
-        let mut has_history = false;
-        let _ = self.store.scan_kinds(
-            &session.id,
-            &["user_message", "agent_message_chunk"],
-            &mut |_| {
-                has_history = true;
-                false
-            },
-        );
-        if has_history {
-            return;
+    /// True when it wrote turns.
+    pub(super) async fn replay_adopted(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        file: PathBuf,
+    ) -> bool {
+        if self.shows_history(session) {
+            return false;
         }
         let fam = family.to_owned();
         // A Claude Code transcript is read from its end, one page (`adopt_replay_page.rs`): it can
@@ -523,21 +648,27 @@ impl Hub {
                 let Ok(mut input) = std::fs::File::open(&file) else {
                     return (Vec::new(), 0, None);
                 };
-                let page = crate::adopt_replay::claude_page_with_turns_open(
+                // A forked transcript starts with what it copied from its parent: that shows from the
+                // parent, so the seed starts at the fork's own work (`fork_lineage.rs`), and the
+                // cursor goes on there even when the whole fork fits in this page.
+                let floor = super::fork_lineage::own_floor(&file);
+                let page = crate::adopt_replay::claude_page_with_turns_from(
                     &mut input,
                     None,
                     crate::adopt_replay::PAGE_TURNS,
+                    floor,
                 );
-                let mark = super::native_history::mark(&mut input, page.start);
-                (page.turns, page.start, mark)
+                let before = if page.start == 0 { floor } else { page.start };
+                let mark = super::native_history::mark(&mut input, before);
+                (page.turns, before, mark)
             } else {
                 (crate::adopt_replay::read(&fam, &file), 0, None)
             }
         })
         .await;
-        let Ok((turns, before, mark)) = read else { return };
+        let Ok((turns, before, mark)) = read else { return false };
         if turns.is_empty() {
-            return;
+            return false;
         }
         // Older turns stay in the transcript: `before` is where the next older page ends.
         if before > 0 && mark.is_some() {
@@ -548,53 +679,138 @@ impl Hub {
                 json!({"family": family, "before": before, "mark": mark, "turns": turns.len()}),
             );
         }
-        // The chat's title and counts come from its past, as live turns set them (turns.rs).
-        {
-            let mut m = session.meta.lock().unwrap();
-            if m.title.is_none()
-                && let Some(first) =
-                    turns.iter().find_map(|t| t.prompt.lines().find(|l| !l.trim().is_empty()))
-            {
-                m.title = Some(short_text(first.trim(), 80));
-            }
-            if let Some(last) = turns.iter().rev().find(|t| !t.prompt.is_empty()) {
-                let line = super::prompt_line::prompt_line(&last.prompt, "adopt", None);
-                m.last_prompt = Some(short_text(&line, 200));
-            }
-            m.turn_count += turns.len() as u64;
-        }
-        self.save_meta(session);
-        let agent_sid = session.meta().agent_session_id.unwrap_or_default();
+        self.count_past_turns(session, turns.iter().map(|t| t.prompt.as_str()));
+        let agent_sid = session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
         for (i, turn) in turns.iter().enumerate() {
             let ids = (format!("adopted-{i}"), format!("adopted-prompt-{i}"));
             // Each record keeps the transcript's time, so a fork through it cuts Claude's
             // transcript there (`fork_at.rs`) and the turn shows its real time.
-            let mut turn_seq = 0;
-            for record in super::native_history::turn_records(turn, &agent_sid, &ids.0, &ids.1) {
-                let mut msg = record.msg;
-                if record.names_turn {
-                    msg.set("turnSeq", json!(turn_seq));
-                }
-                let seq =
-                    self.append_at(session, record.dir, record.kind, msg, None, record.at).0.seq;
-                if record.kind == "turn_started" {
-                    turn_seq = seq;
-                }
+            let records = super::native_history::turn_records(turn, &agent_sid, &ids.0, &ids.1);
+            self.append_past_turn(session, records);
+        }
+        true
+    }
+
+    /// Whether `session`'s log already shows a message, of the person or the agent. Stops at the
+    /// first one; no other record is parsed.
+    pub(super) fn shows_history(&self, session: &Session) -> bool {
+        let mut has_history = false;
+        let _ = self.store.scan_kinds(
+            &session.id,
+            &["user_message", "agent_message_chunk"],
+            &mut |_| {
+                has_history = true;
+                false
+            },
+        );
+        has_history
+    }
+
+    /// The chat's title and counts come from its past turns' `prompts` (oldest first, one per
+    /// turn, empty for a turn with none), as live turns set them (turns.rs).
+    pub(super) fn count_past_turns<'a>(
+        &self,
+        session: &Session,
+        prompts: impl DoubleEndedIterator<Item = &'a str> + Clone,
+    ) {
+        {
+            let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            if m.title.is_none()
+                && let Some(first) =
+                    prompts.clone().find_map(|p| p.lines().find(|l| !l.trim().is_empty()))
+            {
+                m.title = Some(short_text(first.trim(), 80));
+            }
+            if let Some(last) = prompts.clone().rev().find(|p| !p.is_empty()) {
+                let line = super::prompt_line::prompt_line(last, "adopt", None);
+                m.last_prompt = Some(short_text(&line, 200));
+            }
+            m.turn_count += prompts.count() as u64;
+        }
+        self.save_meta(session);
+    }
+
+    /// Appends one past turn's `records` (`turn_started` first): its `turn_end` and
+    /// `turn_result` name the seq its `turn_started` got.
+    pub(super) fn append_past_turn(
+        &self,
+        session: &Session,
+        records: Vec<super::native_history::TurnRecord>,
+    ) {
+        let mut turn_seq = 0;
+        for record in records {
+            let mut msg = record.msg;
+            if record.names_turn {
+                msg.set("turnSeq", json!(turn_seq));
+            }
+            let seq = self.append_at(session, record.dir, record.kind, msg, None, record.at).0.seq;
+            if record.kind == "turn_started" {
+                turn_seq = seq;
             }
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "adoption_page_tests.rs"]
 mod page_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "adoption_profile_tests.rs"]
 mod profile_tests;
 
+#[cfg(all(test, acpmux_tests_hub))]
+mod unavailable_resume_tests {
+    use super::*;
+
+    #[test]
+    fn temporary_load_errors_keep_the_provider_cause() {
+        for cause in ["Selected model is at capacity.", "connection reset by peer"] {
+            let original =
+                RpcError::new(-32603, "Internal error").with_data(json!({"details": cause}));
+            let explained = unavailable_resume(&original).unwrap();
+            assert!(explained.message.contains(cause));
+            assert_eq!(explained.code, original.code);
+            assert_eq!(explained.data, original.data);
+        }
+    }
+
+    #[test]
+    fn missing_conversation_and_auth_errors_keep_their_existing_handling() {
+        for cause in [
+            "no rollout found for session",
+            "401 authentication_failed",
+            "This Cloud chat no longer exists. Start a new chat to go on.",
+            "no session cv2_1234",
+        ] {
+            let error =
+                RpcError::new(-32603, "Internal error").with_data(json!({"details": cause}));
+            assert!(unavailable_resume(&error).is_none(), "{cause}");
+        }
+    }
+
+    #[test]
+    fn cloud_timeouts_outages_and_retryable_data_preserve_the_session() {
+        for msg in [
+            "Cloud did not answer within 20 s (the chat's log). Try again.",
+            "Cloud is not available right now",
+            "Cloud is not reachable at http://127.0.0.1:4791",
+        ] {
+            let original = RpcError::new(-32603, msg);
+            let explained = unavailable_resume(&original).expect(msg);
+            assert!(explained.message.contains(msg), "{}", explained.message);
+            assert_eq!(explained.code, original.code);
+        }
+        let structured = RpcError::new(-32603, "bridge busy")
+            .with_data(json!({"retryable": true, "code": "cloud_timeout"}));
+        let explained = unavailable_resume(&structured).expect("retryable flag");
+        assert!(explained.message.contains("bridge busy"));
+        assert_eq!(explained.data, structured.data);
+    }
+}
+
 // The tests name Unix paths of another machine.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod tests {
     use super::*;
     use std::process::Command;

@@ -5,6 +5,9 @@ use super::*;
 mod agent_layout_hold;
 mod grid_hold;
 mod handheld_ceiling;
+mod handheld_yield;
+#[cfg(test)]
+mod test_hooks;
 pub(super) use grid_hold::AppliedSeat;
 pub(crate) mod host_policy;
 
@@ -16,7 +19,7 @@ impl Mux {
     pub fn claim_terminal_geometry(&self, surface: SurfaceId, client: u64) -> Option<bool> {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         let runtime = self.surface(surface)?.terminal_runtime_id()?;
-        if client != 0 && !self.control_clients.contains(client) {
+        if client != 0 && !self.clients.contains(client) {
             return None;
         }
         Some(self.mutate_terminal_sizing(runtime, |mux, sizing| {
@@ -37,7 +40,8 @@ impl Mux {
                 entry.engine.note_activity(&id)
             } else {
                 entry.engine.attach(participant)
-            } | released;
+            } | released
+                | mux.settle_handheld_yields_for_activity(sizing, runtime, surface, client);
             sizing.note_size_state(runtime, changed);
             changed
         }))
@@ -52,12 +56,36 @@ impl Mux {
     pub(crate) fn note_terminal_input(&self, surface: &Surface, client: u64) {
         // The key's view is the terminal's settled newest: the note would change nothing, so the key takes no sizing
         // lock (R-DAEMON-STATE stage S1, mux/sizing_fast_path.rs).
-        if self.control_clients.input_lane.on() && surface.skips_sizing_note(client) {
+        if self.input_lane.on() && surface.skips_sizing_note(client) {
             self.activity.note_user_input();
+            self.note_person_typed(surface);
+            self.arm_echo(surface);
             return;
         }
-        if self.note_terminal_activity_of(surface, client, None).is_some() {
+        // A client attached to this terminal is a person's even when it takes no part in the grid: one that
+        // attached with no size, or a passive view. Only an unattached one-shot `send` (automation) is not input.
+        // Without this, such a client's typing never reached the activity stream, so the Cloud agent timed no echo
+        // for it (wake-echo runs 46179135080, 46183663043: the probe attaches with no size; every wake block had
+        // no input) and its idle pause did not see the person typing.
+        if self.note_terminal_activity_of(surface, client, None).is_some()
+            || self.clients.is_attached_to(client, surface.id)
+        {
             self.activity.note_user_input();
+            self.note_person_typed(surface);
+            self.arm_echo(surface);
+        }
+    }
+
+    /// The person's input to `surface` counts toward its next `terminal.input` event (one atomic
+    /// load while no app listens, `server/activity/input_signal.rs`).
+    fn note_person_typed(&self, surface: &Surface) {
+        self.activity.input.note(surface.terminal_public_id().map(|id| id.as_str()));
+    }
+
+    /// The terminal's next output is the echo of this input (server/activity.rs `ECHO_CAPABILITY`).
+    fn arm_echo(&self, surface: &Surface) {
+        if let Some(runtime) = surface.terminal_runtime_id() {
+            self.activity.arm_echo(runtime);
         }
     }
 
@@ -107,7 +135,11 @@ impl Mux {
             if publishing {
                 entry.follow_runtime_of(runtime, surface);
             }
-            let changed = entry.engine.note_activity(&id) | released;
+            let mut changed = entry.engine.note_activity(&id) | released;
+            if view.is_none() {
+                changed |=
+                    mux.settle_handheld_yields_for_activity(sizing, runtime, surface.id, client);
+            }
             sizing.note_size_state(runtime, changed);
             Some(changed)
         })
@@ -193,7 +225,7 @@ impl Mux {
             .terminal_runtime_id()
             .ok_or_else(|| anyhow::anyhow!("relay views are supported only for terminals"))?;
         anyhow::ensure!(
-            self.control_clients.attached_client_ids_for_surface(surface).contains(&client),
+            self.clients.attached_client_ids_for_surface(surface).contains(&client),
             "relay views require an attached relay connection for surface {surface}"
         );
         let id = sub_view_participant_id(client, view);
@@ -398,30 +430,6 @@ impl Mux {
         }))
     }
 
-    /// Runs `hold` while this thread holds the client sizing lock (tests: a person's key must not wait for it).
-    #[cfg(test)]
-    pub(crate) fn hold_client_sizing_for_test(&self, hold: &dyn Fn()) {
-        let _held = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
-        hold();
-    }
-
-    /// Pins the `latest` policy on the workspace that shows `surface`, for
-    /// tests about latest-activity semantics (`latest` is also the default; the pin keeps
-    /// such a test independent of the default).
-    #[cfg(test)]
-    pub(crate) fn pin_latest_size_policy_for_test(&self, surface: SurfaceId) {
-        let workspace = self.surface_workspace(surface).expect("surface has a workspace");
-        self.set_workspace_size_policy(
-            workspace,
-            Some(TerminalSizingPolicy::new(
-                crate::sizing_policy::TerminalSizingMode::Latest,
-                Vec::new(),
-                None,
-            )),
-        )
-        .expect("pin latest size policy");
-    }
-
     /// Set (`Some`) or clear (`None`) a workspace's default policy and apply
     /// it to every live terminal in that workspace without an override.
     pub(crate) fn set_workspace_size_policy(
@@ -524,7 +532,7 @@ impl Mux {
                 ..ClientSizingIdentity::default()
             };
         }
-        self.control_clients.sizing_identity(client).unwrap_or_default()
+        self.clients.sizing_identity(client).unwrap_or_default()
     }
 
     pub(super) fn view_participant(
@@ -595,6 +603,7 @@ impl Mux {
                     applied_participants: std::cell::RefCell::new(std::collections::BTreeMap::new()),
                     hold: std::cell::Cell::new(None),
                     agent_layout_holds: HashMap::new(),
+                    handheld_yields: HashMap::new(),
                     fast_path_slot,
                 },
             );
@@ -633,7 +642,7 @@ impl Mux {
         let has_report =
             sizing.surfaces.get(&placement).is_some_and(|viewers| viewers.contains_key(&client));
         let attached = client != 0
-            && self.control_clients.attached_client_ids_for_surface(placement).contains(&client);
+            && self.clients.attached_client_ids_for_surface(placement).contains(&client);
         let present =
             (attached || has_report) && !sizing.detached_views.contains(&(client, placement));
         let known =
@@ -645,12 +654,14 @@ impl Mux {
             present.then(|| self.view_participant(sizing, runtime, placement, client));
         if let Some(participant) = participant.as_mut() {
             self.hold_agent_layout_report(sizing, runtime, placement, client, participant);
+            self.hold_handheld_yield(sizing, runtime, participant);
         }
         let entry = self.terminal_sizing_entry(sizing, runtime, placement);
         let changed = match participant {
             None => {
                 entry.members.remove(&id);
                 entry.agent_layout_holds.remove(&id);
+                entry.handheld_yields.remove(&id);
                 entry.engine.detach(&id)
             }
             Some(participant) => {
@@ -753,11 +764,7 @@ impl Mux {
                 if self.surface(placement).is_none() {
                     continue;
                 }
-                self.control_clients.send_size_state(
-                    placement,
-                    publication.runtime,
-                    &publication.state,
-                );
+                self.clients.send_size_state(placement, publication.runtime, &publication.state);
                 self.emit(MuxEvent::SizeStateChanged {
                     surface: placement,
                     runtime: publication.runtime,
@@ -769,7 +776,7 @@ impl Mux {
 
     pub(super) fn emit_client_sizing_changes(&self, clients: impl IntoIterator<Item = u64>) {
         for client in clients {
-            let (name, kind) = self.control_clients.client_info(client).unwrap_or((None, None));
+            let (name, kind) = self.clients.client_info(client).unwrap_or((None, None));
             self.emit(MuxEvent::ClientChanged { client, name, kind });
         }
     }
@@ -790,7 +797,7 @@ impl Mux {
             if participating {
                 {
                     let _lifecycle = self.lock_client_sizing_lifecycle();
-                    if client != 0 && !self.control_clients.contains(client) {
+                    if client != 0 && !self.clients.contains(client) {
                         return None;
                     }
                 }
@@ -814,7 +821,7 @@ impl Mux {
             // disconnect may have removed the client while this action was
             // waiting for the fence, and a stale release must not report a
             // successful no-op against a dead client.
-            if client != 0 && !self.control_clients.contains(client) {
+            if client != 0 && !self.clients.contains(client) {
                 return None;
             }
             return Some(self.mutate_terminal_sizing(runtime, |mux, sizing| {
@@ -837,7 +844,7 @@ impl Mux {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.control_clients.attached_client_ids_for_surface(surface);
+        let attached_clients = self.clients.attached_client_ids_for_surface(surface);
         let mut known_clients = attached_clients.clone();
         if let Some(reporters) = sizing.surfaces.get(&surface) {
             known_clients.extend(reporters.keys().copied());
@@ -873,7 +880,7 @@ impl Mux {
     pub fn use_only_client_size(&self, surface: SurfaceId, target: u64) -> Option<bool> {
         if self.surface(surface)?.terminal_runtime_id().is_some() {
             if target != 0
-                && !self.control_clients.attached_client_ids_for_surface(surface).contains(&target)
+                && !self.clients.attached_client_ids_for_surface(surface).contains(&target)
             {
                 return None;
             }
@@ -883,7 +890,7 @@ impl Mux {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.control_clients.attached_client_ids_for_surface(surface);
+        let attached_clients = self.clients.attached_client_ids_for_surface(surface);
         let reporters = sizing.surfaces.get(&surface);
         let target_is_reporting = reporters.is_some_and(|viewers| viewers.contains_key(&target));
         if !target_is_reporting {
@@ -919,7 +926,7 @@ impl Mux {
         let _lifecycle = self.lock_client_sizing_lifecycle();
         self.surface(surface)?;
         let mut sizing = self.client_sizing.lock().unwrap();
-        let attached_clients = self.control_clients.attached_client_ids_for_surface(surface);
+        let attached_clients = self.clients.attached_client_ids_for_surface(surface);
         let Some(_) = sizing.policies.remove(&surface) else {
             return Some(false);
         };
@@ -947,7 +954,7 @@ impl Mux {
     }
 
     pub fn control_clients_json(&self, requesting_client: u64) -> Value {
-        let mut clients = self.control_clients.list_json(requesting_client);
+        let mut clients = self.clients.list_json(requesting_client);
         if let Some(clients) = clients.as_array_mut() {
             for info in clients {
                 let id = info.get("client").and_then(Value::as_u64).unwrap_or_default();

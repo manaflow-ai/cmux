@@ -16,7 +16,7 @@ now_ms() {
 # when nettop cannot read it.
 received_bytes() {
   # macOS has no timeout(1): perl alarm bounds a stalled nettop at 5 s, as gui-viewer.sh does.
-  perl -e 'alarm 5; exec @ARGV' nettop -P -L 1 -n -x -J bytes_in -p "$1" 2>/dev/null \
+  perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 5 nettop -P -L 1 -n -x -J bytes_in -p "$1" 2>/dev/null \
     | awk -F, '$3 ~ /^[0-9]+$/ { last = $3 } END { if (last != "") print last }' || true
 }
 
@@ -110,7 +110,7 @@ start_watchdog() {
     # The verb was killed outright (its EXIT trap never ran): pid $2 and viewer.pid may now
     # belong to something else, so act on nothing.
     [[ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d " ")" == "$2" ]] || exit 0
-    echo "apple-$3: view passed its $1 s deadline; quit the viewer this run launched; next: check the viewer Mac for a hung Screen Sharing.app or osascript, then rerun" >&2
+    /bin/echo "apple-$3: view passed its $1 s deadline; quit the viewer this run launched; next: check the viewer Mac for a hung Screen Sharing.app or osascript, then rerun" >&2 || true
     : >"$EVAL_STATE/view-timed-out"
     stop_viewer
     for p in $(descendants "$2"); do
@@ -168,10 +168,17 @@ connect() {
   # launched, never a Screen Sharing window someone else opened.
   local before new count pid candidate expected
   before=" $(viewer_pids | tr '\n' ' ') "
-  if ! open -g -n -a "$app" "vnc://$host" >/dev/null 2>&1; then
+  # The login (vnc_url.py: the --vnc-login step's file, the login file, the fleet keychain item):
+  # without one Screen Sharing stops at its login sheet and the scene never shows. The URL holds
+  # the password: only `open` sees it, never a log (screen-share-vs.py opens the same form).
+  local vnc
+  vnc=$(python3 -I "$EVAL_ROOT/scripts/measure/screen-stream-eval/vnc_url.py" "$host") || vnc="vnc://$host"
+  if ! open -g -n -a "$app" "$vnc" >/dev/null 2>&1; then
+    unset vnc
     echo "apple-$mode: Screen Sharing.app could not open the connection" >&2
     return 1
   fi
+  unset vnc
   new="" count=0
   for _ in $(seq 1 150); do
     new="" count=0
@@ -233,36 +240,14 @@ connect() {
   [[ "$mode" == high ]] && quality_item="Full Quality"
   # `set frontmost` and AXRaise take focus (the View menu acts only on the frontmost app). This
   # runs only on a dedicated fleet Mac: person_guard.py refuses apple* targets on a person's Mac.
-  osascript - "$quality_item" "$viewer_pid" <<'OSA' || return 1
-on run argv
-  tell application "System Events"
-    set selected_pid to (item 2 of argv) as integer
-    tell (first application process whose unix id is selected_pid)
-      repeat 50 times
-        try
-          if (count of windows) is not 1 then error "ambiguous Screen Sharing windows"
-          set selected_window to window 1
-          set frontmost to true
-          perform action "AXRaise" of selected_window
-          if (value of attribute "AXMain" of selected_window) is not true then error "selected window is not main"
-          click menu bar item "View" of menu bar 1
-          set item_name to item 1 of argv
-          click menu item item_name of menu 1 of menu bar item "View" of menu bar 1
-          delay 0.1
-          click menu bar item "View" of menu bar 1
-          set mark to value of attribute "AXMenuItemMarkChar" of menu item item_name of menu 1 of menu bar item "View" of menu bar 1
-          if (mark is "✓" or mark is "checkmark") and (count of windows) is 1 and (value of attribute "AXMain" of selected_window) is true then
-            key code 53
-            return
-          end if
-        end try
-        delay 0.1
-      end repeat
-    end tell
-  end tell
-  error "Screen Sharing quality menu is unavailable or the requested item is not selected"
-end run
-OSA
+  local osa_err rc=0
+  osa_err=$(osascript "$(dirname "${BASH_SOURCE[0]}")/apple-quality.applescript" "$quality_item" "$viewer_pid" 2>&1 >/dev/null) || rc=$?
+  if (( rc != 0 )); then
+    # osascript's own message (e.g. "...: execution error: ... (-1719)") is the last line, so the
+    # eval's "window N failed:" reason names it.
+    echo "apple-$mode: quality menu ($quality_item) failed, osascript exit $rc: $(printf '%s' "$osa_err" | tr '\n' ' ' | cut -c1-400)" >&2
+    return 1
+  fi
   # Recheck the native window identity after the app-wide menu action.
   [[ "$("$EVAL_BIN/screen-eval-window-id" "Screen Sharing" "$viewer_pid" "$window_id")" == "$window_id" ]] || return 1
   python3 -I - "$EVAL_STATE/apple-connection.json" "$host" "$mode" "$quality_item" "$window_id" "$viewer_pid" <<'PY'
@@ -273,34 +258,69 @@ json.dump({"host": sys.argv[2], "mode": sys.argv[3], "quality": sys.argv[4],
 PY
 }
 
+# locate_marker: with no presented-marker-origin=/presented-cell-size=, the scene's counter row (the topmost
+# 20-cell row) as Screen Sharing shows it on this display, in observe's capture pixels: marker-locate on a
+# capture of the main display. The remote first frame can lag the connect, so it tries
+# EVAL_APPLE_LOCATE_TRIES times (default 30), a second apart. Sets the caller's origin and cell.
+locate_marker() {
+  local tool="$EVAL_BIN/screen-eval-marker-locate" png="$EVAL_STATE/locate.png" err="$EVAL_STATE/locate.err"
+  local tries=${EVAL_APPLE_LOCATE_TRIES:-30} found="" why="no display capture" i
+  [[ "$tries" =~ ^[1-9][0-9]*$ ]] || tries=30
+  [[ "${EVAL_PRESENTED_DISPLAY:-main}" == main ]] || {
+    echo "apple-$mode: source readiness needs marker geometry for display ${EVAL_PRESENTED_DISPLAY}; next: pass presented-marker-origin= and presented-cell-size=" >&2
+    return 1
+  }
+  [[ -x "$tool" ]] || {
+    echo "apple-$mode: source readiness needs marker geometry: none given and no screen-eval-marker-locate in EVAL_BIN; next: build the target on the viewer, or pass presented-marker-origin= and presented-cell-size=" >&2
+    return 1
+  }
+  for ((i = 1; i <= tries; i++)); do
+    rm -f "$png"
+    if screencapture -x -D 1 "$png" 2>/dev/null && [[ -s "$png" ]]; then
+      if found=$("$tool" "$png" 2>"$err") && [[ "$found" =~ ^origin\ ([0-9]+),([0-9]+)\ cell\ ([0-9]+)\ at ]]; then
+        origin="${BASH_REMATCH[1]},${BASH_REMATCH[2]}" cell=${BASH_REMATCH[3]}
+        rm -f "$png" "$err"
+        return 0
+      fi
+      why=$(tail -1 "$err" 2>/dev/null)
+      [[ -n "$why" ]] || why="unreadable locate output: ${found:-none}"
+    fi
+    (( i < tries )) && sleep 1 # bounded: EVAL_APPLE_LOCATE_TRIES tries while the remote first frame arrives
+  done
+  rm -f "$png" "$err"
+  echo "apple-$mode: source readiness needs marker geometry: marker-locate found no marker in $tries tries ($why); next: check the Screen Sharing window shows the host's scene, or pass presented-marker-origin= and presented-cell-size=" >&2
+  return 1
+}
+
 verify_scene_ready() {
   local raw=$1 start="$EVAL_STATE/readiness-start"
   [[ "${EVAL_SCENE_NONCE:-}" =~ ^[0-9a-f]{32}$ ]] || {
     echo "apple-$mode: missing fresh source nonce; next: run the host half of screen-stream-eval.sh" >&2
     return 1
   }
-  # connect() already bound viewer_pid (the launched instance) and window_id.
-  for var in EVAL_PRESENTED_OBSERVER_BIN EVAL_PRESENTED_MARKER_ORIGIN EVAL_PRESENTED_CELL_SIZE; do
-    [[ -n "${!var:-}" ]] || {
-      echo "apple-$mode: source readiness requires $var; next: configure presented-observer=1 on the viewer" >&2
-      return 1
-    }
-  done
-  [[ -x "$EVAL_PRESENTED_OBSERVER_BIN" ]] || {
-    echo "apple-$mode: observer unavailable; next: supply prebuilt cmux-rd with nonce observation support" >&2
+  # connect() already bound viewer_pid (the launched instance) and window_id. presented-* geometry wins;
+  # without it the marker is found on this display (locate_marker) and observed by the built cmux-rd.
+  local observer=${EVAL_PRESENTED_OBSERVER_BIN:-$EVAL_BIN/cmux-rd}
+  local origin=${EVAL_PRESENTED_MARKER_ORIGIN:-} cell=${EVAL_PRESENTED_CELL_SIZE:-} geometry=presented
+  [[ -x "$observer" ]] || {
+    echo "apple-$mode: observer unavailable at $observer; next: build the target on the viewer (targets/rd.sh build) or supply prebuilt cmux-rd with nonce observation support" >&2
     return 1
   }
+  if [[ -z "$origin" || -z "$cell" ]]; then
+    locate_marker || return 1
+    geometry=marker-locate
+  fi
   : >"$start" || return 1
-  "$EVAL_PRESENTED_OBSERVER_BIN" observe --mode passive \
+  "$observer" observe --mode passive \
     --pid "$viewer_pid" --window "$window_id" --display "${EVAL_PRESENTED_DISPLAY:-main}" \
-    --marker-origin "$EVAL_PRESENTED_MARKER_ORIGIN" --cell-size "$EVAL_PRESENTED_CELL_SIZE" \
+    --marker-origin "$origin" --cell-size "$cell" \
     --expected-nonce "$EVAL_SCENE_NONCE" --start-file "$start" --duration-s 1 --interval-ms 500 \
     >"$raw.readiness-observer.json" || {
       echo "apple-$mode: source readiness observer failed; next: verify the authorized remote scene and marker geometry" >&2
       return 1
     }
   python3 -I - "$raw.readiness-observer.json" "$raw.readiness.json" \
-    "$EVAL_SCENE_NONCE" "$viewer_pid" "$window_id" "$host" "$mode" <<'PY' || return 1
+    "$EVAL_SCENE_NONCE" "$viewer_pid" "$window_id" "$host" "$mode" "$origin" "$cell" "$geometry" <<'PY' || return 1
 import json, math, sys
 receipt = json.load(open(sys.argv[1]))
 changed = receipt.get("first_changed_marker_ms")
@@ -315,11 +335,16 @@ valid = (receipt.get("schema") == "cmux.presented-marker-series/2"
 if not valid:
     raise SystemExit("Apple source readiness was not proven; next: check the requested host, selected window, and fresh marker")
 json.dump({"requested_host": sys.argv[6], "quality_profile": sys.argv[7],
-           "expected_nonce": sys.argv[3], "observer": receipt}, open(sys.argv[2], "w"))
+           "expected_nonce": sys.argv[3], "observer": receipt,
+           "marker_geometry": {"origin": sys.argv[8], "cell_size": int(sys.argv[9]), "source": sys.argv[10]}},
+          open(sys.argv[2], "w"))
 PY
 }
 
 case "$verb" in
+  # Apple's OCR error is the comparison every quality-ladder run owes (eval.py OWED); the viewer
+  # half takes Screen Sharing's grants on the viewer Mac.
+  caps) printf 'viewer-grants\nowes-ocr\n' ;;
   build)
     screen_sharing_app >/dev/null || { echo "apple-$mode: Screen Sharing.app is unavailable" >&2; exit 1; }
     command -v screencapture >/dev/null || { echo "apple-$mode: screencapture is unavailable" >&2; exit 1; }
@@ -333,13 +358,18 @@ case "$verb" in
     else
       swiftc -O -o "$EVAL_BIN/screen-eval-window-id" "$EVAL_ROOT/scripts/measure/screen-stream-eval/window-id.swift"
     fi
-    if [[ -n "${EVAL_PRESENTED_OBSERVER_BIN:-}" ]]; then
-      # Apple-only viewer steps otherwise never build/copy the rd executable.
+    # The viewer Mac (viewer-of=, or presented-observer=1) proves source readiness with cmux-rd observe,
+    # and without presented-* geometry finds the marker with marker-locate; apple-only viewer steps
+    # otherwise never build either. Another target's build may already have put cmux-rd there.
+    if [[ -n "${EVAL_PRESENTED_OBSERVER_BIN:-}" || -n "${EVAL_VIEWER_OF:-}" ]]; then
       if [[ -n "${EVAL_PREBUILT:-}" ]]; then
         [[ -x "$EVAL_PREBUILT/cmux-rd" ]] || { echo "apple-$mode: prebuilt cmux-rd observer missing or not executable" >&2; exit 1; }
         cp "$EVAL_PREBUILT/cmux-rd" "$EVAL_BIN/cmux-rd"
+        [[ ! -x "$EVAL_PREBUILT/screen-eval-marker-locate" ]] || cp "$EVAL_PREBUILT/screen-eval-marker-locate" "$EVAL_BIN/"
       else
-        bash "$EVAL_ROOT/scripts/measure/screen-stream-eval/targets/rd.sh" build
+        [[ -x "$EVAL_BIN/cmux-rd" ]] || bash "$EVAL_ROOT/scripts/measure/screen-stream-eval/targets/rd.sh" build || exit 1
+        [[ -x "$EVAL_BIN/screen-eval-marker-locate" ]] ||
+          swiftc -O -o "$EVAL_BIN/screen-eval-marker-locate" "$EVAL_ROOT/scripts/measure/screen-stream-eval/marker-locate.swift" || exit 1
       fi
     fi
     ;;

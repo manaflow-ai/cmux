@@ -56,14 +56,7 @@ pub enum ScanError {
 
 /// The fingerprint of the Chromium `Cookies` database at `database`.
 pub fn fingerprint(database: &Path) -> Result<Scan, ScanError> {
-    let snapshot = Snapshot::copy(database)?;
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn =
-        Connection::open_with_flags(snapshot.database(), flags).map_err(|e| sqlite("open", &e))?;
-    let scan = read(&conn);
-    drop(conn);
-    drop(snapshot);
-    scan
+    Snapshot::copy(database)?.read(read)
 }
 
 /// The fingerprint of an open Chromium cookie store.
@@ -143,7 +136,7 @@ fn hash_value(hash: &mut Fnv, value: ValueRef<'_>) {
     }
 }
 
-fn columns(conn: &Connection) -> Result<HashSet<String>, ScanError> {
+pub(crate) fn columns(conn: &Connection) -> Result<HashSet<String>, ScanError> {
     let mut statement =
         conn.prepare("PRAGMA table_info(cookies)").map_err(|e| sqlite("schema", &e))?;
     let names = statement
@@ -155,7 +148,7 @@ fn columns(conn: &Connection) -> Result<HashSet<String>, ScanError> {
 }
 
 /// A short reason from SQLite's error code (its messages can carry a path).
-fn sqlite(step: &str, error: &rusqlite::Error) -> ScanError {
+pub(crate) fn sqlite(step: &str, error: &rusqlite::Error) -> ScanError {
     let code =
         error.sqlite_error_code().map_or_else(|| "error".to_owned(), |code| format!("{code:?}"));
     ScanError::Unreadable(format!("{step}: {code}"))
@@ -164,14 +157,14 @@ fn sqlite(step: &str, error: &rusqlite::Error) -> ScanError {
 static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
 
 /// A private copy of a database and its journal, removed on drop.
-struct Snapshot {
+pub(crate) struct Snapshot {
     directory: PathBuf,
 }
 
 impl Snapshot {
     const NAME: &'static str = "Cookies";
 
-    fn copy(database: &Path) -> Result<Self, ScanError> {
+    pub(crate) fn copy(database: &Path) -> Result<Self, ScanError> {
         match std::fs::metadata(database) {
             Ok(meta) if meta.is_file() => {}
             Ok(_) => return Err(ScanError::Unreadable("not a file".to_owned())),
@@ -203,6 +196,17 @@ impl Snapshot {
 
     fn database(&self) -> PathBuf {
         self.directory.join(Self::NAME)
+    }
+
+    /// Opens the copy (read-write, so SQLite rolls back a hot journal or replays the WAL) and reads it.
+    pub(crate) fn read<T>(
+        &self,
+        read: impl FnOnce(&Connection) -> Result<T, ScanError>,
+    ) -> Result<T, ScanError> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn =
+            Connection::open_with_flags(self.database(), flags).map_err(|e| sqlite("open", &e))?;
+        read(&conn)
     }
 }
 
@@ -261,22 +265,5 @@ pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::fresh_private_dir;
-
-    #[test]
-    fn a_snapshot_directory_is_always_a_new_one() {
-        let first = fresh_private_dir().unwrap();
-        let second = fresh_private_dir().unwrap();
-        assert_ne!(first, second);
-        assert!(super::create_new_private_dir(&first).is_err(), "an existing path is refused");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&first).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o700);
-        }
-        std::fs::remove_dir(&first).unwrap();
-        std::fs::remove_dir(&second).unwrap();
-    }
-}
+#[path = "fingerprint_tests.rs"]
+mod tests;

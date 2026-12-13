@@ -10,6 +10,10 @@ settled_ms, prior_chat_front_ms, prior_chat_live_ms, warm_switch_ms; t0 = the pr
                  does), the app is copied out (ditto keeps the quarantine the image gives its files) and the image
                  detached; the disk cache is purged when `sudo -n purge` is allowed; then `open -n` the copy with a
                  new HOME (CFFIXED_USER_HOME, a login keychain, the bundle's defaults set aside), as a double-click.
+                 `defaults_before` is the domain just before the `open` (its key names, and the value of each
+                 cmuxNext.launchSnapshotPath.* key) and `launch_snapshot_applied` whether the launch marked it: the
+                 row fails when the domain held any key or the mark is there. A new HOME is not enough: cfprefsd
+                 keeps the bundle's defaults in the account's real preferences, so an earlier run's leak in.
                  The first-launch "downloaded from the Internet" prompt is answered Open (cua-driver, else System
                  Events) and the time it waited for a person is kept apart (prompt_wait_ms). Also from the `open`:
                  open_to_spawn_ms, open_to_first_window_ms, open_to_settled_ms; Home or the first-run page in a
@@ -30,6 +34,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -47,9 +52,25 @@ GATE_LOG = ('process == "syspolicyd" OR process BEGINSWITH[c] "xprotect" OR proc
 GATE_WORDS = ("assess", "xprotect", "scan", "ticket", "notar", "prompt", "quarantine", "translocat", "gatekeeper",
               "malware", "yara", "evaluat")
 SETTLE_MARKS = ("first_window_frame_committed", "reveal.sidebar", "reveal.tabs")
-CUA = Path("~/.local/bin/cua-driver").expanduser()
+# The console's CuaDriver, which holds the Accessibility grant a measure step lacks. A fleet step's HOME is the step's
+# own, so `~/.local/bin/cua-driver` is not there and the driver's daemon socket is under another home: the lookup
+# found no driver, fell back to System Events (no Automation grant: each look hung 20 s) and no fresh-install round
+# ever pressed Open (startup-matrix gamut, 2026-11-28). launch-fresh-install.sh's cua_pick does the same.
+CUA_PATHS = (Path("/Applications/CuaDriver.app/Contents/MacOS/cua-driver"), Path("~/.local/bin/cua-driver").expanduser())
+SYSTEM_EVENTS_S = 20
 STARTUP_S = 150.0
 SETTLE_GRACE_S = 10.0
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def run_text(args: list[str], timeout: float = 120) -> tuple[int, str]:
@@ -102,8 +123,145 @@ def app_pid(executable: str, known: set[int]) -> tuple[int, str] | None:
     return max(fresh) if fresh else None
 
 
+_CUA: list | None = None
+_SYSTEM_EVENTS_DEAD: str | None = None
+
+
+def cua_argv() -> list[str]:
+    """The argv that runs CuaDriver with the HOME whose daemon socket exists (this HOME, this user's home, the console
+    user's), or [] when no driver is installed. Looked up once per run."""
+    global _CUA
+    if _CUA is None:
+        real = next((p for p in CUA_PATHS if os.access(p, os.X_OK)), None)
+        _CUA = []
+        if real is not None:
+            import pwd
+            homes = [os.environ.get("HOME", "")]
+            for uid in (os.getuid(), _console_uid()):
+                try:
+                    if uid is not None:
+                        homes.append(pwd.getpwuid(uid).pw_dir)
+                except KeyError:
+                    pass
+            home = next((h for h in homes if h and (Path(h) / "Library/Caches/cua-driver/cua-driver.sock").is_socket()),
+                        None)
+            _CUA = ["/usr/bin/env", f"HOME={home}", str(real)] if home else [str(real)]
+    return _CUA
+
+
+def _console_uid() -> int | None:
+    try:
+        return os.stat("/dev/console").st_uid
+    except OSError:
+        return None
+
+
+def prompt_driver_failure(prompt: dict) -> str | None:
+    """The row's cause when the first-launch prompt could not be pressed at all: no CuaDriver and System Events
+    refused or hung (the step's process lacks the Automation or Accessibility grant)."""
+    if prompt.get("clicked_ms"):
+        return None
+    answer = prompt.get("answer") or {}
+    if answer.get("by") == "cua-driver" and answer.get("windows"):
+        return (f"first-launch prompt on screen from {prompt.get('shown_ms')} ms, Open never pressed: buttons seen "
+                f"{answer.get('seen') or 'none'}{'; ' + answer['error'] if answer.get('error') else ''}")
+    error = prompt.get("look_error")
+    if error is None:
+        return None
+    return (f"first-launch prompt never pressed: no CuaDriver at {', '.join(str(p) for p in CUA_PATHS)} and System "
+            f"Events failed ({str(error)[-120:]}); grant this host's step Automation (System Events) and "
+            f"Accessibility, or install CuaDriver")
+
+
+class CuaSession:
+    """One `cua-driver mcp` stdio session for the whole run. cua-driver keeps a get_window_state snapshot only inside
+    the process that read it, so a `cua-driver call click` in a new process refused the `<snapshot_id>:<index>` token
+    from the read before it ("Call get_window_state, then pass <snapshot_id>:5"): startup-matrix fresh-install step
+    d23d68c1 at 150dce56, all three rounds, Open never pressed. Reading and pressing in one process keeps the snapshot
+    (leo-workspace tools/mac_prompt_sweep.py McpSession, the same cause on a fleet mini)."""
+
+    def __init__(self, argv: list[str], timeout: float = 60.0):
+        self.timeout, self.n = timeout, 0
+        self.p = subprocess.Popen(argv + ["mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                "clientInfo": {"name": "startup_paths", "version": "1"}})
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.p.stdin.flush()
+
+    def rpc(self, method: str, params: dict) -> dict:
+        import select
+        self.n += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
+        self.p.stdin.flush()
+        end = time.monotonic() + self.timeout
+        while time.monotonic() < end:
+            ready, _, _ = (_readable([self.p.stdout], max(0.0, end - time.monotonic())), [], [])
+            if not ready:
+                break
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError(f"cua-driver mcp {method}: exited")
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("id") == self.n:
+                if "error" in msg:
+                    raise RuntimeError(f"cua-driver mcp {method}: {json.dumps(msg['error'])[:300]}")
+                return msg.get("result") or {}
+        raise RuntimeError(f"cua-driver mcp {method}: no answer in {self.timeout:.0f} s")
+
+    def call(self, tool: str, args: dict) -> dict:
+        """A tools/call answer in `cua call`'s shape: structuredContent's keys (snapshot_id among them) plus the text as
+        `markdown`, or {"error": text} when the driver refused."""
+        res = self.rpc("tools/call", {"name": tool, "arguments": args})
+        text = "\n".join(c.get("text", "") for c in res.get("content") or [] if isinstance(c, dict) and c.get("type") == "text")
+        if res.get("isError"):
+            return {"error": text[-300:] or "refused"}
+        out = dict(res["structuredContent"]) if isinstance(res.get("structuredContent"), dict) else {}
+        if not out and text:
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                pass
+        if text:
+            out.setdefault("markdown", text)
+        return out
+
+    def close(self) -> None:
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            self.p.kill()
+
+
+_SESSION: CuaSession | None = None
+_SESSION_DEAD: str | None = None
+
+
 def cua(tool: str, args: dict) -> dict:
-    code, out = run_text([str(CUA), "call", tool, json.dumps(args)], timeout=60)
+    """One driver call, through the run's `cua-driver mcp` session; a process per call only when no session starts
+    (an older driver without `mcp`), which cannot press a snapshot token."""
+    global _SESSION, _SESSION_DEAD
+    if _SESSION is None and _SESSION_DEAD is None:
+        try:
+            _SESSION = CuaSession(cua_argv())
+            import atexit
+            atexit.register(_SESSION.close)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            _SESSION_DEAD = str(error)[-200:]
+    if _SESSION is not None:
+        try:
+            return _SESSION.call(tool, args)
+        except (OSError, RuntimeError, ValueError) as error:
+            _SESSION.close()
+            _SESSION, _SESSION_DEAD = None, str(error)[-200:]
+            return {"error": f"cua-driver mcp: {_SESSION_DEAD}"}
+    code, out = run_text(cua_argv() + ["call", tool, json.dumps(args)], timeout=60)
     try:
         return json.loads(out) if code == 0 else {"error": out[-300:]}
     except ValueError:
@@ -119,6 +277,114 @@ def walk(obj, pred, out=None) -> list:
     return out
 
 
+def open_button(state: dict, want: str = "Open") -> tuple[dict | None, list[str]]:
+    """The button named WANT (Open) in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
+    gives each element an element_token and not always a frame, so either one makes it pressable."""
+    labels, hit = [], None
+    for element in walk(state, lambda o: isinstance(o, dict) and "role" in o
+                        and ("element_token" in o or "element_index" in o or "frame" in o)):
+        if "button" not in str(element.get("role", "")).lower():
+            continue
+        name = next((str(element.get(k)).strip() for k in ("title", "label", "description", "value")
+                     if str(element.get(k) or "").strip()), "")
+        labels.append(f"{element.get('role')}:{name}"[:60])
+        if hit is None and name == want:
+            hit = element
+    if hit is None:
+        # Some cua-driver builds give the tree as text lines (`[12] AXButton "Open"`), not as element objects.
+        for text in walk(state, lambda o: isinstance(o, str) and "button" in o.lower()):
+            for line in text.splitlines():
+                for index, role, name in TEXT_TREE_BUTTON.findall(line):
+                    labels.append(f"{role}:{name}"[:60])
+                    if hit is None and name.strip() == want:
+                        hit = {"role": role, "element_index": int(index), "name": name.strip(), "line": line.strip()[:200]}
+                        token = TEXT_TREE_TOKEN.search(line)
+                        if token:
+                            hit["element_token"] = token.group(1)
+    if hit is not None and "element_index" in hit and "element_token" not in hit:
+        # Text-tree drivers take an index only as `<snapshot_id>:<index>` from the same get_window_state reply
+        # ("Call get_window_state, then pass \"<snapshot_id>:5\"": startup-matrix fresh-install 2026-11-29, step
+        # d20b5883, both rounds refused, so Open was never pressed and the launch sat 150 s on the prompt).
+        sid = snapshot_id(state)
+        if sid:
+            hit["element_token"] = f"{sid}:{hit['element_index']}"
+    return hit, labels
+
+
+def snapshot_id(state) -> str | None:
+    """The snapshot id of a get_window_state reply: a snapshot_id key anywhere in it, or `snapshot_id: X` in its text."""
+    for found in walk(state, lambda o: isinstance(o, dict) and o.get("snapshot_id")):
+        return str(found["snapshot_id"])
+    for text in walk(state, lambda o: isinstance(o, str) and "snapshot" in o):
+        m = SNAPSHOT_ID.search(text)
+        if m:
+            return m.group(1)
+    return None
+
+
+SNAPSHOT_ID = re.compile(r'snapshot[_ ]id\W{0,3}([\w.-]+)')
+
+
+TEXT_TREE_BUTTON = re.compile(r'\[(\d+)\]\s*(AX\w*Button)\b[^"\n]*"([^"\n]*)"')
+# A token on a text-tree line (`token=ab12`, `token: ab12`, `element_token ab12`), the key newer drivers press by.
+TEXT_TREE_TOKEN = re.compile(r'(?:element_token|token)\s*[:=]?\s*"?([\w.:-]+)')
+# A driver's refusal of an unknown argument lists the ones it takes: `...; accepted: action, button, ..., y"`.
+ACCEPTED_ARGS = re.compile(r'accepted:\s*([\w, ]+)')
+
+
+def tree_shape(state) -> str:
+    """What a get_window_state reply held when no button was found in it: its top keys, how many element objects
+    and of which roles, and how long its text was, so the round names why Open was never pressed."""
+    elements = walk(state, lambda o: isinstance(o, dict) and "role" in o)
+    roles: dict[str, int] = {}
+    for element in elements:
+        roles[str(element.get("role"))] = roles.get(str(element.get("role")), 0) + 1
+    texts = walk(state, lambda o: isinstance(o, str) and len(o) > 40)
+    top = sorted(state)[:10] if isinstance(state, dict) else type(state).__name__
+    return (f"tree: keys {top}, {len(elements)} elements {dict(sorted(roles.items(), key=lambda kv: -kv[1])[:6])}, "
+            f"text {sum(len(t) for t in texts)} chars{': ' + texts[0][:160] if texts else ''}")
+
+
+def press_candidates(element: dict) -> list[dict]:
+    """The ways to name ELEMENT to the driver's click, best first: its token (an AX press, no pointer move), its
+    text-tree index (older drivers), the index as a token, its name as the click target, then its frame's middle."""
+    out = []
+    if "element_token" in element:
+        out.append({"element_token": element["element_token"]})
+    if "element_index" in element:
+        out += [{"element_index": element["element_index"]}, {"element_token": str(element["element_index"])}]
+    if element.get("name"):
+        out.append({"target": element["name"]})
+    f = element.get("frame")
+    if f:
+        w, h = f.get("w", f.get("width", 0)), f.get("h", f.get("height", 0))
+        out.append({"x": f["x"] + w / 2, "y": f["y"] + h / 2, "scope": "desktop"})
+    return out
+
+
+def press_element(pid: int, window_id: int, element: dict) -> dict:
+    """Press ELEMENT by the first of its press_candidates the driver takes. A driver that refuses an argument names
+    the ones it accepts, so a refused key skips every later candidate that uses one it does not take (CuaDriver
+    builds that print the tree as text lines take element_token, not element_index: startup-matrix fresh-install,
+    2026-11-28, both rounds refused and Open was never pressed). The reply keeps each refusal, so a round says why."""
+    accepted: set[str] | None = None
+    tried = []
+    for args in press_candidates(element):
+        if accepted is not None and not set(args) <= accepted:
+            continue
+        extra = {} if "scope" in args else {"pid": pid, "window_id": window_id}
+        if "element_token" in args or "element_index" in args:
+            extra["action"] = "press"
+        reply = cua("click", {**extra, **args})
+        if not reply.get("error"):
+            return {**reply, "pressed_by": sorted(args)[0], **({"refused": tried} if tried else {})}
+        tried.append(f"{sorted(args)[0]}: {str(reply['error'])[-120:]}")
+        listed = ACCEPTED_ARGS.search(str(reply["error"]))
+        if listed:
+            accepted = {k.strip() for k in listed.group(1).split(",") if k.strip()}
+    return {"error": " | ".join(tried)[-400:] or "no way to press it", "element": element.get("line") or element.get("role")}
+
+
 def answer_prompt() -> dict | None:
     """When the first-launch prompt is on screen, press its Open button; None while there is none. cua-driver holds
     the Accessibility grant a measure step lacks; System Events only without it (a first System Events call may ask
@@ -127,27 +393,36 @@ def answer_prompt() -> dict | None:
     agents = [int(p) for p in out.split() if p.isdigit()] if code == 0 else []
     if not agents:
         return None
-    if CUA.exists():
+    global _SYSTEM_EVENTS_DEAD
+    if cua_argv():
         wins = [w for w in walk(cua("list_windows", {"pid": agents[0]}), lambda o: isinstance(o, dict) and "window_id" in o)
                 if w.get("is_on_screen")]
+        seen: list[str] = []
         for win in wins:
-            state = cua("get_window_state", {"pid": agents[0], "window_id": win["window_id"],
-                                             "include_screenshot": False, "max_depth": 30, "max_elements": 400})
-            buttons = [e for e in walk(state, lambda o: isinstance(o, dict) and "frame" in o and "role" in o)
-                       if "button" in str(e.get("role", "")).lower()
-                       and str(e.get("label") or e.get("title") or "").strip() == "Open"]
-            if buttons:
-                f = buttons[0]["frame"]
-                click = cua("click", {"x": f["x"] + f["w"] / 2, "y": f["y"] + f["h"] / 2, "scope": "desktop"})
-                return {"by": "cua-driver", "click": None if click.get("error") else click}
-        return {"by": "cua-driver", "click": None, "windows": len(wins)} if wins else None
+            state = cua("get_window_state", {"pid": agents[0], "window_id": win["window_id"], "include_screenshot": False,
+                                             "include_accessibility_tree": True, "max_depth": 30, "max_elements": 400})
+            hit, labels = open_button(state)
+            seen += labels
+            if hit is not None:
+                click = press_element(agents[0], win["window_id"], hit)
+                return {"by": "cua-driver", "click": None if click.get("error") else click,
+                        **({"error": str(click["error"])[-200:]} if click.get("error") else {})}
+            if state.get("error"):
+                seen.append(f"error: {str(state['error'])[-160:]}")
+            elif not labels:
+                seen.append(tree_shape(state))
+        # On screen with no Open found: name what the window held, so the round says why it never pressed.
+        return {"by": "cua-driver", "click": None, "windows": len(wins), "seen": seen[:12]} if wins else None
     script = ('tell application "System Events" to tell process "CoreServicesUIAgent"\n'
               'if (count of windows) is 0 then return "none"\n'
               'click button "Open" of window 1\nreturn "clicked"\nend tell')
-    code, out = run_text(["osascript", "-e", script], timeout=20)
+    if _SYSTEM_EVENTS_DEAD is not None:  # it hung or refused once: every later look would block the round 20 s
+        return {"by": "system-events", "shown": False, "error": _SYSTEM_EVENTS_DEAD}
+    code, out = run_text(["osascript", "-e", script], timeout=SYSTEM_EVENTS_S)
     if code == 0 and out == "none":
         return None
     if code != 0:  # no grant: it cannot see a prompt, so none is counted
+        _SYSTEM_EVENTS_DEAD = out[-200:]
         return {"by": "system-events", "shown": False, "error": out[-200:]}
     return {"by": "system-events", "click": out}
 
@@ -207,7 +482,7 @@ def install(smoke, dmg: Path, root: Path) -> tuple[Path, dict]:
     mount.mkdir()
     try:
         started = time.monotonic()
-        subprocess.run(["hdiutil", "attach", str(image), "-nobrowse", "-readonly", "-mountpoint", str(mount)],
+        subprocess.run(["hdiutil", "attach", str(image), "-nobrowse", "-readonly", "-noautofsck", "-mountpoint", str(mount)],
                        check=True, stdout=subprocess.DEVNULL, timeout=600)
         info["mount_ms"] = round((time.monotonic() - started) * 1000)
         apps = sorted(mount.glob("*.app"))
@@ -251,6 +526,10 @@ def fresh_install_round(smoke, dmg: Path, index: int, prepare_env=None, seconds:
     finally:
         shutil.rmtree(root, ignore_errors=True)
     if not row["failures"]:
+        row["failures"] += defaults_leak_failures(row)
+        cause = prompt_driver_failure(row.get("prompt") or {})
+        if cause and row.get("first_window_ms") is None:
+            row["failures"].append(cause)
         if row.get("first_window_ms") is None:
             row["failures"].append("no first window frame")
         if row.get("home_ms") is None:
@@ -258,6 +537,24 @@ def fresh_install_round(smoke, dmg: Path, index: int, prepare_env=None, seconds:
         if row.get("settled_ms") is None:
             row["failures"].append(f"not settled (marks {sorted(row.get('marks') or {})[:40]})")
     return row
+
+
+def defaults_leak_failures(row: dict) -> list[str]:
+    """A fresh install's first launch must start with an empty defaults domain and must not apply a launch snapshot:
+    a key in `defaults_before` was left by an earlier launch of the same bundle id (cfprefsd keeps the domain in the
+    account's real preferences, whatever HOME and CFFIXED_USER_HOME say), and `launch_snapshot_applied` means the
+    launch opened a snapshot it did not write (an earlier run's `cmuxNext.launchSnapshotPath.<session>`)."""
+    failures = []
+    before = row.get("defaults_before") or {}
+    if before.get("error"):
+        failures.append(f"could not read the defaults domain before the launch: {before['error']}")
+    elif before.get("keys"):
+        paths = before.get("launch_snapshot_paths") or {}
+        failures.append(f"the defaults domain held {len(before['keys'])} keys before a fresh install's launch "
+                        f"({', '.join(before['keys'][:8])})" + (f"; snapshot paths {json.dumps(paths)}" if paths else ""))
+    if row.get("launch_snapshot_applied"):
+        failures.append("a fresh install's launch applied a launch snapshot (launch_snapshot_applied), one an earlier run wrote")
+    return failures
 
 
 def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, seconds: float, prepare_env) -> dict:
@@ -279,7 +576,9 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
     marks: dict[str, float] = {}
     arrivals: dict[str, float] = {}
     prompt: dict = {}
+    before = smoke.defaults_before(bundle_id)  # just before the `open`, inside the round's DefaultsAside
     found, home_at, snap, buffer, exited = None, None, None, b"", False
+    looks = {"asked": 0, "answered": 0}  # snapshot.get calls while Home was awaited, and how many answered
     next_look = 0.5
     opened_wall, opened = time.time(), time.monotonic()
     opener = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -314,7 +613,10 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                 elif answer is not None:
                     prompt.setdefault("look_error", answer.get("error"))
             if home_at is None and "first_window_frame_committed" in marks:
-                snap = smoke.snapshot(root / "s.sock", timeout=2.0) or snap
+                got = smoke.snapshot(root / "s.sock", timeout=2.0)
+                looks["asked"] += 1
+                looks["answered"] += got is not None
+                snap = got or snap
                 if smoke.home_rendered(snap, marks):
                     home_at = elapsed
             if home_at is not None and elapsed >= home_at + seconds and (
@@ -344,10 +646,38 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
     out = timings(marks, arrivals, home_at, prompt)
     out.update(exited=exited, pid=found[0] if found else None,
                translocated=bool(found and "/AppTranslocation/" in found[1]), prompt=prompt, marks=marks,
-               first_run=smoke.FIRST_RUN_MARK in marks, launch_times=launch_times,
+               first_run=smoke.FIRST_RUN_MARK in marks, launch_times=launch_times, defaults_before=before,
+               launch_snapshot_applied="launch_snapshot_applied" in marks,
                open_stderr=opener.stderr.read().decode(errors="replace")[-400:] if opener.stderr else "")
     out["gate"] = gate_log(opened_wall, until_wall)
+    if home_at is None:
+        out["home_probe"] = dict(looks, last=home_probe(snap, smoke.shown_workspaces))
     return out
+
+
+def home_probe(snap: dict | None, shown_workspaces=None) -> dict | None:
+    """What the last snapshot showed while Home was awaited: each window (visible, workspace) and each tab of a
+    shown workspace (page, kind, selected in its pane). Kept on a row whose Home never showed, so the failure says
+    which part of `home_tab` missed: startup-matrix fresh-install round 1, step ab09f657 at 6863a5ae, marked
+    reveal.home at 8137 ms and painted Home's page, yet 150 s of snapshots never matched and none was kept."""
+    if snap is None:
+        return None
+    topology = snap.get("topology") or {}
+    windows = [{"visible": w.get("visible"), "workspace": w.get("workspace")}
+               for w in topology.get("windows") or [] if isinstance(w, dict)]
+    shown = {w["workspace"] for w in windows} | (shown_workspaces(snap) if shown_workspaces else set())
+    tabs = []
+    for workspace in topology.get("workspaces") or []:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
+            continue
+        for screen in workspace.get("screens") or []:
+            for pane in (screen or {}).get("panes") or []:
+                for tab in (pane or {}).get("tabs") or []:
+                    if isinstance(tab, dict):
+                        tabs.append({"workspace": workspace.get("id"), "kind": tab.get("kind"),
+                                     "page": tab.get("page"), "selected": tab.get("id") == (pane or {}).get("selected_tab"),
+                                     "pane_selection": (pane or {}).get("selected_tab") is not None})
+    return {"windows": windows, "docks": snap.get("window_docks"), "tabs": tabs[:40]}
 
 
 def timings(marks: dict, arrivals: dict, home_at: float | None, prompt: dict) -> dict:
@@ -398,7 +728,12 @@ class SyntheticLoad:
             ["/bin/sh", "-c", 'while :; do dd if=/dev/zero of="$1" bs=1048576 count=256 2>/dev/null; sync; rm -f "$1"; done',
              "load", str(target)], stdout=subprocess.DEVNULL, start_new_session=True))
         SyntheticLoad.running.append(self)
-        time.sleep(1.0)  # the load is on before the reopen
+        # The load is on before the reopen: the writer has its first file open and every worker is still running.
+        on_by = time.monotonic() + 10
+        while not (target.exists() and all(p.poll() is None for p in self.procs)):
+            if time.monotonic() > on_by:
+                raise RuntimeError(f"the synthetic load never started ({target} not written in 10 s, or a worker exited)")
+            time.sleep(0.05)
         return {"cpu_workers": workers, "cpus": cpus, "io": "256 MiB dd writes and a sync, in a loop",
                 "load1_at_reopen": round(os.getloadavg()[0], 2)}
 
@@ -424,6 +759,19 @@ class SyntheticLoad:
 
 
 def self_test() -> int:
+    probe = home_probe({"topology": {"windows": [{"visible": True, "workspace": "w", "key": "win"}, {"visible": False, "workspace": "x"}],
+                                     "workspaces": [{"id": "w", "screens": [{"panes": [
+                                         {"selected_tab": "t2", "tabs": [{"id": "t1", "kind": "page", "page": "home-dock"},
+                                                                         {"id": "t2", "kind": "terminal"}]}]}]},
+                                                    {"id": "ws_h", "key": "h", "screens": [{"panes": [
+                                                        {"selected_tab": "t3", "tabs": [{"id": "t3", "kind": "page", "page": "home-dock"}]}]}]}]},
+                        "window_docks": [{"window": "win", "edge": "left", "workspace": "h", "hidden": False}]},
+                       lambda snap: {d["workspace"] for d in snap["window_docks"]})
+    assert probe["tabs"] == [{"workspace": "w", "kind": "page", "page": "home-dock", "selected": False, "pane_selection": True},
+                             {"workspace": "w", "kind": "terminal", "page": None, "selected": True, "pane_selection": True},
+                             {"workspace": "ws_h", "kind": "page", "page": "home-dock", "selected": True, "pane_selection": True}], probe
+    assert probe["docks"] == [{"window": "win", "edge": "left", "workspace": "h", "hidden": False}], probe
+    assert home_probe(None) is None
     assert quarantine_value(now=0x6739A000, ident="ab") == "0083;6739a000;Safari;AB"
     opened = parse_log_time("2026-11-17 00:40:01.000000+0000")
     lines = [json.dumps({"timestamp": "2026-11-17 00:40:00.500000+0000", "processImagePath": "/usr/libexec/syspolicyd",
@@ -448,6 +796,65 @@ def self_test() -> int:
     assert settled({"first_window_frame_committed": 1, "reveal.sidebar": 2, "reveal.tabs": 3}) is None
     assert settled({"first_window_frame_committed": 1, "reveal.sidebar": 2, "reveal.tabs": 3, "reveal.pane": 9}) == 9
     assert timings({}, {}, None, {})["first_window_ms"] is None
+    assert prompt_driver_failure({}) is None
+    assert prompt_driver_failure({"look_error": "timed out", "clicked_ms": 900}) is None
+    assert "Automation" in prompt_driver_failure({"look_error": "osascript timed out after 20 seconds"})
+    assert isinstance(cua_argv(), list)
+    hit, labels = open_button({"tree": '[3] AXStaticText "Open cmux?"\n[7] AXButton "Cancel"\n[8] AXButton "Open"'})
+    assert hit == {"role": "AXButton", "element_index": 8, "name": "Open", "line": '[8] AXButton "Open"'} \
+        and labels == ["AXButton:Cancel", "AXButton:Open"], (hit, labels)
+    hit, _ = open_button({"tree_markdown": '[8] AXButton "Open" token=k9x'})
+    assert hit["element_token"] == "k9x", hit
+    assert [sorted(c)[0] for c in press_candidates({"element_index": 8, "name": "Open"})] == \
+        ["element_index", "element_token", "target"]
+    global cua
+    calls, real = [], cua
+    refusal = 'unknown argument element_index; accepted: action, element_token, pid, target, window_id, x, y"'
+    def fake(tool, args):
+        calls.append(args)
+        return {"error": refusal} if "element_index" in args or args.get("element_token") == "8" else {"ok": True}
+    cua = fake
+    try:
+        reply = press_element(1, 2, {"role": "AXButton", "element_index": 8, "name": "Open"})
+    finally:
+        cua = real
+    assert reply.get("ok") and reply["pressed_by"] == "target" and len(reply["refused"]) == 2, (reply, calls)
+    hit, _ = open_button({"snapshot_id": "s42", "tree": '[7] AXButton "Cancel"\n[8] AXButton "Open"'})
+    assert hit["element_token"] == "s42:8" and press_candidates(hit)[0] == {"element_token": "s42:8"}, hit
+    hit, _ = open_button({"tree": 'snapshot_id: s43\n[8] AXButton "Open"'})
+    assert hit["element_token"] == "s43:8", hit
+    hit, labels = open_button({"elements": [{"role": "AXButton", "title": "Open", "element_token": "t1"}]})
+    assert hit and hit["element_token"] == "t1" and labels == ["AXButton:Open"], (hit, labels)
+    # Read and press in one mcp process: the snapshot from get_window_state is still there for the click.
+    d = tempfile.mkdtemp()
+    fake_driver = Path(d) / "cua-driver"
+    fake_driver.write_text("#!" + sys.executable + "\n" + "\n".join([
+        "import json, sys",
+        "snaps = set()",
+        "for line in sys.stdin:",
+        "    m = json.loads(line)",
+        "    if 'id' not in m: continue",
+        "    if m['method'] == 'initialize': r = {'capabilities': {}}",
+        "    elif m['params']['name'] == 'get_window_state':",
+        "        snaps.add('s9'); r = {'content': [{'type': 'text', 'text': '[8] AXButton \"Open\"'}], 'structuredContent': {'snapshot_id': 's9'}}",
+        "    else:",
+        "        ok = m['params']['arguments'].get('element_token', '').split(':')[0] in snaps",
+        "        r = {'content': [{'type': 'text', 'text': 'pressed' if ok else 'stale'}], 'isError': not ok}",
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)"]))
+    fake_driver.chmod(0o755)
+    session = CuaSession([str(fake_driver)], timeout=10)
+    try:
+        hit, _ = open_button(session.call("get_window_state", {"pid": 1, "window_id": 2}))
+        assert hit and hit["element_token"] == "s9:8", hit
+        assert session.call("click", {"pid": 1, "window_id": 2, "element_token": hit["element_token"]}) == \
+            {"markdown": "pressed"}
+        assert session.call("click", {"element_token": "s1:8"}) == {"error": "stale"}
+    finally:
+        session.close()
+        fake_driver.unlink()
+        os.rmdir(d)
+    shape = tree_shape({"window": {"role": "AXWindow"}, "markdown": "x" * 50})
+    assert "1 elements {'AXWindow': 1}" in shape and "text 50 chars" in shape, shape
     print("startup_paths self-test: ok")
     return 0
 

@@ -40,7 +40,7 @@ enum BrowserTabIconState: Equatable {
         if url?.isBookmarkPage == true { return .bookmarkManager }
         if AgentActivityPageAddress.matches(url) { return .agentActivity }
         if ScreenshotsPageAddress.matches(url) { return .sitePermissionImages }
-        if url?.scheme?.lowercased() == RemoteViewTabRecord.scheme, url?.host()?.lowercased() == RemoteViewTabRecord.urlHost { return RemoteViewTabRecord(url: url)?.cloudDesktop == true ? .cloud : .machineRemote }
+        if url?.scheme?.lowercased() == RemoteViewTabRecord.scheme, url?.host()?.lowercased() == RemoteViewTabRecord.urlHost { return RemoteViewTabRecord(url: url)?.cloudDesktop == true ? .remoteDisplay : .machineRemote }
         if TabContentCache.isRemoteBrowserPage(url) { return .machineRemote }
         return nil
     }
@@ -49,9 +49,7 @@ enum BrowserTabIconState: Equatable {
     /// spinner in place of the icon; the browser icon is the item's default).
     func apply(to item: inout TabItem) {
         switch self {
-        case .throbber(let waiting):
-            item.isBusy = true
-            item.isWaiting = waiting
+        case .throbber(let waiting): item.setPageLoading(waiting: waiting)
         case .favicon(let image): item.icon = .image(image)
         case .globe: item.icon = .browser
         case .page(let name): item.icon = .icon(name)

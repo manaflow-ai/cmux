@@ -1,0 +1,127 @@
+//! Select just the identities and placement already known by the daemon.
+//! A disconnected peer should never delay discovery of an open chat.
+use super::{Hub, app_exit, host_label};
+use crate::rpc::RpcError;
+use crate::workspace_roster::{self as roster, Session};
+use serde_json::{Value, json};
+
+fn remote(row: &Value) -> Option<Session> {
+    let field = |key: &str| row.get(key)?.as_str().map(str::to_owned);
+    let peer = field("peer");
+    let id = field("sessionId")?;
+    let session = peer
+        .as_deref()
+        .and_then(|name| id.strip_prefix(name)?.strip_prefix('/'))
+        .unwrap_or(&id)
+        .to_owned();
+    Some(Session {
+        session,
+        agent_session_id: field("agentSessionId"),
+        name: field("name"),
+        title: field("title")
+            .or_else(|| row.pointer("/goal/objective")?.as_str().map(str::to_owned)),
+        harness: field("harness"),
+        family: field("family"),
+        host_name: peer.clone(),
+        host: peer,
+        state: if row["stale"] == true {
+            "unknown".into()
+        } else {
+            field("status").unwrap_or_default()
+        },
+        workspace_id: field("workspaceId"),
+        tab_id: field("tab_link").and_then(|link| roster::tab_id(&link).ok().map(str::to_owned)),
+    })
+}
+
+impl Hub {
+    fn roster_sessions(&self, tabs: &[Value]) -> Vec<Session> {
+        let ids: std::collections::HashSet<_> =
+            tabs.iter().filter_map(roster::agent_session).collect();
+        let bound = |id: &str, native: Option<&str>| {
+            ids.contains(id) || native.is_some_and(|id| ids.contains(id))
+        };
+        let local: Vec<_> =
+            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        let mut sessions = Vec::with_capacity(local.len());
+        for s in local {
+            let m = s.meta_shared();
+            let placement = app_exit::placement(&m.id);
+            if !bound(&m.id, m.agent_session_id.as_deref())
+                && !m.session_env.contains_key("CMUX_WORKSPACE_ID")
+                && !m.session_env.contains_key("CMUX_TAB_ID")
+                && !m.session_env.contains_key("CMUX_TUI_TERMINAL_ID")
+                && m.watching.is_none()
+                && placement.is_none()
+            {
+                continue;
+            }
+            let tab = ["CMUX_TAB_ID", "CMUX_TUI_TERMINAL_ID"]
+                .iter()
+                .find_map(|key| m.session_env.get(*key).cloned())
+                .or_else(|| {
+                    Some(
+                        m.watching.as_ref()?.terminal.as_ref()?.input.as_ref()?.terminal_id.clone(),
+                    )
+                })
+                .or_else(|| placement.as_ref().map(|p| p.1.clone()))
+                .or_else(|| m.session_env.get("CMUX_SURFACE_ID").cloned());
+            sessions.push(Session {
+                session: m.id.clone(),
+                agent_session_id: m.agent_session_id.clone(),
+                name: Some(m.name.clone()),
+                title: m.title.clone().or_else(|| m.goal.as_ref().map(|g| g.objective.clone())),
+                harness: Some(m.harness.clone()),
+                family: m.family.clone(),
+                host: Some(host_label().to_owned()),
+                host_name: Some(host_label().to_owned()),
+                state: app_exit::row_status(&s, m.status),
+                workspace_id: m
+                    .session_env
+                    .get("CMUX_WORKSPACE_ID")
+                    .cloned()
+                    .or_else(|| placement.map(|p| p.0)),
+                tab_id: tab,
+            });
+        }
+        // A peer may have thousands of closed sessions. Decode only rows
+        // with placement or a binding in this snapshot.
+        self.visit_remote_sessions(
+            |r| {
+                r.summary.has_roster_placement()
+                    || bound(&r.receipt.mux_session_id, r.summary.agent_session_id())
+            },
+            |row| sessions.extend(remote(&row)),
+        );
+        sessions
+    }
+
+    pub(crate) fn workspace_roster(&self, params: &Value) -> Result<Value, RpcError> {
+        let tabs = params
+            .get("tabs")
+            .and_then(Value::as_array)
+            .ok_or_else(|| RpcError::invalid_params("tabs must be an array"))?;
+        match (params.get("workspace"), params.get("link")) {
+            (Some(Value::String(workspace)), None) => {
+                let ws = roster::workspace_id(workspace).map_err(RpcError::invalid_params)?;
+                let key = params.get("workspace_key").and_then(Value::as_str);
+                let rows = roster::join(ws, key, tabs, &self.roster_sessions(tabs));
+                Ok(json!({"workspace":ws,"sessions":rows}))
+            }
+            (None, Some(Value::String(link))) => {
+                let id = roster::tab_id(link).map_err(RpcError::invalid_params)?;
+                let row = roster::resolve_tab(id, tabs, &self.roster_sessions(tabs))
+                    .map_err(RpcError::invalid_params)?;
+                Ok(match row {
+                    Some(row) => json!({"tab_id":id,"sessions":[row]}),
+                    None => json!({"tab_id":id,"sessions":[],"message":"no agent in this tab"}),
+                })
+            }
+            _ => Err(RpcError::invalid_params("choose a workspace or a tab link")),
+        }
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "workspace_roster_tests.rs"]
+mod tests;

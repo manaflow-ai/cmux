@@ -527,6 +527,8 @@
         }
       },
       "banners": {
+        "payment_updated": "Il metodo di pagamento è stato aggiornato e il pagamento in sospeso è andato a buon fine.",
+        "payment_failed": "Il nuovo metodo di pagamento è stato salvato, ma il pagamento in sospeso è stato rifiutato. Prova con un'altra carta.",
         "team_admin_required": "Solo gli admin del team possono gestire la fatturazione di questo team.",
         "team_not_found": "Questo team non è disponibile. Potresti averlo lasciato, oppure è stato eliminato.",
         "authorization_unavailable": "Impossibile verificare le autorizzazioni del team. Riprova tra poco.",
@@ -3366,7 +3368,8 @@
       "darkArt": "Arte oscura",
       "museumIcons": "Icone dei musei",
       "calm": "Calma",
-      "dore": "Doré"
+      "dore": "Doré",
+      "eastAsian": "Pittura dell'Asia orientale"
     }
   },
   "testimonials": {
@@ -3477,6 +3480,7 @@
     "brandPage": "Asset del brand"
   },
   "afterSignIn": {
+    "confirmBody": "Continua solo se hai appena avviato l'accesso da questa app.",
     "title": "Accesso a cmux effettuato",
     "body": "Se cmux non si è aperto automaticamente, usa il pulsante qui sotto.",
     "button": "Torna a cmux",
@@ -5497,7 +5501,9 @@
     "errorInvalidTotp": "Il codice a due fattori non è valido.",
     "errorSignUpNotAllowed": "Al momento non è possibile creare nuovi account.",
     "errorPasskey": "L'accesso con passkey non è stato completato. Riprova o usa un altro metodo.",
-    "errorGeneric": "Si è verificato un errore. Riprova."
+    "errorGeneric": "Si è verificato un errore. Riprova.",
+    "errorRedirectNotAllowed": "L'indirizzo di accesso di questa build non è consentito su {backend}.",
+    "backendDevelopment": "il backend di sviluppo"
   },
   "MobileRelease106": {
     "title": "Novità di 1.0.6",
@@ -5533,5 +5539,15 @@
     "unavailableTitle": "Impossibile confermare l'accesso",
     "unavailableBody": "Il nostro servizio di accesso è occupato. Attendi qualche secondo, poi riapri l'invito. Non devi accedere di nuovo.",
     "retry": "Riprova"
+  },
+  "connected": {
+    "title": "Hai effettuato l'accesso a {app}",
+    "titleGeneric": "Hai effettuato l'accesso",
+    "errorTitle": "Impossibile accedere a {app}",
+    "errorTitleGeneric": "L'accesso non è stato completato",
+    "body": "Torna a cmux per continuare.",
+    "errorBody": "Torna a cmux e riprova.",
+    "button": "Torna a cmux",
+    "closeHint": "Puoi chiudere questa scheda."
   }
 }

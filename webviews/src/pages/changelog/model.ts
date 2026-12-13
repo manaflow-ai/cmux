@@ -1,7 +1,10 @@
-// One release as the page shows it (cx-urd.61): an optional hero (the release's lead change, with
-// its media and action) and the rest grouped New / Improved / Fixed / Security, then the raw
-// commit subjects. The notes carry up to three sources, best first: the release's What's New
-// document, the human highlights, the short summary lines. Pure: no DOM, no state.
+// One release as the page shows it (cx-urd.61): changes grouped New / Improved / Fixed / Security,
+// then the raw commit subjects. The notes carry up to three sources, best first: the release's What's
+// New document, the human highlights, the short summary lines. Pure: no DOM, no state.
+//
+// No picture, clip or before/after pair leaves this file (Lucas, 2026-12-08): the notes may carry
+// media, but every item is built without it, so the page, its designs and the update popover show
+// none, also for notes written later. With no media there is no hero either (pickHero).
 import type {
   ChangeItem,
   Highlight,
@@ -23,6 +26,7 @@ import {
   titleTail,
   withoutWorkCodes,
 } from "./readableChange";
+import { intl } from "../../ui/intl";
 
 export const CATEGORY_ORDER: readonly WhatsNewCategory[] = ["new", "improved", "fixed", "security"];
 
@@ -79,14 +83,6 @@ export function localized(text: LocalizedText | undefined, language: string): st
   return text.en ?? Object.values(text)[0] ?? "";
 }
 
-/** A media source the page's CSP admits (img-src 'self' data:): data: or same origin (relative). Remote URLs are dropped. */
-export function admissibleSource(src: string | undefined): string | undefined {
-  if (!src) return undefined;
-  if (/^data:/i.test(src)) return src;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("//")) return undefined;
-  return src;
-}
-
 /** The summary, or "" when it only repeats the title: a digest built from summary lines
     carries each line as both (scripts/cmux-next/release-notes.py). */
 export function distinctSummary(title: string, summary: string): string {
@@ -99,24 +95,14 @@ export function distinctSummary(title: string, summary: string): string {
   return key(summary) === key(title) ? "" : summary;
 }
 
+/** A What's New entry as a row. Its `media` stays out: the changelog shows no pictures. */
 function fromEntry(entry: WhatsNewEntry, language: string): ReleaseItem {
-  const light = admissibleSource(entry.media?.light);
-  const dark = admissibleSource(entry.media?.dark);
   const title = localized(entry.title, language);
   return {
     id: entry.id,
     category: entry.category,
     title,
     summary: distinctSummary(title, localized(entry.summary, language)),
-    media:
-      entry.media && (light || dark)
-        ? {
-            light: light ?? dark!,
-            dark: dark ?? light!,
-            alt: localized(entry.media.alt, language),
-            video: entry.media.kind === "video",
-          }
-        : undefined,
     action: entry.tryIt?.action ? { id: entry.tryIt.action } : undefined,
     pr: entry.pr,
     docs: entry.docs,
@@ -133,31 +119,13 @@ function entryId(id: string): string {
   return normalized || id;
 }
 
-/** A highlight's picture: its `after` (else the first that is not a `before`), with the pair's
-    `before` when both are pictures. A `before` alone shows nothing: it is not what changed. */
-export function highlightMedia(media: Highlight["media"]): MediaRef | undefined {
-  const shown = (media ?? []).filter((m) => admissibleSource(m.url));
-  const main = shown.find((m) => m.role === "after") ?? shown.find((m) => m.role !== "before");
-  if (!main) return undefined;
-  const src = admissibleSource(main.url)!;
-  const video = main.kind === "video";
-  const before = video ? undefined : shown.find((m) => m.role === "before" && m.kind !== "video");
-  return {
-    light: src,
-    dark: src,
-    alt: main.alt,
-    video,
-    ...(before ? { before: { src: admissibleSource(before.url)!, alt: before.alt } } : {}),
-  };
-}
-
+/** A highlight file as a row. Its `media` stays out: the changelog shows no pictures. */
 function fromHighlight(highlight: Highlight): ReleaseItem {
   return {
     id: highlight.id,
     category: highlight.category ?? "new",
     title: highlight.title,
     summary: highlight.body,
-    media: highlightMedia(highlight.media),
     action: highlight.action ? { id: highlight.action.id, title: highlight.action.title } : undefined,
   };
 }
@@ -333,7 +301,8 @@ export function readableUpdateItems(items: UpdateHighlightItem[]): UpdateHighlig
     const key = readable && titleKey(readable.title);
     if (!readable || !key || seen.has(key)) return [];
     seen.add(key);
-    return [{ ...item, title: readable.title, summary: readable.summary || null }];
+    // The host's picture stays out too: the popover shows no pictures, as the page does.
+    return [{ ...item, title: readable.title, summary: readable.summary || null, media: null }];
   });
 }
 
@@ -434,17 +403,9 @@ export function releaseView(notes: ReleaseNotes, language: string): ReleaseView 
     seen.add(key);
     items.push(readable);
   };
-  // A digest entry has no picture of its own in a nightly; its highlight file's picture (taken
-  // from the change's pull request, release-notes.py) stands in. Ids match as digest.py makes them.
-  const pictures = new Map(notes.highlights.map((h) => [entryId(h.id), fromHighlight(h).media]));
   // A digest the pipeline made from summary lines names its entries "summary-N".
   for (const entry of notes.whatsNew?.entries ?? []) {
-    const item = fromEntry(entry, language);
-    add(
-      item.media ? item : { ...item, media: pictures.get(entryId(entry.id)) },
-      false,
-      entry.id.startsWith("summary-"),
-    );
+    add(fromEntry(entry, language), false, entry.id.startsWith("summary-"));
   }
   for (const highlight of notes.highlights) add(fromHighlight(highlight), true, false);
   for (const [index, line] of (notes.summary ?? []).entries()) {
@@ -564,7 +525,7 @@ export function dayLabel(date: string, language: string, now: Date = new Date())
   const diff = Math.round((day - today) / 86_400_000);
   if (diff === 0 || diff === -1) {
     try {
-      const text = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(diff, "day");
+      const text = intl.RelativeTimeFormat(language, { numeric: "auto" }).format(diff, "day");
       return text.charAt(0).toLocaleUpperCase(language) + text.slice(1);
     } catch {
       return formatReleaseDate(date, language, now);
@@ -580,12 +541,14 @@ export function formatReleaseDate(date: string, language: string, now: Date = ne
   const value = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   const sameYear = value.getUTCFullYear() === now.getUTCFullYear();
   try {
-    return new Intl.DateTimeFormat(language, {
-      month: "short",
-      day: "numeric",
-      year: sameYear ? undefined : "numeric",
-      timeZone: "UTC",
-    }).format(value);
+    return intl
+      .DateTimeFormat(language, {
+        month: "short",
+        day: "numeric",
+        year: sameYear ? undefined : "numeric",
+        timeZone: "UTC",
+      })
+      .format(value);
   } catch {
     return date;
   }

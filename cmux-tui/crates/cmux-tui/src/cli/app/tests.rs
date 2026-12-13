@@ -289,14 +289,12 @@ fn focus_asks_the_app_to_move_the_view() {
 
 #[test]
 fn action_flags_name_camel_case_arguments_and_bare_flags_are_true() {
-    let (_, params) = call(
-        parse(&args(&["app", "quit", "--keep-sessions", "--browser-profile", "work"]))
-            .unwrap()
-            .unwrap(),
-    );
+    let (_, params) = call(parse(&args(&["app", "quit", "--keep-sessions"])).unwrap().unwrap());
     assert_eq!(params["action"], "app quit");
-    assert_eq!(params["args"], json!({ "keepSessions": true, "browserProfile": "work" }));
+    assert_eq!(params["args"], json!({ "keepSessions": true }));
     assert!(parse(&args(&["action", "run", "quit", "--target"])).is_err());
+    // A flag the action does not take is refused, never sent (cmux-power-mode FEEDBACK.md 2).
+    assert!(parse(&args(&["app", "quit", "--browser-profile", "work"])).is_err());
 }
 
 #[test]
@@ -357,6 +355,22 @@ fn mac_screens_reads_the_release_mac_screen_state() {
     assert_eq!(params, json!({ "tab": "tab_1" }));
     assert!(parse(&args(&["app", "mac-screens", "connect"])).is_err());
     assert!(parse(&args(&["app", "mac-screens", "--input", "x"])).is_err());
+}
+
+/// `cmux app clicks` reads the app's release click trace, all of it or the
+/// newest `--limit`; it takes no other word and no zero or negative limit.
+#[test]
+fn clicks_reads_the_release_click_trace() {
+    let (method, params) = call(parse(&args(&["app", "clicks"])).unwrap().unwrap());
+    assert_eq!(method, "input.clicks");
+    assert_eq!(params, json!({}));
+    let (method, params) =
+        call(parse(&args(&["app", "clicks", "--limit", "20"])).unwrap().unwrap());
+    assert_eq!(method, CLICKS_METHOD);
+    assert_eq!(params, json!({ "limit": 20 }));
+    assert!(parse(&args(&["app", "clicks", "clear"])).is_err());
+    assert!(parse(&args(&["app", "clicks", "--limit", "0"])).is_err());
+    assert!(parse(&args(&["app", "clicks", "--limit", "x"])).is_err());
 }
 
 /// `cmux app machines` and `cmux app join-line` call the app's every-build
@@ -453,7 +467,7 @@ fn every_app_action_that_waits_for_a_person_gets_the_person_timeout() {
 /// a late Make Link still reaches the caller instead of a link nobody receives.
 ///
 /// `share` is not an app scope ([`parse`] answers None for it): the CLI reaches the action through
-/// `run_app_action_fallback` in `cli.rs`, which leaves `share chat` to the generic path (only
+/// `run_app_action_fallback` in `cli/app_commands.rs`, which leaves `share chat` to the generic path (only
 /// `share revoke|kick` are rewritten, `share_cli::action`) and runs [`run_action`] with the words
 /// before the first flag as the CLI name. This test takes that same path.
 #[test]
@@ -699,7 +713,20 @@ fn app_requests_wait_for_the_app_to_catch_up_with_the_daemon() {
 fn liveness_probes_do_not_wait_for_the_daemon() {
     assert_eq!(with_read_barrier("system.ping", json!({})), json!({}));
     assert_eq!(with_read_barrier("system.capabilities", json!({})), json!({}));
-    assert_eq!(with_read_barrier("system.identify", json!({})), json!({ "after": "sync" }));
+}
+
+/// `system.identify` reads the daemon's state only for a caller (`caller`, `beside`): one with
+/// no caller answers from the app alone, so a daemon still starting cannot hold it. The signed
+/// canary's `app identify` (no caller) sat 20 s on the barrier while the app's daemon came up
+/// (nightly-next-canary, 2026-12-10: 13 of 21 runs).
+#[test]
+fn identify_waits_for_the_daemon_only_for_a_caller() {
+    assert_eq!(with_read_barrier("system.identify", json!({})), json!({}));
+    let caller = json!({ "caller": { "terminal_id": "term_1" } });
+    assert_eq!(
+        with_read_barrier("system.identify", caller),
+        json!({ "caller": { "terminal_id": "term_1" }, "after": "sync" })
+    );
 }
 
 /// The action catalog and the agent dialogs read nothing a `cmux` call writes
@@ -711,6 +738,8 @@ fn catalog_and_dialog_reads_do_not_wait_for_the_daemon() {
     assert_eq!(with_read_barrier("action.describe", describe.clone()), describe);
     let dialogs = json!({ "pending_only": false });
     assert_eq!(with_read_barrier("feed.list", dialogs.clone()), dialogs);
+    // `cmux agents chat new` asks where the app's acpmux listens before every start (cmux#59876).
+    assert_eq!(with_read_barrier("agent.acpmux", json!({})), json!({}));
     // A dialog answer changes the app: it keeps the barrier.
     assert_eq!(with_read_barrier("feed.permission.reply", json!({})), json!({ "after": "sync" }));
 }
@@ -1208,16 +1237,29 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::DebugCall { .. }
         | AppCommand::Screenshot { .. }
         | AppCommand::Right { .. }
+        | AppCommand::PasskeyWait { .. }
         | AppCommand::Renderers { .. }
+        | AppCommand::RendererProfile { .. }
         | AppCommand::ChatPerf { .. }
+        | AppCommand::MacScreenReplay(_)
+        | AppCommand::ChatMemory { .. }
+        | AppCommand::ChatPageSource { .. }
         | AppCommand::Settings(_)
         | AppCommand::Nightly(_)
+        | AppCommand::Health(_)
+        | AppCommand::MachinePorts(_)
         | AppCommand::Live(_)
         | AppCommand::Try(_)
+        | AppCommand::Share(_)
+        | AppCommand::Published(_)
         | AppCommand::LaunchTimes(_)
-        | AppCommand::Version => {
-            panic!("expected a call")
-        }
+        | AppCommand::Record(_)
+        | AppCommand::WebPieces(_)
+        | AppCommand::Phone { .. }
+        | AppCommand::WebCas(_)
+        | AppCommand::Ui(_)
+        | AppCommand::Perf(_)
+        | AppCommand::Version => panic!("expected a call"),
     };
     assert_eq!(timeout(&["settings", "set", "a.b", "1", "--confirm"]), None);
     assert_eq!(timeout(&["settings", "reset", "a.b", "--confirm"]), None);
@@ -1610,7 +1652,7 @@ fn on_is_the_default_chat_target_key() {
         assert!(cmux_config::Schema::embedded().row(alias).is_none(), "{alias} is a key");
         assert_eq!(super::super::command::resolve_alias(alias), *key);
         // The key is in the embedded export (settings-schema.json), which the CLI's list and
-        // validate and MCP's settings_* tools read; agents may set it (agent-policy.json).
+        // validate and MCP's settings_* tools read; agents may set it (schemas/settings/source/agent-policy/).
         let row = cmux_config::Schema::embedded().row(key);
         assert!(row.is_some_and(|row| row.agent_settable), "{key} is not an agent-settable key");
     }
@@ -1677,6 +1719,18 @@ fn settings_validate_reports_what_the_owner_would() {
     let ok = validate("// my rice\n{ \"sidebar\": { \"side\": \"right\", }, \"actions\": {} }\n")
         .unwrap();
     assert_eq!(ok["valid"], true);
+    assert_eq!(ok.get("deprecated"), None);
+
+    // A key the file names the old way: valid (it still applies), with the new name.
+    let old = validate("{ \"sidebar\": { \"showCounts\": false } }").unwrap();
+    assert_eq!(old["valid"], true);
+    assert_eq!(old["deprecated"][0]["from"], "sidebar.showCounts");
+    assert_eq!(old["deprecated"][0]["to"], "sidebar.workspaceRow.tabCount");
+    let message = old["deprecated"][0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("sidebar.showCounts is now sidebar.workspaceRow.tabCount"),
+        "{message}"
+    );
 
     let error = validate(
         "{ \"sidebar\": { \"side\": \"top\" }, \"appearance\": { \"glassTransparency\": 9 } }",
@@ -1811,6 +1865,14 @@ fn page_verbs_send_the_caller() {
     }
     assert!(takes_caller("action.run"));
     assert!(!takes_caller("settings.get"));
+}
+
+/// `cmux browser right <verb>` names its caller, so the app answers the column
+/// right of the agent's own chat in its own workspace, never Home's beside the
+/// Chief (https://github.com/manaflow-ai/cmux/issues/74419).
+#[test]
+fn browser_right_sends_the_caller() {
+    assert!(takes_caller("browser.page.right"));
 }
 
 #[path = "right_tests.rs"]
@@ -2025,25 +2087,37 @@ fn open_as_text_sends_as_text_with_the_files() {
 /// `ping` gets `PONG`, `slow.get` answers after `slow`, any other method at once (its result
 /// names the method). Returns the socket and a guard that keeps it.
 fn concurrent_fake_app(slow: Duration) -> (PathBuf, cmux_unix_socket::TestDir) {
+    hooked_fake_app(move || std::thread::sleep(slow), || {})
+}
+
+/// [`concurrent_fake_app`] with hooks: `hold_slow` runs before `slow.get` answers (it answers when
+/// the hook returns), `pinged` on each `ping` before its `PONG`.
+fn hooked_fake_app(
+    hold_slow: impl Fn() + Send + Sync + 'static,
+    pinged: impl Fn() + Send + Sync + 'static,
+) -> (PathBuf, cmux_unix_socket::TestDir) {
     use std::os::unix::net::UnixListener;
     let dir = cmux_unix_socket::short_test_dir("cmux-app-busy");
     let socket = dir.path().join("app.sock");
     let listener = UnixListener::bind(&socket).unwrap();
+    let hooks = std::sync::Arc::new((hold_slow, pinged));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
+            let hooks = hooks.clone();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut writer = stream;
                 let mut line = String::new();
                 while reader.read_line(&mut line).unwrap_or(0) > 0 {
                     if line.trim() == "ping" {
+                        (hooks.1)();
                         let _ = writeln!(writer, "PONG");
                     } else {
                         let request: Value = serde_json::from_str(&line).unwrap();
                         let method = request["method"].as_str().unwrap_or_default().to_owned();
                         if method == "slow.get" {
-                            std::thread::sleep(slow);
+                            (hooks.0)();
                         }
                         let reply = json!({ "id": 1, "ok": true, "result": { "method": method } });
                         let _ = writeln!(writer, "{reply}");
@@ -2058,44 +2132,80 @@ fn concurrent_fake_app(slow: Duration) -> (PathBuf, cmux_unix_socket::TestDir) {
 
 /// #32724: a request the app answers after several read windows still gets its answer while
 /// the app is alive (it answers `ping`), and `identify` and the dialog list (`feed.list`) sent
-/// meanwhile complete at once instead of failing or waiting behind it.
+/// meanwhile complete instead of failing or waiting behind it. Each step waits for the event it
+/// needs (the app saw two pings; the test let `slow.get` answer), never for a time to pass: under
+/// load a 150 ms budget for `identify` failed ("did not answer within 0 s", rbx, 2026-12-03).
 #[test]
 fn a_slow_request_waits_for_a_live_app_while_identify_and_dialog_list_complete() {
-    const WINDOW: Duration = Duration::from_millis(150);
-    const SLOW: Duration = Duration::from_millis(1500);
-    let (socket, _dir) = concurrent_fake_app(SLOW);
+    // The slow request's read window, the product's liveness check: past each window with no
+    // answer it pings the app and reads on while the app answers.
+    const WINDOW: Duration = Duration::from_secs(1);
+    // Only how long a broken build may take to fail, never what a pass waits for.
+    const FAIL_AFTER: Duration = Duration::from_secs(60);
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (pinged, pings) = std::sync::mpsc::channel::<()>();
+    let (released, pinged) = (std::sync::Mutex::new(released), std::sync::Mutex::new(pinged));
+    let (socket, _dir) = hooked_fake_app(
+        move || {
+            let _ = released.lock().unwrap().recv();
+        },
+        move || {
+            let _ = pinged.lock().unwrap().send(());
+        },
+    );
     let slow_socket = socket.clone();
-    let (done, finished) = std::sync::mpsc::channel();
     let slow = std::thread::spawn(move || {
         let mut stream = connect(&slow_socket).unwrap();
-        let answer = request(&mut stream, "slow.get", json!({}), WINDOW);
-        done.send("slow").unwrap();
-        answer
+        request(&mut stream, "slow.get", json!({}), WINDOW)
     });
-    // The slow request is on the wire before the quick ones.
-    std::thread::sleep(WINDOW);
+    // Two pings: the slow request read past two windows and found the app alive each time.
+    for ping in 1..=2 {
+        assert!(pings.recv_timeout(FAIL_AFTER).is_ok(), "no ping {ping}: the slow request stopped");
+    }
+    // `slow.get` answers only when released below, so these cannot be waiting behind it.
+    let bound = Some(Instant::now() + FAIL_AFTER);
     for method in ["system.identify", "feed.list"] {
         let mut stream = connect(&socket).unwrap();
-        let answer = request(&mut stream, method, json!({}), WINDOW).unwrap().unwrap();
-        assert_eq!(answer["method"], method);
-        done_before(&finished, method);
+        let answer = request_by(&mut stream, method, json!({}), READ_TIMEOUT, bound);
+        assert_eq!(answer.unwrap().unwrap()["method"], method);
     }
+    release.send(()).unwrap();
     let answer = slow.join().unwrap();
     assert_eq!(answer.unwrap().unwrap()["method"], "slow.get", "a live app's slow request failed");
 }
 
-fn done_before(finished: &std::sync::mpsc::Receiver<&str>, method: &str) {
-    assert!(finished.try_recv().is_err(), "{method} waited for the slow request");
-}
-
 /// #32724, under artificial CPU starvation (four spinning threads per core): a request whose
 /// answer comes long after its read window is answered, not failed, while the app answers `ping`.
+///
+/// The starvation is this test's alone: it runs again in a child process of its own
+/// ([`STARVED_CHILD`]), which on Linux keeps itself to two CPUs ([`starve_only_this_process`]) and
+/// spins four threads on each. It spun four threads per core of the host inside the shared test
+/// process until 2026-12-03, and on a 192-core runner its 768 spinners starved the tests that ran
+/// beside it: the CLI suites at 32 threads failed 11 times in 5 runs on 6 timing tests
+/// (`a_slow_live_app_still_names_the_chat_target` 4 of 5), each an app judged gone because its
+/// `PONG` came late.
 #[test]
 fn a_request_is_answered_not_failed_under_cpu_starvation() {
     use std::sync::atomic::{AtomicBool, Ordering};
+    if std::env::var_os(STARVED_CHILD).is_none() {
+        let path = module_path!().split_once("::").map_or(module_path!(), |(_, rest)| rest);
+        let name = format!("{path}::a_request_is_answered_not_failed_under_cpu_starvation");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--nocapture", "--test-threads", "1"])
+            .env(STARVED_CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "the starved child did not pass its one test:\nstdout:\n{stdout}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let cores = starve_only_this_process();
     let (socket, _dir) = concurrent_fake_app(Duration::from_millis(1200));
     let stop = std::sync::Arc::new(AtomicBool::new(false));
-    let cores = std::thread::available_parallelism().map_or(4, |count| count.get());
     let spinners: Vec<_> = (0..cores * 4)
         .map(|_| {
             let stop = stop.clone();
@@ -2118,6 +2228,34 @@ fn a_request_is_answered_not_failed_under_cpu_starvation() {
 
     assert_eq!(slow.unwrap().unwrap()["method"], "slow.get");
     assert_eq!(identify.unwrap().unwrap()["method"], "system.identify");
+}
+
+/// Set in the child process [`a_request_is_answered_not_failed_under_cpu_starvation`] starves.
+const STARVED_CHILD: &str = "CMUX_CLI_STARVED_CHILD";
+
+/// The CPUs this thread, and every thread it starts after, may run on: two of the ones it has on
+/// Linux, so four spinners per CPU starve this process and not the host; every one elsewhere (no
+/// affinity call), which the child process still keeps away from the other tests' process.
+fn starve_only_this_process() -> usize {
+    #[cfg(target_os = "linux")]
+    // SAFETY: a zeroed cpu_set_t is an empty set; the calls read and write only `set`, for this thread (0).
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) == 0 {
+            let allowed: Vec<usize> =
+                (0..libc::CPU_SETSIZE as usize).filter(|&cpu| libc::CPU_ISSET(cpu, &set)).collect();
+            if allowed.len() > 2 {
+                let mut two: libc::cpu_set_t = std::mem::zeroed();
+                for &cpu in &allowed[..2] {
+                    libc::CPU_SET(cpu, &mut two);
+                }
+                if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &two) == 0 {
+                    return 2;
+                }
+            }
+        }
+    }
+    std::thread::available_parallelism().map_or(4, |count| count.get())
 }
 
 /// An app that does not answer `ping` either is gone or wedged: the read still ends at its window.
@@ -2262,7 +2400,7 @@ fn a_not_run_refusal_that_never_passes_ends_at_the_deadline() {
 
 /// A person's `cmux machine new` / `cloud new-machine` opens the machine it made, so the window's
 /// new-terminal button opens there; a script's JSON or quiet run, a machine still starting, and
-/// every other action open nothing. The open is `cloud open-machine` on that machine.
+/// every other action open nothing. The open is `cloud new-terminal-on-machine` on that machine.
 #[test]
 fn a_persons_new_machine_opens_the_machine_it_made() {
     let params = json!({ "action": "cloud new-machine" });
@@ -2278,7 +2416,8 @@ fn a_persons_new_machine_opens_the_machine_it_made() {
 
     let (method, open) = call(open_created_command("machine:vm_1".to_owned()).unwrap());
     assert_eq!(method, "action.run");
-    assert_eq!(open["action"], "cloud open-machine");
+    assert_eq!(open["action"], "cloud new-terminal-on-machine");
+    assert_eq!(open["cli"], true, "named by its CLI name: {open}");
     assert!(open.to_string().contains("machine:vm_1"), "{open}");
     assert_eq!(open["focus"], true, "a CLI run shows the workspace only when it asks to: {open}");
 }
@@ -2329,4 +2468,141 @@ fn the_ping_gets_only_what_is_left_of_the_deadline() {
     let windows = windows.into_inner();
     assert_eq!(windows.len(), 1, "{windows:?}");
     assert!(windows.iter().all(|window| *window <= Duration::from_millis(110)), "{windows:?}");
+}
+
+#[test]
+fn app_publish_versions_rollback_and_ls_run_here_not_on_the_app_socket() {
+    let parsed = |words: &[&str]| match parse(&args(words)) {
+        Ok(Some(AppCommand::Published(parsed))) => parsed.command,
+        other => panic!("{words:?} parsed to {other:?}"),
+    };
+    assert_eq!(
+        parsed(&["app", "publish", "web", "--port", "3000"]),
+        cmux_apps::cli::Command::Publish {
+            name: Some("web".into()),
+            port: Some(3000),
+            cmd: None,
+            dir: None,
+            git_ref: None,
+            include_dirty: false,
+            share_team: false,
+        }
+    );
+    assert_eq!(
+        parsed(&["app", "versions", "web"]),
+        cmux_apps::cli::Command::Versions { name: "web".into() }
+    );
+    assert_eq!(
+        parsed(&["app", "rollback", "web", "--to", "v1"]),
+        cmux_apps::cli::Command::Rollback { name: "web".into(), to: Some(1) }
+    );
+    assert_eq!(parsed(&["app", "ls"]), cmux_apps::cli::Command::Ls);
+    assert!(parse(&args(&["app", "publish", "--port", "x"])).is_err());
+}
+
+#[test]
+fn app_publish_include_dirty_leaves_a_following_json_to_the_output_mode() {
+    let (global, command) = super::super::parse_globals(&args(&[
+        "app",
+        "publish",
+        "web",
+        "--cmd",
+        "npm start",
+        "--include-dirty",
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(global.output, OutputMode::Json);
+    assert_eq!(command, args(&["app", "publish", "web", "--cmd", "npm start", "--include-dirty"]));
+}
+
+/// An agent's `cmux window screenshot` of Home came back grey and was read as a blank pane: the
+/// grey is the app's privacy mask. The CLI's line names the masked areas for every screenshot
+/// verb; a raw capture, an empty list or another action adds nothing.
+#[test]
+fn a_masked_screenshot_says_what_its_grey_areas_are() {
+    let masked = json!({ "id": "run_1", "result": { "path": "/tmp/s.png", "masked": 2, "masked_areas": ["chat", "home"] } });
+    for action in ["window screenshot", "pane screenshot", "tab screenshot"] {
+        let note = page::masked_note(&json!({ "action": action }), &masked).expect(action);
+        assert!(note.contains("chat, home"), "{action}: {note}");
+        assert!(note.contains("not blank"), "{action}: {note}");
+    }
+    let raw = json!({ "result": { "path": "/tmp/s.png" } });
+    assert_eq!(page::masked_note(&json!({ "action": "window screenshot" }), &raw), None);
+    let none = json!({ "result": { "path": "/tmp/s.png", "masked": 0, "masked_areas": [] } });
+    assert_eq!(page::masked_note(&json!({ "action": "window screenshot" }), &none), None);
+    assert_eq!(page::masked_note(&json!({ "action": "window close" }), &masked), None);
+}
+
+/// Leo: "you guys kept fighting focus". `cmux cloud start-session --no-focus` (an agent's or a probe's
+/// start, `cloud start-chat --no-focus`'s step) says `focus: false` in the run itself, never an argument the
+/// action does not take; the app then shows, selects and raises nothing for it. Without the flag the run is
+/// today's: no `focus` at all, so a CLI start changes the app's view only with `--focus` (a person's own
+/// start in the app is origin `user`, which always may: `ActionInvocation.allowsViewChange`).
+#[test]
+fn no_focus_asks_the_app_to_leave_the_view_alone() {
+    let start = |extra: &[&str]| {
+        let mut words = args(&["--name", "box", "--agent", "claude"]);
+        words.extend(args(extra));
+        let (method, params) =
+            call(run_action("cloud start-session", &words, ActionName::Cli).unwrap());
+        assert_eq!(method, "action.run");
+        assert_eq!(params["args"]["name"], "box");
+        params
+    };
+    let quiet = start(&["--no-focus"]);
+    assert_eq!(quiet["focus"], false, "{quiet}");
+    assert!(quiet["args"].get("noFocus").is_none(), "{quiet}");
+    // Today's runs, unchanged: none says focus, and `--focus` asks for the view change.
+    assert!(start(&[]).get("focus").is_none());
+    assert_eq!(start(&["--focus"])["focus"], true);
+    // An action with its own `focus` argument (`open-remote`) gets it as that argument too.
+    let (_, remote) =
+        call(run_action("open-remote", &args(&["--no-focus"]), ActionName::Cli).unwrap());
+    assert_eq!(
+        (remote["focus"].clone(), remote["args"]["focus"].clone()),
+        (json!(false), json!(false))
+    );
+    // A person's `cmux cloud new-machine` opens the machine it made; with `--no-focus` nothing opens.
+    let made = json!({ "result": { "machine_id": "vm_1", "status": "running" } });
+    let (_, asked) =
+        call(run_action("cloud new-machine", &args(&["--no-focus"]), ActionName::Cli).unwrap());
+    assert_eq!(created_target(OutputMode::Human, &asked, &made), None);
+    let (_, plain) = call(run_action("cloud new-machine", &[], ActionName::Cli).unwrap());
+    assert_eq!(created_target(OutputMode::Human, &plain, &made).as_deref(), Some("machine:vm_1"));
+    // `cmux vm start-session --help` lists it.
+    let help = super::super::cloud_help::verb_help("start-session", false).unwrap();
+    assert!(help.contains("[--no-focus]"), "{help}");
+}
+
+/// `cmux app hangs` reads the app's every-build `app.hangs` (never `app call`, which is debug
+/// only, and never an `action.run`); `--limit` must be a count.
+#[test]
+fn hangs_reads_the_release_stall_counts() {
+    let (method, params) = call(parse(&args(&["app", "hangs"])).unwrap().unwrap());
+    assert_eq!(method, APP_HANGS_METHOD);
+    assert_eq!(method, "app.hangs");
+    assert_eq!(params, json!({}));
+    let (_, params) = call(parse(&args(&["app", "hangs", "--limit", "5"])).unwrap().unwrap());
+    assert_eq!(params, json!({ "limit": 5 }));
+    assert!(parse(&args(&["app", "hangs", "--limit", "many"])).is_err());
+    assert!(parse(&args(&["app", "hangs", "--limit", "0"])).is_err());
+    assert!(parse(&args(&["app", "hangs", "--clear"])).is_err());
+    assert!(parse(&args(&["app", "hangs", "reset"])).is_err());
+}
+
+/// `cmux apps install REF` waits up to 200 s for the person's click on the App Store's consent
+/// card; a terminal is told so instead of sitting silent (ask-b6bc62ad66), a pipe is not.
+#[test]
+fn apps_install_tells_a_terminal_it_waits_for_the_person() {
+    let words: Vec<String> = ["--app", "github.com/manaflow-ai/cmux-extension-sample"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let command = run_action("apps install", &words, ActionName::Cli).expect("apps install parses");
+    let notice = person_wait_notice("apps install", &command, true).expect("a terminal is told");
+    assert!(notice.contains("apps install") && notice.contains("200 s"), "{notice}");
+    assert_eq!(person_wait_notice("apps install", &command, false), None);
+    let list = run_action("apps reload", &[], ActionName::Cli).expect("apps reload parses");
+    assert_eq!(person_wait_notice("apps reload", &list, true), None);
 }

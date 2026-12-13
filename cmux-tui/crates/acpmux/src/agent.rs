@@ -15,20 +15,39 @@ use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::Child;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+mod attach;
 mod command;
+#[cfg(unix)]
+pub(crate) mod copilot_auth;
+mod exit_wait;
+mod fence;
 pub(crate) mod foreign_login;
+mod host_recovery;
+mod host_state;
 pub(crate) mod leader_exit;
+mod process_end;
+mod requests;
 #[cfg(unix)]
 pub(crate) mod session_tmp;
+mod writes;
+#[cfg(unix)]
+pub(crate) use command::CopilotKeychainLocked;
 /// Tests read a built command without starting it; every spawn builds through
 /// `harness_command_ready`.
 #[cfg(test)]
 pub(crate) use command::harness_command;
 pub(crate) use command::{
-    REMOTE_ENV_POLICY_ID, REMOTE_ENV_POLICY_KEY, command_env, command_env_cleared, explicit_env,
-    harness_command_ready, host_environment, pinned_preview_format, preview_format,
-    resolved_profile_env,
+    CopilotReconnect, REMOTE_ENV_POLICY_ID, REMOTE_ENV_POLICY_KEY, command_env,
+    command_env_cleared, explicit_env, harness_command_ready, host_environment,
+    pinned_preview_format, preview_format, resolved_profile_env,
 };
+pub use fence::Fence;
+use fence::Writer;
+pub(crate) use process_end::spawn_error;
+#[cfg(unix)]
+use process_end::{KillGroupOnDrop, end_still_running, under_unreaped};
+#[cfg(debug_assertions)]
+use process_end::{ack_fails_once, reader_stop_hold};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -91,8 +110,10 @@ pub enum Inbound {
     /// The reader of this generation's host link stopped: an entry could not be logged, or the
     /// link closed (the host died, or another owner took it), so what the host reports from there
     /// is not heard until a reattach. The hub's full-access bound treats such an agent as unheard
-    /// (#23322).
-    LinkBroken { agent: u64 },
+    /// (#23322). `lost_lines`: the link's writer panicked, so the host may never have got some
+    /// requests; those wait on no replay and are answered at once. Otherwise the host holds every
+    /// request written to it, and the reattach's replay brings their real answers.
+    LinkBroken { agent: u64, lost_lines: bool },
 }
 
 #[cfg(all(test, unix))]
@@ -206,13 +227,21 @@ struct Hosted {
     /// logged once: a reader skips an entry at or below `logged` and only acknowledges it.
     log_turn: tokio::sync::Mutex<()>,
     /// The reader stopped (an entry could not be logged): the agent is not
-    /// usable through this link; the next request adopts the host again.
+    /// usable through this link until a reattach replays it (`Hub::reach_broken_link`, which retries
+    /// with a backoff while the store still cannot log).
     broken: std::sync::atomic::AtomicBool,
+    /// One `Hub::reach_broken_link` retries this link (`claim_broken_retry`): a replay that breaks
+    /// again on a still full disk starts no second one.
+    broken_retry: std::sync::atomic::AtomicBool,
     /// How far the host replays on this link (`learn_replay_end`): until `logged` reaches it, what
     /// the host kept while no reader logged it is not all in the session log. `u64::MAX` while it is
     /// not known (from a reattach or an adoption until it is learned, or for good when the host did
     /// not say).
     replay_to: std::sync::atomic::AtomicU64,
+    /// Whether adoption rebuilt the daemon's work state after the entire replay was logged.
+    recovery_replay_complete: std::sync::atomic::AtomicBool,
+    /// The adopted journal prefix was intact and no work needed rebuilding from partial replay.
+    recovery_replay_retryable: std::sync::atomic::AtomicBool,
     /// The reader of the current link stopped otherwise (the link closed, or an acknowledgement
     /// failed while its socket still looked open): the agent is not heard through this link
     /// (`is_stopped`, review 68 of #23322); a reattach clears it. Under MDM's off only: with it
@@ -276,6 +305,28 @@ pub enum Attached {
 
 /// How long `kill` lets the agent's process group exit after SIGTERM.
 pub(crate) const KILL_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Logs how one stop of agent `name` ended: on its SIGTERM within `grace` (`by = "term"`), or
+/// past it, to the SIGKILL (`by = "kill"`), and how long it took. The data a stop's grace is
+/// derived from: the hibernation's `exit_ms` counts its locks and drain too, and a stop cut at
+/// the grace hides how long the agent would have taken.
+fn log_stop(
+    name: &str,
+    path: &'static str,
+    grace: std::time::Duration,
+    began: std::time::Instant,
+    on_term: bool,
+) {
+    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(
+        agent = %name,
+        path,
+        grace_ms = ms(grace),
+        stop_ms = ms(began.elapsed()),
+        by = if on_term { "term" } else { "kill" },
+        "agent stopped"
+    );
+}
 
 /// How often the reader checks that the agent process is still running, where the kernel gives
 /// no exit event for it (`agent/leader_exit.rs`).
@@ -461,288 +512,14 @@ fn key(id: &Id) -> String {
 
 /// This side's own error for a request whose agent or connection went: no answer of its agent.
 pub(crate) const AGENT_CLOSED: &str = "agent process closed";
+/// The error of a request to an agent whose host link broke because an entry from it could not
+/// be stored (`ChildAgent::start_reader`), when the store gives no refusal of its own.
+pub(crate) const LINK_UNLOGGED: &str =
+    "the agent's output could not be stored, so its link stopped; send again to reconnect";
 
 /// A request's error once its message was cut (`Fence::cut`) before it was written.
 pub const FENCE_CUT: &str =
     "an MDM push turned full access off before this message reached the agent, so it was not sent";
-
-/// One message's way to its agent: queued, being written, written (its agent's own stdin has
-/// it: for a hosted agent, once its host wrote it to the harness, `WRITTEN_METHOD`), cut
-/// while queued (never written after), or failed (its transport closed). A family message or
-/// answer is held to it (`hub/full_access_bound.rs` `hold_until_written`).
-#[derive(Clone)]
-pub struct Fence(Arc<FenceState>);
-
-struct FenceState {
-    step: tokio::sync::watch::Sender<u8>,
-    /// The agent whose writer takes it (`ChildAgent::write_fenced`): the one a cut ends while
-    /// it writes it (`Fence::cut_or_end`).
-    writer: std::sync::OnceLock<Writer>,
-    /// A hosted writer's end that outlived its bound (`Fence::cut_or_end`), awaited again by the
-    /// next try, never started twice.
-    ending: std::sync::Mutex<Option<tokio::task::JoinHandle<bool>>>,
-}
-
-/// Who writes a fenced message, by an identity a cut can prove before it ends it (review 82 of
-/// #23322): never a bare process id, which a reaped process gives up.
-enum Writer {
-    /// A direct child: its own slot, whose lock its reaper takes too, its process group, and
-    /// its stdin writer.
-    Direct {
-        child: std::sync::Weak<Mutex<Option<Child>>>,
-        pid: Option<u32>,
-        stop: Option<WriterStop>,
-    },
-    /// A hosted agent: its host, proven by its start nonce's live lock.
-    Hosted(crate::agent_host::HostRecord),
-    /// A host of this session (of every session: `None`) an adoption could not resolve
-    /// (`agent_host::unresolved`).
-    Unresolved(Option<String>),
-}
-
-impl std::fmt::Debug for Fence {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Fence").field(&*self.0.step.borrow()).finish()
-    }
-}
-
-impl Default for Fence {
-    fn default() -> Self {
-        let step = tokio::sync::watch::channel(Self::QUEUED).0;
-        let (writer, ending) = (std::sync::OnceLock::new(), std::sync::Mutex::new(None));
-        Self(Arc::new(FenceState { step, writer, ending }))
-    }
-}
-
-impl Fence {
-    const QUEUED: u8 = 0;
-    const WRITING: u8 = 1;
-    const WRITTEN: u8 = 2;
-    const CUT: u8 = 3;
-    const FAILED: u8 = 4;
-
-    fn step(&self, from: u8, to: u8) -> bool {
-        self.0.step.send_if_modified(|s| {
-            let now = *s == from;
-            if now {
-                *s = to;
-            }
-            now
-        })
-    }
-
-    fn now(&self) -> u8 {
-        *self.0.step.borrow()
-    }
-
-    /// A fenced line a previous daemon handed to `host`, held again at adoption
-    /// (`link::adopt_receipt`): its host has it, so only its receipt or its host's end settles
-    /// it, and a cut ends that host (`Self::cut_or_end`).
-    pub fn held_by_host(host: crate::agent_host::HostRecord) -> Self {
-        Self::taken_by(Writer::Hosted(host))
-    }
-
-    /// What a host of `session` (of every session: `None`) an adoption could not resolve may
-    /// still write (`agent_host::unresolved`): only a cut settles it, once that proves no such
-    /// host lives (fail closed).
-    pub fn unresolved(session: Option<String>) -> Self {
-        Self::taken_by(Writer::Unresolved(session))
-    }
-
-    fn taken_by(writer: Writer) -> Self {
-        let fence = Self::default();
-        let _ = fence.0.writer.set(writer);
-        fence.begin();
-        fence
-    }
-
-    /// The writer takes it: false when it was cut, and it is dropped.
-    pub fn begin(&self) -> bool {
-        self.step(Self::QUEUED, Self::WRITING) || self.now() != Self::CUT
-    }
-
-    /// The writer wrote it.
-    pub fn written(&self) {
-        self.step(Self::WRITING, Self::WRITTEN);
-    }
-
-    /// The writer could not write it: its transport closed, so it never reaches the agent.
-    pub fn failed(&self) {
-        self.step(Self::WRITING, Self::FAILED);
-    }
-
-    /// Makes sure it is not written after this: false while the writer is writing it.
-    pub fn cut(&self) -> bool {
-        self.step(Self::QUEUED, Self::CUT) || self.now() != Self::WRITING
-    }
-
-    /// Resolves once it is written, cut or failed. A holder keeps its own `Fence`, so this
-    /// never resolves only because a carrier let go of it (review 82 of #23322): every carrier
-    /// settles it (a writer that stops cuts what it still queues; a host's end fails what it
-    /// had, `link::settle_receipts_of`).
-    pub fn settled(&self) -> impl Future<Output = ()> + use<> {
-        let mut rx = self.0.step.subscribe();
-        async move {
-            let _ = rx.wait_for(|s| *s >= Self::WRITTEN).await;
-        }
-    }
-
-    /// Whether it is settled: written, cut or failed.
-    pub fn is_settled(&self) -> bool {
-        self.now() >= Self::WRITTEN
-    }
-
-    /// For an answer written through a link that went down whose line its host never took (no
-    /// `out` tap once the next link's replay is all logged, `ChildAgent::resend_unlogged_answers`):
-    /// whether it may be sent again unchecked. Still queued: it is cut now, and a cut question is
-    /// asked again under the bound now (`hub/permissions.rs` `respond_answer`), never sent again
-    /// unchecked. Taken by that link's writer: its host never takes it now (it takes nothing from a
-    /// replaced connection), so it failed, and may be. Failed already: may be. Cut or written: not.
-    fn lost_with_its_link(&self) -> bool {
-        if self.step(Self::QUEUED, Self::CUT) {
-            return false;
-        }
-        self.step(Self::WRITING, Self::FAILED);
-        self.now() == Self::FAILED
-    }
-
-    /// Whether it was cut while queued: never written.
-    pub fn is_cut(&self) -> bool {
-        self.now() == Self::CUT
-    }
-
-    /// Resolves once it left the queue: its writer took it, or it was cut or settled. Only a
-    /// queued message can be cut (`Self::cut`).
-    pub fn taken(&self) -> impl Future<Output = ()> + use<> {
-        let mut rx = self.0.step.subscribe();
-        async move {
-            let _ = rx.wait_for(|s| *s != Self::QUEUED).await;
-        }
-    }
-
-    /// Resolves once it is cut.
-    async fn was_cut(&self) {
-        let _ = self.0.step.subscribe().wait_for(|s| *s == Self::CUT).await;
-    }
-
-    /// [`Self::cut`], and while its writer has it, that agent ends first, within about
-    /// `budget` per step and never through a chat's agent slot (review 81 of #23322): a direct
-    /// child's writer stops, then its group is signalled only while its leader is unreaped under
-    /// its slot's lock; a hosted one by its host's start nonce and live lock
-    /// (`terminate_unadoptable`), one try at a time, each bounded (review 87). True once
-    /// the message can not reach the agent after this; false when that is not proven in time,
-    /// and the caller, which must not let go before it is proven, tries again.
-    pub async fn cut_or_end(&self, budget: std::time::Duration) -> bool {
-        if self.cut() {
-            return true;
-        }
-        match self.0.writer.get() {
-            Some(Writer::Direct { child, pid, stop }) => {
-                let ended = end_direct(child, *pid, stop.as_ref(), budget).await;
-                if ended {
-                    self.failed();
-                }
-                ended
-            }
-            Some(Writer::Hosted(record)) => {
-                let running = self.0.ending.lock().unwrap_or_else(|e| e.into_inner()).take();
-                let mut ending = running.unwrap_or_else(|| end_hosted(record.clone()));
-                let Ok(ended) = tokio::time::timeout(budget * 4, &mut ending).await else {
-                    *self.0.ending.lock().unwrap_or_else(|e| e.into_inner()) = Some(ending);
-                    return false;
-                };
-                let ended = ended.unwrap_or(false);
-                if ended {
-                    crate::agent_host::link::settle_receipts_of(&record.start_nonce);
-                }
-                ended
-            }
-            Some(Writer::Unresolved(session)) => {
-                let running = self.0.ending.lock().unwrap_or_else(|e| e.into_inner()).take();
-                let mut ending = running.unwrap_or_else(|| end_unresolved(session.clone()));
-                let Ok(ended) = tokio::time::timeout(budget * 4, &mut ending).await else {
-                    *self.0.ending.lock().unwrap_or_else(|e| e.into_inner()) = Some(ending);
-                    return false;
-                };
-                let ended = ended.unwrap_or(false);
-                if ended {
-                    self.failed();
-                }
-                ended
-            }
-            None => false,
-        }
-    }
-}
-
-/// Ends the direct child behind `child` (`Fence::cut_or_end`): its writer stops, so nothing more
-/// of the message reaches its stdin; then its process group is signalled only while its leader
-/// is unreaped and its slot is locked, so the group is still its own.
-async fn end_direct(
-    child: &std::sync::Weak<Mutex<Option<Child>>>,
-    pid: Option<u32>,
-    stop: Option<&WriterStop>,
-    budget: std::time::Duration,
-) -> bool {
-    // On every platform, and also when its leader is gone and a descendant kept its stdin
-    // (review 87 of #23322).
-    if let Some(stop) = stop {
-        stop.abort.abort();
-        let mut ended = stop.ended.clone();
-        if tokio::time::timeout(budget, ended.wait_for(|e| *e)).await.is_err() {
-            return false;
-        }
-    }
-    // The agent is gone: its child was killed when it went (`kill_on_drop`).
-    let Some(slot) = child.upgrade() else { return true };
-    // Its reaper holds the slot while it reaps (`wait_exit`), at most its own bound.
-    let Ok(mut slot) = tokio::time::timeout(budget * 2, slot.lock()).await else { return false };
-    let Some(child) = slot.as_mut() else { return true };
-    // Exited (now reaped): its group may be another's now, so it is not signalled; its writer
-    // stopped above, so a descendant that kept its stdin gets nothing more of the message. A
-    // failed check proves neither, so the caller tries again (review 87).
-    match child.try_wait() {
-        Ok(Some(_)) => return true,
-        Ok(None) => {}
-        Err(_) => return false,
-    }
-    #[cfg(unix)]
-    if let Some(pg) = pid {
-        // SAFETY: its leader is unreaped and its slot is locked here, so the group is its own.
-        unsafe { libc::killpg(pg as i32, libc::SIGKILL) };
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
-    let _ = child.start_kill();
-    tokio::time::timeout(budget, child.wait()).await.is_ok()
-}
-
-/// Ends the host behind `record` (`Fence::cut_or_end`) by its start nonce: proven by its live
-/// lock (`terminate_unadoptable`), with its harness. Its caller bounds the wait.
-/// [`crate::agent_host::unresolved::end_unresolved`], off the runtime.
-fn end_unresolved(session: Option<String>) -> tokio::task::JoinHandle<bool> {
-    tokio::task::spawn_blocking(move || {
-        crate::agent_host::unresolved::end_unresolved(session.as_deref())
-    })
-}
-
-fn end_hosted(record: crate::agent_host::HostRecord) -> tokio::task::JoinHandle<bool> {
-    tokio::task::spawn_blocking(move || {
-        for dir in crate::agent_host::live_lock_dirs(&record) {
-            if crate::agent_host::live_lock_exists(&dir, &record.session_id, &record.start_nonce) {
-                return crate::agent_host::terminate_unadoptable(
-                    &dir,
-                    &record.session_id,
-                    Some(&record.start_nonce),
-                    Some(record.host_pid),
-                )
-                .unwrap_or(false);
-            }
-        }
-        // No live lock: the host ended and its lock went with it.
-        true
-    })
-}
 
 /// A direct agent's stdin writer, which a cut stops (`Fence::cut_or_end`): `ended` turns true
 /// once it stopped, after which nothing more of a message reaches its stdin. `writing` is the
@@ -892,6 +669,9 @@ pub struct ChildAgent {
     /// Present when the child is `codex app-server`, bridged in process
     /// (`codex_app_server.rs`) and run directly under acpmux.
     codex: Option<CodexLink>,
+    /// That `codex app-server` started with the PreToolUse hook that holds each of its tools until
+    /// the repository sync is done (`codex_repo_gate.rs`), read from the argv it started with.
+    pub(crate) codex_repo_gated: bool,
     hosted: Option<Hosted>,
     /// Its cmux MCP server lists every tool (`agent_tools::lists_all_tools`,
     /// decided at its session/new or load), for a fork through it.
@@ -922,12 +702,19 @@ pub struct ChildAgent {
     run_class: std::sync::OnceLock<crate::cpu_class::CpuClass>,
     /// Its harness was put in `run_class` (once).
     run_class_entered: std::sync::atomic::AtomicBool,
+    /// Whether its harness's tree is in background class now, and for how long it was
+    /// (`cpu_class/pressure.rs`): what `session info` shows as `cpuClass`.
+    demotion: crate::cpu_class::pressure::Demotion,
     /// Tests only: a pause in its stdin writer (`InputSeam`).
     #[cfg(test)]
     pub(crate) input_seam: InputSeam,
     /// Windows: the agent's job (its process group on Unix).
     #[cfg(windows)]
     job: Option<crate::job::Job>,
+    /// Unix: for an agent in the unattended folder, the watchdog that ends its process group
+    /// when this daemon dies by any means (`Spawned::child`).
+    #[cfg(unix)]
+    _tether: Option<cmux_process::GroupTether>,
     /// The simulation's in-process agent (`sim_agent.rs`): true while it runs, in place of a
     /// child's `try_wait`.
     #[cfg(feature = "sim")]
@@ -952,6 +739,7 @@ struct CodexLink {
 /// A started agent's process (or, in the simulation, its in-process stand-in) and its pipes:
 /// what `ChildAgent::spawn_with` runs its reader and writer on.
 struct Spawned {
+    scratch: Option<tempfile::TempDir>,
     child: Option<Child>,
     pid: Option<u32>,
     /// The exit event of `child`, opened while it is unreaped.
@@ -962,8 +750,16 @@ struct Spawned {
     launch: Option<crate::sidecar_census::LaunchServers>,
     preview_format: Option<crate::questions::PreviewFormat>,
     run_class: std::sync::OnceLock<crate::cpu_class::CpuClass>,
+    /// Its command line carries the repository hook (`codex_repo_gate::in_args`).
+    repo_gated: bool,
+    plugin_hook_home: Option<std::path::PathBuf>,
+    /// The harness's own env, for the person's hook providers' headers (`hook_providers.rs`).
+    hook_env: Vec<(String, String)>,
+    local_launch_key: Option<Arc<str>>,
     #[cfg(windows)]
     job: Option<crate::job::Job>,
+    #[cfg(unix)]
+    tether: Option<cmux_process::GroupTether>,
     #[cfg(feature = "sim")]
     sim_alive: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
@@ -977,7 +773,8 @@ impl Spawned {
         command_line: Option<(String, Vec<String>)>,
         session: Option<(&str, &str)>,
     ) -> Result<Self> {
-        let mut cmd = harness_command_ready(name, profile, cwd, command_line, session).await?;
+        let (mut cmd, scratch) =
+            harness_command_ready(name, profile, cwd, command_line, session).await?;
         // Its MCP configs are read before it starts, never after (`hub/idle_census.rs`).
         let launch = crate::sidecar_census::LaunchServers::read(
             &Launch::of(&cmd, cwd),
@@ -986,11 +783,24 @@ impl Spawned {
         )
         .await;
         let preview_format = Some(pinned_preview_format(&cmd));
+        let repo_gated = crate::codex_repo_gate::in_args(cmd.as_std().get_args());
+        let plugin_hook_home = cmd.as_std().get_envs().find_map(|(key, value)| {
+            (key == crate::bg_hook::HOME_ENV)
+                .then_some(value)
+                .flatten()
+                .map(std::path::PathBuf::from)
+        });
         #[cfg(windows)]
         cmd.creation_flags(crate::job::AGENT_FLAGS);
         // Never at background class while it starts; its class, from the harness's own env (its
         // profile's value as resolved), is set once its session's start is over (`cpu_class.rs`).
         let env = command_env(&cmd);
+        let local_launch_key = env
+            .iter()
+            .find(|(key, _)| key == crate::agent_credentials::LOCAL_REDACTION)
+            .and_then(|(_, name)| env.iter().find(|(key, value)| key == name && !value.is_empty()))
+            .map(|(_, value)| Arc::from(value.as_str()));
+        cmd.env_remove(crate::agent_credentials::LOCAL_REDACTION);
         let run_class = crate::cpu_class::CpuClass::for_session(
             profile.kind,
             &profile.argv,
@@ -1020,11 +830,38 @@ impl Spawned {
             }
         };
         let pid = child.id();
+        // An agent no person works with (a model probe, model list or titler, `unattended_cwd`)
+        // ends with this daemon, however it ends: a restart under systemd's `KillMode=process`,
+        // a crash, the stop watchdog's exit. Its daemon ends it only while it runs, and an ACP
+        // harness such as `cursor-agent acp` waits on its stdin forever (image roll 45732114266:
+        // two cursor-agent probes outlived the bake's restart of acpmux by minutes). A person's
+        // agent is left alone: its harness's work outlives a daemon restart on purpose. The
+        // agent keeps leading its own group (every kill here signals it by its pid).
+        #[cfg(unix)]
+        let tether = match pid {
+            Some(pid) if cwd.starts_with(crate::protected_folders::unattended_cwd()) => {
+                match i32::try_from(pid)
+                    .map_err(std::io::Error::other)
+                    .and_then(cmux_process::GroupTether::join)
+                {
+                    Ok(tether) => Some(tether),
+                    Err(e) => {
+                        tracing::warn!(
+                            agent = name,
+                            "unattended agent: no watchdog for its group: {e}"
+                        );
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
         let exit = pid.and_then(leader_exit::LeaderExit::open);
         let stdin = child.stdin.take().context("agent stdin")?;
         let stdout = child.stdout.take().context("agent stdout")?;
         let stderr = child.stderr.take().context("agent stderr")?;
         Ok(Self {
+            scratch,
             child: Some(child),
             pid,
             exit,
@@ -1034,8 +871,14 @@ impl Spawned {
             launch: Some(launch),
             preview_format,
             run_class: std::sync::OnceLock::from(run_class),
+            repo_gated,
+            plugin_hook_home,
+            hook_env: env,
+            local_launch_key,
             #[cfg(windows)]
             job,
+            #[cfg(unix)]
+            tether,
             #[cfg(feature = "sim")]
             sim_alive: None,
         })
@@ -1045,6 +888,7 @@ impl Spawned {
     #[cfg(feature = "sim")]
     fn in_process(pipes: crate::sim_agent::Pipes) -> Self {
         Self {
+            scratch: None,
             child: None,
             pid: None,
             exit: None,
@@ -1054,8 +898,14 @@ impl Spawned {
             launch: None,
             preview_format: None,
             run_class: std::sync::OnceLock::new(),
+            repo_gated: false,
+            plugin_hook_home: None,
+            hook_env: Vec::new(),
+            local_launch_key: None,
             #[cfg(windows)]
             job: None,
+            #[cfg(unix)]
+            tether: None,
             sim_alive: Some(pipes.alive),
         }
     }
@@ -1111,13 +961,39 @@ impl ChildAgent {
         // it can drive its own session and siblings through the CLI.
         session: Option<(&str, &str)>,
     ) -> Result<Arc<Self>> {
+        Self::spawn_with_codex(
+            name,
+            profile,
+            cwd,
+            inbound,
+            tap,
+            command_line,
+            translator,
+            session,
+            false,
+        )
+        .await
+    }
+
+    /// Spawn with the person/agent choice for a direct Codex bridge.
+    pub async fn spawn_with_codex(
+        name: &str,
+        profile: &HarnessProfile,
+        cwd: &std::path::Path,
+        inbound: mpsc::Sender<Inbound>,
+        tap: Tap,
+        command_line: Option<(String, Vec<String>)>,
+        translator: Option<Arc<crate::claude_stdio::Translator>>,
+        session: Option<(&str, &str)>,
+        codex_for_person: bool,
+    ) -> Result<Arc<Self>> {
         // The build-session kill switch: no agent process at all (cx-9ettq).
         crate::launch_policy::refuse_if_disabled()?;
         let codex = (translator.is_none()
             && command_line.is_none()
             && crate::codex_app_server::is_profile_launch(&profile.argv))
         .then(|| CodexLink {
-            tr: crate::codex_app_server::translator(),
+            tr: crate::codex_app_server::translator_for_person(codex_for_person),
             inbound: inbound.clone(),
             order: Mutex::new(()),
             to_hub: Mutex::new(()),
@@ -1136,6 +1012,7 @@ impl ChildAgent {
         #[cfg(not(feature = "sim"))]
         let spawned = Spawned::child(name, profile, cwd, command_line, session).await?;
         let Spawned {
+            scratch,
             child,
             pid,
             exit,
@@ -1145,11 +1022,23 @@ impl ChildAgent {
             launch,
             preview_format,
             run_class,
+            repo_gated,
+            plugin_hook_home,
+            hook_env,
+            local_launch_key,
             #[cfg(windows)]
             job,
+            #[cfg(unix)]
+            tether,
             #[cfg(feature = "sim")]
             sim_alive,
         } = spawned;
+        if let (Some(translator), Some(home)) = (&translator, plugin_hook_home) {
+            let _ = translator.plugin_hook_home.set(home);
+        }
+        if let Some(translator) = &translator {
+            let _ = translator.hook_env.set(hook_env);
+        }
 
         let (stdin_tx, stdin_rx) = mpsc::channel::<(String, Option<Fence>)>(256);
         let pending = Arc::new(Mutex::new(Pending {
@@ -1168,6 +1057,7 @@ impl ChildAgent {
             inbound: inbound.clone(),
             pid,
             translator: translator.clone(),
+            codex_repo_gated: repo_gated && codex.is_some(),
             codex,
             hosted: None,
             all_tools: std::sync::atomic::AtomicBool::new(false),
@@ -1180,11 +1070,14 @@ impl ChildAgent {
             preview_format,
             run_class,
             run_class_entered: std::sync::atomic::AtomicBool::new(false),
+            demotion: Default::default(),
             writer_stop: std::sync::OnceLock::new(),
             #[cfg(test)]
             input_seam: InputSeam::default(),
             #[cfg(windows)]
             job,
+            #[cfg(unix)]
+            _tether: tether,
             #[cfg(feature = "sim")]
             sim_alive,
         });
@@ -1198,31 +1091,81 @@ impl ChildAgent {
         // what it queues (review 87 of #23322).
         let mut queue = WriterQueue(stdin_rx, ended_tx);
         let writer = tokio::spawn(async move {
+            use futures_util::FutureExt as _;
             let mut stdin = stdin;
-            while let Some((line, fence)) = queue.0.recv().await {
-                #[cfg(test)]
-                pause_input(&seam, &line, false).await;
-                if fence.as_ref().is_some_and(|f| !f.begin()) {
-                    continue;
-                }
-                if let Some(f) = &fence {
-                    *in_flight.lock().unwrap_or_else(|e| e.into_inner()) = Some(f.clone());
-                }
-                #[cfg(test)]
-                pause_input(&seam, &line, true).await;
-                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
-                    if let Some(f) = fence {
-                        f.failed();
+            let wrote = std::panic::AssertUnwindSafe(async {
+                while let Some((line, fence)) = queue.0.recv().await {
+                    #[cfg(test)]
+                    pause_input(&seam, &line, false).await;
+                    if fence.as_ref().is_some_and(|f| !f.begin()) {
+                        continue;
                     }
-                    break;
+                    if let Some(f) = &fence {
+                        *in_flight.lock().unwrap_or_else(|e| e.into_inner()) = Some(f.clone());
+                    }
+                    #[cfg(test)]
+                    pause_input(&seam, &line, true).await;
+                    crate::supervise::panic_point("agent writer", &line);
+                    if stdin.write_all(line.as_bytes()).await.is_err()
+                        || stdin.flush().await.is_err()
+                    {
+                        if let Some(f) = fence {
+                            f.failed();
+                        }
+                        break;
+                    }
+                    in_flight.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(f) = fence {
+                        f.written();
+                    }
                 }
-                in_flight.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some(f) = fence {
-                    f.written();
-                }
+            })
+            .catch_unwind()
+            .await;
+            // A writer that panicked (not one a cut or its agent's end aborted, which settle its
+            // message themselves, `end_direct`, `WriterStop::agent_ended`) never writes the message
+            // it had: it fails now, as what it still queues does (`WriterQueue`). Before, its holder
+            // waited on it until the agent ended (#54378).
+            if wrote.is_err()
+                && let Some(f) = in_flight.lock().unwrap_or_else(|e| e.into_inner()).take()
+            {
+                f.failed();
             }
+            drop(queue);
         });
         let _ = agent.writer_stop.set(WriterStop { abort: writer.abort_handle(), ended, writing });
+
+        // Stdin replies the Claude translator works out off the stdout reader (a repo-sync
+        // hook's answer, `claude_stdio/hook_callback.rs`) go out when they are ready, not
+        // with the next stdout line.
+        if let Some(tr) = agent.translator.as_ref() {
+            let tx = agent.stdin_tx.clone();
+            let tap = tap.clone();
+            let ready = tr.replies_ready();
+            let weak = Arc::downgrade(tr);
+            // Ends when the stdin writer ends (its channel closes) or the translator does.
+            tr.scope().spawn_until_cancelled("claude-replies-write", async move {
+                loop {
+                    tokio::select! {
+                        () = ready.notified() => {}
+                        () = tx.closed() => return,
+                    }
+                    let Some(tr) = weak.upgrade() else { return };
+                    for l in tr.take_stdin_replies().await {
+                        tap(
+                            Direction::Out,
+                            &Message::notification("claude.stdin", l.clone()),
+                            None,
+                        );
+                        let mut s = l.to_string();
+                        s.push('\n');
+                        if tx.send((s, None)).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+        }
 
         // The app-server's initialize goes out at spawn, before the hub's.
         if let Some(cx) = &agent.codex {
@@ -1230,13 +1173,24 @@ impl ChildAgent {
             agent.codex_lines(first.server, None).await;
         }
 
+        let launch_key = local_launch_key.or_else(|| {
+            profile
+                .env
+                .get(crate::agent_credentials::MARKER)
+                .filter(|name| crate::agent_credentials::NAMES.contains(&name.as_str()))
+                .and_then(|name| profile.env.get(name))
+                .or_else(|| profile.env.get(crate::agent_credentials::COPILOT_TOKEN))
+                .map(|key| Arc::from(key.as_str()))
+        });
         let stderr_done = {
             let inbound = inbound.clone();
             let generation = agent.generation;
+            let launch_key = launch_key.clone();
             tokio::spawn(async move {
                 // Lossy: a line that is not UTF-8 never ends the pipe (`lossy_lines`).
                 let mut lines = crate::lossy_lines::LossyLines::new(BufReader::new(stderr));
                 while let Ok(Some(line)) = lines.next_line().await {
+                    let line = crate::agent_credentials::redact_line(line, launch_key.as_deref());
                     let _ = inbound
                         .send(Inbound::Stderr(line, None, Some((generation, StderrPipe::Stderr))))
                         .await;
@@ -1301,7 +1255,9 @@ impl ChildAgent {
                         }
                     };
                     let line = match next {
-                        Ok(Some(l)) => l,
+                        Ok(Some(line)) => {
+                            crate::agent_credentials::redact_line(line, launch_key.as_deref())
+                        }
                         _ => break,
                     };
                     if line.trim().is_empty() {
@@ -1324,7 +1280,10 @@ impl ChildAgent {
                             }
                         };
                         // Keep the raw claude line in the log under its own kind.
-                        tap(Direction::In, &crate::claude_stdio::logged_line(&raw), None);
+                        // A hook run's report is counted (hook_bytes.rs), not logged.
+                        if !crate::claude_stdio::hook_line_unlogged(&raw) {
+                            tap(Direction::In, &crate::claude_stdio::logged_line(&raw), None);
+                        }
                         let translated = tr.inbound(&raw).await;
                         // Answers the translator owes claude itself.
                         for l in tr.take_stdin_replies().await {
@@ -1363,7 +1322,7 @@ impl ChildAgent {
                             }
                         };
                         if let Some(kind) = crate::codex_app_server::tap_kind(&raw) {
-                            let safe = crate::codex_app_server::redact(&raw);
+                            let safe = crate::codex_app_server::logged(&raw);
                             tap(Direction::In, &Message::notification(&kind, safe), None);
                         }
                         let order = cx.order.lock().await;
@@ -1470,19 +1429,23 @@ impl ChildAgent {
                         }
                     }
                 }
-                // Settle the app-server translator's requests too.
-                if let Some(cx) = &agent_for_exit.codex {
-                    let closed = crate::codex_app_server::split(cx.tr.server_closed("it exited"));
-                    agent_for_exit.codex_to_hub(cx, closed.hub).await;
-                }
                 // Queue stderr first so limit/sign-in deaths are not continued.
                 let _ = tokio::time::timeout(STDERR_DRAIN, stderr_done).await;
+                // Settle the app-server translator's requests too: after the stderr, as its
+                // answer to the open prompt is classed by the line the process died on.
+                if let Some(cx) = &agent_for_exit.codex {
+                    let closed = crate::codex_app_server::split(
+                        cx.tr.server_closed(crate::codex_app_server::EXITED),
+                    );
+                    agent_for_exit.codex_to_hub(cx, closed.hub).await;
+                }
                 let mut p = pending.lock().await;
                 for (_, tx) in p.map.drain() {
                     let _ = tx.send(Err(RpcError::internal(AGENT_CLOSED)));
                 }
                 drop(p);
                 let code = agent_for_exit.wait_exit().await;
+                drop(scratch);
                 if let Some(stop) = agent_for_exit.writer_stop.get() {
                     stop.agent_ended().await;
                 }
@@ -1511,112 +1474,6 @@ impl ChildAgent {
         None
     }
 
-    /// Mark the agent replaced (a failover) or stopping: a /context breakdown or usage limits it
-    /// still sends, answering a turn that ended before, are dropped (`tap_live`). Waits for a breakdown being
-    /// logged right now, so what the caller logs next comes after it.
-    pub fn retire(&self) {
-        *self.retired.lock().unwrap_or_else(|e| e.into_inner()) = true;
-    }
-
-    /// Mark the agent ended on purpose ([`Self::ended_on_purpose`]).
-    pub fn end_on_purpose(&self) {
-        self.ended_on_purpose.store(true, Ordering::SeqCst);
-    }
-
-    /// Whether [`Self::end_on_purpose`] ran.
-    pub fn ended_on_purpose(&self) -> bool {
-        self.ended_on_purpose.load(Ordering::SeqCst)
-    }
-
-    /// How many requests wait on this agent's answer now (as `Peer::pending_requests`).
-    pub async fn pending_requests(&self) -> usize {
-        self.pending.lock().await.map.len()
-    }
-
-    /// Fails every request still waiting on this agent: it was ended, and no exit may be read for
-    /// it (a host whose reader stopped, #23322 review 65). A request already answered is not here.
-    pub async fn fail_pending(&self) {
-        let mut p = self.pending.lock().await;
-        for (_, tx) in p.map.drain() {
-            let _ = tx.send(Err(RpcError::internal(AGENT_CLOSED)));
-        }
-    }
-
-    /// `fail_pending` while this agent's link is still broken or stopped: a reattach clears those
-    /// under the same lock, so a late notice of an old link never fails the open requests of the
-    /// link that replaced it (review 2 of #26059).
-    pub async fn fail_pending_if_unheard(&self) {
-        let mut p = self.pending.lock().await;
-        if !self.is_broken() && !self.is_stopped() {
-            return;
-        }
-        for (_, tx) in p.map.drain() {
-            let _ = tx.send(Err(RpcError::internal("agent process closed")));
-        }
-    }
-
-    /// Whether [`Self::retire`] ran.
-    pub fn is_retired(&self) -> bool {
-        *self.retired.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Runs `log` for `m`, unless `m` is a /context breakdown or usage limits update
-    /// (`process_state`) from a retired agent (None).
-    /// For such an update the retire lock is held across the check and `log`.
-    fn tap_live<R>(&self, m: &Message, log: impl FnOnce() -> R) -> Option<R> {
-        let context = matches!(m, Message::Notification { method, params }
-            if method == crate::rpc::method::SESSION_UPDATE
-                && params.as_ref().is_some_and(process_state));
-        if !context {
-            return Some(log());
-        }
-        let retired = self.retired.lock().unwrap_or_else(|e| e.into_inner());
-        (!*retired).then(log)
-    }
-
-    pub async fn kill(&self) {
-        self.retire();
-        #[cfg(feature = "sim")]
-        self.end_sim();
-        if self.hosted.is_some() {
-            self.terminate(KILL_GRACE).await;
-            return;
-        }
-        let mut guard = self.child.lock().await;
-        #[cfg(unix)]
-        let under = under_unreaped(guard.as_ref()).await;
-        // The saved group id, not `child.id()`: once the leader is reaped
-        // that is None, and its background processes would survive.
-        if let Some(pid) = self.pid {
-            // TERM the whole group first so children get a chance to exit,
-            // then KILL whatever is left. The wait ends as soon as the
-            // agent exits; 300 ms is only the most it gets.
-            #[cfg(unix)]
-            unsafe {
-                libc::killpg(pid as i32, libc::SIGTERM);
-            }
-            // Windows: Ctrl+Break to the agent's process group first.
-            #[cfg(windows)]
-            crate::job::ctrl_break(pid);
-            if let Some(child) = guard.as_mut() {
-                let _ = tokio::time::timeout(KILL_GRACE, child.wait()).await;
-            }
-            // Then the job ends, stragglers included (SIGKILL on Unix).
-            #[cfg(windows)]
-            self.kill_job();
-            #[cfg(unix)]
-            unsafe {
-                libc::killpg(pid as i32, libc::SIGKILL);
-            }
-        }
-        if let Some(child) = guard.as_mut() {
-            let _ = child.kill().await;
-        }
-        *guard = None;
-        #[cfg(unix)]
-        end_still_running(under).await;
-    }
-
     /// Stop the agent within a bound: SIGTERM to its process group, wait up
     /// to `grace` for it to exit, then SIGKILL the group (stragglers
     /// included). Never waits on a lock or a pipe without a deadline.
@@ -1638,17 +1495,29 @@ impl ChildAgent {
             // Its caller ends that host by its nonce (`host_unended`). The send goes on in its
             // own task past the bound, so a host whose queue clears later still takes it.
             let link = h.link();
+            let began = std::time::Instant::now();
             let mut send = tokio::spawn(async move { link.terminate(grace).await });
             let told = tokio::time::timeout(grace, &mut send).await;
             if matches!(told, Ok(Ok(Ok(())))) {
                 // The host's exit entry ends the wait; the bound covers a
                 // host that cannot report it.
-                let _ =
-                    tokio::time::timeout(grace + std::time::Duration::from_secs(1), exited).await;
+                let on_term =
+                    tokio::time::timeout(grace + std::time::Duration::from_secs(1), exited)
+                        .await
+                        .is_ok();
+                // The host escalates on its own past `grace`: an exit after it is a kill's.
+                log_stop(&self.name, "hosted", grace, began, on_term && began.elapsed() <= grace);
             }
             return;
         }
         let pgid = self.pid.map(|p| p as i32);
+        // A caller that stops waiting (the daemon's shutdown cuts its session cleanup at its
+        // deadline) drops this future inside the grace: the group still gets its SIGKILL then,
+        // or an agent that ignores SIGTERM outlives the daemon (Codex review of #42296). Armed
+        // before the first await: the helper scan below reads the whole process table, which
+        // on a loaded machine can outlast the caller's cut, and a cut there sent no signal.
+        #[cfg(unix)]
+        let escalate = KillGroupOnDrop(pgid);
         // Busy: the exit watcher holds it while it reaps the agent (its
         // stdout closed); a helper then is not taken here.
         #[cfg(unix)]
@@ -1662,24 +1531,22 @@ impl ChildAgent {
                 libc::killpg(pg, libc::SIGTERM);
             }
         }
-        // A caller that stops waiting (the daemon's shutdown cuts its session cleanup at its
-        // deadline) drops this future inside the grace: the group still gets its SIGKILL then,
-        // or an agent that ignores SIGTERM outlives the daemon (Codex review of #42296).
-        #[cfg(unix)]
-        let escalate = KillGroupOnDrop(pgid);
         // Windows: Ctrl+Break to the agent's process group first.
         #[cfg(windows)]
         if let Some(pg) = pgid {
             crate::job::ctrl_break(pg as u32);
         }
-        let _ = tokio::time::timeout(grace, async {
+        let began = std::time::Instant::now();
+        let on_term = tokio::time::timeout(grace, async {
             // The exit watcher may hold this lock while it reaps, and frees
             // it once the child is gone; otherwise wait on the exit here.
             if let Some(child) = self.child.lock().await.as_mut() {
                 let _ = child.wait().await;
             }
         })
-        .await;
+        .await
+        .is_ok();
+        log_stop(&self.name, "direct", grace, began, on_term);
         // Then the job ends, stragglers included (SIGKILL on Unix, by the guard's drop).
         #[cfg(windows)]
         self.kill_job();
@@ -1694,58 +1561,61 @@ impl ChildAgent {
         end_still_running(under).await;
     }
 
-    /// The simulation's in-process agent ends, as a killed child does: its task stops and its
-    /// stdout closes.
-    #[cfg(feature = "sim")]
-    fn end_sim(&self) {
-        if let Some(alive) = &self.sim_alive {
-            alive.store(false, Ordering::SeqCst);
-        }
+    /// Reconnect to the same host after the reader stopped, keeping every
+    /// open request, answer waiter and turn of this process: resume after
+    /// the last logged entry on a new owner connection. No recovery runs:
+    /// this process still holds the state the recovery would rebuild.
+    /// Its replay counts as pending until `learn_replay_end` learns how far it goes.
+    pub async fn reattach(self: &Arc<Self>) -> Result<()> {
+        let Some(h) = &self.hosted else { return Ok(()) };
+        let _turn = h.reattach_turn.lock().await;
+        self.reattach_now(h).await
     }
 
-    pub async fn is_alive(&self) -> bool {
-        if let Some(h) = &self.hosted {
-            return !h.exit_seen.load(Ordering::SeqCst)
-                && !h.broken.load(Ordering::SeqCst)
-                && !h.link().is_closed();
+    /// [`Self::reattach`] when this agent's link is lost (closed, broken or its reader stopped);
+    /// false when it is not, also when another reattach replaced it while this one waited.
+    pub async fn reattach_if_lost(self: &Arc<Self>) -> Result<bool> {
+        let Some(h) = &self.hosted else { return Ok(false) };
+        let _turn = h.reattach_turn.lock().await;
+        let lost = h.link().is_closed()
+            || h.broken.load(Ordering::SeqCst)
+            || h.stopped.load(Ordering::SeqCst);
+        if !lost {
+            return Ok(false);
         }
-        #[cfg(feature = "sim")]
-        if let Some(alive) = &self.sim_alive {
-            return alive.load(Ordering::SeqCst);
-        }
-        let mut guard = self.child.lock().await;
-        match guard.as_mut() {
-            Some(child) => matches!(child.try_wait(), Ok(None)),
-            None => false,
-        }
+        self.reattach_now(h).await.map(|()| true)
     }
 
-    async fn write(&self, msg: &Message) -> Result<()> {
-        self.write_fenced(msg, None).await
+    /// [`Self::reattach`] under `h.reattach_turn`.
+    async fn reattach_now(self: &Arc<Self>, h: &Hosted) -> Result<()> {
+        let record = h.link().record.clone();
+        self.reattach_to(h, record).await
     }
 
-    /// [`Self::write`], `fence` held to it: one line (or frame) each, so a cut drops it whole.
-    async fn write_fenced(&self, msg: &Message, fence: Option<&Fence>) -> Result<()> {
-        if let Some(f) = fence {
-            let _ = f.0.writer.set(match &self.hosted {
-                Some(h) => Writer::Hosted(h.link().record.clone()),
-                None => Writer::Direct {
-                    child: Arc::downgrade(&self.child),
-                    pid: self.pid,
-                    stop: self.writer_stop.get().cloned(),
-                },
-            });
-        }
-        // Not handed to a writer (an error, or dropped while it waits for room): it is never
-        // written, also once a translator took it (review 87 of #23322).
-        let mut unsent = Unsent(fence);
-        let handed = self.hand_on(msg, fence).await;
-        if handed.is_ok() {
-            unsent.0 = None;
-        }
-        handed
-    }
-
+<<<<<<< ours
+    /// [`Self::reattach_now`] to the host `record` names: the same one, or a replacement of a
+    /// host that died (`recover_host`).
+    async fn reattach_to(
+        self: &Arc<Self>,
+        h: &Hosted,
+        record: crate::agent_host::HostRecord,
+    ) -> Result<()> {
+        use crate::agent_host::link::{Connect, connect};
+        let after = *h.logged.borrow();
+        let link: Arc<crate::agent_host::link::Link> = match connect(record, after).await? {
+            Connect::Ready(link, _) => Arc::from(link),
+            Connect::Incompatible { min, max, host_build } => {
+                let (message, data) = crate::protocol::range::agent_host_incompatible(
+                    (crate::agent_host::PROTOCOL_MIN, crate::agent_host::PROTOCOL_MAX),
+                    (min, max),
+                    &host_build,
+                );
+                let recovery = data.get("recovery").and_then(Value::as_str).unwrap_or_default();
+                return Err(anyhow!(
+                    "{message} ({}): {recovery}",
+                    crate::recovery::kind::VERSION_INCOMPATIBLE
+                ));
+=======
     async fn hand_on(&self, msg: &Message, fence: Option<&Fence>) -> Result<()> {
         if let Some(h) = &self.hosted {
             // The host writes it and logs it back as an `out` entry. An answer is kept until then,
@@ -1786,7 +1656,10 @@ impl ChildAgent {
             drop(order);
             if !written {
                 return Err(anyhow!("agent {} stdin closed", self.name));
+>>>>>>> theirs
             }
+<<<<<<< ours
+=======
             self.codex_to_hub(cx, split.hub).await;
             drop(hub_turn);
             return Ok(());
@@ -2386,6 +2259,7 @@ impl ChildAgent {
         let link: Arc<crate::agent_host::link::Link> = match connect(record, after).await? {
             Connect::Ready(link, _) => Arc::from(link),
             Connect::Incompatible { .. } => return Err(anyhow!("agent host refused this build")),
+>>>>>>> theirs
         };
         {
             // Under the requests' lock: `fail_pending_if_unheard` sees the link whole or not, and
@@ -2464,7 +2338,39 @@ impl ChildAgent {
         if let Some(h) = &self.hosted {
             let _current = h.link.write_or_recover();
             h.replay_to.store(u64::MAX, Ordering::SeqCst);
+            h.recovery_replay_complete.store(false, Ordering::SeqCst);
         }
+    }
+
+    pub(crate) fn mark_recovery_replay_complete(&self) {
+        if let Some(h) = &self.hosted {
+            h.recovery_replay_complete.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub(crate) fn mark_recovery_replay_retryable(&self) {
+        if let Some(h) = &self.hosted {
+            h.recovery_replay_retryable.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub(crate) fn recovery_replay_retryable(&self) -> bool {
+        self.hosted.as_ref().is_some_and(|h| h.recovery_replay_retryable.load(Ordering::SeqCst))
+    }
+
+    pub(crate) fn recovery_replay_complete(&self) -> bool {
+        !self.replay_pending()
+            && self
+                .hosted
+                .as_ref()
+                .is_none_or(|h| h.recovery_replay_complete.load(Ordering::SeqCst))
+    }
+
+    /// Keep recovery's work check and termination on the same host link.
+    pub(crate) fn try_hold_host_link(
+        &self,
+    ) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>, tokio::sync::TryLockError> {
+        self.hosted.as_ref().map(|h| h.reattach_turn.try_lock()).transpose()
     }
 
     /// Learns how far the host replays on its current link (`Link::replay_end_within`), and keeps
@@ -2506,6 +2412,8 @@ impl ChildAgent {
         }
     }
 
+<<<<<<< ours
+=======
     /// Become the owner of a running host and resume after `resume_after`,
     /// the last entry of it already in the session log.
     pub async fn attach_hosted(
@@ -2627,6 +2535,7 @@ impl ChildAgent {
         true
     }
 
+>>>>>>> theirs
     /// Read `link`'s entries: log each, act on it, then acknowledge it (one ack for a run of
     /// queued entries, at most [`ACK_BATCH`] apart).
     fn start_reader(self: &Arc<Self>, link: Arc<crate::agent_host::link::Link>) {
@@ -2634,128 +2543,163 @@ impl ChildAgent {
         self.take_custody(&link);
         let reader = self.clone();
         tokio::spawn(async move {
+            use futures_util::FutureExt as _;
             let Some(hosted) = reader.hosted.as_ref() else { return };
-            let mut entries = link.entries.lock().await;
-            // Entries logged since the last ack.
-            let mut unacked = 0usize;
-            while let Some((h, entry)) = entries.recv().await {
-                let is_exit = matches!(entry, crate::agent_host::Entry::Exit { .. });
-                #[cfg(debug_assertions)]
-                let ack_fails = ack_fails_once(&entry);
-                #[cfg(not(debug_assertions))]
-                let ack_fails = false;
-                // An entry the reader of an earlier link logged already (its queue outlived its
-                // link, and the host replayed the entry here) is only acknowledged.
-                let turn = hosted.log_turn.lock().await;
-                let fresh = h > *hosted.logged.borrow();
-                if fresh && !reader.on_host_entry(h, entry, &hosted.inbound).await {
-                    drop(turn);
-                    // Not stored: never acknowledge it or anything after it.
-                    // Open requests stay open; the next request reattaches.
-                    tracing::warn!(agent = %reader.name, "agent host entry {h} not logged; acks stop");
-                    if !reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
+            let read = std::panic::AssertUnwindSafe(async {
+                let mut entries = link.entries.lock().await;
+                // Entries logged since the last ack.
+                let mut unacked = 0usize;
+                while let Some((h, entry)) = entries.recv().await {
+                    let is_exit = matches!(entry, crate::agent_host::Entry::Exit { .. });
+                    crate::supervise::panic_point_with("agent reader", || format!("{entry:?}"));
+                    #[cfg(debug_assertions)]
+                    let ack_fails = ack_fails_once(&entry);
+                    #[cfg(not(debug_assertions))]
+                    let ack_fails = false;
+                    // An entry the reader of an earlier link logged already (its queue outlived its
+                    // link, and the host replayed the entry here) is only acknowledged.
+                    let turn = hosted.log_turn.lock().await;
+                    let fresh = h > *hosted.logged.borrow();
+                    if fresh && !reader.on_host_entry(h, entry, &hosted.inbound).await {
+                        drop(turn);
+                        // Not stored: never acknowledge it or anything after it. The hub answers the
+                        // open requests at the notice below (`Inbound::LinkBroken`), with the store's
+                        // refusal; the next request reattaches.
+                        tracing::warn!(agent = %reader.name, "agent host entry {h} not logged; acks stop");
+                        if !reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
+                            return;
+                        }
+                        // Debug builds only: `ACPMUX_TEST_LINK_BROKEN_DELAY_MS` holds the notice of a
+                        // broken link before it is sent, as a busy inbound loop does, so the daemon's
+                        // integration tests can reattach the link first. Bounded; release builds have
+                        // no seam.
+                        #[cfg(debug_assertions)]
+                        if let Some(ms) = std::env::var("ACPMUX_TEST_LINK_BROKEN_DELAY_MS")
+                            .ok()
+                            .and_then(|v| v.parse::<u64>().ok())
+                        {
+                            tokio::time::sleep(std::time::Duration::from_millis(ms.min(10_000))).await;
+                        }
+                        let _ =
+                            hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false }).await;
                         return;
                     }
-                    // Debug builds only: `ACPMUX_TEST_LINK_BROKEN_DELAY_MS` holds the notice of a
-                    // broken link before it is sent, as a busy inbound loop does, so the daemon's
-                    // integration tests can reattach the link first. Bounded; release builds have
-                    // no seam.
-                    #[cfg(debug_assertions)]
-                    if let Some(ms) = std::env::var("ACPMUX_TEST_LINK_BROKEN_DELAY_MS")
-                        .ok()
-                        .and_then(|v| v.parse::<u64>().ok())
-                    {
-                        tokio::time::sleep(std::time::Duration::from_millis(ms.min(10_000))).await;
+                    if fresh {
+                        hosted.logged.send_replace(h);
                     }
-                    let _ =
-                        hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation }).await;
-                    return;
-                }
-                if fresh {
-                    hosted.logged.send_replace(h);
-                }
-                // The ring offset of the last line logged through `h` (the agent holder).
-                if let Some(o) = link.take_offset_through(h) {
-                    hosted.logged_o.fetch_max(o, Ordering::SeqCst);
-                }
-                drop(turn);
-                if is_exit {
-                    // The harness ended: its stdio copies go (`custody.rs`).
-                    #[cfg(unix)]
-                    {
-                        *hosted.custody.lock_or_recover() = None;
+                    // The ring offset of the last line logged through `h` (the agent holder).
+                    if let Some(o) = link.take_offset_through(h) {
+                        hosted.logged_o.fetch_max(o, Ordering::SeqCst);
                     }
-                    // Written before anyone hears of the exit: a daemon that
-                    // ends the agent and exits at once still acks the Exit.
-                    let acked = link.ack_written(h, EXIT_ACK_BUDGET).await;
-                    hosted.exited.store(true, Ordering::SeqCst);
-                    hosted.exit.notify_waiters();
-                    if acked.is_err() {
+                    drop(turn);
+                    if is_exit {
+                        // The harness ended: its stdio copies go (`custody.rs`).
+                        #[cfg(unix)]
+                        {
+                            *hosted.custody.lock_or_recover() = None;
+                        }
+                        // Written before anyone hears of the exit: a daemon that
+                        // ends the agent and exits at once still acks the Exit.
+                        let acked = link.ack_written(h, EXIT_ACK_BUDGET).await;
+                        hosted.exited.store(true, Ordering::SeqCst);
+                        hosted.exit.notify_waiters();
+                        if acked.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    if ack_fails {
                         break;
                     }
-                    continue;
-                }
-                if ack_fails {
-                    break;
-                }
-                // An ack is cumulative: the host drops every entry through `h` (`host.rs`
-                // `drop_through`, so since the first host build). While more entries wait here
-                // one ack goes per ACK_BATCH entries; the entry that empties the queue is always
-                // acked, so an idle link leaves none unacked.
-                unacked += 1;
-                if unacked >= ACK_BATCH || entries.is_empty() {
-                    if link.ack(h).await.is_err() {
-                        break;
+                    // An ack is cumulative: the host drops every entry through `h` (`host.rs`
+                    // `drop_through`, so since the first host build). While more entries wait here
+                    // one ack goes per ACK_BATCH entries; the entry that empties the queue is always
+                    // acked, so an idle link leaves none unacked.
+                    unacked += 1;
+                    if unacked >= ACK_BATCH || entries.is_empty() {
+                        if link.ack(h).await.is_err() {
+                            break;
+                        }
+                        unacked = 0;
                     }
-                    unacked = 0;
                 }
-            }
-            #[cfg(debug_assertions)]
-            reader_stop_hold().await;
-            // The agent holder (`agent_host/custody.rs`): a host that died while its harness
-            // runs is replaced, and nothing below happens: the turn and its requests go on.
-            #[cfg(unix)]
-            if Arc::ptr_eq(&hosted.link(), &link) && reader.recover_host().await {
-                return;
-            }
-            // The host died or another owner took it, or an acknowledgement failed: the link is
-            // not heard from here, before anything is told. A detach hands the agent and its open
-            // requests to the next daemon; a replaced link hands them to its own reader. A host
-            // that lives on keeps its agent's open requests for the reattach (the hub reattaches
-            // at the notice below, `hub/hosts.rs` `reach_lost_link`), which gets their real
-            // answers; they fail only once the host is proven gone (`fail_pending_once_host_ends`).
-            // Before, a takeover or a lost socket failed every open turn of a live agent.
-            let dead = crate::agent_host::host_dead_now(&link.record);
-            {
-                let mut p = reader.pending.lock().await;
-                if hosted.detached.load(Ordering::SeqCst) || !Arc::ptr_eq(&hosted.link(), &link) {
+                // A writer that panicked (#54378) may have taken lines the host never got: their
+                // requests would wait on a reattach for answers that never come. The link is
+                // broken as one that lost an entry, so its notice answers them (`is_broken`).
+                if link.writer_panicked.load(Ordering::SeqCst) {
+                    eprintln!("acpmux: agent {} host link writer panicked; its link breaks", reader.name);
+                    if reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
+                        let _ = hosted
+                            .inbound
+                            .send(Inbound::LinkBroken { agent: reader.generation, lost_lines: true })
+                            .await;
+                    }
                     return;
                 }
-                hosted.stopped.store(true, Ordering::SeqCst);
-                if dead {
-                    for (_, tx) in p.map.drain() {
-                        let _ = tx.send(Err(RpcError::internal(AGENT_CLOSED)));
+                #[cfg(debug_assertions)]
+                reader_stop_hold().await;
+                // The agent holder (`agent_host/custody.rs`): a host that died while its harness
+                // runs is replaced, and nothing below happens: the turn and its requests go on.
+                #[cfg(unix)]
+                if Arc::ptr_eq(&hosted.link(), &link) && reader.recover_host().await {
+                    return;
+                }
+                // The host died or another owner took it, or an acknowledgement failed: the link is
+                // not heard from here, before anything is told. A detach hands the agent and its open
+                // requests to the next daemon; a replaced link hands them to its own reader. A host
+                // that lives on keeps its agent's open requests for the reattach (the hub reattaches
+                // at the notice below, `hub/hosts.rs` `reach_lost_link`), which gets their real
+                // answers; they fail only once the host is proven gone (`fail_pending_once_host_ends`).
+                // Before, a takeover or a lost socket failed every open turn of a live agent.
+                let dead = crate::agent_host::host_dead_now(&link.record);
+                {
+                    let mut p = reader.pending.lock().await;
+                    if hosted.detached.load(Ordering::SeqCst) || !Arc::ptr_eq(&hosted.link(), &link) {
+                        return;
+                    }
+                    hosted.stopped.store(true, Ordering::SeqCst);
+                    if dead {
+                        for (_, tx) in p.map.drain() {
+                            let _ = tx.send(Err(RpcError::internal(AGENT_CLOSED)));
+                        }
                     }
                 }
+                if !dead {
+                    let agent = reader.clone();
+                    let link = link.clone();
+                    // task-owner: ends with the host (its live lock frees at its death), at once when
+                    // that lock can not be watched, and does nothing once a reattach replaced `link`.
+                    tokio::spawn(async move { agent.fail_pending_once_host_ends(&link).await });
+                }
+                let _ = hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false }).await;
+            })
+            .catch_unwind()
+            .await;
+            // A reader that panicked stopped as one that could not log an entry does: the entry
+            // is neither logged nor acknowledged, the hub answers the open requests at the notice
+            // (`Inbound::LinkBroken`) and reattaches with a backoff (`Hub::reach_broken_link`), and
+            // the host replays from the last logged entry. Before, the panic skipped all of this:
+            // the agent's open requests and its turn waited for ever (#54378).
+            if read.is_err() {
+                tracing::error!(agent = %reader.name, "agent host reader panicked; its link stops");
+                if reader.mark_link_unheard(hosted, &link, &hosted.broken).await {
+                    let _ = hosted
+                        .inbound
+                        .send(Inbound::LinkBroken { agent: reader.generation, lost_lines: false })
+                        .await;
+                }
             }
-            if !dead {
-                let agent = reader.clone();
-                let link = link.clone();
-                // task-owner: ends with the host (its live lock frees at its death), at once when
-                // that lock can not be watched, and does nothing once a reattach replaced `link`.
-                tokio::spawn(async move { agent.fail_pending_once_host_ends(&link).await });
-            }
-            let _ = hosted.inbound.send(Inbound::LinkBroken { agent: reader.generation }).await;
         });
     }
 
     /// Takes custody of `link`'s harness (`agent_host/custody.rs`) in the background, when the
-    /// holder is on and this agent has none of that host yet. Best effort: without it, a host that
-    /// dies cuts the turn as before.
+    /// holder is on, the host can hold (not a translated or bridged harness,
+    /// `HostRecord::may_hold`) and this agent has none of that host yet. Best effort: without it,
+    /// a host that dies cuts the turn as before.
     #[cfg(unix)]
     fn take_custody(self: &Arc<Self>, link: &Arc<crate::agent_host::link::Link>) {
         let Some(hosted) = &self.hosted else { return };
-        if !crate::agent_host::custody::holder_on() {
+        if !crate::agent_host::custody::holder_on() || !link.record.may_hold() {
             return;
         }
         let held = hosted.custody.lock_or_recover().clone();
@@ -2793,6 +2737,8 @@ impl ChildAgent {
             }
         });
     }
+<<<<<<< ours
+=======
 
     /// The agent holder (`agent_host/custody.rs`): when this agent's host died while its harness
     /// runs and this daemon holds custody of it, start a replacement host on the harness's stdio
@@ -3144,414 +3090,20 @@ pub(crate) fn spawn_error(what: &str, e: std::io::Error) -> anyhow::Error {
         );
     }
     anyhow::Error::new(e).context(what.to_owned())
+>>>>>>> theirs
 }
 
 #[cfg(all(test, unix))]
-mod spawn_error_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_durable_withdrawal_never_logs_an_unscoped_raw_cursor() -> anyhow::Result<()> {
-        let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
-            "argv": ["python3", "-c", "import sys; sys.stdin.read()"]
-        }))?;
-        let cursors = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded = cursors.clone();
-        let tap: Tap = Arc::new(move |_, _, seq| {
-            recorded.lock().unwrap_or_else(|e| e.into_inner()).push(seq);
-            true
-        });
-        let (tx, mut rx) = mpsc::channel(8);
-        let agent =
-            ChildAgent::spawn("old", &profile, &std::env::temp_dir(), tx.clone(), tap).await?;
-        let cancel = Message::notification(
-            crate::rpc::method::CANCEL_REQUEST,
-            serde_json::json!({"requestId": 7}),
-        );
-        let pending =
-            agent.on_host_entry(900, crate::agent_host::Entry::In { msg: cancel.to_value() }, &tx);
-        let persist = async {
-            if let Some(Inbound::Notification { persisted: Some(done), host_seq, .. }) =
-                rx.recv().await
-            {
-                assert_eq!(host_seq, Some(900), "the durable marker owns the checkpoint");
-                assert!(cursors.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
-                let _ = done.send(true);
-            }
-        };
-        let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            tokio::join!(pending, persist).0
-        })
-        .await;
-        agent.kill().await;
-        assert!(result?, "the cancellation was not stored");
-        assert_eq!(
-            *cursors.lock().unwrap_or_else(|e| e.into_inner()),
-            vec![None],
-            "raw cancellation has no incarnation fence"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn direct_children_give_withdrawals_distinct_request_owners() -> anyhow::Result<()> {
-        let ask = Message::request(7, crate::rpc::method::SESSION_REQUEST_PERMISSION, Value::Null);
-        let cancel = Message::notification(
-            crate::rpc::method::CANCEL_REQUEST,
-            serde_json::json!({"requestId": 7}),
-        );
-        let script = format!(
-            "import sys; print({:?}, flush=True); print({:?}, flush=True); sys.stdin.read()",
-            ask.to_line().trim(),
-            cancel.to_line().trim()
-        );
-        let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
-            "argv": ["python3", "-c", script]
-        }))?;
-        let mut owners = Vec::new();
-        for _ in 0..2 {
-            let (inbound, mut rx) = mpsc::channel(8);
-            let agent = ChildAgent::spawn(
-                "direct",
-                &profile,
-                &std::env::temp_dir(),
-                inbound,
-                Arc::new(|_, _, _| true),
-            )
-            .await?;
-            let messages = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                (rx.recv().await, rx.recv().await)
-            })
-            .await;
-            agent.kill().await;
-            let (
-                Some(Inbound::Request { host_incarnation: request, .. }),
-                Some(Inbound::Notification { host_incarnation: cancel, .. }),
-            ) = messages?
-            else {
-                anyhow::bail!("the direct child did not ask and withdraw its request");
-            };
-            assert!(request.is_some(), "a direct request needs its child's identity");
-            assert_eq!(request, cancel, "a withdrawal must carry its request's owner");
-            owners.push(request);
-        }
-        assert_ne!(owners[0], owners[1], "a replacement child reused its predecessor's owner");
-        Ok(())
-    }
-
-    #[test]
-    fn out_of_descriptors_says_it_is_the_daemon_and_what_to_do() {
-        let error = spawn_error("start host", std::io::Error::from_raw_os_error(libc::EMFILE));
-        let text = format!("{error:#}");
-        assert!(text.starts_with("start host: the acpmux daemon is out of open files"), "{text}");
-        assert!(text.contains("acpmux daemon shutdown"), "{text}");
-        let other = spawn_error("start host", std::io::Error::from_raw_os_error(libc::ENOENT));
-        assert!(format!("{other:#}").starts_with("start host: "), "{other:#}");
-    }
-
-    #[tokio::test]
-    async fn direct_spawn_failure_does_not_expose_harness_argv() {
-        const SENTINEL: &str = "argv-secret-must-not-leave-the-daemon";
-        let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
-            "argv": ["/nonexistent/acpmux-test-harness", "--token", SENTINEL]
-        }))
-        .unwrap();
-        let (inbound, _rx) = mpsc::channel(1);
-        let tap: Tap = Arc::new(|_, _, _| true);
-        let error =
-            match ChildAgent::spawn("missing", &profile, &std::env::temp_dir(), inbound, tap).await
-            {
-                Ok(_) => panic!("a missing harness started"),
-                Err(error) => error,
-            };
-        assert!(
-            !error.to_string().contains(SENTINEL),
-            "spawn failure exposed harness argv: {error:#}"
-        );
-    }
-}
+mod spawn_error_tests;
 
 #[cfg(all(test, unix))]
-mod fence_tests {
-    use super::*;
-
-    /// Review 81 of #23322: the Codex bridge's empty batch (a translation that gives the
-    /// app-server nothing) queues nothing on the agent's stdin, so the reader that sends one
-    /// before it hands on an answer never waits on a full stdin queue.
-    #[tokio::test]
-    async fn an_empty_batch_of_server_lines_queues_nothing() {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-        let profile: HarnessProfile =
-            serde_json::from_value(serde_json::json!({"argv": ["/usr/bin/env", "python3", fake]}))
-                .unwrap();
-        let (inbound, _rx) = mpsc::channel(16);
-        let tap: Tap = Arc::new(|_, _, _| true);
-        let agent = ChildAgent::spawn("fake", &profile, &std::env::temp_dir(), inbound, tap)
-            .await
-            .expect("the stand-in agent starts");
-        // Its writer holds one line, so what is queued after it stays queued.
-        let (arrived_tx, arrived) = oneshot::channel();
-        let (release, release_rx) = oneshot::channel();
-        *agent.input_seam.lock().unwrap() =
-            Some(("held-line".to_owned(), false, arrived_tx, release_rx));
-        agent.stdin_tx.send(("\"held-line\"\n".to_owned(), None)).await.unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(10), arrived)
-            .await
-            .expect("the writer holds the line")
-            .unwrap();
-        let room = agent.stdin_tx.capacity();
-        assert!(agent.codex_lines(Vec::new(), None).await);
-        assert_eq!(agent.stdin_tx.capacity(), room, "an empty batch took a place on stdin");
-        // Review 82: Claude's translator gives no line too (a late answer to a withdrawn
-        // elicitation, `claude_stdio/outbound.rs`).
-        agent.claude_lines(Vec::new(), None).await.unwrap();
-        assert_eq!(agent.stdin_tx.capacity(), room, "an empty Claude batch took a place on stdin");
-        let _ = release.send(());
-        agent.kill().await;
-    }
-
-    /// Review 87 of #23322: an agent whose leader exited and left a descendant holding its
-    /// stdin: a cut of the message its writer has stops that writer, so nothing more of the
-    /// message reaches the descendant after the cut.
-    #[tokio::test]
-    async fn a_cut_stops_the_writer_of_a_stdin_a_descendant_kept() {
-        let out = std::env::temp_dir().join(format!("acpmux-kept-{}", std::process::id()));
-        let _ = std::fs::remove_file(&out);
-        // A background job gets /dev/null for stdin unless it is passed on explicitly; the
-        // descendant leaves the agent's process group, so only a stopped writer keeps it out.
-        let copy = "import os, time; os.setsid(); time.sleep(3); os.execvp('cat', ['cat'])";
-        let script =
-            format!("exec 3<&0; python3 -c \"{copy}\" <&3 3<&- > '{}' & exit 0", out.display());
-        let argv = serde_json::json!({"argv": ["/bin/sh", "-c", script]});
-        let profile: HarnessProfile = serde_json::from_value(argv).unwrap();
-        let (inbound, _rx) = mpsc::channel(16);
-        let tap: Tap = Arc::new(|_, _, _| true);
-        let agent = ChildAgent::spawn("kept", &profile, &std::env::temp_dir(), inbound, tap)
-            .await
-            .expect("the agent starts");
-        let fence = Fence::default();
-        let line = "x".repeat(1 << 20);
-        let note = Message::notification("note", serde_json::json!({"text": line}));
-        agent.write_fenced(&note, Some(&fence)).await.unwrap();
-        // The pipe is full and its leader is gone.
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        assert!(fence.cut_or_end(std::time::Duration::from_secs(1)).await, "the cut is proven");
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        let read = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-        let _ = std::fs::remove_file(&out);
-        assert!(read < (1 << 20), "a cut message reached the agent after the cut ({read} bytes)");
-    }
-
-    /// Review 87 of #23322, round 2: a direct agent whose leader exited while a descendant that
-    /// never reads kept its stdin: the message its writer has settles once the agent ended,
-    /// with no cut, so a family hold on it is not held for ever.
-    #[tokio::test]
-    async fn a_message_a_descendant_never_reads_settles_once_its_agent_ended() {
-        let pid_file = std::env::temp_dir().join(format!("acpmux-stuck-{}", std::process::id()));
-        let _ = std::fs::remove_file(&pid_file);
-        let hold = format!(
-            "import os, time; os.setsid(); open('{}', 'w').write(str(os.getpid())); time.sleep(30)",
-            pid_file.display()
-        );
-        let script = format!("exec 3<&0; python3 -c \"{hold}\" <&3 3<&- >/dev/null 2>&1 & exit 0");
-        let argv = serde_json::json!({"argv": ["/bin/sh", "-c", script]});
-        let profile: HarnessProfile = serde_json::from_value(argv).unwrap();
-        let (inbound, _rx) = mpsc::channel(16);
-        let tap: Tap = Arc::new(|_, _, _| true);
-        let agent = ChildAgent::spawn("stuck", &profile, &std::env::temp_dir(), inbound, tap)
-            .await
-            .expect("the agent starts");
-        let fence = Fence::default();
-        let line = "x".repeat(1 << 20);
-        let note = Message::notification("note", serde_json::json!({"text": line}));
-        agent.write_fenced(&note, Some(&fence)).await.unwrap();
-        let settled =
-            tokio::time::timeout(std::time::Duration::from_secs(10), fence.settled()).await;
-        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|p| p.parse().ok()) {
-            // SAFETY: the descendant this test started, still holding its pid while it sleeps.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-        let _ = std::fs::remove_file(&pid_file);
-        assert!(settled.is_ok(), "a message its ended agent never took was still unsettled");
-        assert!(!fence.is_cut(), "it was written in part, so it is not a cut");
-    }
-
-    /// Review 88 of #23322: Claude's translator lets go of a permission ask once it translated
-    /// the answer, so a translated answer is as good as taken: a cut never drops it while it is
-    /// queued, which would leave Claude waiting on an ask nothing can answer again; the cut
-    /// ends that agent instead.
-    #[tokio::test]
-    async fn an_answer_a_translator_took_is_not_cut_while_queued() {
-        let ask = serde_json::json!({"type": "control_request", "request_id": "ask-1",
-            "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {}}});
-        let script = format!("echo '{ask}'; exec sleep 30");
-        let argv = serde_json::json!({"argv": ["/bin/sh"]});
-        let profile: HarnessProfile = serde_json::from_value(argv).unwrap();
-        let (inbound, mut rx) = mpsc::channel(16);
-        let tap: Tap = Arc::new(|_, _, _| true);
-        let tr =
-            crate::claude_stdio::Translator::new("acp-1".into(), "default", "haiku", "default");
-        let command = Some(("/bin/sh".to_owned(), vec!["-c".to_owned(), script]));
-        let agent = ChildAgent::spawn_with(
-            "translated",
-            &profile,
-            &std::env::temp_dir(),
-            inbound,
-            tap,
-            command,
-            Some(tr),
-            None,
-        )
-        .await
-        .expect("the agent starts");
-        let id = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                match rx.recv().await {
-                    Some(Inbound::Request { id, .. }) => break id,
-                    Some(_) => continue,
-                    None => panic!("the agent ended before it asked"),
-                }
-            }
-        })
-        .await
-        .expect("Claude's ask reaches the hub");
-        // Its writer holds one line, so the answer stays queued behind it.
-        let (arrived_tx, arrived) = oneshot::channel();
-        let (release, release_rx) = oneshot::channel();
-        *agent.input_seam.lock().unwrap() =
-            Some(("held-line".to_owned(), false, arrived_tx, release_rx));
-        agent.stdin_tx.send(("\"held-line\"\n".to_owned(), None)).await.unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(10), arrived)
-            .await
-            .expect("the writer holds the line")
-            .unwrap();
-        let fence = Fence::default();
-        let allow =
-            serde_json::json!({"outcome": {"outcome": "selected", "optionId": "allow_once"}});
-        agent.respond_fenced(id, Ok(allow), Some(&fence)).await.unwrap();
-        fence.cut();
-        assert!(!fence.is_cut(), "a cut dropped an answer its translator had already let go of");
-        assert!(fence.cut_or_end(std::time::Duration::from_secs(1)).await, "its agent ended");
-        assert!(!agent.is_alive().await, "the agent of a translated answer was left running");
-        let _ = release.send(());
-    }
-
-    /// Review 87 of #23322, round 3: a direct agent's message is written only once its writer
-    /// wrote it. An answer that came first (one the Codex bridge makes up once its app-server
-    /// exits) does not settle it while its writer still has it.
-    #[tokio::test]
-    async fn only_its_writer_settles_a_direct_agents_message() {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-        let profile: HarnessProfile =
-            serde_json::from_value(serde_json::json!({"argv": ["/usr/bin/env", "python3", fake]}))
-                .unwrap();
-        let (inbound, _rx) = mpsc::channel(16);
-        let tap: Tap = Arc::new(|_, _, _| true);
-        let agent = ChildAgent::spawn("fake", &profile, &std::env::temp_dir(), inbound, tap)
-            .await
-            .expect("the stand-in agent starts");
-        // Its writer holds the request while it writes it.
-        let (arrived_tx, arrived) = oneshot::channel();
-        let (release, release_rx) = oneshot::channel();
-        *agent.input_seam.lock().unwrap() =
-            Some(("held-request".to_owned(), true, arrived_tx, release_rx));
-        let fence = Fence::default();
-        let request = {
-            let (agent, fence) = (agent.clone(), fence.clone());
-            tokio::spawn(async move {
-                let params = serde_json::json!({});
-                agent.request_with_hook("held-request", params, Some(&fence), || {}).await
-            })
-        };
-        tokio::time::timeout(std::time::Duration::from_secs(10), arrived)
-            .await
-            .expect("the writer holds the request")
-            .unwrap();
-        let waiting: Vec<_> = agent.pending.lock().await.map.drain().map(|(_, tx)| tx).collect();
-        for tx in waiting {
-            let _ = tx.send(Err(RpcError::internal("the app-server exited")));
-        }
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), request).await;
-        let settled = fence.is_settled();
-        let _ = release.send(());
-        agent.kill().await;
-        assert!(!settled, "an answer settled a message its writer had not written");
-    }
-
-    /// Review 87 of #23322, round 3: a message a translator took (`hand_on`) that its agent's
-    /// closed writer never takes settles, so no holder waits on it.
-    #[tokio::test]
-    async fn a_translated_message_its_closed_writer_never_took_settles() {
-        let argv = serde_json::json!({"argv": ["/bin/sh"]});
-        let profile: HarnessProfile = serde_json::from_value(argv).unwrap();
-        let (inbound, _rx) = mpsc::channel(16);
-        let tap: Tap = Arc::new(|_, _, _| true);
-        let tr =
-            crate::claude_stdio::Translator::new("acp-1".into(), "default", "haiku", "default");
-        let command = Some(("/bin/sh".to_owned(), vec!["-c".to_owned(), "exit 0".to_owned()]));
-        let agent = ChildAgent::spawn_with(
-            "gone",
-            &profile,
-            &std::env::temp_dir(),
-            inbound,
-            tap,
-            command,
-            Some(tr),
-            None,
-        )
-        .await
-        .expect("the agent starts");
-        tokio::time::timeout(std::time::Duration::from_secs(10), agent.stdin_tx.closed())
-            .await
-            .expect("its writer stops once it ended");
-        let fence = Fence::default();
-        // Claude's translator turns a cancel into an interrupt line for its stdin.
-        let params = serde_json::json!({"sessionId": "acp-1"});
-        let cancel = Message::notification(crate::rpc::method::SESSION_CANCEL, params);
-        assert!(agent.write_fenced(&cancel, Some(&fence)).await.is_err());
-        assert!(fence.is_settled(), "a message its closed writer never took was left unsettled");
-    }
-
-    /// Review 87 of #23322, round 4: a cut that stops a writer before it ever ran still settles
-    /// what that writer had queued, one a translator took included.
-    #[tokio::test]
-    async fn a_writer_stopped_before_it_ran_settles_its_queue() {
-        let argv = serde_json::json!({"argv": ["/bin/sh"]});
-        let profile: HarnessProfile = serde_json::from_value(argv).unwrap();
-        let (inbound, _rx) = mpsc::channel(16);
-        let tap: Tap = Arc::new(|_, _, _| true);
-        let tr =
-            crate::claude_stdio::Translator::new("acp-1".into(), "default", "haiku", "default");
-        let command =
-            Some(("/bin/sh".to_owned(), vec!["-c".to_owned(), "exec sleep 30".to_owned()]));
-        let agent = ChildAgent::spawn_with(
-            "unpolled",
-            &profile,
-            &std::env::temp_dir(),
-            inbound,
-            tap,
-            command,
-            Some(tr),
-            None,
-        )
-        .await
-        .expect("the agent starts");
-        // Two translated messages, queued before the writer first runs (this runtime has one
-        // thread, and nothing here yields to it).
-        let params = serde_json::json!({"sessionId": "acp-1"});
-        let cancel = Message::notification(crate::rpc::method::SESSION_CANCEL, params);
-        let (first, second) = (Fence::default(), Fence::default());
-        agent.write_fenced(&cancel, Some(&first)).await.unwrap();
-        agent.write_fenced(&cancel, Some(&second)).await.unwrap();
-        assert!(second.cut_or_end(std::time::Duration::from_secs(1)).await, "the cut is proven");
-        let settled = first.is_settled();
-        agent.kill().await;
-        assert!(settled, "a message its unstarted writer had queued was left unsettled");
-    }
-}
+mod fence_tests;
 
 /// Review findings F1 and F4 of #41285 on a cancelled agent request (`request_cancel.rs`).
 #[cfg(test)]
+<<<<<<< ours
+mod cancel_tests;
+=======
 mod cancel_tests {
     use super::*;
     use serde_json::json;
@@ -3679,3 +3231,4 @@ mod cancel_tests {
         let _ = std::fs::remove_dir_all(&hold);
     }
 }
+>>>>>>> theirs

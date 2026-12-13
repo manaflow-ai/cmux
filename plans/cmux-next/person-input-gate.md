@@ -14,12 +14,17 @@ key another process posts (CGEventPost: a computer-use driver, a script) is not.
 
 Send and Retry (`session/prompt`) and uploads (`chat.upload`, `chat.upload.begin`) need no gesture.
 They did, and the person's own typed messages kept coming back "Not sent: it needs your own key
-press or click." (Leo, 2026-11-17: "oh god this is so f***ing shitty i can't believe this dialogue
+press or click." (Leo, 2026-11-17: "oh god this is so poor i can't believe this dialogue
 is still in the app + i can't belive that it still occurs ... go remove this"). A Send's gesture
 ticket, if the page reserved one, is redeemed when it can be and never refuses the prompt.
 A Send still spends the person's gesture, so the Enter never pays for the agent's next gated frame.
 One prompt still waits for the person: one the CLI, MCP or a script seeded into a new chat (no seed
 ticket) stays in the composer until the person sends it (`automationSeedWaits`).
+
+A new chat's first Send in Cloud (`cloud.startChat`) is a Send too, and needs no gesture
+(2026-11-20: the staging GUI probe's Enter came back "Click the choice again to apply it." on every
+Cloud reply). The gesture stays only where it is the person's pick of a folder to copy off this Mac:
+a folder under none of the tab's roots (`AgentPaneCloudStart`, `needsGesture`).
 
 ## "Computer use can act as me"
 

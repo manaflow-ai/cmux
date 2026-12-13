@@ -28,6 +28,37 @@ fn default_socket_path_preserves_compatible_runtime_dir() {
     );
 }
 
+#[test]
+fn scoped_owners_of_one_session_and_base_have_distinct_sockets_and_the_unscoped_keeps_its_path() {
+    let base = Path::new("/var/folders/zz/T");
+    let unscoped = try_default_socket_path_in_base_scoped("cmux-app", base, None).unwrap();
+    assert_eq!(unscoped, platform::runtime_dir_for_base_scoped(base, None).join("cmux-app.sock"));
+    assert!(unscoped.to_string_lossy().contains("/cmux-tui-"));
+    assert!(!unscoped.to_string_lossy().contains("-0badcafe"));
+    let a = try_default_socket_path_in_base_scoped("cmux-app", base, Some("0badcafe")).unwrap();
+    let b = try_default_socket_path_in_base_scoped("cmux-app", base, Some("1badcafe")).unwrap();
+    assert_ne!(a, unscoped);
+    assert_ne!(a, b);
+    assert_eq!(a.parent().unwrap().parent(), unscoped.parent().unwrap().parent());
+    // A malformed scope is no scope.
+    let bad = try_default_socket_path_in_base_scoped("cmux-app", base, Some("../x")).unwrap();
+    assert_eq!(bad, unscoped);
+}
+
+#[cfg(unix)]
+#[test]
+fn scoped_owners_keep_distinct_sockets_when_the_base_is_too_long() {
+    let long_base = PathBuf::from("/tmp").join("x".repeat(120));
+    let a =
+        try_default_socket_path_in_base_scoped("cmux-app", &long_base, Some("0badcafe")).unwrap();
+    let b =
+        try_default_socket_path_in_base_scoped("cmux-app", &long_base, Some("1badcafe")).unwrap();
+    let none = try_default_socket_path_in_base_scoped("cmux-app", &long_base, None).unwrap();
+    assert!(unix_socket_path_fits(&a) && unix_socket_path_fits(&b) && unix_socket_path_fits(&none));
+    assert_ne!(a, b);
+    assert_ne!(a, none);
+}
+
 #[cfg(unix)]
 #[test]
 fn socket_start_lock_rejects_a_symlinked_lock_path() {
@@ -806,7 +837,7 @@ fn resource_protocol_responses_are_identical_for_unix_and_websocket_clients() {
     let mut responses = Vec::new();
     for transport in [ClientTransport::Unix, ClientTransport::WebSocket] {
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients.register(transport, writer.clone());
+        let client = mux.control_clients().register(transport, writer.clone());
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
         assert!(handle_connection_message(&mux, client, &request, &writer, &scheduler));
@@ -829,7 +860,7 @@ fn resource_protocol_responses_are_identical_for_unix_and_websocket_clients() {
 fn browser_provider_is_owner_only_loopback_and_released_on_disconnect() {
     let mux = test_mux();
     let local_writer = test_writer();
-    let local = mux.control_clients.register(ClientTransport::Unix, local_writer.clone());
+    let local = mux.control_clients().register(ClientTransport::Unix, local_writer.clone());
     let tab_id = "tab_00000000000000000000000000000001";
     let registered = handle_command(
         &mux,
@@ -860,7 +891,7 @@ fn browser_provider_is_owner_only_loopback_and_released_on_disconnect() {
     );
 
     let remote_writer = test_writer();
-    let remote = mux.control_clients.register(ClientTransport::WebSocket, remote_writer.clone());
+    let remote = mux.control_clients().register(ClientTransport::WebSocket, remote_writer.clone());
     let error = handle_command(
         &mux,
         remote,

@@ -5,52 +5,37 @@ import { applyThemeVars } from "./theme";
 import { agentChatText } from "./i18n";
 import { openSessionConnection } from "./connection";
 import type { HarnessRecommendation, HarnessCatalogs } from "../harness-contract";
-import { latestRouteStatus, normalizeRouteStatus, type RouteHealth, type RoutePhase, type RouteStatus } from "../route-status";
+import { latestRouteStatus, normalizeRouteStatus, type RouteHealth, type RouteStatus } from "../route-status";
+import type {
+  AgentEvent as WireAgentEvent,
+  AgentQuestionItem,
+  ChangedFile,
+  CommandEntry,
+  CommandTrigger,
+  OptionValue,
+  ProviderCapabilities,
+  SessionActions,
+  SessionOption,
+} from "../types";
 
+export type {
+  AgentQuestionItem,
+  ChangedFile,
+  CommandEntry,
+  CommandTrigger,
+  OptionChoice,
+  OptionKind,
+  OptionValue,
+  ProviderCapabilities,
+  SessionActions,
+  SessionOption,
+} from "../types";
+
+// The client also accepts routing annotations and future question outcomes.
 export type AgentEvent =
-  | { kind: "meta"; model?: string; providerSessionId?: string }
-  | {
-      kind: "routing";
-      phase: RoutePhase;
-      conversationId: string;
-      requestId: string;
-      attempt: number;
-      parentSessionId?: string;
-      parentConversationId?: string;
-      provider?: string;
-      model?: string;
-      reason?: string;
-      handoffMode?: "native_fork" | "compact_replay";
-      retryAfterMs?: number;
-      health?: RouteHealth;
-      at?: number;
-    }
-  | { kind: "options"; options: SessionOption[]; actions?: SessionActions }
-  | { kind: "commands"; trigger: CommandTrigger; commands: CommandEntry[] }
-  | { kind: "user"; text: string }
-  | { kind: "agent-message"; id: string; from: string; body: string }
-  | { kind: "status"; text: string }
-  | { kind: "plan"; entries: AgentPlanEntry[] }
-  | { kind: "delta"; text: string }
-  | { kind: "assistant"; text: string }
-  | { kind: "thinking"; text: string }
-  | { kind: "tool-start"; toolId: string; name: string; detail?: string; description?: string }
-  | { kind: "tool-update"; toolId: string; name?: string; detail?: string; description?: string; out?: string }
-  | { kind: "tool-end"; toolId: string; name?: string; detail?: string; description?: string; ok?: boolean }
-  | { kind: "done"; stats?: string }
-  | { kind: "files-changed"; files: ChangedFile[] }
-  | { kind: "question"; questionId: string; items: AgentQuestionItem[] }
-  | { kind: "question-resolved"; questionId: string; outcome: string }
-  | { kind: "error"; message: string; prompt?: string };
-
-export interface AgentQuestionItem {
-  id: string;
-  header?: string;
-  question: string;
-  options: { label: string; description?: string }[];
-  allowsOther: boolean;
-  secret: boolean;
-}
+  | Exclude<WireAgentEvent, { kind: "routing" | "question-resolved" }>
+  | (Extract<WireAgentEvent, { kind: "routing" }> & { health?: RouteHealth; at?: number })
+  | (Omit<Extract<WireAgentEvent, { kind: "question-resolved" }>, "outcome"> & { outcome: string });
 
 /** A question the agent is waiting on (a `question` event not yet resolved). */
 export interface PendingQuestion {
@@ -70,35 +55,7 @@ export function pendingQuestions(events: AgentEvent[]): PendingQuestion[] {
   return events.reduce(applyQuestionEvent, [] as PendingQuestion[]);
 }
 
-export type OptionKind = "select" | "toggle";
-export type OptionValue = string | boolean;
-export type CommandTrigger = "/" | "$" | "@";
-export interface OptionChoice {
-  value: string;
-  label: string;
-  description?: string;
-  disabled?: boolean;
-  disabledReason?: string;
-  efforts?: OptionChoice[];
-  defaultEffort?: string;
-}
-export interface SessionOption {
-  id: string;
-  label: string;
-  kind: OptionKind;
-  value: OptionValue;
-  role?: "effort" | "thinking-budget" | "approval" | "context";
-  choices?: OptionChoice[];
-  disabled?: boolean;
-  description?: string;
-}
-export interface CommandEntry { name: string; description?: string; source?: string; }
 export interface CommandGroup { trigger: CommandTrigger; commands: CommandEntry[]; }
-export interface ProviderCapabilities { options: SessionOption[]; triggers: CommandTrigger[]; }
-export interface SessionActions { fork?: boolean; handoff?: boolean; }
-export interface ChangedFile { path: string; adds: number; dels: number; status: string; }
-export type AgentPlanStatus = "pending" | "in_progress" | "completed" | "unknown";
-export interface AgentPlanEntry { text: string; status: AgentPlanStatus; priority?: string; }
 
 const diffKeySeparator = "\0";
 
@@ -120,17 +77,17 @@ function nextFilesRevision(blocks: Block[]): string {
   return String(count + 1);
 }
 
-export type Block =
+export type Block = (
   | { kind: "user"; text: string }
   | { kind: "message"; id: string; from: string; body: string }
   | { kind: "assistant"; text: string; open: boolean }
   | { kind: "thinking"; text: string; open: boolean }
   | { kind: "tool"; toolId: string; name: string; detail?: string; description?: string; status: "running" | "ok" | "fail"; out?: string }
   | { kind: "status"; text: string }
-  | { kind: "plan"; entries: AgentPlanEntry[] }
   | { kind: "error"; text: string }
   | { kind: "footer"; text: string }
-  | { kind: "files"; files: ChangedFile[]; revision?: string };
+  | { kind: "files"; files: ChangedFile[]; revision?: string }
+) & { eventId?: string };
 
 export interface Provider { id: string; label: string; installed?: boolean; installCommand?: string; }
 export type { HarnessRecommendation } from "../harness-contract";
@@ -234,6 +191,10 @@ export interface SessionSummary {
   startRequestId?: string;
   /** "transcript": a chat view of an agent running in a cmux terminal. */
   mode?: "transcript";
+  /** The transcript sidecar is still reading its initial tail. */
+  historyLoading?: boolean;
+  /** Increments when a transcript path is redirected and its history resets. */
+  historyRevision?: number;
   /** What that agent is waiting on in the terminal (permission, question). */
   attention?: string | null;
   /** cmux agent messages waiting for that agent. */
@@ -259,30 +220,34 @@ function closeStreaming(blocks: Block[]): Block[] {
   return blocks;
 }
 
+function withEventId<T extends Block>(block: T, eventId?: string): T {
+  return eventId ? { ...block, eventId } : block;
+}
+
 export function foldEvent(blocks: Block[], evt: AgentEvent): Block[] {
   const last = blocks[blocks.length - 1];
   switch (evt.kind) {
     case "user":
-      return [...closeStreaming(blocks), { kind: "user", text: evt.text }];
+      return [...closeStreaming(blocks), withEventId({ kind: "user", text: evt.text }, evt.eventId)];
     case "agent-message":
-      return [...closeStreaming(blocks), { kind: "message", id: evt.id, from: evt.from, body: evt.body }];
+      return [...closeStreaming(blocks), withEventId({ kind: "message", id: evt.id, from: evt.from, body: evt.body }, evt.eventId)];
     case "delta":
       if (last && last.kind === "assistant" && last.open) {
         return [...blocks.slice(0, -1), { ...last, text: last.text + evt.text }];
       }
-      return [...closeStreaming(blocks), { kind: "assistant", text: evt.text, open: true }];
+      return [...closeStreaming(blocks), withEventId({ kind: "assistant", text: evt.text, open: true }, evt.eventId)];
     case "assistant":
       if (last && last.kind === "assistant" && last.open) {
         return [...blocks.slice(0, -1), { ...last, text: evt.text, open: false }];
       }
-      return [...closeStreaming(blocks), { kind: "assistant", text: evt.text, open: false }];
+      return [...closeStreaming(blocks), withEventId({ kind: "assistant", text: evt.text, open: false }, evt.eventId)];
     case "thinking":
       if (last && last.kind === "thinking" && last.open) {
         return [...blocks.slice(0, -1), { ...last, text: last.text + evt.text }];
       }
-      return [...closeStreaming(blocks), { kind: "thinking", text: evt.text, open: true }];
+      return [...closeStreaming(blocks), withEventId({ kind: "thinking", text: evt.text, open: true }, evt.eventId)];
     case "tool-start":
-      return [...closeStreaming(blocks), { kind: "tool", toolId: evt.toolId, name: evt.name || "tool", detail: evt.detail, description: evt.description, status: "running" }];
+      return [...closeStreaming(blocks), withEventId({ kind: "tool", toolId: evt.toolId, name: evt.name || "tool", detail: evt.detail, description: evt.description, status: "running" }, evt.eventId)];
     case "tool-update":
       return blocks.map((b) =>
         b.kind === "tool" && b.toolId === evt.toolId && b.status === "running"
@@ -303,28 +268,14 @@ export function foldEvent(blocks: Block[], evt: AgentEvent): Block[] {
       );
     case "done": {
       const closed = closeStreaming(blocks);
-      return [...closed, { kind: "footer", text: evt.stats ?? "" }];
+      return [...closed, withEventId({ kind: "footer", text: evt.stats ?? "" }, evt.eventId)];
     }
     case "files-changed":
-      return [...closeStreaming(blocks), { kind: "files", files: evt.files, revision: nextFilesRevision(blocks) }];
+      return [...closeStreaming(blocks), withEventId({ kind: "files", files: evt.files, revision: nextFilesRevision(blocks) }, evt.eventId)];
     case "error":
-      return [...closeStreaming(blocks), { kind: "error", text: evt.message }];
+      return [...closeStreaming(blocks), withEventId({ kind: "error", text: evt.message }, evt.eventId)];
     case "status":
-      return [...closeStreaming(blocks), { kind: "status", text: evt.text }];
-    case "plan": {
-      const closed = closeStreaming(blocks);
-      let currentTurnStart = 0;
-      for (let index = closed.length - 1; index >= 0; index -= 1) {
-        if (closed[index]?.kind === "user") {
-          currentTurnStart = index + 1;
-          break;
-        }
-      }
-      const existingIndex = closed.findIndex((block, index) => index >= currentTurnStart && block.kind === "plan");
-      const plan = { kind: "plan" as const, entries: evt.entries };
-      if (existingIndex < 0) return [...closed, plan];
-      return closed.map((block, index) => (index === existingIndex ? plan : block));
-    }
+      return [...closeStreaming(blocks), withEventId({ kind: "status", text: evt.text }, evt.eventId)];
     default:
       return blocks;
   }
@@ -442,13 +393,78 @@ export function writeComposerDraft(
   }
 }
 
-// An echo matches anywhere in the queue: one that never lands (a failed send)
-// or lands rewritten (`!ls` recorded as a bash input) must not block the rest.
-export function consumeOptimisticUserEcho(queue: string[], text: string): boolean {
-  const index = queue.indexOf(text);
+export interface OptimisticUser {
+  text: string;
+  eventId: string;
+  baselineCount: number;
+}
+
+export function userEventCounts(events: readonly AgentEvent[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const evt of events) {
+    if (evt.kind === "user") counts.set(evt.text, (counts.get(evt.text) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function queueOptimisticUser(
+  queue: OptimisticUser[],
+  text: string,
+  knownUserCounts: ReadonlyMap<string, number>,
+): OptimisticUser {
+  const optimistic = {
+    text,
+    eventId: newClientRequestId("optimistic"),
+    baselineCount: (knownUserCounts.get(text) ?? 0) + queue.filter((entry) => entry.text === text).length,
+  };
+  queue.push(optimistic);
+  return optimistic;
+}
+
+export function consumeOptimisticUserEcho(
+  queue: OptimisticUser[],
+  text: string,
+  historyUserCounts?: ReadonlyMap<string, number>,
+): boolean {
+  const index = queue.findIndex((entry) =>
+    entry.text === text
+    && (historyUserCounts === undefined || (historyUserCounts.get(text) ?? 0) > entry.baselineCount)
+  );
   if (index < 0) return false;
   queue.splice(index, 1);
   return true;
+}
+
+export function reconcileOptimisticUserEcho(
+  blocks: Block[],
+  optimistic: OptimisticUser,
+  eventId?: string,
+): Block[] {
+  if (!eventId) return blocks;
+  return blocks.map((block) => (
+    block.kind === "user" && block.eventId === optimistic.eventId
+      ? { ...block, eventId }
+      : block
+  ));
+}
+
+export function restoreHistoryWithOptimisticUsers(
+  events: AgentEvent[],
+  queue: OptimisticUser[],
+): Block[] {
+  const historyUserCounts = new Map<string, number>();
+  let blocks: Block[] = [];
+  for (const evt of events) {
+    if (evt.kind === "user") {
+      historyUserCounts.set(evt.text, (historyUserCounts.get(evt.text) ?? 0) + 1);
+      if (consumeOptimisticUserEcho(queue, evt.text, historyUserCounts)) continue;
+    }
+    blocks = foldEvent(blocks, evt);
+  }
+  for (const optimistic of queue) {
+    blocks = [...closeStreaming(blocks), { kind: "user", text: optimistic.text, eventId: optimistic.eventId }];
+  }
+  return blocks;
 }
 
 export function shouldAcceptSessionActionResponse(
@@ -536,7 +552,9 @@ export function useSession(): SessionState {
     pendingFileDiffRequestsRef.current.delete(msg.requestId);
     return request;
   }, []);
-  const optimisticUsersRef = useRef<string[]>([]);
+  const optimisticUsersRef = useRef<OptimisticUser[]>([]);
+  const historyUserCountsRef = useRef(new Map<string, number>());
+  const historyRevisionRef = useRef<number | null>(null);
   // The last status the server sent: reply() shows "running" before the server
   // knows, and a send that fails puts this back.
   const serverStatusRef = useRef<string | null>(null);
@@ -597,6 +615,8 @@ export function useSession(): SessionState {
     document.title = "cmux agent";
     sessionIdRef.current = null;
     optimisticUsersRef.current = [];
+    historyUserCountsRef.current.clear();
+    historyRevisionRef.current = null;
     setSession(null);
     setRouting(null);
     setQuestions([]);
@@ -727,13 +747,25 @@ export function useSession(): SessionState {
             document.title = msg.session.title || "cmux agent";
             serverStatusRef.current = msg.session.status;
             setSession(msg.session);
-            setRouting(latestRouteStatus(msg.events as AgentEvent[]));
-            setBlocks((msg.events as AgentEvent[]).reduce(foldEvent, [] as Block[]));
-            setQuestions(pendingQuestions(msg.events as AgentEvent[]));
-            optimisticUsersRef.current = [];
-            setOptions(latestOptions(msg.events as AgentEvent[]));
-            setActions(latestActions(msg.events as AgentEvent[]));
-            setCommands(latestCommands(msg.events as AgentEvent[]));
+            {
+              const events = msg.events as AgentEvent[];
+              const historyRevision = typeof msg.session.historyRevision === "number" ? msg.session.historyRevision : null;
+              if (
+                historyRevision !== null
+                && historyRevisionRef.current !== null
+                && historyRevision !== historyRevisionRef.current
+              ) {
+                optimisticUsersRef.current = [];
+              }
+              historyRevisionRef.current = historyRevision;
+              historyUserCountsRef.current = userEventCounts(events);
+              setRouting(latestRouteStatus(events));
+              setBlocks(restoreHistoryWithOptimisticUsers(events, optimisticUsersRef.current));
+              setQuestions(pendingQuestions(events));
+              setOptions(latestOptions(events));
+              setActions(latestActions(events));
+              setCommands(latestCommands(events));
+            }
             discardFileDiffRequests();
             setFileDiffs({});
             setFileDiffErrors({});
@@ -757,6 +789,8 @@ export function useSession(): SessionState {
             setFileDiffErrors({});
             setPhase("composer");
             optimisticUsersRef.current = [];
+            historyUserCountsRef.current.clear();
+            historyRevisionRef.current = null;
             break;
           case "session-status":
             if (msg.sessionId === sessionIdRef.current) {
@@ -787,8 +821,13 @@ export function useSession(): SessionState {
             if (msg.sessionId === sessionIdRef.current) {
               const evt = msg.evt as AgentEvent;
               if (evt.kind === "routing") setRouting(normalizeRouteStatus(evt));
-              if (evt.kind === "user" && consumeOptimisticUserEcho(optimisticUsersRef.current, evt.text)) {
-                break;
+              if (evt.kind === "user") {
+                historyUserCountsRef.current.set(evt.text, (historyUserCountsRef.current.get(evt.text) ?? 0) + 1);
+                const optimistic = optimisticUsersRef.current.find((entry) => entry.text === evt.text);
+                if (optimistic && consumeOptimisticUserEcho(optimisticUsersRef.current, evt.text)) {
+                  setBlocks((bs) => reconcileOptimisticUserEcho(bs, optimistic, evt.eventId));
+                  break;
+                }
               }
               setBlocks((bs) => foldEvent(bs, evt));
               if (evt.kind === "question" || evt.kind === "question-resolved") setQuestions((qs) => applyQuestionEvent(qs, evt));
@@ -938,7 +977,10 @@ export function useSession(): SessionState {
     resetSessionActions();
     pendingStartRef.current = { requestId, conversationId, key, queuedReplies: [], ...opts };
     armPendingStartTimeout();
-    optimisticUsersRef.current = [opts.prompt];
+    historyUserCountsRef.current.clear();
+    historyRevisionRef.current = null;
+    optimisticUsersRef.current = [];
+    const optimistic = queueOptimisticUser(optimisticUsersRef.current, opts.prompt, historyUserCountsRef.current);
     sessionIdRef.current = null;
     history.replaceState(null, "", appPath("/"));
     document.title = opts.prompt.length > 64 ? opts.prompt.slice(0, 64) + "…" : opts.prompt;
@@ -953,7 +995,7 @@ export function useSession(): SessionState {
       startRequestId: requestId,
     });
     setRouting(null);
-    setBlocks([{ kind: "user", text: opts.prompt }]);
+    setBlocks([{ kind: "user", text: opts.prompt, eventId: optimistic.eventId }]);
     setOptions([]);
     setActions({});
     setCommands([]);
@@ -981,6 +1023,9 @@ export function useSession(): SessionState {
     setFileDiffs({});
     setFileDiffErrors({});
     setPhase("composer");
+    optimisticUsersRef.current = [];
+    historyUserCountsRef.current.clear();
+    historyRevisionRef.current = null;
   }, [clearPendingStartTimeout, discardFileDiffRequests, resetSessionActions]);
   const reply = useCallback((text: string) => {
     const pending = pendingStartRef.current;
@@ -989,8 +1034,8 @@ export function useSession(): SessionState {
     }
     if (!sessionIdRef.current && pending && !pending.failed) {
       pending.queuedReplies.push({ requestId: newClientRequestId("turn"), prompt: text });
-      optimisticUsersRef.current.push(text);
-      setBlocks((bs) => [...closeStreaming(bs), { kind: "user", text }]);
+      const optimistic = queueOptimisticUser(optimisticUsersRef.current, text, historyUserCountsRef.current);
+      setBlocks((bs) => [...closeStreaming(bs), { kind: "user", text, eventId: optimistic.eventId }]);
       return true;
     }
     if (sessionIdRef.current) {
@@ -1000,8 +1045,8 @@ export function useSession(): SessionState {
       // A terminal view's prompt only reaches the event log when the agent's
       // transcript records it; show it now and drop that echo when it lands.
       if (sessionModeRef.current === "transcript") {
-        optimisticUsersRef.current.push(text);
-        setBlocks((bs) => [...closeStreaming(bs), { kind: "user", text }]);
+        const optimistic = queueOptimisticUser(optimisticUsersRef.current, text, historyUserCountsRef.current);
+        setBlocks((bs) => [...closeStreaming(bs), { kind: "user", text, eventId: optimistic.eventId }]);
       }
       return true;
     }

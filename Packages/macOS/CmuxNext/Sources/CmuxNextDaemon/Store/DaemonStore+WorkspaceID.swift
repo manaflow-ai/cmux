@@ -7,6 +7,17 @@ extension DaemonStore {
         return index.workspacesByID[id]
     }
 
+    /// ``workspace(id:)`` without reading ``workspaces``: for a caller that resolves many ids in one pass and read the
+    /// list once itself (``MachineRegistry/workspaceLookup()``). Field hang 68046daecf: a sidebar pass asked
+    /// `workspace(id:)` per workspace, each one an observation access on the main thread.
+    public func workspace(indexedID id: String) -> WorkspaceModel? {
+        index.workspacesByID[id]
+    }
+
+    /// The ids ``workspace(indexedID:)`` answers, without reading ``workspaces``: for a pass that asks which of
+    /// several stores lists each of many ids (`WindowManager.reconcileMembership`) and builds one set instead.
+    public var indexedWorkspaceIDs: Dictionary<String, WorkspaceModel>.Keys { index.workspacesByID.keys }
+
     /// The workspace whose public id is `id`, in O(1) from the index. It reads `workspaces` first,
     /// so a tracked caller (a wait for a reopened workspace) still hears a workspace come or go.
     public func workspace(resourceID id: ResourceID) -> WorkspaceModel? {

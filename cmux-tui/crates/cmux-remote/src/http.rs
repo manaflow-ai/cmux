@@ -19,7 +19,7 @@ use axum::http::header::{
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use cmux_remote_protocol::{
@@ -322,7 +322,7 @@ async fn run_workspace_http_server(
     let mut connections = JoinSet::new();
     // Spacing for accept errors that persist (descriptor exhaustion).
     let mut accept_backoff =
-        cmux_tui_core::backoff::Backoff::new(Duration::from_millis(10), Duration::from_secs(1));
+        cmux_tui_util::backoff::Backoff::new(Duration::from_millis(10), Duration::from_secs(1));
     loop {
         tokio::select! {
             biased;
@@ -371,7 +371,7 @@ async fn run_workspace_http_server(
                     }
                     Err(error) => {
                         drop(permit);
-                        if cmux_tui_core::backoff::accept_error_needs_backoff(&error) {
+                        if cmux_tui_util::backoff::accept_error_needs_backoff(&error) {
                             tokio::select! {
                                 biased;
                                 _ = &mut shutdown => break,
@@ -442,11 +442,20 @@ fn workspace_http_router(workspace: WorkspaceService, token: WorkspaceHttpBearer
         admission: Arc::new(Semaphore::new(MAX_CONCURRENT_HTTP_REQUESTS)),
     };
     Router::new()
+        .route("/llms.txt", get(workspace_llms))
         .route("/v1/workspace-rpc", post(workspace_rpc))
         .route("/v1/workspaces/{workspace}/apply-patch", post(apply_patch))
         .layer(DefaultBodyLimit::max(MAX_HTTP_RPC_BODY_BYTES))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate_and_admit))
         .with_state(state)
+}
+
+async fn workspace_llms() -> Response {
+    let mut response = Response::new(Body::from(cmux_remote_protocol::api::llms_txt()));
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    response
 }
 
 async fn authenticate_and_admit(

@@ -1,3 +1,4 @@
+public import CmuxEgress
 import CmuxNextCloud
 public import Foundation
 
@@ -48,7 +49,7 @@ public struct CodeRouterClient: Sendable {
     let timeout: Duration
 
     public init(baseURL: URL, tokens: @escaping Tokens, teamID: @escaping TeamID, labeler: @escaping Labeler,
-                session: URLSession = .shared, timeout: Duration = .seconds(15),
+                session: URLSession = CmuxEgress.shared(site: "CmuxNextCodeRouter.CodeRouterClient"), timeout: Duration = .seconds(15),
                 scopeValidator: ScopeValidator? = nil) {
         self.baseURL = baseURL
         self.tokens = tokens
@@ -57,17 +58,6 @@ public struct CodeRouterClient: Sendable {
         self.labeler = labeler
         self.session = session
         self.timeout = timeout
-    }
-
-    /// Every account the team's CodeRouter holds that this user may see.
-    public func linkedAccounts() async throws -> [LinkedAccount] {
-        struct Native: Decodable { var accounts: [NativeAccountRow] }
-        struct Claude: Decodable { var accounts: [ClaudeAccountRow] }
-        async let native = decode(Native.self, try await send("GET", "/api/coderouter/accounts"))
-        async let claude = decode(Claude.self, try await send("GET", "/api/coderouter/claude-upstream"))
-        let labeler = await labeler()
-        return try await native.accounts.compactMap { LinkedAccount(native: $0, labeler: labeler) }
-            + claude.accounts.compactMap { LinkedAccount(claude: $0, labeler: labeler) }
     }
 
     /// One control-plane request with an optional team override, returning

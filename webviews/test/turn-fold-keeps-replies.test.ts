@@ -253,14 +253,17 @@ test("the runs arm groups adjacent work after hiding its short note and draft ca
   expect(after(opened)).toEqual(["run:2", "note", "run:3"]);
 });
 
-test("by default a closed fold keeps substantive answers in sight", () => {
+// Lawrence, 2026-11-19: "in collapsed, literally everything but final assistant message should be
+// collapsed". The default `answer` arm folds a short note with the work, but never an answer a person
+// reads (a list, more than a line or two; Leo: "bro the text getting overly hidden bug is here again").
+test("by default a closed fold keeps the list answers in sight and folds the short note", () => {
   delete (globalThis as { cmuxExperiments?: unknown }).cmuxExperiments;
   for (const family of FAMILIES) {
     const view = closed(family);
     const worked = view.find((shown) => shown.kind === WORKED);
     expect(worked?.foldOpen).toBe(false);
-    expect(outline(view)).toEqual(REPLY_IDS);
-    // Opened, every substantive reply remains in order among the work.
+    expect(outline(view)).toEqual(["a-start", "a-middle", "a-final"]);
+    // Opened, every earlier reply reads in order among the work.
     const opened = turnView(turn, new Set([`${WORKED}-u-0`]), { agentFamily: family, now: START + 200_000 });
     const order = outline(opened).filter((entry) => REPLY_IDS.includes(entry));
     expect(order).toEqual(REPLY_IDS);

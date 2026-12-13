@@ -43,6 +43,8 @@ export interface MeshFakeOptions {
   readonly tenants?: ReadonlyArray<string>;
   readonly services?: ReadonlyArray<string>;
   readonly budgets?: Partial<MeshBudgets>;
+  /** RFD 0250: start and resume put a released mesh VM back on its network (CMUX_VM_ADDRESS_RELEASE). */
+  readonly reattachAddresses?: boolean;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -174,6 +176,9 @@ export function makeMeshFakes(provider: FakeUpstream, options: MeshFakeOptions =
   const vpcs = new Map<string, { readonly id: string; readonly cidr: string; readonly slug?: string; readonly displayName?: string }>();
   let networkCreateStatus: number | null = null, networkLostReplies = 0, hideNetworks = false;
   let networkHold: Promise<void> | null = null, networkHeld = false;
+  /** VM network attaches (PUT /v5/vms/{id}/networks): held until released, or failing the next N with a status. */
+  let attachHold: Promise<void> | null = null, attachFailures: number[] = [];
+  const attachWaiters: Array<() => void> = [];
   const networkWaiters: Array<() => void> = [];
   let tunnelHold: Promise<void> | null = null, tunnelHeld = false;
   let tunnelLandHold: Promise<void> | null = null, tunnelLostReplies = 0;
@@ -200,6 +205,13 @@ export function makeMeshFakes(provider: FakeUpstream, options: MeshFakeOptions =
     rotations: 0,
   };
   let hostCounter = 10;
+  // A VM created on a network (fake-upstream.ts's create) is on it exactly as one attached afterwards.
+  provider.hooks.attachOnCreate = (vmId, vpc) => {
+    const network = vpcs.get(vpc);
+    if (network === undefined) return null;
+    vmNetworks.set(vmId, vpc);
+    return [{ vpc, vpcId: vpc, ipv4: `${network.cidr.split(".").slice(0, 3).join(".")}.${hostCounter++}` }];
+  };
   /** While set, rule creates wait for this promise (a stalled provider call). */
   let ruleHold: Promise<void> | null = null;
   const heldWaiters: Array<() => void> = [];
@@ -398,6 +410,12 @@ export function makeMeshFakes(provider: FakeUpstream, options: MeshFakeOptions =
     const networksMatch = /^\/v5\/vms\/([^/]+)\/networks$/u.exec(path);
     if (networksMatch !== null && method === "PUT") {
       const vmId = decodeURIComponent(networksMatch[1] ?? "");
+      if (attachHold !== null) {
+        for (const wake of attachWaiters.splice(0)) wake();
+        await attachHold;
+      }
+      const failure = attachFailures.shift();
+      if (failure !== undefined) return json({ message: "injected failure" }, failure);
       if (!provider.vms.has(vmId)) return json({ message: "no such vm" }, 404);
       const list = Array.isArray(fields["networks"]) ? fields["networks"] : [];
       const first = list[0];
@@ -410,7 +428,12 @@ export function makeMeshFakes(provider: FakeUpstream, options: MeshFakeOptions =
       if (!vpcs.has(vpc)) return json({ message: "no such network" }, 404);
       vmNetworks.set(vmId, vpc);
       const block = vpcs.get(vpc)!.cidr.split(".").slice(0, 3).join(".");
-      const attachments = [{ vpc, vpcId: vpc, ipv4: `${block}.${hostCounter++}` }];
+      // An explicit address (RFD 0250 re-attach) is honored when free; one another VM holds answers 409, as the provider does.
+      const requested = typeof first === "object" && first !== null && "ipv4" in first && typeof first.ipv4 === "string" ? first.ipv4 : null;
+      if (requested !== null && [...provider.vms.entries()].some(([id, other]) => id !== vmId && (other.vpcs ?? []).some((a) => a.vpc === vpc && a.ipv4 === requested))) {
+        return json({ message: "address in use" }, 409);
+      }
+      const attachments = [{ vpc, vpcId: vpc, ipv4: requested ?? `${block}.${hostCounter++}` }];
       const vm = provider.vms.get(vmId); if (vm !== undefined) vm.vpcs = attachments;
       return json({ id: vmId, vpcs: attachments });
     }
@@ -431,6 +454,7 @@ export function makeMeshFakes(provider: FakeUpstream, options: MeshFakeOptions =
         tenantIds: options.tenants ?? ["team_alpha", "team_bravo"],
         ...(options.services === undefined ? {} : { serviceIds: options.services }),
         ...(options.budgets === undefined ? {} : { budgets: options.budgets }),
+        ...(options.reattachAddresses === undefined ? {} : { reattachAddresses: options.reattachAddresses }),
       }),
     ));
   };
@@ -477,6 +501,15 @@ export function makeMeshFakes(provider: FakeUpstream, options: MeshFakeOptions =
     tunnelCreateHeld(): Promise<void> {
       return tunnelHeld ? Promise.resolve() : new Promise<void>((resolve) => tunnelWaiters.push(resolve));
     },
+    /** VM network attaches stall until the returned `release`; `reached` resolves once one is stalled. */
+    holdVmAttaches(): { readonly reached: Promise<void>; readonly release: () => void } {
+      let release = () => {};
+      const reached = new Promise<void>((resolve) => attachWaiters.push(resolve));
+      attachHold = new Promise<void>((resolve) => { release = () => { attachHold = null; resolve(); }; });
+      return { reached, release: () => release() };
+    },
+    /** The next `times` VM network attaches answer `status`. */
+    failVmAttaches(status: number, times = 1) { for (let i = 0; i < times; i += 1) attachFailures.push(status); },
     networkCreateHeld(): Promise<void> {
       return networkHeld ? Promise.resolve() : new Promise<void>((resolve) => networkWaiters.push(resolve));
     },

@@ -2,11 +2,18 @@ public import CmuxNextSettings
 public import Foundation
 
 public extension PageDescriptor {
-    /// The Chief Usage page (webviews/src/pages/chief-usage,
-    /// plans/cmux-next/chief-usage-analytics-DESIGN.md): tokens, cost, cache hit and turn time of
-    /// this Mac's Chiefs over time, read only. Its one op `cmux.chief_usage.summary` runs the
-    /// bundled `optchat-chief usage --json`; nothing leaves the machine.
-    static let chiefUsage = PageDescriptor(id: "cmux.chief-usage", resource: "chief-usage", namespaces: ["cmux.chief_usage."])
+    /// Usage & Billing (webviews/src/pages/chief-usage; `usage.open`, the profile menu's Usage row): the
+    /// plan with Upgrade and Manage Billing, model usage (the included models, credits, and the Chief
+    /// Usage ledger of this Mac's Chiefs, plans/cmux-next/chief-usage-analytics-DESIGN.md) and Cloud's
+    /// meters. Leo, 2026-12-07: "the bottom left menu the usage should be directing to the more
+    /// encompassing model usage/cloud billing maybe."
+    /// `cmux.chief_usage.summary` runs the bundled `optchat-chief usage --json` (nothing leaves the
+    /// machine); `cmux.settings.billing.summary` is Settings > Accounts > Billing's read (the bundled
+    /// `cmux --json billing usage`, SettingsBillingUsage). Its buttons run only the four actions below.
+    static let chiefUsage = PageDescriptor(
+        id: "cmux.chief-usage", resource: "chief-usage", namespaces: ["cmux.chief_usage.", "cmux.settings.billing."],
+        nativeOps: [PageNativeOp.actionRun],
+        actions: ["palette.pro.upgrade", "billing.openPortal", "palette.openCloudPane", "accounts.show"])
 }
 
 /// `cmux.chief_usage.summary {since, by, top, bucket?}`: one `optchat-chief usage` run, whose
@@ -86,8 +93,8 @@ public final class ChiefUsagePageProvider: PageProvider {
         return arguments
     }
 
-    /// The tab's title.
-    public static var title: String { t("chiefUsage.tab.title", "Chief Usage") }
+    /// The tab's title: the page is Usage & Billing, with the Chief's ledger one of its sections.
+    public static var title: String { t("usage.tab.title", "Usage & Billing") }
     /// The Chief menu's item that opens the page.
     public static var menuTitle: String { t("chiefUsage.menu.usage", "Usage…") }
     /// Why `chief.openUsage` is unavailable: this build has no local Chief.
@@ -100,10 +107,10 @@ public final class ChiefUsagePageProvider: PageProvider {
     }
 
     static var failed: String {
-        t("chiefUsage.failed", "The Chief's usage could not be read. Try again.")
+        t("chiefUsage.failed", "The Chief's usage could not be read.")
     }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .module)
+        String(localized: key, defaultValue: value, bundle: .localizedModule)
     }
 }

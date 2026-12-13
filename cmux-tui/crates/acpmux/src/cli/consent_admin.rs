@@ -36,7 +36,7 @@ pub(crate) fn set_if_admin(surface: &str, granted: bool) -> Result<Option<Consen
     // ACPMUX_HOME outranks the override below, so the join (for `signedInMachines`) would be
     // read from another home than the consent is written to: refuse it.
     anyhow::ensure!(
-        std::env::var_os("ACPMUX_HOME").is_none(),
+        crate::config::env_path("ACPMUX_HOME").is_none(),
         "unset ACPMUX_HOME: as this Mac's admin, consent is set in the account's own acpmux home"
     );
     let home = super::machine_consent::home_of_uid(uid)?;
@@ -73,44 +73,6 @@ pub(crate) fn set_if_admin(_surface: &str, _granted: bool) -> Result<Option<Cons
     Ok(None)
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::cli::command::{Cli, Command, PeerCmd};
-    use crate::cli::command_host::ConsentCmd;
-    use clap::Parser;
-
-    fn grant(args: &[&str]) -> Result<ConsentCmd, clap::Error> {
-        let mut argv = vec!["acpmux", "machine", "consent", "grant"];
-        argv.extend_from_slice(args);
-        match Cli::try_parse_from(argv)?.command.unwrap() {
-            Command::Host(PeerCmd::Consent { cmd }) => Ok(cmd),
-            _ => panic!("not a consent command"),
-        }
-    }
-
-    #[test]
-    fn consent_cli_takes_exactly_one_surface_including_signed_in_machines() {
-        assert!(matches!(
-            grant(&["--signed-in-machines"]).unwrap(),
-            ConsentCmd::Grant { signed_in_machines: true, screen: false, control: false }
-        ));
-        assert!(matches!(
-            grant(&["--control"]).unwrap(),
-            ConsentCmd::Grant { control: true, screen: false, signed_in_machines: false }
-        ));
-        assert!(grant(&[]).is_err());
-        assert!(grant(&["--control", "--screen"]).is_err());
-    }
-
-    /// Not under sudo, nothing is written here: the caller asks the daemon, which a plain shell
-    /// cannot satisfy.
-    #[cfg(unix)]
-    #[test]
-    fn a_plain_shell_is_not_the_admin() {
-        // SAFETY: geteuid has no preconditions.
-        if unsafe { libc::geteuid() } == 0 && std::env::var_os("SUDO_UID").is_some() {
-            return; // a test runner under sudo is the admin; nothing to check here
-        }
-        assert!(super::set_if_admin("control", true).unwrap().is_none());
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "consent_admin_tests.rs"]
+mod tests;

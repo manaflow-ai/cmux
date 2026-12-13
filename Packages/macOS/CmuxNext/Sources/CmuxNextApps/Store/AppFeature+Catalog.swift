@@ -1,7 +1,7 @@
 import CmuxNextIcons
 import Foundation
 
-extension AppFeature {
+nonisolated extension AppFeature {
     /// Every feature the Features tab can list, in store order. A feature whose key the
     /// schema does not know yet (its PR has not landed) is hidden by
     /// ``AppFeatureSettings/isAvailable(_:)``, so an entry can be added with its key.
@@ -67,11 +67,6 @@ extension AppFeature {
                        name: t("store.feature.runningCommands.name", "Show Running Commands"),
                        summary: t("store.feature.runningCommands.summary", "A shell command that runs a while marks its tab as busy."),
                        keywords: ["status", "busy", "shell", "terminal"]),
-            AppFeature(id: "chief.pet", setting: "home.chiefPetEnabled", on: .toggle,
-                       category: .chief, preview: .window(.pane, .agentChief),
-                       name: t("store.feature.chiefPet.name", "Chief Pet"),
-                       summary: t("store.feature.chiefPet.summary", "A small Chief floats over every app and shows agent events."),
-                       keywords: ["pet", "mascot", "floating"], settingsLink: "home.chiefPetEnabled"),
             AppFeature(id: "chief.sidebarItem", setting: "sidebar.layout", on: .sidebarItem("chief"),
                        category: .chief, preview: .window(.sidebarItem, .agentChief),
                        name: t("store.feature.chiefSidebarItem.name", "Chief in Sidebar"),
@@ -268,6 +263,6 @@ extension AppFeature {
     }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .module)
+        String(localized: key, defaultValue: value, bundle: .localizedModule)
     }
 }

@@ -33,6 +33,26 @@ impl Hub {
     /// process stays until its next system/init.
     /// `reach_or_start` supplies the resolved `Spawn` profile: preset argv,
     /// including `--system-prompt-file`, is already appended by `spawn_profile`.
+    /// [`Self::record_spawn_inputs`], after the start's peer check: a harness that runs a
+    /// `cmux-tui` verb the installed cmux-tui lacks (acpmux updated without it) is not spawned;
+    /// the start fails at once naming the verb and the fix (`peer_verbs.rs`), read once per
+    /// binary, logged once.
+    pub(super) async fn record_spawn_inputs_if_peer_serves(
+        &self,
+        session: &Session,
+        profile: &HarnessProfile,
+    ) -> Result<(), RpcError> {
+        let argv = profile.argv.clone();
+        if let Ok(Err(e)) =
+            tokio::task::spawn_blocking(move || crate::peer_verbs::check_argv(&argv)).await
+        {
+            return Err(RpcError::new(crate::peer_verbs::PEER_NEEDS_UPDATE, e.message())
+                .with_data(json!({"peer": e.peer, "verb": e.verb, "path": e.path})));
+        }
+        self.record_spawn_inputs(session, profile).await;
+        Ok(())
+    }
+
     pub(super) async fn record_spawn_inputs(&self, session: &Session, profile: &HarnessProfile) {
         self.record_launch_roots(session, profile).await;
         let claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
@@ -44,14 +64,45 @@ impl Hub {
         let left_out = crate::agent_tools::left_out(remote, &profile.env, args);
         session.launched_with_tools.store(if left_out { 2 } else { 1 }, Ordering::SeqCst);
         self.record_preview_format(session, crate::agent::preview_format(profile));
+        // Codex's answer for the person's own `cmux` entry, asked once for this start: the one a
+        // claimed pooled session's claim asked (`pool_claimed_codex_answer`), else the one this
+        // session's creation asked for this same launch (`codex_answer_asked`, taken: a later
+        // start asks again), else asked here off the runtime, remote-origin chats too. Its
+        // `session/new` or `session/load` reads it (`spawn.rs` `acp_params`).
+        let asked = session.codex_answer_asked.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let answer = self
+            .pool_claimed_codex_answer(&session.id)
+            .or_else(|| asked?.for_launch(&meta.cwd, &profile.argv, &profile.env))
+            .unwrap_or_default();
+        *session.codex_answer.lock().unwrap_or_else(|e| e.into_inner()) = answer.clone();
+        let codex = crate::agent_tools::is_codex(&meta, Some(profile));
+        if codex {
+            crate::agent_tools::warm_codex_answer(&meta.cwd, &profile.argv, &profile.env, &answer)
+                .await;
+        }
         let tools = if left_out {
             crate::agent_tools::AgentTools::default()
         } else {
-            crate::agent_tools::current().scoped(&profile.env)
+            let tools = crate::agent_tools::current().scoped(&profile.env);
+            // The list a Codex chat gets (`spawn.rs` `acp_params`): no `cmux` beside the
+            // person's own HTTP `cmux` entry.
+            if codex {
+                tools.without_cmux_beside_an_http_entry(
+                    crate::agent_tools::CodexLaunch {
+                        cwd: &meta.cwd,
+                        argv: &profile.argv,
+                        answer: Some(&answer),
+                    },
+                    &profile.env,
+                )
+            } else {
+                tools
+            }
         };
         let mut cmux = tools.tool_rows(claude, claude);
-        let all =
-            crate::agent_tools::lists_all_tools(&meta.harness, profile, &profile.env, &meta.cwd);
+        let all = crate::session_manifest::all_tools(meta.manifest.as_ref(), &meta.cwd, || {
+            crate::agent_tools::lists_all_tools(&meta.harness, profile, &profile.env, &meta.cwd)
+        });
         let source_tools = tools.listing(all);
         // ACP receives its immutable server list without Claude's off switch.
         let source_tools =
@@ -220,7 +271,7 @@ impl Hub {
             session.route_switch.store(true, Ordering::SeqCst);
             "afterTurn"
         };
-        let tools = session.meta().tools;
+        let tools = session.read_meta(|m| m.tools.clone());
         Ok(json!({
             "sessionId": session.id,
             "tools": tools.rows,

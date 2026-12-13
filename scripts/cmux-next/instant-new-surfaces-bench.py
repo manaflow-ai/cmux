@@ -62,7 +62,7 @@ Usage: instant-new-surfaces-bench.py --tag TAG --app PATH [--runs 12] [--command
 Fleet: cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/instant-new-surfaces.sh
        --ref SHA --artifact artifacts/instant-new-surfaces.json [--arg=--runs=12]
 """
-import argparse, glob, json, os, re, signal, socket, subprocess, sys, tempfile, time
+import argparse, glob, json, os, re, signal, subprocess, sys, tempfile, time
 
 # `--bench=new-pane-start-state` (scripts/measure/instant-new-surfaces.sh passes it through): the fleet entry
 # runs scripts/cmux-next/new-pane-start-state-bench.py on the same tagged app instead, with the same arguments.
@@ -75,9 +75,53 @@ if "--bench=new-pane-start-state" in sys.argv:
 if "--bench=cmd-n-paint" in sys.argv:
     other = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cmd-n-paint-e2e.py")
     os.execv(sys.executable, [sys.executable, other, *[a for a in sys.argv[1:] if a != "--bench=cmd-n-paint"]])
+# `--bench=cmdn-typing`: scripts/cmux-next/cmdn-typing-bench.py on the same tagged app (a display worker), the keys typed
+# right after Cmd-N and how many the new New Tab field lost, from a terminal and from a page, now, late and cold.
+if "--bench=cmdn-typing" in sys.argv:
+    other = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cmdn-typing-bench.py")
+    os.execv(sys.executable, [sys.executable, other, *[a for a in sys.argv[1:] if a != "--bench=cmdn-typing"]])
+
+# `--bench=new-tab-startup`: scripts/cmux-next/new-tab-startup-bench.py on the same tagged app, Cmd-T to the new tab
+# visible and to a key typed into its omnibar echoing, each of --runs rounds a sample (goal startup-every-path).
+if "--bench=new-tab-startup" in sys.argv:
+    other = os.path.join(os.path.dirname(os.path.abspath(__file__)), "new-tab-startup-bench.py")
+    os.execv(sys.executable, [sys.executable, other, *[a for a in sys.argv[1:] if a != "--bench=new-tab-startup"]])
+
+# `--bench=settings-open`: scripts/cmux-next/bench-settings-open.py on the same tagged app: Cmd-, to the painted Settings
+# page, the first open of each launch cold and the others warm. It takes the app (`--app`) and `--runs`, `--opens` and
+# `--settle`; the instant-create arguments (`--tag`, `--page-engine`) are not its own.
+if "--bench=settings-open" in sys.argv:
+    other = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench-settings-open.py")
+    kept, args = [], sys.argv[1:]
+    compare, out = None, tempfile.mkdtemp(prefix="settings-open-")
+    for index, arg in enumerate(args):
+        name, _, value = arg.partition("=")
+        if name in ("--app", "--runs", "--opens", "--settle", "--json"):
+            kept += [arg] if "=" in arg else [arg, args[index + 1]]
+        elif name == "--compare-at":
+            # A second arm in the same step: built here at that commit (scripts/measure/app-at-commit.sh, bench
+            # configuration) and launched interleaved with --app, so both arms share the host and its state.
+            compare = value
+        elif name == "--out":
+            out = value if "=" in arg else args[index + 1]
+    if compare:
+        if not re.fullmatch(r"[0-9a-f]{40}", compare):
+            raise SystemExit(f"--compare-at={compare}: want a 40-hex commit")
+        root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
+        built = subprocess.run(["bash", "-c", '. scripts/measure/app-at-commit.sh && measure_app_at_commit "$@"', "build",
+                                compare, "instantnewb", os.path.join(out, "compare-at"), "--config", "bench"],
+                               cwd=root, stdout=subprocess.PIPE, text=True)
+        app = built.stdout.strip().splitlines()[-1] if built.stdout.strip() else ""
+        if built.returncode or not os.path.isdir(app):
+            raise SystemExit(f"--compare-at={compare}: the build printed no app (exit {built.returncode})")
+        print(f"settings-open: compare arm {compare}: {app}", flush=True)
+        kept += ["--app", app]
+    os.execv(sys.executable, [sys.executable, other, *kept])
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_debug_rpc import debug_rpc  # noqa: E402
 from bench_launch import BenchApp, bundle_id, close_all_workspaces, wait_for_count  # noqa: E402
+from state_wait import wait_stable  # noqa: E402
 import bench_arms  # noqa: E402
 import bench_page_engine  # noqa: E402
 
@@ -190,22 +234,7 @@ def run(*args, timeout=30):
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def wait(check, seconds, step=0.25):
@@ -242,7 +271,7 @@ def start_load():
     loop = f'while :; do "{CLI}" workspace list >/dev/null 2>&1; "{CLI}" tree >/dev/null 2>&1; done'
     for _ in range(opts.storm):
         LOAD.append(subprocess.Popen(["/bin/sh", "-c", loop], env=CLI_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    time.sleep(3)  # test harness: let the load ramp
+    time.sleep(3)  # sleep-ok: the load's warm-up window; the phase measures under load that has run a while, not just spawned
 
 
 def stop_load():
@@ -293,7 +322,8 @@ def new_tab_page(settle=True):
     rpc("debug.key", {"key": "t", "modifiers": ["command"], "window": window_key()})
     ok = wait(lambda: (focused() or {}).get("kind") not in (None, "terminal"), 10, step=0.05)
     if ok and settle:
-        time.sleep(1)  # test harness: the page's handshake and field, as before a person types
+        # sleep-ok: the person's pause between Cmd-T and typing the address, which the timed newtab_url press models
+        time.sleep(1)
     return ok
 
 
@@ -310,8 +340,21 @@ def ensure_terminal(settle=True):
     print("newTab:", json.dumps(reply)[:300], flush=True)
     ok = wait(lambda: (focused() or {}).get("kind") == "terminal", 30, step=0.25 if settle else 0.02)
     if settle:
-        time.sleep(1)  # test harness: shell prompt
+        shell_prompts("the new terminal's shell prompt")
     return ok
+
+
+def shell_prompts(what):
+    """Every terminal pane's shell drew its prompt: its mirror text (`debug.surfaces` text) is not empty and holds
+    still. Best effort, as the fixed wait it replaces: a note when it never does."""
+    def texts():
+        rows = [(p.get("text") or "").strip() for w in ((rpc("debug.surfaces", {"text": True}) or {}).get("windows") or [])
+                for p in w.get("panes", []) if p.get("kind") == "terminal"]
+        if not all(rows):
+            raise ValueError("a terminal has drawn nothing yet")
+        return rows
+    if wait_stable(texts, what, timeout=15, interval=0.1, reads=3, raise_on_timeout=False) is None:
+        print(f"note: no settled terminal text for {what} in 15 s", flush=True)
 
 
 def switch_keys(runs):
@@ -334,7 +377,9 @@ def switch_keys(runs):
     field = lambda: (rpc("browser.page.eval", {"tab": page, "script": "JSON.stringify({v: document.getElementById('i').value, at: window.at, f: document.hasFocus()})"}) or {})
     read = lambda: (lambda value: value if isinstance(value, dict) else json.loads(value or "{}"))(field().get("value"))
     wait(lambda: "v" in read(), 20)
-    time.sleep(1.5)  # test harness: the page takes its first focus before the first switch away
+    # The page took its first focus (document.hasFocus) before the first switch away.
+    if not wait(lambda: read().get("f"), 10, step=0.05):
+        print("switch-keys: note: the page never reported focus in 10 s", flush=True)
     clear = lambda: rpc("browser.page.eval", {"tab": page, "script": "document.getElementById('i').value=''; window.at=[]; 1"})
     for index, case in [(i, c) for c in ("plain", "driven") for i in range(runs)]:
         if case == "plain":
@@ -520,6 +565,9 @@ def workspace_ids():
     snap = rpc("snapshot.get") or {}
     topology = (snap.get("topology") or snap) if isinstance(snap, dict) else {}
     return [w.get("id") for w in topology.get("workspaces") or [] if isinstance(w, dict)]
+
+
+UNREACHED = []  # the --workspaces counts the app could not be grown to
 
 
 def workspace_count():
@@ -737,18 +785,29 @@ def main():
             open(opts.json, "w").write(json.dumps(result, indent=1))
         return True
     launch()
-    time.sleep(2)  # test harness: shell prompt
+    shell_prompts("the launched window's shell prompt")
     window = window_key()
     rows = []
     switched = switch_keys(opts.switch_keys) if opts.switch_keys else []
     counts = [int(c) for c in opts.workspaces.split(",") if c] or [None]
-    for count in counts:
+    for index, count in enumerate(counts):
         suffix = ""
         if count is not None:
-            if opts.exact_workspaces:
+            # The first count starts from a cleared list; a later, larger one grows the same list (each new_workspace
+            # run closes its workspace), so 1,1000,5000 seeds 5,000 rows once instead of 6,001.
+            if opts.exact_workspaces and (index == 0 or workspace_count() > count):
                 reset_workspaces()
             ensure_terminal()
-            suffix = f"@{grow_workspaces(count)}ws"
+            try:
+                suffix = f"@{grow_workspaces(count)}ws"
+            except SystemExit as error:
+                if index == 0:
+                    raise
+                # A later count the app cannot hold: the counts measured so far still go into the report, which
+                # names the one it could not reach, and the bench exits 1.
+                UNREACHED.append({"workspaces": count, "reason": str(error)})
+                print(f"unreached: {error}", flush=True)
+                break
             if opts.exact_workspaces and workspace_count() != count:
                 sys.exit(f"exact workspace count failed: requested {count}, have {workspace_count()}")
         for phase in opts.phases.split(","):
@@ -773,6 +832,7 @@ def main():
             except SystemExit as error:
                 print(f"cold: no app after the cold arm ({error}); the report is written from the rows", flush=True)
     result = {"tag": TAG, "host": os.uname().nodename, "cpus": os.cpu_count(), "summary": summary(rows), "runs": rows,
+              "unreached": UNREACHED,
               "chromium": CHROMIUM[0] if CHROMIUM else None, "page_engine_asked": opts.page_engine,
               "page_engines": bench_page_engine.counts(rows)}
     if opts.switch_keys:
@@ -805,8 +865,8 @@ def main():
         bad = [k for k, v in result["summary"].items()
                if v["missed"] or (v["frames_p95"] or 99) > opts.budget_frames or (v["key_max"] or 0) > opts.budget_key_ms]
         print("BUDGET", "FAIL " + ", ".join(bad) if bad else "PASS", flush=True)
-        return not bad
-    return True
+        return not bad and not UNREACHED
+    return not UNREACHED
 
 
 ok = False

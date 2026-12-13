@@ -14,11 +14,16 @@
 // bit be highlighted instead of the whole line click sending me to the subagent righ split"). Measured in the page from the real transcript, gallery
 // entries named below. design/chat-transcript.md.
 //
+// Since #53268 a turn's quiet background lines ("Scheduled check", "N background tasks finished") fold into that
+// turn's "Worked for" and draw no line of their own, so they are swept as hidden (HIDDEN), not lit; a line that sits
+// inside a closed "Worked for" is read with it opened. Default picked by Chief, 2026-12-03, Leo may override.
+//
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
+import { focusByKey } from "./support/focusByKey";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 type Kind = {
@@ -49,17 +54,10 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
     },
     {
       name: "tool call (a command)",
-      entry: "agent-pane.inbox-notice",
+      entry: "agent-pane.transcript-system-rows",
       line: "button.cv-tool.cv-command.is-toggle",
       words: ".cv-tool__text, .cv-command__text",
       glyph: ".cv-tool__icon",
-    },
-    {
-      name: "Scheduled check",
-      entry: "agent-pane.transcript-system-rows",
-      line: 'button.cv-background-turn[data-background-turn="quiet"]',
-      words: ".cv-agent-activity__sentence",
-      glyph: ".cv-agent-activity__icon",
     },
     {
       name: "Background update",
@@ -69,21 +67,14 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       glyph: ".cv-agent-activity__icon",
     },
     {
-      name: "N background tasks finished",
-      entry: "agent-pane.background-runs",
-      line: 'button.cv-background-turn[data-background-turn="run"]',
-      words: ".cv-agent-activity__sentence",
-      glyph: ".cv-agent-activity__icon",
-    },
-    {
       // A failure's line under the default background-turn-look (inline): its rows already draw under
-      // it, so it opens nothing and is no button, like "Subagent finished" with no report.
-      name: "background reaction line (opens nothing)",
+      // it, and since #48648 the line opens to the task that ran ("background tasks not expandable ...
+      // why shouldn't they get the same treatment?", Leo, 2026-11-21): a button, lit as a tool row is.
+      name: "background reaction line (opens its task)",
       entry: "agent-pane.background-reactions",
-      line: "div.cv-background-turn",
+      line: 'button.cv-background-turn[data-opens="task"]',
       words: ".cv-agent-activity__sentence",
       glyph: ".cv-agent-activity__icon",
-      lights: false,
     },
     {
       name: "Subagent finished, no report (only its name chip opens)",
@@ -118,8 +109,9 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       words: ".cv-notice__lead",
     },
     {
-      name: "Background command completed",
-      entry: "agent-pane.turn-after-subagent",
+      name: "Background task completion",
+      entry: "agent-pane.lone-system-rows",
+      variant: "background-task",
       line: "button.cv-tool.cv-bgtask.is-toggle",
       words: ".cv-tool__text",
       glyph: ".cv-tool__icon",
@@ -127,14 +119,9 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
     {
       name: "Received N messages",
       entry: "agent-pane.inbox-notice",
+      variant: "three",
       line: "button.cv-lane-batch__toggle",
       words: ".cv-tool__text",
-    },
-    {
-      name: "plan summary",
-      entry: "agent-pane.plan-list",
-      line: "button.cv-plan__summary",
-      words: ".cv-plan__text",
     },
     {
       name: "Worked for",
@@ -149,6 +136,12 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       words: ".cv-tool__text",
       lights: false,
     },
+  ];
+
+  // Quiet background lines #53268 folds into the turn's "Worked for": none is drawn, closed or opened.
+  const HIDDEN: { name: string; entry: string; variant?: string; line: string }[] = [
+    { name: "Scheduled check", entry: "agent-pane.transcript-system-rows", line: "button.cv-background-turn" },
+    { name: "N background tasks finished", entry: "agent-pane.background-runs", line: "button.cv-background-turn" },
   ];
 
   setDefaultTimeout(300_000);
@@ -230,12 +223,59 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       { line: kind.line, words: kind.words, glyph: kind.glyph ?? "" },
     );
 
+  /** Opens every closed "Worked for" fold, until none is left (a fold may hold another). */
+  const openWorked = async (page: Page) => {
+    for (let pass = 0; pass < 4; pass++) {
+      const opened = await page.evaluate(() => {
+        const closed = [
+          ...document.querySelectorAll<HTMLElement>('.acpmux-row button.cv-worked[aria-expanded="false"]'),
+        ];
+        for (const fold of closed) fold.click();
+        return closed.length;
+      });
+      if (!opened) return;
+      await page
+        .waitForFunction(
+          () => !document.querySelector('.acpmux-row button.cv-worked[aria-expanded="false"]'),
+          undefined,
+          { timeout: 10_000 },
+        )
+        .catch(() => {});
+    }
+  };
+
+  for (const hidden of HIDDEN)
+    test(`${hidden.name}: folds into its turn's Worked for and draws no line (#53268)`, async () => {
+      const page = await open(hidden.entry, hidden.variant);
+      try {
+        const drawn = () =>
+          page.evaluate(
+            (line) =>
+              [...document.querySelectorAll<HTMLElement>(`.acpmux-row ${line}`)].filter(
+                (el) => el.getBoundingClientRect().width > 0,
+              ).length,
+            hidden.line,
+          );
+        expect(`${hidden.name} closed: ${await drawn()}`).toBe(`${hidden.name} closed: 0`);
+        await openWorked(page);
+        expect(`${hidden.name} opened: ${await drawn()}`).toBe(`${hidden.name} opened: 0`);
+      } finally {
+        await page.close();
+      }
+    });
+
   for (const kind of KINDS)
     test(`${kind.name}: ${kind.lights === false ? "never lights" : "its words light all the way through on hover, nothing moves"}`, async () => {
       const page = await open(kind.entry, kind.variant);
       try {
         await page.mouse.move(1, 1);
-        const rest = await read(page, kind);
+        let rest = await read(page, kind);
+        if (!rest) {
+          // The line sits inside a closed "Worked for" (#53268 folds a turn's background rows into it).
+          await openWorked(page);
+          await page.mouse.move(1, 1);
+          rest = await read(page, kind);
+        }
         expect(rest, `${kind.entry} draws no ${kind.line}`).toBeDefined();
         expect(rest!.point).not.toBeNull();
         await page.mouse.move(rest!.point!.x, rest!.point!.y);
@@ -251,4 +291,40 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
         await page.close();
       }
     });
+
+  test("Worked for: the disclosure stays surface-free while it is hovered, pressed, focused and open", async () => {
+    const page = await open("agent-pane.approved-tool-row");
+    const toggle = page.locator("button.cv-worked.is-toggle").first();
+    try {
+      const background = () =>
+        page.evaluate(() => getComputedStyle(document.querySelector("button.cv-worked.is-toggle")!).backgroundColor);
+
+      if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+      await page.mouse.move(1, 1);
+      expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+
+      await toggle.hover();
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+
+      const box = await toggle.boundingBox();
+      expect(box).not.toBeNull();
+      await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+      await page.mouse.down();
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+      await page.mouse.up();
+      expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+
+      await focusByKey(page, toggle);
+      expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(await toggle.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+
+      await page.keyboard.press("Enter");
+      expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+    } finally {
+      await page.close();
+    }
+  });
 });

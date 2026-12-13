@@ -25,6 +25,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+source "$SCRIPT_DIR/lib/swiftpm-seed.sh"
 
 usage() {
   echo "usage: $0 fingerprint <derived-data>" >&2
@@ -148,10 +150,12 @@ resolve() {
   fi
   # Stamped again only by a resolve that succeeds below.
   rm -f "$source_packages/$RESOLVED_STAMP"
+  # The binary artifacts come from the host's store, not GitHub, when it has them (scripts/ci/lib/swiftpm-seed.sh).
+  swiftpm_seed_package_cache "$SCRIPT_DIR/../.." "$source_packages/.package-cache"
   if [ -n "$offline" ]; then
     mkdir -p "$source_packages" "$derived_data"
     if FileSystemMode="$XCBUILD_FILE_SYSTEM_MODE" "$SCRIPT_DIR/swiftpm-manifest-cache.sh" run \
-      xcodebuild -project cmux.xcodeproj -scheme cmux -configuration Debug \
+      xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme cmux -configuration Debug \
       -derivedDataPath "$derived_data" \
       -clonedSourcePackagesDirPath "$source_packages" \
       -packageCachePath "$source_packages/.package-cache" \
@@ -166,7 +170,7 @@ resolve() {
   for attempt in 1 2 3; do
     mkdir -p "$source_packages" "$derived_data"
     if FileSystemMode="$XCBUILD_FILE_SYSTEM_MODE" "$SCRIPT_DIR/swiftpm-manifest-cache.sh" run \
-      xcodebuild -project cmux.xcodeproj -scheme cmux -configuration Debug \
+      xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme cmux -configuration Debug \
       -derivedDataPath "$derived_data" \
       -clonedSourcePackagesDirPath "$source_packages" \
       -packageCachePath "$source_packages/.package-cache" \
@@ -216,8 +220,8 @@ build() {
   # selects it; see PRODUCT_PROFILES in product_input_identity.py, which also
   # documents the ordering.
   local -a schemes=() actions=()
-  read -r -a schemes <<<"$(python3 "$SCRIPT_DIR/product_input_identity.py" schemes)"
-  read -r -a actions <<<"$(python3 "$SCRIPT_DIR/product_input_identity.py" actions)"
+  read -r -a schemes < <(printf '%s\n' "$(python3 "$SCRIPT_DIR/product_input_identity.py" schemes)")
+  read -r -a actions < <(printf '%s\n' "$(python3 "$SCRIPT_DIR/product_input_identity.py" actions)")
   [ "${#schemes[@]}" -gt 0 ] || { echo "empty product profile scheme list" >&2; exit 1; }
   [ "${#schemes[@]}" -eq "${#actions[@]}" ] || { echo "product profile schemes and actions disagree" >&2; exit 1; }
   # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell
@@ -249,7 +253,7 @@ build() {
   local -a fleet_cache_setting=()
   while IFS= read -r setting; do
     fleet_cache_setting+=("$setting")
-  done < <(bash "$SCRIPT_DIR/fleet-compilation-cache.sh")
+  done < <(CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash "$SCRIPT_DIR/fleet-compilation-cache.sh")
   # xcodebuild runs under the resolve's fixed environment (see resolve()), but
   # the app's script phases still need the caller's: PATH for cargo, rustup,
   # go and zig (the diff sidecar, wireguard-go, bundled
@@ -275,7 +279,7 @@ build() {
   for index in "${!schemes[@]}"; do
     scheme="${schemes[$index]}"
     FileSystemMode="$XCBUILD_FILE_SYSTEM_MODE" "$SCRIPT_DIR/swiftpm-manifest-cache.sh" run \
-      xcodebuild -project cmux.xcodeproj -scheme "$scheme" -configuration Debug \
+      xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme "$scheme" -configuration Debug \
       -derivedDataPath "$derived_data" \
       -clonedSourcePackagesDirPath "$source_packages" \
       -disableAutomaticPackageResolution \

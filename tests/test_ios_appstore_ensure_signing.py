@@ -20,6 +20,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "cmux-next-ios" / "scripts" / "asc_ensure_signing.py"
@@ -89,6 +90,10 @@ class FakeAsc:
                 self.bundles[pk]["name"] = attrs["name"]
                 return 201, {"data": {"id": pk, "attributes": self.bundles[pk]}}
             if method == "GET" and parts[:2] == ["v1", "bundleIds"] and parts[3] == "bundleIdCapabilities":
+                # App Store Connect refuses paging on this relationship
+                # (PARAMETER_ERROR.ILLEGAL, "The parameter 'limit' can not be used with this request").
+                if "limit" in query:
+                    return 400, {"errors": [{"status": "400", "code": "PARAMETER_ERROR.ILLEGAL"}]}
                 rows = [{"id": f"{parts[2]}_{c}", "attributes": {"capabilityType": c}} for c in sorted(self.capabilities[parts[2]])]
                 return 200, {"data": rows}
             if method == "POST" and path == "/v1/bundleIdCapabilities":

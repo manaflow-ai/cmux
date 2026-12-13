@@ -7,31 +7,23 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef, type RefObject } from "react";
 import type { Root } from "react-dom/client";
-import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { ComposerEditCommand, ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import {
-  inlineToken,
-  inlineTokenIds,
-  promptBlocks,
-  withoutInlineTokens,
-  type ComposerAttachment,
-} from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import {
-  PASTE_CHIP_CHARS,
-  PASTE_CHIP_WORDS,
-  isLargePaste,
-  pastedTextAttachment,
-  resentAttachments,
-  shownPrompt,
-} from "../src/agent-session/acpmux/pastedText";
-import { keptChips } from "../src/agent-session/acpmux/composer/keptAttachments";
-import {
-  DEFAULT_COMPOSER,
-  setComposerSettings,
-  type AttachmentView,
-} from "../src/agent-session/acpmux/composerSettings";
+import { backspacedAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
+import { isPasteAsPlainTextKey } from "../src/agent-session/acpmux/composer/plainPaste";
+import type { AttachmentView } from "../src/agent-session/acpmux/composerSettings";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { inlineToken, inlineTokenIds, promptBlocks, withoutInlineTokens } = await importWithDom(
+  () => import("../src/agent-session/acpmux/attachments"),
+);
+const { PASTE_CHIP_CHARS, PASTE_CHIP_WORDS, isLargePaste, pastedTextAttachment, resentAttachments, shownPrompt } =
+  await importWithDom(() => import("../src/agent-session/acpmux/pastedText"));
+const { keptChips } = await importWithDom(() => import("../src/agent-session/acpmux/composer/keptAttachments"));
+const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -93,7 +85,7 @@ afterEach(() => {
   // Every test opens chat "chat-a": its saved draft (composerDraft.ts, the page's localStorage
   // remount cache) would come back in the next test's prompt.
   dom.window.localStorage.clear();
-  setComposerSettings({ attachmentView: DEFAULT_COMPOSER.attachmentView });
+  setComposerSettings({ attachmentView: "inline" });
 });
 
 afterAll(async () => {
@@ -175,11 +167,11 @@ const placed = () =>
 const showAttachments = (view: AttachmentView) => act(async () => setComposerSettings({ attachmentView: view }));
 
 /// Pastes plain text on the prompt field as WebKit delivers it: one ClipboardEvent with its data.
-async function paste(plain: string, files: File[] = []) {
+async function paste(plain: string, files: File[] = [], html = "") {
   const data = {
     files,
-    types: [...(files.length ? ["Files"] : []), ...(plain ? ["text/plain"] : [])],
-    getData: (type: string) => (type === "text/plain" ? plain : ""),
+    types: [...(files.length ? ["Files"] : []), ...(plain ? ["text/plain"] : []), ...(html ? ["text/html"] : [])],
+    getData: (type: string) => (type === "text/plain" ? plain : type === "text/html" ? html : ""),
   };
   const event = new dom.window.Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: data });
@@ -664,6 +656,46 @@ test("Paste as Plain Text by the key's position (a non-Latin layout) keeps the p
   expect(chips(composer)).toEqual([]);
 });
 
+// On Dvorak the V key's position types K: ⇧⌘K there is its own shortcut, never Paste and Match Style.
+test("⇧⌘K on a layout whose V position types K is not Paste and Match Style", () => {
+  const press = (key: string) => ({ key, code: "KeyV", metaKey: true, shiftKey: true, ctrlKey: false });
+  expect(isPasteAsPlainTextKey(press("k"))).toBe(false);
+  expect(isPasteAsPlainTextKey(press("K"))).toBe(false);
+  expect(isPasteAsPlainTextKey(press("м"))).toBe(true);
+  expect(isPasteAsPlainTextKey(press("◊"))).toBe(true);
+  expect(isPasteAsPlainTextKey({ ...press("v"), code: "KeyK" })).toBe(true);
+});
+
+// Lawrence 2026-12-03: "cmd shift v and cmd option shift V should both be paste as normal text".
+// ⌥⇧⌘V is the macOS standard Paste and Match Style (the Edit menu's alternate, MainMenu.swift); with
+// Option the V key types "◊". Before, only ⇧⌘V counted: ⌥⇧⌘V's paste became a Pasted text chip.
+test("Paste and Match Style by ⌥⇧⌘V keeps a large paste as raw text too", async () => {
+  const composer = await openComposer();
+  await plainPasteKey({ key: "◊", code: "KeyV", altKey: true });
+  await paste(LOG);
+  expect(chips(composer)).toEqual([]);
+  expect(field().textContent).toContain("line 25 of the build log");
+});
+
+/// A file copied beside the words (jsdom decodes no picture; agent-pane-paste-anywhere.test.ts pastes a PNG).
+const besideFile = () => new File(["notes"], "notes.txt", { type: "text/plain" });
+
+// WebKit hands Paste and Match Style's paste event the whole pasteboard (HTML, files); the page keeps
+// only the words. Before, a copy of text with a file or picture beside it pasted that as a chip.
+test.each([
+  ["⇧⌘V", { key: "v", code: "KeyV" }],
+  ["⌥⇧⌘V", { key: "◊", code: "KeyV", altKey: true }],
+] as const)("Paste and Match Style (%s) of words with a file beside them pastes the words alone", async (_, key) => {
+  const composer = await openComposer();
+  await plainPasteKey(key);
+  await paste("see the chart", [besideFile()], "<p>see the chart</p>");
+  expect(chips(composer)).toEqual([]);
+  expect(words().trim()).toBe("see the chart");
+  // The next ordinary paste of the same copy attaches its file again.
+  await paste("see the chart", [besideFile()], "<p>see the chart</p>");
+  await until(() => chips(composer).length === 1, "the file's chip");
+});
+
 test("Paste as Plain Text of only a file leaves no raw paste armed for the next text paste", async () => {
   const composer = await openComposer();
   await plainPasteKey({ key: "v", code: "KeyV" });
@@ -745,29 +777,36 @@ const backspace = (repeat = false) =>
     );
   });
 
-// Austin 2026-10-21: a pasted image could only go by its ×. Backspace at the prompt's start now
-// takes back the last chip, as Claude's composer does; Backspace inside the text still edits it.
-// That is the strip view's: there the chips are in the strip, and the text keeps their places hidden.
-test("Backspace at the prompt's start removes the last chip, one per press; anywhere else it takes none", async () => {
+// Austin 2026-10-21 asked Backspace at the prompt's start to take back the last chip. Lucas,
+// 2026-11-25: in the strip view a chip goes only by its ×, so Backspace there edits the
+// text and takes no chip, pressed or held; the take-back stays the inline view's (backspacedAttachment).
+test("strip view: Backspace at the prompt's start takes no chip; in the text it edits the text", async () => {
   const composer = await openComposer();
   await showAttachments("strip");
   await paste("", [new File(["a"], "a.txt", { type: "text/plain" })]);
   await paste("", [new File(["b"], "b.txt", { type: "text/plain" })]);
   expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt", "b.txt"]);
   await typeDraft("hi");
-  // The caret is after "hi": the key is the editor's, and no chip goes.
-  await backspace();
-  expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt", "b.txt"]);
   await act(async () => markdownField().setCaret(0));
   await backspace();
-  expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt"]);
-  // Holding Backspace down to clear the prompt stops at its start: a repeat takes no chip.
   await backspace(true);
-  expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt"]);
-  await backspace();
-  expect(chips(composer)).toEqual([]);
-  expect(placed()).toEqual([]);
+  expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt", "b.txt"]);
   expect(words()).toBe("hi");
+});
+
+// The take-back stays the inline view's (its callers skip it in the strip view): Backspace at the
+// prompt's start takes back the last chip outside the text, one per press; a held key's repeat, a
+// modifier or a caret past the start takes none.
+test("backspacedAttachment takes back the last chip on a plain Backspace at the start only", () => {
+  const one = pastedTextAttachment(LOG);
+  const two = pastedTextAttachment(DICTATION);
+  const key = { key: "Backspace", repeat: false, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false };
+  expect(backspacedAttachment(key, true, [one, two])).toBe(two);
+  expect(backspacedAttachment(key, false, [one, two])).toBeUndefined();
+  expect(backspacedAttachment({ ...key, repeat: true }, true, [one, two])).toBeUndefined();
+  expect(backspacedAttachment({ ...key, altKey: true }, true, [one, two])).toBeUndefined();
+  expect(backspacedAttachment({ ...key, key: "Delete" }, true, [one, two])).toBeUndefined();
+  expect(backspacedAttachment(key, true, [])).toBeUndefined();
 });
 
 test.each(["inline", "strip"] as const)(

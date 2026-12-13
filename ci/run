@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""The one runner entry of the PR pipeline: `ci/run route|run ...` (the CI v2 design, "One step table").
+
+  ci/run route --paths-file F                 which steps of ci/steps.toml a change routes, by job
+  ci/run run --job JOB [--paths-file F]       run that job's routed steps here
+
+A workflow, a lane and a laptop start a job's steps the same way. The runner is scripts/ci/ci_steps.py
+(Python, stdlib only, 3.11 or newer: it reads the table with tomllib).
+
+Started by an older python3 (a Mac's /usr/bin/python3 is 3.9 while Homebrew's 3.13 sits next to it), it
+re-execs itself under the first python3.11+ on PATH or in /opt/homebrew/bin, /usr/local/bin, ~/.local/bin,
+and with none it stops at once and says so: a CI Mac whose python3 was /usr/bin/python3 3.9 failed every
+named step with `ModuleNotFoundError: tomllib` (2026-12-10).
+"""
+
+import os
+import sys
+from pathlib import Path
+
+NEEDS = (3, 11)
+NAMES = ("python3.15", "python3.14", "python3.13", "python3.12", "python3.11")
+EXTRA_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin")
+LOOP_GUARD = "CI_RUN_PY311_REEXEC"
+
+
+def newer_python(path=None):
+    """The first python3.11+ by name on PATH, then in the usual install folders; None when there is none."""
+    dirs = [d for d in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep) if d]
+    dirs += [os.path.expanduser(d) for d in EXTRA_DIRS]
+    for name in NAMES:
+        for folder in dirs:
+            candidate = os.path.join(folder, name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
+def ensure_python(version=None, execv=os.execv, environ=None):
+    """Return on 3.11+; otherwise exec this file under a newer python, or exit 2 naming the problem."""
+    version = tuple(version or sys.version_info[:2])
+    if version >= NEEDS:
+        return
+    environ = os.environ if environ is None else environ
+    found = None if environ.get(LOOP_GUARD) else newer_python(environ.get("PATH", ""))
+    if found:
+        environ[LOOP_GUARD] = "1"
+        flags = ["-I"] if sys.flags.isolated else []
+        execv(found, [found, *flags, os.path.abspath(__file__), *sys.argv[1:]])
+        return
+    sys.stderr.write(
+        f"ci/run: needs Python {NEEDS[0]}.{NEEDS[1]} or newer (scripts/ci/ci_steps.py reads ci/steps.toml with tomllib); "
+        f"this is {version[0]}.{version[1]} at {sys.executable}, and no python3.11+ is on PATH or in "
+        f"{', '.join(EXTRA_DIRS)}. Install one (brew install python@3.13) or put it first on PATH.\n"
+    )
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    ensure_python()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+    import ci_steps  # noqa: E402
+
+    sys.exit(ci_steps.main())

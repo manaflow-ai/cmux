@@ -1,0 +1,666 @@
+{
+  "version": 1,
+  "about": "iOS flows and the tests that prove them. select_flows.py reads this to run only the flows a change can affect. Sources: the iOS regressions of 2026-11 (regression:N, row N of the table in README.md) and Aziz's iOS testing notes (aziz:*), moved here from cmuxterm-hq. README.md has the format; CHECKLIST.md has the steps a person still does.",
+  "compile": {
+    "paths": [
+      "cmux-next-ios/**",
+      "Packages/iOS/**",
+      "scripts/ci/cmux-next-ios-sim.sh"
+    ],
+    "swift_roots": [
+      "cmux-next-ios/project.yml",
+      "cmux-next-ios/CmuxMobileKit/Package.swift"
+    ],
+    "cargo_roots": [
+      "cmux-next-ios/rust/Cargo.toml"
+    ],
+    "ffi_closure": true,
+    "ignore": [
+      "cmux-next-ios/**/*.md",
+      "cmux-next-ios/verify/**",
+      "cmux-next-ios/design/**",
+      "cmux-next-ios/reliability-matrix/**",
+      "cmux-next-ios/AppStoreReview/screenshots/**"
+    ],
+    "scripts": [
+      "cargo check --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link"
+    ]
+  },
+  "flows": [
+    {
+      "id": "browser-site-data-destination",
+      "title": "Open on iPhone hands sign-in data to the destination browser store and cancels obsolete handoffs",
+      "source": ["regression:21"],
+      "kit": ["CmuxMobileWorkspacesTests/NativeBrowserTabTests", "CmuxMobileWorkspacesTests/MacSignInConsentTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabs.swift"
+      ]
+    },
+    {
+      "id": "smoke-launch-sign-in",
+      "title": "The app launches, offers sign-in with Apple first, and every sign-in control responds",
+      "source": ["aziz:app-store-readiness#3", "aziz:app-store-readiness#4"],
+      "smoke": true,
+      "kit": [],
+      "ui": ["AppReviewGateUITests"],
+      "paths": []
+    },
+    {
+      "id": "terminal-first-attach",
+      "title": "Opening a terminal shows its content within 10 s of the link coming up; the skeleton shows only while it attaches",
+      "source": ["regression:1"],
+      "kit": [],
+      "ui": [],
+      "build_for_testing": true,
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**",
+        "cmux-next-ios/rust/crates/cmux-mobile-link/**",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/**",
+        "cmux-tui/crates/cmux-mobile-core/**",
+        "cmux-tui/crates/cmux-remote-protocol/**",
+        "cmux-tui/crates/cmux-relay-snapshot/**"
+      ]
+    },
+    {
+      "id": "terminals-after-mac-reregisters",
+      "title": "A workspace opens from the Mac answering now, not an old registration of the same machine, so its terminal tabs name that Mac and attach",
+      "source": ["regression:26"],
+      "kit": ["CmuxMobileModelTests/ReregisteredMacWorkspaceTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AppStore.swift"
+      ]
+    },
+    {
+      "id": "terminal-key-row-layout",
+      "title": "The terminal key row shows keyboard up or down, sits above the composer and over the keyboard, never over terminal text",
+      "source": ["regression:2"],
+      "kit": ["CmuxMobileTerminalTests/TerminalDockVisibilityTests"],
+      "ui": ["TerminalComposerDockUITests", "TerminalDockInsetUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
+        "Packages/iOS/CmuxTabsKit/**"
+      ]
+    },
+    {
+      "id": "workspace-row-selection-clears",
+      "title": "Opening or going back from a workspace leaves no row highlighted",
+      "source": ["regression:3"],
+      "kit": [],
+      "ui": ["WorkspaceRowNoHighlightUITests"],
+      "build_for_testing": true,
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/**",
+        "Packages/iOS/CmuxTabsKit/**"
+      ]
+    },
+    {
+      "id": "compile-app-and-tests",
+      "title": "The app, its UI tests, the kit tests and the mobile-link Rust build on the PR merged into today's base",
+      "source": ["regression:4", "regression:5", "regression:7", "regression:15"],
+      "build_for_testing": true,
+      "kit": [],
+      "ui": [],
+      "paths": [],
+      "note": "Selected whenever compile matches: build-for-testing of CmuxMobileApp plus compile.scripts. No flow paths needed."
+    },
+    {
+      "id": "screen-share-portrait-refused",
+      "title": "A refused portrait request during screen sharing does not crash",
+      "source": ["regression:6"],
+      "kit": ["CmuxMobileScreenSharingTests/ScreenSharingOrientationTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/**"
+      ]
+    },
+    {
+      "id": "terminal-composer-bar",
+      "title": "The composer's keys (Paste included) are visible and keep their glass",
+      "source": ["regression:8", "pr:74001"],
+      "kit": [],
+      "ui": ["TerminalPasteKeyUITests"],
+      "build_for_testing": true,
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/**"
+      ]
+    },
+    {
+      "id": "terminal-keybar-customize",
+      "title": "Customize Keys: the key row's trailing key opens the sheet; remove, reorder, add from the catalog, custom keys, kept after a relaunch, Reset to Default",
+      "source": ["aziz:keybar-customize-2026-12-03"],
+      "kit": ["CmuxMobileTerminalTests/KeyBarLayoutTests"],
+      "ui": ["KeyBarCustomizeUITests"],
+      "build_for_testing": true,
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift"
+      ]
+    },
+    {
+      "id": "composer-grow-and-controls",
+      "title": "Both composers grow upward, scroll past their line cap, and keep the approved control layout",
+      "source": ["regression:21"],
+      "kit": ["CmuxMobileAgentChatTests/ComposerFieldHeightTests"],
+      "ui": ["ComposerGrowUpUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposerField.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerFieldHeight.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerReturnTextView.swift"
+      ]
+    },
+    {
+      "id": "pairing-mac-identity",
+      "title": "Pairing keeps the Mac's identity across relaunch; no false 'Mac's identity changed'",
+      "source": ["regression:9"],
+      "pair_e2e": true,
+      "kit": [],
+      "ui": [],
+      "swift": [
+        {"package": "Packages/macOS/CmuxNext", "filter": "MobileHostMacIdentityKeychainTests"}
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/**",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/**",
+        "Packages/iOS/CmuxMobilePairedMac/**",
+        "cmux-next-ios/rust/crates/cmux-mobile-host/**"
+      ]
+    },
+    {
+      "id": "workspaces-empty-state",
+      "title": "With no Mac reachable, the Workspaces empty state names the real cause (offline, not asleep) and offers Retry",
+      "source": ["regression:10"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspaceInboxTests"],
+      "ui": ["OfflineWorkspaceAlertUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/**"
+      ],
+      "gap": "The empty-state copy test lands with its fix, cmux#57792; until then this flow runs the inbox and offline-alert tests."
+    },
+    {
+      "id": "workspaces-empty-mac-loads",
+      "title": "A Mac with no workspaces shows an empty list, not Loading forever, and the route does not flap",
+      "source": ["regression:11"],
+      "pair_e2e": true,
+      "kit": ["CmuxMobileWorkspacesTests/WorkspaceInboxTests", "CmuxMobileTransportTests/NetworkPathFilterTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/**",
+        "cmux-tui/crates/cmux-tailnet/**",
+        "cmux-tui/crates/cmux-braid-path/**"
+      ]
+    },
+    {
+      "id": "chat-mac-look",
+      "title": "The agent chat takes the Mac's theme and picture, top band included",
+      "source": ["regression:12"],
+      "kit": [],
+      "ui": ["ChatMacLookUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/**",
+        "Packages/iOS/CmuxConversation/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/**"
+      ]
+    },
+    {
+      "id": "app-review-dead-controls",
+      "title": "Sign-in, onboarding, Home and Settings have no dead controls; Delete Account asks; camera denied explains; largest text keeps controls reachable",
+      "source": ["aziz:app-store-readiness#3", "aziz:app-store-readiness#4", "aziz:app-store-readiness#5"],
+      "kit": [],
+      "ui": ["AppReviewGateUITests", "AccountDeletionAppStoreUITests"],
+      "scripts": ["python3 cmux-next-ios/scripts/app_review_gate.py lint --source-root . --lane appstore"],
+      "paths": [
+        "cmux-next-ios/App/**",
+        "cmux-next-ios/project.yml",
+        "cmux-next-ios/AppStoreReview/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/**"
+      ]
+    },
+    {
+      "id": "launch-session-restore",
+      "title": "Launch with an expired or slow session recovers the team scope instead of hanging",
+      "source": ["aziz:app-store-readiness#4"],
+      "kit": [],
+      "ui": [],
+      "swift": [
+        {"package": "Packages/Shared/CmuxAuthRuntime", "filter": "AuthCoordinatorTeamScopeRecoveryTests"}
+      ],
+      "paths": [
+        "Packages/Shared/CmuxAuthRuntime/**",
+        "Packages/Shared/CMUXAuthCore/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/**"
+      ]
+    },
+    {
+      "id": "reconnect-after-drop",
+      "title": "After the Mac's link drops for 10 s and for 60 s, the iPhone reattaches by itself within 30 s, no tap",
+      "source": ["leo-proxy:cmux#56894-never-tried-on-a-phone"],
+      "kit": [],
+      "ui": [],
+      "pair_e2e": ["reconnect-drops=10,60"],
+      "paths": [
+        "cmux-tui/crates/cmux-remote/**",
+        "cmux-tui/crates/cmux-tui/src/remote_runtime*",
+        "cmux-tui/crates/cmux-mobile-core/**",
+        "cmux-tui/crates/cmux-remote-protocol/**",
+        "cmux-next-ios/rust/crates/cmux-mobile-link/**",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/**",
+        "cmux-next-ios/rust/crates/cmux-mobile-host/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**"
+      ],
+      "note": "A pair-e2e run (scripts/ci/cmux_next_pair_e2e.py reconnect leg): the tagged Mac app and its cmux-mobile-host are frozen (SIGSTOP) for each drop, then resumed; the phone's own marks and the Mac's connected phones decide, and simctl records the screen (reconnect-after-drop.mp4 in the evidence zip)."
+    },
+    {
+      "id": "tagged-simulator-isolation",
+      "title": "Local simulator checks use one simulator per tag, addressed by UDID, deleted at the end",
+      "source": ["aziz:ios-dogfood#parallel-simulators"],
+      "kit": [],
+      "ui": [],
+      "scripts": ["bash cmux-next-ios/FlowSuite/tagged-sim.sh self-test"],
+      "paths": ["cmux-next-ios/FlowSuite/tagged-sim.sh"]
+    },
+    {
+      "id": "terminal-keyboard-fullscreen-app",
+      "title": "Showing the soft keyboard over a full-screen app gives it the rows above the keyboard (one resize per toggle), and its own redraw puts its top rows (Claude Code's header) on screen; a shell never resizes for the keyboard",
+      "source": ["regression:13"],
+      "kit": [],
+      "ui": ["TerminalKeyboardTUIResizeUITests"],
+      "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**"]
+    },
+    {
+      "id": "terminal-size-claim-release",
+      "title": "Backgrounding or locking the phone gives the Mac's terminal its own size back at once; a quick switch back sends nothing",
+      "source": ["regression:14"],
+      "kit": ["CmuxMobileTerminalTests/TerminalSizeClaimDebounceTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/**"
+      ]
+    },
+    {
+      "id": "chat-slow-history-loading",
+      "title": "A chat started from the phone says it is starting until its first send ends, and a send while starting comes back with why (2026-11-28: Aziz undid #51591, so a slow history shows no Loading chat line)",
+      "source": ["regression:16"],
+      "kit": ["CmuxMobileAgentChatTests/StartingAgentSourceTests"],
+      "ui": [],
+      "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/**"]
+    },
+    {
+      "id": "kit-macos-swift-test",
+      "title": "The macOS half of CmuxMobileKit compiles and its tests run, so a macOS-only compile break can't hide the chat and model tests behind it",
+      "source": ["regression:17"],
+      "kit": [],
+      "ui": [],
+      "swift": [
+        {"package": "cmux-next-ios/CmuxMobileKit", "filter": "NoRawTimeoutCopyTests"}
+      ],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/**",
+        "cmux-next-ios/CmuxMobileKit/Package.swift"
+      ]
+    },
+    {
+      "id": "terminal-tui-line-scroll-and-input",
+      "title": "A full-screen terminal app keeps the app's line scroll (no phone-side re-render), and typing reaches the terminal through both the composer and direct input",
+      "source": ["regression:18"],
+      "kit": [
+        "CmuxMobileTerminalTests/TerminalTUIScrollTests",
+        "CmuxMobileTerminalTests/ComposerSubmitTests",
+        "CmuxMobileTerminalTests/TerminalComposerFieldTests",
+        "CmuxMobileTerminalTests/TerminalKeyRowTests"
+      ],
+      "ui": ["TerminalKeyboardTUIResizeUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/**"
+      ]
+    },
+    {
+      "id": "tab-overview-every-tab",
+      "title": "The tab overview shows every tab (agents, terminals, browsers) with no pane filter, and its title stays centred",
+      "source": ["regression:19"],
+      "kit": [],
+      "ui": [],
+      "build_for_testing": true,
+      "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**", "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift"]
+    },
+    {
+      "id": "terminal-loading-cover-above-composer",
+      "title": "A loading or reattaching terminal's cover (the Mac's screen text or the skeleton) ends at the composer's top, never under the composer bar",
+      "source": ["regression:20"],
+      "kit": ["CmuxMobileTerminalTests/TerminalShowsCacheTests"],
+      "ui": [],
+      "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/**"]
+    },
+    {
+      "id": "read-first-kept-chat-first-frame",
+      "title": "Reopening a kept chat draws all its kept turns in the first frame, not Loading chat",
+      "source": ["leo:ask-8339601091", "leo:ask-432404d083", "leo:ask-6e4dab7cf1"],
+      "kit": ["CmuxMobileLiveTests/KeptChatFirstFrameReadBackTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/KeptTerminalChats.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AccountKeptTerminalChats.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AgentTranscriptCache.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/**"
+      ]
+    },
+    {
+      "id": "workspaces-channel-lost",
+      "title": "The Workspaces list's channel closed under a link that stays up binds again, and folder taps refused meanwhile end on the Mac's state without a false banner",
+      "source": ["aziz:infinite-lists-video-1128#fold-banners"],
+      "kit": ["CmuxMobileLiveTests/WorkspacesChannelLostTests", "CmuxMobileModelTests/WorkspaceGroupCreatorTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/RetryBounds.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift"
+      ]
+    },
+    {
+      "id": "feed-reply-above-keyboard",
+      "title": "Reply on a Feed row shows its reply field above the keyboard, moving the list only as far as it must",
+      "source": ["regression:23"],
+      "kit": ["CmuxMobileLiveTests/FeedReplyRevealTests", "CmuxMobileLiveTests/FeedReaderPlaceTests"],
+      "ui": ["FeedReplyKeyboardUITests", "FeedShowMoreAnchorUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedReplyReveal.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift"
+      ]
+    },
+    {
+      "id": "new-workspace-toolbar-enables",
+      "title": "The Workspaces New Workspace compose button (once the toolbar button) enables once daemon setup answers, after channel loss and rebind, and when a live link brings an offline Mac online",
+      "source": ["pr:71601"],
+      "kit": ["CmuxMobileLiveTests/NewWorkspaceComposeEnablesTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift"
+      ]
+    },
+    {
+      "id": "chat-links-open",
+      "title": "Tapping web, cmux://, and file links in agent chats opens them via UIApplication.shared.open, CmuxLinkOpener, or file preview",
+      "source": ["issue:69228"],
+      "kit": ["CmuxMobileAgentChatTests/ChatLinkRouterTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatLinkRouter.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatRowView.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeLayout.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SubagentTranscriptHost.swift"
+      ]
+    },
+    {
+      "id": "workspaces-reader-under-load",
+      "title": "Under a busy Mac (rows arriving above, Needs You entries, title churn, rows above gaining or losing their status line), the Workspaces row being read never moves in a frame the person does not move the list, at every direction and scroll speed, and is where it was after another tab or a workspace was shown over the list",
+      "source": ["aziz:infinite-lists-gap-audit-A#SH-6", "regression:31", "regression:33"],
+      "kit": ["CmuxMobileShellTests/ListReaderWatchTests", "CmuxMobileWorkspacesTests/WorkspacesApplyPerFrameTests", "CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests", "CmuxMobileWorkspacesTests/WorkspacesRowsGrowInPlaceTests", "CmuxMobileWorkspacesTests/WorkspacesAwayAndBackTests"],
+      "ui": ["WorkspacesStressUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListReaderWatch.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveFloodRig.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ListStressSettings.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/ListReaderWatchTests.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesRowsGrowInPlaceTests.swift",
+        "cmux-next-ios/UITests/WorkspacesStressUITests.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesAwayAndBackTests.swift"
+      ]
+    },
+    {
+      "id": "workspaces-bind-on-slow-link",
+      "title": "On a slow link a large list-workspaces or list-personal still arriving is not cut at a fixed deadline and asked again, so the Workspaces list goes live and New Workspace enables",
+      "source": ["pr:71601"],
+      "kit": ["CmuxMobileTransportTests/DaemonClientSlowReplyTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift"
+      ]
+    },
+    {
+      "id": "whole-list-in-pages",
+      "title": "A Mac's whole workspace list reaches the phone as pages, so every workspace shows and other requests are not held behind one long line",
+      "source": ["regression:27"],
+      "kit": ["CmuxMobileLiveTests/WholeListPagesTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WholeListPages.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-tui/crates/cmux-tui-core/src/server/list_workspaces_page.rs"
+      ]
+    },
+    {
+      "id": "workspace-group-fold",
+      "title": "A tap on a Mac workspace group's header folds and opens its rows on the iPhone, and the fold holds while the Mac keeps sending rows",
+      "source": ["regression:28"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspaceInboxPatchTests"],
+      "ui": ["GroupCollapseUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesListMenus.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift"
+      ]
+    },
+    {
+      "id": "workspace-groups-on-first-list",
+      "title": "The iPhone's first Workspaces list after a launch or a reconnect draws the Mac's groups and order (from the cache, or what the phone read from that Mac before), never the daemon's flat order first",
+      "source": ["regression:29"],
+      "kit": ["CmuxMobileLiveTests/WorkspaceFirstListGroupsTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceProjection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift"
+      ]
+    },
+    {
+      "id": "list-refresh-keeps-rows",
+      "title": "Pull to refresh on the iPhone's lists (Workspaces, PagedList) no longer holds the rows 60 pt down in one jump and back: since list-refresh-rests-in-slot (Aziz, 2026-12-05, against Mail) the rows spring into the slot under the wheel when the finger lifts and ride back up with it when the refresh ends, never jumping",
+      "source": ["regression:30"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"],
+      "ui": ["WorkspacesPullToRefreshUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift"
+      ]
+    },
+    {
+      "id": "workspace-groups-follow-document",
+      "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
+      "source": ["pr:73210"],
+      "kit": ["CmuxMobileModelTests/SidebarArrangementTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift"
+      ]
+    },
+    {
+      "id": "feed-new-pill-lands-at-top",
+      "title": "The Feed's \"N new\" pill jumps to the very top, over tall rows too, goes only once the top holds, and never counts old events read back from disk",
+      "source": ["regression:24"],
+      "kit": ["CmuxMobileLiveTests/FeedJumpLandingTests", "CmuxMobileLiveTests/FeedReadBackPillTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStore.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedJumpTouchCatcher.swift"
+      ]
+    },
+    {
+      "id": "feed-web-bodies-bounded",
+      "title": "Math bodies hold at most 16 web views, lent by demand (on screen, near it, a list out of the window): an accessibility walk, a long scroll, a full XCTest snapshot or the chat transcript never grows them; a measured height goes in only once the list is still, keeping the reader's place, and a body's drawing replaces its text without moving the row",
+      "source": [
+        "pr:69446"
+      ],
+      "kit": [
+        "CmuxMobileLiveTests/FeedWebEngineBoundTests",
+        "CmuxMobileLiveTests/WebMarkdownSpeechTests",
+        "CmuxMobileAgentChatTests/ChatMathScrollFrameTests"
+      ],
+      "ui": [
+        "FeedWebEngineCensusUITests"
+      ],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/WebMarkdownRenderer.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/WebMarkdownSpeech.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
+      ]
+    },
+    {
+      "id": "feed-reader-stays",
+      "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
+      "source": ["regression:25"],
+      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedShiftFingerTests", "CmuxMobileLiveTests/FeedShiftDecelerationStepTests", "CmuxMobileLiveTests/FeedHeldApplyTests"],
+      "ui": ["FeedArrivalShiftUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedDecelerationJudge.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedShiftProbe.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift",
+        "cmux-next-ios/UITests/FeedArrivalShiftUITests.swift"
+      ]
+    },
+    {
+      "id": "screen-share-vnc-rules",
+      "title": "Every Screen Sharing session the phone makes (a Mac's screen, the demo desktop) carries cmux-vnc's handshake rules, so the RFB handshake does not fail with \"no VNC rules channel\"",
+      "source": ["pr:73659"],
+      "kit": [
+        "CmuxMobileScreenSharingTests/ScreenSharingVNCRulesTests",
+        "CmuxMobileScreenSharingTests/ScreenSharingViewerTests"
+      ],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/**",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/vnc.rs",
+        "Packages/Shared/CmuxVNC/Sources/CmuxVNC/Protocol/**",
+        "Packages/Shared/CmuxScreenKit/Sources/CmuxScreenKit/ScreenSession.swift"
+      ]
+    },
+    {
+      "id": "onboarding-intro-strip",
+      "title": "The onboarding intro's screenshot strip keeps its top and height when Skip leaves on the last page, and each swipe, dot and Continue shows its page",
+      "source": ["pr:73221"],
+      "kit": ["CmuxMobileOnboardingTests/IntroTourTests"],
+      "ui": ["OnboardingFirstRunUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/FirstRun.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
+        "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
+      ]
+    },
+    {
+      "id": "chief-message-shapes",
+      "title": "Chief's photos show their picture (a Cloud photo's bytes are downloaded; one that never comes shows a glyph, never a blank balloon), and a right swipe on every message row opens its reply thread, a note threaded under a message not loaded included",
+      "source": ["pr:73898"],
+      "kit": ["CmuxMobileChiefTests/ChiefCloudPhotoTests"],
+      "ui": ["ChiefMessageShapesUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefWire.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefMockBackend.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Reply.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+ReplySwipe.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Gestures.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
+        "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
+      ]
+    },
+    {
+      "id": "app-review-demo-walk",
+      "title": "App Review's demo account: every screen walked with no v1-hidden copy, the demo Mac's Chief answers, Home finishes loading, Chief asks before sending to AI and offers Report a Response",
+      "source": ["regression:28"],
+      "kit": [
+        "CmuxMobileChiefTests/ReviewDemoChiefTests",
+        "CmuxMobileChiefTests/ChiefAIConsentTests",
+        "CmuxMobileModelTests/ReviewDemoContentTests"
+      ],
+      "ui": ["ReviewerWalkUITests", "ReviewDemoUITests"],
+      "scripts": ["python3 cmux-next-ios/scripts/app_review_gate.py lint --source-root . --lane appstore"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/ReviewDemoContent.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+        "cmux-next-ios/UITests/ReviewerWalkUITests.swift",
+        "cmux-next-ios/UITests/ReviewDemoUITests.swift",
+        "cmux-next-ios/App/PrivacyInfo.xcprivacy",
+        "cmux-next-ios/NotificationContent/PrivacyInfo.xcprivacy",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/**"
+      ]
+    },
+    {
+      "id": "agent-tab-starts-from-first-message",
+      "title": "An agent tab no one sent a message in opens with only the new-chat prompt (no glyph) and the composer, never a \"hasn't started\" notice; the phone's first message starts the agent, and an older Mac answers with one line after Send",
+      "source": ["pr:74236"],
+      "kit": [
+        "CmuxMobileLiveTests/UnstartedAgentTabTests",
+        "CmuxMobileLiveTests/StartOnSendAgentSourceTests",
+        "CmuxMobileAgentChatTests/ChatEmptyStateFitTests"
+      ],
+      "ui": ["AgentChatStartOnSendUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StartOnSendAgentSource.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentStartCopy.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatEmptyStateFit.swift",
+        "cmux-next-ios/UITests/AgentChatStartOnSendUITests.swift"
+      ]
+    }
+  ]
+}

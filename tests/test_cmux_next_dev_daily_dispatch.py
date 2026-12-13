@@ -38,7 +38,9 @@ check("gh workflow run cmux-next-dev-daily.yml" in source_workflow,
       "the source handoff must dispatch the publisher workflow")
 check("name: cmux-next-dev-handoff-${{ inputs.dev_daily_sha }}" in source_workflow,
       "the source handoff must retain an exact-SHA receipt artifact")
-check('"queue_ms"' in source_workflow and '"runner_labels"' in source_workflow,
+receipt_script = (ROOT / "scripts/ci/cmux-next-dev-handoff-receipt.py").read_text()
+check("scripts/ci/cmux-next-dev-handoff-receipt.py" in source_workflow
+      and '"queue_ms"' in receipt_script and '"runner_labels"' in receipt_script,
       "the handoff receipt must include queue and runner evidence")
 handoff_job = re.search(r"^  request-cmux-next-dev-publish:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)",
                         source_workflow, re.MULTILINE | re.DOTALL)
@@ -46,7 +48,10 @@ handoff_body = handoff_job.group(1) if handoff_job else ""
 # The shared GITHUB_TOKEN budget was spent when every DEV compile finished on
 # 2026-10-26, so the handoff failed and the dispatcher published 12-46 minutes
 # later. The App token has its own budget; GITHUB_TOKEN waits through a limit.
-check("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in handoff_body
+# #63691 mints as cmux-bot when CMUX_BOT_APP_ID is set, the manaflow-glaeda-route App otherwise.
+check(("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in handoff_body
+       or "private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}"
+       in handoff_body)
       and "permission-actions: write" in handoff_body,
       "the handoff must dispatch with the manaflow-glaeda-route App token, not only the shared GITHUB_TOKEN")
 app_step = re.search(r"- name: Dispatch the exact source run to the publisher\n(.*?)\n        run:", handoff_body, re.DOTALL)
@@ -64,14 +69,17 @@ check("handoff-token" not in fallback_text,
 receipt_step = re.search(r"- name: Record source queue and handoff receipt\n(.*?)\n        run:", handoff_body, re.DOTALL)
 check(bool(receipt_step) and "continue-on-error: true" in receipt_step.group(1),
       "a refused receipt read must not stop the dispatch")
-handoff = re.search(r"^  request-cmux-next-dev-publish:\n    needs: cmux-scheme-compile\n    if: (.*)$",
+# #67751 runs the DEV Release compile as one fleet step, so the handoff also
+# needs dev-release-fleet and accepts its pass verdict in place of the Mac job.
+handoff = re.search(r"^  request-cmux-next-dev-publish:\n    needs: (?:cmux-scheme-compile|\[cmux-scheme-compile, dev-release-fleet\])\n    if: (.*)$",
                     source_workflow, re.MULTILINE)
 handoff_if = handoff.group(1) if handoff else ""
 check(handoff_if.startswith("${{ !cancelled() && "),
       "the handoff must not inherit success() over the skipped jobs upstream of the DEV compile "
       "(it was skipped on every run until 2026-10-24)")
-check("needs.cmux-scheme-compile.result == 'success'" in handoff_if,
-      "the handoff must still require the DEV Release compile to succeed")
+check("(needs.cmux-scheme-compile.result == 'success' || needs.dev-release-fleet.outputs.verdict == 'pass')" in handoff_if
+      or ("needs.cmux-scheme-compile.result == 'success'" in handoff_if and "dev-release-fleet" not in handoff_if),
+      "the handoff must still require the DEV Release compile (Mac job or fleet step) to succeed")
 check("(inputs.same_tree_sha == '' || inputs.same_tree_sha == github.sha)" in handoff_if,
       "a same-tree DEV run whose head moved must not be handed over (the publisher rejects it)")
 text = WORKFLOW.read_text()
@@ -85,10 +93,22 @@ check("run.conclusion === 'success'" in text and "run.status" in text,
 publish_text = PUBLISH_WORKFLOW.read_text()
 verify = re.search(r"^  verify:\n(.*?)(?=^  publish:\n)", publish_text, re.MULTILINE | re.DOTALL)
 verify_text = verify.group(1) if verify else ""
-check("needs: [sign, runner, sign-blacksmith]" in verify_text,
-      "DEV verify must wait for the owned-Mac placement job")
-check("needs.runner.outputs.label" in verify_text and "blacksmith-6vcpu-macos-26" in verify_text,
-      "DEV verify must prefer the picked owned Mac and retain a Blacksmith fallback")
+if "needs: [sign, runner, sign-blacksmith]" in verify_text:
+    selected_on_first_attempt = (
+        "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+        "github.run_attempt == 1 && needs.runner.outputs.label || 'cmux-mac' }}" in verify_text
+    )
+    overflow_after_picker = (
+        "needs.runner.outputs.label" in verify_text
+        and "vars.CI_OVERFLOW_MAC || 'cmux-mac'" in verify_text
+    )
+    check(selected_on_first_attempt or overflow_after_picker,
+          "DEV verify must use the selected Mac with the cmux-mac fallback")
+else:
+    check("needs: [sign, sign-blacksmith]" in verify_text and "needs.runner" not in verify_text,
+          "DEV verify must wait for both sign jobs with controller placement")
+    check("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}" in verify_text,
+          "DEV verify must run on the controller's owned Mac label")
 check("workflow_run:" not in publish_text,
       "the publisher must be dispatch-only; unrelated cmux-next completions are not DEV artifacts")
 check("SOURCE_RUN_ID: ${{ inputs.source_run_id }}" in publish_text,
@@ -148,7 +168,7 @@ def run(source_runs, jobs, publish_runs=()):
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS.replace("SCRIPT", script_body()))
         result = subprocess.run(["node", str(Path(tmp) / "run.js"), str(Path(tmp) / "fixture.json")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if result.returncode != 0:
         failures.append(f"the script failed:\n{result.stderr}")
         return []
@@ -159,38 +179,39 @@ def published(calls):
     return [c[2]["source_run_id"] for c in calls if c[0] == "dispatch" and c[1] == "cmux-next-dev-daily.yml"]
 
 
-if not shutil.which("node"):
-    sys.exit("FAIL: node is required")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if not shutil.which("node"):
+        sys.exit("FAIL: node is required")
 
-# The 2026-10-14 case: the newest finished run failed before its app compile;
-# the older one built the app. The older one is published.
-calls = run([dev_run(2, "b" * 40, "failure"), dev_run(1, "a" * 40, "success")],
-            {2: app_job("skipped"), 1: app_job("success")})
-check(published(calls) == ["1"], f"the newest run with an app must be published, got {published(calls)}")
+    # The 2026-10-14 case: the newest finished run failed before its app compile;
+    # the older one built the app. The older one is published.
+    calls = run([dev_run(2, "b" * 40, "failure"), dev_run(1, "a" * 40, "success")],
+                {2: app_job("skipped"), 1: app_job("success")})
+    check(published(calls) == ["1"], f"the newest run with an app must be published, got {published(calls)}")
 
-# A run whose app compile passed but whose other checks are red still ships.
-calls = run([dev_run(3, "c" * 40, "failure")], {3: app_job("success")})
-check(published(calls) == ["3"], f"an unrelated red must not hold back a built app, got {published(calls)}")
+    # A run whose app compile passed but whose other checks are red still ships.
+    calls = run([dev_run(3, "c" * 40, "failure")], {3: app_job("success")})
+    check(published(calls) == ["3"], f"an unrelated red must not hold back a built app, got {published(calls)}")
 
-# Once the newest app is handed over, an older one is never published after it.
-calls = run([dev_run(5, "e" * 40, "success"), dev_run(4, "d" * 40, "success")],
-            {5: app_job("success"), 4: app_job("success")},
-            [{"name": "x", "display_title": "cmux NEXT DEV daily · publish 5", "status": "completed", "conclusion": "success"}])
-check(published(calls) == [], f"a handled newest app must stop the search, got {published(calls)}")
+    # Once the newest app is handed over, an older one is never published after it.
+    calls = run([dev_run(5, "e" * 40, "success"), dev_run(4, "d" * 40, "success")],
+                {5: app_job("success"), 4: app_job("success")},
+                [{"name": "x", "display_title": "cmux NEXT DEV daily · publish 5", "status": "completed", "conclusion": "success"}])
+    check(published(calls) == [], f"a handled newest app must stop the search, got {published(calls)}")
 
-# A skipped publisher workflow_run is not a handoff receipt. Retry publication
-# rather than treating the skipped run as already handled.
-calls = run([dev_run(8, "8" * 40, "success")], {8: app_job("success")},
-            [{"name": "x", "display_title": "cmux NEXT DEV daily · publish 8",
-              "status": "completed", "conclusion": "skipped"}])
-check(published(calls) == ["8"], f"a skipped publisher must be retried, got {published(calls)}")
+    # A skipped publisher workflow_run is not a handoff receipt. Retry publication
+    # rather than treating the skipped run as already handled.
+    calls = run([dev_run(8, "8" * 40, "success")], {8: app_job("success")},
+                [{"name": "x", "display_title": "cmux NEXT DEV daily · publish 8",
+                  "status": "completed", "conclusion": "skipped"}])
+    check(published(calls) == ["8"], f"a skipped publisher must be retried, got {published(calls)}")
 
-# No finished run has an app: nothing is published.
-calls = run([dev_run(7, "7" * 40, "failure"), dev_run(6, "6" * 40, "failure")],
-            {7: app_job("failure"), 6: app_job("skipped")})
-check(published(calls) == [], f"runs without an app must not be published, got {published(calls)}")
+    # No finished run has an app: nothing is published.
+    calls = run([dev_run(7, "7" * 40, "failure"), dev_run(6, "6" * 40, "failure")],
+                {7: app_job("failure"), 6: app_job("skipped")})
+    check(published(calls) == [], f"runs without an app must not be published, got {published(calls)}")
 
-if failures:
-    print("FAIL: cmux NEXT DEV daily dispatcher\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: cmux NEXT DEV daily dispatcher hands over the newest run with an app")
+    if failures:
+        print("FAIL: cmux NEXT DEV daily dispatcher\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: cmux NEXT DEV daily dispatcher hands over the newest run with an app")

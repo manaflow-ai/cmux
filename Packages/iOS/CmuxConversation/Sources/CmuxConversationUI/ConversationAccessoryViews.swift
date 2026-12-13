@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxSpinner
 import CoreImage
 import UIKit
 
@@ -131,14 +132,6 @@ enum TapbackGlyph {
         }
     }
 
-    nonisolated private static let chatKit: Bundle? = {
-        var path = "/System/Library/PrivateFrameworks/ChatKit.framework"
-        #if targetEnvironment(simulator)
-        if let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] { path = root + path }
-        #endif
-        return Bundle(path: path)
-    }()
-
     /// ChatKit's HA HA comes per script; Japanese gets its own, others English.
     nonisolated private static var hahaVariant: String {
         let language = Locale.preferredLanguages.first.map { Locale(identifier: $0).language.languageCode?.identifier ?? "" } ?? ""
@@ -170,7 +163,7 @@ enum TapbackGlyph {
     }
 
     nonisolated static func chatKitImage(for reaction: ConversationReaction) -> UIImage? {
-        guard let chatKit, let name = chatKitImageName(for: reaction) else { return nil }
+        guard let chatKit = ConversationSystemArt.bundle, let name = chatKitImageName(for: reaction) else { return nil }
         return UIImage(named: name, in: chatKit, compatibleWith: nil)
     }
 
@@ -181,12 +174,40 @@ enum TapbackGlyph {
     /// their luminance. The matrices are ChatKit's, read from the layer.
     static func badgeView(for reaction: ConversationReaction, size: CGFloat, selected: Bool = false) -> UIView {
         if let image = chatKitImage(for: reaction) {
-            let view = UIImageView(image: selected ? (selectedImage(for: reaction, base: image) ?? image) : image)
+            let view = UIImageView(image: image)
             view.contentMode = .scaleAspectFit
+            guard selected else { return view }
+            if !rendersAway {
+                view.image = selectedImage(for: reaction, base: image) ?? image
+            } else if let name = chatKitImageName(for: reaction), let ready = selectedCache.image(name) {
+                view.image = ready
+            } else {
+                // Not made yet (the warm-up is still at it, or never ran): the plain art now, the
+                // recolored art once it is made away from the main thread.
+                Task { @MainActor [weak view] in
+                    let made = await Task.detached(priority: .userInitiated) { selectedImage(for: reaction, base: image) }.value
+                    if let made { view?.image = made }
+                }
+            }
             return view
         }
         return view(for: reaction, size: size)
     }
+
+    /// `devswitch.chief.tapbackRender` at `async` (read once a launch; a DEBUG launch forces it with
+    /// `CMUX_MOBILE_REST_FIX=tapback` or `all`): a badge of my own tapback never recolors its art
+    /// on the main thread, and never waits there for the warm-up's Core Image context. The first
+    /// conversation's cells are configured as it opens, before the warm-up it starts has made
+    /// anything: the first cell with my tapback made the context itself, or waited at the cache's
+    /// lock for the warm-up to make it (2026-12-11, a launch: a 1,188 ms hold of the main thread,
+    /// 672 ms of it running).
+    nonisolated static let rendersAway: Bool = {
+        #if DEBUG
+        let forced = (ProcessInfo.processInfo.environment["CMUX_MOBILE_REST_FIX"] ?? "").split(separator: ",")
+        if forced.contains("tapback") || forced.contains("all") { return true }
+        #endif
+        return UserDefaults.standard.string(forKey: "devswitch.chief.tapbackRender") == "async"
+    }()
 
     /// CAFilter `colorMatrix` rows (r, g, b, a, bias) on a selected tapback,
     /// iOS 27.0 Messages.
@@ -207,6 +228,9 @@ enum TapbackGlyph {
     /// ~20 ms, which a row with my tapback paid in the frame it scrolled in).
     private final class SelectedCache: @unchecked Sendable {
         private let lock = NSLock()
+        /// The context's own lock when badges render away from the main thread (`rendersAway`):
+        /// making it takes long, and a badge looking an image up must not wait behind that.
+        private let contextLock = NSLock()
         private var images: [String: UIImage] = [:]
         private var context: CIContext?
 
@@ -220,7 +244,7 @@ enum TapbackGlyph {
 
         /// One Core Image context for every recoloring.
         func renderContext() -> CIContext {
-            lock.withLock {
+            (TapbackGlyph.rendersAway ? contextLock : lock).withLock {
                 if let context { return context }
                 let created = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
                 context = created
@@ -445,6 +469,10 @@ final class TypingIndicatorView: UIView {
     private let dotsContainer = CALayer()
     private let replicator = CAReplicatorLayer()
     private let dot = CALayer()
+    /// The agent-thinking role's style when its DEV switch (`ui.spinner.thinking`) picks another than
+    /// the dots: drawn in the bubble in their place. Nil for the dots, Messages' own.
+    private let spinner: CmuxSpinnerView? = CmuxSpinnerStyle.current(for: .thinking) == .dots
+        ? nil : CmuxSpinnerView(side: 20, role: .thinking)
 
     static let bubbleSize = CGSize(width: 57.5, height: 35)
     // Circle frames relative to the bubble's origin (CKTypingIndicatorPunchOutLayer).
@@ -478,6 +506,11 @@ final class TypingIndicatorView: UIView {
         replicator.addSublayer(dot)
         dotsContainer.addSublayer(replicator)
         bubble.layer.addSublayer(dotsContainer)
+        if let spinner {
+            replicator.isHidden = true
+            spinner.hidesWhenStopped = false
+            bubble.addSubview(spinner)
+        }
         updateColors()
     }
 
@@ -504,6 +537,7 @@ final class TypingIndicatorView: UIView {
         let dotsWidth = Self.dotDiameter + 2 * Self.dotSpacing
         replicator.frame = CGRect(x: (Self.bubbleSize.width - dotsWidth) / 2, y: (Self.bubbleSize.height - Self.dotDiameter) / 2, width: dotsWidth, height: Self.dotDiameter)
         CATransaction.commit()
+        spinner?.frame = CGRect(x: (Self.bubbleSize.width - 20) / 2, y: (Self.bubbleSize.height - 20) / 2, width: 20, height: 20)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -513,6 +547,7 @@ final class TypingIndicatorView: UIView {
 
     private func updateColors() {
         dot.backgroundColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
+        spinner?.color = .secondaryLabel
     }
 
     override func didMoveToWindow() {
@@ -536,6 +571,7 @@ final class TypingIndicatorView: UIView {
     /// Starts the dots and the breathing pulse; idempotent (cells call it on
     /// every configure, and batch updates strip layer animations).
     func startAnimating() {
+        spinner?.startAnimating()
         if dot.animation(forKey: "dot") == nil {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -632,6 +668,7 @@ final class TypingIndicatorView: UIView {
     }
 
     func stopAnimating() {
+        spinner?.stopAnimating()
         dot.removeAllAnimations()
         for part in parts { part.view.layer.removeAllAnimations() }
     }

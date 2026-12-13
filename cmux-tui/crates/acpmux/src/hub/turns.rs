@@ -1,42 +1,31 @@
 //! Part of `Hub`; see `hub/mod.rs`.
 
+use super::auto_resume::RefusedRules;
 use super::exit_reason::explains_exit;
+use super::inbox::Route;
+use super::transcript::REPLAY_CHARS;
 use super::*;
+use crate::close_why::{CloseActor, CloseRecord, CloseWhy};
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use super::message_events::{
     embed_message_context, ensure_message_provenance, keep_message, message_context,
     name_kept_message, name_message, record_message_context,
 };
 
-/// What the agent of `session` is sent for `blocks`: model-sized copies of its large images
-/// (`model_copies.rs`), then [`acp_prompt_blocks`]. No copy is made, or kept, for a turn a remote
-/// device controls: it is read from this machine's disk as the prompt's sender, who was local.
-pub(super) async fn agent_blocks(
-    hub: &Hub,
-    session: &Session,
-    blocks: &[Value],
-) -> Result<Vec<Value>, RpcError> {
-    let web = || session.turn().is_some_and(|t| t.control == Control::Web);
-    if web() {
-        return acp_prompt_blocks(session, blocks);
-    }
-    let family = session.meta().family;
-    let copied = crate::model_copies::add(&session.id, family.as_deref(), blocks).await;
-    // Tests only: a Stop or a remote device comes while the copies are made.
-    #[cfg(test)]
-    {
-        let seam = hub.copy_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some((arrived, release)) = seam {
-            let _ = arrived.send(());
-            let _ = release.await;
-        }
-    }
-    #[cfg(not(test))]
-    let _ = hub;
-    acp_prompt_blocks(session, if web() { blocks } else { &copied })
-}
+mod acceptance;
+mod agent_blocks;
+mod close;
+mod controls;
+mod finish;
+mod prompt_blocks;
+mod prompt_entry;
+mod run_prompt;
+
+pub(super) use acceptance::release_acceptance;
+use acceptance::*;
+pub(super) use agent_blocks::agent_blocks;
+pub(super) use prompt_blocks::{acp_prompt_blocks, remove_pdf_attachments};
 
 /// A prompt not written to its agent: a Stop came while its model-sized copies were made, or
 /// while its agent started.
@@ -55,400 +44,11 @@ fn stopped_answer() -> Value {
     json!({"stopReason": "cancelled"})
 }
 
-/// The project's folder of PDFs saved for agents, `<cwd>/.cmux/attachments` (it holds one folder
-/// per chat and a `.gitignore`).
-fn pdf_attachments_root(cwd: &Path) -> PathBuf {
-    cwd.join(".cmux").join("attachments")
-}
-
-/// Session `id`'s folder of PDFs under `root` (`<cwd>/.cmux/attachments`); none for an id that is
-/// not one plain path component.
-fn pdf_attachments_dir(root: &Path, id: &str) -> Option<PathBuf> {
-    let plain =
-        !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    plain.then(|| root.join(id))
-}
-
-/// Deletes the PDFs session `id` saved in its project (`acp_prompt_blocks`): the chat was
-/// deleted. They were never removed, so every PDF sent to a deleted chat stayed in the project.
-/// Never follows a symlink (`remove_dir_all` removes the link). Blocking: run it off the runtime.
-pub(super) fn remove_pdf_attachments(cwd: &Path, id: &str) {
-    let Some(dir) = pdf_attachments_dir(&pdf_attachments_root(cwd), id) else {
-        return;
-    };
-    match crate::home_fs::remove_dir_all(&dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::warn!(session = id, "PDF attachments not deleted: {e}"),
-    }
-}
-
-/// ACP v1 does not define a `document` content block. Claude's translator can
-/// turn our internal document block into Anthropic's native document. Strict
-/// ACP adapters (including Codex) instead get a stable workspace file and a
-/// resource link, plus a short note telling the agent where to open it.
-pub(super) fn acp_prompt_blocks(
-    session: &Session,
-    blocks: &[Value],
-) -> Result<Vec<Value>, RpcError> {
-    let is_claude = session.meta().family.as_deref() == Some("claude");
-    let mut out = Vec::with_capacity(blocks.len());
-    for block in blocks {
-        if block.get("type").and_then(Value::as_str) != Some("document") || is_claude {
-            out.push(block.clone());
-            continue;
-        }
-        let name = block.get("name").and_then(Value::as_str).unwrap_or("document.pdf");
-        let safe_name: String = name
-            .chars()
-            .map(
-                |c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' },
-            )
-            .collect();
-        let safe_name = if safe_name.is_empty() { "document.pdf" } else { &safe_name };
-        let root = pdf_attachments_root(&session.meta().cwd);
-        // The chat's own folder, so deleting the chat deletes its PDFs (`remove_pdf_attachments`).
-        let dir = pdf_attachments_dir(&root, &session.id).ok_or_else(|| {
-            RpcError::internal("cannot create PDF attachment directory: bad session id")
-        })?;
-        crate::home_fs::create_dirs(&dir).map_err(|e| {
-            RpcError::internal(format!("cannot create PDF attachment directory: {e}"))
-        })?;
-        // The folder sits in the user's project; keep it out of their commits.
-        let ignore = root.join(".gitignore");
-        if !ignore.exists() {
-            let _ = crate::home_fs::write(&ignore, "*\n");
-        }
-        let path = dir.join(format!("{}-{safe_name}", uuid::Uuid::now_v7()));
-        let encoded = block.get("data").and_then(Value::as_str).unwrap_or("");
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|e| RpcError::invalid_params(format!("invalid PDF attachment: {e}")))?;
-        crate::home_fs::write(&path, bytes)
-            .map_err(|e| RpcError::internal(format!("cannot save PDF attachment: {e}")))?;
-        let uri = file_uri(&path);
-        out.push(json!({
-            "type": "text",
-            "text": format!("PDF attachment saved at {}; open it with your tools.", path.display())
-        }));
-        out.push(json!({
-            "type": "resource_link",
-            "uri": uri,
-            "name": name,
-            "mimeType": "application/pdf"
-        }));
-    }
-    Ok(out)
-}
-
-/// The turn a pending run of `prompt_id` was given on `session`, and whether it still waits in
-/// the queue: the queued prompt's, or the running turn's. None while that run has not been
-/// accepted (its agent still starts, a check still runs, also one after its turn shows: a
-/// Cloud turn's claim can still refuse it), or between its leaving the queue and its turn's
-/// start.
-fn pending_turn(session: &Session, prompt_id: &str) -> Option<(String, bool)> {
-    let queued = {
-        let queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        queue.iter().find(|q| q.prompt_id == prompt_id).map(|q| (q.turn_id.clone(), true))
-    };
-    queued.or_else(|| {
-        let turn = session.turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        turn.as_ref()
-            .filter(|t| t.prompt_id == prompt_id && t.accepted)
-            .map(|t| (t.turn_id.clone(), false))
-    })
-}
-
-/// A `file://` URI for the saved file, percent-encoded so a project folder with
-/// spaces or non-ASCII letters still names a valid link (and a Windows path
-/// gets its drive form).
-fn file_uri(path: &std::path::Path) -> String {
-    reqwest::Url::from_file_path(path)
-        .map(String::from)
-        .unwrap_or_else(|()| format!("file://{}", path.display()))
-}
-
 impl Hub {
     // --------------------------------------------------------------- turns
 
-    /// Run one prompt turn. Waits for any running turn unless `steer` is set
-    /// and the agent supports steering. Returns the agent's prompt response.
-    pub async fn prompt(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        blocks: Vec<Value>,
-        client: &str,
-        steer: bool,
-    ) -> Result<Value, RpcError> {
-        self.prompt_with(session, blocks, client, steer, PromptOptions::default()).await
-    }
-
-    /// `prompt` with a client prompt id and an acceptance callback. The
-    /// response gains `_meta.acpmux {promptId, turnId, turnSeq}` next to the
-    /// agent's own `_meta`.
-    ///
-    /// A client prompt id is run once: the same id again (a resend after the
-    /// connection closed) answers with the first run's outcome, marked
-    /// `_meta.acpmux.duplicate`, waiting for it when it is still running.
-    pub async fn prompt_with(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        blocks: Vec<Value>,
-        client: &str,
-        steer: bool,
-        mut opts: PromptOptions,
-    ) -> Result<Value, RpcError> {
-        // A deferred start reads the queues after its ready line: a new prompt waits for its
-        // chat's, so it never runs ahead of a prompt queued under the previous daemon, nor ahead
-        // of a turn adoption recovers.
-        // Read this log now, ahead of queued background loads, while keeping the prompt
-        // behind adoption's recovered turn below.
-        self.session_log(session).await;
-        self.wait_adopted(session).await;
-        // A watched Claude chat whose app still runs it takes the prompt into that app (`bridge.rs`).
-        if let Some(answer) = self.bridged_prompt(session, &blocks, client, &mut opts).await {
-            return answer;
-        }
-        // A prompt the daemon sends for a session (a workflow's step, its nudge) names that
-        // session: with no provenance its record would read as the person's own.
-        if opts.provenance.is_none()
-            && let Some(agent) = opts.agent.as_deref()
-        {
-            opts.provenance = Some(match self.resolve(agent).ok().filter(|s| s.id == agent) {
-                Some(from) => crate::prompt_provenance::session_message(
-                    &from.id,
-                    &self.session_name(&from.id),
-                    &session.id,
-                ),
-                None => crate::prompt_provenance::named_sender(agent, &session.id),
-            });
-        }
-        self.pair_logs(opts.provenance.as_ref()).await;
-        // Opt-in usage patterns: a prompt (or steer) on this harness; never its text.
-        if cmux_usage_patterns::enabled() {
-            let harness = session.meta.lock().unwrap_or_else(|e| e.into_inner()).harness.clone();
-            cmux_usage_patterns::count(
-                if steer { "agent-steer" } else { "agent-prompt" },
-                &harness,
-            );
-        }
-        // A person's own prompt is the person asking for the chat: what a daemon start held in
-        // its protected folder goes on, ahead of this prompt (`protected_hold.rs`). Not the
-        // owner's terminal send, which no connection proved (`PromptOptions::unproven_owner`).
-        if opts.agent.is_none()
-            && opts.provenance.is_none()
-            && opts.after_turn.is_none()
-            && !opts.unproven_owner
-        {
-            self.release_protected_hold(session);
-        }
-        let Some(prompt_id) = opts.prompt_id.clone() else {
-            // `session/prompt` accepts prompts without a client id.  They still need a
-            // durable message id when they came from another session, so wrap the
-            // acceptance callback with a generated id without adding a prompt ledger
-            // entry (the ledger is only for client-supplied idempotency keys).
-            let generated_id = uuid::Uuid::now_v7().to_string();
-            opts.prompt_id = Some(generated_id.clone());
-            if let Some(text) = opts.coach.take() {
-                self.coach_prompt(session, &generated_id, &text);
-            }
-            ensure_message_provenance(&mut opts, &session.id);
-            let message = message_context(self, session, &blocks, &opts, &generated_id);
-            embed_message_context(&mut opts, message.as_ref(), &session.id);
-            let target_id = session.id.clone();
-            let hub = self.clone();
-            let prior = opts.on_accepted.take();
-            opts.on_accepted = Some(Box::new(move |mut v| {
-                if let Some(message) = message.as_ref() {
-                    record_message_context(&hub, &target_id, message);
-                    name_message(&mut v, message);
-                }
-                if let Some(prior) = prior {
-                    prior(v);
-                }
-            }));
-            return self.prompt_unless_held(session, blocks, client, steer, opts).await;
-        };
-        let duplicate = |v: Value| {
-            let mut answer = json!({"sessionId": session.id, "promptId": prompt_id, "duplicate": true, "queued": false, "turnId": v.pointer("/_meta/acpmux/turnId")});
-            name_kept_message(&mut answer, session, &prompt_id);
-            answer
-        };
-        let seen = {
-            let mut ledger = session.prompts.lock().unwrap();
-            match ledger.iter().find(|(id, _)| *id == prompt_id) {
-                Some((_, outcome)) => Err(outcome.subscribe()),
-                None => {
-                    let outcome = Arc::new(tokio::sync::watch::channel(None).0);
-                    ledger.push_back((prompt_id.clone(), outcome.clone()));
-                    Ok(outcome)
-                }
-            }
-        };
-        let outcome = match seen {
-            Err(mut first) => {
-                if let Some(f) = opts.on_accepted.take() {
-                    // The first run's turn, once it has one (queued or running): the sender of
-                    // this copy then knows the prompt was taken. With none yet, the first run
-                    // may still be held or refused, and only its answer says.
-                    let (turn, queued) = pending_turn(session, &prompt_id).unzip();
-                    let mut notice = duplicate(json!({"_meta": {"acpmux": {"turnId": turn}}}));
-                    if queued == Some(true) {
-                        notice.set("queued", json!(true));
-                    }
-                    f(notice);
-                }
-                let result = first
-                    .wait_for(Option::is_some)
-                    .await
-                    .map_err(|_| RpcError::internal("the first run of this prompt was dropped"))?
-                    .clone()
-                    .expect("waited for an outcome");
-                return result.map(|mut v| {
-                    merge_mux_meta(&mut v, json!({"duplicate": true}));
-                    v
-                });
-            }
-            Ok(outcome) => outcome,
-        };
-        // A client's resend of this id was answered above: the coach counts the prompt once.
-        if let Some(text) = opts.coach.take() {
-            self.coach_prompt(session, &prompt_id, &text);
-        }
-        // A resent inbox message answers as its notice did, a failure as the same error.
-        if opts.resend
-            && let Some(answer) = self.logged_inbox_answer(session, &prompt_id)
-        {
-            if let Some(f) = opts.on_accepted.take() {
-                f(duplicate(answer.clone().unwrap_or(Value::Null)));
-            }
-            let mut ledger = session.prompts.lock().unwrap();
-            outcome.send_replace(Some(answer.clone()));
-            prompt_ledger::prune(&mut ledger);
-            return answer;
-        }
-        if opts.resend
-            && let Some(logged) = self.logged_prompt_past_inbox(session, &prompt_id)
-        {
-            if let Some(f) = opts.on_accepted.take() {
-                let value = match &logged {
-                    Ok(value) => value.clone(),
-                    Err(error) => json!({"_meta": {"acpmux": {
-                        "turnId": error.data.as_ref().and_then(|d| d.get("turnId"))
-                    }}}),
-                };
-                f(duplicate(value));
-            }
-            let mut ledger = session.prompts.lock().unwrap();
-            outcome.send_replace(Some(logged.clone()));
-            prompt_ledger::prune(&mut ledger);
-            return logged;
-        }
-        // Message events are acknowledged at the same point as the prompt. This covers direct
-        // sends and automatic lane reports, both of which can call `prompt_with` without passing
-        // through the RPC request handler. A duplicate or a refused prompt never records a new
-        // event.
-        ensure_message_provenance(&mut opts, &session.id);
-        let message = message_context(self, session, &blocks, &opts, &prompt_id);
-        embed_message_context(&mut opts, message.as_ref(), &session.id);
-        // Remember the outcome only for a prompt that reached the session:
-        // one refused before that (no agent, a bad session) may be sent again.
-        let accepted = Arc::new(AtomicBool::new(false));
-        if let Some(f) = opts.on_accepted.take() {
-            let accepted = accepted.clone();
-            let hub = self.clone();
-            let target_id = session.id.clone();
-            let (kept_in, kept_id) = (session.clone(), prompt_id.clone());
-            opts.on_accepted = Some(Box::new(move |mut v| {
-                accepted.store(true, Ordering::SeqCst);
-                if let Some(message) = message.as_ref() {
-                    record_message_context(&hub, &target_id, message);
-                    keep_message(&kept_in, &kept_id, message);
-                    name_message(&mut v, message);
-                }
-                f(v);
-            }));
-        } else {
-            let accepted = accepted.clone();
-            let hub = self.clone();
-            let target_id = session.id.clone();
-            let (kept_in, kept_id) = (session.clone(), prompt_id.clone());
-            opts.on_accepted = Some(Box::new(move |_| {
-                accepted.store(true, Ordering::SeqCst);
-                if let Some(message) = message.as_ref() {
-                    record_message_context(&hub, &target_id, message);
-                    keep_message(&kept_in, &kept_id, message);
-                }
-            }));
-        }
-        let result = self.prompt_unless_held(session, blocks, client, steer, opts).await;
-        let mut ledger = session.prompts.lock().unwrap();
-        if !accepted.load(Ordering::SeqCst) {
-            ledger.retain(|(id, _)| *id != prompt_id);
-        }
-        outcome.send_replace(Some(result.clone()));
-        prompt_ledger::prune(&mut ledger);
-        result
-    }
-
-    pub(super) async fn run_prompt(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        blocks: Vec<Value>,
-        client: &str,
-        steer: bool,
-        opts: PromptOptions,
-    ) -> Result<Value, RpcError> {
-        // The agent messages that go in with this one (`digest.rs`) answer with its answer, or
-        // wait again when it failed.
-        let joined = super::digest::DigestTurn::default();
-        // On the heap: a prompt's whole turn is a large future, and a caller that awaits it in
-        // place (a test, `steer_queued`'s steer that falls back to a turn) would hold it on its
-        // stack; debug builds overflowed a 2 MB test thread with it.
-        let result =
-            Box::pin(self.run_prompt_joined(session, blocks, client, steer, opts, &joined)).await;
-        // `finish_turn` put them back already when the turn itself failed, and a turn that never
-        // reached its agent put them back unheld (`fail_unstarted_turn`); this is any other way.
-        if result.is_err() {
-            self.requeue_joined(session, &joined, true);
-        }
-        joined.answer.send_replace(Some(result.clone()));
-        result
-    }
-
-    async fn finish_cloud_execution(
-        cloud_exec: &mut Option<(
-            crate::cloud_rewind::CloudTurnClient,
-            crate::cloud_rewind::TurnScope,
-        )>,
-        session: &Session,
-        turn_id: &str,
-    ) {
-        if let Some((cloud, scope)) = cloud_exec.take() {
-            let session_id = session.id.clone();
-            let turn_id = turn_id.to_owned();
-            tokio::spawn(async move {
-                let mut delay = Duration::from_millis(100);
-                let mut attempts = 0u64;
-                loop {
-                    match cloud.finish_execution(&scope).await {
-                        Ok(_) => break,
-                        Err(error) => {
-                            attempts += 1;
-                            if attempts == 1 || attempts.is_power_of_two() {
-                                tracing::warn!(session = %session_id, turn = %turn_id, attempts, "cloud turn finish pending: {error}");
-                            }
-                            tokio::time::sleep(delay).await;
-                            delay = (delay * 2).min(Duration::from_secs(30));
-                        }
-                    }
-                }
-            });
-        }
-    }
-
-    async fn run_prompt_joined(
+    #[allow(clippy::too_many_arguments)]
+    async fn run_prompt_admitted(
         self: &Arc<Self>,
         session: &Arc<Session>,
         blocks: Vec<Value>,
@@ -456,17 +56,33 @@ impl Hub {
         steer: bool,
         mut opts: PromptOptions,
         joined: &super::digest::DigestTurn,
+        admission: &super::prompt_admission::Admission,
     ) -> Result<Value, RpcError> {
+        // Admission (`prompt_admission.rs`) orders each prompt's setup: resolving an upload can
+        // block in a worker, and a later prompt must not claim the chat before the earlier one
+        // queues. It is let go on accept (a queued one inside `queue_slot`, where it waits out
+        // the turn ahead: held that long, the next could not queue), else after `queue_slot`.
+        crate::gauges::prompt_leg(|l| &l.to_admitted);
+        let admitted = || admission.release();
+        #[cfg(test)]
+        {
+            let seam = self.prompt_admission_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some((arrived, release)) = seam {
+                let _ = arrived.send(());
+                let _ = release.await;
+            }
+        }
         // Stop can arrive during dispatch setup, before session.turn is installed. Keep
         // that epoch through the write checks instead of sampling it after startup.
         let mut cancels = session.cancels.load(Ordering::SeqCst);
-        let prompt_id = opts.prompt_id.unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+        let prompt_id = opts.prompt_id.take().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
         // A held agent message released, or a queued one sent now, may still name its uploads.
         let mut blocks = blocks;
         let web = opts.control == Control::Web;
         // Capture this before guard validation: a stop racing the final setup fence must
         // still prevent the prompt from starting.
         let stops = session.stops.load(Ordering::SeqCst);
+        admission.enter("uploads");
         crate::prompt_uploads::resolve_off_runtime(&session.id, web, &mut blocks).await?;
         if let Some(guard) = opts.race_guard.as_ref() {
             guard()?;
@@ -475,23 +91,17 @@ impl Hub {
         let control = opts.control;
         let trust_gate = opts.trust_gate;
         let no_queue = opts.no_queue;
-        let cloud_turn = opts.cloud_turn.clone();
-        if let Some(envelope) = cloud_turn.as_ref() {
-            if envelope.purpose != "execute"
-                || envelope.session != session.id
-                || envelope.turn != prompt_id
-            {
-                return Err(RpcError::invalid_params("cloud execution does not match this prompt"));
+        // A held chat keeps what is not the person's in its inbox, with no turn
+        // (`session_hold.rs`); else the surge may hold it.
+        let held = match self.hold_for_session_hold(session, &prompt_id, client, &blocks, &opts)? {
+            Some(receipt) => Some(receipt),
+            None => self.hold_surge_message(session, &prompt_id, client, &blocks, &opts)?,
+        };
+        if let Some(receipt) = held {
+            if let Some(accept) = opts.on_accepted.take() {
+                accept(receipt.clone());
             }
-            session
-                .validate_prepared(
-                    &prompt_id,
-                    &envelope.turn,
-                    envelope.generation,
-                    &envelope.attempt_id,
-                    None,
-                )
-                .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+            return Ok(json!({"stopReason":"end_turn","_meta":{"acpmux":receipt}}));
         }
         let mut on_accepted = self.with_host_pressure(opts.on_accepted);
         // The prompts this one replaced (`supersede.rs`), named in its acceptance: set where it
@@ -500,17 +110,32 @@ impl Hub {
         let replaced = std::sync::OnceLock::<Vec<String>>::new();
         // Another agent's message queued as the running turn crosses its cap still gets the
         // turn its notice (`turn_cap.rs`): the timer may have looked at the queue just before.
-        // An FYI asks for none.
-        let fyi = opts.class == Some(crate::prompt_class::PromptClass::Fyi);
+        // An unclassified notice is informational by default, so use its effective class for
+        // cap checks and routing before any path can treat it as a result.
+        let notice = super::inbox::is_notice(opts.provenance.as_ref());
+        let notice_class = notice.then_some(crate::prompt_class::PromptClass::Fyi);
+        let effective_class = opts.class.or(notice_class);
+        let fyi = effective_class == Some(crate::prompt_class::PromptClass::Fyi);
         let from_agent =
             super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref()).is_some()
                 && !opts.send_now;
         let race_guard = opts.race_guard.clone();
+        // The name the target was given (`session_handle.rs`), in its acceptance, so the
+        // sender's "Sent to" line names it as people do.
+        let given =
+            session.read_meta(|m| m.handle.clone()).filter(|h| crate::session_handle::valid(h));
         let mut accept = |mut v: Value| {
+            admission.commit();
+            admitted();
             if let Some(race_guard) = race_guard.as_ref()
                 && let Err(error) = race_guard()
             {
                 v = json!({"raceCancelled": true, "error": error.message});
+            }
+            if let (Some(given), Some(obj)) = (given.as_ref(), v.as_object_mut())
+                && obj.contains_key("sessionId")
+            {
+                obj.entry("displayName").or_insert_with(|| json!(given));
             }
             if let Some(f) = on_accepted.take() {
                 if supersede.is_some() {
@@ -523,36 +148,26 @@ impl Hub {
                 }
             }
         };
-        // A prompt that cannot reach any agent (none running, and its folder or harness is gone)
-        // is refused before it is recorded (`cold_prompt_check`, after steer-only's refusal).
-        let live = match session.child.lock().await.as_ref() {
-            Some(child) => child.is_alive().await,
-            None => false,
-        };
-        let text = prompt_text(&blocks);
-        let running = session.turn();
-        // Another agent's message to a turn past its cap waits for the next turn (`turn_cap.rs`).
-        let capped = running.is_some()
-            && !opts.send_now
-            && self.turn_cap_holds(session, opts.provenance.as_ref(), opts.agent.as_deref(), fyi);
-        // Another agent's message goes into the chat's inbox, never a turn or a steer of its own
-        // (`inbox.rs`). Boxed, out of this future.
+        // Another agent's message goes to the inbox, not its own turn or steer
+        // (`inbox.rs`), even under startup's lock.
         let route = self.inbox_route(
             session,
             &prompt_id,
             &blocks,
             control,
             opts.send_now,
-            opts.class,
+            effective_class,
             opts.provenance.as_ref(),
             opts.agent.as_deref(),
             opts.inbox,
         );
-        // Held until this prompt ends: its turn, or its refusal (`inbox.rs`).
+        // Held until this prompt's turn or refusal ends (`inbox.rs`).
         let first_work = match route {
-            super::inbox::Route::First(first) => Some(first),
-            super::inbox::Route::Plain => None,
-            super::inbox::Route::Inbox(agent, class) => {
+            Route::First(first) => Some(first),
+            Route::Plain => None,
+            Route::Inbox(agent, class, given) => {
+                admission.enter("inbox");
+                // The inbox's callback commits this delivery after its journal write.
                 return Box::pin(self.inbox_accept(
                     session,
                     &blocks,
@@ -560,7 +175,9 @@ impl Hub {
                     &prompt_id,
                     &agent,
                     class,
+                    given,
                     opts.thread.as_deref(),
+                    opts.supersede.as_deref(),
                     opts.provenance.as_ref(),
                     opts.human_authenticated,
                     opts.wake_or_fail,
@@ -581,16 +198,28 @@ impl Hub {
         if first_work.is_some() {
             let seam = self.first_work_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let Some((arrived, release)) = seam {
+                // Queue admission is let go first: held, it alone would keep every other prompt
+                // out while this one waits, and `first_work_tests.rs` checks that the first
+                // work's own hold (`inbox.rs`) keeps notices and the delegator right without it.
+                admitted();
                 let _ = arrived.send(());
                 let _ = release.await;
             }
         }
+        admission.enter("agent");
+        let text = prompt_text(&blocks);
+        let running = session.turn();
+        // Another agent's message to a turn past its cap waits for the next turn (`turn_cap.rs`).
+        let capped = running.is_some()
+            && !opts.send_now
+            && self.turn_cap_holds(session, opts.provenance.as_ref(), opts.agent.as_deref(), fyi);
         // An inbox notice steers in only while the turn is under its cap and no prompt waits
         // (`inbox.rs`), checked again here at dispatch.
-        let notice_held = steer
-            && running.is_some()
-            && super::inbox::is_notice(opts.provenance.as_ref())
-            && super::inbox::notice_held(session);
+        let notice_held =
+            steer && running.is_some() && notice && super::inbox::notice_held(session);
+        // Direct reports and digests can bypass the inbox. Neither may steer into a retry
+        // or interrupt it. An explicit Send now is the person's own action.
+        let rate_held = (from_agent || notice) && session.rate_hold.limited();
         // A review box's turn takes no other agent's steer: its message waits behind the review,
         // as the inbox leaves it (`inbox.rs`). The person's own steer and Send now still go in.
         // Read with or without a running turn: one that starts before this reaches the queue is
@@ -600,20 +229,26 @@ impl Hub {
         // running turn, as no notice does (`inbox.rs`): it kept that turn going past the person's
         // queued prompt (Leo, 2026-10-29: "but even if im just queueing, your turn should still be
         // ending"). It queues behind the prompt, and one sent with `interrupt` stops nothing. The
-        // person's own steer and Send now still go in, and so does an inbox digest asked to steer
-        // (`inbox_digest.rs`): its drain asked for it. Checked again as the steer is written
-        // (`steer_end.rs`).
-        let prompt_held = from_agent
+        // person's own steer and Send now still go in; an inbox digest does not (its drain never
+        // asks to steer then, `inbox_digest.rs`; this holds one whose prompt came after the
+        // drain). Checked again as the steer is written (`steer_end.rs`).
+        let prompt_held =
+            from_agent && running.is_some() && super::inbox::persons_prompt_waits(session);
+        // Nor before a Codex turn's model answered its prompt: codex-acp takes that steer as a new
+        // prompt and cancels the running one (`inbox_admit.rs` `codex_unanswered`). It queues
+        // behind the turn; the person's own steer still goes in.
+        let codex_held = from_agent
             && running.is_some()
-            && !super::digest::inbox_digest::is_digest(opts.provenance.as_ref())
-            && super::inbox::persons_prompt_waits(session);
-        // Other agents wait until the person's own turn ends; family replies still enter it.
+            && session.read_meta(|m| super::inbox::codex_unanswered(session, m));
+        // Other agents wait until the person's own turn ends; family replies, and the reports
+        // of the chat's own lanes (`lane_reports.rs`), still enter it.
         let persons_held = from_agent
             && running.as_ref().is_some_and(|t| t.persons)
             && !super::digest::inbox_digest::is_digest(opts.provenance.as_ref())
-            && !super::subsession_guard::is_family_prompt(opts.provenance.as_ref());
+            && !super::subsession_guard::is_family_prompt(opts.provenance.as_ref())
+            && !self.own_lane_report(session, opts.provenance.as_ref());
         // The person's own steer goes into any running turn, one another agent's message started
-        // too (Leo, 2026-11-05: "WHY THE FUCK ARE MY MESSAGES BEING QUEUED INSTEAD OF STEERING").
+        // too (Leo, 2026-11-05: "Why are my messages being queued instead of steering").
         let trigger = crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let trigger_held = trigger || running.as_ref().is_some_and(|t| t.trigger);
         if steer
@@ -630,8 +265,10 @@ impl Hub {
             && running.is_some()
             && !capped
             && !notice_held
+            && !rate_held
             && !review_held
             && !prompt_held
+            && !codex_held
             && !persons_held;
         if steer && opts.steer_only && !steer_now {
             if review_held && running.is_some() {
@@ -645,55 +282,118 @@ impl Hub {
             }
             return Err(super::turn_cap::steer_unavailable(capped));
         }
-        if !live {
-            self.cold_prompt_check(session).await?;
-        }
         if steer_now && session.moving().is_some() {
             return Err(super::queue::moving_error(session));
         }
         // Who sent it, as the queue knows its prompts' senders (`digest.rs`).
         let agent = super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref());
         // What it asks of this chat: another agent's only, `result` when it named none.
-        let class = crate::prompt_class::of_message(opts.class, agent.is_some());
-        // A question no caller reads the reply of, from a session that did not start this chat
-        // and that the inbox did not take: its reply goes back when the turn that answers it ends
-        // (`question_replies.rs`). It is due under this prompt until its turn is known: its steer
-        // is written into the running turn (`steer_end.rs`), or its own turn starts (below).
-        // Dropped with this request when neither happened.
-        let _reply_due = {
-            let provenance = opts.provenance.as_ref();
-            let subagent = provenance
-                .and_then(|p| p.get(crate::prompt_provenance::FROM_SUBAGENT))
-                .filter(|s| s.is_object())
-                .cloned();
-            let reads = opts.reply_reader.is_some() || opts.wake_or_fail;
-            let asker = super::question_replies::asker_of(provenance);
-            self.question_reply_pending(session, &prompt_id, asker, subagent, class, reads)
-        };
+        let class = crate::prompt_class::of_message(effective_class, agent.is_some());
         if steer_now {
-            if cloud_turn.is_some() {
-                return Err(RpcError::invalid_params(
-                    "a captured cloud turn cannot steer another turn",
-                ));
-            }
             let turn_id = running.map(|t| t.turn_id).unwrap_or_default();
-            let steer_id = prompt_id.clone();
+            // Steer setup can still wait on the child or family gate. Its first write and
+            // acceptance happen together, and the acceptance callback commits the admission.
+            admission.enter("steer");
             let opts = PromptOptions { prompt_id: Some(prompt_id), on_accepted: None, ..opts };
             // Boxed: the steer's future stays out of this one, which every prompt's caller holds
             // on its stack (a debug build's test thread has little room).
-            let steered =
-                Box::pin(self.steer_turn(session, blocks, client, &turn_id, opts, &mut accept))
-                    .await;
-            // A steer refused or taken back unread answers no question in that turn.
-            if steered.is_err() {
-                self.question_replies_settled(session, &steer_id, false);
-            }
-            return steered;
+            return Box::pin(self.steer_turn(session, blocks, client, &turn_id, opts, &mut accept))
+                .await;
         }
-        // An automatic continuation runs only while its chat still ends on the cut turn: no await
-        // from here to `queue_slot`'s choice, so it never joins the queue (`auto_resume.rs`).
+        // An automatic continuation runs only while its chat still ends on the cut turn.
         let after_turn = opts.after_turn.clone();
-        super::auto_resume::check_cut(session, after_turn.as_deref(), false)?;
+        let fired = opts.fired;
+        super::auto_resume::check_cut(
+            session,
+            after_turn.as_deref(),
+            false,
+            opts.provenance.as_ref(),
+        )?;
+        // Opportunistic updates can use a quiet gap before the next prompt.
+        // A required change is handled under the turn claim, including for the restored queue.
+        if fired.is_none()
+            && running.is_none()
+            && session.respawn_when_quiet.load(Ordering::SeqCst)
+            && !session.respawn_required.load(Ordering::SeqCst)
+        {
+            // Own the quiet check in a detached task. Once the census commits hibernation,
+            // `hibernate_held` takes the child slot and its kill may outlive this admission's
+            // three-second answer bound. Dropping a directly awaited future there would cancel
+            // after `slot.take()` and leave `detaching` set with the old host alive. A spawned
+            // owner continues the committed teardown after this prompt defers; a queued prompt
+            // also makes the task's final eligibility check refuse a new hibernation.
+            // task-owner: one quiet restart teardown for this session; admission only bounds the
+            // JoinHandle wait while the spawned owner finishes the committed kill.
+            let quiet_restart = {
+                let hub = Arc::clone(self);
+                let session = Arc::clone(session);
+                self.scope.spawn_named("quiet-restart-teardown", async move {
+                    hub.end_quiet_stale(&session, "prompt-restart", None).await
+                })
+            };
+            // Acceptance callers defer through the enclosing admission deadline. Restored
+            // prompts have no acceptance waiter, so bound their join separately.
+            let result = if admission.queue_due().is_some() {
+                Some(quiet_restart.await)
+            } else {
+                tokio::time::timeout(super::prompt_admission::ADMISSION_BOUND, quiet_restart)
+                    .await
+                    .ok()
+            };
+            match result {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => {
+                    tracing::warn!(
+                        session = %session.id,
+                        ?error,
+                        "prompt quiet-restart census task failed"
+                    );
+                }
+                None => {
+                    tracing::warn!(
+                        session = %session.id,
+                        "prompt quiet-restart census lapsed during admission"
+                    );
+                }
+            }
+        }
+        // The quiet restart above may have hibernated the child. Re-read both pieces of
+        // admission state after that await so a cold prompt cannot reuse the pre-hibernation
+        // liveness result or steer a turn that no longer exists.
+        let running = session.turn();
+        // Release the child mutex before probing the host. A delivery awaiting acceptance
+        // stays in setup until the enclosing answer deadline queues it durably. Treating a
+        // timed-out probe as live here would publish "started" before dispatch can proceed.
+        // Restored/daemon prompts have no acceptance waiter; bound their probe separately.
+        let probe = async {
+            let child = session.child.lock().await.clone();
+            match child {
+                Some(child) => child.is_alive().await,
+                None => false,
+            }
+        };
+        let live = if admission.queue_due().is_some() {
+            probe.await
+        } else {
+            tokio::time::timeout(super::prompt_admission::ADMISSION_BOUND, probe)
+                .await
+                .unwrap_or(true)
+        };
+        if !live {
+            admission.enter("cold_check");
+            self.cold_prompt_check(session).await?;
+        }
+        // The quiet handoff and live check above may await long enough for a person's prompt to
+        // take the turn lock. A continuation must recheck its cut immediately before queueing so
+        // it cannot join behind a newer turn that superseded it during those awaits.
+        if after_turn.is_some() {
+            super::auto_resume::check_cut(
+                session,
+                after_turn.as_deref(),
+                false,
+                opts.provenance.as_ref(),
+            )?;
+        }
         // The person's steer to an agent that steers, sent while no turn showed yet: another
         // prompt holds the turn and is still starting (its agent spawning, its uploads read), so
         // this one queues behind it, and steers in once that turn shows (`queue.rs`
@@ -707,6 +407,23 @@ impl Hub {
             && session.steering.load(Ordering::SeqCst)
             && after_turn.is_none()
             && !opts.no_queue;
+        // Another agent's steer that queues only because no turn takes it now: none shows yet, or
+        // the person's own or a trigger's turn runs. It steers into the next turn that takes an
+        // agent's steer once that turn shows (`queue.rs` `QueuedPrompt::agent_steer`), not after
+        // it, where later messages it never saw overtook it (a1362, 2026-12-03). Any other hold
+        // (the cap, a review box, a person's prompt waiting, Codex unanswered) keeps it queued as
+        // before.
+        let agent_steer = steer
+            && from_agent
+            && !trigger
+            && session.steering.load(Ordering::SeqCst)
+            && after_turn.is_none()
+            && !opts.no_queue
+            && (running.is_none() || persons_held || trigger_held)
+            && !capped
+            && !review_held
+            && !prompt_held
+            && !codex_held;
         // Queued behind the running turn (and the queue) it waits for its turn (`queue.rs`).
         let slot = super::queue::Slot {
             text: &text,
@@ -720,7 +437,12 @@ impl Hub {
             // Held past the cap, it waits: it stops no turn (`turn_cap.rs`); nor does another
             // agent's message stop a review box's review, or go ahead of the person's prompt that
             // waits (`inbox.rs`).
-            interrupt: opts.interrupt && !capped && !review_held && !prompt_held && !persons_held,
+            interrupt: opts.interrupt
+                && !capped
+                && !rate_held
+                && !review_held
+                && !prompt_held
+                && !persons_held,
             interrupt_turn: opts.interrupt_turn.as_deref(),
             provenance: opts.provenance.as_ref(),
             agent: agent.as_deref(),
@@ -732,12 +454,31 @@ impl Hub {
             admitted: opts.admitted,
             after_turn: after_turn.is_some(),
             steer_on_start,
+            agent_steer,
+            answer_due: admission.queue_due(),
         };
+        // A prompt the queue already holds (restored after a restart or a move, `queue.rs`
+        // `start_restored`) has its place and is not accepted again: it lets the order go
+        // before it waits for its turn.
+        if session
+            .restored
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(id, _)| *id == prompt_id)
+        {
+            admitted();
+        }
+        admission.enter("queue");
         let (turn_id, waiting, mut guard, run) =
             match self.queue_slot(session, slot, &mut accept).await {
                 Ok(slot) => slot,
                 Err(done) => return done,
             };
+        if !waiting {
+            admission.claimed_direct_turn();
+        }
+        admitted();
         // A normal Stop releases the next queued prompt. Its cancellation epoch starts
         // when it acquires the turn; an immediately admitted prompt keeps its entry epoch.
         if waiting {
@@ -759,17 +500,58 @@ impl Hub {
             std::process::exit(0);
         }
         // A prompt that took the turn lock first (a person's) supersedes the continuation.
-        if let Err(e) = super::auto_resume::check_cut(session, after_turn.as_deref(), waiting)
-            // Its queue entry's provenance: an edit made it the person's, a restart restored it.
-            .and_then(|()| super::goal_tools::check_goal_mark(session, run.provenance.as_ref()))
+        if let Err(e) = super::auto_resume::check_cut(
+            session,
+            after_turn.as_deref(),
+            waiting,
+            run.provenance.as_ref(),
+        )
+        // Its queue entry's provenance: an edit made it the person's, a restart restored it.
+        .and_then(|()| super::goal_tools::check_goal_mark(session, run.provenance.as_ref()))
         {
             self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
             drop(guard);
             return Err(e);
         }
+        // A provider-requested fallback follows retries of the previous prompt. Restore before
+        // checking for a required restart so this prompt's child uses the selected model.
+        if after_turn.is_none()
+            && let Err(e) = Box::pin(self.restore_asked_capacity_fallback(session)).await
+        {
+            self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
+            return Err(e);
+        }
+        // The preceding turn can require a restart while this prompt is in the queue.
+        if session.respawn_required.load(Ordering::SeqCst) {
+            let restart = async {
+                self.wait_required_prompt_restart(
+                    session,
+                    cancels,
+                    no_queue || after_turn.is_some(),
+                )
+                .await?;
+                self.cold_prompt_check(session).await
+            };
+            if let Err(e) = Box::pin(restart).await {
+                self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
+                return Err(e);
+            }
+        }
         // What its queue entry holds now (`queue_edit.rs` may edit a prompt that waited).
         let (mut blocks, control, trust_gate, cloud_mobile) =
             (run.blocks.clone(), run.control, run.trust_gate, run.cloud_mobile);
+        // What a turn the store refuses on a full disk goes on under (`auto_resume/disk_wait.rs`).
+        let refused_prompt_text = super::session::prompt_text(&run.blocks);
+        let rules = RefusedRules {
+            control,
+            trust_gate,
+            from: super::subsession_guard::family_from(run.provenance.as_ref()),
+            device: run.full_access_device.as_deref().filter(|_| control == Control::Local),
+            slash: super::auto_resume::resent_command(&refused_prompt_text),
+            goes_on: !crate::prompt_provenance::is_trigger(run.provenance.as_ref())
+                && !super::idle::cache_compact::is_own(run.provenance.as_ref())
+                && !super::cold_wake::is_own(run.provenance.as_ref()),
+        };
         // A queued prompt restored from the log may still name its uploads (`prompt_uploads.rs`).
         let web = control == Control::Web;
         let read = crate::prompt_uploads::resolve_off_runtime(&session.id, web, &mut blocks).await;
@@ -778,6 +560,7 @@ impl Hub {
             drop(guard);
             return Err(e);
         }
+        let install_turn = self.harness_turn(session).await;
         let device = run.full_access_device.clone();
         let mut display_parts = run.display_parts.clone();
         // A pushed forum rule whose key moved on while it waited tells the current one.
@@ -793,6 +576,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 client,
+                run.provenance.as_ref(),
             )
             .await
         {
@@ -813,6 +597,22 @@ impl Hub {
         if !no_queue {
             self.hold_retry_start(session, &prompt_id).await;
         }
+        if (session.read_meta(super::credentials::claude_login_needs_restart)
+            || (session.route_switch.load(Ordering::SeqCst) && self.route_child_is_idle(session)))
+            && let Err(e) = Box::pin(self.restart_on_route(session)).await
+        {
+            self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
+            drop(guard);
+            return Err(e);
+        }
+        if let Err(e) = Box::pin(self.refresh_disconnected_subscription_before_turn(session)).await
+        {
+            self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
+            drop(guard);
+            return Err(e);
+        }
+        self.refresh_local_chatgpt_between_turns(session).await;
+        self.refresh_local_kimi_between_turns(session).await;
         if session.cancels.load(Ordering::SeqCst) != cancels {
             // A continuation or retry of a cut turn is refused as one Stop overtook
             // (`auto_resume.stopped`): its callers answer `retry.stopped` and record the skip.
@@ -830,61 +630,23 @@ impl Hub {
         let trigger = crate::prompt_provenance::is_trigger(run.provenance.as_ref());
         let persons = super::inbox::persons_prompt(run.agent.as_deref(), run.provenance.as_ref())
             && self.config.read().await.agent_inbox();
-        let mut turn = TurnInfo::prompted(client, &text, &turn_id, &prompt_id, control)
-            .shown_as(&super::prompt_line::prompt_line(&text, client, provenance.as_ref()))
-            .noticed(super::prompt_line::is_notice(provenance.as_ref()))
-            .by_person(persons);
+        // Its line, masked once: the `turn_started` record below takes this masked line when
+        // its own line is the same (`shown`), so a prompt pays one secret scan, not three.
+        let shown_src = super::prompt_line::prompt_line(&text, client, provenance.as_ref());
+        let mut turn =
+            TurnInfo::prompted_as(client, &text, &turn_id, &prompt_id, control, &shown_src)
+                .noticed(super::prompt_line::is_notice(provenance.as_ref()))
+                .by_person(persons);
+        let mut shown = (shown_src, turn.masked_preview.clone());
         turn.trigger = trigger;
         // Its sender, set with the turn so no steer and no read sees the turn without it.
-        turn.device = run.full_access_device.clone().filter(|_| control == Control::Web);
+        turn.device = self.turn_device(control, run.full_access_device.as_deref());
         // A queued prompt was accepted when it was queued; any other is, once its checks pass.
         turn.accepted = waiting;
         // Before the turn shows: a Stop from then on fences its unwritten prompt (`cancel.rs`).
         *session.unwritten_prompt.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((turn_id.to_string(), false));
         let retry = super::subagent_retry::is_retry(run.provenance.as_ref());
-        let mut cloud_exec = if let Some(envelope) = cloud_turn.as_ref() {
-            if envelope.session != session.id
-                || envelope.turn != turn_id
-                || envelope.purpose != "execute"
-                || std::env::var("CMUX_PLATFORM_WORKSPACE_ID").ok().as_deref()
-                    != Some(envelope.workspace.as_str())
-                || std::env::var("CMUX_PLATFORM_MACHINE_ID").ok().as_deref()
-                    != Some(envelope.machine.as_str())
-                || session
-                    .validate_prepared(
-                        &prompt_id,
-                        &turn_id,
-                        envelope.generation,
-                        &envelope.attempt_id,
-                        None,
-                    )
-                    .is_err()
-            {
-                let e =
-                    RpcError::invalid_params("cloud turn capability does not match this prompt");
-                self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
-                drop(guard);
-                return Err(e);
-            }
-            let origin = std::env::var("CMUX_PLATFORM_ORIGIN")
-                .map_err(|_| RpcError::invalid_params("Cloud platform is not configured"))?;
-            let scope = envelope.scope();
-            let auth = Arc::new(
-                crate::cloud_rewind::EphemeralCapability::new(envelope.capability.clone())
-                    .map_err(|e| RpcError::internal(e.to_string()))?,
-            );
-            let cloud = crate::cloud_rewind::CloudTurnClient::new(
-                &origin,
-                &scope.workspace,
-                &scope.machine,
-                auth,
-            )
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-            Some((cloud, scope))
-        } else {
-            None
-        };
         // Admission can wait through queueing and dispatch checks. A cancelled race
         // must refuse the prompt itself, not merely change its acceptance response.
         if let Some(race_guard) = race_guard.as_ref()
@@ -894,7 +656,12 @@ impl Hub {
             drop(guard);
             return Err(e);
         }
-        if let Err(e) = self.start_turn(session, after_turn.as_deref(), no_queue, retry, turn) {
+        // After publishing the turn, finish its journal entry and acceptance together.
+        // Until here a stalled direct dispatch can still release its speculative claim.
+        admission.commit();
+        if let Err(e) =
+            self.start_turn(session, after_turn.as_deref(), fired, no_queue, retry, turn)
+        {
             self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
             drop(guard);
             return Err(e);
@@ -909,7 +676,7 @@ impl Hub {
         // Nor does any parent take one once a shutdown began: no agent may start from then on
         // (`shutdown.rs`), and the shutdown sets that before it ends the lane turns it cuts.
         let refused = if super::queue::refuses_closing_run(session, run.provenance.as_ref()) {
-            Some(super::queue::closing_error())
+            Some(super::queue::closed_error(session))
         } else if super::queue::is_lane_report(run.provenance.as_ref()) && self.shutting_down() {
             Some(super::shutdown::shutting_down_error())
         } else {
@@ -929,26 +696,13 @@ impl Hub {
                 let _ = release.await;
             }
         }
-        // Claim only after every dispatch fence that can refuse the prompt has passed. The
-        // capability is one-use; every successful claim is finished below or on each early exit.
-        if let Some((cloud, scope)) = cloud_exec.as_ref()
-            && let Err(error) = cloud.claim_execution(scope).await
-        {
-            let e = RpcError::new(-32000, format!("cloud turn claim refused: {error}"));
-            self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
-            Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
-            drop(guard);
-            return Err(e);
-        }
         // An agent message's turn takes the agent messages waiting behind it (`digest.rs`), once
         // the turn has started, so none leaves the queue for a turn that never runs. A forum push
         // is no agent's message: it never leads one.
         let parts = self.take_joined(session, &run, &prompt_id, &turn_id, joined);
-        // This turn answers the questions its prompt and the joined ones carry
-        // (`question_replies.rs`).
-        for id in std::iter::once(&prompt_id).chain(parts.iter().map(|part| &part.prompt_id)) {
-            self.question_reply_in_turn(session, id, &turn_id);
-        }
+        // The message that leads it goes back with them when the account's limit refuses the
+        // turn before its model read it (`digest.rs` `requeue_unread`).
+        joined.lead(&prompt_id, client, &run);
         let team_prompt_ids: Vec<_> = std::iter::once(prompt_id.clone())
             .chain(parts.iter().map(|part| part.prompt_id.clone()))
             .collect();
@@ -960,8 +714,13 @@ impl Hub {
             let head =
                 super::digest::Part { prompt_id: prompt_id.clone(), sender, run: run.clone() };
             let parts: Vec<_> = std::iter::once(head).chain(parts).collect();
-            provenance = Some(super::digest::digest_provenance(&parts));
-            let blocks = super::digest::digest_blocks(&parts);
+            // The person's prompts a hold gathered stay the person's words (`person_hold.rs`).
+            let blocks = if run.agent.is_none() {
+                super::person_hold::person_blocks(&parts)
+            } else {
+                provenance = Some(super::digest::digest_provenance(&parts));
+                super::digest::digest_blocks(&parts)
+            };
             let text = prompt_text(&blocks);
             display_parts = None;
             (blocks, text)
@@ -975,12 +734,14 @@ impl Hub {
             && t.turn_id == turn_id
         {
             t.show(&line);
+            shown = (line.clone(), t.masked_preview.clone());
         }
+        let mut draft_sent = false;
         {
             let mut m = session.meta.lock().unwrap();
             if !trigger {
                 m.last_prompt = Some(short_text(&line, 200));
-                drafts::clear_sent_draft(&mut m, &text);
+                draft_sent = drafts::clear_sent_draft(&mut m, &text);
                 // Titled by the sender's words, never the envelope they came in.
                 let words = super::prompt_line::prompt_words(&text, client, provenance.as_ref());
                 super::titles::set_fallback_title(&mut m, &words);
@@ -1007,13 +768,25 @@ impl Hub {
             }
             m.turn_count += 1;
         }
+        // The sent draft is gone on every replica of the person's (`hub/synced.rs`).
+        if draft_sent {
+            self.synced_record(super::synced::draft_key(&session.id), Value::Null);
+        }
+        // The first turn after a rate-limit reset carries the continuation it folded
+        // (`rate_hold.rs`). Appended, as above; never to a slash command, whose words it would
+        // become.
+        if !text.trim_start().starts_with('/')
+            && let Some(note) = Self::take_rate_note(session)
+        {
+            blocks.push(json!({"type": "text", "text": note}));
+        }
         // A turn on lane reports only reports nothing (`lane_reports.rs`).
         self.lane_turn_started(session, provenance.as_ref());
         // A family prompt (`subsessions.rs`) never clears the floor a Web
         // turn left: only a local turn the person or a client starts does.
         let family = super::subsession_guard::is_family_prompt(run.provenance.as_ref());
         if control == Control::Web || !family {
-            session.floor.last_turn_web.store(control == Control::Web, Ordering::SeqCst);
+            session.floor.mark_last_turn(control == Control::Web, device.clone());
         }
         session
             .floor
@@ -1026,7 +799,7 @@ impl Hub {
         session.compacting.store(false, Ordering::SeqCst);
         // Its control, mobile origin and trust gate go with it: a restart that finds its turn
         // never started queues it again as it came (`unstarted_prompt.rs`).
-        let msg = json!({"text": text, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "cloudMobile": run.cloud_mobile, "trustGate": run.trust_gate});
+        let msg = json!({"text": text, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "cloudMobile": run.cloud_mobile, "trustGate": run.trust_gate, "phoneAsApp": self.phone_record(control, run.full_access_device.as_deref())});
         let msg = crate::prompt_provenance::marked(msg, provenance.as_ref());
         self.append_prompt(session, msg, &blocks, display_parts.as_ref());
         if trigger {
@@ -1050,9 +823,24 @@ impl Hub {
         }
         // The prompt is recorded and acknowledged above before the agent is started again (it
         // died, or the daemon restarted), so a client hears prompt_accepted at once.
-        self.wake_cause(session, "prompt");
+        // Logged on the `woke` line: who sent the prompt that woke the chat (`idle_governor.rs`).
+        let person = super::prompt_sender::person_turn(&run, provenance.as_ref());
+        self.wake_cause(
+            session,
+            super::idle_governor::prompt_wake_cause(person, provenance.as_ref()),
+        );
+        // A start for this turn asks for suggestions only when a person's prompt starts it.
+        session
+            .start_for
+            .store(super::host_level::start_for(&run, provenance.as_ref()), Ordering::SeqCst);
         // Boxed: two starts and the fallback check inline overflowed a debug build's 2 MiB
         // worker stack (`fatal runtime error: stack overflow` in every prompt after #27484).
+        // A continuation a move at a tool boundary left: a Claude process started for it resumes
+        // the cut turn by itself (`claude_stdio/resume_cut.rs`).
+        session
+            .resume_cut_ask
+            .store(super::auto_resume::silent(provenance.as_ref()), Ordering::SeqCst);
+        session.resumed_cut.store(false, Ordering::SeqCst);
         let mut started = Box::pin(self.child_for_since(session, stops)).await;
         // A failover left the chat on a profile that cannot start: back to the profile it came
         // from, which starts this turn (`fallback_start.rs`).
@@ -1065,20 +853,35 @@ impl Hub {
         let started =
             Box::pin(self.retry_late_start(session, stops, cancels, &prompt_id, &turn_id, started))
                 .await;
+        // Only this turn's start resumes the cut turn, never a later one.
+        session.resume_cut_ask.store(false, Ordering::SeqCst);
         let started = match started {
-            Ok(child) => session
-                .meta()
-                .agent_session_id
-                .map(|sid| (child, sid))
-                .ok_or_else(|| RpcError::internal("no agent session")),
+            Ok(child) => match Box::pin(self.check_local_subscription_child(session, &child)).await
+            {
+                Ok(()) => session
+                    .meta()
+                    .agent_session_id
+                    .map(|sid| (child, sid))
+                    .ok_or_else(|| RpcError::internal("no agent session")),
+                Err(e) => Err(e),
+            },
             Err(e) => Err(e),
         };
         let (mut child, agent_sid) = match started {
             Ok(started) => started,
             Err(mut e) => {
+                // An agent that failed to start on the keychain or its preferences may be in a
+                // login that ended: that cause, not Sign in, is what the chat says.
+                Self::retype_if_login_ended(session, &mut e, false).await;
                 // A turn the shutdown settles writes no end of its own (`start_retry.rs`).
-                let failed =
-                    self.fail_unless_shutdown_settles(session, &prompt_id, &turn_id, &e, joined);
+                let failed = self.fail_unless_shutdown_settles(
+                    session,
+                    &prompt_id,
+                    &turn_id,
+                    &e,
+                    joined,
+                    Some(&rules),
+                );
                 if !failed && self.hands_off(session) {
                     super::digest::forget_joined(Some(joined));
                 }
@@ -1090,13 +893,23 @@ impl Hub {
                     tracing::info!(session = %session.id, "agent start ended by the shutdown: {e}");
                     e = super::shutdown::shutting_down_error();
                 }
-                Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+
                 drop(guard);
                 return Err(e);
             }
         };
+        // The process this turn started goes on with the cut turn by itself: this turn's prompt
+        // is not written (it is sent as a carried one below), so nothing that rides on a written
+        // prompt is added to it or counted as delivered; the next written prompt carries it. A
+        // turn refused before that prompt ends the process, which would run the turn unheard.
+        let resumed = session.resumed_cut.swap(false, Ordering::SeqCst);
         // A Web steer while the agent started made this a Web turn.
         let control = session.turn().map_or(control, |t| t.control);
+        // A mode the chat held since a start that did not take it goes back on an agent that
+        // offers it now (`held_mode.rs`), before the checks below read the mode.
+        if !resumed {
+            Box::pin(self.reapply_held_mode(session)).await;
+        }
         // Starting the agent may have changed its mode (a spawn, a resume, a
         // pool claim, a replayed config): checked again before the prompt.
         if let Err(e) = self
@@ -1109,6 +922,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 client,
+                run.provenance.as_ref(),
             )
             .await
         {
@@ -1117,14 +931,24 @@ impl Hub {
             // ended does: the next daemon queues the prompt again (`unstarted_prompt.rs`).
             // Decided and written under the shutdown's lock (`fail_unless_shutdown_settles`), not
             // after a read of its flag a shutdown could begin behind.
-            if self.fail_unless_shutdown_settles(session, &prompt_id, &turn_id, &e, joined) {
+            if self.fail_unless_shutdown_settles(
+                session,
+                &prompt_id,
+                &turn_id,
+                &e,
+                joined,
+                Some(&rules),
+            ) {
                 if session.status() == SessionStatus::Disconnected {
-                    self.set_status(session, SessionStatus::Ready);
+                    self.set_status(session, NotWaiting::Ready);
                 }
             } else if self.hands_off(session) {
                 super::digest::forget_joined(Some(joined));
             }
-            Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+            if resumed {
+                child.kill().await;
+            }
+
             drop(guard);
             return Err(e);
         }
@@ -1133,8 +957,11 @@ impl Hub {
             Ok(gate) => gate,
             Err(e) => {
                 self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
-                self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined);
-                Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+                self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined, &rules);
+                if resumed {
+                    child.kill().await;
+                }
+
                 drop(guard);
                 return Err(e);
             }
@@ -1143,12 +970,13 @@ impl Hub {
         // value, rules too long for one argument, a chat moved under a guard): once, in this
         // message, like the first message's context. Read after the start, which records the
         // command line it ran (`spawn_argv`).
-        let rules_owed = control != Control::Web && {
+        let rules_owed = !resumed && control != Control::Web && {
             let m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             !m.cmux_rules_in_transcript
                 && crate::context_inventory::append_owed_rules(
                     m.cmux_context.as_deref(),
                     m.spawn_argv.as_deref(),
+                    m.rules_in_session(),
                     &mut blocks,
                 )
         };
@@ -1156,11 +984,12 @@ impl Hub {
         // commands keep their prompt intact and leave these notices for a normal turn.
         let team_enabled =
             self.config.read().await.mesh_relay.as_ref().is_some_and(|relay| relay.team_messaging);
-        let team_messages = if team_enabled && super::forum::slash_command(&blocks).is_none() {
-            self.take_team_messages(session)
-        } else {
-            Vec::new()
-        };
+        let team_messages =
+            if !resumed && team_enabled && super::forum::slash_command(&blocks).is_none() {
+                self.take_team_messages(session)
+            } else {
+                Vec::new()
+            };
         // A person's prompt (a shared chat's guest or participant, not the owner) tells the agent
         // who sent it (`author::agent_label`); the transcript's record above keeps their words.
         if super::forum::slash_command(&blocks).is_none()
@@ -1174,13 +1003,53 @@ impl Hub {
         let confirm_team_write = !team_messages.is_empty()
             || (team_enabled && self.has_team_work(session, &team_prompt_ids))
             || super::inbox::is_notice(provenance.as_ref());
-        if session.rehydrate.swap(false, Ordering::SeqCst)
-            && let Some(transcript) = self.transcript(session, 24_000, &prompt_id)
+        if resumed {
+            // Its own transcript is what it goes on from.
+        } else if self.take_rehydrate_and_save(session)
+            && let Some(transcript) = self.transcript(session, REPLAY_CHARS, &prompt_id)
         {
+            // The whole transcript covers what an older agent session lacked too.
+            session.meta.lock().unwrap_or_else(|e| e.into_inner()).agent_behind_seq = None;
             blocks.insert(0, restored_transcript(session, &transcript));
+        } else if let Some(block) = self.missed_turns(session, REPLAY_CHARS) {
+            // The agent resumed an older copy of its own session (`journal_restore.rs`): only
+            // the turns after it.
+            blocks.insert(0, block);
         }
         // The forum rules this session was not told yet (`hub/forum.rs`).
-        let mut told = self.forum_context(session, pushed.clone(), &mut blocks).await;
+        let mut told = if resumed {
+            Default::default()
+        } else {
+            self.forum_context(session, pushed.clone(), &mut blocks).await
+        };
+        // The files the prompt names, read into this message, last, after the cached prefix
+        // (`prefetch.rs`). Not into a resumed turn, a remote device's or a slash command.
+        if !resumed && control != Control::Web && super::forum::slash_command(&blocks).is_none() {
+            self.prefetch_into(session, &text, &turn_id, &mut blocks).await;
+        } else {
+            *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        // A person's first prompt that is a task asks for a plan and a stop (`plan_first.rs`).
+        if !resumed
+            && person
+            && session.meta.lock().unwrap_or_else(|e| e.into_inner()).turn_count == 1
+            && super::forum::slash_command(&blocks).is_none()
+            && let Some(block) = super::plan_first::start(&session.id, &turn_id, &text)
+        {
+            blocks.push(block);
+        }
+        // A turn rule that matches this prompt, and the end rule the last turn left (`turn_rules.rs`).
+        if !resumed && let Some(said) = self.turn_rules_start(session, &text) {
+            blocks.push(
+                json!({"type": "text", "text": said, "_meta": {"acpmux": {"context": true}}}),
+            );
+        }
+        // What a sidecar rule found at the last turn's end, said once (`sidecars.rs`).
+        if !resumed && let Some(said) = self.sidecars_start(session) {
+            blocks.push(
+                json!({"type": "text", "text": said, "_meta": {"acpmux": {"context": true}}}),
+            );
+        }
         session.stderr_tail.lock().unwrap().clear();
         // Under the turn lock: this turn ends a person's Stop's hold only if it began under it.
         session.turn_hold.store(session.stop_hold.load(Ordering::SeqCst), Ordering::SeqCst);
@@ -1189,9 +1058,16 @@ impl Hub {
                 session,
                 "mux",
                 "turn_started",
-                json!({"prompt": short_text(&text, 200), "promptLine": super::auto_resume::shown_line(&line), "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "trustGate": trust_gate, "persons": persons, "trigger": trigger, "cloudMobile": run.cloud_mobile}),
+                json!({"prompt": short_text(&text, 200), "promptLine": if line == shown.0 { std::mem::take(&mut shown.1) } else { super::auto_resume::shown_line(&line) }, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "trustGate": trust_gate, "persons": persons, "trigger": trigger, "cloudMobile": run.cloud_mobile, "device": self.recorded_device(control, device.as_deref())}),
             )
             .seq;
+        crate::gauges::prompt_leg(|l| &l.to_turn_started);
+        // The chat's page before the turn changes it (`turn_shots.rs`), off the turn's path.
+        super::turn_shots::turn_began(session, &turn_id);
+        // The gap it ends joins the chat's rhythm (`residency.rs`).
+        self.rhythm_turn_began(session);
+        // Its frames as the page forms (`turn_frames.rs`), at no agent tokens.
+        super::turn_frames::turn_began(session, &turn_id);
         // The prompt as the agent gets it, before the checks below: making its model-sized copies
         // may take a moment, in which a Stop or a remote device may come (`model_copies.rs`).
         let wire = agent_blocks(self, session, &blocks).await;
@@ -1213,37 +1089,37 @@ impl Hub {
             Ok(wire) if !stopped => wire,
             Ok(_) => {
                 let e = stopped_before_prompt();
-                self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined);
+                self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined, &rules);
+                if resumed {
+                    child.kill().await;
+                }
                 self.forum_turn_end(session, &told, false);
-                Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+
                 drop(guard);
                 return Err(e);
             }
             Err(e) => {
-                self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined);
+                self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined, &rules);
                 self.forum_turn_end(session, &told, false);
-                Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+                if resumed {
+                    child.kill().await;
+                }
+
                 drop(guard);
                 return Err(e);
             }
         };
-        // The remote floor fired before the prompt went out (a mode write
-        // in the gap): the prompt is not sent. After this point the floor's
-        // cancel reaches the agent after the prompt (`remote_floor.rs`).
-        // A machine's Full access that ended since the dispatch check (`full_access_hold`).
-        let full_access_ended = || {
-            self.full_access_hold(&session.meta(), control, device.as_deref())
-                .err()
-                .map(|_| "remote.full_access_device")
-        };
-        if control == Control::Web
-            && let Some(reason) = self.remote_floor_breach(session).or_else(full_access_ended)
+        // The floor fired, or a sender's Full access ended, since the dispatch check: the
+        // prompt is not sent (`remote_floor.rs` `floor_refusal`).
+        if let Some(e) =
+            self.floor_refusal(session, control, device.as_deref(), &prompt_id, &turn_id)
         {
-            let e = RpcError::new(-32000, "the remote floor cancelled this turn before its prompt")
-                .with_data(json!({"reason": reason}));
-            self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined);
+            self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined, &rules);
             self.forum_turn_end(session, &told, false);
-            Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+            if resumed {
+                child.kill().await;
+            }
+
             drop(guard);
             return Err(e);
         }
@@ -1254,7 +1130,7 @@ impl Hub {
             self.clear_deferred_unread(session);
         }
         self.end_foreground_subagents(session);
-        self.set_status(session, SessionStatus::Running);
+        self.set_status(session, NotWaiting::Running);
         self.watch_silent_turn(session, &turn_id).await;
         // Tests only: a pause right before the write (`full_access_bound::WriteSeam`).
         #[cfg(test)]
@@ -1265,13 +1141,27 @@ impl Hub {
         let _unsent = crate::agent::CutOnDrop(fence.as_ref());
         // Start title generation after the first prompt is written to the harness, while its
         // session-info title can still win before the cheap completion is spent.
-        let delivers_context = control != Control::Web
+        let delivers_context = !resumed
+            && control != Control::Web
             && blocks.iter().any(|b| b.pointer("/_meta/acpmux/contextSource").is_some());
-        let mut result = super::steer_end::agent_prompt_hook(
+        let person = super::prompt_sender::person_turn(&run, provenance.as_ref());
+        // Only a person's own turn makes a recap worth asking for (`away_recap.rs`).
+        self.recap_turn_started(session, person);
+        // A person waits on this turn's tools: out of background class until it ends
+        // (`cpu_class.rs`, item 6).
+        let lifted = person && child.person_turn(true).await;
+        let params = if resumed {
+            // The turn the process resumed by itself: adopted, nothing written (`carry.rs`).
+            json!({"sessionId": agent_sid, "prompt": [], "_meta": {"carried": true}})
+        } else {
+            // The effective provenance: a fan-in turn's is its digest's (above), not its head's.
+            super::prompt_sender::run_params(&agent_sid, json!(wire), &run, provenance.as_ref())
+        };
+        crate::gauges::prompt_leg(|l| &l.to_agent);
+        let hook = super::steer_end::agent_prompt_hook(
             session,
             &child,
-            // The effective provenance: a fan-in turn's is its digest's (above), not its head's.
-            super::prompt_sender::run_params(&agent_sid, json!(wire), &run, provenance.as_ref()),
+            params,
             &turn_id,
             false,
             false,
@@ -1301,8 +1191,12 @@ impl Hub {
                 self.codex_goal_after_prompt(session, &child, &agent_sid);
                 self.title_after_prompt(session)
             },
-        )
-        .await;
+        );
+        // Not written if its sender's Full access ended since the check; after it, the sweep's.
+        let mut result = self.unless_phone_ended(control, device.as_deref(), hook).await;
+        if lifted {
+            child.person_turn(false).await;
+        }
         // The account behind this harness is exhausted: move the session
         // onto its fallback profile (the subrouter pool for Claude), which
         // resumes the same agent session, and run the prompt once more.
@@ -1333,15 +1227,7 @@ impl Hub {
             } else {
                 None
             };
-            // A chat on a Cloud machine, or one a remote connection started, never falls over
-            // onto the local CodeRouter, nor names it in its error: the machine is signed in from
-            // the Mac (Leo, 2026-10-31: "STOP USING CODEROUTER").
-            if let Some(to) = &target
-                && self.no_coderouter_fallback(session, to).await
-            {
-                target = None;
-            }
-            // Its route cannot start (a local router that is down): the chat stays where it is
+            // Its route cannot start (a route whose key is missing): the chat stays where it is
             // rather than moving onto a profile every later turn fails on (`fallback_start.rs`).
             if let Some(to) = &target
                 && let Some(why) = Box::pin(self.route_refusal(&session.meta(), to)).await
@@ -1350,7 +1236,7 @@ impl Hub {
                 target = None;
             }
             if let Some(to) = target {
-                let from = session.meta().harness;
+                let from = session.read_meta(|m| m.harness.clone());
                 // Before the failover is logged: a /context answer the old agent sends from here
                 // on is not logged after it as the fallback's.
                 if let Some(old) = session.child.lock().await.as_ref() {
@@ -1371,7 +1257,7 @@ impl Hub {
                 self.detach_child(session).await;
                 self.resume_before_turn();
                 *session.turn.lock().unwrap_or_else(|e| e.into_inner()) = turn;
-                self.set_status(session, SessionStatus::Running);
+                self.set_status(session, NotWaiting::Running);
                 {
                     let mut m = session.meta.lock().unwrap();
                     m.harness = to.clone();
@@ -1382,7 +1268,12 @@ impl Hub {
                 }
                 self.save_meta(session);
                 let control = session.turn().map_or(control, |t| t.control);
-                let fallback = Box::pin(self.child_for_since(session, stops)).await;
+                let fallback = match Box::pin(self.child_for_since(session, stops)).await {
+                    Ok(child) => Box::pin(self.check_local_subscription_child(session, &child))
+                        .await
+                        .map(|()| child),
+                    Err(e) => Err(e),
+                };
                 let refusal = match &fallback {
                     Ok(_) => match self
                         .check_dispatch(
@@ -1394,6 +1285,7 @@ impl Hub {
                             &prompt_id,
                             &turn_id,
                             client,
+                            run.provenance.as_ref(),
                         )
                         .await
                     {
@@ -1417,6 +1309,10 @@ impl Hub {
                     (Ok(child2), None) => {
                         // The turn ends on the fallback's agent: `finish_turn` reads its life.
                         child = child2.clone();
+                        // A fallback is still the same person's turn. Keep the static
+                        // background harness lifted for the retry too; otherwise a capacity or
+                        // auth failover silently regresses the original turn's tool priority.
+                        let lifted_fallback = person && child2.person_turn(true).await;
                         // A fallback that could not resume (another store)
                         // starts fresh: it gets the restored transcript first.
                         let mut blocks = blocks;
@@ -1428,28 +1324,34 @@ impl Hub {
                                 && crate::context_inventory::append_owed_rules(
                                     m.cmux_context.as_deref(),
                                     m.spawn_argv.as_deref(),
+                                    m.rules_in_session(),
                                     &mut blocks,
                                 )
                         };
                         // The rules this message carries: owed here, or kept from the first
                         // attempt's blocks, whose write may have failed before it was confirmed.
                         let rules_in_message = rules_owed || rules_owed_here;
-                        if session.rehydrate.swap(false, Ordering::SeqCst)
-                            && let Some(transcript) = self.transcript(session, 24_000, &prompt_id)
+                        if self.take_rehydrate_and_save(session)
+                            && let Some(transcript) =
+                                self.transcript(session, REPLAY_CHARS, &prompt_id)
                         {
                             blocks.insert(0, restored_transcript(session, &transcript));
                             // The new agent session gets every rule again.
                             told = self.forum_retell(session, pushed.clone(), &mut blocks).await;
                         }
                         // Its start read the chat ready: the turn runs on.
-                        self.set_status(session, SessionStatus::Running);
-                        if let Some(sid2) = session.meta().agent_session_id {
+                        self.set_status(session, NotWaiting::Running);
+                        if let Some(sid2) = session.read_meta(|m| m.agent_session_id.clone()) {
                             // A Stop since this turn began: not written. That is one while its
                             // copies were made (as the first), and one while the chat had no
                             // agent between the two, which found none to cancel (`cancel.rs`).
                             // A prompt that cannot be put into blocks is the turn's error, so
                             // `finish_turn` settles the turn rather than leaving it running.
-                            let wire = agent_blocks(self, session, &blocks).await;
+                            // Nor one whose sender's Full access ended since its check.
+                            let wire = agent_blocks(self, session, &blocks).await.and_then(|w| {
+                                self.phone_as_app_ended(control, device.as_deref())
+                                    .map_or(Ok(w), Err)
+                            });
                             let stopped = session.cancels.load(Ordering::SeqCst) != cancels
                                 || session.stops.load(Ordering::SeqCst) != stops;
                             let fence = family_gate
@@ -1503,6 +1405,9 @@ impl Hub {
                                 }
                             };
                         }
+                        if lifted_fallback {
+                            child2.person_turn(false).await;
+                        }
                     }
                     // It could not start after all: the chat goes back to the profile it was
                     // on, and the turn fails with its own error, saying why.
@@ -1513,7 +1418,7 @@ impl Hub {
                         self.detach_child(session).await;
                         self.resume_before_turn();
                         *session.turn.lock().unwrap_or_else(|e| e.into_inner()) = turn;
-                        self.set_status(session, SessionStatus::Running);
+                        self.set_status(session, NotWaiting::Running);
                         kept.restore(session);
                         self.move_profile(session, &from, &e2.message, &turn_id, true);
                         result = Err(super::fallback_start::fallback_not_started(
@@ -1529,7 +1434,7 @@ impl Hub {
         if let Some((to, why)) = unstartable
             && let Err(e) = &result
         {
-            let from = session.meta().harness;
+            let from = session.read_meta(|m| m.harness.clone());
             self.append(
                 session,
                 "mux",
@@ -1559,43 +1464,67 @@ impl Hub {
                 carried.as_deref(),
             )
             .await;
-        Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+
         if let Some(c) = &carried {
-            self.start_carried(session, &child, &turn_id, c, guard.take_slot());
+            self.start_carried(session, &child, &turn_id, c, guard.take_slot(), install_turn);
         }
         // A rule counts as told once the agent answered the prompt that carried it.
         self.forum_turn_end(session, &told, result.is_ok());
         // A cut turn goes on by itself (`auto_resume.rs`), unless carried on or cache_compact's.
-        let goes_on = !trigger && !super::idle::cache_compact::is_own(run.provenance.as_ref());
+        let goes_on = !trigger
+            && !super::idle::cache_compact::is_own(run.provenance.as_ref())
+            && !super::cold_wake::is_own(run.provenance.as_ref());
+        // A cut `/compact` is resent as itself, not continued (`auto_resume::resent_command`).
+        let cut_text = super::session::prompt_text(&run.blocks);
+        let slash = super::auto_resume::resent_command(&cut_text);
         let cut = match (&result, detached) {
             (Err(e), false) if carried.is_none() && goes_on => Some(super::auto_resume::CutTurn {
                 // A family message's continuation speaks for its sender (`is_family`).
-                from: run
-                    .provenance
-                    .as_ref()
-                    .filter(|p| super::subsession_guard::is_family(Some(p)))
-                    .and_then(|p| p["from"].as_str()),
+                from: super::subsession_guard::family_from(run.provenance.as_ref()),
                 prompt_id: &prompt_id,
                 turn_id: &turn_id,
                 control,
+                device: device.as_deref().filter(|_| control == Control::Local),
                 trust_gate,
                 error: super::turn_errors::continuation_error(agent_error.as_deref(), &e.message),
                 not_before: super::auto_resume::reset_hint::error_reset_at(
                     e.data.as_ref(),
                     now_ms(),
                 ),
+                slash,
             }),
             _ => None,
         };
         self.schedule_auto_resume(session, &turn_id, cut);
+        // A turn that ended well says the pool answers again (`auto_resume/capacity_gate.rs`).
+        if result.is_ok() && !detached {
+            self.capacity_gate_answered(session);
+        }
+        // A finished retry puts the chat's own model back once it has no continuation left.
+        let answered = result
+            .as_ref()
+            .is_ok_and(|v| v.get("stopReason").and_then(Value::as_str) != Some("cancelled"));
+        if !detached && (answered || (carried.is_none() && !self.continuation_pending(session))) {
+            self.restore_after_capacity(session, answered);
+        }
         // The agent a Stop ended starts again on the same conversation now, while this turn's
         // lock is still held: the next queued turn finds it running (`cancel.rs`).
         self.respawn_stopped_agent(session, &turn_id, stops).await;
+        // A transcript past its bound continues on a fresh one once the chat is idle
+        // (`transcript_rollover.rs`).
+        if !detached {
+            self.rollover_after_turn(session);
+        }
         // The chat's route changed during the turn: move it before the next
         // one starts (route_switch.rs). A restart that fails leaves the
         // harness stopped; the next prompt's spawn reports why. A carried turn runs on: its
         // task moves it when it ends.
-        if session.route_switch.load(Ordering::SeqCst) && carried.is_none() {
+        // Work below it (a background subagent, a sub-session) would end with the agent: then
+        // it waits for quiet (`route_switch.rs` `restart_waits_for_work_below`).
+        if session.route_switch.load(Ordering::SeqCst)
+            && carried.is_none()
+            && !self.restart_waits_for_work_below(session)
+        {
             let _ = self.restart_on_route(session).await;
         }
         drop(guard);
@@ -1604,6 +1533,8 @@ impl Hub {
         }
         result
     }
+<<<<<<< ours
+=======
 
     /// Settle a turn once its `session/prompt` answered (or failed), also one recovered from an
     /// adopted agent host: `turn_end`/`turn_error`, `turn_result` and the session status.
@@ -2802,6 +2733,7 @@ impl Hub {
             self.set_status(session, SessionStatus::Idle);
         }
     }
+>>>>>>> theirs
 }
 
 /// Clears `Session::ending` once `finish_turn` leaves, however it leaves, and wakes a shutdown
@@ -2872,3 +2804,19 @@ fn restored_transcript(session: &Session, transcript: &str) -> Value {
         .replace('"', "'");
     json!({"type": "text", "text": format!("<restored_transcript note=\"{note}\">\n{transcript}\n</restored_transcript>\n")})
 }
+
+#[cfg(test)]
+#[path = "close_why_tests.rs"]
+mod close_why_tests;
+
+#[cfg(test)]
+#[path = "exit_notify_tests.rs"]
+mod exit_notify_tests;
+
+#[cfg(test)]
+#[path = "first_acceptance_tests.rs"]
+mod first_acceptance_tests;
+
+#[cfg(test)]
+#[path = "set_mode_unchanged_tests.rs"]
+mod set_mode_unchanged_tests;

@@ -4,7 +4,7 @@
 //! under its own runner: the chat hibernates with it running, it keeps running, and once a prompt
 //! wakes the agent, `bg/output` reads what it wrote meanwhile. Its output is bounded.
 
-use super::session_hibernate::{Rig, alive, rig};
+use super::session_hibernate::{Rig, alive, rig, rig_with_env};
 use super::*;
 
 async fn start(r: &mut Rig, id: &str, command: &str) -> Value {
@@ -15,6 +15,75 @@ async fn start(r: &mut Rig, id: &str, command: &str) -> Value {
 async fn output(r: &mut Rig, id: &str, task: &str, from: Option<u64>) -> Value {
     let params = json!({"sessionId": id, "id": task, "fromByte": from});
     r.c.request(method::MUX_BG_OUTPUT, params).await.unwrap()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "event wait").await;
+    let gate = r.dir.join("wait-gate");
+    assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
+    let command = format!("read -r line < '{}'; printf '%s' \"$line\"", gate.display());
+    let started = start(&mut r, &id, &command).await;
+    let task = started["id"].as_str().unwrap();
+    let before =
+        r.c.request(
+            method::MUX_BG_OUTPUT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 20
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(before["state"], "running", "{before}");
+    let (after, released) = tokio::join!(
+        r.c.request(
+            method::MUX_BG_OUTPUT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 5000
+            }),
+        ),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tokio::fs::write(&gate, b"finished\n").await
+        },
+    );
+    released.unwrap();
+    let after = after.unwrap();
+    assert_eq!(after["state"], "exited", "{after}");
+    assert_eq!(after["text"], "finished", "{after}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bg_wait_command_supervisor_bounds_the_task() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "wait deadline").await;
+    let started =
+        r.c.request(
+            method::MUX_BG_START,
+            json!({
+                "sessionId": id, "command": "sleep 30", "timeoutSeconds": 1
+            }),
+        )
+        .await
+        .unwrap();
+    let task = started["id"].as_str().unwrap();
+    let after =
+        r.c.request(
+            method::MUX_BG_OUTPUT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 10000
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after["state"], "stopped", "{after}");
+    assert_eq!(after["exitCode"], 124, "{after}");
+    assert!(after["text"].as_str().unwrap().contains("Wait timed out after 1 s."), "{after}");
 }
 
 /// A connection that proved it runs in chat `id` (`hub/person.rs` (a)): its agent's tools.
@@ -191,8 +260,10 @@ async fn an_agent_lists_and_stops_only_the_tasks_its_caller_started() {
     let mine = agent.request(method::MUX_BG_LIST, list).await.unwrap();
     assert_eq!(ids(&mine), vec![b2_task.clone()], "{mine}");
     assert_eq!(mine["otherOwners"], 2, "{mine}");
-    // The lead (no subagent) sees its own.
-    let lead = agent.request(method::MUX_BG_LIST, json!({"sessionId": id})).await.unwrap();
+    // The lead (no subagent; this Codex chat's CLI matched its own thread, `callerLead`) sees
+    // its own.
+    let list = json!({"sessionId": id, "callerLead": true});
+    let lead = agent.request(method::MUX_BG_LIST, list).await.unwrap();
     assert_eq!(ids(&lead), vec![lead_task.clone()], "{lead}");
     // all: true lists every task, each with who started it.
     let list = json!({"sessionId": id, "callerSubagent": b2, "all": true});
@@ -211,8 +282,9 @@ async fn an_agent_lists_and_stops_only_the_tasks_its_caller_started() {
     let stop = json!({"sessionId": id, "id": lead_task, "callerSubagent": b2});
     let refused = agent.request(method::MUX_BG_STOP, stop).await.unwrap_err();
     assert!(refused.contains("lead agent"), "{refused}");
-    let stop = json!({"sessionId": id, "id": b2_task});
-    assert!(agent.request(method::MUX_BG_STOP, stop).await.is_err(), "the lead stopped b2's");
+    let stop = json!({"sessionId": id, "id": b2_task, "callerLead": true});
+    let refused = agent.request(method::MUX_BG_STOP, stop).await.unwrap_err();
+    assert!(refused.contains("general-purpose subagent b2"), "the lead stopped b2's: {refused}");
     assert_eq!(state(&r, &id, lead_task), "running");
     assert_eq!(state(&r, &id, b2_task), "running");
 
@@ -287,6 +359,22 @@ async fn a_stop_kills_a_child_that_ignores_sigterm_and_holds_no_pipe() {
     let stopped = r.c.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": task})).await;
     assert_eq!(stopped.unwrap()["state"], "stopped");
     r.until("a child that ignored SIGTERM outlived the stop", || !alive(child)).await;
+}
+
+/// A task that ends on SIGTERM stops at once: the stop waits out no fixed grace (it took 5 s
+/// a stop, every stop, while the runner slept the whole grace before looking).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stop_of_a_task_that_ends_on_sigterm_returns_well_inside_the_grace() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "quick").await;
+    let task = start(&mut r, &id, "echo up; sleep 600").await["id"].as_str().unwrap().to_owned();
+    r.until("the task never started", || text(&r, &id, &task).ends_with('\n')).await;
+    let at = std::time::Instant::now();
+    let stopped = r.c.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": task})).await;
+    assert_eq!(stopped.unwrap()["state"], "stopped");
+    assert!(at.elapsed() < acpmux::bg_run::GRACE / 2, "the stop took {:?}", at.elapsed());
 }
 
 /// The processes under `root` (pid, process group, command name), from `ps`.
@@ -505,12 +593,18 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
     let quiet = json!({"sessionId": id, "command": "echo quiet; exit 0", "notify": false});
     let quiet = r.c.request(method::MUX_BG_START, quiet).await.unwrap();
     let quiet = quiet["id"].as_str().unwrap().to_owned();
-    let loud = json!({"sessionId": id, "command": "seq 1 30; exit 3",
+    // The task holds its end until the test has read the start's answer: the answer reads the
+    // task's state when it is built, and a bare `seq 1 30` had often ended by then on a loaded
+    // runner, so the answer said "failed".
+    let go = acpmux::config::home().join("loud-may-end");
+    let command = format!("seq 1 30; until [ -e '{}' ]; do sleep 0.01; done; exit 3", go.display());
+    let loud = json!({"sessionId": id, "command": command,
         "description": "count to thirty", "notify": true});
     let task = r.c.request(method::MUX_BG_START, loud).await.unwrap();
     assert_eq!((task["status"].as_str(), task["notify"].as_bool()), (Some("running"), Some(true)));
     assert_eq!(task["summary"], "Background command running: count to thirty", "{task}");
     let loud = task["id"].as_str().unwrap().to_owned();
+    std::fs::write(&go, "").unwrap();
     r.until("the quiet task never ended", || state(&r, &id, &quiet) == "exited").await;
     r.until("the task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
     let dir = acpmux::config::home().join("bg").join(&id);
@@ -529,6 +623,274 @@ async fn a_task_with_notify_tells_its_chat_once_when_it_ends() {
     let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
     let statuses: Vec<_> = list["tasks"].as_array().unwrap().iter().map(|t| &t["status"]).collect();
     assert_eq!(statuses, [&json!("ok"), &json!("failed")], "{list}");
+}
+
+/// A command whose exit is its last stage's, not its work's (2026-11-11: `cmux-ci test -- ... >
+/// log 2>&1; echo "cmux-ci exit $?" >> log` failed with exit 1 and its end said exit 0), still
+/// runs, and its start and its end say the exit may not be its own (`bg_exit_masking.rs`). A
+/// command that keeps its exit says nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "masked").await;
+    let masked = json!({"sessionId": id, "notify": true, "description": "wrapped run",
+        "command": "false > /dev/null 2>&1; echo \"run exit $?\""});
+    let task = r.c.request(method::MUX_BG_START, masked).await.unwrap();
+    assert_eq!(task["exitWarning"], "last stage is echo", "{task}");
+    let masked = task["id"].as_str().unwrap().to_owned();
+    let clean = start(&mut r, &id, "set -o pipefail; false | cat").await;
+    assert!(clean.get("exitWarning").is_none(), "{clean}");
+    let clean = clean["id"].as_str().unwrap().to_owned();
+    r.until("the masked task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
+    r.until("the clean task never ended", || state(&r, &id, &clean) == "exited").await;
+    let end = &ends(&r.hub, &id)[0];
+    assert!(
+        end.contains("Background command finished: wrapped run (exit 0; this command's exit may not be its own: last stage is echo)"),
+        "{end}"
+    );
+    assert!(end.contains("run exit 1"), "{end}");
+    let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
+    let tasks = list["tasks"].as_array().unwrap();
+    let of = |task: &str| tasks.iter().find(|t| t["id"] == task).cloned().unwrap();
+    assert_eq!(of(&masked)["status"], "ok", "{list}");
+    assert_eq!(
+        of(&clean)["summary"],
+        "Background command finished: set -o pipefail; false | cat (exit 1)",
+        "{list}"
+    );
+}
+
+/// A task that dies under nobody's stop still brings its end to its chat: one SIGKILLed from
+/// outside says it was killed and by which signal, and one whose runner itself was SIGKILLed (no
+/// exit is ever written) says it was lost. The watch learns both from the runner's lock, which
+/// the kernel frees when the runner dies; nothing polls. Leo, 2026-10-24: "dont we have hooks
+/// that can listen on success/fails? you guys know how to do background processes"
+#[cfg(unix)]
+#[tokio::test]
+async fn a_task_that_dies_tells_its_chat_how_it_died() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "dead-tasks").await;
+    let dir = acpmux::config::home().join("bg").join(&id);
+    let start = |description: &str| {
+        // `exec`: the record's pid is the sleep itself, so a SIGKILL to it ends the task's
+        // output pipe too.
+        json!({"sessionId": id, "command": "echo up; exec sleep 300",
+            "description": description, "notify": true})
+    };
+    let killed = r.c.request(method::MUX_BG_START, start("killed task")).await.unwrap();
+    let killed = killed["id"].as_str().unwrap().to_owned();
+    let lost = r.c.request(method::MUX_BG_START, start("lost task")).await.unwrap();
+    let lost = lost["id"].as_str().unwrap().to_owned();
+    let pid = |task: &str| acpmux::bg_run::read_record(&dir, task).map(|t| t.pid).unwrap_or(0);
+    r.until("the tasks never recorded their pids", || pid(&killed) > 0 && pid(&lost) > 0).await;
+
+    // SAFETY: kill on pids this test's tasks recorded.
+    assert_eq!(unsafe { libc::kill(pid(&killed) as i32, libc::SIGKILL) }, 0);
+    r.until("the killed task's end never reached its chat", || ends(&r.hub, &id).len() == 1).await;
+    let end = ends(&r.hub, &id).remove(0);
+    let expected = format!("Background command killed: killed task (signal {})", libc::SIGKILL);
+    assert!(end.contains(&expected), "{end}");
+
+    // The lost task's runner is its parent; kill it, then its orphaned sleep.
+    let task = pid(&lost);
+    let ppid = std::process::Command::new("ps")
+        .args(["-o", "ppid=", "-p", &task.to_string()])
+        .output()
+        .unwrap();
+    let runner: i32 = String::from_utf8_lossy(&ppid.stdout).trim().parse().unwrap();
+    assert!(runner > 1, "the task's runner was not its parent: {runner}");
+    // SAFETY: kill on the runner this test's task named as its parent, then on that task.
+    assert_eq!(unsafe { libc::kill(runner, libc::SIGKILL) }, 0);
+    r.until("the lost task's end never reached its chat", || ends(&r.hub, &id).len() == 2).await;
+    unsafe { libc::kill(task as i32, libc::SIGKILL) };
+    let end = ends(&r.hub, &id).remove(1);
+    assert!(end.contains("Background command lost: lost task"), "{end}");
+    assert!(end.contains("its runner ended without recording an exit"), "{end}");
+    for task in [&killed, &lost] {
+        r.until("a dead task's end was never marked sent", || {
+            acpmux::bg_run::notified_path(&dir, task).exists()
+        })
+        .await;
+    }
+    let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
+    let statuses: Vec<_> = list["tasks"].as_array().unwrap().iter().map(|t| &t["status"]).collect();
+    assert_eq!(statuses, [&json!("failed"), &json!("failed")], "{list}");
+}
+
+/// A task its own agent stops brings no end to the chat: the stop's answer told that agent how it
+/// ended, and the notice only woke the chat to say it again (hq#15820: 45 of 115 such notices in
+/// 48 h started a turn with no tool call). A stop by the person still brings the end, once.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_task_its_own_agent_stops_tells_the_chat_nothing_more() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "self-stopped").await;
+    let mut agent = acpmux_caller(&r.hub, &id).await;
+    let start = |what: &str| json!({"sessionId": id, "command": "sleep 60", "description": what, "notify": true});
+    let own = agent.request(method::MUX_BG_START, start("own stop")).await.unwrap();
+    let own = own["id"].as_str().unwrap().to_owned();
+    let theirs = agent.request(method::MUX_BG_START, start("person's stop")).await.unwrap();
+    let theirs = theirs["id"].as_str().unwrap().to_owned();
+    // The lead stops it (this Codex chat's CLI matched its own thread: `callerLead`).
+    let stop = json!({"sessionId": id, "id": own, "callerLead": true});
+    let stopped = agent.request(method::MUX_BG_STOP, stop).await;
+    assert_eq!(stopped.unwrap()["state"], "stopped", "the stop's answer carries the end");
+    let stopped = r.c.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": theirs})).await;
+    assert_eq!(stopped.unwrap()["state"], "stopped");
+    r.until("the person's stop never reached the chat", || ends(&r.hub, &id).len() == 1).await;
+    // Time for the own stop's end to come, which must not.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let ends = ends(&r.hub, &id);
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert!(ends[0].contains("Background command stopped: person's stop"), "{ends:?}");
+    let dir = acpmux::config::home().join("bg").join(&id);
+    assert!(acpmux::bg_run::notified_path(&dir, &own).exists(), "a restart would owe it");
+}
+
+/// A task end its own agent read while its turn ran wakes the chat to nothing: the read showed
+/// how it ended, so the notice waiting behind the turn leaves the queue and no restart owes it
+/// (hq#15820: notices "I'd already acted on"). An end the agent read only part of, or did not
+/// read, still comes once the turn ends.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_task_end_its_agent_read_mid_turn_brings_no_notice_after_it() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "read-mid-turn").await;
+    let mut agent = acpmux_caller(&r.hub, &id).await;
+    r.c.send(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "until-cancel"}]}),
+    )
+    .await;
+    r.c.wait_for(method::SESSION_UPDATE, |p| p["update"]["content"]["text"] == "running").await;
+    let start = |what: &str| json!({"sessionId": id, "command": "seq 1 5", "description": what, "notify": true});
+    let read = agent.request(method::MUX_BG_START, start("read whole")).await.unwrap();
+    let read = read["id"].as_str().unwrap().to_owned();
+    let part = agent.request(method::MUX_BG_START, start("read in part")).await.unwrap();
+    let part = part["id"].as_str().unwrap().to_owned();
+    let session = r.hub.resolve(&id).unwrap();
+    let queued = |task: &str| {
+        let want = format!("bg-done-{task}");
+        session.queue().iter().any(|q| q.prompt_id == want)
+    };
+    r.until("the ends never queued behind the turn", || queued(&read) && queued(&part)).await;
+    // The lead reads them (this Codex chat's CLI matched its own thread: `callerLead`); a read
+    // by a caller no one can tell claims no end.
+    let whole = json!({"sessionId": id, "id": read, "callerLead": true});
+    let whole = agent.request(method::MUX_BG_OUTPUT, whole).await;
+    assert_eq!(whole.unwrap()["state"], "exited");
+    let first =
+        json!({"sessionId": id, "id": part, "fromByte": 0, "maxBytes": 2, "callerLead": true});
+    assert_eq!(agent.request(method::MUX_BG_OUTPUT, first).await.unwrap()["text"], "1\n");
+    assert!(!queued(&read), "the end its agent read still waits to wake the chat");
+    assert!(queued(&part), "a part read took the end's notice");
+    r.hub.cancel(&session).await.unwrap();
+    r.until("the part-read end never reached the chat", || ends(&r.hub, &id).len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let ends = ends(&r.hub, &id);
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert!(ends[0].contains("read in part"), "{ends:?}");
+    let dir = acpmux::config::home().join("bg").join(&id);
+    assert!(acpmux::bg_run::notified_path(&dir, &read).exists(), "a restart would owe it");
+}
+
+/// fake_agent.py runs a turn whose prompt holds this until it is cancelled: an agent's message
+/// carries a sender line after its words, so it is no bare "until-cancel".
+#[cfg(unix)]
+const HOLD: (&str, &str) = ("FAKE_UNTIL_CANCEL_IN", "hold-this-turn");
+
+/// Starts a turn in chat `id` that another agent's message started (no agent's message steers
+/// into the person's own turn, `inbox.rs`), running until it is cancelled; returns that agent's
+/// connection, which must outlive the turn.
+#[cfg(unix)]
+async fn agents_turn(r: &mut Rig, id: &str) -> TestClient {
+    let lead = new_session(&mut r.c, "lead").await;
+    let mut from = acpmux_caller(&r.hub, &lead).await;
+    from.send(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "hold-this-turn"}]}),
+    )
+    .await;
+    let session = r.hub.resolve(id).unwrap();
+    r.until("the agent's turn never started", || session.turn().is_some_and(|t| !t.persons)).await;
+    from
+}
+
+/// A task that ends while its chat's turn runs goes into that turn, read at its next tool step,
+/// instead of a turn of its own once the turn ends: 92 of 382 such turns in a day did nothing
+/// (cmuxterm-hq `tools/transcript-analytics/tx_noop_turns.py`, 2026-11-24). It is sent once and
+/// marked sent, and the turn runs on.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_task_that_ends_mid_turn_steers_into_that_turn() {
+    let mut r =
+        rig_with_env(PermissionPolicy::ApproveAll, &[("FAKE_CLAUDE_STEER", "1"), HOLD]).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "steered-end").await;
+    let mut agent = acpmux_caller(&r.hub, &id).await;
+    let _lead = agents_turn(&mut r, &id).await;
+    let start =
+        json!({"sessionId": id, "command": "seq 1 5", "description": "mid-turn", "notify": true});
+    let task = agent.request(method::MUX_BG_START, start).await.unwrap();
+    let task = task["id"].as_str().unwrap().to_owned();
+    r.until("the end never reached the running turn", || ends(&r.hub, &id).len() == 1).await;
+    let session = r.hub.resolve(&id).unwrap();
+    assert!(session.turn().is_some(), "the turn ended before the end went in");
+    let events = r.hub.events(&id, 0, 10_000).unwrap();
+    let end = events
+        .iter()
+        .find(|e| e.kind == "user_message" && e.msg["promptId"] == format!("bg-done-{task}"))
+        .expect("the end's prompt");
+    assert_eq!(end.msg["steer"], true, "the end waited behind the turn: {:?}", end.msg);
+    let dir = acpmux::config::home().join("bg").join(&id);
+    r.until("the steered end was never marked sent", || {
+        acpmux::bg_run::notified_path(&dir, &task).exists()
+    })
+    .await;
+    r.hub.cancel(&session).await.unwrap();
+    // No turn of its own after the turn: the end went in once.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(ends(&r.hub, &id).len(), 1);
+    assert!(session.queue().is_empty(), "{:?}", session.queue().len());
+}
+
+/// A steered end the turn never read (it ended first) comes as a turn of its own after it,
+/// once: nothing is lost by steering.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_task_end_the_turn_never_read_comes_after_it() {
+    let env = [("FAKE_CLAUDE_STEER", "1"), ("FAKE_STEER_NO_TURN_AT_END", "1"), HOLD];
+    let mut r = rig_with_env(PermissionPolicy::ApproveAll, &env).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "unread-end").await;
+    let mut agent = acpmux_caller(&r.hub, &id).await;
+    let _lead = agents_turn(&mut r, &id).await;
+    let start =
+        json!({"sessionId": id, "command": "seq 1 5", "description": "unread", "notify": true});
+    let task = agent.request(method::MUX_BG_START, start).await.unwrap();
+    let task = task["id"].as_str().unwrap().to_owned();
+    r.until("the end was never steered", || ends(&r.hub, &id).len() == 1).await;
+    let session = r.hub.resolve(&id).unwrap();
+    r.hub.cancel(&session).await.unwrap();
+    let dir = acpmux::config::home().join("bg").join(&id);
+    r.until("the unread end never ran as a turn of its own", || {
+        let events = r.hub.events(&id, 0, 10_000).unwrap();
+        events.iter().any(|e| {
+            e.kind == "user_message"
+                && e.msg["promptId"] == format!("bg-done-{task}")
+                && e.msg["steer"] != true
+        })
+    })
+    .await;
+    r.until("the end was never marked sent", || {
+        acpmux::bg_run::notified_path(&dir, &task).exists()
+    })
+    .await;
 }
 
 /// Waits up to 20 s for `done`.
@@ -579,8 +941,11 @@ async fn a_task_end_is_sent_once_across_a_restart() {
         acpmux::bg_run::notified_path(&bg, &first).exists() && ends(&hub, &id).len() == 1
     })
     .await;
-    // The second ends while no daemon runs.
-    let second = c.request(method::MUX_BG_START, start("sleep 1; echo second")).await.unwrap();
+    // The second ends while no daemon runs. It fails: an exit-0 end in a chat that is idle
+    // after a turn waits a short while in its inbox (`bg_notify.rs` `end_hold`, #59782), while a
+    // failure is sent at once, so the restart's send is what this reads.
+    let second =
+        c.request(method::MUX_BG_START, start("sleep 1; echo second; exit 3")).await.unwrap();
     let second = second["id"].as_str().unwrap().to_owned();
     hub.shutdown_all().await;
     drop(c);
@@ -601,4 +966,105 @@ async fn a_task_end_is_sent_once_across_a_restart() {
     assert!(acpmux::bg_run::notified_path(&bg, &second).exists());
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A chat runs as many tasks as it starts: no count cap refuses one (Leo, 2026-11-22, on
+/// "acpmux background task cap of 32": "shouldn't have these arbitrary caps yo"). Twice the old
+/// cap of 32 run at once, half of them with `notify`, whose watch threads (a small stack each)
+/// still bring every end to the chat once.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_chat_runs_past_the_old_cap_of_32_tasks_and_every_end_is_sent() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "many").await;
+    let go = acpmux::config::home().join("many-may-end");
+    let command = format!("until [ -e '{}' ]; do sleep 0.05; done; echo done", go.display());
+    const TASKS: usize = 64;
+    let mut ids = Vec::new();
+    for i in 0..TASKS {
+        let params = json!({"sessionId": id, "command": command, "notify": i % 2 == 0});
+        let task = r.c.request(method::MUX_BG_START, params).await;
+        let task = task.unwrap_or_else(|e| panic!("start {i} of {TASKS} was refused: {e:?}"));
+        assert_eq!(task["state"], "running", "start {i}: {task}");
+        ids.push(task["id"].as_str().unwrap().to_owned());
+    }
+    let list = r.hub.bg_list(&r.hub.resolve(&id).unwrap());
+    let running = list["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "running");
+    assert_eq!(running.count(), TASKS, "{list}");
+    std::fs::write(&go, "").unwrap();
+    r.until("not every task ended", || ids.iter().all(|t| state(&r, &id, t) == "exited")).await;
+    // 32 ends at once outrun the chat's reply period, so the receiver's surge rate holds most
+    // of them in its inbox (`hub/inbox_surge.rs`) instead of running a turn each: an end has
+    // reached its chat when a turn or a held inbox message names its task.
+    let notified: Vec<&String> = ids.iter().step_by(2).collect();
+    r.until("not every notify task's end reached its chat", || {
+        let seen = reached(&r.hub, &id);
+        notified.iter().all(|t| seen.iter().any(|text| text.contains(t.as_str())))
+    })
+    .await;
+    let seen = reached(&r.hub, &id);
+    for quiet in ids.iter().skip(1).step_by(2) {
+        assert!(
+            !seen.iter().any(|t| t.contains(quiet.as_str())),
+            "{quiet} had no notify: {seen:?}"
+        );
+    }
+    let bg = acpmux::config::home().join("bg").join(&id);
+    for (i, task) in ids.iter().enumerate() {
+        let marked = acpmux::bg_run::notified_path(&bg, task).exists();
+        assert_eq!(
+            marked,
+            i % 2 == 0,
+            "{task}: a notify task's end is marked sent, a quiet one's is not"
+        );
+    }
+}
+
+/// The task ends chat `id` took: as a turn's message, or held in its inbox, by the surge rate or,
+/// once the chat ran a turn, as its own exit-0 end (`bg_notify.rs` `OWN_END_HOLD_MS`, #59782).
+fn reached(hub: &Hub, id: &str) -> Vec<String> {
+    let events = hub.events(id, 0, 10_000).unwrap();
+    let held = |e: &&acpmux::store::EventRecord| e.kind == "inbox";
+    events
+        .iter()
+        .filter(|e| e.kind == "user_message" || held(e))
+        .filter_map(|e| e.msg["text"].as_str())
+        .filter(|t| t.contains("Background command"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `running: true` and `ids` narrow a list to what a hook asks after (a chat had run 8,594
+/// tasks, so every whole list answered about 10 MB): the running task, or the named one,
+/// with `filteredOut` counting the rest. A list without them still answers every task.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_list_narrowed_to_running_or_ids_answers_only_those() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "server").await;
+    let done = start(&mut r, &id, "echo done").await["id"].as_str().unwrap().to_owned();
+    let live = start(&mut r, &id, "sleep 30").await["id"].as_str().unwrap().to_owned();
+    r.until("the task never exited", || state(&r, &id, &done) == "exited").await;
+    let ids = |v: &Value| -> Vec<String> {
+        v["tasks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().into()).collect()
+    };
+    let list = |extra: Value| {
+        let mut params = extra;
+        params["sessionId"] = json!(id);
+        params
+    };
+    let every = r.c.request(method::MUX_BG_LIST, list(json!({}))).await.unwrap();
+    assert_eq!(ids(&every), vec![done.clone(), live.clone()], "{every}");
+    assert!(every.get("filteredOut").is_none(), "{every}");
+    let running = r.c.request(method::MUX_BG_LIST, list(json!({"running": true}))).await.unwrap();
+    assert_eq!(ids(&running), vec![live.clone()], "{running}");
+    assert_eq!(running["filteredOut"], 1, "{running}");
+    let one = r.c.request(method::MUX_BG_LIST, list(json!({"ids": [done]}))).await.unwrap();
+    assert_eq!(ids(&one), vec![done.clone()], "{one}");
+    assert_eq!(one["tasks"][0]["state"], "exited", "{one}");
+    let bad = r.c.request(method::MUX_BG_LIST, list(json!({"ids": "x"}))).await;
+    assert!(bad.is_err(), "{bad:?}");
+    r.c.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": live})).await.unwrap();
 }

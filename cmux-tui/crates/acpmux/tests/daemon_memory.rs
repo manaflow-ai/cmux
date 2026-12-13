@@ -23,6 +23,18 @@ const BENCH_VARS: &[&str] = &[
     "ACPMUX_SCALE_TURNS",
     "ACPMUX_SCALE_CATALOGS",
     "ACPMUX_SCALE_DHAT_DIR",
+    "ACPMUX_STEADY_CHATS",
+    "ACPMUX_STEADY_WARMUP",
+    "ACPMUX_STEADY_ROUNDS",
+    "ACPMUX_STEADY_GROWTH_MB",
+    "ACPMUX_STEADY_CLIENTS",
+    "ACPMUX_OUTBOX_MAX_KEPT",
+    "ACPMUX_OUTBOX_RECEIPTS",
+    "ACPMUX_OUTBOX_PLAIN",
+    "ACPMUX_SETTLE_CHATS",
+    "ACPMUX_SETTLE_BUDGET_S",
+    "ACPMUX_IDLE_CPU_PERCENT",
+    "ACPMUX_LISTING_CPU_PERCENT",
 ];
 
 use serde_json::{Value, json};
@@ -81,20 +93,36 @@ struct Daemon {
 
 impl Daemon {
     fn start(scratch: &Path, home: &Path) -> Self {
-        Self::start_inner(scratch, home, None, false)
+        Self::start_inner(scratch, home, None, false, &[])
     }
 
     /// Only the Linux allocation benchmark logs its daemon.
     #[cfg(target_os = "linux")]
     fn start_logged(scratch: &Path, home: &Path, log: Option<&Path>) -> Self {
-        Self::start_inner(scratch, home, log, false)
+        Self::start_inner(scratch, home, log, false, &[])
     }
 
     fn start_with_peer_listener(scratch: &Path, home: &Path) -> Self {
-        Self::start_inner(scratch, home, None, true)
+        Self::start_inner(scratch, home, None, true, &[])
     }
 
-    fn start_inner(scratch: &Path, home: &Path, log: Option<&Path>, peer_listener: bool) -> Self {
+    /// Started with `env` besides the hermetic environment (a settings file, a log level).
+    fn start_with_env(
+        scratch: &Path,
+        home: &Path,
+        log: &Path,
+        env: &[(&str, &std::ffi::OsStr)],
+    ) -> Self {
+        Self::start_inner(scratch, home, Some(log), false, env)
+    }
+
+    fn start_inner(
+        scratch: &Path,
+        home: &Path,
+        log: Option<&Path>,
+        peer_listener: bool,
+        env: &[(&str, &std::ffi::OsStr)],
+    ) -> Self {
         let socket = scratch.join("s.sock");
         let level = if log.is_some() { "warn,acpmux::list_cost=debug" } else { "warn" };
         let mut command = match std::env::var_os("ACPMUX_MEMORY_BENCH_BINARY") {
@@ -115,6 +143,7 @@ impl Daemon {
             )
             .env("ACPMUX_HOME", home)
             .env("ACPMUX_SOCKET", &socket)
+            .envs(env.iter().copied())
             // A dhat build writes its heap profile here when it stops (`heap_profile.rs`).
             .envs(std::env::var_os("ACPMUX_SCALE_DHAT_DIR").map(|dir| {
                 let tag = scratch.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -179,11 +208,9 @@ impl Drop for Daemon {
     }
 }
 
-fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("amx-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// Removed when the test ends, passing or not (`ACPMUX_KEEP_SCRATCH=1` keeps it).
+fn scratch(tag: &str) -> daemon_env::Scratch {
+    daemon_env::Scratch::new(&format!("amx-{tag}"))
 }
 
 fn private_dir(path: &Path) {
@@ -327,7 +354,6 @@ fn a_start_skips_purged_sessions_a_late_save_wrote_back_and_keeps_every_chat() {
     let daemon = Daemon::start(&dir, &home);
     let mut rpc = Rpc::connect(&daemon.socket);
     assert_eq!(listed(&mut rpc), kept);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn env_or(name: &str, default: u64) -> u64 {
@@ -368,7 +394,6 @@ fn a_chief_home_of_purged_leftovers_and_chats_stays_within_the_memory_budget() {
     );
     assert!(rss_mb <= budget_mb, "the daemon holds {rss_mb} MB (budget {budget_mb} MB)");
     drop(daemon);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Real-daemon retained-state measurement, run unchanged on base and head on the same host:
@@ -465,7 +490,6 @@ fn idle_session_resident_memory_benchmark() {
         let listed_rss = daemon.rss_bytes();
         drop(rpc);
         drop(daemon);
-        std::fs::remove_dir_all(dir).unwrap();
         (loaded_rss, listed_rss)
     }
 
@@ -570,7 +594,6 @@ fn chats_by_turns_resident_memory_scale() {
         );
         drop(rpc);
         drop(daemon);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -729,7 +752,6 @@ fn waits_on_some_chats_cost_nothing_extra_while_other_chats_log_records() {
     );
     release(&daemon, waits);
     drop(daemon);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Two keys for one chat, its name and its id, are two rows of the same chat: neither
@@ -761,7 +783,6 @@ fn a_wait_on_one_chat_by_name_and_by_id_reads_it_twice() {
         "{closed}"
     );
     drop(daemon);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Opt-in allocation experiment; the ordinary 400-chat/166 MiB guard stays unchanged.
@@ -885,7 +906,6 @@ fn retained_session_list_allocation_benchmark() {
                 println!("acpmux-list-cost chats={chats}: {line}");
             }
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -972,7 +992,6 @@ fn peer_memory_case(closed: bool, fillers: u64) -> (u64, u64) {
     );
     drop(local_daemon);
     drop(remote_daemon);
-    let _ = std::fs::remove_dir_all(&dir);
     (peak_kib, cpu_ms)
 }
 
@@ -1007,5 +1026,325 @@ fn peer_snapshot_cache_saturation_stays_within_its_recorded_cost() {
     assert!(
         over.is_empty(),
         "peer snapshots cost more than {peak_mb} MB peak or {cpu_budget_ms} ms CPU: {over:?}"
+    );
+}
+
+/// A daemon that answers the same calls for hours holds the same memory. The fleet's clients
+/// list the sessions, page them, tag one and read another's detail all day (2026-11-28: two
+/// daemons passed 3 GB in under an hour). Rounds of that mix run against one daemon; RSS after
+/// the first `ACPMUX_STEADY_WARMUP` rounds must not climb by more than `ACPMUX_STEADY_GROWTH_MB`
+/// over the next `ACPMUX_STEADY_ROUNDS`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_steady_call_mix_holds_flat_memory() {
+    let chats = env_or("ACPMUX_STEADY_CHATS", 300);
+    let warmup = env_or("ACPMUX_STEADY_WARMUP", 60);
+    let rounds = env_or("ACPMUX_STEADY_ROUNDS", 300);
+    let growth_mb = env_or("ACPMUX_STEADY_GROWTH_MB", 64);
+    let dir = scratch("steady");
+    let home = dir.join("home");
+    private_dir(&home);
+    private_dir(&home.join("sessions"));
+    let id = |i: u64| format!("01a15905-0000-7000-8000-{i:012}");
+    for i in 0..chats {
+        let status = if i % 3 == 0 { "idle" } else { "closed" };
+        write_session(&home, &id(i), status, true);
+        let mut meta = chief_meta(&id(i), status, 1_791_000_000_000);
+        meta["lastPrompt"] = json!("retained prompt ".repeat(64));
+        private_file(&home.join("sessions").join(id(i)).join("session.json"), &meta.to_string());
+    }
+    let daemon = Daemon::start(&dir, &home);
+    let mut rpc = Rpc::connect(&daemon.socket);
+    let mut at_warm = 0;
+    // Other clients ask at the same time, as the fleet's `acpmux ls`, status and peers reads do.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let others: Vec<_> = (0..env_or("ACPMUX_STEADY_CLIENTS", 8))
+        .map(|n| {
+            let (socket, stop) = (daemon.socket.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut rpc = Rpc::connect(&socket);
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    rpc.call("_acpmux/sessions", json!({}));
+                    rpc.call("_acpmux/status", json!({}));
+                    rpc.call("_acpmux/peers", json!({}));
+                    if n % 2 == 0 {
+                        // A new connection each time, as every CLI call makes one.
+                        rpc = Rpc::connect(&socket);
+                    }
+                }
+            })
+        })
+        .collect();
+    for round in 0..warmup + rounds {
+        let i = round % chats;
+        rpc.call("_acpmux/tag", json!({"sessionId": id(i), "set": {"bench": round.to_string()}}));
+        let list = rpc.call("_acpmux/sessions", json!({}));
+        assert!(!list["sessions"].as_array().unwrap().is_empty());
+        rpc.call("_acpmux/info", json!({"sessionId": id((i * 7) % chats)}));
+        if round % 25 == 0 {
+            println!("acpmux-steady round {round}: rss_mb {}", daemon.rss_bytes() >> 20);
+        }
+        if round + 1 == warmup {
+            at_warm = daemon.rss_bytes();
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for other in others {
+        other.join().unwrap();
+    }
+    let end = daemon.rss_bytes();
+    println!("acpmux-steady: warm_mb {} end_mb {}", at_warm >> 20, end >> 20);
+    assert!(
+        end <= at_warm + (growth_mb << 20),
+        "RSS climbed {} MB over {rounds} rounds of a steady mix",
+        (end.saturating_sub(at_warm)) >> 20
+    );
+}
+
+/// 2026-11-28: a daemon that had sent 17 messages a minute held 97,000 settled deliveries (24,500
+/// plain, 73,000 team receipts; `outbox.json` 59 MB) and sat at 1.6 to 4 GB RSS and 160% CPU, since
+/// every outbox change walked every record. Settled deliveries are now kept within a count
+/// (`MAX_SETTLED`, `MAX_SETTLED_RECEIPTS`), not only an age. This starts the daemon over such a file
+/// and reads what it holds: the file it rewrites at start has to be within the counts, and the
+/// count stay within `ACPMUX_OUTBOX_MAX_KEPT`.
+/// `ACPMUX_MEMORY_BENCH_BINARY` runs a build without the bound for the A/B.
+#[test]
+fn a_hundred_thousand_settled_deliveries_do_not_stay_in_memory() {
+    let plain = env_or("ACPMUX_OUTBOX_PLAIN", 25_000);
+    let receipts = env_or("ACPMUX_OUTBOX_RECEIPTS", 75_000);
+    let max_kept = env_or("ACPMUX_OUTBOX_MAX_KEPT", 25_000);
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+            as u64;
+    let day = 24 * 60 * 60 * 1000;
+    let measure = |tag: &str, plain: u64, receipts: u64| -> (u64, u64) {
+        let dir = scratch(tag);
+        let home = dir.join("home");
+        private_dir(&home);
+        let mut saved = serde_json::Map::new();
+        for n in 0..plain {
+            let id = format!("01a21d22-{n:08x}-7000-8000-000000000000");
+            let at = now - (n * day / 2 / plain.max(1));
+            saved.insert(
+                id.clone(),
+                json!({"id": id, "target": "a-peer/some-chat", "request": {"method": "session/prompt",
+                    "params": {"sessionId": "a-chat", "prompt": [{"type": "text",
+                    "text": "a retained message body ".repeat(80)}]}},
+                    "caller": null, "state": "delivered", "attempts": 1, "neverSent": false,
+                    "error": null, "accepted": {"ok": true, "note": "x".repeat(300)},
+                    "createdAt": at, "updatedAt": at}),
+            );
+        }
+        for n in 0..receipts {
+            let id = format!("mesh:msg_{n:032x}");
+            let at = now - (n * 6 * day / receipts.max(1));
+            saved.insert(
+                id.clone(),
+                json!({"id": id, "target": "a-peer/some-chat", "request": {"teamOrigin": true,
+                    "text": "receipt ".repeat(8)}, "caller": null, "state": "delivered",
+                    "attempts": 0, "neverSent": false, "error": null, "accepted": null,
+                    "createdAt": at, "updatedAt": at}),
+            );
+        }
+        private_file(&home.join("outbox.json"), &Value::Object(saved).to_string());
+        let daemon = Daemon::start(&dir, &home);
+        let mut rpc = Rpc::connect(&daemon.socket);
+        rpc.call("_acpmux/status", json!({}));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let rss = daemon.rss_bytes();
+        let kept = std::fs::read_to_string(home.join("outbox.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .map_or(0, |v| v.as_object().map_or(0, |m| m.len() as u64));
+        println!(
+            "acpmux-outbox {tag}: loaded {} on disk {kept} rss_mb {}",
+            plain + receipts,
+            rss >> 20
+        );
+        (rss, kept)
+    };
+    let (empty_rss, _) = measure("outbox-empty", 0, 0);
+    let (rss, kept) = measure("outbox-full", plain, receipts);
+    println!(
+        "acpmux-outbox: empty_mb {} full_mb {} deliveries_on_disk {kept}",
+        empty_rss >> 20,
+        rss >> 20
+    );
+    // What stays is counted, not RSS: the parse of the file at start is a peak a glibc heap keeps.
+    assert!(
+        kept <= max_kept,
+        "{} settled deliveries went in and {kept} stay (at most {max_kept}); RSS {} MB over empty",
+        plain + receipts,
+        rss.saturating_sub(empty_rss) >> 20
+    );
+}
+
+/// The daemon's CPU over a busy home once it started (cmux#65717, 2026-11-28): NIGHTLY
+/// 4619889819901's daemon, taking over 646 chats, ran at 245 to 555% CPU for more than ten minutes.
+/// Its samples spent most of it in two places: a walk of the whole store (every file's size) at each
+/// wake of the store pressure check, which every chat's close wakes; and the usage pass, which for
+/// every chat changed in the last day built its agent's launch env and with it read and parsed the
+/// settings file six times, on each list that asks for usage (the app's, every few seconds).
+///
+/// That Mac's disk was under the store's free floor (4 GB free of 1.8 TB, under 15%), so each wake
+/// also ran a full pass (compact every closed chat, try the cold archive) that could free nothing.
+///
+/// Here the real daemon starts over `ACPMUX_SETTLE_CHATS` Claude Code chats (default 600) changed
+/// today, with a 20 KB settings file, on a store whose free floor (`store.minFreePercent` 90) the
+/// test disk is under, and must settle: from its ready line, three 2 s windows in a row under the idle bound,
+/// within `ACPMUX_SETTLE_BUDGET_S` (default 60). Then, alone for 15 s, it stays under
+/// `ACPMUX_IDLE_CPU_PERCENT` of one core (default 5); listing every chat with usage once a second,
+/// as the app's list does, and closing four chats a second, as a take-over that ends idle agents
+/// does, each stays under `ACPMUX_LISTING_CPU_PERCENT` (default 40). Prints `acpmux-settle: {...}`
+/// with each number. The CI gate for both causes is deterministic: their counts
+/// (`a_pass_parses_the_settings_file_once_not_once_per_chat`,
+/// `wakes_under_the_cap_walk_the_store_once`).
+///
+/// `cargo nextest run -p acpmux --test daemon_memory --run-ignored only --no-capture -E
+/// 'test(=a_daemon_over_600_chats_settles_and_then_idles)'`
+#[test]
+#[ignore = "same-host CPU benchmark (about 100 s of windows); run explicitly on fleet"]
+fn a_daemon_over_600_chats_settles_and_then_idles() {
+    let chats = env_or("ACPMUX_SETTLE_CHATS", 600) as usize;
+    let settle_budget = std::time::Duration::from_secs(env_or("ACPMUX_SETTLE_BUDGET_S", 60));
+    let idle_percent = env_or("ACPMUX_IDLE_CPU_PERCENT", 5) as f64;
+    let listing_percent = env_or("ACPMUX_LISTING_CPU_PERCENT", 40) as f64;
+    let dir = scratch("settle");
+    let home = dir.join("home");
+    let ids = acpmux::god_fixture::write_scale_home(&home, chats, 4, 4).unwrap();
+    {
+        // Changed today, each a chat the usage pass reads.
+        let mut cfg = acpmux::config::Config::default();
+        cfg.store.mode = acpmux::config::StoreMode::Local;
+        // The fixture's store lets its journal go as it drops; a moment later at most.
+        let store = (0..200)
+            .find_map(|_| {
+                acpmux::store::open(&cfg.store, &home).ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    None
+                })
+            })
+            .expect("open the fixture's store again");
+        let now =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+                as u64;
+        for mut meta in store.list().unwrap() {
+            meta.updated_at = now;
+            meta.family = Some("claude".into());
+            store.save(&meta).unwrap();
+        }
+        store.flush().unwrap();
+    }
+    // A settings file of about the size of a person's (comments and all), read through JSONC.
+    let settings = dir.join("cmux-next.json");
+    let mut text = String::from("// cmux settings\n{\n");
+    for i in 0..400 {
+        text.push_str(&format!(
+            "  // setting {i}\n  \"bench.key{i}\": {{\"on\": true, \"n\": {i}}},\n"
+        ));
+    }
+    text.push_str("  \"agents.promptCache\": \"5m\"\n}\n");
+    std::fs::write(&settings, &text).unwrap();
+    // A disk under the store's free floor, as that Mac's was.
+    std::fs::write(home.join("config.json"), json!({"store": {"minFreePercent": 90}}).to_string())
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    let log = dir.join("daemon.log");
+    /// A failed run prints the end of the daemon's log.
+    struct LogOnPanic(PathBuf);
+    impl Drop for LogOnPanic {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                let text = std::fs::read_to_string(&self.0).unwrap_or_default();
+                let lines: Vec<&str> = text.lines().collect();
+                eprintln!(
+                    "daemon log tail:\n{}",
+                    lines[lines.len().saturating_sub(40)..].join("\n")
+                );
+            }
+        }
+    }
+    let _log_on_panic = LogOnPanic(log.clone());
+    let daemon = Daemon::start_with_env(
+        &dir,
+        &home,
+        &log,
+        &[("CMUX_NEXT_CONFIG_FILE", settings.as_os_str())],
+    );
+    let ready_ms = started.elapsed().as_millis();
+    let pid = daemon.child.id();
+    let mut rpc = Rpc::connect(&daemon.socket);
+    let list = |rpc: &mut Rpc| rpc.call("_acpmux/sessions", json!({"usage": true}));
+    list(&mut rpc);
+    // Settled: three 2 s windows in a row under the idle bound (its start's one-off passes ended).
+    let window = std::time::Duration::from_secs(2);
+    let percent_over = |during: &mut dyn FnMut()| {
+        let (cpu0, at) = (cpu_ms(pid), std::time::Instant::now());
+        during();
+        let cpu = cpu_ms(pid).saturating_sub(cpu0) as f64;
+        cpu * 100.0 / at.elapsed().as_millis().max(1) as f64
+    };
+    let settle_from = std::time::Instant::now();
+    let mut windows = Vec::new();
+    let mut quiet = 0;
+    let settled = loop {
+        let percent = percent_over(&mut || std::thread::sleep(window));
+        windows.push((percent * 10.0).round() / 10.0);
+        quiet = if percent < idle_percent { quiet + 1 } else { 0 };
+        if quiet == 3 {
+            break true;
+        }
+        if settle_from.elapsed() >= settle_budget {
+            break false;
+        }
+    };
+    let settle_ms = settle_from.elapsed().as_millis();
+    let idle = percent_over(&mut || std::thread::sleep(std::time::Duration::from_secs(15)));
+    let listing = percent_over(&mut || {
+        for _ in 0..10 {
+            let tick = std::time::Instant::now();
+            list(&mut rpc);
+            std::thread::sleep(std::time::Duration::from_secs(1).saturating_sub(tick.elapsed()));
+        }
+    });
+    let mut closing_ids = ids.iter();
+    let closing = percent_over(&mut || {
+        for _ in 0..10 {
+            let tick = std::time::Instant::now();
+            for id in closing_ids.by_ref().take(4) {
+                rpc.call("session/close", json!({"sessionId": id}));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1).saturating_sub(tick.elapsed()));
+        }
+    });
+    let after_closing = percent_over(&mut || std::thread::sleep(std::time::Duration::from_secs(5)));
+    println!(
+        "acpmux-settle: {}",
+        json!({"chats": ids.len(), "ready_ms": ready_ms, "settle_ms": settle_ms,
+               "settle_windows_percent": windows, "idle_percent": (idle * 10.0).round() / 10.0,
+               "listing_percent": (listing * 10.0).round() / 10.0,
+               "closing_percent": (closing * 10.0).round() / 10.0,
+               "after_closing_percent": (after_closing * 10.0).round() / 10.0,
+               "binary_override": std::env::var("ACPMUX_MEMORY_BENCH_BINARY").ok()})
+    );
+    drop(rpc);
+    drop(daemon);
+    assert!(
+        settled,
+        "the daemon over {chats} chats did not settle under {idle_percent}% CPU within {settle_budget:?}: {windows:?}"
+    );
+    assert!(idle < idle_percent, "the daemon over {chats} chats idles at {idle:.1}% CPU");
+    assert!(
+        listing < listing_percent,
+        "the daemon over {chats} chats, listed with usage once a second, runs at {listing:.1}% CPU"
+    );
+    assert!(
+        closing < listing_percent,
+        "the daemon over {chats} chats, four closing a second, runs at {closing:.1}% CPU"
+    );
+    assert!(
+        after_closing < listing_percent,
+        "the daemon over {chats} chats still runs at {after_closing:.1}% CPU after the closes"
     );
 }

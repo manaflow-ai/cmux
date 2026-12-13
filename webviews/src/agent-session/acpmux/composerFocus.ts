@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { PageClient } from "../../pages/shared/pageClient";
 import { FOCUS_CONTENT_COMMAND, nothingFocused } from "../../pages/shared/pageFocus";
 import { subscribePageStreams } from "../../pages/shared/pageStreams";
+import { stillCaretWhenIdle } from "./idleCaret";
 
 // The composer takes the keyboard inside the agent pane: it is focused when the pane opens
 // or becomes active (not by a click) with nothing else focused in it, and a printed key typed while focus sits
@@ -37,14 +38,14 @@ export function shouldBlurComposerOnPress(target: Node | null, active: Element |
 }
 
 /// The composer's own rows: the box, the location strip above it, and the quiet row (mode, model,
-/// context ring) and look radios under it. Those sit outside the box since Claude Code's split
+/// context ring). The quiet row sits outside the box since Claude Code's split
 /// (#22285), and a press on one of their chips must leave the prompt focused, so the chip's menu
 /// hands the keyboard back to the prompt after a pick. Picker menus are portalled by MenuPopup, so
 /// the + popup carries its own composer class instead of the old picker-layer wrapper; the `/` and
 /// `@` lists remain in `.acpmux-composer-list-layer` (backdropLayer.tsx). A press on their rows is
 /// the composer's too, or the blur closes the menu before the row takes the press.
 const COMPOSER_CHROME =
-  ".acpmux-composer-box, .acpmux-composer-strip, .acpmux-composer-foot, .acpmux-composer-under, .acpmux-menu.acpmux-composer-plus, .acpmux-composer-list-layer";
+  ".acpmux-composer-box, .acpmux-composer-strip, .acpmux-composer-foot, .acpmux-menu.acpmux-composer-plus, .acpmux-composer-list-layer";
 
 function blurActiveComposer(): void {
   const active = document.activeElement;
@@ -175,6 +176,8 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
     window.addEventListener(COMPOSER_READY_EVENT, claimIfIdle);
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onPress, true);
+    // The composer's caret stops blinking while nobody types (idleCaret.ts).
+    const stopCaret = stillCaretWhenIdle(document);
     let stopCommands: (() => void) | undefined;
     let ended = false;
     if (page)
@@ -190,6 +193,7 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
         .catch(() => undefined);
     return () => {
       ended = true;
+      stopCaret();
       stopCommands?.();
       cancelAnimationFrame(first);
       clearTimeout(settling);

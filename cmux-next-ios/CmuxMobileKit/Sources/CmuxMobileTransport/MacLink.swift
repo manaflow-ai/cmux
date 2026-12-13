@@ -4,11 +4,17 @@ import Foundation
 public enum TransportKind: String, CaseIterable, Codable, Sendable {
     case webRTC = "webrtc"
     case wireGuard = "wireguard"
+    /// Tailscale only: plain TCP over the person's tailnet, through the
+    /// Tailscale app's VPN (PROTOCOL.md "Tailscale-only links"). The built-in
+    /// WireGuard never runs.
+    case tailnet = "tailnet"
 
     public var displayName: String {
         switch self {
         case .webRTC: "WebRTC"
-        case .wireGuard: "WireGuard"
+        // As Settings > Connection names it (TransportKind.title in CmuxMobileModel).
+        case .wireGuard: "Built-in"
+        case .tailnet: "Tailscale"
         }
     }
 }
@@ -18,6 +24,9 @@ public enum LinkPathKind: String, Sendable {
     case direct, turn
     /// TURN whose leg to the server is TLS (a network that blocks UDP).
     case turnTLS
+    /// cmux's own WebSocket relay over HTTPS (WireGuard): neither UDP nor
+    /// the TURN host gets through (PROTOCOL.md "WebSocket relay").
+    case httpsRelay
     /// No working route at the moment (WireGuard).
     case noPath
 }
@@ -40,7 +49,7 @@ public enum VideoMediaState: Equatable, Sendable {
         switch self {
         case .off, .connecting: nil
         case .up(let path, _): "video WebRTC (\(path == .direct ? "direct" : path.shortName))"
-        case .failed: "video in the tunnel"
+        case .failed: "video on the link"
         }
     }
 }
@@ -52,6 +61,7 @@ extension LinkPathKind {
         case .direct: "direct"
         case .turn: "TURN"
         case .turnTLS: "TURN over TLS"
+        case .httpsRelay: "cmux relay"
         case .noPath: "no path"
         }
     }
@@ -78,6 +88,10 @@ public protocol MacLink: AnyObject, Sendable {
     /// keystrokes and their replies, which then never wait behind bulk
     /// output. A link without one opens an ordinary channel.
     func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Whether ``openInputChannel(service:args:)`` reaches the same Mac on a lane of this link's own
+    /// (the real link). A link without one (a mock, a preview) says no, and what would use a lane
+    /// stays on the channels it has: the Workspaces list reads its pages on its bound channel.
+    var hasInputLane: Bool { get }
     func ping() async throws -> UInt32
     /// Whether the link is alive within `timeout`: the round trip on the pong,
     /// nil when other frames from the Mac came first (the pong trails a busy
@@ -89,6 +103,11 @@ public protocol MacLink: AnyObject, Sendable {
     /// it as connected at once instead of waiting a main-actor turn for the
     /// state stream (verify/perf-latency.md).
     var connectedPath: LinkPathKind? { get }
+    /// Where a direct path's peer address is, as the Rust link names it
+    /// (`cmux_mobile_link::dial::peer_scope`): `lan`, `tailnet` (a Tailscale or
+    /// CGNAT address), `wan`, or empty on a relayed path, before a route, or
+    /// when the link cannot say. The DEBUG hand-off receipt names it.
+    var peerScope: String { get }
     /// How long ago the link last received any frame from the Mac (a pong,
     /// channel data, a control frame), measured where frames arrive, not where
     /// a channel's reader takes them; nil when the link cannot say. Any frame
@@ -100,11 +119,166 @@ public protocol MacLink: AnyObject, Sendable {
     /// is idle: with Align Keepalives on, the heartbeat probes it on the
     /// keepalive beat (``KeepaliveBeat``).
     var trafficAgo: Duration? { get }
+    /// The Rust link's report now (path label, candidates, round trip, keystroke echo, throughput);
+    /// nil when the link cannot say.
+    var linkReading: LinkReading? { get }
+    /// What the link measured since the last call, which takes it (``LinkProofSample``); nil when
+    /// the link measures none of it. One caller: the link's controller, for its latency records.
+    func takeLinkProof() -> LinkProofSample?
+}
+
+/// One reading of a link's report (`cmux_mobile_link::link_report::LinkReport`), as plain values.
+public struct LinkReading: Equatable, Sendable {
+    /// `webrtc`, `wireguard` or `tailnet`.
+    public var transport: String
+    /// The path label's stable name: `direct-lan`, `direct-internet`, `direct-tailnet`, `turn`,
+    /// `turn-tls`, `https-relay` or `none`.
+    public var path: String
+    public var localCandidate: String?
+    public var remoteCandidate: String?
+    public var rttMillis: UInt32?
+    public var rttP50Millis: UInt32?
+    public var echoMillis: UInt32?
+    public var echoP50Millis: UInt32?
+    public var echoSamples: UInt64
+    public var sendBytesPerSecond: UInt64
+    public var receiveBytesPerSecond: UInt64
+    /// What a transport change should move (``LinkProofReading``).
+    public var proof: LinkProofReading
+
+    public init(transport: String, path: String, localCandidate: String? = nil, remoteCandidate: String? = nil,
+                rttMillis: UInt32? = nil, rttP50Millis: UInt32? = nil, echoMillis: UInt32? = nil,
+                echoP50Millis: UInt32? = nil, echoSamples: UInt64 = 0, sendBytesPerSecond: UInt64 = 0,
+                receiveBytesPerSecond: UInt64 = 0, proof: LinkProofReading = LinkProofReading()) {
+        self.proof = proof
+        self.transport = transport
+        self.path = path
+        self.localCandidate = localCandidate
+        self.remoteCandidate = remoteCandidate
+        self.rttMillis = rttMillis
+        self.rttP50Millis = rttP50Millis
+        self.echoMillis = echoMillis
+        self.echoP50Millis = echoP50Millis
+        self.echoSamples = echoSamples
+        self.sendBytesPerSecond = sendBytesPerSecond
+        self.receiveBytesPerSecond = receiveBytesPerSecond
+    }
+}
+
+/// What a transport change should move, as the Rust link measured it since the link came up
+/// (`cmux_mobile_link::link_proof::ProofReading`): a timing is its latest sample, its median and how
+/// many it has; everything is zero or nil until there is something to say.
+public struct LinkProofReading: Equatable, Sendable {
+    /// One series: the latest sample, the median, and how many were taken.
+    public struct Timing: Equatable, Sendable {
+        public var millis: UInt32?
+        public var p50Millis: UInt32?
+        public var samples: UInt64
+
+        public init(millis: UInt32? = nil, p50Millis: UInt32? = nil, samples: UInt64 = 0) {
+            self.millis = millis
+            self.p50Millis = p50Millis
+            self.samples = samples
+        }
+    }
+
+    /// A frame out on the input lane to the Mac's reply on it.
+    public var inputRoundTrip: Timing
+    /// A ping on the main stream while it carries a transfer.
+    public var busyRoundTrip: Timing
+    /// A path change to the next pong on the main stream.
+    public var afterPathChange: Timing
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there, unanswered.
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesOnInputLane: UInt64
+    public var probesFailed: UInt64
+    /// The rate of uploads the link held back; nil when none was.
+    public var heldUploadBytesPerSecond: UInt64?
+    public var peakSendBytesPerSecond: UInt64
+    public var peakReceiveBytesPerSecond: UInt64
+    /// The tunnel's loss repair (times Auto turned it on, datagrams rebuilt); nil off the tunnel.
+    public var repairTurnOns: UInt64?
+    public var repairRebuilt: UInt64?
+
+    public init(inputRoundTrip: Timing = Timing(), busyRoundTrip: Timing = Timing(), afterPathChange: Timing = Timing(),
+                probes: UInt64 = 0, probesLate: UInt64 = 0, probesOnInputLane: UInt64 = 0, probesFailed: UInt64 = 0,
+                heldUploadBytesPerSecond: UInt64? = nil, peakSendBytesPerSecond: UInt64 = 0,
+                peakReceiveBytesPerSecond: UInt64 = 0, repairTurnOns: UInt64? = nil, repairRebuilt: UInt64? = nil) {
+        self.inputRoundTrip = inputRoundTrip
+        self.busyRoundTrip = busyRoundTrip
+        self.afterPathChange = afterPathChange
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesOnInputLane = probesOnInputLane
+        self.probesFailed = probesFailed
+        self.heldUploadBytesPerSecond = heldUploadBytesPerSecond
+        self.peakSendBytesPerSecond = peakSendBytesPerSecond
+        self.peakReceiveBytesPerSecond = peakReceiveBytesPerSecond
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+    }
+}
+
+/// What a link measured since it was last asked (`cmux_mobile_link::link_proof::ProofWindow`), for
+/// the app's latency records: counts and durations only, zero or empty when there is nothing to say.
+public struct LinkProofSample: Equatable, Sendable {
+    /// The main stream's round trips while it carried a transfer (ms), and the pings given up at 30 s.
+    public var busyRoundTripMillis: [UInt32]
+    public var busyGivenUp: UInt64
+    /// After each path change, until the main stream answered (ms), and those given up at 60 s.
+    public var afterPathChangeMillis: [UInt32]
+    public var afterPathChangeGivenUp: UInt64
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there.
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesOnInputLane: UInt64
+    /// How long the main stream wrote with a backlog behind it, and the bytes it took then.
+    public var heldMillis: UInt64
+    public var heldBytes: UInt64
+    /// The best single second each way (bytes).
+    public var peakSendBytes: UInt64
+    public var peakReceiveBytes: UInt64
+    /// The tunnel's loss repair: times it turned on, datagrams rebuilt.
+    public var repairTurnOns: UInt64
+    public var repairRebuilt: UInt64
+    /// The link closed since the last sample; then whether a transfer was in flight, and whether a
+    /// probe had failed in the 5 s before.
+    public var closed: Bool
+    public var closedBusy: Bool
+    public var closedAfterProbe: Bool
+
+    public init(busyRoundTripMillis: [UInt32] = [], busyGivenUp: UInt64 = 0, afterPathChangeMillis: [UInt32] = [],
+                afterPathChangeGivenUp: UInt64 = 0, probes: UInt64 = 0, probesLate: UInt64 = 0, probesOnInputLane: UInt64 = 0,
+                heldMillis: UInt64 = 0, heldBytes: UInt64 = 0, peakSendBytes: UInt64 = 0, peakReceiveBytes: UInt64 = 0,
+                repairTurnOns: UInt64 = 0, repairRebuilt: UInt64 = 0, closed: Bool = false, closedBusy: Bool = false,
+                closedAfterProbe: Bool = false) {
+        self.busyRoundTripMillis = busyRoundTripMillis
+        self.busyGivenUp = busyGivenUp
+        self.afterPathChangeMillis = afterPathChangeMillis
+        self.afterPathChangeGivenUp = afterPathChangeGivenUp
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesOnInputLane = probesOnInputLane
+        self.heldMillis = heldMillis
+        self.heldBytes = heldBytes
+        self.peakSendBytes = peakSendBytes
+        self.peakReceiveBytes = peakReceiveBytes
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+        self.closed = closed
+        self.closedBusy = closedBusy
+        self.closedAfterProbe = closedAfterProbe
+    }
 }
 
 extension MacLink {
+    public var linkReading: LinkReading? { nil }
+    public func takeLinkProof() -> LinkProofSample? { nil }
     public var connectedPath: LinkPathKind? { nil }
+    public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }
+    public var hasInputLane: Bool { false }
     public var trafficAgo: Duration? { nil }
 
     /// A link that only pings: the pong or nothing.
@@ -139,6 +313,27 @@ public struct LinkError: Error, Equatable, Sendable {
     /// The code for the cmux service refusing the access token (a 401), as the
     /// Rust link sends it (`cmux_mobile_link_ffi::UNAUTHORIZED`).
     public static let unauthorized = "unauthorized"
+    /// The code for a dial that found no way to the Mac, each way's failure
+    /// known (`cmux_mobile_link_ffi::NETWORK_BLOCKED`); the message is the
+    /// record as JSON (``NetworkBlock``).
+    public static let networkBlocked = "network_blocked"
+    /// Tailscale only: this iPhone has no tailnet address (the Tailscale app is off).
+    public static let tailscaleOffPhone = "tailscale_off_phone"
+    /// Tailscale only: the Mac has no tailnet address.
+    public static let tailscaleOffMac = "tailscale_off_mac"
+    /// Tailscale only: the Mac's tailnet addresses did not answer.
+    public static let tailscaleUnreachable = "tailscale_unreachable"
+    /// Tailscale only: the Mac never answered the dial (an older cmux, or it slept).
+    public static let tailscaleNoAnswer = "tailscale_no_answer"
+    /// Tailscale only: the cmux service does not relay the dial yet.
+    public static let tailscaleUnsupported = "tailscale_unsupported"
+
+    /// Whether this failure means Tailscale itself is not usable for this dial (the
+    /// built-in transport may still reach the Mac): what the fallback switch acts on.
+    public var isTailscaleUnavailable: Bool {
+        [Self.tailscaleOffPhone, Self.tailscaleOffMac, Self.tailscaleNoAnswer, Self.tailscaleUnsupported,
+         Self.tailscaleUnreachable].contains(code)
+    }
 
     public init(code: String, message: String) {
         self.code = code
@@ -152,8 +347,8 @@ extension LinkError: LocalizedError {
     /// and a sentence for alerts and failure states.
     private var known: (reason: String, sentence: String)? {
         switch code {
-        case "timeout":
-            return (reason: "the Mac didn't answer in time", sentence: "Your Mac didn't answer in time. Try again.")
+        case _ where isTimeout:
+            return (reason: LinkError.timeoutReason, sentence: LinkError.timeoutSentence)
         case "not_admitted":
             return (reason: "the Mac refused this phone",
                     sentence: "Your Mac didn't allow this iPhone. Allow it on your Mac, then try again.")
@@ -161,13 +356,43 @@ extension LinkError: LocalizedError {
             return (reason: "the Mac is offline", sentence: "Your Mac isn't connected. Open cmux on your Mac, then try again.")
         case LinkError.unauthorized:
             return (reason: "the cmux service refused the request", sentence: "Your session expired. Sign in again.")
+        case LinkError.networkBlocked:
+            let block = NetworkBlock(json: message)
+            return (reason: block.reason, sentence: block.sentence)
+        case LinkError.tailscaleOffPhone:
+            return (reason: "Tailscale is off on this iPhone",
+                    sentence: "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport.")
+        case LinkError.tailscaleOffMac:
+            return (reason: "Tailscale is off on the Mac",
+                    sentence: "Tailscale isn't running on your Mac. Connect Tailscale on the Mac, or turn off Tailscale Only in Settings → Transport.")
+        case LinkError.tailscaleUnreachable:
+            return (reason: "the Mac isn't reachable on your tailnet",
+                    sentence: "Your Mac isn't reachable on your tailnet. Make sure both devices are on the same tailnet and the Mac is awake.")
+        case LinkError.tailscaleNoAnswer:
+            return (reason: "the Mac's cmux can't take Tailscale Only yet",
+                    sentence: "Your Mac can't take a Tailscale Only connection yet. Update cmux on your Mac and make sure it's awake.")
+        case LinkError.tailscaleUnsupported:
+            return (reason: "Tailscale Only isn't available yet",
+                    sentence: "The cmux service doesn't support Tailscale Only yet. Turn it off in Settings → Transport for now.")
         default:
             return nil
         }
     }
 
-    /// The Mac's or the link's own message, when it reads as a sentence for a person.
+    /// A request or write that ran out of time (the link's, the daemon's or acpmux's deadline).
+    /// Its raw message is a diagnostic; a person reads only the fixed, calm copy below, which
+    /// says what to do (Leo 2026-11-21: no "didn't answer in time").
+    public var isTimeout: Bool { ["timeout", "reply_timeout", "write_timeout"].contains(code) }
+    /// A status line's fragment for a timeout: the connection is being re-established. Said on
+    /// its own it is ``reconnectingLine(macName:)``.
+    public static let timeoutReason = "reconnecting to the Mac"
+    /// A failure state's sentence for a timeout that outlasted the quiet retries.
+    public static let timeoutSentence = "Can't reach your Mac right now. Make sure it's awake and cmux is open, then try again."
+
+    /// The Mac's or the link's own message, when it reads as a sentence for a person (never
+    /// for a timeout: that message is a diagnostic).
     private var proseMessage: String? {
+        guard !isTimeout else { return nil }
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count <= 240, text.contains(" "), let first = text.unicodeScalars.first,
               CharacterSet.uppercaseLetters.contains(first) else { return nil }
@@ -175,16 +400,166 @@ extension LinkError: LocalizedError {
         return markers.contains(where: { text.contains($0) }) ? nil : text
     }
 
-    /// A short, display-safe fragment for a status line (lower case, no period).
+    /// A short, display-safe fragment for a status line (lower case, no period). It follows the
+    /// line's own words ("WebRTC failed: …", "Workspaces: …"); said on its own, use ``displayLine(macName:)``.
     public var displayReason: String {
         if let known { return known.reason }
         return proseMessage.map { String($0.prefix(80)) } ?? "the connection to the Mac failed"
+    }
+
+    /// The same table said on its own: the chat's top notice, a send that came back, a toast or an
+    /// alert. Sentence case, naming the Mac when the caller knows it, else "your Mac". The
+    /// fragment read as a slip there (Aziz, 2026-12-05, on "reconnecting to the Mac" under a chat's
+    /// title: "reconnecting to mac should start with capital R").
+    public func displayLine(macName: String? = nil) -> String {
+        let mac = Self.named(macName)
+        if isTimeout { return Self.reconnectingLine(macName: mac) }
+        switch code {
+        case "not_admitted":
+            return mac.map { String(localized: "mobile.link.line.notAdmitted.mac", defaultValue: "\($0) refused this iPhone", bundle: .module) }
+                ?? String(localized: "mobile.link.line.notAdmitted", defaultValue: "Your Mac refused this iPhone", bundle: .module)
+        case "offline":
+            return mac.map { String(localized: "mobile.link.line.offline.mac", defaultValue: "\($0) is offline", bundle: .module) }
+                ?? String(localized: "mobile.link.line.offline", defaultValue: "Your Mac is offline", bundle: .module)
+        case LinkError.unauthorized:
+            return String(localized: "mobile.link.line.unauthorized", defaultValue: "The cmux service refused the request", bundle: .module)
+        case LinkError.networkBlocked:
+            return NetworkBlock(json: message).statusLine
+        case LinkError.tailscaleOffPhone:
+            return String(localized: "mobile.link.line.tailscaleOffPhone", defaultValue: "Tailscale is off on this iPhone", bundle: .module)
+        case LinkError.tailscaleOffMac:
+            return mac.map { String(localized: "mobile.link.line.tailscaleOffMac.mac", defaultValue: "Tailscale is off on \($0)", bundle: .module) }
+                ?? String(localized: "mobile.link.line.tailscaleOffMac", defaultValue: "Tailscale is off on your Mac", bundle: .module)
+        case LinkError.tailscaleUnreachable:
+            return mac.map { String(localized: "mobile.link.line.tailscaleUnreachable.mac", defaultValue: "\($0) isn't reachable on your tailnet", bundle: .module) }
+                ?? String(localized: "mobile.link.line.tailscaleUnreachable", defaultValue: "Your Mac isn't reachable on your tailnet", bundle: .module)
+        case LinkError.tailscaleNoAnswer:
+            return mac.map { String(localized: "mobile.link.line.tailscaleNoAnswer.mac", defaultValue: "\($0) can't take Tailscale Only yet", bundle: .module) }
+                ?? String(localized: "mobile.link.line.tailscaleNoAnswer", defaultValue: "Your Mac can't take Tailscale Only yet", bundle: .module)
+        case LinkError.tailscaleUnsupported:
+            return String(localized: "mobile.link.line.tailscaleUnsupported", defaultValue: "Tailscale Only isn't available yet", bundle: .module)
+        default:
+            return proseMessage.map { String($0.prefix(80)) } ?? Self.failedLine(macName: mac)
+        }
+    }
+
+    /// A timeout said on its own, and every other "the link is coming back" line: "Reconnecting to
+    /// Studio Mac…", or "Reconnecting to your Mac…" when the Mac's name isn't known.
+    public static func reconnectingLine(macName: String? = nil) -> String {
+        named(macName).map { String(localized: "mobile.link.line.reconnecting.mac", defaultValue: "Reconnecting to \($0)…", bundle: .module) }
+            ?? String(localized: "mobile.link.line.reconnecting", defaultValue: "Reconnecting to your Mac…", bundle: .module)
+    }
+
+    /// A link failure with no words of its own, said on its own.
+    public static func failedLine(macName: String? = nil) -> String {
+        named(macName).map { String(localized: "mobile.link.line.failed.mac", defaultValue: "Couldn't connect to \($0)", bundle: .module) }
+            ?? String(localized: "mobile.link.line.failed", defaultValue: "Couldn't connect to your Mac", bundle: .module)
+    }
+
+    /// The Mac's name to say, or nil for "your Mac" (none, or only spaces).
+    private static func named(_ macName: String?) -> String? {
+        guard let name = macName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return name
     }
 
     /// A sentence: the Mac's own message when it is prose, else the code's copy.
     public var errorDescription: String? {
         if code == LinkError.unauthorized { return known?.sentence }
         return proseMessage ?? known?.sentence ?? "Something went wrong talking to your Mac. Try again."
+    }
+}
+
+/// Why a WireGuard dial found no way to the Mac (PROTOCOL.md "When no path
+/// works"): what plain UDP, TURN and cmux's relay each did, from the record
+/// the Rust link returns (`network_blocked`). The person reads one line
+/// they can act on: another network, an update on the Mac, or what IT must
+/// allow, with the hosts named.
+public struct NetworkBlock: Equatable, Sendable, Decodable {
+    public var udp: String?
+    public var turn: String?
+    public var turnHost: String?
+    public var relay: String?
+    public var relayHost: String?
+    public var relayStatus: Int?
+    public var relayDetail: String?
+
+    public init(udp: String? = nil, turn: String? = nil, turnHost: String? = nil, relay: String? = nil,
+                relayHost: String? = nil, relayStatus: Int? = nil, relayDetail: String? = nil) {
+        self.udp = udp
+        self.turn = turn
+        self.turnHost = turnHost
+        self.relay = relay
+        self.relayHost = relayHost
+        self.relayStatus = relayStatus
+        self.relayDetail = relayDetail
+    }
+
+    /// The record in `json`; an unreadable one reads as "everything blocked".
+    public init(json: String) {
+        self = (try? JSONDecoder().decode(NetworkBlock.self, from: Data(json.utf8))) ?? NetworkBlock()
+    }
+
+    /// What blocks the link, which decides what the person can do.
+    public enum Cause: Equatable, Sendable {
+        /// The Mac's cmux has no relay: update it.
+        case macNeedsUpdate
+        /// A proxy re-signs TLS (inspection): IT must exempt cmux's hosts.
+        case tlsInspection
+        /// The relay is turned off for now: another network.
+        case relayPaused
+        /// Something on the network refused the relay's request (an HTTP status).
+        case refused(status: Int?)
+        /// Nothing answered at all: another network, or IT allows the hosts.
+        case blocked
+    }
+
+    public var cause: Cause {
+        switch relay {
+        case "peer_cannot": .macNeedsUpdate
+        case "tls_rejected": .tlsInspection
+        case "off": .relayPaused
+        case "refused": .refused(status: relayStatus)
+        default: .blocked
+        }
+    }
+
+    private var hosts: String {
+        let names = [relayHost ?? "mobile-api.cmux.dev", turnHost ?? "turn.cloudflare.com"]
+        return names.joined(separator: " and ")
+    }
+
+    /// A status-line fragment (lower case, no period).
+    public var reason: String {
+        switch cause {
+        case .macNeedsUpdate: "this network needs a newer cmux on your Mac"
+        case .tlsInspection: "this network's proxy blocks cmux"
+        case .relayPaused, .refused, .blocked: "this network blocks cmux"
+        }
+    }
+
+    /// The section header's line: what blocks it and the one thing to do.
+    public var statusLine: String {
+        switch cause {
+        case .macNeedsUpdate: "Update cmux on your Mac to connect on this network"
+        case .tlsInspection: "This network's proxy blocks cmux · Ask IT to allow it"
+        case .relayPaused, .refused, .blocked: "This network blocks cmux · Try another network"
+        }
+    }
+
+    /// The full sentence for alerts and the connection details, with the hosts.
+    public var sentence: String {
+        switch cause {
+        case .macNeedsUpdate:
+            "This network blocks direct and TURN connections to your Mac. Update cmux on your Mac so it can use the cmux relay, or try another network."
+        case .tlsInspection:
+            "A proxy on this network intercepts cmux's secure connections. Ask your IT team to exempt \(hosts) from TLS inspection, or try another network."
+        case .relayPaused:
+            "This network blocks direct and TURN connections, and the cmux relay is paused right now. Try another network, such as cellular."
+        case .refused(let status):
+            "This network refused the cmux relay\(status.map { " (HTTP \($0))" } ?? ""). Ask your IT team to allow \(relayHost ?? "mobile-api.cmux.dev") on port 443, or try another network."
+        case .blocked:
+            "This network blocks every way cmux reaches your Mac: UDP, \(turnHost ?? "turn.cloudflare.com") and \(relayHost ?? "mobile-api.cmux.dev"). Try another network, or ask your IT team to allow them (cmux.com/docs/nightly/next/network-requirements)."
+        }
     }
 }
 
@@ -201,18 +576,31 @@ public struct LinkEndpoint: Sendable, Hashable {
     /// Debug "simulate a network that blocks UDP": WireGuard rides TURN over
     /// TLS (path `turnTLS`). WebRTC ignores it.
     public var blockUDP: Bool
+    /// Debug "Relay via cmux (HTTPS) only": WireGuard rides cmux's WebSocket
+    /// relay alone (path `httpsRelay`). WebRTC ignores it.
+    public var forceRelay: Bool = false
+    /// Debug "simulate a network whose only way out is its proxy": WireGuard
+    /// rides TURN over TLS through the system's proxy, or fails saying there
+    /// is none. WebRTC ignores it.
+    public var proxyOnly: Bool
+    /// Debug "simulate a firewall that drops WireGuard": WireGuard falls
+    /// through to TURN over TLS (path `turnTLS`). WebRTC ignores it.
+    public var dropWireGuard: Bool
     /// Debug baseline: do not offer the media lane, so browser video rides
     /// its reliable channel even over WebRTC (verify/browser-video-track.md).
     public var browserVideoOnChannel: Bool
 
     public init(baseURL: URL, teamID: String, deviceID: String, macDeviceID: String, relayOnly: Bool = false,
-                blockUDP: Bool = false, browserVideoOnChannel: Bool = false) {
+                blockUDP: Bool = false, proxyOnly: Bool = false, dropWireGuard: Bool = false,
+                browserVideoOnChannel: Bool = false) {
         self.baseURL = baseURL
         self.teamID = teamID
         self.deviceID = deviceID
         self.macDeviceID = macDeviceID
         self.relayOnly = relayOnly
         self.blockUDP = blockUDP
+        self.proxyOnly = proxyOnly
+        self.dropWireGuard = dropWireGuard
         self.browserVideoOnChannel = browserVideoOnChannel
     }
 }

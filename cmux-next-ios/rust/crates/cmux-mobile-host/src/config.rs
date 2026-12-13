@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use cmux_mobile_link::BuildSpace;
 
 use crate::auth::{DEFAULT_STACK_API, DEFAULT_STACK_PROJECT, TokenSource};
 use crate::control::{AcpmuxEndpoint, Supplied};
@@ -43,11 +44,11 @@ pub struct ServiceConfig {
     /// service writes a file that has no workspace folder, one folder per
     /// link session.
     pub uploads_dir: PathBuf,
-    /// The Chief's conversation owner socket (the `chief` service):
+    /// The Chief's conversation owner (the `chief` service): its socket,
     /// `CMUX_MOBILE_CHIEF_SOCKET`, else `<tui_socket_dir>/<CMUX_MOBILE_CHIEF_SESSION>.sock`,
     /// else the session of `~/.cmux/chief/<CMUX_NEXT_CHIEF_ACCOUNT or default>`
     /// (`ChiefHome` in the Mac app). None turns the service off.
-    pub chief_socket: Option<PathBuf>,
+    pub chief_socket: Option<ChiefSocket>,
     /// The `browser` service: who starts browser hosts, and the running ones.
     pub browser: crate::browser::BrowserConfig,
     /// The `surface` service: who starts simulator surface sources, and the running hosts.
@@ -61,6 +62,22 @@ impl ServiceConfig {
             .clone()
             .unwrap_or_else(|| self.tui_socket_dir.join(format!("{}.sock", self.default_session)))
     }
+}
+
+/// Where the Chief's conversation owner listens ([`ServiceConfig::chief_socket`]).
+#[derive(Debug, Clone)]
+pub struct ChiefSocket {
+    pub path: PathBuf,
+    /// `CMUX_MOBILE_APP_ACPMUX_SOCKET`: the socket of the app's acpmux, which holds the phone
+    /// records. The owner runs a phone's Chief agent verbs on the acpmux it dials itself (its
+    /// build's, cmux-tui `acp::daemon_socket_path`), whatever acpmux the Chief's brain uses, and
+    /// says which (`data.acpmux_socket`): hostd marks a phone's Chief lane the phone's (T45) only
+    /// when that is this socket, so acpmux serves the verbs by the phone's Full access
+    /// (`lane_mark::Lane::Chief`). Another acpmux has no record of the phone and would hold it as
+    /// pending; there, or with none, or an owner older than the check, the lane is not marked, and
+    /// hostd judges each agent verb by the phone's record it reads here (`lane_guard`): Full access
+    /// on goes on; unset, or not answering, they are refused.
+    pub app_acpmux: Option<PathBuf>,
 }
 
 /// `ChiefHome.sessionName`: `cmux-chief-` and the FNV-1a 32 hash of the
@@ -89,6 +106,11 @@ pub fn chief_socket(tui_socket_dir: &Path) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct HostConfig {
     pub base_url: String,
+    /// `CMUX_BUILD_SPACE` (or `CMUX_MOBILE_BUILD_SPACE`): a dev build's
+    /// `dev:<slug>`, sent as `x-cmux-build-space` on every request to the
+    /// service; `None` (nightly, stable) sends no header. A malformed value
+    /// fails [`HostConfig::from_env`] ([`build_space_in`]).
+    pub build_space: Option<BuildSpace>,
     pub team_id: String,
     pub device_id: String,
     pub device_name: String,
@@ -109,6 +131,15 @@ pub struct HostConfig {
     pub exclude_cgnat: bool,
     pub session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
     pub services: ServiceConfig,
+}
+
+/// The build space `var` (an environment lookup) names, by the one rule every
+/// Rust cloud client shares (`cmux_build_space::resolve`): `CMUX_BUILD_SPACE`,
+/// or the older `CMUX_MOBILE_BUILD_SPACE`. Unset is no space unless the
+/// launcher's `CMUX_BUNDLE_ID` names a tagged dev build; a blank, malformed or
+/// unusable value is an error, so the host never starts in nightly's space.
+pub fn build_space_in(var: impl Fn(&str) -> Option<String>) -> Result<Option<BuildSpace>> {
+    Ok(cmux_build_space::resolve(var)?)
 }
 
 fn env(name: &str) -> Option<String> {
@@ -225,17 +256,20 @@ pub fn host_uuid() -> Option<HostUuid> {
 /// At most this many sibling ids per registration (the backend's limit).
 pub const MAX_SIBLINGS: usize = 16;
 
-/// The device ids other cmux builds on this Mac registered, read from their
-/// state folders in `app_support` (`<bundle id>/cmux-mobile-host/device-id`,
-/// the pre-rename `<bundle id>/cnx-host/device-id`, and a standalone host's
-/// `cmux-mobile-host/device-id`), without `own`. The backend gives each the
+/// The device ids other cmux builds on this Mac registered for `owner`, read
+/// from their state folders in `app_support` (`<bundle id>/cmux-mobile-host`,
+/// the pre-rename `<bundle id>/cnx-host`, and a standalone host's
+/// `cmux-mobile-host`), without `own`. In each folder: the account's own id
+/// `device-id.<owner>` (the Mac app keeps one per account since 2026-11-12;
+/// skipped when its `device-id.<owner>.machine` names another computer) and an
+/// older build's unkeyed `device-id`. Another account's ids are never read. The backend gives each the
 /// registering Mac's machine id when it is the same owner's Mac and has none
 /// yet: the record a deleted build left behind is then listed as that
 /// computer's, instead of as another Mac. A folder whose [`MACHINE_MARKER`]
 /// names another machine id came from another Mac and is skipped (a folder
 /// without one is a build from before machine ids). Unreadable folders are
 /// skipped.
-pub fn sibling_device_ids(app_support: &Path, own: &str, machine_id: &str) -> Vec<String> {
+pub fn sibling_device_ids(app_support: &Path, owner: &str, own: &str, machine_id: &str) -> Vec<String> {
     let mut folders = vec![app_support.join("cmux-mobile-host")];
     if let Ok(entries) = std::fs::read_dir(app_support) {
         let mut bundles: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
@@ -245,24 +279,47 @@ pub fn sibling_device_ids(app_support: &Path, own: &str, machine_id: &str) -> Ve
             folders.push(bundle.join("cnx-host"));
         }
     }
+    let elsewhere = |marker: PathBuf| {
+        std::fs::read_to_string(marker)
+            .ok()
+            .and_then(|m| normalize_machine_id(&m))
+            .is_some_and(|m| m != machine_id)
+    };
     let mut ids: Vec<String> = Vec::new();
     for folder in folders {
-        if let Ok(marker) = std::fs::read_to_string(folder.join(MACHINE_MARKER))
-            && normalize_machine_id(&marker).is_some_and(|m| m != machine_id)
+        let mut found = Vec::new();
+        if let Some(name) = owner_file_component(owner)
+            && !elsewhere(folder.join(format!("device-id.{name}.machine")))
         {
-            continue;
+            found.push(folder.join(format!("device-id.{name}")));
         }
-        let Ok(text) = std::fs::read_to_string(folder.join("device-id")) else { continue };
-        let Ok(id) = uuid::Uuid::parse_str(text.trim()) else { continue };
-        let id = id.to_string();
-        if !id.eq_ignore_ascii_case(own) && !ids.contains(&id) {
-            ids.push(id);
+        if !elsewhere(folder.join(MACHINE_MARKER)) {
+            found.push(folder.join("device-id"));
         }
-        if ids.len() == MAX_SIBLINGS {
+        for file in found {
+            let Ok(text) = std::fs::read_to_string(file) else { continue };
+            let Ok(id) = uuid::Uuid::parse_str(text.trim()) else { continue };
+            let id = id.to_string();
+            if !id.eq_ignore_ascii_case(own) && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if ids.len() >= MAX_SIBLINGS {
+            ids.truncate(MAX_SIBLINGS);
             break;
         }
     }
     ids
+}
+
+/// The file name part the Mac app uses for `owner`'s device id
+/// (CmuxNextMobile `MobileHostDeviceIdentity.component`): the id itself when it
+/// is 1 to 64 ASCII letters, digits, `-` or `_` (Stack user ids are UUIDs).
+/// Any other owner is hashed there; such an id is not read here.
+pub fn owner_file_component(owner: &str) -> Option<&str> {
+    let plain = (1..=64).contains(&owner.len())
+        && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    plain.then_some(owner)
 }
 
 /// The other builds a registration names: [`sibling_device_ids`], or none
@@ -272,6 +329,7 @@ pub fn sibling_device_ids(app_support: &Path, own: &str, machine_id: &str) -> Ve
 /// that has none yet (old builds, other rigs) and fold them into it for good.
 pub fn registration_siblings(
     app_support: &Path,
+    owner: &str,
     own: &str,
     machine_id: &str,
     overridden: bool,
@@ -279,7 +337,7 @@ pub fn registration_siblings(
     if overridden {
         return Vec::new();
     }
-    sibling_device_ids(app_support, own, machine_id)
+    sibling_device_ids(app_support, owner, own, machine_id)
 }
 
 /// [`HostConfig::machine`] on the fields it reads: the machine id to register
@@ -290,6 +348,7 @@ pub fn registration_machine(
     overridden: bool,
     state_dir: &Path,
     app_support: &Path,
+    owner: &str,
     device_id: &str,
 ) -> (Option<String>, Vec<String>) {
     let Some(id) = id else {
@@ -304,7 +363,7 @@ pub fn registration_machine(
     {
         tracing::warn!("could not write the machine marker: {error}");
     }
-    let siblings = registration_siblings(app_support, device_id, &id, overridden);
+    let siblings = registration_siblings(app_support, owner, device_id, &id, overridden);
     (Some(id), siblings)
 }
 
@@ -330,6 +389,7 @@ impl HostConfig {
             self.machine_id_override.is_some(),
             &self.state_dir,
             &self.app_support,
+            owner,
             &self.device_id,
         )
     }
@@ -339,6 +399,7 @@ impl HostConfig {
     pub fn from_env(supplied: Option<Supplied>) -> Result<Self> {
         let base_url = env("CMUX_MOBILE_BASE_URL").context("CMUX_MOBILE_BASE_URL is required")?;
         let team_id = env("CMUX_MOBILE_TEAM_ID").context("CMUX_MOBILE_TEAM_ID is required")?;
+        let build_space = build_space_in(|name| std::env::var(name).ok())?;
         let tokens = if let Some(supplied) = &supplied {
             TokenSource::Supplied(supplied.token.clone())
         } else if let Some(refresh_token) = env_or_file("CMUX_MOBILE_REFRESH_TOKEN")? {
@@ -372,6 +433,7 @@ impl HostConfig {
                 std::sync::Arc::new(|event| crate::control::emit(&event)),
             )
             .with_identity(supplied.identity.clone())
+            .with_asking(supplied.asking.clone())
             .with_push_keys(std::sync::Arc::new(crate::push_keys::PushKeys::load(
                 default_state_dir().join("push-keys.json"),
             )))
@@ -418,6 +480,7 @@ impl HostConfig {
             .unwrap_or_default();
         Ok(Self {
             base_url,
+            build_space,
             team_id,
             device_id,
             device_name: env("CMUX_MOBILE_DEVICE_NAME").unwrap_or_else(hostname),
@@ -437,11 +500,14 @@ impl HostConfig {
             exclude_cgnat: env("CMUX_MOBILE_EXCLUDE_CGNAT").is_some_and(|v| v == "1"),
             session_exposure: supplied.map(|value| value.session_exposure),
             services: ServiceConfig {
-                chief_socket: Some(chief_socket(
-                    &env("CMUX_MOBILE_TUI_SOCKET_DIR")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(default_tui_socket_dir),
-                )),
+                chief_socket: Some(ChiefSocket {
+                    path: chief_socket(
+                        &env("CMUX_MOBILE_TUI_SOCKET_DIR")
+                            .map(PathBuf::from)
+                            .unwrap_or_else(default_tui_socket_dir),
+                    ),
+                    app_acpmux: env("CMUX_MOBILE_APP_ACPMUX_SOCKET").map(PathBuf::from),
+                }),
                 tui_socket_dir: env("CMUX_MOBILE_TUI_SOCKET_DIR")
                     .map(PathBuf::from)
                     .unwrap_or_else(default_tui_socket_dir),
@@ -464,6 +530,14 @@ impl HostConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The machine id the Mac app computes too (CmuxNextMobile `MobileHostDeviceIdentity.machineTag`):
+    /// both sides must agree on this vector.
+    #[test]
+    fn machine_id_matches_the_mac_apps_vector() {
+        let uuid: [u8; 16] = std::array::from_fn(|i| i as u8);
+        assert_eq!(machine_id("owner-a", &uuid), "932b2e0a89479d962ad858b73cf4db9a");
+    }
 
     /// The Mac app's `ChiefHome.sessionName` for the same home.
     #[test]

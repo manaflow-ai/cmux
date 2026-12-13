@@ -51,9 +51,9 @@ if [ "${CMUX_WEB_TEST_SKIP_BASE:-}" = 1 ]; then
     echo "::error title=Webview test run broke::the run exited $status naming no red the base job can judge;" \
       "no head results are published, so react-apps-base-check fails"
   elif [ -n "$reds" ]; then
-    count="$(grep -c . <<< "$reds")"
+    count="$(grep -c . < <(printf '%s\n' "$reds"))"
     echo "::warning title=Webview test reds on this head::$count file$([ "$count" -eq 1 ] || echo s) red here," \
-      "judged by react-apps-base-check: $(head -n 10 <<< "$reds" | paste -sd, - | sed 's/,/, /g')"
+      "judged by react-apps-base-check: $(head -n 10 < <(printf '%s\n' "$reds") | paste -sd, - | sed 's/,/, /g')"
   fi
   exit "$status"
 fi
@@ -86,9 +86,9 @@ if [ -s "$work/files" ] && git worktree add -q --detach "$base_tree" "$base_ref"
   # checkout its `git diff HEAD^1` has no parent and would crash the file) and warns only: the
   # head's run already counted just the change's own findings, so the base's findings, all of
   # them unscoped, must not turn the same test red there and pass the change's off as old.
-  (cd "$base_tree/$prefix" && CMUX_WEB_TEST_FILES="$(cat "$work/files")" CMUX_WEB_TEST_RESULTS="$work/base.json" CMUX_WEB_TEST_JOBS=1 CMUX_WEB_TEST_RETRIES=0 \
-    env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_WEB_TEST_DEV_JOBS -u CMUX_WEB_TEST_BROWSER_JOBS \
-      -u CMUX_PR_CHANGED_FILES CMUX_NEXT_STYLE_GUARDS=warn \
+  (cd "$base_tree/$prefix" && CMUX_WEB_TEST_FILES_FROM="$work/files" CMUX_WEB_TEST_RESULTS="$work/base.json" CMUX_WEB_TEST_JOBS=1 CMUX_WEB_TEST_RETRIES=0 \
+    env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_WEB_TEST_DEV_JOBS -u CMUX_WEB_TEST_BROWSER_JOBS \
+      -u CMUX_PR_CHANGED_FILES -u CMUX_WEB_TEST_REUSED -u CMUX_WEB_TEST_PASSED_OUT CMUX_NEXT_STYLE_GUARDS=warn \
     bash "$here/run-webviews-tests.sh" > "$work/base.log" 2>&1) || true
   sed -n '/^### webviews tests:/,$p' "$work/base.log"
 elif [ -s "$work/files" ]; then

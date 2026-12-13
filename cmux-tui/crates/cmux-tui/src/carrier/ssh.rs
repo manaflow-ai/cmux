@@ -21,9 +21,9 @@
 //! The platform authorizes the key for 15 minutes
 //! (`ssh-endpoint`, `purpose: "carrier"`): a link authorizes it before it
 //! opens when the last authorization is near its end, and writes the pin
-//! from that answer's host key. One authorization is made ahead
-//! ([`SshRoute::prewarm`]) once the session is up, so a failover onto ssh
-//! inside those minutes costs no guest exec.
+//! from that answer's host key. An authorization is made ahead
+//! ([`SshRoute::prewarm`]) once the session is up, asked again until it
+//! holds, so a failover onto ssh inside those minutes costs no guest exec.
 //!
 //! The private state lives under `<workspace state dir>/carrier/ssh` (0700):
 //! the device's carrier key `id_ed25519` (0600, OpenSSH format) and one pin
@@ -59,9 +59,27 @@ pub(super) const SSH_BINARY_ENV: &str = "CMUX_CARRIER_SSH_BINARY";
 /// An authorization is renewed this long before the key's expiry.
 const KEY_MARGIN_SECS: u64 = 60;
 /// The longest one authorization (its turn, the platform's answer and the
-/// pin) may take once the dial that built the route is over: a resume's
-/// whole window.
-const AUTHORIZE_TIMEOUT: Duration = RESUME_DEADLINE;
+/// pin) may take once the dial that built the route is over. A session with
+/// an ssh route resumes for this and a handshake more
+/// (`client::SSH_FAILOVER_WINDOW`), so a failover that has to authorize
+/// first still fits.
+pub(super) const AUTHORIZE_TIMEOUT: Duration = RESUME_DEADLINE;
+/// The first wait before a mesh-pending key is asked again; each later wait
+/// doubles, up to [`MESH_PENDING_MAX_WAIT`], all inside one authorization's bound.
+const MESH_PENDING_FIRST_WAIT: Duration = Duration::from_millis(250);
+/// The longest wait between two asks of a mesh-pending key.
+const MESH_PENDING_MAX_WAIT: Duration = Duration::from_secs(2);
+/// How long a pre-warm keeps asking for a carrier key the platform does not
+/// grant yet ([`SshRoute::prewarm`]): past a fresh VM's mesh admission.
+pub(super) const PREWARM_FOR: Duration = Duration::from_secs(180);
+/// The first pause between two of a pre-warm's authorizations; each later
+/// one doubles up to [`PREWARM_MAX_PAUSE`]. Each authorization already asks
+/// a pending mesh again inside its own bound, so this pause paces the asks
+/// after the other retryable answers, a 429 above all: about 9 in
+/// [`PREWARM_FOR`], so a rate-limited platform is not asked harder.
+const PREWARM_PAUSE: Duration = Duration::from_secs(2);
+/// The longest pause between two of a pre-warm's authorizations.
+const PREWARM_MAX_PAUSE: Duration = Duration::from_secs(30);
 /// The remote command the provider names. sshd runs the key's forced
 /// command instead (cmux-platform `SSH_CARRIER_COMMAND`, the same words), so
 /// these only say what runs there.
@@ -86,12 +104,17 @@ impl SshSetup {
     /// `--wg-hub`, else [`default_hub`]; the state directory, the ssh
     /// client and this binary from the environment.
     pub(super) fn from_env(hub: Option<PathBuf>) -> Self {
-        let state = super::state_root::state_root().map(|dir| dir.join("carrier").join("ssh"));
+        Self::from_vars(hub, &super::process_var)
+    }
+
+    /// [`Self::from_env`], its environment read from `vars`.
+    pub(super) fn from_vars(hub: Option<PathBuf>, vars: super::Vars<'_>) -> Self {
+        let root = super::state_root::state_root_in(vars);
+        let state = root.as_ref().map(|dir| dir.join("carrier").join("ssh"));
         Self {
-            hub: hub.or_else(default_hub),
+            hub: hub.or_else(|| hub_in(root)),
             state,
-            ssh_binary: std::env::var(SSH_BINARY_ENV)
-                .ok()
+            ssh_binary: vars(SSH_BINARY_ENV)
                 .filter(|b| !b.trim().is_empty())
                 .unwrap_or_else(|| "ssh".into()),
             exe: std::env::current_exe().ok(),
@@ -103,8 +126,12 @@ impl SshSetup {
 /// app's daemon state dir, where its link serves the hub): where a dial looks for the
 /// tunnel hub when `--wg-hub` names none (`carrier tunnel --socket` takes it).
 pub(super) fn default_hub() -> Option<PathBuf> {
-    super::state_root::state_root()
-        .map(|dir| dir.join("carrier").join("tunnel.sock"))
+    hub_in(super::state_root::state_root())
+}
+
+/// [`default_hub`] under the state root `root`.
+fn hub_in(root: Option<PathBuf>) -> Option<PathBuf> {
+    root.map(|dir| dir.join("carrier").join("tunnel.sock"))
         .filter(|path| cmux_unix_socket::fits(path))
 }
 
@@ -593,7 +620,24 @@ impl SshRoute {
         }
         let started = Instant::now();
         let by = self.authorize_by(started);
-        match tokio::time::timeout_at(by, self.authorize_now()).await {
+        // A mesh that does not admit the VM yet is asked again with a short
+        // backoff inside this same bound, rather than handing ssh a key whose
+        // connect times out at the WireGuard hop (an `exit_255` attempt).
+        let mut pending: Option<String> = None;
+        let admitted = async {
+            let mut wait = MESH_PENDING_FIRST_WAIT;
+            loop {
+                match self.authorize_now().await {
+                    Err(error) if error.is_mesh_pending() => {
+                        pending = Some(error.detail);
+                        tokio::time::sleep(wait).await;
+                        wait = (wait * 2).min(MESH_PENDING_MAX_WAIT);
+                    }
+                    other => return other,
+                }
+            }
+        };
+        match tokio::time::timeout_at(by, admitted).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) if !error.retryable => {
                 self.refusal.set(error.detail);
@@ -603,10 +647,16 @@ impl SshRoute {
                 "carrier ssh key: {}",
                 error.detail
             )))),
-            Err(_) => Err(ProviderError::Link(LinkError::Transport(format!(
-                "carrier ssh key: no authorization within {} ms",
-                by.saturating_duration_since(started).as_millis()
-            )))),
+            Err(_) => Err(ProviderError::Link(LinkError::Transport(match pending {
+                Some(detail) => format!(
+                    "carrier ssh key: {detail} for {} ms",
+                    by.saturating_duration_since(started).as_millis()
+                ),
+                None => format!(
+                    "carrier ssh key: no authorization within {} ms",
+                    by.saturating_duration_since(started).as_millis()
+                ),
+            }))),
         }
     }
 
@@ -635,12 +685,36 @@ impl SshRoute {
         Ok(())
     }
 
-    /// One authorization ahead of any failover, in the background: a single
-    /// try, bounded as every authorization is.
+    /// Whether the carrier key is authorized now: a failover onto this route
+    /// asks the platform nothing.
+    pub(super) fn is_authorized(&self) -> bool {
+        self.authorized_at(now_unix())
+    }
+
+    /// The carrier key authorized ahead of any failover, in the background:
+    /// asked again after every retryable failure (a mesh that does not admit
+    /// the VM yet, a busy platform) until it holds, the platform refuses it
+    /// for good, [`PREWARM_FOR`] passes, or the route is dropped. A single
+    /// bounded try gave up while a fresh VM's mesh was still pending, so the
+    /// failover asked from zero after the relay died and its first event
+    /// came 25978 ms after the kill (cloud-carrier-ssh-failover, Nightly b38d70c9).
     pub(super) fn prewarm(self: &Arc<Self>) {
-        let route = self.clone();
+        let route = Arc::downgrade(self);
         tokio::spawn(async move {
-            let _ = route.authorize().await;
+            let until = Instant::now() + PREWARM_FOR;
+            let mut pause = PREWARM_PAUSE;
+            loop {
+                let Some(live) = route.upgrade() else { return };
+                if live.authorize().await.is_ok() || live.refused().is_some() {
+                    return;
+                }
+                drop(live);
+                if Instant::now() + pause >= until {
+                    return;
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(PREWARM_MAX_PAUSE);
+            }
         });
     }
 

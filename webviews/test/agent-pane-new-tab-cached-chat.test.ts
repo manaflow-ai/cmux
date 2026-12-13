@@ -17,10 +17,13 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { resetKeptTailsForTests } = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
 
 const START = Date.UTC(2026, 9, 21, 9, 0, 0);
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -201,13 +204,18 @@ class Host {
   readonly wrote: { sessionId: string; events: number; bytes: number; historyExhausted: boolean }[] = [];
   /// Answers this instead of a kept tail, for a host that serves something else.
   answers?: () => unknown;
+  /// The host answers a tail read this late (ms): a copy it reads over the network.
+  answerAfter = 0;
 
   install(): void {
     (
       dom.window as unknown as { cmuxAcpmuxActions: Record<string, (params: any) => Promise<unknown>> }
     ).cmuxAcpmuxActions = {
-      "chat.tail.get": async (params: any) =>
-        this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null),
+      "chat.tail.get": async (params: any) => {
+        // fixed-wait: the stand-in daemon answers late on purpose; the delay is the behavior under test.
+        if (this.answerAfter > 0) await new Promise((resolve) => setTimeout(resolve, this.answerAfter));
+        return this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null);
+      },
       "chat.tail": async (params: any) => {
         const sessionId = String(params.sessionId);
         const tail = params.tail;
@@ -278,7 +286,9 @@ class Fixture {
       {
         protocolVersion: 1,
         transport: "acpmux-websocket",
-        endpoint: "ws://new-tab.invalid/",
+        // Loopback, as the fake answers `origin: "local"`: an open guesses its origin from the endpoint to send
+        // the chat's attach with `initialize` (#55175, `guessLocalOrigin`), and a missed guess attaches again.
+        endpoint: "ws://127.0.0.1:1/",
         token: "t",
         sessionId,
       },
@@ -369,6 +379,30 @@ test("a chat the host kept draws while the page's socket is still connecting", a
   expect(tab.last()!.canLoadOlder).toBe(false);
 });
 
+/// cmux#66354: a paused Cloud machine's chat opened cold draws from cmux Cloud's own copy, which the
+/// host reads over the network (AgentTabRemoteHost `savedChat`), so it answers past the page's 250 ms
+/// wait for a kept tail. Its socket never opens while the machine is paused: the late answer still
+/// draws the chat, rather than the pane resting on "Machine is paused" with no rows.
+test("a host copy that answers late still draws the chat while its socket connects", async () => {
+  const chat = new Fixture("paused-copy");
+  chat.pages.set(chat.a, { events: [prompt("Look at the retry path"), reply(chat.a, "Retry added.")] });
+  chat.pages.set(chat.b, { events: [prompt("Docs"), reply(chat.b, "Docs updated.")] });
+  await chat.readInATab();
+  chat.host.answerAfter = 400;
+
+  const tab = chat.tab(chat.a, { holdConnect: true });
+  // fixed-wait: the daemon answers after 400 ms; the test reads inside that window, before the answer.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await flush();
+  expect(text(tab.last())).not.toContain("Retry added.");
+  // fixed-wait: waits out the rest of the daemon's 400 ms delay so the answer has landed.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await flush();
+  expect(tab.daemon.asked_).toEqual([]);
+  expect(text(tab.last())).toContain("Retry added.");
+  expect(tab.last()!.drewKeptTail).toBe(true);
+});
+
 /// hq#7289: a chat in front at relaunch drew nothing until acpmux answered `initialize` and the
 /// chat list (about 900 ms on a fleet Mac), though the host's kept tail was in: the open held its
 /// snapshots over it. A tail drawn for the tab's own chat ends that hold, as it draws when the
@@ -432,6 +466,84 @@ test("a tail drawn while connecting does not say the chat is working", async () 
   await flush();
   expect(text(tab.last())).toContain("Retry added.");
   expect(tab.last()!.isWorking).toBe(false);
+  tab.daemon.connect();
+  live.push(await tab.client);
+});
+
+/// The settled-page bench's restart.stream: a chat kept while running, over the last launch's copy (which drew it
+/// working, its live line at the bottom). Its early tail cannot say it is working, so the copy handed over to those
+/// rows at the handshake dropped the live line until the attach answered, and it came back a frame or two later.
+/// The copy stays while connecting, and the open draws the chat working; with no copy on screen the tail draws while
+/// connecting, as above.
+test("a running chat's tail drawn while connecting leaves the last launch's copy on screen until the attach", async () => {
+  const chat = new Fixture("slow-socket-copy");
+  chat.pages.set(chat.a, { events: [prompt("Look at the retry path"), reply(chat.a, "Retry added.")] });
+  chat.pages.set(chat.b, { events: [prompt("Docs"), reply(chat.b, "Docs updated.")] });
+  await chat.readInATab();
+  const kept = chat.host.tails.get(chat.a);
+  kept.summary = { ...kept.summary, status: "running" };
+  const globals = dom.window as unknown as Record<string, unknown>;
+  const copy = dom.window.document.createElement("cmux-chat-snapshot");
+  dom.window.document.body.append(copy);
+  globals.__cmuxChatSnapshotShown = { at: 1 };
+  try {
+    const tab = chat.tab(chat.a, { holdConnect: true });
+    await flush();
+    expect(tab.drawn.some((snapshot) => text(snapshot).includes("Retry added."))).toBe(false);
+    tab.daemon.connect();
+    live.push(await tab.client);
+    expect(text(tab.last())).toContain("Retry added.");
+    expect(tab.last()!.chatRead).toBe(true);
+  } finally {
+    copy.remove();
+    delete globals.__cmuxChatSnapshotShown;
+  }
+});
+
+/// Leo, 2026-11-24, on a chat revived after an update: "this on reviving had tons of layout shifts ...
+/// juts show the latest bit." A tail kept while its turn ran drew that turn as ended (its work as the
+/// bottom row) until the attach said it runs, then put the live line in its place: one shift frame,
+/// 64 px, in bench/first-load-after-restart (native-ready-tail and refused-no-copy, RUNNING=1; two in
+/// refused, whose copy drew the live line first). The tail now says it ends inside a turn
+/// (`tailMidTurn`), so the rows draw it running as the copy did, while `isWorking` stays false (no
+/// Stop, no clock); acpmux's list or attach takes over from there.
+test("a tail kept mid-turn says so until acpmux says whether the turn runs, and never says working", async () => {
+  const chat = new Fixture("revive-mid-turn");
+  chat.pages.set(chat.a, { events: [prompt("Look at the retry path"), reply(chat.a, "Retrying now")] });
+  chat.pages.set(chat.b, { events: [prompt("Docs"), reply(chat.b, "Docs updated.")] });
+  await chat.readInATab();
+  expect(chat.host.tails.has(chat.a)).toBe(true);
+
+  const tab = chat.tab(chat.a, { holdConnect: true });
+  await flush();
+  expect(text(tab.last())).toContain("Retrying now");
+  expect(tab.last()!.tailMidTurn).toBe(true);
+  expect(tab.last()!.isWorking).toBe(false);
+
+  // acpmux answers (its list and attach call the chat idle here): the tail's guess goes.
+  tab.daemon.connect();
+  live.push(await tab.client);
+  await flush();
+  expect(tab.last()!.tailMidTurn).toBeUndefined();
+  expect(text(tab.last())).toContain("Retrying now");
+});
+
+test("a tail whose turn ended draws no running turn", async () => {
+  const chat = new Fixture("revive-ended");
+  chat.pages.set(chat.a, {
+    events: [
+      prompt("Look at the retry path"),
+      reply(chat.a, "Retry added."),
+      ["mux", "turn_result", { stopReason: "end_turn" }],
+    ],
+  });
+  chat.pages.set(chat.b, { events: [prompt("Docs"), reply(chat.b, "Docs updated.")] });
+  await chat.readInATab();
+
+  const tab = chat.tab(chat.a, { holdConnect: true });
+  await flush();
+  expect(text(tab.last())).toContain("Retry added.");
+  expect(tab.last()!.tailMidTurn).toBeUndefined();
   tab.daemon.connect();
   live.push(await tab.client);
 });

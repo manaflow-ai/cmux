@@ -111,9 +111,12 @@ public struct WindowTitlebar {
     ///   - indicatorWidth: The indicator's width supplied by its owner.
     ///   - midY: The traffic lights' center in the accessories' parent coordinates.
     ///   - scale: The window's current backing scale factor.
+    ///   - extensionStatus: The extensions' status items (`AppStatusStripView`), laid out only while
+    ///     visible, `extensionStatusWidth` wide.
     ///   - trailing: A quiet mark after them, shown only while `showsTrailing` (hidden otherwise).
     public static func layoutAccessories(after band: CGRect, badge: NSView?, indicator: NSView?,
                                          indicatorWidth: CGFloat, centeredOn midY: CGFloat, scale: CGFloat,
+                                         extensionStatus: NSView? = nil, extensionStatusWidth: CGFloat = 0,
                                          trailing: NSView? = nil, showsTrailing: Bool = true) {
         var x = band.maxX + Metrics.space2
         if let badge {
@@ -125,6 +128,11 @@ public struct WindowTitlebar {
             let side = TitlebarBandButton.side
             indicator.frame = alignedFrame(CGRect(x: x, y: midY - side / 2, width: indicatorWidth, height: side), scale: scale)
             x = indicator.frame.maxX + Metrics.space2
+        }
+        if let extensionStatus, !extensionStatus.isHidden, extensionStatusWidth > 0 {
+            let side = TitlebarBandButton.side
+            extensionStatus.frame = alignedFrame(CGRect(x: x, y: midY - side / 2, width: extensionStatusWidth, height: side), scale: scale)
+            x = extensionStatus.frame.maxX + Metrics.space2
         }
         // Last, a quiet text mark such as Swift live mode's (LiveModeBadgeView).
         trailing?.isHidden = !showsTrailing
@@ -148,19 +156,26 @@ public struct WindowTitlebar {
         if let inset = CornerFlushChrome.topInset(of: root) { return inset }
         guard minimal, let window = root.window else { return gutter }
         // Under a minimal titlebar the card meets the window's top edge: it stays under the window's lit rim.
-        guard let lights = trafficLightsFrame(in: window) else { return Metrics.windowEdgeInset(gutter, in: window) }
-        let local = root.convert(lights, from: nil)
-        if clearsTrafficLights {
+        // A full screen window shows no lights but keeps the top row's line (``targetTopRowLine(in:look:)``): its card
+        // takes the same place on it as a window's, never the gutter (the user, 2026-12-07: "in fullscreen top left
+        // alignment looks bad"; the band and the + sat on the row's middle, the pills 6 pt lower).
+        let local = trafficLightsFrame(in: window).map { root.convert($0, from: nil) }
+        guard local != nil || targetTopRowLine(in: window) != nil else { return Metrics.windowEdgeInset(gutter, in: window) }
+        if clearsTrafficLights, let local {
             let row = max(local.height, TopRowSpacing.buttonSide)
             return max(gutter, root.bounds.maxY - local.midY + row / 2 + gutter).rounded(.up)
         }
         // Floating panes keep the one even gap at the top too.
         guard !Metrics.floatingPanes else { return gutter }
         // The top row's shared line (`TopRowLine`): the lights' center unless Debug picks another variant.
-        // Concentric (the default line): the gutter on top as at the sides, with or without a top-row strip.
-        if TopRowLineLook.tunable.value == .concentric { return Metrics.windowEdgeInset(gutter, in: window) }
+        // Concentric (the default line): a top-row strip starts under the window's rim, with its one strip padding inside
+        // (``topRowStripCardTop(in:)``); with the tab bars at the bottom the card keeps the gutter on top as at the sides.
+        if TopRowLineLook.tunable.value == .concentric {
+            return targetTopRowLine(in: window) != nil ? topRowStripCardTop(in: window) : Metrics.windowEdgeInset(gutter, in: window)
+        }
         guard let target = targetTopRowLine(in: window) else {
             // No top-row strip (tab bars at the bottom): the card keeps its place from before #38054.
+            guard let local else { return Metrics.windowEdgeInset(gutter, in: window) }
             let card = PaneChromeMetrics.current.cardTopKeepingStripCentering(centeringPillOn: root.bounds.maxY - local.midY,
                                                                               scale: window.backingScaleFactor)
             return Metrics.windowEdgeInset(min(gutter, card), in: window)
@@ -170,17 +185,28 @@ public struct WindowTitlebar {
 
     /// Whether `view` sits in the window's titlebar band (a full-size
     /// content view in the top row, even when the layout pads it a few
-    /// points below the window's top edge).
+    /// points below the window's top edge), where a press can move the window: never in full screen, which has no band.
     public static func isInTopRow(_ view: NSView) -> Bool {
         guard let window = view.window else { return false }
-        return isInTopRow(view.convert(view.bounds, to: nil), in: window)
+        return overlaps(view.convert(view.bounds, to: nil), TitlebarDragPolicy.bandRect(in: window))
     }
 
-    /// Whether `frame` (window coordinates) lies in `window`'s titlebar band: a view's frame where
-    /// its pane will rest, for chrome that lays out once for its final place.
+    /// Whether `frame` (window coordinates) lies in `window`'s top row: a view's frame where its pane will rest, for
+    /// chrome that lays out once for its final place on the row's line. In full screen the titlebar band is empty
+    /// (`contentLayoutRect` is the whole content), yet the row keeps its line (``lightsCenterY(in:content:)``): its
+    /// band is the native titlebar's height at the content's top, so the tabs and the pane's buttons stay on it.
     public static func isInTopRow(_ frame: CGRect, in window: NSWindow) -> Bool {
-        let band = TitlebarDragPolicy.bandRect(in: window)
-        return band.height > 0 && frame.maxY > band.minY && frame.minY < band.maxY
+        var band = TitlebarDragPolicy.bandRect(in: window)
+        if band.height <= 0, window.styleMask.contains(.fullScreen), let content = window.contentView {
+            let bounds = content.convert(content.bounds, to: nil)
+            band = CGRect(x: bounds.minX, y: bounds.maxY - TrafficLightsLine.nativeTitlebarHeight, width: bounds.width,
+                          height: TrafficLightsLine.nativeTitlebarHeight)
+        }
+        return overlaps(frame, band)
+    }
+
+    private static func overlaps(_ frame: CGRect, _ band: CGRect) -> Bool {
+        band.height > 0 && frame.maxY > band.minY && frame.minY < band.maxY
     }
 }
 
@@ -191,6 +217,15 @@ public struct WindowTitlebar {
 public protocol TitlebarAccessoryHosting: AnyObject {
     /// The accessory's frame in window coordinates, nil when none shows.
     var titlebarAccessoryFrame: CGRect? { get }
+    /// What the top row keeps for the accessory whatever its width now (window coordinates): the
+    /// toolbar band at its fully open width, which the corner hover opens and closes. A control laid
+    /// out after the accessory that must stay still under the pointer (Home's Chats button) keeps
+    /// clear of this instead of the moving frame. Nil: as ``titlebarAccessoryFrame``.
+    var titlebarAccessoryReserve: CGRect? { get }
+}
+
+public extension TitlebarAccessoryHosting {
+    var titlebarAccessoryReserve: CGRect? { titlebarAccessoryFrame }
 }
 
 /// A window that knows where its traffic lights rest while AppKit has them

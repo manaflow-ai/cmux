@@ -51,9 +51,13 @@ import AppKit
             y < zone.at + zone.half && (zone.top.map { y >= $0 } ?? drag.movingUp)
         }
         guard reached?.id != drag.openZone else { return }
+        // A change that waits under the drag shows first: the zone opens among the rows the model has, and the read
+        // that follows that reload may have opened it already.
+        list.showChangeHeldUnderDrag()
+        guard list.drag === drag, reached?.id != drag.openZone else { return }
         drag.openZone = reached?.id
         drag.docGeometry = nil
-        if let top = drag.group?.plan.groupTop {
+        if let top = drag.group?.slots.groupTop {
             // The group's own place, shut, then with the new zone: a zone above it moves it down by the zone's height.
             let shut = top - (open.map { $0.at < top ? $0.height : 0 } ?? 0)
             let moved = shut + (reached.map { $0.at < shut ? $0.height : 0 } ?? 0)
@@ -86,7 +90,8 @@ import AppKit
         let height = list.metrics.emptySectionHeight + list.displayed.rowSpacing
         if let blocks = list.blocks, onDocument {
             // A collapsed one too: its title is all it draws, and the drag still drops into it.
-            for (id, section) in blocks.sections where section.items.isEmpty && takes(drag, id) {
+            // A band cut into runs is empty when every run is (`SidebarListBlocks.items(of:)`).
+            for id in blocks.sectionIDs where blocks.items(of: id).isEmpty && takes(drag, id) {
                 guard let block = shown.first(where: { $0.key == .block(id) }), block.height > 0,
                       !shown.contains(where: { $0.key == .emptySection(.custom(id)) }) else { continue }
                 let under = shown.first { $0.y >= block.maxY - 0.5 && $0.key != block.key }
@@ -94,7 +99,7 @@ import AppKit
                                   anchor: block.key, anchorY: block.y))
             }
         }
-        let pinnedItems = list.blocks?.sections[SidebarDocStore.pinnedSection]?.items ?? []
+        let pinnedItems = list.blocks?.items(of: SidebarDocStore.pinnedSection) ?? []
         if !zones.contains(where: { $0.id == SidebarDocStore.pinnedSection }), !drag.keepsPinned, takes(drag, SidebarDocStore.pinnedSection),
            pinnedItems.allSatisfy({ drag.docItems?.contains($0.id.rawValue) == true }),
            !list.displayed.rows.contains(where: { isPinnedZone($0.key) }) {
@@ -120,10 +125,12 @@ import AppKit
         }
     }
 
-    /// The document takes the drag into section `id` (a section the table lacks takes it, as its slot does). Pinned
-    /// refuses an item from outside it (`keepingPinned`: Pin is the way in), so it opens no zone for one.
+    /// The document takes the drag into section `id` (a section the table lacks takes it, as its slot does). A
+    /// section that refuses the drag opens no zone that would take nothing. Pinned opens only when the table says it
+    /// takes the drag: a drag never pins (`drag_begin`'s pin tier), so no "Drop here to pin" row opens for it.
     private static func takes(_ drag: SidebarListDrag, _ id: String) -> Bool {
-        drag.docItems == nil || drag.docAcceptance.isEmpty || (drag.docAcceptance[id]?.into ?? true)
+        if id == SidebarDocStore.pinnedSection, drag.docItems != nil { return drag.docAcceptance[id]?.into == true }
+        return drag.docItems == nil || drag.docAcceptance.isEmpty || (drag.docAcceptance[id]?.into ?? true)
     }
 
     private static func isWorkspaces(_ payload: DragPayload) -> Bool {

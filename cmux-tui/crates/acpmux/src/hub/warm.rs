@@ -22,27 +22,44 @@ impl Hub {
             .sessions()
             .into_iter()
             .filter(|s| requested.is_empty() || requested.iter().any(|id| id == &s.id))
+            // A stopped or held chat is never warmed: a warm is no prompt, and warming one reopened
+            // it two seconds after its stop.
+            .filter(|s| s.status() != SessionStatus::Closed && !self.session_held(s))
             .collect();
         let mut seen_cwds = std::collections::HashSet::new();
         let mut warmed = Vec::new();
         for session in candidates {
-            let cwd = session.meta().cwd.to_string_lossy().into_owned();
+            let cwd = session.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned();
             if !seen_cwds.insert(cwd.clone()) || warmed.len() >= limit {
                 continue;
             }
             // A session at its owner's VM boundary starts only for the owner's own clients
             // (`vm_boundary.rs`).
-            if session.meta().vm_boundary && !owner {
+            if session.read_meta(|m| m.vm_boundary) && !owner {
                 tracing::info!(session = %session.id, "not warmed: at its owner's VM boundary");
                 continue;
             }
-            if let Some(reason) = crate::protected_folders::unasked_refusal(&session.meta().cwd) {
+            if let Some(reason) =
+                crate::protected_folders::unasked_refusal(&session.read_meta(|m| m.cwd.clone()))
+            {
                 tracing::info!(session = %session.id, "not warmed: {reason}");
                 continue;
             }
             // No agent starts in a folder without a Trust answer (`server/trust_gate.rs`).
             if !self.folder_trusted(&session, web).await {
                 tracing::info!(session = %session.id, "not warmed: the folder has no Trust answer");
+                continue;
+            }
+            // A start no person asked for spends the background-start budget (`pool/breaker.rs`);
+            // an agent already running costs none.
+            let running = match session.child.lock().await.clone() {
+                Some(child) => child.is_alive().await,
+                None => false,
+            };
+            if !running
+                && !self.background_start_admitted(&session.read_meta(|m| m.harness.clone()))
+            {
+                tracing::info!(session = %session.id, "not warmed: background starts are paused");
                 continue;
             }
             if self.child_for(&session).await.is_ok() {
@@ -59,7 +76,7 @@ impl Hub {
         let Some(paths) = self.trust_gate() else { return true };
         let meta = session.meta();
         let cwd = meta.cwd.to_string_lossy().into_owned();
-        let family = meta.family.clone().unwrap_or_else(|| meta.harness.clone());
+        let family = self.session_trust_family(&meta).await;
         self.folder_trusted_cwd(paths, cwd, family, web).await
     }
 

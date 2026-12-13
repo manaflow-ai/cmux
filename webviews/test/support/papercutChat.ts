@@ -3,10 +3,57 @@
 // 2026-10-19): one chat of `turns` finished turns, and optionally a last turn still running two
 // commands. Real Chromium from Playwright.
 import path from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Request } from "playwright";
 import type { PluginOption } from "vite";
 import { installPaintedFrames } from "./paintedFrames";
+
+/** How long a pane waits for its chat's first row before it fails, naming what the page showed. */
+const FIRST_ROW_MS = 120_000;
+/** How often `open` looks for a load that ERR_NETWORK_CHANGED broke, and how many times it loads one again. */
+const NETWORK_POLL_MS = 5_000;
+const NETWORK_RELOADS = 3;
 import { warmViteServer } from "./warmDevServer";
+
+/// Waits for `ready` (given the ms it may take) on a page that is loading, and loads the page again when
+/// Chromium failed its loads with net::ERR_NETWORK_CHANGED. A runner whose network interfaces change
+/// while a page loads (a container or tunnel coming up) fails the page's module loads that way and the
+/// page never boots (rows 0, no scroller, no text): chat-flow-shift-budget's chromium compaction-steer,
+/// typing and reload each sat out a whole 120 s on it. At most NETWORK_RELOADS loads again, as
+/// bench/chat-100k-flat.bench.ts does; any other stall still waits `timeoutMs` and throws `ready`'s error.
+/// `load` starts the load (`goto`, `reload`) once the watch is on, so no failure goes unseen.
+export async function loadThroughNetworkChange(
+  page: Page,
+  load: () => Promise<unknown>,
+  ready: (timeout: number) => Promise<unknown>,
+  timeoutMs: number,
+  note: (line: string) => void = () => {},
+): Promise<void> {
+  let changes = 0;
+  const failed = (request: Request) => {
+    if (request.failure()?.errorText.includes("ERR_NETWORK_CHANGED")) changes += 1;
+  };
+  page.on("requestfailed", failed);
+  try {
+    await load();
+    const deadline = Date.now() + timeoutMs;
+    for (let reloads = 0; ;) {
+      try {
+        await ready(Math.max(1, Math.min(NETWORK_POLL_MS, deadline - Date.now())));
+        return;
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        if (changes > 0 && reloads < NETWORK_RELOADS) {
+          reloads += 1;
+          changes = 0;
+          note(`reload ${reloads}: the page load failed with net::ERR_NETWORK_CHANGED`);
+          await page.reload();
+        }
+      }
+    }
+  } finally {
+    page.off("requestfailed", failed);
+  }
+}
 
 export const PAPERCUT_CHAT = "0190a000-0000-7000-8000-00000000fc01";
 const START = Date.UTC(2026, 9, 19, 9, 0, 0);
@@ -113,7 +160,13 @@ export async function papercutPane(
     extra?: PapercutStep[];
     lead?: PapercutStep[];
     session?: Record<string, unknown>;
+    /// Writes turn n's reply (see `papercutEvents`).
+    answer?: (n: number) => string;
     ready?: string;
+    /// With `ready`, waits for its newest (last) match to be in the DOM, not its first to show: in a chat
+    /// grown past the transcript's mounted history (HISTORY_VIEWPORTS) the first match is shelved or not
+    /// mounted at all, and the newest row can be one that draws nothing (a turn's summary row).
+    readyNewest?: boolean;
     /// Attach sends only the newest `attachPage` records and pages older ones in through
     /// `_acpmux/events` (`beforeSeq`, `limit`), as acpmux does for a long chat. Unset, attach sends all.
     attachPage?: number;
@@ -138,6 +191,9 @@ export async function papercutPane(
     /// does (`hub/paging.rs`), instead of the `attachPage` size: a scroll-up bench reads the page sizes
     /// the pane asks for (direct.ts OLDER_PAGE_RECORDS, OLDER_PAGE_BYTES).
     askedPageSize?: boolean;
+    /// Answer `_acpmux/events` reads forward from `afterSeq` (a reconnect's hole read) with the
+    /// records after it. Unset, they are answered empty.
+    forwardReads?: boolean;
   },
 ) {
   const { createServer } = await import("vite");
@@ -176,6 +232,14 @@ export async function papercutPane(
       }
       case "_acpmux/events": {
         const before = typeof params?.beforeSeq === "number" ? params.beforeSeq : undefined;
+        // A read forward from `afterSeq` (a reconnect bridging what it holds to the attach's page):
+        // oldest first, at most `limit`, as acpmux answers it. Only with `forwardReads`, so the lanes
+        // written against the empty answer keep it.
+        if (options.forwardReads && before === undefined && typeof params?.afterSeq === "number") {
+          const newer = events.filter((event) => event.seq > params.afterSeq);
+          const limit = Number(params?.limit) || 5_000;
+          return { events: newer.slice(0, limit), hasMore: newer.length > limit, lastSeq: events.length };
+        }
         if (!options.attachPage || before === undefined) return { events: [], hasMore: false, lastSeq: events.length };
         // The prompt index (`hub/paging.rs` `prompt_index`): every prompt before `beforeSeq`, in one
         // reply. Answered as a page instead, the rail and the room above the rows read a long chat
@@ -212,6 +276,8 @@ export async function papercutPane(
   };
   /// Every `session/prompt` the page sent, with its params (`_meta.acpmux.promptId`).
   const prompts: Record<string, any>[] = [];
+  /// While `ms` is over 0, every reply is sent that many ms late (`slowReplies.ms = 8000`).
+  const slowReplies = { ms: 0 };
   let socket: { send(data: string): void; close(): void } | undefined;
   /// An acpmux record, appended to the log (a later attach replays it) and sent to the attached page.
   const record = (kind: string, msg: Record<string, unknown>, dir = "mux") => {
@@ -219,6 +285,12 @@ export async function papercutPane(
     events.push(event);
     (session as { lastSeq: number }).lastSeq = event.seq;
     socket?.send(JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }));
+  };
+  /// `count` records appended to the log and sent to no page (they land while the pages are away).
+  const recordAway = (count: number, kind: string, msg: Record<string, unknown>, dir = "mux") => {
+    for (let n = 0; n < count; n++)
+      events.push({ sessionId: PAPERCUT_CHAT, seq: events.length + 1, at: Date.now(), dir, kind, msg });
+    (session as { lastSeq: number }).lastSeq = events.length;
   };
   /// The connection drops (acpmux restarted): the page connects again and reads the log again.
   const drop = () => {
@@ -230,6 +302,20 @@ export async function papercutPane(
   const count = (method: string) => methods.filter((sent) => sent === method).length;
   const sent = (method: string, after: number) =>
     count(method) > after ? Promise.resolve() : new Promise<void>((done) => void waiters.push({ method, after, done }));
+  /// Requests whose replies the stand-in holds, as a busy acpmux does: `stall(methods)` holds each
+  /// later request of those methods unanswered, and `stall([])` answers every held one, in order.
+  const stalled = { methods: new Set<string>(), held: [] as (() => void)[] };
+  const stall = (methods: string[]) => {
+    stalled.methods = new Set(methods);
+    if (methods.length) return;
+    for (const reply of stalled.held.splice(0)) {
+      try {
+        reply();
+      } catch {
+        // The page's socket closed meanwhile: its reconnect asks again.
+      }
+    }
+  };
   const daemon = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -258,7 +344,13 @@ export async function papercutPane(
         if (message.id !== undefined) {
           const reply = () =>
             ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer(message.method, message.params) }));
-          if (message.method === "_acpmux/events" && options.historyDelayMs) {
+          const slow = slowReplies.ms;
+          if (stalled.methods.has(message.method)) stalled.held.push(reply);
+          else if (slow > 0) {
+            // A slow acpmux (5–12 s replies, Leo 2026-11-18): every answer lands that late.
+            // fixed-wait: the daemon's latency is the condition under test.
+            setTimeout(reply, slow);
+          } else if (message.method === "_acpmux/events" && options.historyDelayMs) {
             history.inFlight += 1;
             history.maxInFlight = Math.max(history.maxInFlight, history.inFlight);
             setTimeout(() => {
@@ -328,17 +420,61 @@ export async function papercutPane(
     prepare?: (page: Page) => Promise<void>,
   ): Promise<Page> => {
     const { scale, colorScheme, ...size } = viewport;
-    const page = await browser().newPage({ viewport: size, deviceScaleFactor: scale, colorScheme });
+    // PAPERCUT_VIDEO_DIR: each page is filmed there (a webm per page, written when it closes), for a
+    // before/after of a flow.
+    const videoDir = process.env.PAPERCUT_VIDEO_DIR;
+    const page = await browser().newPage({
+      viewport: size,
+      deviceScaleFactor: scale,
+      colorScheme,
+      ...(videoDir ? { recordVideo: { dir: videoDir, size } } : {}),
+    });
+    // What the page said while it opened: named when its first row never arrives.
+    const said: string[] = [];
+    const hear = (line: string) => said.length < 40 && said.push(line.slice(0, 240));
+    page.on("pageerror", (error) => hear(`pageerror ${error.message}`));
+    page.on("console", (message) => {
+      if (message.type() === "error" || message.type() === "warning") hear(`${message.type()} ${message.text()}`);
+    });
+    page.on("crash", () => hear("crash"));
+    page.on("requestfailed", (request) => hear(`requestfailed ${request.url()} ${request.failure()?.errorText ?? ""}`));
     await installPaintedFrames(page);
     await prepare?.(page);
     const port = pagePort;
     const endpoint = `ws://127.0.0.1:${daemon.port}/`;
-    await page.goto(
-      `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`,
-    );
-    await (
-      options.ready ? page.locator(options.ready).first() : page.getByText(`Answer ${options.turns}:`, { exact: false })
-    ).waitFor({ timeout: 120_000 });
+    // The chat is up once its last seeded answer is in the DOM. Attached, not visible: a chat that
+    // grew past one window below it shelves that row (content-visibility: hidden, #58987
+    // conversation/shelvedRows.ts), which Playwright reads as hidden though the chat drew.
+    const firstRow = options.ready ?? `text "Answer ${options.turns}:"`;
+    const arrived = (timeout: number) =>
+      options.ready
+        ? options.readyNewest
+          ? page.locator(options.ready).last().waitFor({ state: "attached", timeout })
+          : page.locator(options.ready).first().waitFor({ timeout })
+        : page.getByText(`Answer ${options.turns}:`, { exact: false }).first().waitFor({ state: "attached", timeout });
+    try {
+      await loadThroughNetworkChange(
+        page,
+        () =>
+          page.goto(
+            `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`,
+          ),
+        arrived,
+        FIRST_ROW_MS,
+        hear,
+      );
+    } catch (error) {
+      const shown = await page
+        .evaluate(() => ({
+          rows: document.querySelectorAll(".acpmux-row[data-row-id]").length,
+          scroller: document.querySelector(".acpmux-scroll") !== null,
+          text: document.body.innerText.slice(0, 300),
+        }))
+        .catch((reason: unknown) => String(reason));
+      throw new Error(
+        `papercut pane: the chat's first row (${firstRow}) never arrived in ${FIRST_ROW_MS / 1000} s; the page showed ${JSON.stringify(shown)}; it said:\n  ${said.join("\n  ") || "(nothing)"}\n${String(error).slice(0, 300)}`,
+      );
+    }
     // Rows place by their drawn heights a frame after they mount: wait until no animation runs and
     // the transcript has held its scroll position over three painted frames.
     await page.evaluate(async () => {
@@ -371,7 +507,7 @@ export async function papercutPane(
   /// The chat's page address, for a page this helper does not open (support/frames120.ts's 120 Hz one).
   const address = () =>
     `http://127.0.0.1:${pagePort}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&session=${PAPERCUT_CHAT}`;
-  return { open, close, methods, prompts, record, drop, sent, address, history };
+  return { open, close, methods, prompts, record, recordAway, drop, sent, address, history, stall, slowReplies };
 }
 
 /// Settings > Agent Chat > Session Info: Push always (or back to the default), as the host's `display`

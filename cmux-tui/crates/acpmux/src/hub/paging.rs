@@ -59,6 +59,7 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // (`silent_turn.rs`).
     "turn_silent",
     "turn_heard",
+    "turn_alive",
     // A bounded tool-call loop started or made progress (`loop_detector.rs`).
     "loop_detected",
     "loop_cleared",
@@ -77,19 +78,26 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     "message_superseded",
     "failover",
     // Cards the chat draws under a turn: the away recap (`away_recap.rs`), the memory inbox's
-    // offer and its answer (`memory_inbox.rs`) and the prompt coach's offer and rewrite
-    // (`prompt_coach.rs`). A record left off this list never reaches a chat client.
+    // offer and its answer (`memory_inbox.rs`). A record left off this list never reaches a
+    // chat client.
     "recap",
     "memory_offer",
     "memory_resolved",
-    "coach_offer",
-    "coach",
     // A policy narrower than approve-all that the chat's harness cannot keep
     // (`policy_mode.rs`): the chat says so where it happened.
     "policy_unenforced",
     // A line from outside any chat, such as cmux Cloud's after it resized the machine
-    // (`server/host_notice.rs`).
+    // (`server/methods/host_notice.rs`).
     "host_notice",
+    // A chat moved to another place from the place menu (`server/place_set.rs`).
+    "moved",
+    // A model name read as its catalog id, or a turn retried under it (`model_alias.rs`).
+    "model_rewrite",
+    "model_reroute",
+    // A sustained overload moved the chat to a smaller model, or back
+    // (`auto_resume/capacity_failover.rs`).
+    "capacity_failover",
+    "capacity_restored",
     "forked",
     "imported",
     "session_offer",
@@ -109,6 +117,10 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // A model race snapshot updates the parent's compare view and must travel with transcript
     // subscriptions, including reconnect paging.
     "race",
+    // The chat's plan usage limits, whole, after a harness report changed them
+    // (`permissions.rs` `USAGE_LIMITS_KIND`): the composer's plan ring. A v1 attach is already at
+    // a remote cmux-tui's 8 kinds, so it reaches an open pane with `transcript`, as `race` does.
+    "usage_limits",
 ];
 
 /// Which records a page or a live event stream carries. `kinds` entries are
@@ -133,6 +145,9 @@ pub struct EventFilter {
     /// A tool call record past this many bytes goes with its output cut to its head
     /// (`_acpmux/events` `toolOutputMaxBytes`, `hub/tool_output_cut.rs`): the phone's pages.
     tool_output_max: Option<usize>,
+    /// Runs of a streamed reply's chunks go joined, one record a run (`_acpmux/events`
+    /// `joinChunks`, `hub/chunk_join.rs`): the phone's open and its older pages.
+    join_chunks: bool,
     /// A durable watch's `match` text (`_acpmux/events` `match`): a stub of a reply chunk says
     /// whether its whole text held it, since the stub no longer holds that text.
     pattern: Option<String>,
@@ -141,6 +156,11 @@ pub struct EventFilter {
 impl EventFilter {
     pub fn all() -> Self {
         Self::default()
+    }
+
+    /// The `kinds` parameter that parses back to this filter's kinds (null: every record).
+    pub fn kinds_value(&self) -> Value {
+        self.kinds.as_ref().map_or(Value::Null, |k| serde_json::json!(k))
     }
 
     /// Parse the `kinds` parameter: absent or null means every record.
@@ -186,6 +206,12 @@ impl EventFilter {
     /// sends every record's output whole.
     pub fn cutting_tool_output(mut self, bytes: Option<usize>) -> Self {
         self.tool_output_max = bytes.filter(|b| *b > 0);
+        self
+    }
+
+    /// A newest-first page joins each run of streamed chunks into one record (``chunk_join``).
+    pub fn joining_chunks(mut self, on: bool) -> Self {
+        self.join_chunks = on;
         self
     }
 
@@ -238,6 +264,13 @@ impl EventFilter {
             })
     }
 
+    /// The exact kinds of a page [`Self::reads_indexed_kinds`] holds, as `Store::scan_kinds_after`
+    /// takes them; None for every other page.
+    fn indexed_kinds(&self) -> Option<Vec<&str>> {
+        self.reads_indexed_kinds()
+            .then(|| self.kinds.iter().flatten().map(String::as_str).collect())
+    }
+
     pub fn is_all(&self) -> bool {
         match &self.kinds {
             None => true,
@@ -248,8 +281,8 @@ impl EventFilter {
     /// True when no record with this `dir` and `kind` can match, so a store can
     /// pass its line without parsing it. False means "parse and ask `matches`":
     /// an `in` record's kind alone does not say whether it is an agent update,
-    /// except for the kinds that never are (raw harness lines, responses, load
-    /// replays and bookkeeping updates).
+    /// except for the kinds that never are (raw harness lines of any harness,
+    /// `is_raw_harness_kind`; responses, load replays and bookkeeping updates).
     pub fn surely_skips(&self, dir: &[u8], kind: &[u8]) -> bool {
         // A subagent's records are agent updates, never mux records.
         if self.subagent.is_some() && dir != b"in" {
@@ -309,13 +342,35 @@ fn is_agent_update(rec: &EventRecord) -> bool {
 }
 
 /// A record a chat transcript renders: an agent `session/update` that is
-/// not a load replay or bookkeeping, or a mux record in `TRANSCRIPT_MUX_KINDS`.
+/// not a load replay, bookkeeping or a raw harness line, or a mux record in
+/// `TRANSCRIPT_MUX_KINDS`.
 pub fn is_transcript(rec: &EventRecord) -> bool {
     if is_agent_update(rec) {
         return !rec.kind.ends_with(".replay")
+            && !is_raw_harness_kind(rec.kind.as_bytes())
             && !NON_TRANSCRIPT_UPDATES.contains(&rec.kind.as_str());
     }
     rec.dir == "mux" && TRANSCRIPT_MUX_KINDS.contains(&rec.kind.as_str())
+}
+
+/// Whether `kind` has the shape of a raw harness line: a line a harness adapter logged as its
+/// own protocol's, `<harness>.<method>` (`codex_app_server.rs` `tap_kind`: `codex.response`,
+/// `codex.turn/diff/updated`; `claude_stdio` `logged_kind`: `claude.assistant`,
+/// `claude.system.init`), whatever the harness: a run of lowercase ASCII letters and digits, a
+/// dot, then the method. Such a line is never a transcript record, and a long chat's are most of
+/// its bytes (a Codex chat's `codex.response` lines, about 1.5 MB each, were half of one 4.7 GB
+/// log), so a page passes them unparsed.
+///
+/// Safe because no transcript record has the shape. A live agent update's kind is its
+/// `sessionUpdate` (`hub/tap.rs`), which ACP and the agents acpmux runs name in snake_case
+/// without a dot (`agent_message_chunk`, `tool_call_update`, `plan`, `subagent_progress`, ...);
+/// `is_transcript` leaves out one that has it all the same, so a page skips only what it would
+/// drop. The mux kinds in `TRANSCRIPT_MUX_KINDS` hold no dot, and only an `in` kind is asked.
+fn is_raw_harness_kind(kind: &[u8]) -> bool {
+    let Some(dot) = kind.iter().position(|b| *b == b'.') else { return false };
+    dot > 0
+        && dot + 1 < kind.len()
+        && kind[..dot].iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 /// Whether a record with this `dir` and `kind` may be a transcript record
@@ -324,10 +379,13 @@ fn transcript_may_match(dir: &[u8], kind: &[u8]) -> bool {
     match dir {
         b"mux" => TRANSCRIPT_MUX_KINDS.iter().any(|k| k.as_bytes() == kind),
         // A live agent update's kind is its `sessionUpdate` (hub/tap.rs); a raw
-        // harness line keeps its `claude.` method and a reply is `response`.
+        // harness line keeps its `<harness>.<method>` (`claude.`, `codex.`, any other) and a
+        // reply is `response`. A Codex chat's raw app-server lines (a resumed thread's
+        // `codex.response` is its whole history) were parsed whole and dropped: the newest
+        // page of a long Codex chat parsed 84 to 148 MB of them for 200 records.
         b"in" => {
             !kind.ends_with(b".replay")
-                && !kind.starts_with(b"claude.")
+                && !is_raw_harness_kind(kind)
                 && kind != b"response"
                 && !NON_TRANSCRIPT_UPDATES.iter().any(|k| k.as_bytes() == kind)
         }
@@ -341,12 +399,26 @@ fn is_wire(rec: &EventRecord) -> bool {
     (rec.dir == "in" || rec.dir == "out") && !live_update
 }
 
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. An agent names its own kinds, and a kind of 169 NULs is 1 KiB
-/// of JSON: 14,000 such records counted by the kind's length passed as a 4 MiB page and were
-/// more than one message.
+/// `sessionId` the page adds. Uses a zero-allocation counting writer instead of allocating a
+/// serialized String per candidate record.
 pub(super) fn record_bytes(rec: &EventRecord) -> usize {
-    serde_json::to_string(rec).map_or(0, |json| json.len()) + 120
+    let mut counter = ByteCounter(0);
+    let len = if serde_json::to_writer(&mut counter, rec).is_ok() { counter.0 } else { 0 };
+    len + 120
 }
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may
@@ -551,7 +623,10 @@ fn empty_like(value: &Value) -> Value {
 /// identity fields go the same way. Only `sessionId`, acpmux's own id, always stays, so what
 /// is left is at most that id and the records' envelopes, a few hundred bytes each.
 pub fn fit_reply(reply: &mut Value) {
-    let size = |value: &Value| serde_json::to_string(value).map_or(usize::MAX, |text| text.len());
+    let size = |value: &Value| {
+        let mut counter = ByteCounter(0);
+        if serde_json::to_writer(&mut counter, value).is_ok() { counter.0 } else { usize::MAX }
+    };
     let mut bytes = size(reply);
     if bytes <= MAX_REPLY_BYTES {
         return;
@@ -668,10 +743,21 @@ impl Hub {
         filter: &EventFilter,
     ) -> Result<EventPage> {
         let before = before.unwrap_or(u64::MAX);
+        // A subagent's page starts where its records start, once a read proved where
+        // (`subagent_starts.rs`): a subagent that began late in a long chat no longer reads
+        // the chat before it.
+        let start = self.subagent_start(id, filter);
+        let after = match start.as_ref().and_then(|s| s.seq) {
+            Some(first) => after.max(first.saturating_sub(1)),
+            None => after,
+        };
+        // Whether this read covers the log from its start: its first match is the subagent's.
+        let proves = start.as_ref().is_some_and(|s| s.seq.is_none()) && after == 0;
+        let mut first_match: Option<u64> = None;
         let bounded = max_bytes.is_some();
         let over = filter.stub_over(bounded);
         // An ask in the log reads as acpmux shows it now (`Hub::display_logged`).
-        let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+        let session = self.session_get(id);
         let mut page = EventPage::default();
         let mut bytes = 0usize;
         // Whether the page is full before `rec`: by count, or by size once it holds a record.
@@ -685,17 +771,27 @@ impl Hub {
         };
         if limit == 0 || !newest {
             let mut found = 0usize;
-            let needle = filter.line_needle();
+            // The subagent id's searcher, built once for the page, not once per line
+            // (`store::Needle`).
+            let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
+            // A line of a kind the filter never wants passes unparsed, as a page read back does
+            // (`skip` below): a kinds page read forward from the start parsed the chat's every
+            // line, and the app asks for one on each open (about 30% of the daemon's busy CPU
+            // on Leo's Mac, 2026-11-29). A line at or past `before` is parsed, so the read stops.
             let may_match = |line: &[u8]| {
-                needle.as_deref().is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+                let wanted = crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
+                    seq >= before || !filter.surely_skips(dir, kind)
+                });
+                wanted && needle.as_ref().is_none_or(|needle| needle.in_line(line))
             };
-            self.store.scan_matching(id, after, &may_match, &mut |rec| {
+            let mut visit = |rec: EventRecord| {
                 if rec.seq >= before {
                     return false;
                 }
                 if !filter.matches(&rec) {
                     return true;
                 }
+                first_match.get_or_insert(rec.seq);
                 let mut rec = rec;
                 self.display_logged(session.as_deref(), &mut rec);
                 let (rec, rec_bytes) = filter.shape(rec, None, over);
@@ -706,7 +802,20 @@ impl Hub {
                 found += 1;
                 page.events.push(rec);
                 true
-            })?;
+            };
+            // A page of kinds the log keeps copies of reads the copies (`store/kind_index.rs`),
+            // as the newest-first page below does: read forward, it still looked at every line's
+            // head. A peer's outbox checks whether a chat holds its message by paging that chat's
+            // `_acpmux/message` records from seq 0, once a minute per held message, and with 8
+            // held against 1-3 GB chats the reads took 38% of a core of the NIGHTLY daemon on a
+            // person's Mac (227 s busy in 10 min, 2,514 pages, 2026-12-03).
+            match filter.indexed_kinds() {
+                Some(kinds) => self.store.scan_kinds_after(id, after, &kinds, &mut visit)?,
+                None => self.store.scan_matching(id, after, &may_match, &mut visit)?,
+            }
+            if proves && let (Some(start), Some(first)) = (start, first_match) {
+                self.page_replies.starts.put(id, &start.subagent, &start.kinds, start.stamp, first);
+            }
             return Ok(page);
         }
         // Newest first; a slot a later (older) record made moot is empty.
@@ -726,16 +835,28 @@ impl Hub {
         // for one (`turn_opener.rs`), 4 s for a 1 GB chat. The superseded fold below touches tool
         // calls only, so it changes nothing on such a page.
         let indexed = filter.reads_indexed_kinds();
+        // A subagent's page passes the chat's other lines on a byte search, unparsed, as its
+        // forward page does; a line that starts a prompt is still read for the superseded fold.
+        let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
+        let may_match = |line: &[u8], dir: &[u8], kind: &[u8]| {
+            needle.as_ref().is_none_or(|needle| needle.in_line(line))
+                || (omit && crate::store::starts_prompt(dir, kind))
+        };
         let back = |skip: &dyn Fn(&[u8], &[u8]) -> bool,
                     visit: &mut dyn FnMut(EventRecord) -> bool| {
             if indexed {
                 self.store.scan_back_indexed(id, after, before, skip, visit)
+            } else if needle.is_some() {
+                self.store.scan_back_matching(id, after, before, skip, &may_match, visit)
             } else {
                 self.store.scan_back(id, after, before, skip, visit)
             }
         };
         back(&skip, &mut |rec| {
             let matches = filter.matches(&rec);
+            if matches {
+                first_match = Some(rec.seq);
+            }
             let mut rec = rec;
             if matches {
                 self.display_logged(session.as_deref(), &mut rec);
@@ -758,7 +879,25 @@ impl Hub {
             if !matches {
                 return true;
             }
-            let (rec, rec_bytes) = filter.shape(rec, sized, over);
+            let (mut rec, rec_bytes) = filter.shape(rec, sized, over);
+            // A chunk of the stream the record after it goes on with joins it, within what the
+            // page and one record may still hold (`chunk_join.rs`); it takes no slot of `limit`.
+            if filter.join_chunks
+                && moot.is_none()
+                && let Some(Some((newer, newer_bytes))) = found.last_mut()
+            {
+                let page_room = max_bytes.map_or(usize::MAX, |max| max.saturating_sub(bytes));
+                let room = page_room
+                    .min(super::chunk_join::JOINED_TEXT_BYTES.saturating_sub(*newer_bytes));
+                match super::chunk_join::join(rec, newer, room) {
+                    Ok(grew) => {
+                        *newer_bytes += grew;
+                        bytes += grew;
+                        return true;
+                    }
+                    Err(back) => rec = back,
+                }
+            }
             let moot_bytes = moot.and_then(|slot| found.get(slot)?.as_ref()).map_or(0, |(_, b)| *b);
             let kept = held + 1 - usize::from(moot.is_some());
             let size = bytes + rec_bytes - moot_bytes;
@@ -775,177 +914,55 @@ impl Hub {
             true
         })?;
         page.events = found.into_iter().rev().flatten().map(|(rec, _)| rec).collect();
+        // Read back to the log's start with nothing left: the oldest match is the subagent's first.
+        if proves
+            && !page.has_more
+            && let (Some(start), Some(first)) = (start, first_match)
+        {
+            self.page_replies.starts.put(id, &start.subagent, &start.kinds, start.stamp, first);
+        }
         Ok(page)
     }
-}
 
-/// How much of a prompt's text an entry of the prompt index keeps: the rail's hover card title
-/// clamps to three lines, so a pasted log never travels whole.
-pub const PROMPT_INDEX_TEXT_CHARS: usize = 240;
-
-/// A prompt's record as the prompt index carries it: its id, whether it was a steer or went on
-/// with a turn, and the start of its text. Nothing else (images, pastes, `_meta`).
-pub fn prompt_index_msg(msg: &Value) -> Value {
-    let mut out = serde_json::Map::new();
-    for key in ["promptId", "steer", "turnId", "continues"] {
-        if let Some(value) = msg.get(key) {
-            out.insert(key.to_owned(), value.clone());
-        }
-    }
-    if let Some(text) = msg.get("text").and_then(Value::as_str) {
-        let cut: String = text.chars().take(PROMPT_INDEX_TEXT_CHARS).collect();
-        out.insert("text".to_owned(), Value::String(cut));
-    }
-    Value::Object(out)
-}
-
-impl Hub {
-    /// Every prompt (`user_message`) of a session's log before `before`, oldest first, each cut to
-    /// [`prompt_index_msg`]: the thread rail lays out a long chat's every turn from its first frame
-    /// instead of growing as history pages in (Leo, 2026-10-31). It reads the log's copies of its
-    /// prompts (`store/kind_index.rs`, which the log load already made), and the log only past
-    /// them: a scan of the whole log for its prompts took 10 s on a 566 MB chat and held the
-    /// rail's pending ticks blank (Leo, 2026-11-03: "the hover previews ... aren't loading past
-    /// the first bits").
-    pub fn prompt_index(&self, id: &str, before: Option<u64>) -> Result<Vec<EventRecord>> {
-        let before = before.unwrap_or(u64::MAX);
-        let mut out = Vec::new();
-        self.store.scan_kinds(id, &["user_message"], &mut |mut rec| {
-            if rec.seq >= before {
-                return false;
-            }
-            if rec.dir == "mux" {
-                rec.msg = prompt_index_msg(&rec.msg);
-                out.push(rec);
-            }
-            true
-        })?;
-        Ok(out)
+    /// For a page of one subagent's records: the key its start is kept under,
+    /// the log's stamp, and the kept start under that stamp, if any.
+    fn subagent_start(&self, id: &str, filter: &EventFilter) -> Option<SubagentStart> {
+        let subagent = filter.subagent.clone()?;
+        let stamp = self.store.log_stamp(id).ok()?;
+        let kinds = serde_json::to_string(&filter.kinds).ok()?;
+        let seq = self.page_replies.starts.get(id, &subagent, &kinds, stamp);
+        Some(SubagentStart { subagent, kinds, stamp, seq })
     }
 }
 
-#[cfg(test)]
+/// A subagent page's start, as `Hub::subagent_start` reads it.
+struct SubagentStart {
+    subagent: String,
+    kinds: String,
+    stamp: u64,
+    /// The kept first seq; None when no read proved it yet under this stamp.
+    seq: Option<u64>,
+}
+
+#[path = "prompt_index.rs"]
+mod prompt_index;
+#[cfg(all(test, acpmux_tests_hub))]
+use prompt_index::{PROMPT_INDEX_REPLY_CHARS, PROMPT_INDEX_TEXT_CHARS, prompt_index_msg};
+
+#[path = "turn_window.rs"]
+mod turn_window;
+
+#[path = "subagent_starts.rs"]
+pub(crate) mod subagent_starts;
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "paging_tests.rs"]
 mod paging_tests;
 
-#[cfg(test)]
-mod transcript_kind_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "paging_transcript_kind_tests.rs"]
+mod transcript_kind_tests;
 
-    fn mux(kind: &str) -> EventRecord {
-        EventRecord {
-            seq: 1,
-            at: 0,
-            dir: "mux".into(),
-            kind: kind.into(),
-            msg: json!({}),
-            host_seq: None,
-        }
-    }
-
-    /// A chat client that follows `transcript` sees every change to the
-    /// queue it shows: Edit queued prompt (`queue_updated`), Move up / Move
-    /// down (`queue_order`), and a queue held after a failed turn.
-    #[test]
-    fn queue_edits_are_transcript_records() {
-        for kind in [
-            "queued",
-            "dequeued",
-            "queue_removed",
-            "queue_updated",
-            "queue_order",
-            "queue_paused",
-            "queue_resumed",
-            "queue_approved",
-            "queue_declined",
-        ] {
-            assert!(is_transcript(&mux(kind)), "{kind} is not a transcript record");
-        }
-    }
-
-    /// A chat client reads a subagent nothing will end any more as stopped
-    /// when the agent process behind the chat went away or started again.
-    #[test]
-    fn agent_process_changes_are_transcript_records() {
-        for kind in ["stopped", "exited", "resumed", "reopened", "host_started", "host_ended"] {
-            assert!(is_transcript(&mux(kind)), "{kind} is not a transcript record");
-        }
-    }
-
-    /// A chat client notes a policy its harness cannot keep where it was
-    /// logged, as it notes a failover.
-    #[test]
-    fn an_unenforced_policy_is_a_transcript_record() {
-        assert!(is_transcript(&mux("policy_unenforced")));
-        let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
-        assert!(!transcript.surely_skips(b"mux", b"policy_unenforced"));
-    }
-
-    /// A suggested next prompt reaches a `transcript` stream live, but no page holds it: pages
-    /// read with `matches` and `surely_skips`, the live stream with `matches_live`.
-    #[test]
-    fn a_prompt_suggestion_is_heard_live_but_never_paged() {
-        let rec = EventRecord {
-            seq: 1,
-            at: 0,
-            dir: "in".into(),
-            kind: "prompt_suggestion".into(),
-            msg: json!({"method": method::SESSION_UPDATE, "params": {"sessionId": "s", "update": {"sessionUpdate": "prompt_suggestion", "suggestion": "go on"}}}),
-            host_seq: None,
-        };
-        let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
-        assert!(!transcript.matches(&rec), "a page must leave it out");
-        assert!(transcript.surely_skips(b"in", b"prompt_suggestion"));
-        assert!(transcript.matches_live(&rec), "the live stream must send it");
-        let usage = EventFilter::parse(Some(&json!(["usage_update"]))).unwrap();
-        assert!(!usage.matches_live(&rec), "only a transcript stream hears it");
-        // A raw harness line of that name is not an agent update.
-        let mut raw = rec.clone();
-        raw.msg = json!({});
-        assert!(!transcript.matches_live(&raw));
-    }
-
-    /// A subagent pane opened on a subagent the chat's page no longer holds reads that subagent's
-    /// records alone: its spawn and end (`subagents[].id`) and its own updates (`subagent`), never
-    /// the chat's own words, another subagent's, or a mux record.
-    #[test]
-    fn a_subagent_filter_keeps_only_that_subagents_records() {
-        let update = |seq: u64, mux: Value, text: &str| EventRecord {
-            seq,
-            at: 0,
-            dir: "in".into(),
-            kind: "agent_message_chunk".into(),
-            msg: json!({"method": method::SESSION_UPDATE, "params": {"sessionId": "s",
-                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}},
-                "_meta": {"acpmux": mux}}}),
-            host_seq: None,
-        };
-        let spawn = update(
-            1,
-            json!({"subagents": [{"id": "s/t1", "parent": null, "state": "running"}]}),
-            "",
-        );
-        let own = update(2, json!({"subagent": "s/t1"}), "the child's words");
-        let other = update(3, json!({"subagent": "s/t2"}), "another child's words");
-        let chat = update(4, json!({}), "the chat's own words");
-        let end = update(
-            5,
-            json!({"subagents": [{"id": "s/t1", "parent": null, "state": "completed"}]}),
-            "",
-        );
-        let filter =
-            EventFilter::parse(Some(&json!(["transcript"]))).unwrap().of_subagent(Some("s/t1"));
-        let kept: Vec<u64> = [&spawn, &own, &other, &chat, &end]
-            .iter()
-            .filter(|r| filter.matches(r))
-            .map(|r| r.seq)
-            .collect();
-        assert_eq!(kept, [1, 2, 5]);
-        assert!(!filter.matches(&mux("turn_result")));
-        assert!(filter.surely_skips(b"mux", b"turn_result"));
-        assert!(!filter.surely_skips(b"in", b"agent_message_chunk"));
-        // No id, or a blank one, filters nothing.
-        let all = EventFilter::parse(Some(&json!(["transcript"]))).unwrap().of_subagent(Some(""));
-        assert!(all.matches(&chat));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "paging_forward_skip_tests.rs"]
+mod forward_skip_tests;

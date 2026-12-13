@@ -3,7 +3,7 @@
 
 Usage:
   rust-workspaces.py check [--repo ROOT]
-  rust-workspaces.py plan [--repo ROOT] [--base SHA]
+  rust-workspaces.py plan [--repo ROOT] [--base SHA] [--own-only | --reads-only]
   rust-workspaces.py run ROOT [--repo ROOT]
 
 Only cmux-tui's own workspace had PR clippy (cmux-tui-spec.yml), and the
@@ -14,29 +14,49 @@ lists every workspace and says how it is checked.
 
 `check` fails when that list and the tree disagree: a workspace with no entry,
 an entry for something that is not a workspace, or a `covered_by` workflow that
-does not name its root. `plan` prints, as JSON for a job matrix, the `run = true`
+does not name its root. Every command first fails on a tracked Cargo.toml that does
+not parse (a key a merge left twice), one `::error file=…,line=…` per manifest. `plan` prints, as JSON for a job matrix, the `run = true`
 workspaces a change between --base and HEAD reaches: a file under the workspace,
 or under a package it uses by path (any dependency kind of its own members; normal
 and build dependencies further down), the manifest such a package inherits from, a
 file those packages' sources read from elsewhere in the tree (an `include_str!`,
 `include_bytes!` or `CARGO_MANIFEST_DIR` join of a literal path, or any "../..."
 literal naming a tracked path), or a path in the entry's `inputs`. With no usable base, or when the list or
-this check changes, it plans every one. `run` lints and tests one workspace:
-`cargo clippy --workspace --all-targets -- -D warnings`, then `cargo test --workspace`,
-with --locked when it tracks a Cargo.lock; both run, and either failing fails it.
+this check changes, it plans every one. With --own-only (pull requests since 2026-11-21) it plans a
+workspace only when the change touches its own packages, a file those read from elsewhere or its `inputs`,
+not a path dependency: a feat-cmux-next push still plans the whole reach, so a red a dependency causes
+shows on the tip (CI 10x: 1.9% of pull request runner-minutes went to the cmux-tui crate and sample
+workspaces with no red only they caught in a week, 1.11% to optchat-chief for 0.26%). With --reads-only (a pull
+request into feat-cmux-next, which skips this workflow's jobs: affected-jobs.json pull_request_skip) it plans a
+workspace only when the change touches a file its own packages read by literal path from outside their tree (an
+include_str! target): a Swift author never thinks of the Rust test that compares their file, and the post-merge
+batch found it only after the merge (#53827 changed DaemonLanePolicy.swift, which cmux-mobile-host's
+mirrors_the_swift_allowlist reads; base went red until #53860). `run` lints and tests one workspace:
+`cargo clippy --workspace --all-targets -- -D warnings`, then the tests, with --locked when it tracks a
+Cargo.lock; both run, and either failing fails it. With the pinned cargo-nextest on PATH (the workflow installs
+scripts/ci/install-nextest.sh's) the tests are `cargo nextest run --workspace`, every test binary at once, then
+`cargo test --workspace --doc` for the doctests nextest does not run; without it, `cargo test --workspace`.
+`cargo test` runs one test binary at a time: cmux-next-ios/rust spent 19.6 of its 23.9 min there, answer_latency
+(253 s) and roaming (130 s) each holding every other binary back (cmux#54206, job 141235613712, 2026-11-29).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 from fnmatch import fnmatch
 import json
 import os
 from pathlib import Path, PurePosixPath
+import queue
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 
 
@@ -58,13 +78,35 @@ DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*(concat!\(\s*)?"([^"]+)"')
 # Any other "../..." string literal: a helper's join or a build script's const. It counts
 # when it names a tracked path from the source's directory or one above it.
+AFFECTED_READS = re.compile(r"//\s*affected-reads:([^\n]*)")
 PARENT_LITERAL = re.compile(r'"((?:\.\./)+[^"\s{}*]+)"')
 MANIFEST_DIR = re.compile(
-    r'(?:env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*|concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*)"([^"]+)"')
+    r'(?:env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*|concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*|\bmanifest_path\(\s*)"([^"]+)"')
 
 
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+class BadManifest:
+    """A tracked Cargo.toml tomllib (and so cargo) cannot read, e.g. a key a merge left twice."""
+
+    def __init__(self, path: str, error: tomllib.TOMLDecodeError):
+        self.path = path
+        # Python 3.14 has error.lineno; older ones put "(at line N, column M)" in the message.
+        found = re.search(r"\(at line (\d+), column \d+\)", str(error))
+        self.line = getattr(error, "lineno", None) or (int(found.group(1)) if found else 0)
+        self.message = getattr(error, "msg", None) or str(error)
+
+    def annotation(self) -> str:
+        where = f"file={self.path},line={self.line}" if self.line else f"file={self.path}"
+        return f"::error {where},title=Cargo.toml does not parse::{self.path}:{self.line}: {self.message}"
+
+
+class ManifestsUnreadable(Exception):
+    def __init__(self, manifests: list[BadManifest]):
+        super().__init__(", ".join(f"{m.path}:{m.line}" for m in manifests))
+        self.manifests = manifests
 
 
 class Tree:
@@ -76,9 +118,15 @@ class Tree:
         self.sources = [path for path in tracked if path.endswith(".rs")]
         self.tracked = set(tracked) | {str(parent) for path in tracked for parent in PurePosixPath(path).parents}
         self.manifests: dict[str, dict] = {}
+        unreadable = []
         for path in git(repo, "ls-files", "-z", "--", "*Cargo.toml", "Cargo.toml").split("\0"):
             if PurePosixPath(path).name == "Cargo.toml" and (repo / path).is_file():
-                self.manifests[str(PurePosixPath(path).parent)] = tomllib.loads((repo / path).read_text(encoding="utf-8"))
+                try:
+                    self.manifests[str(PurePosixPath(path).parent)] = tomllib.loads((repo / path).read_text(encoding="utf-8"))
+                except tomllib.TOMLDecodeError as error:
+                    unreadable.append(BadManifest(path, error))
+        if unreadable:
+            raise ManifestsUnreadable(unreadable)
 
     def workspace_above(self, directory: str) -> str | None:
         """The nearest directory above `directory` whose manifest has a [workspace] table."""
@@ -176,30 +224,62 @@ class Tree:
                     queue.append((dependency, ("dependencies", "build-dependencies")))
         return seen
 
-    def read_paths(self, directories: set[str]) -> set[str]:
+    def read_paths(self, directories: set[str], built_only: set[str] = frozenset(),
+                   inner: set[str] = frozenset()) -> set[str]:
         """Repository paths outside `directories`' own trees that their Rust sources read by literal path. A file
         inside a nested workspace below one of them is outside its own tree, so it counts (cmux#41767 review F2:
-        `include_str!("../tool/data.txt")` in solo read a file of the nested solo/tool workspace)."""
+        `include_str!("../tool/data.txt")` in solo read a file of the nested solo/tool workspace).
+
+        In `built_only` (the path dependencies, not the workspace's own packages) only what the workspace builds
+        counts: their tests/, benches/ and examples/ are built by their own workspace's `cargo test`, never by this
+        one's. cmux-action-catalog's tests join CARGO_MANIFEST_DIR with "../../.." (the repository root), which
+        read as a read of the whole tree and planned five workspaces that use it on every change."""
         found = set()
         for directory in directories:
             for source in self.sources:
                 if not self.owns(directory, source) or not (self.repo / source).is_file():
                     continue
+                # `inner`: the package directories below this one (a workspace root that is a package too, as
+                # cmux-next-ios/rust is): their sources are theirs, not this package's.
+                if any(other != directory and under(other, directory) and under(source, other) for other in inner):
+                    continue
+                if directory in built_only and PurePosixPath(source).relative_to(directory).parts[0] in (
+                        "tests", "benches", "examples"):
+                    continue
                 text = (self.repo / source).read_text(encoding="utf-8", errors="replace")
                 # A concat! prefix may stop inside a file name: watch its directory.
                 read = [(PurePosixPath(source).parent, literal if not prefix or literal.endswith("/")
                          else str(PurePosixPath(literal).parent)) for prefix, literal in INCLUDE.findall(text)]
-                read += [(PurePosixPath(directory), literal) for literal in MANIFEST_DIR.findall(text)]
+                joined = MANIFEST_DIR.findall(text)
+                read += [(PurePosixPath(directory), literal) for literal in joined]
                 paths = {os.path.normpath(str(base / literal.lstrip("/"))) for base, literal in read}
-                for literal in PARENT_LITERAL.findall(text):
+                # A CARGO_MANIFEST_DIR join is read from the package above; read again from the source's own
+                # directories, its "../../.." named whole trees (cmux-tui, cmux-next-ios) no file reads, so every
+                # change under them planned the workspace on a landing head.
+                for literal in set(PARENT_LITERAL.findall(text)) - set(joined):
                     for base in (PurePosixPath(source).parent, *PurePosixPath(source).parent.parents):
                         path = os.path.normpath(str(base / literal))
                         if path in self.tracked:
                             paths.add(path)
+                if "." in paths:
+                    paths = (paths - {"."}) | set(self.root_reads(text))
                 for path in paths:
                     if not path.startswith("..") and not any(self.owns(d, path) for d in directories):
                         found.add(path)
         return found
+
+    def root_reads(self, text: str) -> list[str]:
+        """What a source that names the repository root (CARGO_MANIFEST_DIR/../../..) reads under it: the paths
+        its `// affected-reads: PATH...` comments list (`none`: no repo path), else "." (every path); a listed
+        path that does not exist reads as ".". The same rule as scripts/ci/cargo_affected.py's root_reads: a
+        root reference read as the whole tree ran this workflow's cmux-app-ffi, cmux-remote-browser-host, cloud
+        server, ssh-terminal and optchat-chief jobs on 325 of 327 merged pull requests (2026-11-17)."""
+        listed = " ".join(AFFECTED_READS.findall(text)).split()
+        if not listed:
+            return ["."]
+        if listed == ["none"]:
+            return []
+        return sorted(set(listed)) if all((self.repo / p).exists() for p in listed) else ["."]
 
     def owns(self, directory: str, path: str) -> bool:
         """`path` is in `directory`'s tree with no other workspace root in between: a Cargo.toml below it with a
@@ -210,6 +290,32 @@ class Tree:
         if not hasattr(self, "_roots"):
             self._roots = self.roots()
         return not any(root != directory and under(root, directory) and under(path, root) for root in self._roots)
+
+    def readers(self, root: str, paths: list[str]) -> list[str] | None:
+        """The packages of the workspace at `root` a reads-only change can fail: each member whose own sources read
+        a changed path from outside its tree, and every member that depends on one of those (any dependency kind,
+        through other members). Their names, sorted, for `cargo ... -p`; None (the whole workspace) when a selected
+        package has no name, or when every member is selected anyway."""
+        members = self.members(root)
+        hit = {d for d in members
+               if any(under(path, read) for path in paths for read in self.read_paths({d}, inner=members))}
+        if not hit:
+            return None
+        users: dict[str, set[str]] = {d: set() for d in members}
+        for member in members:
+            for dependency in self.path_dependencies(member, DEPENDENCY_TABLES):
+                if dependency in users:
+                    users[dependency].add(member)
+        selected, queue = set(hit), list(hit)
+        while queue:
+            for user in users[queue.pop()]:
+                if user not in selected:
+                    selected.add(user)
+                    queue.append(user)
+        names = [self.manifests.get(d, {}).get("package", {}).get("name") for d in selected]
+        if selected == members or not all(isinstance(name, str) and name for name in names):
+            return None
+        return sorted(names)
 
     def uses_package(self, directories: set[str], name: str) -> bool:
         return any(self.manifests.get(d, {}).get("package", {}).get("name") == name for d in directories)
@@ -263,10 +369,19 @@ def under(path: str, directory: str) -> bool:
     return directory == "." or path == directory or path.startswith(directory + "/")
 
 
-def plan(repo: Path, base: str) -> list[dict]:
+def plan(repo: Path, base: str, own_only: bool = False, reads_only: bool = False) -> list[dict]:
+    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only)
+
+
+def plan_paths(repo: Path, paths: list[str] | None, own_only: bool = False, reads_only: bool = False) -> list[dict]:
+    """The `run = true` workspaces these changed paths reach (None: every one). scripts/ci/affected_tests.py
+    plans the same workspaces for a change, so `cmux-ci test --affected` runs what this workflow would.
+    OWN_ONLY: a workspace counts only when a path is its own (its packages, what they read, its `inputs`), not a
+    path dependency's; the build still uses the whole reach.
+    READS_ONLY: a workspace counts only when a path is a file its own packages read from outside their tree (not its
+    own files, its `inputs` or the planner's own files): the workspaces a pull request into feat-cmux-next tests."""
     tree = Tree(repo)
-    paths = changed(repo, base)
-    if paths is not None and any(path in EVERYTHING for path in paths):
+    if paths is not None and not reads_only and any(path in EVERYTHING for path in paths):
         paths = None
     jobs = []
     for entry in load_list(repo):
@@ -275,37 +390,188 @@ def plan(repo: Path, base: str) -> list[dict]:
         root = entry["root"]
         reach = tree.reach(root)
         if paths is not None:
+            own = tree.members(root) | {root}
+            if reads_only:
+                if not any(under(path, read) for path in paths for read in tree.read_paths(own)):
+                    continue
+                # Only the packages that read the change and the members that use them: a data file one test
+                # reads ran clippy and every test of the whole workspace (CMUX-1165; Leo: "Yes, we can go deeper
+                # into tests and such"). The push and the post-merge batch plan without --reads-only: the whole
+                # workspace there.
+                jobs.append(job(tree, entry, reach, tree.readers(root, paths)))
+                continue
+            scope = own if own_only else reach
             # A dependency outside the workspace may inherit from its own workspace's manifest.
-            watched = reach | {f"{above}/Cargo.toml" for above in map(tree.workspace_above, reach) if above}
+            watched = scope | {f"{above}/Cargo.toml" for above in map(tree.workspace_above, scope) if above}
             # Files named explicitly (read by literal path, or listed as inputs) count wherever they are, inside a
             # nested workspace too: no workspace boundary stops a file a source reads (cmux#41767 review F2).
-            explicit = tree.read_paths(reach) | set(entry.get("inputs", []))
+            explicit = tree.read_paths(scope, built_only=scope - own) \
+                | set(entry.get("inputs", []))
             if not any(tree.owns(directory, path) for path in paths for directory in watched) \
                     and not any(under(path, named) for path in paths for named in explicit):
                 continue
-        jobs.append({
-            "root": root,
-            "ghostty": tree.uses_package(reach, "ghostty-vt-sys"),
-            "apt": " ".join(entry.get("apt", [])),
-        })
+        jobs.append(job(tree, entry, reach))
     return jobs
+
+
+def job(tree: Tree, entry: dict, reach: set[str], packages: list[str] | None = None) -> dict:
+    """One matrix entry. `packages`: the packages `run --packages` checks, space-separated; empty, the workspace."""
+    return {
+        "root": entry["root"],
+        "ghostty": tree.uses_package(reach, "ghostty-vt-sys"),
+        "apt": " ".join(entry.get("apt", [])),
+        "packages": " ".join(packages or []),
+    }
 
 
 # The words every spelling of cargo's stale-lock refusal ends with (scripts/cmux-next/cargo-locks.py knows them all).
 STALE_LOCK_HINT = "--locked was passed"
 
 
-def run_cargo(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, list[str]]:
-    """Run COMMAND with its output passed on as it comes. Returns its exit code and the stderr lines that name a
-    lock cargo refused to update under --locked: the only lines a failed run's cause needs."""
-    refusals = []
-    with subprocess.Popen(command, cwd=cwd, env=env, stderr=subprocess.PIPE, text=True, errors="replace") as proc:
-        for line in proc.stderr:
-            sys.stderr.write(line)
-            sys.stderr.flush()
+# A test binary that prints nothing for this long is hung, not slow: cmux-next-ios/rust's services_over_webrtc and
+# roaming.rs's blackout tests printed "has been running for over 60 seconds" and then nothing until the job's
+# 45-minute timeout cancelled it (jobs 141040688725, 141077610801, 141103478077, 141220251141; 2026-11-28/29). The
+# slowest green binary in those logs took 131 s. Only the test phase is watched: a cold compile can be quiet longer.
+TEST_STALL_S = 600
+TEST_PHASE = re.compile(r"^\s*(Running|Doc-tests) ")
+LONG_TEST = re.compile(r"^test (\S+) has been running for over \d+ seconds")
+TEST_DONE = re.compile(r"^test (\S+) \.\.\. ")
+
+
+def test_stall_s(env: dict[str, str]) -> float:
+    try:
+        return float(env.get("RUST_WORKSPACES_TEST_STALL_S", "") or TEST_STALL_S)
+    except ValueError:
+        return TEST_STALL_S
+
+
+def run_cargo(command: list[str], cwd: Path, env: dict[str, str], write=None,
+              testing: bool = False) -> tuple[int, list[str]]:
+    """Run COMMAND with its output passed on as it comes (to WRITE, else stderr). Returns its exit code and the lines
+    that name a lock cargo refused to update under --locked: the only lines a failed run's cause needs. Once cargo runs
+    test binaries (or at once, TESTING: COMMAND is one), a silence of test_stall_s() ends it red, naming the tests
+    still running, instead of waiting out the job."""
+    write = write or (lambda text: (sys.stderr.write(text), sys.stderr.flush()))
+    refusals: list[str] = []
+    stall_s = test_stall_s(env)
+    lines: queue.Queue[str | None] = queue.Queue()
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors="replace", start_new_session=True) as proc:
+        def pump() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+            lines.put(None)
+        threading.Thread(target=pump, daemon=True).start()
+        long_running: dict[str, None] = {}
+        while True:
+            try:
+                line = lines.get(timeout=stall_s if testing else None)
+            except queue.Empty:
+                names = ", ".join(long_running) or "the test binary that was running"
+                write(f"::error title=rust-workspaces test hang::no output for {stall_s:.0f} s while testing; "
+                      f"still running: {names}. Stopped so the job ends red instead of at its timeout.\n")
+                stop_group(proc)
+                proc.wait()
+                return 124, refusals
+            if line is None:
+                break
+            write(line)
             if STALE_LOCK_HINT in line:
                 refusals.append(line)
+            if TEST_PHASE.match(line):
+                testing = True
+            if long := LONG_TEST.match(line):
+                long_running[long.group(1)] = None
+            elif done := TEST_DONE.match(line):
+                long_running.pop(done.group(1), None)
         return proc.wait(), refusals
+
+
+def stop_group(proc: subprocess.Popen) -> None:
+    """SIGTERM COMMAND's process group (cargo and the test binary it runs), SIGKILL whatever is left after 10 s."""
+    for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def test_binaries(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, list[str], list[dict]]:
+    """Build COMMAND's test binaries without running them (`--no-run`). Returns cargo's exit code, its lock
+    refusals and one {path, cwd, package} per test executable, from cargo's JSON artifact messages."""
+    found: list[dict] = []
+    def write(line: str) -> None:
+        if not line.startswith("{"):
+            sys.stderr.write(line)
+            sys.stderr.flush()
+            return
+        try:
+            message = json.loads(line)
+        except ValueError:
+            return
+        if message.get("reason") == "compiler-artifact" and message.get("executable") \
+                and message.get("profile", {}).get("test"):
+            found.append({"path": message["executable"], "cwd": str(Path(message["manifest_path"]).parent),
+                          "package": message.get("package_id", "")})
+    rc, refusals = run_cargo([*command, "--no-run", "--message-format=json-render-diagnostics"], cwd, env, write)
+    return rc, refusals, found
+
+
+def run_binaries(binaries: list[dict], env: dict[str, str], jobs: int) -> list[str]:
+    """Run each test binary, JOBS at a time, each with run_cargo's stall check; print each one's whole output as one
+    group when it ends. Returns the binaries that failed. cmux-next-ios/rust's ~90 binaries took ~17 min one after
+    another, most of it a few binaries waiting on timers (answer_latency 262 s, idle_budget and roaming 130 s each;
+    job 141220796362), while the runner sat idle."""
+    import concurrent.futures
+
+    def one(binary: dict) -> tuple[dict, int, str, float]:
+        out: list[str] = []
+        start = time.monotonic()
+        deps = str(Path(binary["path"]).parent)
+        own = {**env, "CARGO_MANIFEST_DIR": binary["cwd"],
+               "LD_LIBRARY_PATH": os.pathsep.join(p for p in (deps, env.get("LD_LIBRARY_PATH", "")) if p)}
+        rc, _ = run_cargo([binary["path"]], Path(binary["cwd"]), own, out.append, testing=True)
+        return binary, rc, "".join(out), time.monotonic() - start
+
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        for future in concurrent.futures.as_completed([pool.submit(one, b) for b in binaries]):
+            binary, rc, text, took = future.result()
+            name = Path(binary["path"]).name
+            print(f"::group::{name} ({binary['cwd']}): {'red' if rc else 'green'} in {took:.0f} s", flush=True)
+            sys.stdout.write(text)
+            print("::endgroup::", flush=True)
+            if rc:
+                failed.append(name)
+                print(f"::error title=rust-workspaces test::{name} failed (exit {rc}); its output is in its group "
+                      "above", flush=True)
+    return failed
+
+
+def parallel_test_jobs(entry: dict, env: dict[str, str]) -> int:
+    """How many test binaries run at once: the entry's `test_jobs`, unless RUST_WORKSPACES_PARALLEL_TESTS=0
+    (vars.CI_RUST_WORKSPACES_PARALLEL_TESTS) turns it off. 0 or 1: plain `cargo test`, one binary after another."""
+    if str(env.get("RUST_WORKSPACES_PARALLEL_TESTS", "")).strip() == "0":
+        return 0
+    try:
+        return int(entry.get("test_jobs", 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def warnings_soft(command: list[str], repo: Path) -> list[str]:
+    """COMMAND through scripts/ci/warnings_policy.py when CI_WARNINGS=soft (pull requests: warnings never fail
+    their compile; Leo, 2026-11-19), else as written."""
+    policy = repo / "scripts/ci/warnings_policy.py"
+    if os.environ.get("CI_WARNINGS", "").strip().lower() == "soft" and policy.is_file():
+        return [sys.executable, str(policy), "run", "--", *command]
+    return command
 
 
 def stale_lock_explained(repo: Path, refusals: list[str]) -> bool:
@@ -318,26 +584,171 @@ def stale_lock_explained(repo: Path, refusals: list[str]) -> bool:
     return subprocess.run(explain, input="".join(refusals), text=True).returncode == 0
 
 
-def run(repo: Path, root: str) -> int:
+@contextlib.contextmanager
+def short_tmpdir():
+    """A scratch directory with a path short enough for a Unix socket (SUN_LEN). /tmp on a shared pool VM can vanish
+    for a moment under a neighbour runner's cleanup (FileNotFoundError from mkdtemp, the false reds of 11-26/27):
+    recreate it, retry, and fall back to /dev/shm; never fail the job on its own scratch space."""
+    last: OSError | None = None
+    for attempt in range(6):
+        for parent in ("/tmp", "/dev/shm"):
+            try:
+                os.makedirs(parent, mode=0o1777, exist_ok=True)
+                path = tempfile.mkdtemp(prefix="rw.", dir=parent)
+            except OSError as error:
+                last = error
+                continue
+            try:
+                yield path
+            finally:
+                shutil.rmtree(path, ignore_errors=True)
+            return
+        time.sleep(0.5 * (attempt + 1))
+    raise last if last else RuntimeError("no scratch directory")
+
+
+GIB = 1024 ** 3
+# One cargo job (a rustc, or a GNU ld linking a test binary) per this many GiB of memory budget.
+GIB_PER_JOB = 2
+
+
+def cgroup_mem_bytes(proc_self_cgroup: Path = Path("/proc/self/cgroup"),
+                     cgroup_root: Path = Path("/sys/fs/cgroup")) -> int | None:
+    """The smallest memory.max on this process's cgroup v2 path, or None when none is set."""
+    try:
+        line = next((l for l in proc_self_cgroup.read_text().splitlines() if l.startswith("0::")), None)
+    except OSError:
+        return None
+    if line is None:
+        return None
+    path = cgroup_root
+    limits = []
+    for part in [""] + [p for p in line[3:].strip().split("/") if p]:
+        path = path / part if part else path
+        try:
+            value = (path / "memory.max").read_text().strip()
+        except OSError:
+            continue
+        if value.isdigit():
+            limits.append(int(value))
+    return min(limits) if limits else None
+
+
+def mem_available_bytes(meminfo: Path = Path("/proc/meminfo")) -> int | None:
+    try:
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def cargo_jobs(cores: int, cgroup_bytes: int | None, available_bytes: int | None) -> int:
+    """Cargo jobs that fit memory: cores, capped at one per GIB_PER_JOB GiB of the smaller of memory.max and
+    MemAvailable. cmux-app-ffi's 122 cmux-layout-reducer-ffi test binaries linked at once with GNU ld lost
+    `ld terminated with signal 9 [Killed]` on a pool runner (post-merge batch run 46181076635, 2026-11-28);
+    scripts/ci/cargo-groups.sh caps its builds the same way (cmux#65281)."""
+    budgets = [b for b in (cgroup_bytes, available_bytes) if b]
+    if not budgets:
+        return max(1, cores)
+    return max(1, min(cores, min(budgets) // (GIB_PER_JOB * GIB)))
+
+
+def selection(packages: list[str]) -> list[str]:
+    """cargo's package selection: `-p NAME` for each named package, else the whole workspace."""
+    return [arg for name in packages for arg in ("-p", name)] or ["--workspace"]
+
+
+def test_commands(locked: list[str], args: list[str], *, nextest: bool, doctests: bool,
+                  packages: list[str] = ()) -> list[tuple[str, list[str]]]:
+    """The test commands of a workspace (or of `packages` in it): nextest runs its test binaries side by side (cargo
+    test runs them one at a time), and `cargo test --doc` the doctests nextest skips, when it has a library to hold
+    any."""
+    chosen = selection(list(packages))
+    if not nextest:
+        return [("test", ["cargo", "test", *locked, *chosen, *args])]
+    commands = [("test", ["cargo", "nextest", "run", *locked, *chosen, "--no-tests=pass", *args])]
+    if doctests:
+        commands.append(("doctest", ["cargo", "test", *locked, *chosen, "--doc", *args]))
+    return commands
+
+
+def has_nextest() -> bool:
+    """True when `cargo nextest` runs here (the workflow puts the pinned one on PATH; a local run may not have it)."""
+    try:
+        return subprocess.run(["cargo", "nextest", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def has_lib(cwd: Path, locked: list[str], chosen: list[str] = ()) -> bool:
+    """True unless cargo metadata says no workspace package (of `chosen`, when named) has a library: `cargo test
+    --doc` refuses a selection with none ("no library targets found"). An unreadable answer runs the doctests."""
+    try:
+        out = subprocess.run(["cargo", "metadata", *locked, "--no-deps", "--format-version", "1"], cwd=cwd,
+                             capture_output=True, text=True, timeout=300)
+        packages = json.loads(out.stdout)["packages"] if out.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
+        packages = None
+    if packages is None:
+        return True
+    lib_kinds = {"lib", "rlib", "dylib", "proc-macro"}
+    named = set(chosen)
+    return any(lib_kinds & set(t.get("kind", [])) for pkg in packages if not named or pkg.get("name") in named
+               for t in pkg.get("targets", []))
+
+
+def run(repo: Path, root: str, packages: list[str] = ()) -> int:
     entry = next((entry for entry in load_list(repo) if entry.get("root") == root and entry.get("run") is True), None)
     if entry is None:
         print(f"::error title=rust-workspaces::{root} has no run = true entry in {LIST}")
         return 2
     locked = ["--locked"] if git(repo, "ls-files", "--", f"{root}/Cargo.lock").strip() else []
     args = list(entry.get("args", []))
+    packages = list(packages)
+    if packages:
+        print(f"{root}: only {', '.join(packages)} (the packages that read the change and the members using them)",
+              flush=True)
     commands = [
-        ("clippy", ["cargo", "clippy", *locked, "--workspace", "--all-targets", *args, "--", "-D", "warnings"]),
-        ("test", ["cargo", "test", *locked, "--workspace", *args]),
+        ("clippy", ["cargo", "clippy", *locked, *selection(packages), "--all-targets", *args, "--", "-D", "warnings"]),
+        *test_commands(locked, args, nextest=has_nextest(), doctests=has_lib(repo / root, locked, packages),
+                       packages=packages),
     ]
     red = []
     # Tests that bind Unix sockets under TMPDIR need a path shorter than SUN_LEN.
-    with tempfile.TemporaryDirectory(prefix="rw.", dir="/tmp") as short_tmp:
+    with short_tmpdir() as short_tmp:
         env = {**os.environ, "TMPDIR": short_tmp}
+        if not env.get("CARGO_BUILD_JOBS"):
+            cgroup_bytes, available_bytes = cgroup_mem_bytes(), mem_available_bytes()
+            cores = os.cpu_count() or 1
+            jobs = cargo_jobs(cores, cgroup_bytes, available_bytes)
+            env["CARGO_BUILD_JOBS"] = str(jobs)
+            def gib(b: int | None) -> str:
+                return f"{b / GIB:.1f}" if b else "none"
+            print(f"{root}: CARGO_BUILD_JOBS={jobs} ({cores} cores, memory.max {gib(cgroup_bytes)} GiB, "
+                  f"MemAvailable {gib(available_bytes)} GiB, {GIB_PER_JOB} GiB per job)", flush=True)
+        test_jobs = parallel_test_jobs(entry, env)
         for name, command in commands:
             print(f"::group::{root}: {' '.join(command)}", flush=True)
             # From the workspace so rustup uses the nearest rust-toolchain.toml.
-            rc, refusals = run_cargo(command, repo / root, env)
-            print("::endgroup::", flush=True)
+            # cargo test runs its binaries one after another, so a test_jobs entry builds them (`--no-run`) and runs
+            # them side by side here; nextest already does, and refuses cargo's --message-format values.
+            if name == "test" and test_jobs > 1 and command[:2] == ["cargo", "test"]:
+                rc, refusals, binaries = test_binaries(command, repo / root, env)
+                print("::endgroup::", flush=True)
+                if rc == 0:
+                    print(f"{root}: {len(binaries)} test binaries, {test_jobs} at a time", flush=True)
+                    failed = run_binaries(binaries, env, test_jobs)
+                    print(f"::group::{root}: doc tests", flush=True)
+                    doc_rc, _ = run_cargo([*command, "--doc"], repo / root, env)
+                    print("::endgroup::", flush=True)
+                    rc = 1 if failed or doc_rc else 0
+            else:
+                rc, refusals = run_cargo(warnings_soft(command, repo) if name == "clippy" else command, repo / root,
+                                         env)
+                print("::endgroup::", flush=True)
             if rc:
                 red.append(name)
                 if stale_lock_explained(repo, refusals):
@@ -355,8 +766,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("root", nargs="?")
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--base", default="")
+    parser.add_argument("--own-only", action="store_true",
+                        help="plan: a workspace only for a change to its own paths, not a path dependency's")
+    parser.add_argument("--reads-only", action="store_true",
+                        help="plan: a workspace only for a change to a file its own packages read from elsewhere")
+    parser.add_argument("--packages", default="",
+                        help="run: only these packages (space-separated, plan's `packages`); empty: the workspace")
     args = parser.parse_args(argv)
     repo = (args.repo or Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())).resolve()
+    try:
+        return dispatch(parser, args, repo)
+    except ManifestsUnreadable as unreadable:
+        # One line per manifest, file and line, instead of a traceback on the first (cmux#58656:
+        # a merge left `url.workspace = true` twice and three jobs died in Python before cargo).
+        for manifest in unreadable.manifests:
+            print(manifest.annotation())
+        return 1
+
+
+def dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, repo: Path) -> int:
     if args.command == "check":
         problems = check(repo)
         for problem in problems:
@@ -365,11 +793,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"rust-workspaces: {LIST} lists every Cargo workspace")
         return 1 if problems else 0
     if args.command == "plan":
-        print(json.dumps(plan(repo, args.base.strip())))
+        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only)))
         return 0
     if not args.root:
         parser.error("run needs a workspace root")
-    return run(repo, args.root)
+    return run(repo, args.root, args.packages.split())
 
 
 if __name__ == "__main__":

@@ -104,6 +104,7 @@ public final class SidebarRowFeed {
                 var slots: [Int] = []
                 slots.reserveCapacity(members.count)
                 for index in members { observing(index) { slots.append(makes[index].stage()) } }
+                SidebarPerfCounters.add(.rowBatchRuns)
                 guard batch.run() else { continue }
                 for (index, slot) in zip(members, slots) { observing(index) { rows[index] = makes[index].finish(slot) } }
             }
@@ -355,7 +356,9 @@ public final class SidebarRowFeed {
             SidebarPerfCounters.add(.rowMaps)
             picked.append((id, entry))
         }
-        let rows = Make.rows(picked.map(\.entry.make)) { index, body in
+        // One pool for the turn's maps: a fill maps every row of the list (thousands), each autoreleasing Foundation objects
+        // (about 4.8 KB a row); outside a frame's pool (the structural pass's own turn) they stayed until the run loop waited.
+        let rows = autoreleasepool { Make.rows(picked.map(\.entry.make)) { index, body in
             let (id, entry) = picked[index]
             let generation = entry.generation
             let cancel = entry.cancel
@@ -365,7 +368,7 @@ public final class SidebarRowFeed {
             } onChange: { [weak self] in
                 MainDelivery().run { self?.markDirty(id, generation: generation) }
             }
-        }
+        } }
         return zip(picked, rows).compactMap { pick, row in
             pick.entry.unmapped = row == nil
             return row.map { (pick.entry, $0) }
@@ -513,11 +516,16 @@ public final class SidebarRowFeed {
         let ids = dirty
         dirty.removeAll(keepingCapacity: true)
         var changed: [SidebarWorkspace] = []
+        let runsBefore = SidebarPerfCounters.count(.rowBatchRuns)
+        defer { SidebarPerfCounters.raise(.flushSyncCallsMax, to: SidebarPerfCounters.count(.rowBatchRuns) - runsBefore) }
         SidebarPerfCounters.timed {
-            for (entry, row) in map(ids.filter { id in entries[id].map { !$0.armed } ?? false }) where row != entry.row {
+            let mapped = map(ids.filter { id in entries[id].map { !$0.armed } ?? false })
+            SidebarPerfCounters.add(.rowFlushes)
+            for (entry, row) in mapped where row != entry.row {
                 entry.row = row
                 changed.append(row)
             }
+            SidebarPerfCounters.add(.rowMapsUnchanged, mapped.count - changed.count)
         }
         if !changed.isEmpty { onChange?(changed) }
     }

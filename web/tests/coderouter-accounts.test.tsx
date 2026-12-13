@@ -486,7 +486,7 @@ describe("coderouter account mutations", () => {
     expect(await failure(500)).toBe("removeError");
   });
 
-  test("removes a shared account; the subrouter's 404 and 503 are failures", async () => {
+  test("removes a shared account; the model pool gateway's 404 and 503 are failures", async () => {
     let status = 404;
     const calls = stubRoutes(() => new Response(null, { status }));
     const queryClient = seededClient();

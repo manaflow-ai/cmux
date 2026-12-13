@@ -69,7 +69,7 @@ fn markers(hub: &Hub, session: &Session) -> usize {
 /// operation. Retry after any failure and restart without duplicating the seed.
 #[tokio::test]
 async fn native_history_seed_survives_append_flush_and_checkpoint_failures() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -94,6 +94,7 @@ async fn native_history_seed_survives_append_flush_and_checkpoint_failures() {
             offset: 0,
             codex_items: false,
             open: None,
+            ..Default::default()
         });
     }
     hub.save_meta(&session);
@@ -135,7 +136,7 @@ async fn native_history_seed_survives_append_flush_and_checkpoint_failures() {
 async fn missing_claude_transcript_retries_native_history_seed_when_it_reappears() {
     use std::io::Write;
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -162,6 +163,7 @@ async fn missing_claude_transcript_retries_native_history_seed_when_it_reappears
             offset: 0,
             codex_items: false,
             open: None,
+            ..Default::default()
         });
     }
     hub.save_meta(&session);

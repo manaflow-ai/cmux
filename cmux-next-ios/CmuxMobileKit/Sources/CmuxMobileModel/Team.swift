@@ -6,6 +6,8 @@ public struct Team: Identifiable, Hashable, Sendable {
     public var name: String
     public var appearance: TeamAppearance
     public var macs: [MacDevice]
+    /// The Mac this phone picked in this team (the coordinator's remembered Mac): on a computer with several cmux builds, the one listed for it (``MacRoster``).
+    public var pickedMacID: String?
 
     /// The account's personal space (PROTOCOL.md "Personal space"): just you,
     /// so it has no invites.
@@ -151,17 +153,54 @@ public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
     /// Who registered the Mac (nil when not known: mock data, older snapshots).
     public var ownerUserID: String?
     /// The computer it runs on (PROTOCOL.md "Devices"): the same for every cmux
-    /// build on one Mac, so ``MacRoster`` lists that Mac once. Nil when the Mac
-    /// never said (an older host); a name is never used instead.
+    /// build of one account on one Mac. Lists do not group by it (``MacRoster``
+    /// lists each build as its own Mac). Nil when the Mac never said (an older host).
     public var machineID: String?
+    /// Why the Mac is offline, as it said before it let go (``MacOfflineReason``); nil while it is
+    /// online and for a Mac that went away without saying.
+    public var offlineReason: MacOfflineReason?
 
     public init(id: String, name: String, isOnline: Bool, lastSeenAt: Date? = nil, ownerUserID: String? = nil,
-                machineID: String? = nil) {
+                machineID: String? = nil, offlineReason: MacOfflineReason? = nil) {
         self.id = id
         self.name = name
         self.isOnline = isOnline
         self.lastSeenAt = lastSeenAt
         self.ownerUserID = ownerUserID
         self.machineID = machineID
+        self.offlineReason = offlineReason
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isOnline, lastSeenAt, ownerUserID, machineID, offlineReason
+    }
+
+    /// A snapshot from an older build has no reason, and one from a newer build may name a reason this
+    /// build does not know: both read as none, never as a snapshot that fails to load.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        isOnline = try c.decode(Bool.self, forKey: .isOnline)
+        lastSeenAt = try c.decodeIfPresent(Date.self, forKey: .lastSeenAt)
+        ownerUserID = try c.decodeIfPresent(String.self, forKey: .ownerUserID)
+        machineID = try c.decodeIfPresent(String.self, forKey: .machineID)
+        offlineReason = MacOfflineReason(wire: try? c.decodeIfPresent(String.self, forKey: .offlineReason))
+    }
+}
+
+extension MacDevice {
+    /// The Mac as a screen lists it, given this phone's link to it. Presence is the service's word
+    /// (the Mac's signaling socket); the link is the phone's own. A Mac that went without saying
+    /// why while its link is up is online: its rows are live and it answers, so "Your Macs are
+    /// offline" over it was wrong data on screen (the rig, 2026-12-11: shown for the whole of a
+    /// signaling reset of 13 to 16 s while the link served the list). A Mac that said why it went
+    /// (it sleeps, it quit) keeps its word: its link is about to close. The store keeps presence
+    /// as it was said: the link's own probe reads it (``LinkMachine``).
+    public func following(link: MacConnection?) -> MacDevice {
+        guard !isOnline, offlineReason == nil, link == .connected else { return self }
+        var live = self
+        live.isOnline = true
+        return live
     }
 }

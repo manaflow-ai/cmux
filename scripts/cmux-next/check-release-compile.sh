@@ -19,17 +19,21 @@
 # legacy-app rule in skills/cmux-architecture/references/swift-6-0-compatibility.md)
 # does not apply to this package.
 #
-# Usage: scripts/cmux-next/check-release-compile.sh [--archs arm64|x86_64] [--bench-hooks | --nightly] [derived-data-path]
+# Usage: scripts/cmux-next/check-release-compile.sh [--archs arm64|x86_64] [--debug] [--bench-hooks | --nightly] [derived-data-path]
+#   --debug: the Debug configuration instead of Release (after --archs).
 #   --nightly: compile what a cmux NEXT Nightly compiles: Release with lib/nightly-swift-defines.sh
-#   (-DCMUX_BLOCKING_CHECKS), the defines .github/workflows/nightly.yml adds for track nightly-next.
+#   (-DCMUX_BLOCKING_CHECKS), the defines .github/workflows/nightly.yml adds for track nightly-next,
+#   and its -Osize with hot targets at -O (lib/swift-size-opt.sh).
 #   --archs: the architecture to compile (default arm64). nightly-next ships an
 #   x86_64 app too, so `--archs x86_64` checks the Intel compile the same way.
 #   --bench-hooks: compile the bench configuration (`reload.sh --config bench`): Release with
 #   -DCMUX_BENCH_HOOKS -DCMUX_BLOCKING_CHECKS and no DEBUG (lib/bench-swift-defines.sh, shared with
 #   reload.sh), so code under `#if DEBUG || CMUX_BENCH_HOOKS` or `#if DEBUG || CMUX_BLOCKING_CHECKS`
 #   that reaches a DEBUG-only symbol fails here instead of in a perf sweep's build (or a Nightly's).
-#   default derived data: a new directory in $TMPDIR (per fleet step), removed
-#   when the script ends. Never a host-shared fixed path: explicit precompiled
+#   default derived data: a new directory, removed when the script ends: in a
+#   fleet step in the step's own job directory on the work volume, elsewhere in
+#   $TMPDIR (lib/build-scratch.sh; a fleet step's TMPDIR is a small disk image,
+#   which a Release DerivedData outgrew). Never a host-shared fixed path: explicit precompiled
 #   modules (SwiftExplicitPrecompiledModules/*.pcm) are keyed by the compile
 #   arguments, not by header content, so a kept DerivedData reused a CCmuxRdFFI
 #   module built from an older CCmuxAppFFI xcframework header and failed with
@@ -61,8 +65,15 @@ if [[ "${1:-}" == --archs ]]; then
   esac
   shift 2
 fi
+configuration=Release
+if [[ "${1:-}" == --debug ]]; then
+  # The Debug configuration (what a dogfood build compiles); `cmux-ci compile-check --mac` without --release.
+  configuration=Debug
+  shift
+fi
 swift_other_flags='$(inherited)'
 bench_label=''
+size_opt_settings=()
 if [[ "${1:-}" == --bench-hooks ]]; then
   # The same flags reload.sh --config bench passes (SWIFT_OTHER_FLAGS), from one shared file.
   # shellcheck source=lib/bench-swift-defines.sh
@@ -74,7 +85,21 @@ elif [[ "${1:-}" == --nightly ]]; then
   # shellcheck source=lib/nightly-swift-defines.sh
   source "$(dirname "${BASH_SOURCE[0]}")/lib/nightly-swift-defines.sh"
   swift_other_flags+=" $CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
-  bench_label=", nightly ($CMUX_NIGHTLY_NEXT_SWIFT_DEFINES)"
+  # And the Nightly's optimization: -Osize, hot targets at -O (lib/swift-size-opt.sh, the settings
+  # scripts/ci/nightly-steps/app-build-release.sh passes for track nightly-next).
+  # shellcheck source=lib/swift-size-opt.sh
+  source "$(dirname "${BASH_SOURCE[0]}")/lib/swift-size-opt.sh"
+  while IFS= read -r setting; do size_opt_settings+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
+  bench_label=", nightly ($CMUX_NIGHTLY_NEXT_SWIFT_DEFINES, -Osize with hot targets at -O)"
+  shift
+fi
+if [[ "${1:-}" == --function-timings ]]; then
+  # Disposable explorer instrumentation: opt in after --nightly/--bench-hooks.
+  # Keep the complete compiler output as a fleet artifact, including sub-200ms bodies.
+  swift_other_flags+=' -Xfrontend -debug-time-function-bodies'
+  export CMUX_SWIFT_TYPECHECK_DIAGNOSTICS=1
+  export CMUX_BUILD_METRICS_DIR="$repo_root/.build/swift-function-timings"
+  echo "check-release-compile: full function-body type-check timing enabled"
   shift
 fi
 if [[ "${CMUX_SWIFT_TYPECHECK_DIAGNOSTICS:-0}" == "1" ]]; then
@@ -86,16 +111,23 @@ if [[ "${CMUX_SWIFT_TYPECHECK_DIAGNOSTICS:-0}" == "1" ]]; then
 fi
 # --archs and --bench-hooks come first; anything else after the path would be ignored silently.
 if (( $# > 1 )); then
-  echo "check-release-compile: usage: check-release-compile.sh [--archs arm64|x86_64] [--bench-hooks | --nightly] [derived-data-path]" >&2
+  echo "check-release-compile: usage: check-release-compile.sh [--archs arm64|x86_64] [--debug] [--bench-hooks | --nightly] [derived-data-path]" >&2
   exit 2
 fi
+# shellcheck source=lib/build-scratch.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/build-scratch.sh"
 kept_path=0
 if [[ -n "${1:-}" ]]; then
   derived_data="$1"
   kept_path=1
+elif [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
+  # The runner's per-stream DerivedData slot (glaeda disk registry): kept, never removed.
+  derived_data="$CMUX_DERIVED_DATA_SLOT"
+  kept_path=1
 else
-  derived_data="$(mktemp -d "${TMPDIR:-/tmp}/cmux-next-release-compile.XXXXXX")"
+  derived_data="$(cmux_next_build_scratch_dir cmux-next-release-compile)"
 fi
+echo "check-release-compile: DerivedData $derived_data ($(cmux_next_free_space_line "$derived_data"))"
 metrics_dir="${CMUX_BUILD_METRICS_DIR:-}"
 if [[ -n "$metrics_dir" ]]; then
   if mkdir -p "$metrics_dir"; then
@@ -117,6 +149,13 @@ else
     trap 'rm -f "$log"; rm -rf -- "$derived_data"' EXIT
   fi
 fi
+compile_command=("$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" --)
+compile_cache_adapter="$repo_root/scripts/ci/lib/compile-output-cache.sh"
+if [[ -f "$compile_cache_adapter" ]]; then
+  # shellcheck source=scripts/ci/lib/compile-output-cache.sh
+  source "$compile_cache_adapter"
+  compile_command=(cmux_compile_cache_run next-pr "$repo_root" "$derived_data/Build/Products/$configuration" . -- "${compile_command[@]}")
+fi
 build_attempt=0
 extra_settings=()
 while IFS= read -r setting; do
@@ -126,7 +165,7 @@ while IFS= read -r setting; do
     exit 2
   fi
   extra_settings+=("$setting")
-done <<< "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}"
+done < <(printf '%s\n' "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}")
 
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   xcode_app="${CMUX_RELEASE_COMPILE_XCODE:-}"
@@ -141,31 +180,45 @@ if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   export DEVELOPER_DIR="$xcode_app/Contents/Developer"
 fi
 
-echo "check-release-compile: $(xcodebuild -version | tr '\n' ' ')(ARCHS=$archs$bench_label)"
+echo "check-release-compile: $(xcodebuild -version | tr '\n' ' ')(ARCHS=$archs, $configuration$bench_label)"
 cd "$repo_root/Packages/macOS/CmuxNext"
 build() {
   build_attempt=$((build_attempt + 1))
   if [[ -n "$metrics_dir" ]]; then
     log="$metrics_dir/xcodebuild-attempt-${build_attempt}.log"
   fi
-  "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
-    xcodebuild -scheme CmuxNextApp -configuration Release \
+  "${compile_command[@]}" \
+    xcodebuild -skipPackagePluginValidation -scheme CmuxNextApp -configuration "$configuration" \
     -destination 'generic/platform=macOS' \
     -derivedDataPath "$derived_data" \
+    ${package_update_args[@]+"${package_update_args[@]}"} \
     ARCHS="$archs" ONLY_ACTIVE_ARCH=NO \
     COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
     OTHER_SWIFT_FLAGS="$swift_other_flags" \
+    ${size_opt_settings[@]+"${size_opt_settings[@]}"} \
     ${extra_settings[@]+"${extra_settings[@]}"} \
     -showBuildTimingSummary build 2>&1 | tee "$log"
   return "${PIPESTATUS[0]}"
 }
 SECONDS=0
+# -skipPackageUpdates once the guard resolved every pin from the kept packages
+# (xcode_binary_module_guard_offline): the build then asks github.com for nothing.
+package_update_args=()
+# The job's token for github.com package fetches (CMUX_GITHUB_GIT_TOKEN, the
+# workflow passes github.token): anonymous ones share the office's per-address
+# limit (scripts/ci/swiftpm-binary-module-guard.sh, github_git_auth_env).
+# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
+github_git_auth_env
 if (( kept_path )); then
   # A binary target's headers changed since the last build there: build cold
   # (scripts/ci/swiftpm-binary-module-guard.sh, xcode_binary_module_guard).
-  # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
-  source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
-  xcode_binary_module_guard "$repo_root/Packages/macOS/CmuxNext" "$derived_data" -scheme CmuxNextApp
+  xcode_binary_module_guard "$repo_root/Packages/macOS/CmuxNext" "$derived_data" -scheme CmuxNextApp || {
+    guard_status=$?
+    echo "${0##*/}: the packages did not resolve (exit $guard_status); no build ran" >&2
+    exit "$guard_status"
+  }
+  [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
 status=0
 build || status=$?

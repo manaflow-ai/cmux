@@ -35,6 +35,7 @@ impl PendingServer {
         self.mux.mark_server_lifecycle_ready();
         #[cfg(unix)]
         start_apps_when_ready(&self.mux);
+        super::start_scheduled_sender(&self.mux);
         self.path.take().ok_or_else(|| anyhow::anyhow!("pending server path was already taken"))
     }
 
@@ -48,6 +49,12 @@ impl Drop for PendingServer {
     fn drop(&mut self) {
         if let Some(path) = self.path.take() {
             self.shutdown.store(true, Ordering::Release);
+            // A handed listener serves the new owner: connecting would hand
+            // it a stray connection, and the file is the new owner's.
+            #[cfg(unix)]
+            if super::takeover::handed(&path) {
+                return;
+            }
             let _ = transport::connect(&path);
             cleanup(&path);
         }
@@ -448,6 +455,12 @@ pub struct BoundSocket {
     // Declared first: the listener closes before the file is removed.
     listener: transport::Listener,
     file: SocketFile,
+    /// The session it serves, named by `identify` while the owner restores.
+    session: String,
+    /// The former owner and the side stream it uses to forward connections
+    /// and signal its release (`takeover.rs`).
+    #[cfg(unix)]
+    taken_over: Option<TakenOver>,
 }
 
 /// Removes the socket file on drop unless ownership moved on (`release`).
@@ -476,10 +489,16 @@ impl BoundSocket {
         &self.file.path
     }
 
-    /// The listener and the socket path, whose cleanup the caller takes.
-    pub(super) fn into_parts(self) -> (PathBuf, transport::Listener) {
-        let Self { listener, file } = self;
-        (file.release(), listener)
+    /// The listener, the socket path (whose cleanup the caller takes), the
+    /// session, and the former owner's takeover state, if any.
+    pub(super) fn into_parts_taken_over(
+        self,
+    ) -> (PathBuf, transport::Listener, String, Option<TakenOver>) {
+        #[cfg(unix)]
+        let Self { listener, file, session, taken_over } = self;
+        #[cfg(not(unix))]
+        let (Self { listener, file, session }, taken_over) = (self, None);
+        (file.release(), listener, session, taken_over)
     }
 }
 
@@ -513,9 +532,57 @@ pub fn bind_session_socket(session: &str, path: Option<PathBuf>) -> anyhow::Resu
     }
     let listener = transport::listen(&path)?;
     drop(start_lock);
-    let bound = BoundSocket { listener, file: SocketFile { path, owned: true } };
+    let bound = BoundSocket {
+        listener,
+        file: SocketFile { path, owned: true },
+        session: session.to_owned(),
+        #[cfg(unix)]
+        taken_over: None,
+    };
     platform::restrict_file(bound.path())?;
     Ok(bound)
+}
+
+#[cfg(unix)]
+pub(super) struct TakenOver {
+    pub(super) side: std::os::unix::net::UnixStream,
+    pub(super) pid: u32,
+}
+#[cfg(not(unix))]
+pub(super) type TakenOver = std::convert::Infallible;
+
+/// Take the session socket over from the running owner `from` (RFD 0082
+/// path 4, `takeover.rs`): it hands this process its listening socket, so
+/// the socket never goes missing and clients wait for this owner's restore
+/// instead of reconnecting. When `from` is an older owner that does not hand
+/// it over, wait for it to exit and bind the socket as [`bind_session_socket`].
+#[cfg(unix)]
+pub fn take_over_session_socket(
+    session: &str,
+    path: Option<PathBuf>,
+    from: &super::takeover::TakeOver,
+) -> anyhow::Result<BoundSocket> {
+    let socket = match path.clone() {
+        Some(path) => path,
+        None => try_default_socket_path(session)?,
+    };
+    match super::takeover::receive_listener(&socket, path.is_none(), from) {
+        Ok(Some((listener, side))) => {
+            super::takeover::trace::mark("listener-received");
+            return Ok(BoundSocket {
+                listener,
+                file: SocketFile { path: socket, owned: true },
+                session: session.to_owned(),
+                taken_over: Some(TakenOver { side, pid: from.pid }),
+            });
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("cmux-tui: takeover failed, binding the socket instead: {error:#}");
+        }
+    }
+    super::takeover::wait_gone(from.pid, super::takeover::RELEASE_WITHIN);
+    bind_session_socket(session, path)
 }
 
 /// The session a bound socket's accept loop hands connections to, once the
@@ -559,7 +626,7 @@ impl ServedSession {
 /// pipe or a closed transport. The CLI reads `type: "refused"`.
 pub(super) const REFUSED_BUSY_LINE: &str = concat!(
     r#"{"protocol":"cmux.protocol/2","type":"refused","code":"server.busy","#,
-    r#""message":"the session is at its connection limit; retry"}"#,
+    r#""message":"the session is at its connection limit"}"#,
     "\n"
 );
 
@@ -578,6 +645,7 @@ pub(super) fn spawn_accept_loop(
     listener: transport::Listener,
     slot: Arc<super::restoring::SessionSlot>,
     shutdown: Arc<AtomicBool>,
+    #[cfg(unix)] handover: Option<Arc<super::takeover::ListenerHandover>>,
 ) -> std::io::Result<()> {
     std::thread::Builder::new().name("mux-server".into()).spawn(move || {
         // Resource exhaustion (EMFILE, ENFILE, ENOBUFS) persists across
@@ -600,6 +668,12 @@ pub(super) fn spawn_accept_loop(
                     }
                     continue;
                 }
+            };
+            // Handed to a new owner: its connections go there, even after
+            // this owner began its shutdown (`takeover.rs`).
+            #[cfg(unix)]
+            let Some(stream) = super::takeover::forward(handover.as_deref(), stream) else {
+                continue;
             };
             if shutdown.load(Ordering::Acquire) {
                 break;

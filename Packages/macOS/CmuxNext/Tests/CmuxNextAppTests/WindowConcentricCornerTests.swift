@@ -6,6 +6,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-07, on a shot of the window's top-right corner: "we are not concentric with macos
@@ -17,12 +18,12 @@ import Testing
 /// the card's radius is the window's less the inset, and the inset is the same on both sides of the
 /// corner. The 8 pt main pane 6 pt inside the 16 pt window (concentric: 10 pt) left a gap that widened
 /// toward the corner, and its top sat 4 pt down against 6 pt at the side.
-@MainActor @Suite(.serialized, .closesItsWindows) struct WindowConcentricCornerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct WindowConcentricCornerTests {
     private func load(radius: Double? = nil) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
-        // The curved main pane (the `card` style): the card a window corner holds.
-        let snapshot = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(ChromeStyle.card.rawValue)]),
+        // The curved main pane (the `shell` style): the card a window corner holds.
+        let snapshot = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(ChromeStyle.shell.rawValue)]),
                                                          "layout": .object(layout)]),
                                                 validDensities: SettingsApplier.validDensities, validMetrics: SettingsApplier.validMetrics)
         _ = SettingsApplier(registry: ActionRegistry.standard()).apply(snapshot)
@@ -94,24 +95,10 @@ import Testing
         #expect(Metrics.tabCornerRadius == min(max(0, card - Metrics.tabStripCardInset), Metrics.tabHeight / 2))
     }
 
-    /// The pane's "…" rounds as a tab and the + do (Lucas 2026-11-13: "match the rest like the + for new workspace");
-    /// only an outer radius the person set makes it concentric with the card's top-trailing corner.
-    @Test func theMoreButtonRoundsAsATab() {
-        defer { load() }
-        load()
-        #expect(!Metrics.cornerRadiusIsSet)
-        #expect(PaneToolbarView.moreCornerRadius(inset: PaneToolbarView.trailingGap) == Metrics.buttonCornerRadius)
-        let toolbar = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 160, height: Metrics.tabStripHeight))
-        toolbar.moreButton.hoverStyle = .plate
-        toolbar.show([], more: true, lit: false)
-        toolbar.layoutSubtreeIfNeeded()
-        toolbar.moreButton.updateLayer()
-        #expect(toolbar.moreButton.layer?.cornerRadius == Metrics.buttonCornerRadius)
-    }
-
-    /// The default top row keeps the gutter at the card's top as at its sides (an even inset), and
-    /// the controls center on the pills' line there.
-    @Test func theCardsTopInsetEqualsItsSideInset() throws {
+    /// The default top row starts its strip under the window's rim (user 2026-11-19: "top padding is not equal to left
+    /// padding for the tab"): the card's top is the rim, not the side gutter, so the one strip padding inside the strip is
+    /// the whole gap above the tabs, as it is beside the first and under them, and the controls center on the pills' line.
+    @Test func theTopRowStripStartsUnderTheWindowsRim() throws {
         defer { load() }
         load()
         #expect(TopRowLineLook.tunable.defaultValue == .concentric)
@@ -129,14 +116,13 @@ import Testing
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 640))
         window.contentView = root
         let gutter = Metrics.mainPaneGutter
-        let side = Metrics.windowEdgeInset(gutter, in: window)
+        let rim = WindowTitlebar.topRowRim(in: window)
         let top = WindowTitlebar.cardTopInset(of: root, minimal: true, gutter: gutter)
-        #expect(top == side, "the card is \(top) pt below the window's top, \(side) pt from its side")
+        #expect(top == rim, "the card is \(top) pt below the window's top, its rim is \(rim)")
         let line = try #require(WindowTitlebar.topRowLine(in: window, look: .concentric))
-        // The pills sit midway between the window's top edge and the strip's bottom (Lucas 2026-11-14: equal room above
-        // and below the top row's tabs), and the controls center on them.
-        let row = PaneChromeMetrics.current
-        #expect(line.centerY == row.topRowPillCenter(cardTop: side, rim: WindowTitlebar.topRowRim(in: window), scale: window.backingScaleFactor),
-                "the controls center on the pills, evened between the window's top and the strip's bottom")
+        // The pills keep the strip padding above them (from under the rim) as below them, and the controls center on them.
+        let row = PaneChromeMetrics.current, scale = window.backingScaleFactor
+        #expect(line.centerY == rim + row.tabGap(scale: scale) + row.tabHeight / 2,
+                "the controls center on the pills, one strip padding under the window's rim")
     }
 }

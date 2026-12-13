@@ -148,15 +148,15 @@ note "STAGE host"
   echo "}"
 } >"$out/host.json"
 cat "$out/host.json"
-perl -e 'alarm 30; exec @ARGV' "$b/cud" grants >"$out/host-grants.json" 2>&1 || true
-perl -e 'alarm 180; exec @ARGV' "$b/cud" vdisplay 64 1280 800 >"$out/host-vdisplay.json" 2>"$out/host-vdisplay.err" || true
+perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 30 "$b/cud" grants >"$out/host-grants.json" 2>&1 || true
+perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 180 "$b/cud" vdisplay 64 1280 800 >"$out/host-vdisplay.json" 2>"$out/host-vdisplay.err" || true
 note "host grants $(cat "$out/host-grants.json"); host virtual displays $(head -c 600 "$out/host-vdisplay.json")"
 if [[ "$host_jobs" == 1 && -n "$jobs_ns" ]]; then
   # The worker's own console session: what a job gets with the step's own grants, no VM. Without
   # Accessibility and Screen Recording there is nothing to run (cmux8s, 2026-11-17: the stage sat out
   # its whole 30-minute bound instead of skipping), so it is skipped here.
   if grep -Eq '"accessibility": ?(1|true)' "$out/host-grants.json" && grep -Eq '"screen_recording": ?(1|true)' "$out/host-grants.json"; then
-    perl -e 'alarm 1800; exec @ARGV' "$b/cud" jobs "$out/host-jobs" "$jobs_ns" "$jobs_s" 0 "$jobs_modes" >"$out/host-jobs.log" 2>&1 || true
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 1800 "$b/cud" jobs "$out/host-jobs" "$jobs_ns" "$jobs_s" 0 "$jobs_modes" >"$out/host-jobs.log" 2>&1 || true
     note "host jobs: $(cut -c1-300 "$out/host-jobs/results.jsonl" 2>/dev/null | head -12)"
   else
     mkdir -p "$out/host-jobs"
@@ -243,7 +243,7 @@ if [[ "$vz" == 1 ]]; then
   done
   printf '{"step": "disk", "disk_img_apparent_mb": %s, "disk_img_allocated_mb": %s, "free_after_clones": "%s"}\n' \
     "$(( $(stat -f %z "${dirs[0]}/disk.img") >> 20 ))" "$(du -m "${dirs[0]}/disk.img" | awk '{print $1}')" "$(df -h "$lume_home" | tail -1 | awk '{print $4}')" >>"$out/vz.jsonl"
-  perl -e 'alarm 2400; exec @ARGV' "$b/cudvz" cycle "$vz_mem" 4 "$lume_home/tmp/$tag-state" "${dirs[@]}" >>"$out/vz.jsonl" 2>"$out/vz.err" &
+  perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 2400 "$b/cudvz" cycle "$vz_mem" 4 "$lume_home/tmp/$tag-state" ${dirs[@]+"${dirs[@]}"} >>"$out/vz.jsonl" 2>"$out/vz.err" &
   vz_pid=$!
   while kill -0 "$vz_pid" 2>/dev/null; do sleep 30; note "vz: $(tail -1 "$out/vz.jsonl" | cut -c1-200)"; done
   wait "$vz_pid"
@@ -283,8 +283,11 @@ if [[ $booted != 1 ]]; then
   } >"$out/guest-unreachable.txt" 2>&1
   tail -20 "$out/run.log"
   cat "$out/guest-unreachable.txt"
+  # The probe of our own lume run (its recorded PID) stays apart from the count of the host's VM processes, which is
+  # only read, never signalled.
+  run_state=$(kill -0 "$run_pid" 2>/dev/null && echo alive || echo exited)
   vms=$(pgrep -f com.apple.Virtualization.VirtualMachine 2>/dev/null | wc -l | tr -d ' ')
-  finish "the guest's SSH never answered: lume run $(kill -0 "$run_pid" 2>/dev/null && echo alive || echo exited), $vms VM process(es) on the host (guest-unreachable.txt, run.log)"
+  finish "the guest's SSH never answered: lume run $run_state, $vms VM process(es) on the host (guest-unreachable.txt, run.log)"
   exit 4
 fi
 note "guest $vm answered lume ssh $(( $(date +%s) - t0 )) s after clone"
@@ -340,13 +343,13 @@ if [[ "$sims" -gt 0 ]]; then
   default_booted() { xcrun simctl list devices booted -j 2>/dev/null | python3 -I -c 'import json, sys; print(sum(len(v) for v in json.load(sys.stdin).get("devices", {}).values()))' 2>/dev/null; }
   echo "{\"stage\": \"sim-default-set\", \"when\": \"before\", \"booted\": \"$(default_booted)\"}" >>"$out/sims.jsonl"
   if choice=$(xcrun simctl list -j runtimes devicetypes 2>"$out/sims/list.err" | python3 -I "$root/scripts/ci/ios_sim_runtime.py" 2>"$out/sims/choice.err"); then
-    read -r sim_runtime sim_type <<<"$choice"
+    read -r sim_runtime sim_type < <(printf '%s\n' "$choice")
     sim_udids=""
     for i in $(seq 1 "$sims"); do
       t0=$(python3 -c 'import time; print(time.time())')
       u=$(xcrun simctl --set "$simset" create "cud-sim-$i" "$sim_type" "$sim_runtime" 2>>"$out/sims/create.err") || { note "simctl create failed ($(tail -2 "$out/sims/create.err"))"; continue; }
       xcrun simctl --set "$simset" boot "$u" >/dev/null 2>>"$out/sims/boot.err"
-      perl -e 'alarm 600; exec @ARGV' xcrun simctl --set "$simset" bootstatus "$u" -b >/dev/null 2>>"$out/sims/boot.err"; st=$?
+      perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 xcrun simctl --set "$simset" bootstatus "$u" -b >/dev/null 2>>"$out/sims/boot.err"; st=$?
       printf '{"stage": "sim-boot", "udid": "%s", "runtime": "%s", "device_type": "%s", "exit": %s, "boot_s": %s}\n' \
         "$u" "$sim_runtime" "$sim_type" "$st" "$(python3 -c "import time; print(round(time.time() - $t0, 2))")" >>"$out/sims.jsonl"
       [[ $st == 0 ]] && sim_udids="$sim_udids $u"
@@ -376,9 +379,9 @@ if [[ -n "${sim_udids:-}" ]]; then
       round=$((round + 1))
       for u in $sim_udids; do
         t0=$(python3 -c 'import time; print(time.time())')
-        perl -e 'alarm 60; exec @ARGV' xcrun simctl --set "$simset" io "$u" screenshot "$out/sims/$u-last.png" >/dev/null 2>&1; shot=$?
+        perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 60 xcrun simctl --set "$simset" io "$u" screenshot "$out/sims/$u-last.png" >/dev/null 2>&1; shot=$?
         t1=$(python3 -c 'import time; print(time.time())')
-        perl -e 'alarm 60; exec @ARGV' xcrun simctl --set "$simset" launch "$u" com.apple.Preferences >/dev/null 2>&1; launch=$?
+        perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 60 xcrun simctl --set "$simset" launch "$u" com.apple.Preferences >/dev/null 2>&1; launch=$?
         t2=$(python3 -c 'import time; print(time.time())')
         xcrun simctl --set "$simset" terminate "$u" com.apple.Preferences >/dev/null 2>&1
         [[ $round == 1 ]] && cp "$out/sims/$u-last.png" "$out/sims/$u-first.png" 2>/dev/null

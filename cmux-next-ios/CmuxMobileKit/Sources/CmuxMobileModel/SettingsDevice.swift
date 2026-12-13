@@ -22,9 +22,13 @@ public struct SettingsDevice: Identifiable, Hashable, Sendable {
     public var machineID: String?
     /// The team (or personal space) the device is registered in, when known.
     public var teamID: String?
+    /// Why a Mac is offline, as it said (``MacDevice/offlineReason``); nil for a phone.
+    public var offlineReason: MacOfflineReason?
 
     public init(ids: [String], kind: Kind, name: String, online: Bool?, lastSeenAt: Date?, addedAt: Date? = nil,
-                isThisDevice: Bool, receivesNotifications: Bool, machineID: String? = nil, teamID: String? = nil) {
+                isThisDevice: Bool, receivesNotifications: Bool, machineID: String? = nil, teamID: String? = nil,
+                offlineReason: MacOfflineReason? = nil) {
+        self.offlineReason = offlineReason
         self.machineID = machineID
         self.teamID = teamID
         self.ids = ids
@@ -44,7 +48,7 @@ public enum SettingsDeviceRows {
     /// The Mac rows. With a device service (`hasService`), the service's list
     /// with live presence from `liveMacs` laid over it, or nil while it has not
     /// loaded. Without one, every Mac the phone knows (`liveMacs`, each once).
-    /// `teamOf`: each live Mac's team (the fallback's rows carry it for ``otherBuilds(_:)``).
+    /// `teamOf`: each live Mac's team (the fallback's rows carry it).
     public static func macs(service: [SettingsDevice]?, hasService: Bool, liveMacs: [MacDevice],
                             teamOf: [String: String]? = nil) -> [SettingsDevice]? {
         guard hasService else {
@@ -52,7 +56,7 @@ public enum SettingsDeviceRows {
             return liveMacs.filter { seen.insert($0.id).inserted }.map {
                 SettingsDevice(ids: [$0.id], kind: .mac, name: $0.name, online: $0.isOnline, lastSeenAt: $0.lastSeenAt,
                                isThisDevice: false, receivesNotifications: false, machineID: $0.machineID,
-                               teamID: teamOf?[$0.id])
+                               teamID: teamOf?[$0.id], offlineReason: $0.offlineReason)
             }
         }
         guard let service else { return nil }
@@ -61,22 +65,11 @@ public enum SettingsDeviceRows {
             guard let mac = device.ids.lazy.compactMap({ live[$0] }).first else { return device }
             var next = device
             next.online = mac.isOnline
+            // Live presence is newer than the service's list: its reason too (none once it is back).
+            next.offlineReason = mac.offlineReason
             next.lastSeenAt = mac.lastSeenAt ?? device.lastSeenAt
             next.machineID = device.machineID ?? mac.machineID
             return next
-        }
-    }
-
-    /// The Mac rows that are another cmux build on a computer whose most
-    /// recently active build Workspaces lists (``MacRoster``, per team, as
-    /// each team's Workspaces groups them): Settings still lists them, so each
-    /// can be removed, and says what they are. Every row is the caller's own.
-    public static func otherBuilds(_ macs: [SettingsDevice]) -> Set<String> {
-        Dictionary(grouping: macs, by: { $0.teamID ?? "" }).values.reduce(into: Set<String>()) { hidden, team in
-            let devices = team.map {
-                MacDevice(id: $0.id, name: $0.name, isOnline: $0.online == true, lastSeenAt: $0.lastSeenAt, machineID: $0.machineID)
-            }
-            hidden.formUnion(MacRoster(devices).hiddenIDs)
         }
     }
 

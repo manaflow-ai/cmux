@@ -56,6 +56,33 @@ import Testing
         #expect(!reporter.noteHang(duration: .seconds(3), addresses: []))
     }
 
+    @Test func memoryPressureEventsCarryFootprintOwnersAndUptimeAtTheSentryBoundary() {
+        let report = MemoryPressureReport(kind: .critical, footprintMegabytes: 4_096,
+                                          topOwners: [
+                                              .init(name: "Chromium Helper", footprintMegabytes: 2_048),
+                                              .init(name: "cmux-tui", footprintMegabytes: 512),
+                                          ], uptimeNanos: 123_456_789)
+        let event = report.event()
+        #expect(event.level == .error)
+        #expect(event.fingerprint == ["memory-pressure", "critical"])
+        #expect(event.tags?["memory_event"] == "critical")
+        #expect(event.extra?["footprint_mb"] as? Int == 4_096)
+        #expect(event.extra?["uptime_nanos"] as? UInt64 == 123_456_789)
+        #expect(event.extra?["top_owners"] as? [String] == ["Chromium Helper:2048", "cmux-tui:512"])
+    }
+
+    @Test func memoryPressureRateLimiterRefillsAfterItsInterval() {
+        var limiter = MemoryPressureRateLimiter(capacity: 1, refillNanos: 10)
+        // A mutating call inside #expect is refused ("cannot use mutating member on immutable value"): each
+        // admit is its own statement.
+        let first = limiter.admit(nowNanos: 0)
+        let early = limiter.admit(nowNanos: 9)
+        let refilled = limiter.admit(nowNanos: 10)
+        #expect(first)
+        #expect(!early)
+        #expect(refilled)
+    }
+
     @Test func everyEventNamesTheTeamMemberCommitAndInstall() {
         let member = CrashReportIdentity.member(userID: "u-1", name: " Leo ", email: "leo@example.com",
                                                 teamIDs: ["other", CrashReportIdentity.cmuxTeamID])
@@ -64,7 +91,7 @@ import Testing
                                            commit: "6c1a5ab8bf34b8f11a80c202460d56504d292edb", member: member)
         let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "1.0.0", build: "7",
                                           isDebugBuild: false, telemetryOptIn: true, managedDisablesTelemetry: false,
-                                          processEnvironment: [:])
+                                          processEnvironment: [:], processName: "cmux")
         let event = Event(level: .error)
         CrashEventLabels(policy: policy).apply(to: event, identity: identity)
         #expect(event.tags?["reporter"] == "Leo")
@@ -87,7 +114,7 @@ import Testing
 
     @Test func theReporterUsesTheMemberSetAfterSignIn() {
         let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "1", build: "1", isDebugBuild: false,
-                                          telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:])
+                                          telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:], processName: "cmux")
         let reporter = CrashReporter(policy: policy, identity: CrashReportIdentity(installID: "i", commit: "c"))
         reporter.setTeamMember(CrashTeamMember(id: "u", name: "Austin"))
         let event = Event(level: .error)
@@ -98,6 +125,42 @@ import Testing
         let later = Event(level: .error)
         _ = reporter.options().beforeSend?(later)
         #expect(later.tags?["reporter"] == nil)
+    }
+
+    @Test func theReporterAttachesSentryFeatureFlagsContextAndDiffsChanges() throws {
+        let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "2.0.0", build: "1", isDebugBuild: false,
+                                          telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:], processName: "cmux")
+        let reporter = CrashReporter(policy: policy, identity: CrashReportIdentity(installID: "inst-1", commit: "abcdef012345"))
+        // Duplicate keys deduplicate cleanly without trapping.
+        let first = CrashFeatureFlags(env: "production", flags: [
+            CrashFeatureFlag(key: "test-beta-release", boolValue: true, revision: 1, reason: "fallthrough"),
+            CrashFeatureFlag(key: "test-beta-release", boolValue: false, revision: 5, reason: "disabled"),
+            CrashFeatureFlag(key: "test-alpha-release", boolValue: true, revision: 7, reason: "fallthrough"),
+        ])
+        reporter.setFeatureFlags(first)
+        let event = Event(level: .error)
+        _ = reporter.options().beforeSend?(event)
+        #expect(event.tags?["feature_flags_env"] == "production")
+        let flagsCtx = try #require(event.context?["flags"])
+        let values = try #require(flagsCtx["values"] as? [[String: Any]])
+        #expect(values.count == 2)
+        #expect(values[0]["flag"] as? String == "test-alpha-release")
+        #expect(values[0]["result"] as? Bool == true)
+        #expect(values[1]["flag"] as? String == "test-beta-release")
+        #expect(values[1]["result"] as? Bool == false)
+
+        // Prior-launch KSCrash context["flags"] is preserved instead of overwritten.
+        let priorCrash = Event(level: .fatal)
+        priorCrash.context = ["flags": ["values": [["flag": "test-prior-release", "result": true]]]]
+        _ = reporter.options().beforeSend?(priorCrash)
+        let priorValues = try #require(priorCrash.context?["flags"]?["values"] as? [[String: Any]])
+        #expect(priorValues.first?["flag"] as? String == "test-prior-release")
+
+        let second = CrashFeatureFlags(env: "production", flags: [
+            CrashFeatureFlag(key: "test-beta-release", boolValue: true, revision: 6, reason: "fallthrough"),
+            CrashFeatureFlag(key: "test-alpha-release", boolValue: true, revision: 7, reason: "fallthrough"),
+        ])
+        #expect(second.changedFlags(from: first).map(\.key) == ["test-beta-release"])
     }
 
     @Test func theInstallIDIsMadeOnceAndKept() throws {
@@ -116,12 +179,14 @@ import Testing
         }
         #expect(summary.record(.hang(sent: true), nowNanos: 7 * Self.minute) == nil)
         #expect(summary.record(.spikeSent, nowNanos: 8 * Self.minute) == nil)
+        #expect(summary.record(.spikeUnattributed, nowNanos: 9 * Self.minute) == nil)
         let closed = summary.record(.stall(nanos: 80 * Self.ms), nowNanos: 61 * Self.minute)
         let report = closed
         #expect(report?.windowMinutes == 61)
         #expect(report?.stalls == ["50-100ms": 1, "100-250ms": 1, "250-500ms": 1, "500ms-1s": 1, "1-2s": 1, "2s+": 1])
         #expect(report?.hangsSent == 1)
         #expect(report?.spikesSent == 1)
+        #expect(report?.spikesUnattributed == 1)
         #expect(report?.totalStalls == 6, "a 40 ms stall is under the floor")
         // The new hour holds the stall that closed the old one.
         let atQuit = summary.close(nowNanos: 62 * Self.minute)
@@ -131,8 +196,10 @@ import Testing
     }
 
     @Test func theSummaryEventIsOneIssueWithSearchableCounts() {
-        let report = StallSummaryReport(windowMinutes: 60, stalls: ["50-100ms": 12, "2s+": 1], hangsSent: 1, hangsDropped: 0, spikesSent: 3)
+        let report = StallSummaryReport(windowMinutes: 60, stalls: ["50-100ms": 12, "2s+": 1], hangsSent: 1, hangsDropped: 0, spikesSent: 3,
+                                        spikesUnattributed: 4)
         let event = report.event()
+        #expect(event.extra?["spikes_unattributed"] as? Int == 4)
         #expect(event.level == .info)
         #expect(event.fingerprint == ["main_thread_stall_summary"])
         #expect(event.tags?["hang_source"] == "stall_summary")
@@ -140,6 +207,41 @@ import Testing
         #expect(event.tags?["stalls_total"] == "13")
         #expect(event.extra?["hangs_sent"] as? Int == 1)
         #expect(event.extra?["stalls_100-250ms"] as? Int == 0)
+    }
+
+    /// hq#18814: `record` read Sentry's `isEnabled` (its hub lock) on the main thread at every stall's end,
+    /// a 3.0 s hang at load 214. With a check that blocks 500 ms, record took over 500 ms; now it never calls
+    /// the check on the calling thread, and a closed window is still sent only while reporting is on.
+    @Test func recordNeverWaitsOnTheEnabledCheck() async {
+        let checks = Box<Int>(0)
+        let sent = Box<Int>(0)
+        let clock = Box<UInt64>(0)
+        let summary = StallSummaryRecorder(summary: StallSummary(), isEnabled: {
+            checks.value.withLock { $0 += 1 }
+            Thread.sleep(forTimeInterval: 0.5)
+            return true
+        }, sink: { _, _ in sent.value.withLock { $0 += 1 } }, uptime: { clock.value.withLock { $0 } })
+        let start = ContinuousClock.now
+        for _ in 0..<100 { summary.record(.stall(nanos: 300 * Self.ms)) }
+        clock.value.withLock { $0 = 2 * 60 * Self.minute }
+        summary.record(.stall(nanos: 300 * Self.ms))  // closes the window: its send is checked off this thread
+        let elapsed = ContinuousClock.now - start
+        #expect(elapsed < .milliseconds(100), "101 records took \(elapsed)")
+        for _ in 0..<200 where sent.value.withLock({ $0 }) == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(sent.value.withLock { $0 } == 1)
+        #expect(checks.value.withLock { $0 } == 1, "checked once, by the send")
+    }
+
+    @Test func aClosedWindowIsNotSentWhileReportingIsOff() async {
+        let sent = Box<Int>(0)
+        let clock = Box<UInt64>(0)
+        let summary = StallSummaryRecorder(summary: StallSummary(), isEnabled: { false },
+                                           sink: { _, _ in sent.value.withLock { $0 += 1 } }, uptime: { clock.value.withLock { $0 } })
+        summary.record(.stall(nanos: 300 * Self.ms))
+        clock.value.withLock { $0 = 2 * 60 * Self.minute }
+        summary.record(.stall(nanos: 300 * Self.ms))
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(sent.value.withLock { $0 } == 0)
     }
 
     @Test func lagSpikesFeedTheSummary() {

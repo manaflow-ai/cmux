@@ -13,7 +13,12 @@ import enum CmuxNextBrowser.TerminalLinkTarget
 /// tabs, and windows, the right-click menu, and links. OSC 9/777/99
 /// notifications come from the daemon, which parses every terminal's output.
 final class TerminalHostDelegate: TerminalSessionDelegate {
-    weak var services: AppServices? { didSet { if let services { Self.routeLinks(to: services) } } }
+    private let linkRouter: LinkRouter
+    weak var services: AppServices? { didSet { if let services { Self.routeLinks(to: services, router: linkRouter) } } }
+
+    init(linkRouter: LinkRouter = .shared) {
+        self.linkRouter = linkRouter
+    }
 
     /// A Ghostty keybind (`new_split:right`, `goto_split:left`, ...) runs the
     /// registry action every other entrypoint runs, targeted at this
@@ -53,7 +58,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     func linkMenu(_ session: TerminalSession, text: String? = nil, services: AppServices) -> (rows: [LinkMenuRow], items: [NSMenuItem]) {
         let target = target(of: session, in: services)
         let canOpenLocalFiles = allowsLocalFiles(session, services: services)
-        // main-actor-ok: a right-click resolves one path (a few stat calls), as the click does.
+        // main-actor-ok: UI: AppKit asks for the right-click NSMenu synchronously; one path's few stat calls, as the click does.
         switch (text ?? session.model.hoveredLink).flatMap({ TerminalLinkResolver().resolve($0, cwd: cwd(of: session), allowsLocalFiles: canOpenLocalFiles) }) {
         case .url(let link)?:
             let menu = LinkMenu { [weak services] url in
@@ -98,12 +103,13 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
             }.value
             switch target {
             case .url(let url)?: await self?.openWeb(url, request)
-            case .file(let url, isDirectory: true)?: LinkRouter.shared.showInFinder(url)
+            case .file(let url, isDirectory: true)?: self?.linkRouter.showInFinder(url)
             case .file(let url, isDirectory: false)?:
                 // `src/app.ts:3:5` opens the editor at line 3, column 5.
+                guard let self else { return }
                 let position = TerminalLinkResolver().location(text).map { FilePosition(line: $0.line, column: $0.column ?? 1) }
-                LinkRouter.shared.record("file:\(url.path)" + (position.map { ":\($0.pageText)" } ?? ""))
-                guard let services = self?.services else { return }
+                self.linkRouter.record("file:\(url.path)" + (position.map { ":\($0.pageText)" } ?? ""))
+                guard let services = self.services else { return }
                 services.linkOpener.openFile(url, from: services.linkOpener.source(tab: request.tab?.id), at: position)
             case nil: break
             }
@@ -175,10 +181,11 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
 
     /// What the click carried: Cmd-Option (`browserProfile.openLink` without a profile: the
     /// palette lists them; a plain Cmd-click uses the workspace's profile), Shift-Command (the
-    /// browser the link setting does not pick) and the clicked tab. Read now: the click is the
-    /// current event only during the delegate call.
+    /// browser the link setting does not pick) and the clicked tab. Read the event currently
+    /// being dispatched, rather than `NSApp.currentEvent`, which is the last event AppKit
+    /// dequeued and can be stale by the time Ghostty asks the delegate to open the link.
     private func linkRequest(_ session: TerminalSession) -> (option: Bool, other: Bool, tab: ActionTargetRef?) {
-        let flags = NSApp.currentEvent?.modifierFlags ?? []
+        let flags = services?.inputDispatch.event?.modifierFlags ?? []
         return (flags.contains(.option), LinkRouter.isOtherTarget(flags), services.flatMap { target(of: session, in: $0) })
     }
 
@@ -188,22 +195,21 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
         // An app whose opener takes the link (`cmux.opener/1`; the daemon picks it) opens it instead.
         if !request.option, let apps = services?.apps.client, await apps.openLink(url) != nil { return }
         if let services, url.scheme == "http" || url.scheme == "https", request.option, services.browserProfiles.ordered.count > 1,
-           LinkRouter.shared.target(for: url, explicit: true) == .cmuxBrowser {
+           linkRouter.target(for: url, explicit: true) == .cmuxBrowser {
             services.registry.perform("browserProfile.openLink", invocation: ActionInvocation(
                 target: request.tab, arguments: ["url": .string(url.absoluteString)]))
             return
         }
-        LinkRouter.shared.open(url, otherTarget: request.other, explicit: request.option, source: request.tab?.id)
+        linkRouter.open(url, otherTarget: request.other, explicit: request.option, source: request.tab?.id)
     }
 
     /// Every surface's links go through ``LinkRouter`` (cx-ir3z4), wired here once: a Chief
     /// subagent's link runs `link.open`; a cmux link opens a browser tab on the default engine
     /// where ``LinkOpener`` places it (the pane right of the clicked tab's pane, or a new split). With no window it waits for one, never the system, which may be cmux
     /// itself as the default browser (a loop).
-    private static func routeLinks(to services: AppServices) {
-        let router = LinkRouter.shared
+    private static func routeLinks(to services: AppServices, router: LinkRouter) {
         router.routing = { [weak services] in services?.settings?.snapshot.linkRouting ?? .fallback }
-        router.textEditor = { [weak services] in services?.settings?.snapshot.textEditor.application ?? "" }
+        router.textEditor = { [weak services] in guard let services else { return "" }; let set = services.settings?.snapshot.textEditor.application ?? ""; return set.isEmpty ? services.editorCatalog.application()?.path ?? "" : set } // else editor.default's
         router.appLink = { [weak services] url, click in services.map { CmuxAppLinks.open(url, services: $0, click: click) } ?? false }
         // A click in a chat or page view opens beside the pane showing it (not the focused pane).
         router.sourceTab = { [weak services] view in services?.linkOpener.source(containing: view)?.currentTabKey }
@@ -218,6 +224,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
             services.linkOpener.openWeb(url, from: pane, background: background, reusesTab: fromChat)
         }
         router.openProgramLink = { [weak services] url, source in services?.linkOpener.source(tab: source).map { $0.services.linkOpener.openWeb(url, from: $0, background: true, revealing: true) } ?? false }
+        router.prepareCmuxPage = { [weak services] url, source, open in services.map { BrowserProfileLinkSession(services: $0).openSignedIn(url, source: source, open: open) } ?? open() }
     }
 
     /// The tab showing `session`, or nil (the focused pane) for a surface the

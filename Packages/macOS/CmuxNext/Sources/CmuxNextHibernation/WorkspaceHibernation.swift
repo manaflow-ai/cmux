@@ -20,10 +20,15 @@ public protocol WorkspaceHibernationHost: AnyObject {
     /// As ``hibernate(workspace:)``; `byPerson` is the person's Hibernate Workspace, whose pages then
     /// restore only when shown, never on a hover (plans/cmux-next/hover-preload-DESIGN.md).
     func hibernate(workspace: String, byPerson: Bool)
+    /// Tells each of `workspaces`' daemons it is kept awake (`keptAwake`) or not, so the daemon's own freeing timer keeps
+    /// what this Mac keeps; a daemon whose flag already says so gets nothing.
+    func mirrorKeepAwake(_ workspaces: Set<String>, keptAwake: Bool)
 }
 
 extension WorkspaceHibernationHost {
     public func hibernate(workspace: String, byPerson: Bool) { hibernate(workspace: workspace) }
+    /// No daemon to tell (tests).
+    public func mirrorKeepAwake(_ workspaces: Set<String>, keptAwake: Bool) {}
 }
 
 extension WorkspaceHibernationHost {
@@ -128,8 +133,8 @@ public final class WorkspaceHibernation {
     ///   - host: the App's owners.
     ///   - keepAwake: the person's Keep Awake set.
     ///   - deadline: the one-shot timer of the next pass.
-    ///   - memoryPressure: the app's memory pressure events, read at each pass (``MemoryPressureEvents/refresh()``);
-    ///     the level itself arrives through ``pressureDidChange(_:)``. Nil reads nothing.
+    ///   - memoryPressure: the app's memory pressure events, read at each pass (``MemoryPressureEvents/refresh()``),
+    ///     which plans with their newest level; changes also arrive through ``pressureDidChange(_:)``. Nil reads nothing.
     ///   - now: the wall clock idle times are measured on.
     ///   - terminals: the freeing tier's terminal reads and park (plans/cmux-next/sidebar-recents-and-freeing-DESIGN.md);
     ///     nil frees no terminal.
@@ -225,8 +230,15 @@ public final class WorkspaceHibernation {
         guard !passing else { return }
         passing = true
         defer { passing = false }
-        memoryPressure?.refresh() // a changed level comes back through pressureDidChange(_:), planned by this pass
+        // The app's level, read now. A pass that a pressure change started runs inside that level's delivery, where the
+        // reading is handed out only once the delivery's round ends (`MemoryPressureEvents`): plan with the newest level
+        // now, so its later hand-off finds it planned. Nil (no reading yet, or no events): the level handed here.
+        memoryPressure?.refresh()
+        if let level = memoryPressure?.level { pressure = level }
         dueAt = nil
+        // A daemon that missed a toggle (offline, upgraded, the set predates the flag) learns the set again; one Mac's
+        // pass never clears another Mac's Keep Awake, only its own toggle does.
+        if !keepAwake.all.isEmpty { host.mirrorKeepAwake(keepAwake.all, keptAwake: true) }
         let time = now()
         let residents = host.hibernationResidents()
         let live = Set(residents.map(\.workspace))
@@ -282,6 +294,9 @@ public final class WorkspaceHibernation {
         return plan.nextCheck
     }
 
+    /// Whether a window shows `workspace`: Hibernate Workspace does not apply to it.
+    public func isShown(_ workspace: String) -> Bool { host.hibernationShownWorkspaces().contains(workspace) }
+
     /// Hibernate Workspace (palette, CLI): hibernates `workspace` now, idle or not, unless it is shown.
     public func hibernateNow(_ workspace: String) throws(WorkspaceHibernationRefusal) {
         guard !host.hibernationShownWorkspaces().contains(workspace) else { throw .shown }
@@ -292,6 +307,7 @@ public final class WorkspaceHibernation {
     @discardableResult
     public func toggleKeepAwake(_ workspace: String) -> Bool {
         let kept = keepAwake.toggle(workspace)
+        host.mirrorKeepAwake([workspace], keptAwake: kept)
         if !kept { schedulePass(after: .seconds(1)) }
         return kept
     }
