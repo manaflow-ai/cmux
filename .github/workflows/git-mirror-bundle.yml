@@ -1,7 +1,7 @@
 name: git mirror bundle
 
 # Publishes a git bundle of cmux's main, feat-cmux-next and nightly-next to the
-# NEXT cache bucket. glaeda-git-mirror seeds a runner mini's full local mirror
+# NEXT cache bucket. cmux-git-mirror seeds a runner mini's full local mirror
 # (/Users/Shared/cmux-build-fleet/git/cmux.git) from it when the mirror is missing
 # or broken, so no mini ever clones the whole repository from GitHub; after the
 # seed, the mirror's own minute-by-minute fetch brings the commits since. A
