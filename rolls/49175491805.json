@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49175491805",
+  "recorded_at": "2026-12-13T23:13:20Z",
+  "reason": "cmux-tui 13a3af8aa17c changes the image's cmux-tui (pinned b7aa0aaf0606)",
+  "dry_run": false,
+  "cmux_tui": "13a3af8aa17c7a9ca6e12d0a90b1e9bd28706bd4",
+  "fixes": [
+    {
+      "sha": "13a3af8aa17c7a9ca6e12d0a90b1e9bd28706bd4",
+      "mergedAt": "2026-12-13T14:29:26-08:00",
+      "subject": "acpmux: the ranked window test waits on an idle barrier, not 300 ms (#82576)"
+    },
+    {
+      "sha": "15c862912b672a1bd9385d9cc8abf38ca1157e03",
+      "mergedAt": "2026-12-13T14:16:12-08:00",
+      "subject": "acpmux: shared host daemons start with the real home, not a lane HOME (#82590)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T23:13:20Z",
+    "snapshot_id": "sh-53aee24696ee48f18db5dad7976592e8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49175491805): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8e9c8faada71b8222f3ba3208acb816c86c1d54b",
+    "image": "cloud-native-auto-13a3af8a-49175491805-1",
+    "revision": "ci-49175491805-1",
+    "at": "2026-12-13T23:13:20Z"
+  },
+  "rolled_back": false
+}
