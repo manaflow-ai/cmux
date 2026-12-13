@@ -235,7 +235,7 @@ export function newestFirst<T>(
   // then stable before Preview; one generation, tier and stage keeps the order the lines gave it.
   const brands = new Map<string, number[]>();
   ordered.forEach((item, at) => {
-    if (item.key.brand === "" || item.key.version.length === 0) return;
+    if (item.key.brand !== "gemini" || item.key.version.length === 0) return;
     if (isDefaultChoice({ id: "", name: nameOf(item.row) }) || fixed?.(item.row)) return;
     const brand = `${item.strength}\u0000${item.key.brand}`;
     const places = brands.get(brand);
@@ -314,7 +314,10 @@ export function newestFirstInPlaces<T>(
       at += 1;
     } else rest[best] = row;
   }
-  if (moved) rest = [...newestFirst(rest, nameOf, undefined, fixed)];
+  if (moved) {
+    top.splice(0, top.length, ...newestFirst(top, nameOf, undefined, fixed));
+    rest = [...newestFirst(rest, nameOf, undefined, fixed)];
+  }
   return { shown: top, more: rest };
 }
 
