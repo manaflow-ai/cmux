@@ -64,6 +64,7 @@ env:
   DRILL_DIR: drill/
 
 jobs:
+  # No secrets: it only dispatches this workflow on nightly-next.
   start:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'schedule'
     permissions:

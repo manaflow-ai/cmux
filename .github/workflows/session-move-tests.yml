@@ -72,8 +72,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: session-move-tests
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   transfer-cli:
     name: session move tests (transfer_cli)
