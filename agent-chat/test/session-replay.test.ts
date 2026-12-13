@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   queueOptimisticUser,
+  reconcileOptimisticUserEcho,
   restoreHistoryWithOptimisticUsers,
   type OptimisticUser,
 } from "../src/session";
@@ -27,6 +28,10 @@ const historyAfterEcho: AgentEvent[] = [
 const restoredAfterEcho = restoreHistoryWithOptimisticUsers(historyAfterEcho, queue);
 assert.deepEqual(restoredAfterEcho.filter((block) => block.kind === "user").map((block) => block.text), ["same prompt", "same prompt"]);
 assert.equal(queue.length, 0, "the delayed transcript echo should reconcile the optimistic prompt");
+
+const liveOptimistic = [{ kind: "user" as const, text: "same prompt", eventId: optimistic.eventId }];
+const reconciledLive = reconcileOptimisticUserEcho(liveOptimistic, optimistic, "session:3");
+assert.equal(reconciledLive[0]?.eventId, "session:3", "the live echo should promote the visible turn to its stable event ID");
 
 const beforeTruncation = groupTurns([
   { kind: "user", text: "first", eventId: "session:10" },

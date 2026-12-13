@@ -435,6 +435,19 @@ export function consumeOptimisticUserEcho(
   return true;
 }
 
+export function reconcileOptimisticUserEcho(
+  blocks: Block[],
+  optimistic: OptimisticUser,
+  eventId?: string,
+): Block[] {
+  if (!eventId) return blocks;
+  return blocks.map((block) => (
+    block.kind === "user" && block.eventId === optimistic.eventId
+      ? { ...block, eventId }
+      : block
+  ));
+}
+
 export function restoreHistoryWithOptimisticUsers(
   events: AgentEvent[],
   queue: OptimisticUser[],
@@ -810,7 +823,11 @@ export function useSession(): SessionState {
               if (evt.kind === "routing") setRouting(normalizeRouteStatus(evt));
               if (evt.kind === "user") {
                 historyUserCountsRef.current.set(evt.text, (historyUserCountsRef.current.get(evt.text) ?? 0) + 1);
-                if (consumeOptimisticUserEcho(optimisticUsersRef.current, evt.text)) break;
+                const optimistic = optimisticUsersRef.current.find((entry) => entry.text === evt.text);
+                if (optimistic && consumeOptimisticUserEcho(optimisticUsersRef.current, evt.text)) {
+                  setBlocks((bs) => reconcileOptimisticUserEcho(bs, optimistic, evt.eventId));
+                  break;
+                }
               }
               setBlocks((bs) => foldEvent(bs, evt));
               if (evt.kind === "question" || evt.kind === "question-resolved") setQuestions((qs) => applyQuestionEvent(qs, evt));
