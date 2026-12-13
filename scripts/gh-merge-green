@@ -375,6 +375,25 @@ graphql_quota_error() {
 # (scripts/ci/gh_rate_limit.py; `gh api rate_limit` costs no quota), and exits 75, not 1:
 # a rate limit is not a red, and the caller retries after the reset (2026-10-20: GraphQL
 # and its REST fallback were both spent and the refusal came about 30 minutes later).
+# LAND_ROW_WHY: the land row's newest refusal (`cmux-gh land status REF --json`: its entries' "refused", cmux-ci#1502),
+# as "STATE: CODE: WHY" for a handoff's summary line; empty when no reader, no row or no refusal. The why drops the
+# gh-quota shim's hub-wait progress and land-judge's step timings, which are never the reason.
+land_row_refusal() {
+  local reader status_json
+  reader=${GH_MERGE_GREEN_LAND_READER:-$(type -P cmux-gh || true)}
+  [ -n "$reader" ] || return 0
+  status_json=$(timeout "${GH_MERGE_GREEN_LAND_READ_TIMEOUT:-20}" "$reader" land status "$1" --json 2>/dev/null) || return 0
+  jq -r '
+    [(.entries // [])[] | select(type == "object")] as $rows
+    | ([$rows[] | select((.state // "") as $s | ["merged", "stopped", "cancelled", "forwarded"] | index($s) | not)] | last)
+      // ($rows | last) // empty
+    | select(.refused.code? or .refused.why?)
+    | "\(.state // "open"): \(.refused.code // "refused"): \((.refused.why // "")
+        | gsub("gh-quota: waiting up to [0-9]+s for the gh hub \\(pid [0-9]+\\) to judge this call; the judgment runs there, not here *"; "")
+        | gsub("land-judge \\(step\\): +[A-Za-z_]+ [0-9.]+ s \\(at [0-9.]+ s\\) *"; "")
+        | .[0:300])"' <<<"$status_json" 2>/dev/null || true
+}
+
 refuse_rate_limited() {
   local limits
   limits=$(python3 "$script_dir/ci/gh_rate_limit.py" --after-limit 2>/dev/null) || limits='the reset time is unknown'
@@ -1818,10 +1837,15 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
       # "refused") still refuses below. No wait here: the executor owns it now and a poll would spend
       # the shared API budget; the waker line names where its answer lands.
       waker=$(grep -Eo 'cmux-gh land status [^ );]+' <<<"$merge_error" | head -n 1 || true)
+      # The row's own why: a handoff that only said "read it" left a row parked 25 min with no reason on screen
+      # (cmuxterm-hq#56154, 2026-12-13 05:10-05:35Z: refused checks_running while its merge lints ran detached).
+      # One local read of the land status (no GitHub call), bounded; nothing is printed when it cannot be read.
+      land_why=$(land_row_refusal "$ref")
       case "$land_handoff" in
         *"kept in this host"*) outcome="queued in this host's land requests at $sha, not merged yet; the daemon forwards it to the land executor (read it: ${waker:-cmux-gh land status $ref}; do not re-run)" ;;
         *) outcome="handed off to the land executor at $sha, not merged yet; it owns the merge now (read it: ${waker:-cmux-gh land status $ref}; do not re-run)" ;;
       esac
+      [ -z "$land_why" ] || outcome="$outcome; the land row's newest refusal: $land_why"
       printf 'note: %s is with the land executor: %s\n' "$ref" "$land_handoff" >&2
       exit 75
     else

@@ -3018,9 +3018,15 @@ class BaseRedAndReasonRegression(unittest.TestCase):
 
     def run_case(self, *, base_lint="failure", base_red=("Main-thread concurrency", "Type scale"),
                  head_red=("Main-thread concurrency",), args=("--full", "--squash"), merge_error=None, ci_status="success",
-                 lint_conclusion="failure", merge_lands=False):
+                 lint_conclusion="failure", merge_lands=False, land_status=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
+            # The land status a handoff reads (LAND_ROW_WHY): this fixture's, never the host's real cmux-gh.
+            reader = directory / "land-reader"
+            (directory / "land-status.json").write_text(json.dumps(land_status) if land_status is not None else "")
+            reader.write_text("#!/bin/sh\n[ -s \"$(dirname \"$0\")/land-status.json\" ] || exit 1\n"
+                              "cat \"$(dirname \"$0\")/land-status.json\"\n")
+            reader.chmod(0o755)
             marker = directory / "merged"
             queries = directory / "queries"
             head_lint = lint_job(7, 900, HEAD, lint_conclusion)
@@ -3055,7 +3061,8 @@ class BaseRedAndReasonRegression(unittest.TestCase):
             result = subprocess.run(
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *args],
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture),
-                     "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"},
+                     "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
+                     "GH_MERGE_GREEN_LAND_READER": str(reader)},
                 capture_output=True, text=True)
             merged = marker.read_text() if marker.exists() else None
             return result, merged, queries.read_text() if queries.exists() else ""
@@ -3182,6 +3189,31 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertNotIn("refused", result.stderr)
         self.assertIn("handed off to the land executor", self.summary(result)[0])
         self.assertIn("cmux-gh land status manaflow-ai/cmux#42", self.summary(result)[0])
+
+    def test_a_handoff_names_the_land_rows_newest_refusal(self):
+        # cmuxterm-hq#56154, 2026-12-13 05:10-05:35Z: handed off, then parked 25 min with only "read it: cmux-gh land
+        # status" on screen; the row's why (checks_running: merge lints running detached) was in land status alone.
+        why = ("gh-quota: waiting up to 80s for the gh hub (pid 1733472) to judge this call; the judgment runs there, not here "
+               "land-judge (step): _controller_fetch 1.1 s (at 1.5 s) checks still running: merge lints running detached "
+               "on HOST for 3 s under its own bound")
+        status = {"entries": [{"key": "a", "state": "merged", "refused": {"code": "old", "why": "an older row"}},
+                              {"key": "b", "state": "waiting", "refused": {"code": "checks_running", "why": why}}]}
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.SHIM_WAIT + self.SHIM_CHAT + self.shim_state("still going on the executor"),
+                                          land_status=status)
+        self.assertEqual(result.returncode, 75, result.stderr)
+        line = self.summary(result)[0]
+        self.assertIn("handed off to the land executor", line)
+        self.assertIn("the land row's newest refusal: waiting: checks_running: checks still running: merge lints running "
+                      "detached on HOST", line)
+        self.assertNotIn("gh hub", line)
+        self.assertNotIn("_controller_fetch", line)
+
+    def test_a_handoff_with_no_readable_land_status_says_only_the_handoff(self):
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.SHIM_WAIT + self.SHIM_CHAT + self.shim_state("still going on the executor"))
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("newest refusal", self.summary(result)[0])
 
     def test_a_merge_kept_for_the_daemon_ends_queued_not_refused(self):
         result, merged, _ = self.run_case(
