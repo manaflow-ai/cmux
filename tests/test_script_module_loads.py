@@ -594,6 +594,36 @@ class ScriptModuleLoadTests(unittest.TestCase):
         fixed = sorted(rel for rel in set(TWO_OBJECTS_LEFT) - set(found) if not rel.startswith("scripts/ci/"))
         self.assertEqual(fixed, [], "fixed: take these out of TWO_OBJECTS_LEFT")
 
+    def test_a_git_that_fails_is_an_error_not_findings(self):
+        """cmux#81507: `git ls-files` failing made carried() hold every file, so each cmux-owned path load read as a
+        finding. A failed or empty answer is now an error that names git, and the scan makes no findings from it."""
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / OVERLAY).write_text("name: overlay\n")
+            (root / "tests").mkdir()
+            (root / "tests/test_user.py").write_text("import ring\n")
+            (root / "tests/test_owned.py").write_text(
+                "import importlib.util\nfrom pathlib import Path\n"
+                "spec = importlib.util.spec_from_file_location(\"ring\", Path(__file__).parents[1] / \"scripts/ring.py\")\n")
+            (root / "scripts").mkdir()
+            (root / "scripts/ring.py").write_text("")
+            failed = subprocess.CompletedProcess(["git"], 128, stdout="", stderr="fatal: detected dubious ownership")
+            with mock.patch.object(subprocess, "run", return_value=failed):
+                with self.assertRaisesRegex(RuntimeError, "dubious ownership"):
+                    carried(root)
+                with self.assertRaises(RuntimeError):
+                    two_object_loads(root)
+            empty = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
+            with mock.patch.object(subprocess, "run", return_value=empty):
+                with self.assertRaisesRegex(RuntimeError, "no tracked file"):
+                    carried(root)
+            with mock.patch.object(subprocess, "run", side_effect=FileNotFoundError("git")):
+                with self.assertRaisesRegex(RuntimeError, "cannot run git"):
+                    carried(root)
+
     def test_a_file_cmux_owns_is_not_held_but_a_carried_or_new_one_is(self):
         """A path load in a file cmux tracks outside scripts/ci (cmux's own) is no finding of this repository; the same
         load in one the overlay added, still is, and scripts/ci itself is carried."""
