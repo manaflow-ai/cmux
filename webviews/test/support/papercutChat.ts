@@ -170,6 +170,9 @@ export async function papercutPane(
     /// Attach sends only the newest `attachPage` records and pages older ones in through
     /// `_acpmux/events` (`beforeSeq`, `limit`), as acpmux does for a long chat. Unset, attach sends all.
     attachPage?: number;
+    /// The attach answer's `readThrough` (the person's persisted seen cursor, hub/seen.rs) while
+    /// `seen.seq` is set: the pane draws its New line after that record (SinceDivider.tsx).
+    seen?: { seq?: number };
     /// Each `_acpmux/events` answer (an older page) is sent this many ms late, as a read from a
     /// remote or busy acpmux lands. Unset, it is answered at once.
     eventsLatencyMs?: number;
@@ -227,6 +230,7 @@ export async function papercutPane(
           lastSeq: events.length,
           events: events.slice(from).map((event) => ({ ...event, sessionId: selected.sessionId })),
           hasMore: from > 0,
+          ...(options.seen?.seq !== undefined ? { readThrough: options.seen.seq } : {}),
           ...(options.daemonIndexes && options.attachPage ? { turnOpener } : {}),
         };
       }
@@ -278,10 +282,13 @@ export async function papercutPane(
   const prompts: Record<string, any>[] = [];
   /// While `ms` is over 0, every reply is sent that many ms late (`slowReplies.ms = 8000`).
   const slowReplies = { ms: 0 };
+  /// Added to every later record's time (ms): `clock.offset += 2 * 3600_000` makes the next prompt come
+  /// two hours after the last answer, as a person's return does (a centered timestamp line above it).
+  const clock = { offset: 0 };
   let socket: { send(data: string): void; close(): void } | undefined;
   /// An acpmux record, appended to the log (a later attach replays it) and sent to the attached page.
   const record = (kind: string, msg: Record<string, unknown>, dir = "mux") => {
-    const event = { sessionId: PAPERCUT_CHAT, seq: events.length + 1, at: Date.now(), dir, kind, msg };
+    const event = { sessionId: PAPERCUT_CHAT, seq: events.length + 1, at: Date.now() + clock.offset, dir, kind, msg };
     events.push(event);
     (session as { lastSeq: number }).lastSeq = event.seq;
     socket?.send(JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }));
@@ -289,7 +296,7 @@ export async function papercutPane(
   /// `count` records appended to the log and sent to no page (they land while the pages are away).
   const recordAway = (count: number, kind: string, msg: Record<string, unknown>, dir = "mux") => {
     for (let n = 0; n < count; n++)
-      events.push({ sessionId: PAPERCUT_CHAT, seq: events.length + 1, at: Date.now(), dir, kind, msg });
+      events.push({ sessionId: PAPERCUT_CHAT, seq: events.length + 1, at: Date.now() + clock.offset, dir, kind, msg });
     (session as { lastSeq: number }).lastSeq = events.length;
   };
   /// The connection drops (acpmux restarted): the page connects again and reads the log again.
@@ -507,7 +514,22 @@ export async function papercutPane(
   /// The chat's page address, for a page this helper does not open (support/frames120.ts's 120 Hz one).
   const address = () =>
     `http://127.0.0.1:${pagePort}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&session=${PAPERCUT_CHAT}`;
-  return { open, close, methods, prompts, record, recordAway, drop, sent, address, history, stall, slowReplies };
+  return {
+    open,
+    close,
+    methods,
+    prompts,
+    record,
+    recordAway,
+    drop,
+    sent,
+    address,
+    history,
+    stall,
+    slowReplies,
+    clock,
+    lastSeq: () => events.length,
+  };
 }
 
 /// Settings > Agent Chat > Session Info: Push always (or back to the default), as the host's `display`
