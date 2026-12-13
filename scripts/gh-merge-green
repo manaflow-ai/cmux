@@ -78,7 +78,7 @@ install_error_trap
 case "${1:-}" in
   -h|--help)
     printf '%s\n' \
-      'usage: gh-merge-green OWNER/REPO#PR [--full] [--wait SECONDS] [--dry-run] [--sha SHA] [--main-fix] [--override "reason"] [--trust-fork-head SHA] [gh pr merge flags...]' \
+      'usage: gh-merge-green OWNER/REPO#PR (or OWNER/REPO PR) [--full] [--wait SECONDS] [--dry-run] [--sha SHA] [--main-fix] [--override "reason"] [--trust-fork-head SHA] [gh pr merge flags...]' \
       '       gh-merge-green --revert OWNER/REPO#PR' \
       'Merges only when the PR head'"'"'s required-in-practice checks are green.' \
       'Into feat-cmux-next it waits only for the fast gate (scripts/ci/merge_fast_gate.py); --full waits for every check.' \
@@ -95,6 +95,12 @@ esac
   'not green: missing OWNER/REPO#NUMBER' \
   'pass the pull request reference, for example OWNER/REPO#123'
 ref="$1"; shift
+# `O/R N` (gh's own `-R O/R N` habit) is `O/R#N`: the number as its own argument right after a bare OWNER/REPO.
+# cmux#81676, cmux-ci#1524 (2026-12-13): the number became an unknown option and nothing was checked or merged.
+case "$ref" in
+  *#*) ;;
+  */*) case "${1:-}" in '' | *[!0-9]*) ;; *) ref="$ref#$1"; shift ;; esac ;;
+esac
 repo="${ref%#*}"; num="${ref#*#}"
 
 # Resolve the checked-in script before locating scripts/ci. The installed
@@ -182,10 +188,14 @@ waited_seconds=0
 outcome=refused
 started_at=$(date +%s)
 tmp_files=()
+fetched_refs=''
+fetched_refs_dir=''
 gate_waiting_since=''
 print_summary() {
   local took=$(( $(date +%s) - started_at ))
   [ "${#tmp_files[@]}" -eq 0 ] || rm -rf -- "${tmp_files[@]}"
+  # The merged-head refs are this run's scratch: left behind, every PR checked added two refs for good.
+  [ -z "$fetched_refs" ] || git -C "$fetched_refs_dir" update-ref --stdin <<<"$fetched_refs" 2>/dev/null || true
   # Stopped (a signal, or the caller's timeout) while the gate still waited: say so, and for how
   # long, rather than "nothing reported; waited 0m00s".
   if [ -n "$gate_waiting_since" ]; then
@@ -1565,20 +1575,24 @@ merged_head_checks() {
       "run it from a wt checkout on a fleet host: reach HOST 'cd CHECKOUT && GH_MERGE_GREEN_REPO_DIR=\$PWD gh-merge-green $ref --sha $sha ...'"
   fi
   repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
-  # Refs keyed by pull request: parallel runs in one checkout each wrote refs/gh-merge-green/head (2026-12-13).
+  # Refs keyed by pull request and run (pid): parallel runs in one checkout each wrote refs/gh-merge-green/head (2026-12-13),
+  # and the EXIT trap deletes this run's refs, which another run on the same PR must not lose (router-review, #82267).
   # git's own error is kept: three refusals that day read "cannot fetch" with its reason sent to /dev/null.
   fetch_err=$(mktemp)
+  tmp_files+=("$fetch_err")
+  fetched_refs_dir=$repo_dir
+  fetched_refs=$(printf 'delete refs/gh-merge-green/%s/%s/base\ndelete refs/gh-merge-green/%s/%s/head\n' "$num" "$$" "$num" "$$")
   if [ -z "$repo_dir" ] || ! git -C "$repo_dir" fetch --quiet origin \
-      "+refs/heads/$base:refs/gh-merge-green/$num/base" "+refs/pull/$num/head:refs/gh-merge-green/$num/head" 2>"$fetch_err"; then
-    fetch_why=$(grep -v -e 'forced update' -e 'show-forced-updates' -e 'showForcedUpdates' "$fetch_err" | grep -v '^[[:space:]]*$' | head -n 4 | tr '\n' ' ')
-    rm -f "$fetch_err"
+      "+refs/heads/$base:refs/gh-merge-green/$num/$$/base" "+refs/pull/$num/head:refs/gh-merge-green/$num/$$/head" 2>"$fetch_err"; then
+    # One awk, not a grep pipeline: grep finds nothing in an empty stderr, and under set -e and pipefail that
+    # failed status ended the run before the refusal printed (router-review F1, #82237).
+    fetch_why=$(awk '!/forced update|show-forced-updates|showForcedUpdates/ && NF { printf "%s ", $0; if (++n == 4) exit }' "$fetch_err")
     refuse \
       "not merged: cannot fetch $base and $ref to check the merged head${fetch_why:+ (git: ${fetch_why% })}" \
       'run gh-merge-green from its cmux checkout with network access, or set GH_MERGE_GREEN_REPO_DIR to a cmux clone'
   fi
-  rm -f "$fetch_err"
-  base_sha=$(git -C "$repo_dir" rev-parse "refs/gh-merge-green/$num/base")
-  head_sha=$(git -C "$repo_dir" rev-parse "refs/gh-merge-green/$num/head")
+  base_sha=$(git -C "$repo_dir" rev-parse "refs/gh-merge-green/$num/$$/base")
+  head_sha=$(git -C "$repo_dir" rev-parse "refs/gh-merge-green/$num/$$/head")
   if [ "$head_sha" != "$sha" ]; then
     refuse \
       "not merged: $ref moved to $head_sha while checking $sha" \
@@ -1842,7 +1856,67 @@ rest_merge_method() {
 }
 
 merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
-if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; then
+# A land refusal only because the merge lints are still running detached is a wait, not a verdict: cmux-infra#6960 at
+# f050c502 (2026-12-13 11:48Z) refused on "checks still running ... merge lints ... running detached ... for 12 s;
+# such runs here take about 25 s; ... verdict by 12:01:54Z at the latest (888 s)" and merged on a retry 2 min later.
+# At most two more tries of the same pinned head, unrolled (no loop): the first after the run's own estimate, the
+# last at its verdict deadline, both within --wait from this run's start. Any other refusal is tried once, as before.
+# The judge says the same wait in a second shape (cmuxterm-hq#56454 at 853a6e92, 2026-12-13 13:24Z, right after
+# `cmux-gh wait --until landable` passed): a note "the judge's own detached lint run on HOST, not a GitHub check (pid P,
+# N s old, verdict by HH:MM:SSZ at the latest; such runs here take about A s)" and a refusal "checks still running at
+# SHA...; next: cmux-gh wait file .../doc-lints/verdict-by-merge/...". Both are a running lint; a checks_running that
+# names a GitHub check stays one try.
+merge_lint_nap() {  # $1: first|last; prints the seconds to sleep, or fails when this refusal is not a running lint
+  local text ran about by left nap clock now
+  text=$(cat "$merge_error_file")
+  if grep -Eq 'checks still running at [0-9a-f]{7,40}: merge lints' <<<"$text" && grep -q 'running detached' <<<"$text"; then
+    :
+  elif grep -q 'checks still running at ' <<<"$text" &&
+       grep -Eq "the judge's own detached lint run|doc-lints/verdict-by-merge/" <<<"$text"; then
+    :
+  else
+    return 1
+  fi
+  ran=$(grep -Eo 'for [0-9]+ s under its own bound|[0-9]+ s old' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  about=$(grep -Eo 'take about [0-9]+ s' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  by=$(grep -Eo 'at the latest \([0-9]+ s\)' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  clock=$(grep -Eo 'verdict by [0-9]{2}:[0-9]{2}:[0-9]{2}Z' <<<"$text" | grep -Eo '[0-9]{2}:[0-9]{2}:[0-9]{2}' | head -n 1 || true)
+  if [ -z "$by" ] && [ -n "$clock" ]; then
+    # "verdict by 13:27:57Z": the seconds from now (UTC) to that clock time, within the next hour
+    now=$(date -u +%H:%M:%S)
+    by=$(( 10#${clock:0:2} * 3600 + 10#${clock:3:2} * 60 + 10#${clock:6:2} -
+           (10#${now:0:2} * 3600 + 10#${now:3:2} * 60 + 10#${now:6:2}) ))
+    [ "$by" -ge 0 ] || by=$(( by + 86400 ))
+    [ "$by" -le 3600 ] || by=''
+  fi
+  left=$(( started_at + wait_seconds - $(date +%s) ))
+  [ "$left" -gt 0 ] || return 1
+  if [ "$1" = first ]; then
+    nap=$(( ${about:-30} - ${ran:-0} ))
+    [ "$nap" -ge 0 ] || nap=0
+    nap=$(( nap + 5 ))
+  else
+    nap=$(( ${by:-${about:-60}} + 5 ))
+  fi
+  [ "$nap" -le "$left" ] || nap=$left
+  printf '%s\n' "${GH_MERGE_GREEN_LINT_NAP_S:-$nap}"
+}
+merge_once() { gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; }
+merge_lint_pause() {  # $1: first|last; sleeps out a running lint, or fails when the refusal is anything else
+  local nap
+  nap=$(merge_lint_nap "$1") || return 1
+  printf 'note: %s: the merge lints are still running on the land executor; retrying the same head %s in %ss\n' \
+    "$ref" "$sha" "$nap" >&2
+  sleep "$nap"
+}
+merge_waiting_out_lints() {
+  merge_once "$@" && return 0
+  merge_lint_pause first || return 1
+  merge_once "$@" && return 0
+  merge_lint_pause last || return 1
+  merge_once "$@"
+}
+if ! merge_waiting_out_lints "$@"; then
   if graphql_quota_error "$merge_error_file"; then
     # Handled here: only the REST merge's own rate limit (gh() records it) makes this a rate limit.
     fallback_answered
