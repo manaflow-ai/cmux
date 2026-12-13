@@ -277,7 +277,6 @@ const problemSpec = computed(() => {
 
 /** A dynamic child: the loading row or an EmptyState, or nothing when there are providers to list. */
 export function ProblemView() {
-  if (meter() !== null) return null
   const spec = JSON.parse(problemSpec()) as ProblemSpec
   if (!spec) return null
   if ("loading" in spec) return HStack({ spacing: 6 }, [ProgressView(), Text(t("loading", "Loading…")).secondary()]).padding(8)
