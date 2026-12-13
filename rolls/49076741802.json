@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49076741802",
+  "recorded_at": "2026-12-13T06:38:14Z",
+  "reason": "cmux-tui 38a40d8990e4 changes the image's cmux-tui (pinned 3dd2966658ca)",
+  "dry_run": false,
+  "cmux_tui": "38a40d8990e4aafbc1a3b5eb61da8617a5a1494f",
+  "fixes": [
+    {
+      "sha": "09e42f45a7a34888101e77050c69c90b0069dd2b",
+      "mergedAt": "2026-12-13T05:47:20Z",
+      "subject": "acpmux: a punched connection is handshaken as soon as it connects, not at the next dial (#82033)"
+    },
+    {
+      "sha": "1eed3171010e52768315d5b4310b7f18d3269022",
+      "mergedAt": "2026-12-13T05:26:10Z",
+      "subject": "Fix legacy cloud open port alias (#81059)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T06:38:14Z",
+    "snapshot_id": "sh-a72204a7dbba4f26a0b6202a6ae998ad",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49076741802): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "da131f21b1b2aaf1ba3d7d36b24f2907884789c6",
+    "image": "cloud-native-auto-38a40d89-49076741802-1",
+    "revision": "ci-49076741802-1",
+    "at": "2026-12-13T06:38:14Z"
+  },
+  "rolled_back": false
+}
