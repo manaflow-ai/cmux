@@ -531,7 +531,7 @@ import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotion
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
 import { headerBreadcrumb, setHeaderState, setPagePlace, useHeaderState } from "./header/headerState";
 import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
-import { useHasLivePresence } from "./multiplayer/LivePresence";
+import { useHasLivePresence } from "./multiplayer/useLivePresence";
 import {
   draftMessage as subagentDraftMessage,
   keepSubagentDraft,

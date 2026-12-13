@@ -23,10 +23,12 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 # The owned Linux pool, overflowing through the switch when it is full (#75392, tests/test_ci_linux_overflow_switch_read.py).
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+HARNESS_PARITY = "acpmux-harness-parity-nightly.yml#parity-fleet"
 
 GATEWAY_CLIENTS = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
+    "cmux-next-swift-typecheck.yml#swift-typecheck-fleet",  # #80148 submits the pre-land typecheck from a packed slot
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
     # vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'); each submits one ledger-admitted fleet Mac step and waits.
     "cmux-next.yml#daemon-test-fleet",
@@ -60,7 +62,6 @@ GATEWAY_CLIENTS = frozenset({
     # cmux#79783: the ultra presented-frame pair on signed-in NIGHTLY copies, two paired fleet steps and a wait, the
     # same shape as mac-move-matrix (the production agent pair is in its environment; cmux-linux has no controller route).
     "screen-share-ultra-presented.yml#presented-fleet",
-    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
     "cmux-next-pane-transport-bench.yml#bench-fleet",
@@ -174,10 +175,22 @@ def reusable(document: dict) -> bool:
     return isinstance(triggers, dict) and "workflow_call" in triggers
 
 
+# Each test walks every workflow; parsing them all once per walk made the file take about 90 s.
+# Keyed by the file's text, so a fixture tree with other contents is parsed on its own.
+_PARSED: dict[str, object] = {}
+
+
+def load_workflow(path: Path):
+    text = path.read_text(encoding="utf-8")
+    if text not in _PARSED:
+        _PARSED[text] = yaml.safe_load(text) or {}
+    return _PARSED[text]
+
+
 def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
     refused = []
     for path in sorted(root.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = load_workflow(path)
         if not reusable(document):
             continue
         for name, job in (document.get("jobs") or {}).items():
@@ -189,7 +202,7 @@ def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
 
 def jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = load_workflow(path)
         for name, job in (document.get("jobs") or {}).items():
             if isinstance(job, dict):
                 yield f"{path.name}#{name}", job
@@ -222,7 +235,6 @@ INLINE_FETCH = re.compile(r"fleet_client_fetch\.py\"?\s+fetch\b")
 # installed" when it runs. The list only shrinks (fleet-compile-check left it with cmux#81447).
 PACKED_NO_CLIENT_KNOWN = frozenset({
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
-    "cmux-next-fast-tier-batch.yml#swift-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-iphone-clips.yml#record",
@@ -230,7 +242,6 @@ PACKED_NO_CLIENT_KNOWN = frozenset({
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-review-gate.yml#gate-products-fleet",
-    "screen-stream-eval.yml#eval",
     "stable-next.yml#perf-budgets-fleet",
 })
 
@@ -280,6 +291,17 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 
 
 class GatewayJobsOnLinuxTests(unittest.TestCase):
+    def test_harness_parity_waits_outside_the_packed_slot(self) -> None:
+        filename, job = HARNESS_PARITY.split("#")
+        parity = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
+        self.assertEqual(
+            parity["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}",
+        )
+        self.assertNotIn("container", parity)
+        self.assertEqual(parity["permissions"]["id-token"], "write")
+        self.assertIn("./.github/actions/fleet-client", [step.get("uses") for step in parity["steps"]])
+
     def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
         clients = gateway - GATEWAY_CONTROL_JOBS
@@ -375,6 +397,9 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_no_fleet_client_job_names_only_the_pool(self) -> None:
         bare = []
         for key, job in jobs():
+            if key == HARNESS_PARITY:
+                # Its measurement is admitted over OIDC. The native client must stay alive for the full wait.
+                continue
             steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
             uses = [str(s.get("uses", "")) for s in steps]
             # The action, or the fetch it wraps run inline: on CI_OVERFLOW_LINUX (Blacksmith, off the tailnet) an inline
@@ -412,11 +437,17 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
-        fallback = report["steps"][-2]["with"]["sparse-checkout"].splitlines()
+        checkout = next(s for s in report["steps"] if str(s.get("uses", "")).startswith("actions/checkout"))
+        fallback = checkout["with"]["sparse-checkout"].splitlines()
+        # The packed slot has no installed client (post-merge batch fast tier, job 150871521271, 2026-12-13).
+        self.assertIn(".github/actions/fleet-client/", fallback)
+        self.assertIn("scripts/ci/fleet_client_fetch.py", fallback)
+        fetch = next(s for s in report["steps"] if str(s.get("uses", "")) == "./.github/actions/fleet-client")
+        self.assertEqual(fetch["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'cmux-ctl-linux-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+                         "&& 'cmux-ctl-linux-x64' || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
     def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:
