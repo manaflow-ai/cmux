@@ -184,11 +184,11 @@ await requireBrowserLane("agent-pane-edited-side.test.ts", async () => {
     const closeAndCheckClip = async () => {
       await card.locator(".acpmux-edited-head").click();
       expect(await chevron.getAttribute("aria-expanded")).toBe("false");
-      await page.waitForFunction(() => {
-        const node = document.querySelector<HTMLElement>(".acpmux-edited .cv-anchored-collapse[data-fold-clip]");
-        return node !== null && getComputedStyle(node).contain.includes("paint");
-      });
-      await page.waitForFunction(() => !document.querySelector(".acpmux-edited-stack"));
+      const fold = card.locator(".cv-anchored-collapse[data-fold-clip]");
+      await fold.waitFor();
+      expect(await fold.evaluate((node) => getComputedStyle(node).contain.includes("paint"))).toBe(true);
+      expect(await fold.evaluate((node) => node.getBoundingClientRect().height)).toBe(0);
+      await card.locator(".acpmux-edited-stack").waitFor({ state: "detached" });
     };
     await closeAndCheckClip();
     await card.locator(".acpmux-edited-head").click();
