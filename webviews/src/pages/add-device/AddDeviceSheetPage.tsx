@@ -9,6 +9,7 @@ import { Switch } from "../../ui/Switch";
 import { focusRoute } from "../../ui/focusRoute";
 import type { PageClient } from "../shared/pageClient";
 import { AddDeviceOps, type AddDevicePlatformId, type AddDeviceSnapshot, type PairInvitePhase } from "./types";
+import { Tooltip } from "../../ui/Tooltip";
 
 const PLATFORM_OPTIONS: readonly { id: AddDevicePlatformId; label: string }[] = [
   { id: "macOrLinux", label: "Mac or Linux" },
@@ -272,9 +273,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             ) : (
               <>
                 <div className="ad-cmd-well ad-cmd-well--solo">
-                  <code className="ad-cmd-well__code" title={snap.signedOutCommand}>
-                    {snap.signedOutCommand}
-                  </code>
+                  <Tooltip label={snap.signedOutCommand}>
+                    <code className="ad-cmd-well__code">{snap.signedOutCommand}</code>
+                  </Tooltip>
                 </div>
                 <Button
                   variant="solid"
@@ -292,24 +293,24 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <div>
             <p className="ad-kicker">Other ways</p>
             <div className="ad-list">
-              <button type="button" className="ad-row" onClick={() => void navigate("enterCode")}>
+              <Button bare type="button" className="ad-row" onClick={() => void navigate("enterCode")}>
                 <span>Enter a pairing code</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
-              </button>
-              <button type="button" className="ad-row" onClick={() => void navigate("installNewDevice")}>
+              </Button>
+              <Button bare type="button" className="ad-row" onClick={() => void navigate("installNewDevice")}>
                 <span>Install on a new device</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
-              </button>
-              <button type="button" className="ad-row" onClick={() => void navigate("network")}>
+              </Button>
+              <Button bare type="button" className="ad-row" onClick={() => void navigate("network")}>
                 <span>Connect over SSH</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -381,7 +382,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               <div className="ad-card__head">
                 <span className="ad-card__label">Run in terminal on the other machine</span>
                 <div className="ad-seg" role="group" aria-label="Command mode">
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="ad-seg__btn"
                     aria-pressed={!installMode}
@@ -391,8 +393,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                     }}
                   >
                     Has cmux
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    bare
                     type="button"
                     className="ad-seg__btn"
                     aria-pressed={installMode}
@@ -402,14 +405,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                     }}
                   >
                     Install
-                  </button>
+                  </Button>
                 </div>
               </div>
 
               <div className="ad-cmd-well">
-                <code className="ad-cmd-well__code" title={activeCmd}>
-                  {activeCmd}
-                </code>
+                <Tooltip label={activeCmd}>
+                  <code className="ad-cmd-well__code">{activeCmd}</code>
+                </Tooltip>
                 <Button variant="solid" size="md" onClick={() => void triggerCopy(copyTarget, copyTarget)}>
                   <Icon name={cmdCopied ? "status.check" : "action.copy"} size={12} />
                   <span>{cmdCopied ? "Copied" : "Copy"}</span>
@@ -418,7 +421,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             </div>
 
             <div className="ad-list">
-              <button
+              <Button
+                bare
                 type="button"
                 className="ad-row"
                 aria-expanded={showQr}
@@ -432,7 +436,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   <span className="ad-mono">{invite.code}</span>
                   <Icon name={showQr ? "nav.down" : "nav.forward"} size={12} />
                 </span>
-              </button>
+              </Button>
             </div>
 
             {showQr && (
@@ -738,7 +742,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <div className="ad-body">
           <div className="ad-seg ad-seg--full" role="group" aria-label="Platform">
             {PLATFORM_OPTIONS.map((option) => (
-              <button
+              <Button
+                bare
                 key={option.id}
                 type="button"
                 className="ad-seg__btn"
@@ -749,7 +754,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                 }}
               >
                 {option.label}
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -757,9 +762,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <div className="ad-card">
               <span className="ad-card__label">Run in a terminal on the new machine</span>
               <div className="ad-cmd-well ad-cmd-well--solo">
-                <code className="ad-cmd-well__code" title={snap.platformCommand}>
-                  {snap.platformCommand}
-                </code>
+                <Tooltip label={snap.platformCommand}>
+                  <code className="ad-cmd-well__code">{snap.platformCommand}</code>
+                </Tooltip>
               </div>
             </div>
           ) : (
@@ -824,7 +829,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               </div>
             ) : (
               snap.hosts.map((host) => (
-                <button
+                <Button
+                  bare
                   key={host.id}
                   type="button"
                   className="ad-row"
@@ -844,7 +850,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   <span className="ad-row__meta">
                     <Icon name="nav.forward" size={12} />
                   </span>
-                </button>
+                </Button>
               ))
             )}
           </div>

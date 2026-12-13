@@ -593,7 +593,7 @@ code {
   border-radius: inherit;
   background: var(--page-text-2);
   opacity: 0;
-  transition: opacity var(--cmux-motion-micro) ease;
+  transition: opacity var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
 .apps-switch.on::before {

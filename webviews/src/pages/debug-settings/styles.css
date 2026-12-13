@@ -338,7 +338,7 @@
   border-radius: inherit;
   background: var(--page-text-2);
   opacity: 0;
-  transition: opacity var(--cmux-motion-micro, 120ms) ease;
+  transition: opacity var(--cmux-motion-micro, 120ms) var(--cmux-ease-out);
 }
 
 .ds-switch[aria-checked="true"]::before {

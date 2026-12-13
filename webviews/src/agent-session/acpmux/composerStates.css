@@ -1300,7 +1300,7 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
 .acpmux-queued[data-media-only] > .acpmux-queued-images,
 .acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-images {
   grid-row: 1;
-  padding: 2px 0;
+  padding: 4px 0;
 }
 .acpmux-queued[data-media-only] > .acpmux-queued-actions,
 .acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-actions {
@@ -1317,8 +1317,8 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   align-items: center;
   gap: 4px;
   max-width: 220px;
-  height: 22px;
-  padding: 0 7px 0 6px;
+  height: 20px;
+  padding: 0 8px 0 4px;
   border-radius: 6px;
   background: var(--acpmux-pill-fill);
   box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-composer-edge);

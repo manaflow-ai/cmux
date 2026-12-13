@@ -118,7 +118,9 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
   return (
     <EnvironmentPickerRows
       {...props}
-      environments={props.environments.filter((environment) => environment.kind !== "cloud" || environment.id === props.current)}
+      environments={props.environments.filter(
+        (environment) => environment.kind !== "cloud" || environment.id === props.current,
+      )}
       onConnect={onConnect ? (kind) => (CLOUD_CONNECT_KINDS.has(kind) ? undefined : onConnect(kind)) : undefined}
       cloudSignedIn={undefined}
       saved={undefined}
@@ -1050,22 +1052,21 @@ function EnvironmentPickerRows({
             )}
           </span>
           {signInLocked ? (
-            <span className="acpmux-location-lock-pill" data-sign-in-lock="" title={gateDetail} aria-label={gateDetail}>
-              <LockIcon />
-              <span>{t("source.github.signIn")}</span>
-            </span>
+            <Tooltip label={gateDetail}>
+              <span className="acpmux-location-lock-pill" data-sign-in-lock="" aria-label={gateDetail}>
+                <LockIcon />
+                <span>{t("source.github.signIn")}</span>
+              </span>
+            </Tooltip>
           ) : (
             showPlanLock &&
             pricingOn && (
-              <span
-                className="acpmux-location-lock-pill"
-                data-plan-lock={CLOUD_PLAN_IDS[0]}
-                title={gateDetail}
-                aria-label={gateDetail}
-              >
-                <LockIcon />
-                <span>{t("computer.action.upgrade")}</span>
-              </span>
+              <Tooltip label={gateDetail}>
+                <span className="acpmux-location-lock-pill" data-plan-lock={CLOUD_PLAN_IDS[0]} aria-label={gateDetail}>
+                  <LockIcon />
+                  <span>{t("computer.action.upgrade")}</span>
+                </span>
+              </Tooltip>
             )
           )}
           {(!gated || checked) && (
@@ -1313,329 +1314,330 @@ function EnvironmentPickerRows({
   );
   return (
     // tooltip-allow: at or under a 460 px pane the environment shows only its icon; the tooltip names it
-    <span
-      ref={control}
-      className="acpmux-location-picker"
-      data-kind="computer"
-      data-auto-look={autoPicked ? auto?.look : undefined}
-      data-face={faceStyle}
-      data-rows={listRows}
-      data-machine-card={card ? "" : undefined}
-      title={label + ": " + value}
-      data-tooltip-shortcut={shortcut}
-    >
-      {moreActions.length > 0 ? (
-        <ContextMenu items={moreActions} className="acpmux-env-more" targets="own">
-          {button}
-        </ContextMenu>
-      ) : (
-        button
-      )}
-      <Popover
-        id={press["aria-controls"]}
-        open={open}
-        onOpenChange={(next, details) => {
-          // A press in a side list is no press outside this one; Escape closes the whole menu.
-          if (!next && devicesSide.live.current && !details?.escape && pressInLists()) return;
-          if (!next && details?.escape) return escapeAll();
-          setOpen(next);
-          if (!next) reset();
-        }}
-        anchor={open ? anchor : null}
-        label={label}
-        className={
-          "acpmux-menu acpmux-location-menu acpmux-folder-popover acpmux-env-popover" +
-          (searchable ? "" : " acpmux-env-searchless") +
-          (machineList ? " acpmux-env-machines" : "") +
-          ` acpmux-env-rows-${listRows}` +
-          (list === "moves" ? " acpmux-env-moves" : "") +
-          (highlightAuto && query.trim() === "" ? " acpmux-env-highlight-auto" : "") +
-          (card ? " acpmux-env-card" : "") +
-          (windowed ? " acpmux-env-windowed" : "")
-        }
-        side={side}
-        flip={flip}
-        finalFocus={false}
+    <Tooltip label={label + ": " + value}>
+      <span
+        ref={control}
+        className="acpmux-location-picker"
+        data-kind="computer"
+        data-auto-look={autoPicked ? auto?.look : undefined}
+        data-face={faceStyle}
+        data-rows={listRows}
+        data-machine-card={card ? "" : undefined}
+        data-tooltip-shortcut={shortcut}
       >
-        {card?.header}
-        {listRows === "run" && <div className="acpmux-env-heading">{t("composer.whereRun")}</div>}
-        {list !== "main" && (
-          <button
-            type="button"
-            className="acpmux-env-heading acpmux-env-back"
-            data-action="back"
-            aria-label={t("composer.listBack")}
-            // The search field keeps focus so arrows and Return keep working.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={back}
-          >
-            <span className="acpmux-env-back-chevron" aria-hidden="true">
-              <ChevronIcon />
-            </span>
-            {t(
-              list === "moves"
-                ? "composer.moveToMenu"
-                : list === "machines"
-                  ? "composer.machinesList"
-                  : "composer.auto",
-            )}
-          </button>
+        {moreActions.length > 0 ? (
+          <ContextMenu items={moreActions} className="acpmux-env-more" targets="own">
+            {button}
+          </ContextMenu>
+        ) : (
+          button
         )}
-        {lastSeenStyle === "banner" && firstKeptRow !== undefined && lastSeenWhen !== undefined && (
-          <output className="acpmux-env-heading acpmux-env-last-seen-banner">
-            <span className="acpmux-env-last-seen-text">
-              {retrying ? t("composer.envCloudChecking") : t("composer.envCloudUnreachable", { when: lastSeenWhen })}
-            </span>
-            <Button
+        <Popover
+          id={press["aria-controls"]}
+          open={open}
+          onOpenChange={(next, details) => {
+            // A press in a side list is no press outside this one; Escape closes the whole menu.
+            if (!next && devicesSide.live.current && !details?.escape && pressInLists()) return;
+            if (!next && details?.escape) return escapeAll();
+            setOpen(next);
+            if (!next) reset();
+          }}
+          anchor={open ? anchor : null}
+          label={label}
+          className={
+            "acpmux-menu acpmux-location-menu acpmux-folder-popover acpmux-env-popover" +
+            (searchable ? "" : " acpmux-env-searchless") +
+            (machineList ? " acpmux-env-machines" : "") +
+            ` acpmux-env-rows-${listRows}` +
+            (list === "moves" ? " acpmux-env-moves" : "") +
+            (highlightAuto && query.trim() === "" ? " acpmux-env-highlight-auto" : "") +
+            (card ? " acpmux-env-card" : "") +
+            (windowed ? " acpmux-env-windowed" : "")
+          }
+          side={side}
+          flip={flip}
+          finalFocus={false}
+        >
+          {card?.header}
+          {listRows === "run" && <div className="acpmux-env-heading">{t("composer.whereRun")}</div>}
+          {list !== "main" && (
+            <button
               type="button"
-              bare
-              className="acpmux-env-last-seen-retry ui-ghost ui-ghost-sm"
-              disabled={retrying}
-              aria-busy={retrying || undefined}
-              onClick={() => {
-                // One fresh read (the app waits for the server, never re-answers the kept list); the notice reads
-                // Checking cmux Cloud… until it lands.
-                setRetrying(true);
-                void retryCloudMachines().finally(() => setRetrying(false));
+              className="acpmux-env-heading acpmux-env-back"
+              data-action="back"
+              aria-label={t("composer.listBack")}
+              // The search field keeps focus so arrows and Return keep working.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={back}
+            >
+              <span className="acpmux-env-back-chevron" aria-hidden="true">
+                <ChevronIcon />
+              </span>
+              {t(
+                list === "moves"
+                  ? "composer.moveToMenu"
+                  : list === "machines"
+                    ? "composer.machinesList"
+                    : "composer.auto",
+              )}
+            </button>
+          )}
+          {lastSeenStyle === "banner" && firstKeptRow !== undefined && lastSeenWhen !== undefined && (
+            <output className="acpmux-env-heading acpmux-env-last-seen-banner">
+              <span className="acpmux-env-last-seen-text">
+                {retrying ? t("composer.envCloudChecking") : t("composer.envCloudUnreachable", { when: lastSeenWhen })}
+              </span>
+              <Button
+                type="button"
+                bare
+                className="acpmux-env-last-seen-retry ui-ghost ui-ghost-sm"
+                disabled={retrying}
+                aria-busy={retrying || undefined}
+                onClick={() => {
+                  // One fresh read (the app waits for the server, never re-answers the kept list); the notice reads
+                  // Checking cmux Cloud… until it lands.
+                  setRetrying(true);
+                  void retryCloudMachines().finally(() => setRetrying(false));
+                }}
+              >
+                {t("composer.envCloudRetry")}
+              </Button>
+            </output>
+          )}
+          <Combobox
+            suggestions={presence.rows}
+            // A short list has no search: the field only carries arrows, Return and Escape.
+            onQuery={searchable ? setQuery : () => undefined}
+            onSubmit={submit}
+            // Focus moving into a side list is no cancel: the main list stays open (Escape is handled below).
+            onCancel={() => {
+              if (!devicesSide.live.current) close();
+            }}
+            onCommand={(event) => {
+              // → on Other devices opens it to the side, its search taking the keys.
+              if (event.key === "ArrowRight" && mainHighlighted.current === DEVICES_MENU) {
+                event.preventDefault();
+                event.preventBaseUIHandler?.();
+                devicesSide.open(true);
+                return;
+              }
+              // Escape closes the whole menu from here, once: it goes no further, so no popup's own Escape runs it again.
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                event.preventBaseUIHandler?.();
+                escapeAll();
+                return;
+              }
+              // ← with no search typed goes back to the list this one opened from.
+              if (event.key === "ArrowLeft" && list !== "main" && query === "") {
+                event.preventDefault();
+                event.preventBaseUIHandler?.();
+                back();
+              }
+              if (event.key === "Tab") event.preventDefault();
+              // Return runs an action (Cloud opens New Cloud Machine; Move to Cloud moves the chat) only once
+              // arrows or pointer reached it, never when Base UI highlighted it itself: a search with no
+              // machine left moves that highlight onto an action.
+              if (event.key === "Enter" && autoHighlighted.current?.startsWith(ACTION)) {
+                event.preventDefault();
+                event.preventBaseUIHandler?.();
+              }
+            }}
+            onHighlight={(highlighted, by) => {
+              autoHighlighted.current = by === "none" ? highlighted : undefined;
+              mainHighlighted.current = highlighted;
+              setHighlightAuto(by === "none");
+              // Arrows onto another row close Other devices, as a Mac menu's do.
+              if (by === "keyboard" && highlighted !== DEVICES_MENU && devicesSide.live.current) closeDevices(false);
+              // The pointer resting on Other devices opens it; moving onto another row closes it after a delay, and
+              // later while the pointer still heads into it, so a slanted path into the list does not.
+              if (by !== "pointer") return;
+              if (highlighted === DEVICES_MENU) {
+                devicesSide.keep();
+                if (!devicesSide.live.current) devicesSide.open(false);
+              } else if (highlighted !== undefined && devicesSide.live.current)
+                devicesSide.leaveSoon(pointerTrail, () => closeDevices(devicesSide.live.current?.focus === true));
+            }}
+            inputRef={mainInput}
+            label={searchable ? t(searchKey) : label}
+            {...(searchable ? { placeholder: t(searchKey) } : {})}
+            inputClassName="acpmux-location-search"
+            listClassName="acpmux-location-folders"
+            itemClassName="acpmux-menu-item"
+            renderItem={row}
+            autoHighlight
+            inline
+            // Past a menu's worth of machines only the rows in view mount (`virtualRows` windows at any
+            // length, so it is set only for a `windowed` list). Continue on's first row carries its
+            // hairline and heading in its top margin: its size is keyed by that, and every row's by its
+            // value, so a row that moves up as one above it leaves (rowPresence.ts) keeps its own size,
+            // never the one that left.
+            virtualRows={
+              windowed
+                ? {
+                    estimate: 28,
+                    sizeKey: (value) => (card && value === continueOn[0]?.value ? "continue-on" : ""),
+                  }
+                : undefined
+            }
+          />
+          {machineList && query.trim() !== "" && shown.length === 0 && savedShown.length === 0 && (
+            <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
+          )}
+        </Popover>
+        {open && devicesSide.state && devicesSide.row.current && (
+          <Popover
+            open
+            onOpenChange={(next, details) => {
+              if (next) return;
+              if (details?.escape) return escapeAll();
+              // A press in any of the picker's lists is none outside this one: a main row's press picks or opens itself.
+              if (pressInLists()) return;
+              closeDevices(false);
+            }}
+            anchor={devicesSide.row.current}
+            label={t("composer.otherDevices")}
+            className={
+              "acpmux-menu acpmux-location-menu acpmux-folder-popover acpmux-env-popover acpmux-env-machines acpmux-env-devices acpmux-env-side" +
+              (devicesSearchable ? "" : " acpmux-env-searchless")
+            }
+            side="inline-end"
+            align="start"
+            initialFocus={devicesSide.state.focus ? devicesSide.input : false}
+            finalFocus={false}
+          >
+            <div
+              ref={devicesSide.body}
+              className="acpmux-env-side-body"
+              onPointerEnter={devicesSide.keep}
+              onPointerMove={devicesSide.keep}
+            >
+              <Combobox
+                suggestions={deviceList}
+                // A short list has no search: the field only carries arrows, Return and Escape.
+                onQuery={devicesSearchable ? devicesSide.setQuery : () => undefined}
+                onSubmit={submit}
+                // Focus leaving for Agent machines' list, or back to the main list, closes nothing.
+                onCancel={() => undefined}
+                onCommand={(event) => {
+                  // → on Agent machines opens their list to the side, its search taking the keys.
+                  if (event.key === "ArrowRight" && devicesHighlighted.current === AGENTS_MENU) {
+                    event.preventDefault();
+                    event.preventBaseUIHandler?.();
+                    agentsSide.open(true);
+                    return;
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.preventBaseUIHandler?.();
+                    escapeAll();
+                    return;
+                  }
+                  // ← with no search typed goes back to the main list, which never closed.
+                  if (event.key === "ArrowLeft" && devicesSide.query === "") {
+                    event.preventDefault();
+                    event.preventBaseUIHandler?.();
+                    closeDevices(true);
+                  }
+                  if (event.key === "Tab") event.preventDefault();
+                }}
+                onHighlight={(highlighted, by) => {
+                  devicesHighlighted.current = highlighted;
+                  if (by === "keyboard" && highlighted !== AGENTS_MENU && agentsSide.live.current) closeAgents(false);
+                  if (by !== "pointer") return;
+                  if (highlighted === AGENTS_MENU) {
+                    agentsSide.keep();
+                    if (!agentsSide.live.current) agentsSide.open(false);
+                  } else if (highlighted !== undefined && agentsSide.live.current)
+                    agentsSide.leaveSoon(pointerTrail, () => closeAgents(agentsSide.live.current?.focus === true));
+                }}
+                label={devicesSearchable ? t("composer.deviceSearch") : t("composer.otherDevices")}
+                {...(devicesSearchable ? { placeholder: t("composer.deviceSearch") } : {})}
+                inputRef={devicesSide.input}
+                inputClassName="acpmux-location-search"
+                listClassName="acpmux-location-folders"
+                itemClassName="acpmux-menu-item"
+                renderItem={(value) => rowContent(value, "devices")}
+                autoHighlight
+                inline
+                virtualRows={deviceList.length > COMBOBOX_VIRTUAL_AFTER ? { estimate: 28 } : undefined}
+              />
+              {devicesWords.length > 0 && deviceRows.length === 0 && (
+                <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
+              )}
+            </div>
+          </Popover>
+        )}
+        {open && devicesSide.state && agentsSide.state && agentsSide.row.current && (
+          <Popover
+            open
+            onOpenChange={(next, details) => {
+              if (next) return;
+              if (details?.escape) return escapeAll();
+              if (pressInLists()) return;
+              closeAgents(false);
+            }}
+            anchor={agentsSide.row.current}
+            label={t("composer.agentMachines")}
+            className="acpmux-menu acpmux-location-menu acpmux-folder-popover acpmux-env-popover acpmux-env-machines acpmux-env-devices acpmux-env-agents acpmux-env-side"
+            side="inline-end"
+            align="start"
+            initialFocus={agentsSide.state.focus ? agentsSide.input : false}
+            finalFocus={false}
+          >
+            <div
+              ref={agentsSide.body}
+              className="acpmux-env-side-body"
+              onPointerEnter={() => {
+                devicesSide.keep();
+                agentsSide.keep();
+              }}
+              onPointerMove={() => {
+                devicesSide.keep();
+                agentsSide.keep();
               }}
             >
-              {t("composer.envCloudRetry")}
-            </Button>
-          </output>
+              <Combobox
+                suggestions={agentList}
+                onQuery={agentsSide.setQuery}
+                onSubmit={submit}
+                onCancel={() => undefined}
+                onCommand={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.preventBaseUIHandler?.();
+                    escapeAll();
+                    return;
+                  }
+                  // ← with no search typed goes back to Other devices, which never closed.
+                  if (event.key === "ArrowLeft" && agentsSide.query === "") {
+                    event.preventDefault();
+                    event.preventBaseUIHandler?.();
+                    closeAgents(true);
+                  }
+                  if (event.key === "Tab") event.preventDefault();
+                }}
+                label={t("composer.machineSearch")}
+                placeholder={t("composer.machineSearch")}
+                inputRef={agentsSide.input}
+                inputClassName="acpmux-location-search"
+                listClassName="acpmux-location-folders"
+                itemClassName="acpmux-menu-item"
+                renderItem={(value) => rowContent(value, "devices")}
+                autoHighlight
+                inline
+              />
+              {agentList.length === 0 && agentsSide.query.trim() !== "" && (
+                <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
+              )}
+            </div>
+          </Popover>
         )}
-        <Combobox
-          suggestions={presence.rows}
-          // A short list has no search: the field only carries arrows, Return and Escape.
-          onQuery={searchable ? setQuery : () => undefined}
-          onSubmit={submit}
-          // Focus moving into a side list is no cancel: the main list stays open (Escape is handled below).
-          onCancel={() => {
-            if (!devicesSide.live.current) close();
-          }}
-          onCommand={(event) => {
-            // → on Other devices opens it to the side, its search taking the keys.
-            if (event.key === "ArrowRight" && mainHighlighted.current === DEVICES_MENU) {
-              event.preventDefault();
-              event.preventBaseUIHandler?.();
-              devicesSide.open(true);
-              return;
-            }
-            // Escape closes the whole menu from here, once: it goes no further, so no popup's own Escape runs it again.
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              event.preventBaseUIHandler?.();
-              escapeAll();
-              return;
-            }
-            // ← with no search typed goes back to the list this one opened from.
-            if (event.key === "ArrowLeft" && list !== "main" && query === "") {
-              event.preventDefault();
-              event.preventBaseUIHandler?.();
-              back();
-            }
-            if (event.key === "Tab") event.preventDefault();
-            // Return runs an action (Cloud opens New Cloud Machine; Move to Cloud moves the chat) only once
-            // arrows or pointer reached it, never when Base UI highlighted it itself: a search with no
-            // machine left moves that highlight onto an action.
-            if (event.key === "Enter" && autoHighlighted.current?.startsWith(ACTION)) {
-              event.preventDefault();
-              event.preventBaseUIHandler?.();
-            }
-          }}
-          onHighlight={(highlighted, by) => {
-            autoHighlighted.current = by === "none" ? highlighted : undefined;
-            mainHighlighted.current = highlighted;
-            setHighlightAuto(by === "none");
-            // Arrows onto another row close Other devices, as a Mac menu's do.
-            if (by === "keyboard" && highlighted !== DEVICES_MENU && devicesSide.live.current) closeDevices(false);
-            // The pointer resting on Other devices opens it; moving onto another row closes it after a delay, and
-            // later while the pointer still heads into it, so a slanted path into the list does not.
-            if (by !== "pointer") return;
-            if (highlighted === DEVICES_MENU) {
-              devicesSide.keep();
-              if (!devicesSide.live.current) devicesSide.open(false);
-            } else if (highlighted !== undefined && devicesSide.live.current)
-              devicesSide.leaveSoon(pointerTrail, () => closeDevices(devicesSide.live.current?.focus === true));
-          }}
-          inputRef={mainInput}
-          label={searchable ? t(searchKey) : label}
-          {...(searchable ? { placeholder: t(searchKey) } : {})}
-          inputClassName="acpmux-location-search"
-          listClassName="acpmux-location-folders"
-          itemClassName="acpmux-menu-item"
-          renderItem={row}
-          autoHighlight
-          inline
-          // Past a menu's worth of machines only the rows in view mount (`virtualRows` windows at any
-          // length, so it is set only for a `windowed` list). Continue on's first row carries its
-          // hairline and heading in its top margin: its size is keyed by that, and every row's by its
-          // value, so a row that moves up as one above it leaves (rowPresence.ts) keeps its own size,
-          // never the one that left.
-          virtualRows={
-            windowed
-              ? {
-                  estimate: 28,
-                  sizeKey: (value) => (card && value === continueOn[0]?.value ? "continue-on" : ""),
-                }
-              : undefined
-          }
-        />
-        {machineList && query.trim() !== "" && shown.length === 0 && savedShown.length === 0 && (
-          <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
-        )}
-      </Popover>
-      {open && devicesSide.state && devicesSide.row.current && (
-        <Popover
-          open
-          onOpenChange={(next, details) => {
-            if (next) return;
-            if (details?.escape) return escapeAll();
-            // A press in any of the picker's lists is none outside this one: a main row's press picks or opens itself.
-            if (pressInLists()) return;
-            closeDevices(false);
-          }}
-          anchor={devicesSide.row.current}
-          label={t("composer.otherDevices")}
-          className={
-            "acpmux-menu acpmux-location-menu acpmux-folder-popover acpmux-env-popover acpmux-env-machines acpmux-env-devices acpmux-env-side" +
-            (devicesSearchable ? "" : " acpmux-env-searchless")
-          }
-          side="inline-end"
-          align="start"
-          initialFocus={devicesSide.state.focus ? devicesSide.input : false}
-          finalFocus={false}
-        >
-          <div
-            ref={devicesSide.body}
-            className="acpmux-env-side-body"
-            onPointerEnter={devicesSide.keep}
-            onPointerMove={devicesSide.keep}
-          >
-            <Combobox
-              suggestions={deviceList}
-              // A short list has no search: the field only carries arrows, Return and Escape.
-              onQuery={devicesSearchable ? devicesSide.setQuery : () => undefined}
-              onSubmit={submit}
-              // Focus leaving for Agent machines' list, or back to the main list, closes nothing.
-              onCancel={() => undefined}
-              onCommand={(event) => {
-                // → on Agent machines opens their list to the side, its search taking the keys.
-                if (event.key === "ArrowRight" && devicesHighlighted.current === AGENTS_MENU) {
-                  event.preventDefault();
-                  event.preventBaseUIHandler?.();
-                  agentsSide.open(true);
-                  return;
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  event.preventBaseUIHandler?.();
-                  escapeAll();
-                  return;
-                }
-                // ← with no search typed goes back to the main list, which never closed.
-                if (event.key === "ArrowLeft" && devicesSide.query === "") {
-                  event.preventDefault();
-                  event.preventBaseUIHandler?.();
-                  closeDevices(true);
-                }
-                if (event.key === "Tab") event.preventDefault();
-              }}
-              onHighlight={(highlighted, by) => {
-                devicesHighlighted.current = highlighted;
-                if (by === "keyboard" && highlighted !== AGENTS_MENU && agentsSide.live.current) closeAgents(false);
-                if (by !== "pointer") return;
-                if (highlighted === AGENTS_MENU) {
-                  agentsSide.keep();
-                  if (!agentsSide.live.current) agentsSide.open(false);
-                } else if (highlighted !== undefined && agentsSide.live.current)
-                  agentsSide.leaveSoon(pointerTrail, () => closeAgents(agentsSide.live.current?.focus === true));
-              }}
-              label={devicesSearchable ? t("composer.deviceSearch") : t("composer.otherDevices")}
-              {...(devicesSearchable ? { placeholder: t("composer.deviceSearch") } : {})}
-              inputRef={devicesSide.input}
-              inputClassName="acpmux-location-search"
-              listClassName="acpmux-location-folders"
-              itemClassName="acpmux-menu-item"
-              renderItem={(value) => rowContent(value, "devices")}
-              autoHighlight
-              inline
-              virtualRows={deviceList.length > COMBOBOX_VIRTUAL_AFTER ? { estimate: 28 } : undefined}
-            />
-            {devicesWords.length > 0 && deviceRows.length === 0 && (
-              <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
-            )}
-          </div>
-        </Popover>
-      )}
-      {open && devicesSide.state && agentsSide.state && agentsSide.row.current && (
-        <Popover
-          open
-          onOpenChange={(next, details) => {
-            if (next) return;
-            if (details?.escape) return escapeAll();
-            if (pressInLists()) return;
-            closeAgents(false);
-          }}
-          anchor={agentsSide.row.current}
-          label={t("composer.agentMachines")}
-          className="acpmux-menu acpmux-location-menu acpmux-folder-popover acpmux-env-popover acpmux-env-machines acpmux-env-devices acpmux-env-agents acpmux-env-side"
-          side="inline-end"
-          align="start"
-          initialFocus={agentsSide.state.focus ? agentsSide.input : false}
-          finalFocus={false}
-        >
-          <div
-            ref={agentsSide.body}
-            className="acpmux-env-side-body"
-            onPointerEnter={() => {
-              devicesSide.keep();
-              agentsSide.keep();
-            }}
-            onPointerMove={() => {
-              devicesSide.keep();
-              agentsSide.keep();
-            }}
-          >
-            <Combobox
-              suggestions={agentList}
-              onQuery={agentsSide.setQuery}
-              onSubmit={submit}
-              onCancel={() => undefined}
-              onCommand={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  event.preventBaseUIHandler?.();
-                  escapeAll();
-                  return;
-                }
-                // ← with no search typed goes back to Other devices, which never closed.
-                if (event.key === "ArrowLeft" && agentsSide.query === "") {
-                  event.preventDefault();
-                  event.preventBaseUIHandler?.();
-                  closeAgents(true);
-                }
-                if (event.key === "Tab") event.preventDefault();
-              }}
-              label={t("composer.machineSearch")}
-              placeholder={t("composer.machineSearch")}
-              inputRef={agentsSide.input}
-              inputClassName="acpmux-location-search"
-              listClassName="acpmux-location-folders"
-              itemClassName="acpmux-menu-item"
-              renderItem={(value) => rowContent(value, "devices")}
-              autoHighlight
-              inline
-            />
-            {agentList.length === 0 && agentsSide.query.trim() !== "" && (
-              <div className="acpmux-location-empty">{t("composer.environmentNone")}</div>
-            )}
-          </div>
-        </Popover>
-      )}
-    </span>
+      </span>
+    </Tooltip>
   );
 }
 

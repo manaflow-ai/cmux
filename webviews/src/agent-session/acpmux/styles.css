@@ -302,7 +302,7 @@
 @media (prefers-reduced-transparency:reduce){.acpmux-newtab-box{background:var(--acpmux-composer-solid,var(--cmux-surface-solid,Canvas))}}
 /* The field row's one-line height: the row and the prompt editor in it share it (--acpmux-newtab-row). */
 .acpmux-newtab{--acpmux-newtab-row:56px}
-.acpmux-newtab-row{display:flex;align-items:center;gap:10px;min-height:var(--acpmux-newtab-row);padding:0 8px 0 18px;cursor:text}
+.acpmux-newtab-row{display:flex;align-items:center;gap:8px;min-height:var(--acpmux-newtab-row);padding:0 8px 0 18px;cursor:text}
 /* The field row is the text area: the I-beam over all of it, and a press anywhere in it focuses the field (NewTabPage); its switch keeps the arrow. The box has no hover state (Leo 2026-10-18). */
 .acpmux-newtab-switch{cursor:default}
 .acpmux-newtab-row>.acpmux-icon{color:var(--acpmux-composer-dim)}
@@ -430,7 +430,7 @@
 .acpmux-empty-project{text-decoration:underline;text-decoration-color:var(--acpmux-composer-placeholder);text-underline-offset:4px;text-decoration-thickness:1px}
 /* A tab's chat that is not here (ChatUnavailableState.tsx): the hero's place and type, a muted line
    under it and one quiet button. */
-.acpmux-unavailable{gap:10px}
+.acpmux-unavailable{gap:8px}
 /* Loading has no transcript under the dock. Keep the existing dock height/shrink rules, but let
    its actual height reserve the stage's room (including a growing draft in a short pane). The dock keeps
    the floating stack's own max-height (bottomStack.css, the quiet row's `data-foot` one too) and the stage
@@ -536,11 +536,11 @@
   flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   height: var(--acpmux-unsigned-strip-h);
   margin: 0;
-  padding: 7px 8px 7px 12px;
+  padding: 8px 8px 8px 12px;
   box-sizing: border-box;
   border-top-left-radius: inherit;
   border-top-right-radius: inherit;
@@ -609,7 +609,7 @@
   color: var(--agent-text);
 }
 .acpmux-unsigned-strip-primary {
-  padding: 0 9px;
+  padding: 0 8px;
   background: var(--ds-color-fg);
   color: var(--ds-color-surface);
 }
@@ -828,7 +828,7 @@
 .acpmux-diff-tree-host{display:block;flex:1;min-height:0}
 /* changes/ChangedFilesTree.tsx: the motion layer's element around the tree host; no box of its own. */
 .acpmux-diff-tree-motion{display:contents}
-.acpmux-diff-filter{display:flex;align-items:center;gap:6px;flex:none;margin:var(--ds-space-fixed-2) var(--ds-space-fixed-2) var(--ds-space-fixed-1);height:var(--acpmux-diff-filter-height);box-sizing:border-box;padding:0 9px;border:1px solid var(--agent-border);border-radius:8px;background:var(--agent-input-bg,transparent);color:var(--agent-muted)}
+.acpmux-diff-filter{display:flex;align-items:center;gap:6px;flex:none;margin:var(--ds-space-fixed-2) var(--ds-space-fixed-2) var(--ds-space-fixed-1);height:var(--acpmux-diff-filter-height);box-sizing:border-box;padding:0 8px;border:1px solid var(--agent-border);border-radius:8px;background:var(--agent-input-bg,transparent);color:var(--agent-muted)}
 .acpmux-diff-filter input{all:unset;cursor:text;flex:1;min-width:0;font:13px var(--font-ui);color:var(--agent-text)}
 .acpmux-diff-filter input::placeholder{color:var(--agent-muted)}
 .acpmux-diff-tree-empty{padding:6px 16px;color:var(--agent-muted);font-size:12px}
@@ -881,7 +881,7 @@
 .acpmux-permission-panel .acpmux-permission-ask{flex-shrink:0}
 .acpmux-permission-panel .acpmux-permission-coverage,.acpmux-permission-panel .acpmux-permission-item-kind,.acpmux-permission-panel .acpmux-permission-allowance,.acpmux-permission-panel .acpmux-permission-error{font-size:var(--acp-font-size-small,11px)}
 .acpmux-permission-panel .acpmux-permission-items details{padding:var(--acp-row-pad-y,5px) 0}
-.acpmux-permission-panel .acpmux-permission-items pre{font-size:var(--acp-font-size-small,11px);line-height:var(--acp-line-height,1.5)}.acpmux-permission-coverage{color:var(--agent-muted);font-size:var(--text-caption)}.acpmux-permission-items{margin-top:var(--ds-space-fixed-2)}.acpmux-permission-items details{padding:5px 0;border-top:1px solid var(--agent-border)}.acpmux-permission-items summary{cursor:default;overflow-wrap:anywhere}.acpmux-permission-items summary span{margin-right:var(--ds-space-fixed-2)}.acpmux-permission-item-kind{font-size:11px;color:var(--agent-muted)}.acpmux-permission-items pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--agent-input-bg);padding:var(--ds-space-fixed-2);border-radius:6px;font:11px var(--font-mono)}.acpmux-permission-buttons button:disabled{opacity:.5;cursor:default}.acpmux-permission-allowance,.acpmux-permission-error{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;line-height:1.5}.acpmux-permission-allowance button,.acpmux-permission-error button{flex-shrink:0;border:1px solid var(--agent-border);border-radius:var(--ds-radius-control);background:var(--agent-input-bg);color:var(--agent-text);padding:var(--ds-space-fixed-1) var(--ds-space-fixed-2)}.acpmux-permission-error{color:var(--agent-text)}
+.acpmux-permission-panel .acpmux-permission-items pre{font-size:var(--acp-font-size-small,11px);line-height:var(--acp-line-height,1.5)}.acpmux-permission-coverage{color:var(--agent-muted);font-size:var(--text-caption)}.acpmux-permission-items{margin-top:var(--ds-space-fixed-2)}.acpmux-permission-items details{padding:5px 0;border-top:1px solid var(--agent-border)}.acpmux-permission-items summary{cursor:default;overflow-wrap:anywhere}.acpmux-permission-items summary span{margin-right:var(--ds-space-fixed-2)}.acpmux-permission-item-kind{font-size:11px;color:var(--agent-muted)}.acpmux-permission-items pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--agent-input-bg);padding:var(--ds-space-fixed-2);border-radius:6px;font:11px var(--font-mono)}.acpmux-permission-buttons button:disabled{opacity:.5;cursor:default}.acpmux-permission-allowance,.acpmux-permission-error{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;line-height:1.5}.acpmux-permission-allowance button,.acpmux-permission-error button{flex-shrink:0;border:1px solid var(--agent-border);border-radius:var(--ds-radius-control);background:var(--agent-input-bg);color:var(--agent-text);padding:var(--ds-space-fixed-1) var(--ds-space-fixed-2)}.acpmux-permission-error{color:var(--agent-text)}
 /* Quick Composer (QuickSurface.tsx): the composer fills the panel, its transcript scrolls above once there is one, and the key hints sit under it. Compact: the panel is small. */
 .acpmux-quick{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:flex-end}
 .acpmux-quick-thread{flex:1 1 0;min-height:0;display:flex;flex-direction:column;border-bottom:0.5px solid var(--agent-border)}
@@ -922,11 +922,11 @@
    secondary ink (glass.css). The previous glass brings the old fill, wash and rim back (glass.css). */
 .acpmux-chief-dock{--chief-fade-height:32px;--chief-selection:var(--agent-accent-soft,var(--cmux-selection,var(--agent-accent,var(--agent-text))));--chief-glass-edge:var(--glass-edge,color-mix(in srgb,var(--agent-text) 14%,transparent));position:absolute;left:50%;bottom:16px;z-index:var(--layer-sticky);display:flex;flex-direction:column;align-items:center;gap:var(--ds-space-fixed-3);width:min(760px,calc(100vw - 64px));color:var(--agent-text);font:var(--text-detail)/var(--text-detail--line-height) var(--font-ui);pointer-events:none;transform:translateX(-50%);transition:bottom var(--agent-motion-out,80ms) var(--agent-ease-out,ease-out),filter var(--agent-motion-out,80ms) var(--agent-ease-out,ease-out);letter-spacing:var(--text-detail--letter-spacing)}
 .acpmux-chief-dock ::selection{background:var(--cmux-selection-fill,var(--cmux-text-selection,color-mix(in srgb,var(--chief-selection) 34%,transparent)));color:var(--agent-text)}
-.acpmux-chief-dock[data-attached=false]{top:50%;right:16px;bottom:auto;left:auto;width:min(420px,calc(100vw - 32px));flex-direction:column;transform:translateY(-50%);gap:10px;isolation:isolate}.acpmux-chief-dock[data-attached=false] .acpmux-chief-dock-cards{transform-origin:center right;max-height:calc(100vh - 220px)}
+.acpmux-chief-dock[data-attached=false]{top:50%;right:16px;bottom:auto;left:auto;width:min(420px,calc(100vw - 32px));flex-direction:column;transform:translateY(-50%);gap:8px;isolation:isolate}.acpmux-chief-dock[data-attached=false] .acpmux-chief-dock-cards{transform-origin:center right;max-height:calc(100vh - 220px)}
 .acpmux-chief-dock-rail,.acpmux-chief-dock-cards{pointer-events:auto}
 .acpmux-chief-dock-cards{position:relative;order:1;display:flex;flex-direction:column;width:100%;min-width:0;max-height:min(540px,calc(100vh - 48px));overflow:visible;padding:0;border-radius:0;background:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;transform-origin:bottom center;transition:max-height var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out),opacity var(--agent-motion-out,80ms) var(--agent-ease-out,ease-out),transform var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out),padding var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out),border-color var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out),box-shadow var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out)}
 .acpmux-chief-dock-cards::after{content:none}
-.acpmux-chief-dock-rail-wrap{order:2;display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:none}
+.acpmux-chief-dock-rail-wrap{order:2;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 .acpmux-chief-dock-badge{position:absolute;top:var(--ds-space-fixed-1);right:var(--ds-space-fixed-2);z-index:var(--layer-sticky);display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border:2px solid color-mix(in srgb,var(--agent-page-bg) 88%,transparent);border-radius:8px;background:var(--agent-status-warning);color:var(--agent-accent-text,var(--agent-page-bg));font-size:var(--text-caption);font-weight:700;line-height:16px;box-shadow:var(--elevation-1);letter-spacing:var(--text-caption--letter-spacing)}
 .acpmux-chief-dock-rail{display:flex;align-items:center;justify-content:center;gap:0;min-height:46px;padding:3px;border:1px solid var(--chief-glass-edge);border-radius:24px;--glass-elevation:var(--elevation-1)}
 .acpmux-chief-dock-tool{position:relative;display:inline-flex;align-items:center;justify-content:center;width:72px;height:42px;border:0;border-radius:20px;background:transparent;color:var(--agent-text);cursor:default}.acpmux-chief-dock-tool>svg{flex:none;width:20px;height:20px}
@@ -972,7 +972,7 @@
 .acpmux-chief-card-dismiss:hover{background:color-mix(in srgb,var(--agent-text) 15%,transparent)}
 .acpmux-chief-card-dismiss:focus-visible{outline:2px solid color-mix(in srgb,var(--chief-selection) 76%,transparent);outline-offset:1px}
 .acpmux-chief-card-copy{display:flex;flex-direction:column;min-width:0;gap:2px}
-.acpmux-chief-card-copy strong{display:flex;align-items:center;gap:10px;min-width:0}
+.acpmux-chief-card-copy strong{display:flex;align-items:center;gap:8px;min-width:0}
 .acpmux-chief-card-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acpmux-chief-card-copy strong,.acpmux-chief-card-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acpmux-chief-card-copy strong{font-size:var(--text-heading);line-height:var(--text-heading--line-height);font-weight:650;letter-spacing:var(--text-heading--letter-spacing)}
@@ -1018,7 +1018,7 @@
 .acpmux-composer{flex-wrap:wrap}.acpmux-composer-dropping .acpmux-composer-box{border-color:var(--agent-accent)}
 .acpmux-switch-notice{display:block;padding:0 var(--cv-inset,max(18px,calc((100% - 760px)/2))) 6px;padding-right:var(--cv-inset-end,var(--cv-inset));color:var(--agent-muted);font-size:12px;line-height:16px}
 .acpmux-newtab-folder-ask{position:relative;z-index:var(--layer-raised,2);padding-top:var(--ds-space-fixed-2)}
-.acpmux-pane-main>.acpmux-newtab-folder-ask{padding:var(--ds-space-fixed-3) var(--cv-inset,max(18px,calc((100% - 760px)/2))) 0;padding-right:var(--cv-inset-end,var(--cv-inset,max(18px,calc((100% - 760px)/2))))}
+.acpmux-pane-main>.acpmux-newtab-folder-ask{padding:var(--ds-space-fixed-3) var(--cv-inset,max(16px,calc((100% - 32px)/2))) 0;padding-right:var(--cv-inset-end,var(--cv-inset,max(16px,calc((100% - 32px)/2))))}
 .acpmux-folder-choice-button{padding:0;border:0;background:none;color:var(--agent-accent,inherit);font:inherit;text-decoration:underline;cursor:default}
 /* A New Tab start failure's Details stays on its line until opened (newtab/StartFailure.tsx). Its summary stays an
    inline flex row, so the chevron centers on the label (a plain inline svg sat on the baseline, 1.5 px high), and the
@@ -1261,7 +1261,7 @@ fieldset.acpmux-question[hidden]{display:none}
 
 /* The ··· menu's Text & Width popover (ChatDisplaySettings.tsx, chatDisplay.ts). */
 .acpmux-display { width: 300px; max-width: calc(100vw - 16px); }
-.acpmux-display-body { display: grid; gap: 10px; padding: var(--ds-space-fixed-3); font-size: var(--text-detail); color: var(--agent-text); letter-spacing: var(--text-detail--letter-spacing); }
+.acpmux-display-body { display: grid; gap: 8px; padding: var(--ds-space-fixed-3); font-size: var(--text-detail); color: var(--agent-text); letter-spacing: var(--text-detail--letter-spacing); }
 .acpmux-display-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: var(--ds-space-fixed-2); }
 .acpmux-display-row > span { color: var(--agent-muted); }
 .acpmux-display-row output { min-width: 44px; text-align: end; font-variant-numeric: tabular-nums; color: var(--agent-muted); }

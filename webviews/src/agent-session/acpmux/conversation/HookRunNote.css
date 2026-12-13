@@ -29,7 +29,7 @@
   margin: var(--ds-space-fixed-1) 0 0;
   color: var(--cv-text-muted);
   font-size: var(--text-detail);
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: var(--text-detail--letter-spacing);
 }
 .cv-hook-run__text {

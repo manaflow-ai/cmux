@@ -226,14 +226,14 @@ fieldset.ce-grant > legend.ce-label {
 }
 .ce-textarea-resizer {
   position: absolute;
-  right: 1px;
-  bottom: 1px;
+  right: 4px;
+  bottom: 4px;
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
   width: 18px;
-  height: 18px;
-  padding: 3px;
+  height: 20px;
+  padding: 4px;
   color: var(--ce-text-3);
   cursor: ns-resize;
   -webkit-user-select: none;
@@ -280,7 +280,7 @@ fieldset.ce-grant > legend.ce-label {
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-4);
-  min-height: var(--ds-space-fixed-44, 44px);
+  min-height: var(--ds-space-fixed-44, 32px);
   padding: var(--ds-space-3) var(--ds-space-4);
   transition: opacity var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
@@ -357,7 +357,7 @@ fieldset.ce-grant > legend.ce-label {
   justify-content: center;
   flex: none;
   width: 13px;
-  height: 13px;
+  height: 12px;
   line-height: 0;
 }
 .ce-backend-icon > svg,
@@ -365,7 +365,7 @@ fieldset.ce-grant > legend.ce-label {
 .ce-backend-icon > span {
   display: block;
   width: 13px !important;
-  height: 13px !important;
+  height: 12px !important;
   flex: none;
 }
 .ce-backend-name {
@@ -479,7 +479,7 @@ fieldset.ce-grant > legend.ce-label {
   color: #ffffff; /* colour-allow: MonogramAvatar white initials */
   font-size: calc(var(--ds-space-fixed-56) * 0.4);
   line-height: 1;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: -0.01em;
   pointer-events: none;
 }

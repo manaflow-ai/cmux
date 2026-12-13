@@ -4,6 +4,7 @@ import { memo, useEffect, useRef, useState, type DragEvent } from "react";
 import { dragMayOpen, droppedItem } from "../../viewer-empty/drop";
 import { FolderIcon } from "./FilesIcons";
 import type { RecentFolderItem } from "./types";
+import { Button } from "../../ui/Button";
 
 const DRAG_SLOP_PX = 6;
 
@@ -110,13 +111,13 @@ export const FilesEmptyState = memo(function FilesEmptyState({
         <p className="fv-empty-sub">Browse, search, and edit files, or drop any folder here.</p>
 
         <div className="fv-empty-actions">
-          <button type="button" className="fv-empty-btn-primary" onClick={onChooseFolder}>
+          <Button bare type="button" className="fv-empty-btn-primary" onClick={onChooseFolder}>
             Choose Folder…
-          </button>
+          </Button>
           {homeDir ? (
-            <button type="button" className="fv-empty-btn-secondary" onClick={() => onOpenFolder(homeDir)}>
+            <Button bare type="button" className="fv-empty-btn-secondary" onClick={() => onOpenFolder(homeDir)}>
               Home (~)
-            </button>
+            </Button>
           ) : null}
         </div>
 
@@ -131,7 +132,8 @@ export const FilesEmptyState = memo(function FilesEmptyState({
             <div className="fv-home-section">Recent Folders</div>
             <div className="fv-empty-recent-list">
               {recentFolders.slice(0, 8).map((item) => (
-                <button
+                <Button
+                  bare
                   key={item.path}
                   type="button"
                   data-drag-source={draggingPath === item.path ? "true" : undefined}
@@ -151,7 +153,7 @@ export const FilesEmptyState = memo(function FilesEmptyState({
                   </span>
                   <span className="fv-home-row-label">{item.name}</span>
                   <span className="fv-home-row-dir">{formatParentDir(item.path, homeDir)}</span>
-                </button>
+                </Button>
               ))}
             </div>
           </div>

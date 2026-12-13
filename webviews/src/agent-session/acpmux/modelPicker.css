@@ -655,7 +655,7 @@
 }
 .acpmux-model .acpmux-model-detail[data-auth-warn] {
   color: var(--acpmux-warning, var(--agent-status-warning, var(--agent-warning)));
-  font-weight: 500;
+  font-weight: 600;
 }
 
 /* The agent CLI's update (QuickModelMenu `update`): a quiet footer under the model choices, never
