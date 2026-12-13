@@ -7,6 +7,23 @@ import Testing
 /// of the whole executable). The launcher now takes that environment as a provider that runs only
 /// when `server ensure` spawns an owner, never while the launcher is made.
 struct ChiefOwnerEnvironmentLazyTests {
+    @Test(arguments: [true, false])
+    func onlyTheAppsActiveTunablesFileReachesTheOwner(enabled: Bool) async throws {
+        let state = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chief-owner-env-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: state) }
+        let key = "CMUX_NEXT_DEBUG_TUNABLES_FILE"
+        let file = state.appendingPathComponent("debug-tunables.json")
+        let launcher = try DaemonLauncher.forChief(
+            session: "chief-owner-tunables-test", stateDirectory: state,
+            processEnvironment: [DaemonLauncher.binaryOverrideKey: "/bin/sh", key: "/inherited.json"],
+            debugTunablesFile: enabled ? file : nil,
+            ownerEnvironment: { [key: "/other-build.json"] })
+
+        let environment = await launcher.ensureEnvironment()
+        #expect(environment[key] == (enabled ? file.path : nil))
+    }
+
     @Test func theOwnersEnvironmentIsBuiltOnlyWhenAnOwnerSpawns() async throws {
         let state = FileManager.default.temporaryDirectory
             .appendingPathComponent("chief-owner-env-\(UUID().uuidString)", isDirectory: true)
