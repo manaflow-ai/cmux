@@ -33,8 +33,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 
-# The required contexts on main, from the one in-tree mirror of the ruleset.
-# scripts/ci/required_status_checks.py reconciles that mirror against GitHub.
+# The required contexts of the branch this tree targets (required checks are per branch), from the one in-tree
+# mirror of the rulesets. scripts/ci/required_status_checks.py reconciles main's against GitHub.
 # Imported by name, never loaded by path: one module object per file (tests/test_script_module_loads.py).
 if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -53,9 +53,13 @@ OWN_SUPERSESSION = {
     # measures nothing must not cancel the head still being measured. The measuring `report` job cancels per pull
     # request through its own job-level concurrency.
     "chat-open-perf-report.yml": "the changed gate has no group; the report job cancels per pull request",
+    # A ~10 s check per event. Its group with cancel-in-progress left cancelled check runs on the head that the
+    # bot-approve gate and the land queue read as red (#76115, #76273); without cancel-in-progress a group still
+    # cancels a pending run. Each run reads its own event's title and body, and the newest run of a name decides.
+    "private-names.yml": "a cancelled run reads as red; each ~10 s run reads its own event and the newest decides",
 }
 # Every context whose workflows must be bounded. Tests patch this name.
-REQUIRED_CONTEXTS = tuple(dict.fromkeys((*_required_status_checks.REQUIRED_CHECKS, *ALWAYS_BOUNDED)))
+REQUIRED_CONTEXTS = tuple(dict.fromkeys((*_required_status_checks.required_checks_for(ROOT), *ALWAYS_BOUNDED)))
 
 
 # A job whose `if` is `github.event_name == 'workflow_dispatch' && ...` (no top-level ||) never runs on a pull
