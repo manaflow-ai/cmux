@@ -236,7 +236,7 @@ recheck_alone() {
     file="$(awk -v want="$text" '/^==> [^ ]+ (ok|FAILED)/ { cur = $2; next } $0 == want { print cur; exit }' "$out")"
     if [[ -z "$file" ]]; then rm -f "$paths_file"; return 0; fi
     echo "$file" >> "$paths_file"
-  done <<< "$added"
+  done < <(printf '%s\n' "$added")
   sort -u -o "$paths_file" "$paths_file"
   if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
     rleft=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
