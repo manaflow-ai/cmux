@@ -219,8 +219,11 @@ PY
   # pinned FFI did not have yet: the committed export keeps the old value until the re-pin. A pointer whose value
   # the regenerated export changed from the committed one (HEAD) is settled, which swift_parity reports as "the re-pin
   # landed, so take /x out". The re-pin rarely takes them out (117 had piled up by 11-26, the exports unregenerated
-  # since 11-24), so a marker loses its settled lines here and goes once none are left. A /surfacePlan/ pointer is also
-  # checked against action-surfaces.json, which this does not read, so it stays for a person.
+  # since 11-24), so a marker loses its settled lines here and goes once none are left. A /surfacePlan/ pointer is
+  # settled the same way: both exports are regenerated here from the same pin, so action-surfaces.json moved with it.
+  # Skipping them left 404 /surfacePlan/contextMenus and contextMenuExemption lines and bindings/scoped_defaults behind
+  # after base autofix 2c6e09ec8b7 (12-10), and swift_parity stayed red on feat-cmux-next until #81737 took them out.
+  # Every other kind swift_parity reads is settled below too: bindings/, members/, family/, shortcut/, shortcut-removal/.
   while IFS=$'\t' read -r kind stale pointer; do
     [[ -n "$stale" ]] || continue
     if frozen "$stale"; then echo "skipped (frozen): $stale"; continue; fi
@@ -276,7 +279,7 @@ for id in sorted(n for n in os.listdir(d) if not n.startswith(".")) if os.path.i
         pointers = [p for p in (line.split("#", 1)[0].strip() for line in f) if p]
     if id not in new or id not in old or not pointers:
         continue  # a gone row or an empty marker is swift_parity's to name
-    settled = [p for p in pointers if not p.startswith("/surfacePlan/") and at(new[id], p) != at(old[id], p)]
+    settled = [p for p in pointers if at(new[id], p) != at(old[id], p)]
     if settled and len(settled) == len(pointers):
         print(f"rm\t{rel}\t")
     else:
@@ -321,6 +324,57 @@ if new_export_text is not None:
             for id in sorted(n for n in os.listdir(td) if not n.startswith(".")):
                 if id in items:
                     print(f"rm\t{markers}/tier/{list_name}/{id}\t")
+# The other kinds swift_parity reads, each settled as its "the re-pin landed" failure says (swift_parity.rs).
+try:
+    new_doc = json.loads(new_export_text) if new_export_text is not None else None
+    old_doc = json.loads(subprocess.run(["git", "-C", repo, "show", f"HEAD:{export}"], capture_output=True, text=True,
+                                        check=True).stdout)
+except (ValueError, subprocess.CalledProcessError):
+    new_doc = old_doc = None
+def files(kind):
+    d = os.path.join(repo, markers, kind)
+    return sorted(n for n in os.listdir(d) if not n.startswith(".") and os.path.isfile(os.path.join(d, n))) if os.path.isdir(d) else []
+if isinstance(new_doc, dict) and isinstance(old_doc, dict):
+    # bindings/<list>: pointers into key_binding_defaults.<list> (`/` is the whole list), settled like fields/.
+    for name in files("bindings"):
+        rel = f"{markers}/bindings/{name}"
+        with open(os.path.join(repo, rel)) as f:
+            pointers = [p for p in (line.split("#", 1)[0].strip() for line in f) if p]
+        base = lambda doc: (doc.get("key_binding_defaults") or {}).get(name, MISSING) if isinstance(doc.get("key_binding_defaults"), dict) else MISSING
+        new_list, old_list = base(new_doc), base(old_doc)
+        if not pointers or new_list is MISSING or old_list is MISSING:
+            continue
+        whole = lambda value, p: value if p == "/" else at(value, p)
+        settled = [p for p in pointers if whole(new_list, p) != whole(old_list, p)]
+        if settled and len(settled) == len(pointers):
+            print(f"rm\t{rel}\t")
+        else:
+            for p in settled:
+                print(f"edit\t{rel}\t{p}")
+    # members/<name>: a top-level member the dump did not have; settled once it does.
+    for name in files("members"):
+        if name in new_doc:
+            print(f"rm\t{markers}/members/{name}\t")
+    # family/<family>/<id>: a palette family member the dump did not have; settled once the family lists it.
+    fd = os.path.join(repo, markers, "family")
+    families = {f.get("id"): f.get("members") or [] for f in ((new_doc.get("palette") or {}).get("families") or [])
+                if isinstance(f, dict)} if isinstance(new_doc.get("palette"), dict) else {}
+    for family in sorted(n for n in os.listdir(fd) if not n.startswith(".")) if os.path.isdir(fd) else []:
+        for id in files(f"family/{family}"):
+            if id in families.get(family, []):
+                print(f"rm\t{markers}/family/{family}/{id}\t")
+    # shortcut/<id> and shortcut-removal/<id>: settled when the regenerated row gains, or loses, its default
+    # shortcut against the committed one.
+    def shortcuts(doc):
+        return {r["id"]: r.get("defaultShortcut") for r in doc.get("actions") or []
+                if isinstance(r, dict) and isinstance(r.get("id"), str)}
+    new_keys, old_keys = shortcuts(new_doc), shortcuts(old_doc)
+    for id in files("shortcut"):
+        if id in new_keys and id in old_keys and new_keys[id] is not None and new_keys[id] != old_keys[id]:
+            print(f"rm\t{markers}/shortcut/{id}\t")
+    for id in files("shortcut-removal"):
+        if id in new_keys and id in old_keys and new_keys[id] is None and old_keys[id] is not None:
+            print(f"rm\t{markers}/shortcut-removal/{id}\t")
 FIELDS
   )
 fi
@@ -811,7 +865,8 @@ fi
 # both files are put back and the break is left to a person. #73277 (the 2026-11-22 iPhone revert) removed the test
 # target, so the step is gated on its file, not only the crate: else every run printed "no test target named
 # `phone_api_contract`" as a left (base autofix run 48353199152).
-if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
+# The missing-test case is reported below as a left, so the gate here is the flag only.
+if (( phone_api )); then
   phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
   phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
   if [[ ! -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then

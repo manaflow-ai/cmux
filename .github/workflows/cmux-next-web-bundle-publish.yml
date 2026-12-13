@@ -99,6 +99,7 @@ on:
       - "schemas/type-scale/scene-type.json"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift"
       - "schemas/composer-status/peek-pin.json"
+      - "schemas/theme/theme-sides.json"
   workflow_dispatch:
     inputs:
       pr:
