@@ -54,6 +54,14 @@ impl Driver {
         });
     }
 
+    /// End a pass: what it sent leaves, and so does its parity, except a bulk group's
+    /// while the pacer holds data: it leaves at `pace_deadline` or as the peer acknowledges,
+    /// and that pass adds to the group.
+    pub(super) fn end_pass(&mut self) {
+        self.underlay.hold_bulk(self.pace_deadline.is_some() || self.pacer.has_queued());
+        self.underlay.flush();
+    }
+
     /// Force one new handshake when the session sent data and nothing came
     /// back in time (see `crate::watchdog`).
     pub(super) fn run_watchdog(&mut self) {

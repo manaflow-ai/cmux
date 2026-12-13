@@ -1296,7 +1296,11 @@ impl Underlay for UltraUnderlay {
     /// The driver flushes at the end of every pass: a pass's datagrams are
     /// one group, so its parity leaves right behind them.
     fn flush(&mut self) {
-        self.close_group();
+        // A bulk group stays open while the pacer holds its next datagrams (`hold_bulk`).
+        let bulk = self.group.as_ref().is_some_and(|group| group.priority == Some(Priority::Bulk));
+        if !(self.holding && bulk) {
+            self.close_group();
+        }
         self.inner.flush();
     }
 
