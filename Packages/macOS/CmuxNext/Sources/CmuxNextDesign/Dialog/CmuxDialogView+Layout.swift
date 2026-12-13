@@ -1,26 +1,14 @@
 import AppKit
 
 extension CmuxDialogView {
-    /// The scrolling box's height: at most ``CmuxDialogMetrics/linesMaxHeight``, ending halfway through a line, so the
-    /// person sees the message goes on (a box that ends on a line's edge reads as the whole list, with no scroller
-    /// shown until they scroll). `heights` are the lines' own heights, top to bottom, `spacing` the gap between two: a
-    /// pitch from a font's default line height drifts off the labels' real one, a pixel a line, and a wrapped line is
-    /// two lines tall, so the box ended on a line's edge (no line cut, 2026-12-13).
-    /// A message that fits whole under the bound (one scrolled for its length in characters) gets the bound, so the box
-    /// fits it and cuts none.
+    /// The scrolling box's height: ``CmuxDialogMetrics/linesMaxHeight``, or less to end halfway through a line (the lines'
+    /// own `heights`; a font's pitch drifted onto a line's edge), so the person sees the message goes on: a box ending
+    /// on an edge reads as the whole list. A message that fits whole under the bound keeps the bound and cuts none.
     static func cutHeight(_ heights: [CGFloat], spacing: CGFloat) -> CGFloat {
-        let bound = CmuxDialogMetrics.linesMaxHeight
-        let whole = heights.reduce(0, +) + spacing * CGFloat(max(heights.count - 1, 0))
-        if whole <= bound { return bound }
         var top: CGFloat = 0
-        var cut = (heights.first ?? 0) / 2
-        for height in heights {
-            let middle = top + height / 2
-            if middle > bound { break }
-            cut = middle
-            top += height + spacing
-        }
-        return cut
+        let middles = heights.map { height in defer { top += height + spacing }; return top + height / 2 }
+        guard top - spacing > CmuxDialogMetrics.linesMaxHeight else { return CmuxDialogMetrics.linesMaxHeight }
+        return middles.last { $0 <= CmuxDialogMetrics.linesMaxHeight } ?? middles.first ?? CmuxDialogMetrics.linesMaxHeight
     }
 
     /// The buttons on one line, right-aligned, when they fit in `width`; else stacked, each `width` wide and the

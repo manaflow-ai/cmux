@@ -363,12 +363,11 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     /// The lines; a long message (an import preview) scrolls in a box of bounded height, so the buttons stay on screen.
     private func linesView(width: CGFloat) -> NSView {
         // A floating prompt's later lines (a note under the question) are quieter: caption, tertiary.
-        let labels = spec.lines.enumerated().map { index, line in
+        let lines = NSStackView(views: spec.lines.enumerated().map { index, line in
             overApps && index > 0
                 ? label(line, font: Typography.cardCaption, role: .tertiary, width: width)
                 : label(line, font: Typography.cardMessage, role: .secondary, width: width)
-        }
-        let lines = NSStackView(views: labels)
+        })
         lines.orientation = .vertical
         lines.alignment = .leading
         // Each line is its own paragraph: a gap of 8 pt reads as a break, 4 pt ran them into one block.
@@ -390,7 +389,7 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
             lines.topAnchor.constraint(equalTo: clip.topAnchor),
             lines.widthAnchor.constraint(equalToConstant: width),
             scroll.widthAnchor.constraint(equalToConstant: width),
-            scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.cutHeight(labels.map { $0.intrinsicContentSize.height }, spacing: lines.spacing)),
+            scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.cutHeight(lines.arrangedSubviews.map(\.intrinsicContentSize.height), spacing: lines.spacing)),
             fit,
         ])
         return scroll
