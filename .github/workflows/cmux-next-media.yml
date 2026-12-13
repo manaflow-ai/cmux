@@ -1046,7 +1046,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/ci_process_tree.py
@@ -1063,7 +1066,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/ci_process_tree.py
@@ -1081,6 +1087,10 @@ jobs:
           name: cmux-next-media
           path: ${{ runner.temp }}/media
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install the clip encoder
         timeout-minutes: 4
         env:
@@ -1088,8 +1098,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v img2webp >/dev/null || ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends webp ffmpeg >/dev/null
+            bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends webp ffmpeg >/dev/null
           fi
 
       - name: Publish the clips
@@ -1262,7 +1271,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_status.py
             scripts/ci/pr_media_privacy.py
@@ -1283,7 +1295,10 @@ jobs:
           # Every write goes through .github/actions/pr-media-publish and its
           # privacy check (pr_media_privacy.py, with tesseract OCR on Linux).
           sparse-checkout: |
+            .github/actions/ci-infra-lay
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_status.py
             scripts/ci/pr_media_privacy.py
@@ -1360,6 +1375,10 @@ jobs:
               print(f"{key}={' '.join(str(data.get(key, '')).split())}")
           PY
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Without ffmpeg the comment still carries the screenshots, only no
       # video, so a slow or stuck apt never holds the comment back.
       - name: Install ffmpeg
@@ -1367,7 +1386,7 @@ jobs:
         continue-on-error: true
         env:
           DEBIAN_FRONTEND: noninteractive
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null)
+        run: command -v ffmpeg >/dev/null || (bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ffmpeg >/dev/null)
 
       # Leo, 2026-11-24: "this on reviving had tons of layout shifts." Every tour's capture.mov is read frame by
       # frame for blocks that jump (move in one frame and stay), blinks and staggered settles; the table goes to

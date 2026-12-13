@@ -52,7 +52,9 @@ EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nigh
 EXEMPT_JOBS = {("cmux-tui-artifacts.yml", "keep-feat-channel")}
 # The pool-token helper is checked out from the base into a separate directory. It must not reset the overlay state
 # for the workflow's source checkout, and its own pinned scripts/ci copy does not take the source checkout's overlay.
-AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
+# .fleet-client is the sparse checkout of only the fleet-client action a packed-slot job fetches cmux-ci with: the
+# job's `--script scripts/ci/...` names a script the fleet host runs from its own tree, not this checkout.
+AUXILIARY_CHECKOUTS = {".ci-pool-mint", ".fleet-client"}
 
 
 def readers() -> set[str]:

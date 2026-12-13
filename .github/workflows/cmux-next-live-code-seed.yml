@@ -113,8 +113,10 @@ jobs:
     # The place job's live route on attempt 1 (an idle owned Mac's side label, else a free Blacksmith slot),
     # then the side label while Blacksmith macOS is off (docs/ci/cmux-next-workflow-notes.md#note-350), else the pool.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.place.outputs.runner || vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
-    # 60 min, plus the cmux-tui client build of a tree no cmux-tui-artifacts run published (below).
-    timeout-minutes: 90
+    # 60 min, plus the cmux-tui client build of a tree no cmux-tui-artifacts run published (below). A cold
+    # owned Mac needs more: job 150964120008 (run 49076926768) spent 35 min on the client set and was still
+    # compiling reload.sh's Rust when 90 min ended it, cancelled with no verdict. A started run must decide.
+    timeout-minutes: 150
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read

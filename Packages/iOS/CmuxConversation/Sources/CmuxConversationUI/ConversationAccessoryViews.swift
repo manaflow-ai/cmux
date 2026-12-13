@@ -174,12 +174,40 @@ enum TapbackGlyph {
     /// their luminance. The matrices are ChatKit's, read from the layer.
     static func badgeView(for reaction: ConversationReaction, size: CGFloat, selected: Bool = false) -> UIView {
         if let image = chatKitImage(for: reaction) {
-            let view = UIImageView(image: selected ? (selectedImage(for: reaction, base: image) ?? image) : image)
+            let view = UIImageView(image: image)
             view.contentMode = .scaleAspectFit
+            guard selected else { return view }
+            if !rendersAway {
+                view.image = selectedImage(for: reaction, base: image) ?? image
+            } else if let name = chatKitImageName(for: reaction), let ready = selectedCache.image(name) {
+                view.image = ready
+            } else {
+                // Not made yet (the warm-up is still at it, or never ran): the plain art now, the
+                // recolored art once it is made away from the main thread.
+                Task { @MainActor [weak view] in
+                    let made = await Task.detached(priority: .userInitiated) { selectedImage(for: reaction, base: image) }.value
+                    if let made { view?.image = made }
+                }
+            }
             return view
         }
         return view(for: reaction, size: size)
     }
+
+    /// `devswitch.chief.tapbackRender` at `async` (read once a launch; a DEBUG launch forces it with
+    /// `CMUX_MOBILE_REST_FIX=tapback` or `all`): a badge of my own tapback never recolors its art
+    /// on the main thread, and never waits there for the warm-up's Core Image context. The first
+    /// conversation's cells are configured as it opens, before the warm-up it starts has made
+    /// anything: the first cell with my tapback made the context itself, or waited at the cache's
+    /// lock for the warm-up to make it (2026-12-11, a launch: a 1,188 ms hold of the main thread,
+    /// 672 ms of it running).
+    nonisolated static let rendersAway: Bool = {
+        #if DEBUG
+        let forced = (ProcessInfo.processInfo.environment["CMUX_MOBILE_REST_FIX"] ?? "").split(separator: ",")
+        if forced.contains("tapback") || forced.contains("all") { return true }
+        #endif
+        return UserDefaults.standard.string(forKey: "devswitch.chief.tapbackRender") == "async"
+    }()
 
     /// CAFilter `colorMatrix` rows (r, g, b, a, bias) on a selected tapback,
     /// iOS 27.0 Messages.
@@ -200,6 +228,9 @@ enum TapbackGlyph {
     /// ~20 ms, which a row with my tapback paid in the frame it scrolled in).
     private final class SelectedCache: @unchecked Sendable {
         private let lock = NSLock()
+        /// The context's own lock when badges render away from the main thread (`rendersAway`):
+        /// making it takes long, and a badge looking an image up must not wait behind that.
+        private let contextLock = NSLock()
         private var images: [String: UIImage] = [:]
         private var context: CIContext?
 
@@ -213,7 +244,7 @@ enum TapbackGlyph {
 
         /// One Core Image context for every recoloring.
         func renderContext() -> CIContext {
-            lock.withLock {
+            (TapbackGlyph.rendersAway ? contextLock : lock).withLock {
                 if let context { return context }
                 let created = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
                 context = created
