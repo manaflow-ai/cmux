@@ -623,9 +623,14 @@ CONFIG = os.path.join(SCRATCH, "cmux.json")
 with open(CONFIG, "w") as f:
     f.write("{}\n")
 S = {"ticks": 60}  # what the lanes share: ids, pids, the marker
-host_name = ssh("hostname")
+# rs-int-24 run 1: this first ssh timed out in its banner exchange, every check that compares a host name then failed
+# against "ERROR(...)". It is tried again for 3 minutes; a run that never gets the name stops here.
+host_name = wait(lambda: (lambda name: None if name.startswith("ERROR") else name)(ssh("hostname")), "the host's name", 180) or "ERROR"
 note("key-only ssh reaches the host", host=opts.host, hostname=host_name, mac=socket.gethostname(),
      ok=not host_name.startswith("ERROR"))
+if host_name.startswith("ERROR"):
+    safe_print("RESULT UNVERIFIED (the rig's ssh never read the host's name)", flush=True)
+    sys.exit(2)
 note("listener on the port before the run", port=PORT, lsof=mac_listeners())
 teardown = TagTeardown(opts.app)
 teardown.install()
@@ -2893,6 +2898,8 @@ finally:
         app.kill()  # the exact PID this script started
         app.wait()
     # The carriers' client logs (after the quit, so their last lines are written) and the run's trace summary.
+    with open(os.path.join(opts.out, "carrier-state-dirs.txt"), "w") as f:
+        f.write("".join(f"{folder} {sorted(os.listdir(folder)) if os.path.isdir(folder) else 'gone'}\n" for folder in sorted(CARRIER_STATE_DIRS)))
     with open(os.path.join(opts.out, "carrier-client.log"), "w") as f:
         for folder in sorted(CARRIER_STATE_DIRS):
             for name in ("client.log.1", "client.log"):
