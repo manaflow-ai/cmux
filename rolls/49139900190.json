@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49139900190",
+  "recorded_at": "2026-12-13T17:37:41Z",
+  "reason": "cmux-tui d61ffd85ddbd changes the image's cmux-tui (pinned 130c3fbe2fac)",
+  "dry_run": false,
+  "cmux_tui": "d61ffd85ddbdc71934a5c79927f940295d516522",
+  "fixes": [
+    {
+      "sha": "d61ffd85ddbdc71934a5c79927f940295d516522",
+      "mergedAt": "2026-12-13T17:05:47Z",
+      "subject": "acpmux: the lane-gh broker forward re-picks per repo past a broker that cannot serve it (#78800)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T17:37:41Z",
+    "snapshot_id": "sh-7dc579ff51b442258ae0137e6ea11cec",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49139900190): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d110faff88b0ae0920d831aacc4c263b7405796a",
+    "image": "cloud-native-auto-d61ffd85-49139900190-1",
+    "revision": "ci-49139900190-1",
+    "at": "2026-12-13T17:37:41Z"
+  },
+  "rolled_back": false
+}
