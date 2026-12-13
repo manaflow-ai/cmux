@@ -293,7 +293,18 @@ extension WorkspaceSync {
                 if attempt == 1, let usable { reply = usable } else { reply = try await request(first) }
                 guard let asked = Page(reply), asked.next != nil else {
                     await saved?(nil)
-                    return reply
+                    // A list that fits its first page, read beside the bound channel (`settle`): no
+                    // pages follow to end in the catch-up, so it is asked here. It goes on the
+                    // bound channel, after the subscription there, and brings what changed between
+                    // the snapshot and the subscription.
+                    guard settle, let whole = Page(reply), let epoch = whole.epoch, let seq = whole.seq else { return reply }
+                    let place: [String: Any] = ["epoch": epoch, "seq": seq]
+                    let settling: [String: Any] = ["since": place, "limit": wholeListPageLimit]
+                    let settleParams: Data = try JSONSerialization.data(withJSONObject: settling)
+                    // One that fails leaves the page as read: the refresh after the bind asks again.
+                    let settled: Data? = try? await request(settleParams)
+                    guard let settled else { return reply }
+                    return mergeCatchUp(joined: reply, catchUp: settled, snapshotRevision: whole.pageTreeRevision)
                 }
                 guard let id = asked.snapshot else {
                     // A daemon that listed snapshots but made none: its pages are read as before, from this one.
