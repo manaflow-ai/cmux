@@ -254,15 +254,15 @@ test("a live Fast option does not widen effort-capable non-Codex models", async 
     catalog: BUNDLED_MODEL_CATALOG,
     acpmux: [
       {
-        id: "claude-harness",
-        name: "Claude",
-        family: "claude",
-        models: [{ id: "claude-model", name: "Claude model", efforts: ["low"] }],
+        id: "non-codex-harness",
+        name: "Other",
+        family: "other",
+        models: [{ id: "non-codex-model", name: "Other model", efforts: ["low"] }],
       },
     ],
     session: {
-      harness: "claude-harness",
-      model: "claude-model",
+      harness: "non-codex-harness",
+      model: "non-codex-model",
       configOptions: [
         {
           id: "fast-mode",
@@ -273,7 +273,7 @@ test("a live Fast option does not widen effort-capable non-Codex models", async 
       ],
     },
   });
-  expect(result.harnesses.find((entry) => entry.id === "claude-harness")!.models[0]).toMatchObject({
+  expect(result.harnesses.find((entry) => entry.id === "non-codex-harness")!.models[0]).toMatchObject({
     fast: false,
     fastDeclared: false,
   });

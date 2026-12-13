@@ -719,7 +719,7 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
     ...(entry.probeFailed ? { probeFailed: true } : {}),
     ...(kin ? { kin: kin.id } : {}),
     topModels: menuModels(entry.topModels, live, offered, reported, join),
-    models: live ? offered.map((model) => withLiveOptions(model, live)) : offered,
+    models: live ? offered.map((model) => withLiveOptions(model, live, entry.family ?? entry.id)) : offered,
   };
 }
 
