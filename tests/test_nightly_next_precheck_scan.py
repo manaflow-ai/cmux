@@ -622,7 +622,7 @@ class TickWalkTests(unittest.TestCase):
         full.update(os.environ)
         full.update(
             PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            RUNNER_TEMP=str(self.runner_temp),
+            RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(self.runner_temp / "github-output"),
             GITHUB_REPOSITORY=REPO,
             BEHAVIOR=str(self.behavior),
             PLAN=str(self.plan),
@@ -770,7 +770,7 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
         (self.behavior / self.green).write_text("request")
         full = {k: str(v) for k, v in request_step().get("env", {}).items()}
         full.update(os.environ)
-        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp),
+        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(self.runner_temp / "github-output"),
                     GITHUB_REPOSITORY=REPO, BEHAVIOR=str(self.behavior), PLAN=str(self.plan), ASKED=str(self.asked),
                     SCAN_ARGS=str(self.args), GIT_TERMINAL_PROMPT="0")
         full.update(env)
@@ -895,7 +895,7 @@ class TickWalkFastForwardTests(unittest.TestCase):
             (self.behavior / self.c[name]).write_text("request")
         full = {k: str(v) for k, v in request_step().get("env", {}).items()}
         full.update(os.environ)
-        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp),
+        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(self.runner_temp / "github-output"),
                     GITHUB_REPOSITORY=REPO, BEHAVIOR=str(self.behavior), PLAN=str(self.plan), ASKED=str(self.asked),
                     GIT_TERMINAL_PROMPT="0")
         full.pop("TREE_KEY", None)
