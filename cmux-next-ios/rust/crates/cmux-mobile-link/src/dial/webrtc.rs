@@ -1100,6 +1100,10 @@ impl AsyncWrite for DataChannelStream {
 }
 
 #[cfg(test)]
+#[path = "webrtc_close_tests.rs"]
+mod close_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
