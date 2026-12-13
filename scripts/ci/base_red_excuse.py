@@ -5860,7 +5860,7 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
 FAST_GATES_WORKFLOW = "cmux-next-fast-gates.yml"
 FAST_GATES_SHARED_RUNS = 4  # other runs' logs read at most, newest first
 FAST_GATE_NOISE = re.compile(r"^(?:real|user|sys) [\d.]+$")
-# cmux#81947 (2026-12-13, run 49062503378, the land executor on datapacket-1): the fast gates ran on the merge with base
+# cmux#81947 (2026-12-13, run 49062503378, judged by the land executor): the fast gates ran on the merge with base
 # 01a54257, whose `measure bash 3.2 arrays` gate was red (fixed by #81990 at c15ba93b at 03:52Z), and every other
 # PR's run that failed the same gate was at 5517250b, its parent. By the time the PR was judged the base had moved 13
 # commits on, so the base's BASE_STATUS_COMMITS newest commits held neither 01a54257 nor 5517250b, and the base's red
