@@ -10,6 +10,41 @@ fn a_tool_calls_wait_cap_is_caller_scoped() {
     assert!(!super::is_caller_scoped_key("GLAEDA_WAIT_CACHE_WARM"));
 }
 
+/// A daemon a git hook started (2026-12-10: a commit's prepare-commit-msg hook asked
+/// `acpmux info` while the daemon was down) keeps none of that hook's git context, and so
+/// neither does any chat it resumes: the daemon start, the exe swap's successor and every
+/// agent command drop `is_caller_scoped_key` names. A person's own git settings (ssh, pager,
+/// certificates) and other env stay.
+#[test]
+fn a_starters_git_context_never_reaches_the_daemon_or_its_chats() {
+    for key in [
+        "GIT_INDEX_FILE",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_PREFIX",
+        "GIT_EXEC_PATH",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_2",
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_DATE",
+        "GIT_COMMITTER_NAME",
+        "GIT_EDITOR",
+        "LANE_GIT_GUARD_ACTIVE",
+        "LANE_GIT_GUARD_PID",
+    ] {
+        assert!(super::is_caller_scoped_key(key), "{key} is one process's git context");
+    }
+    let kept = ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_TERMINAL_PROMPT", "GIT_PAGER", "PATH", "HOME"];
+    for key in kept.into_iter().chain(["GITHUB_TOKEN"]) {
+        assert!(!super::is_caller_scoped_key(key), "{key} is not a starter's");
+    }
+}
+
 /// A Chief turn's tool scope is that turn's: a daemon its shell starts never keeps it (the CLI's
 /// start drops caller-scoped keys), and a `daemon run` another launcher started with it drops it
 /// first. Any other command keeps it (`cmux mcp serve` reads its own list). 2026-12-02: a daemon

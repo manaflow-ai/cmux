@@ -24,7 +24,7 @@ fn home(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-xh-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    crate::daemon_env::make_chat_folder(&dir);
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     dir
 }
@@ -52,7 +52,7 @@ fn cli(dir: &Path, args: &[&str]) -> Output {
         .env("ACPMUX_LOGIN_ENV", "0")
         .env_remove("ACPMUX_FROM")
         .env_remove("ACPMUX_SESSION_ID")
-        .current_dir(dir.join("p"))
+        .current_dir(crate::daemon_env::chat_folder(&dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

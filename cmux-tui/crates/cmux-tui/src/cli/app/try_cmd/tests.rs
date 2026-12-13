@@ -1177,6 +1177,35 @@ fn compare_body(status: &str, ahead_by: u64) -> Vec<u8> {
     .unwrap()
 }
 
+/// A landed commit CI built no live file of its own for takes the oldest later commit's that contains
+/// it: base-coalesce builds one commit per window, so most landed commits have none (2026-12-07: 29 of
+/// the newest 40 feat-cmux-next commits answered 404 for cmux-tui/<sha>/mac-live.json).
+#[test]
+fn app_try_takes_the_nearest_later_live_build_that_contains_the_commit() {
+    let descent = resolve::descent_in(C0, 200, &compare_body("ahead", 4)).unwrap();
+    let asked = std::cell::RefCell::new(Vec::new());
+    let read = |sha: &str| {
+        asked.borrow_mut().push(sha.to_owned());
+        match sha {
+            C2 | C3 => Live::Found(Box::new(
+                live::verify(&envelope(&payload(live::PURPOSE, sha, good_targets())), &keys(), sha)
+                    .unwrap(),
+            )),
+            C1 => Live::Refused("bad signature".to_owned()),
+            _ => Live::Missing,
+        }
+    };
+    let (sha, found) = resolve::nearest_live_in(C0, &descent, read).unwrap();
+    assert_eq!(sha, C2, "the oldest later build, not the newest");
+    assert!(matches!(found, Live::Found(ref payload) if payload.commit == C2));
+    // The commit itself is never asked again, a refused file is passed over, and the walk stops at the first.
+    assert_eq!(*asked.borrow(), vec![C1.to_owned(), C2.to_owned()]);
+    // The merged side branch's commit never contains it, so it is never asked.
+    assert!(!asked.borrow().iter().any(|sha| sha == SIDE));
+    // No later build at all: none.
+    assert!(resolve::nearest_live_in(C0, &descent, |_| Live::Missing).is_none());
+}
+
 #[test]
 fn app_try_descent_names_every_commit_that_contains_the_target() {
     let descent = resolve::descent_in(C0, 200, &compare_body("ahead", 4)).unwrap();

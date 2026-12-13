@@ -14,7 +14,7 @@ import {
   parseSignInFinish,
   parseSignInStart,
   signInFailure,
-  type AccountFamily,
+  type SignInFamily,
   type AccountRowWire,
   type AccountRunParams,
   type AccountRunResult,
@@ -32,7 +32,7 @@ export type AccountSignInTransport = {
   run(params: AccountRunParams): Promise<AccountRunResult>;
   /** A host that answers a start without a sign-in (and without `terminal`): the page's older
    * (terminal) sign-in, when the start brought no fallback of its own. */
-  fallback?(family: AccountFamily, account: string | null): void;
+  fallback?(family: SignInFamily, account: string | null): void;
 };
 
 export type AccountSignInController = {
@@ -44,7 +44,7 @@ export type AccountSignInController = {
    * terminal sign-in, for a host that answers it without a sign-in; it stays with this start only.
    * A start while one for the same account (or the same family's new account) is starting or
    * waiting does nothing; a start for another one cancels the first. */
-  start(family: AccountFamily, account: string | null, name?: string, fallback?: () => void, flow?: SignInFlow): void;
+  start(family: SignInFamily, account: string | null, name?: string, fallback?: () => void, flow?: SignInFlow): void;
   cancel(): void;
   gesture(action: string, account: AccountRowWire): void;
   /** The card's gestures for `running`. */
@@ -60,7 +60,7 @@ type Running = ActiveSignIn & {
 };
 
 /** The start in flight or the sign-in waiting: what a second click on the same row finds. */
-type Target = { family: AccountFamily; account: string | null };
+type Target = { family: SignInFamily; account: string | null };
 
 export function useAccountSignIn(transport: AccountSignInTransport): AccountSignInController {
   const [running, setRunning] = useState<Running | null>(null);
@@ -96,7 +96,7 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
 
   const failed = useCallback(
     (
-      family: AccountFamily,
+      family: SignInFamily,
       account: string | null,
       reply: AccountRunResult,
       kept: Pick<Running, "name" | "fallback" | "flow">,
@@ -140,7 +140,7 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
   );
 
   const start = useCallback(
-    async (family: AccountFamily, account: string | null, name?: string, fallback?: () => void, flow?: SignInFlow) => {
+    async (family: SignInFamily, account: string | null, name?: string, fallback?: () => void, flow?: SignInFlow) => {
       const same = target.current;
       if (same && same.family === family && same.account === account) return;
       clearTimer();

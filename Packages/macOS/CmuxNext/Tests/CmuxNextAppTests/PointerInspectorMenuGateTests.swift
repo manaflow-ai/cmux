@@ -18,7 +18,10 @@ import Testing
         }
     }
 
-    private func rows(for context: ActionMenuContext, inspector on: Bool?) -> [String] {
+    private func rows(for context: ActionMenuContext, inspector on: Bool?, inMenus: Bool = true) -> [String] {
+        let wasInMenus = DesignSettings.shared.pointAtElementInMenus
+        DesignSettings.shared.pointAtElementInMenus = inMenus
+        defer { DesignSettings.shared.pointAtElementInMenus = wasInMenus }
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register([AgentPaneTunables.pointerInspector.descriptor])
         TunableStore.shared.set(AgentPaneTunables.pointerInspector.key, on.map(TunableValue.bool))
@@ -43,6 +46,14 @@ import Testing
         for on in [nil, true, false] as [Bool?] {
             #expect(!rows(for: .agentChat, inspector: on).contains(Self.inspector.rawValue))
         }
+    }
+
+    /// Leo 2026-12-10: "flag the point at element in context menus as a dev feature and have it normally off".
+    /// Off (the default), a pane's menu has no Point at Element…; Settings > Developer's switch brings it back.
+    @Test func aPaneMenuOffersPointAtElementOnlyWithTheDeveloperSwitch() {
+        #expect(!rows(for: .pane, inspector: true, inMenus: false).contains(Self.inspector.rawValue))
+        #expect(rows(for: .pane, inspector: true, inMenus: true).contains(Self.inspector.rawValue))
+        #expect(!rows(for: .pane, inspector: false, inMenus: true).contains(Self.inspector.rawValue))
     }
 
     @Test func theNewTabMenuNeverOffersInspectElement() {

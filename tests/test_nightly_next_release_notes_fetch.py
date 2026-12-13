@@ -34,7 +34,11 @@ def git(cwd, *args):
 
 
 def job_block(name):
-    text = WORKFLOW.read_text()
+    # The workflow with its moved step scripts put back inline (sign-release-notes runs the span fetch from
+    # scripts/ci/nightly-steps/inline-34-fetch-the-commits-since-the-ne.sh).
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from nightly_workflow_text import nightly_text
+    text = nightly_text()
     match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", text, re.MULTILINE | re.DOTALL)
     assert match, f"nightly.yml has no {name} job"
     return match.group(1)

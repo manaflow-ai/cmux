@@ -49,6 +49,36 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+/// How long a segment whose archive failed is left out of later passes: one bad segment (a
+/// line no archive takes, a file no longer owner-only) holds back none of the newer ones, and is
+/// not read again on every pass.
+const SKIP_FAILED_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// The segments whose archive failed, by chat folder, and when ([`SKIP_FAILED_FOR`]).
+static FAILED: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<PathBuf, HashMap<u32, std::time::Instant>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The segments of `session` a pass leaves out now; forgets the ones past their wait.
+fn failed_lately(session: &Path) -> std::collections::HashSet<u32> {
+    let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    failed.retain(|_, segments| {
+        segments.retain(|_, at| at.elapsed() < SKIP_FAILED_FOR);
+        !segments.is_empty()
+    });
+    failed.get(session).map(|s| s.keys().copied().collect()).unwrap_or_default()
+}
+
+/// An archive failure that is not its segment's own (a full disk, a failed sync): every other
+/// segment would fail the same way, so the pass stops and the next one tries them all again.
+fn fails_every_segment(e: &anyhow::Error) -> bool {
+    e.is::<SyncFailed>()
+        || e.chain().any(|c| {
+            c.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull)
+        })
+}
+
 /// The folder beside `events/` that holds the archives.
 pub(crate) const COLD_DIR: &str = "cold-segments";
 /// An index's name after its segment's index (`NNNNNN.cold.idx`, in `events/`).
@@ -315,6 +345,19 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// A segment's archive that did not decode back to the segment (`write_archive`): that segment
+/// stays plain, and the move goes on to the chat's next one (`stage_cold_segments`).
+#[derive(Debug)]
+pub(crate) struct ReadBack;
+
+impl std::fmt::Display for ReadBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the archive does not decode back to the segment")
+    }
+}
+
+impl std::error::Error for ReadBack {}
+
 /// An injected crash ([`Step`]).
 #[derive(Debug)]
 pub(crate) struct Crash;
@@ -487,6 +530,18 @@ fn write_archive(
                 break;
             }
             hash.update(&line);
+            anyhow::ensure!(
+                line.len() as u64 <= segment_file::LINE_MAX,
+                "{} holds a {}-byte line, past the {} a cold segment takes",
+                src.display(),
+                line.len(),
+                segment_file::LINE_MAX
+            );
+            // A line that would carry the chunk past `CHUNK_RAW` starts the next one, so a long
+            // line is a chunk on its own and every chunk's first seq is a line's.
+            if !chunk.is_empty() && chunk.len() + line.len() > CHUNK_RAW {
+                flush(&mut chunk, &mut first, &mut out)?;
+            }
             if first.is_none() {
                 first = record_seq(&line);
             }
@@ -535,6 +590,7 @@ fn write_archive(
         }
         // Every chunk decoded back from the disk and checked before anything is in place.
         archive_holds(&tmp, &doc)
+            .context(ReadBack)
             .with_context(|| format!("the archive of {} does not read back", src.display()))?;
         let synced = crate::config::private_state_file(&tmp)?;
         synced.sync_all().map_err(SyncFailed)?;
@@ -638,36 +694,70 @@ impl LocalStore {
             return Ok(None);
         }
         let newest = segments.last().map_or(0, |(i, _)| *i);
-        let mut todo = segments
+        let session = self.dir(id);
+        let failed = failed_lately(&session);
+        let todo = segments
             .into_iter()
-            .filter(|(i, path)| (*i > 0 || history_goes_cold()) && *i < newest && !is_cold(path))
+            .filter(|(i, path)| {
+                (*i > 0 || history_goes_cold())
+                    && *i < newest
+                    && !is_cold(path)
+                    && !failed.contains(i)
+            })
             .collect::<Vec<_>>();
         if todo.is_empty() {
             return Ok(None);
         }
-        let more = todo.len() > max;
-        todo.truncate(max);
-        let session = self.dir(id);
         crate::config::private_state_dir(&session.join(COLD_DIR))?;
         let mut staged = StagedColdSegments {
             session: session.clone(),
             segments: Vec::new(),
-            more,
+            more: false,
             lsn: None,
             crashed: false,
         };
-        for (index, src) in todo {
+        let mut skipped = None;
+        let mut todo = todo.into_iter();
+        for (index, src) in todo.by_ref() {
             let dst = zst_path(&session, index);
-            let (tmp, doc, len, file) = match write_archive(&src, &dst, level, &self.cold_tag) {
-                Ok(written) => written,
-                Err(e) => {
+            match write_archive(&src, &dst, level, &self.cold_tag) {
+                Ok((tmp, doc, len, file)) => {
+                    staged.segments.push(StagedSegment {
+                        index,
+                        src,
+                        len,
+                        file,
+                        doc,
+                        tmp: Some(tmp),
+                    });
+                    if staged.segments.len() >= max {
+                        break;
+                    }
+                }
+                Err(e) if e.is::<Crash>() || fails_every_segment(&e) => {
                     staged.crashed = e.is::<Crash>();
                     return Err(e);
                 }
-            };
-            staged.segments.push(StagedSegment { index, src, len, file, doc, tmp: Some(tmp) });
+                // This segment's own failure: it stays hot, as it is, and the newer ones go on.
+                Err(e) => {
+                    tracing::warn!(segment = %src.display(), "cold segments: left hot: {e:#}");
+                    FAILED
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .entry(session.clone())
+                        .or_default()
+                        .insert(index, std::time::Instant::now());
+                    skipped = Some(e);
+                }
+            }
         }
-        Ok(Some(staged))
+        staged.more = todo.len() > 0;
+        match skipped {
+            // Every segment it tried failed: the last failure, as a pass that moved none.
+            Some(e) if staged.segments.is_empty() => Err(e),
+            _ if staged.segments.is_empty() => Ok(None),
+            _ => Ok(Some(staged)),
+        }
     }
 
     /// Puts staged archives in place (module docs, steps 2-4), each segment its own commit, oldest

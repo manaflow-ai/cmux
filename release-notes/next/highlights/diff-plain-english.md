@@ -1,6 +1,6 @@
 title: Read a diff as plain sentences
 category: new
-docs: https://cmux.com/docs/next/agents
+docs: https://cmux.com/next/docs/agents
 gallery: pages.diff/plain-english
 
 The book button in the diff toolbar shows each change as one sentence, with its code folded

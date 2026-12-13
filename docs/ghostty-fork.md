@@ -47,6 +47,11 @@ When we change the fork, update this document and the parent submodule SHA.
   (`ghostty_surface_restore_snapshot_local_history`), so a surface that disagrees gets the daemon's rows. The
   column reflow runs before the row change, so a column change in the same resize that adds blank rows below the
   text pulls nothing.
+- A second copy of the rule: the phone's terminal projection computes the rows a resize keeps itself
+  (`cmux-tui/crates/cmux-terminal-projection/src/resize_rows.rs`, `Shape::rows_changed`), and its parity test
+  compares that with a real resize (`cargo test -p cmux-terminal-projection --test parity`). A change of the rule
+  changes both. A pull request does not run that test (`cmux-next terminal suites` runs on the push to
+  `feat-cmux-next`), so run it before the merge of a pin move.
 - Conflict notes: `src/terminal/PageList.zig` (`resizeWithoutReflow` rows `.lt` and `.gt`, where `pull` is now a
   row count and not a flag; `frameBlankRowsBelow` and `frameRowsInHistory` before `trimTrailingBlankRows`), `src/terminal/Terminal.zig` (`resize`, `fullReset` keeps the flag), option 1029 in
   `src/terminal/c/terminal.zig` and `include/ghostty/vt/terminal.h`, `src/renderer/ReflowPreview.zig` (`snapshot`

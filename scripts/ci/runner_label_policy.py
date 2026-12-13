@@ -342,7 +342,7 @@ def nightly_runner_reason(label: str) -> str | None:
 
     nightly.yml's app build asks for this label together with
     CI_SEED_TRUSTED_POOL (`["<trusted pool>", "<this>"]`), so it lands only on
-    the one trusted runner both name (cmux15-glaeda): a runner's own
+    the one trusted runner both name (the signer Mac's first runner): a runner's own
     glaeda-runner-<name> label. A pull request runner's name label can match
     no runner here, since those runners never carry the trusted pool label.
     The shape also keeps the value safe inside the JSON runs-on array. Empty
