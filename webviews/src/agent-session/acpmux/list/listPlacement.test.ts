@@ -135,13 +135,12 @@ describe("scrollWarmWindow", () => {
     expect(next.last - initial.last).toBeLessThanOrEqual(3);
   });
 
-  test("seeds a bounded warm window before growing toward the full history trail", () => {
+  test("seeds only the bounded trail and lead window", () => {
     const initial = scrollWarmWindow(flat, 3000, 400);
     const seeded = rowsAcross(flat, 2600, 3800);
 
-    expect(initial.first).toBeGreaterThanOrEqual(seeded.first - 3);
-    expect(initial.last).toBeLessThanOrEqual(seeded.last + 3);
-    expect(initial.last - initial.first).toBeLessThanOrEqual(seeded.last - seeded.first + 6);
+    expect(initial).toEqual(seeded);
+    expect(initial.first).toBeGreaterThan(windowFor(flat, 3000, 400).first);
   });
 
   test("mounts nothing without rows or a viewport", () => {

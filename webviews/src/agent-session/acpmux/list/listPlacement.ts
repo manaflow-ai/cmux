@@ -160,9 +160,28 @@ export function scrollWarmWindow(
   delta = 0,
   mounted?: RowWindow,
 ): RowWindow {
-  const seed =
-    mounted ?? (geometry.count > 0 && height > 0 ? rowsAcross(geometry, top - height, top + 2 * height) : undefined);
-  return windowFor(geometry, top, height, seed, delta, 3);
+  if (geometry.count === 0 || height <= 0) {
+    return mounted && mounted.first === 0 && mounted.last === 0 ? mounted : { first: 0, last: 0 };
+  }
+  const lead = Math.min(LEAD_MAX * height, Math.abs(delta) * LEAD_EVENTS);
+  const above = height + (delta < 0 ? lead : 0);
+  const below = height + (delta > 0 ? lead : 0);
+  const want = rowsAcross(geometry, top - above, top + height + below);
+  if (!mounted) return want;
+
+  const must = rowsAcross(geometry, top - WINDOW_MUST * height, top + (1 + WINDOW_MUST) * height);
+  const had = {
+    first: Math.min(mounted.first, geometry.count),
+    last: Math.min(mounted.last, geometry.count),
+  };
+  const apart = had.last <= must.first || had.first >= must.last;
+  let first = apart ? must.first : Math.min(had.first, must.first);
+  let last = apart ? must.last : Math.max(had.last, must.last);
+  if (first > want.first) first = Math.max(want.first, first - 3);
+  if (last < want.last) last = Math.min(want.last, last + 3);
+  if (first < want.first) first = Math.min(want.first, first + 3);
+  if (last > want.last) last = Math.max(want.last, last - 3);
+  return mounted && mounted.first === first && mounted.last === last ? mounted : { first, last };
 }
 
 /**
