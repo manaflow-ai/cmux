@@ -72,6 +72,13 @@ import Testing
         return (LiveWorkspaceCreationBackend(sync: sync, link: controller, acpmux: hub), sync, hub)
     }
 
+    /// What the test heard from the hub and the chat's events.
+    @MainActor final class Heard {
+        var reported: [(String, Bool)] = []
+        var said: [String] = []
+        var loading: Bool?
+    }
+
     static func flat(_ event: AgentSessionEvent) -> [AgentSessionEvent] {
         if case .batch(let events) = event { return events.flatMap(flat) }
         return [event]
@@ -137,31 +144,30 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aTabOfAChatThatIsGoneStopsLoadingAndSaysSo() async throws {
         let seen = Seen()
         let (_, _, hub) = try await connected(seen)
-        var reported: [(String, Bool)] = []
-        hub.onChatGone = { id, nothingShown in reported.append((id, nothingShown)) }
+        let heard = Heard()
+        hub.onChatGone = { id, nothingShown in heard.reported.append((id, nothingShown)) }
         let summary = AgentSessionSummary(id: "s20", name: "A chat", harness: "claude", agentName: "Claude", cwd: "/x", workspaceTitle: "main",
                                           macName: "Studio", macID: "m")
         let source = hub.source(sessionID: "sess-gone", summary: summary)
-        var said: [String] = []
-        var loading: Bool?
+        let events = source.events()
         let reading = Task { @MainActor in
-            for await event in source.events() {
+            for await event in events {
                 for one in Self.flat(event) {
-                    if case .clientError(let message) = one { said.append(message) }
-                    if case .historyLoading(let on) = one { loading = on }
+                    if case .clientError(let message) = one { heard.said.append(message) }
+                    if case .historyLoading(let on) = one { heard.loading = on }
                 }
             }
         }
         defer { reading.cancel() }
-        await ReattachCatchUpLiveTests.waitUntil { !reported.isEmpty }
-        #expect(reported.map(\.0) == ["sess-gone"])
-        #expect(reported.first?.1 == true)
-        #expect(said.last == "This chat is no longer on Studio.")
-        #expect(loading == false, "the chat still says it is loading")
+        await ReattachCatchUpLiveTests.waitUntil { !heard.reported.isEmpty && heard.said.last != nil }
+        #expect(heard.reported.map(\.0) == ["sess-gone"])
+        #expect(heard.reported.first?.1 == true)
+        #expect(heard.said.last == "This chat is no longer on Studio.")
+        #expect(heard.loading == false, "the chat still says it is loading")
         // It stopped: no attach is asked for from here on, however long the tab stays.
         let attaches = seen.acpmuxCalls.filter { $0.0 == "_acpmux/attach" }.count
         try await Task.sleep(for: .seconds(2)) // test: two retry delays (250 ms, 500 ms) would have fired
         #expect(seen.acpmuxCalls.filter { $0.0 == "_acpmux/attach" }.count == attaches, "the tab kept asking for a chat that is gone")
-        #expect(reported.count == 1)
+        #expect(heard.reported.count == 1)
     }
 }
