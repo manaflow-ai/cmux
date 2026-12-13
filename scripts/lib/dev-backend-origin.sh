@@ -37,14 +37,11 @@ cmux_resolve_tagged_backend() {
     url="$("$checkout/scripts/dev-backend.sh" url --tag "$tag")" || return 1
   fi
   # The shared backend's Tailscale name is private: CMUX_DEV_BACKEND_TAILSCALE_HOST (set by cmuxterm-hq's
-  # dev environment) names it. Without it, the hq helper's own URL is trusted for its host.
+  # dev environment) names it. The helper's URL is data to validate against that trusted name.
   local host="${CMUX_DEV_BACKEND_TAILSCALE_HOST:-}"
   if [[ -z "$host" ]]; then
-    if [[ -n "${CMUX_DEV_BACKEND_URL:-}" ]]; then
-      echo 'CMUX_DEV_BACKEND_URL needs CMUX_DEV_BACKEND_TAILSCALE_HOST (the shared backend host name, from cmuxterm-hq).' >&2
-      return 1
-    fi
-    host="${url#https://}"; host="${host%%:*}"
+    echo 'Tagged development requires CMUX_DEV_BACKEND_TAILSCALE_HOST (the shared backend host name, from cmuxterm-hq).' >&2
+    return 1
   fi
   host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
   [[ "$host" =~ ^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$ ]] || {

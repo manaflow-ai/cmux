@@ -324,8 +324,16 @@ pub(crate) fn team_tailnet_suffix() -> Option<&'static str> {
     if cfg!(test) {
         return Some(".example.ts.net");
     }
-    option_env!("CMUX_TEAM_TAILNET_SUFFIX")
-        .filter(|suffix| suffix.starts_with('.') && suffix.ends_with(".ts.net") && suffix.len() > 7)
+    option_env!("CMUX_TEAM_TAILNET_SUFFIX").filter(|suffix| {
+        suffix.strip_prefix('.').and_then(|name| name.strip_suffix(".ts.net")).is_some_and(
+            |label| {
+                (1..=63).contains(&label.len())
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            },
+        )
+    })
 }
 
 /// The public suffix of a tag stack's origins (scripts/cmux-next/cloud-dev-stack/gateway).

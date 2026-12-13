@@ -59,10 +59,11 @@ pub mod harness {
     pub const TEAM_SUBROUTER_URLS: &[&str] = {
         const LOCAL: &str = "http://cmux-lawrences-mac-mini:31415";
         const IP: &str = "http://100.89.225.106:31415";
-        match option_env!("CMUX_TEAM_SUBROUTER_TAILNET_URL") {
-            Some(url) if !url.is_empty() => &[LOCAL, url, IP],
-            _ => &[LOCAL, IP],
-        }
+        const URL: &str = match option_env!("CMUX_TEAM_SUBROUTER_TAILNET_URL") {
+            Some(url) => url,
+            None => "",
+        };
+        if URL.is_empty() { &[LOCAL, IP] } else { &[LOCAL, URL, IP] }
     };
 
     /// An admitted harness: the profile a session asks for and what acpmux

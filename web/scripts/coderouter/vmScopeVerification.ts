@@ -8,9 +8,9 @@ export function vmScopeVerificationEnvironment(env: Record<string, string | unde
   }
   // The shared dev backend's names are private: CMUX_DEV_BACKEND_TAILSCALE_HOST (its MagicDNS name) and
   // CMUX_DEV_STACK_HOST (its SSH name) come from hq's dev environment.
-  const backendHost = env.CMUX_DEV_BACKEND_TAILSCALE_HOST;
-  const sshHost = env.CMUX_DEV_STACK_HOST;
-  if (!backendHost || !sshHost) {
+  const backendHost = env.CMUX_DEV_BACKEND_TAILSCALE_HOST?.trim().toLowerCase();
+  const sshHost = env.CMUX_DEV_STACK_HOST?.trim();
+  if (!backendHost || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(backendHost) || !sshHost) {
     throw new Error("VM scope verification requires CMUX_DEV_BACKEND_TAILSCALE_HOST and CMUX_DEV_STACK_HOST");
   }
   const url = new URL(env.CMUX_SCOPE_E2E_ORIGIN ?? "");
