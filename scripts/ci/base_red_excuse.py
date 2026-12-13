@@ -6153,6 +6153,29 @@ def pool_base_seen(repo: str, base: str, name: str, github, evidence: "Evidence 
 # its name, so every comparison path refused it, and cmux#52253 at 5f1fbbacaa51 (2026-11-24) was unlandable for a red
 # whose writer had already covered it. It is excused only on the proof of the cover: the fallback built the targets
 # in that run. A fallback that failed is its own red at the head and refuses on its own.
+# cmux-next/warm-compile: tip-compile-watch's advisory compile of a PR head merged onto feat-cmux-next (cmux-infra
+# tools/tip_compile_watch.py; Leo, 12-05: "i just dont necessarily want to gate"). Its `error` is "no verdict (the
+# warm lane could not build; not a compile error)": the warm lane's own trouble, which the watcher retries by itself.
+# On a PR into another branch, its merge onto feat-cmux-next says nothing about the change at all. Before: cmux#82598
+# at 249d1e57 (2026-12-13, into main) stopped red_not_excused on an `error` the watcher posted while the same head was
+# #82596 into feat-cmux-next ("does not merge onto feat-cmux-next ... conflict in .github/FUNDING.yml ..."). After:
+# both are ignored, named; a `failure` (a compile error) on a PR into feat-cmux-next is still the PR's own.
+WARM_COMPILE_STATUS = "cmux-next/warm-compile"
+WARM_COMPILE_BRANCH = "feat-cmux-next"
+
+
+def warm_compile_ignored(sha: str, name: str, base: str, status: dict) -> str | None:
+    """The `ignored` line for a warm-compile status that is no verdict on the change at SHA, else None."""
+    state, description = status.get("state"), status.get("description") or "no description"
+    if base != WARM_COMPILE_BRANCH:
+        return (f"ignored '{name}': {state} ({description[:120]}) compiles the head merged onto {WARM_COMPILE_BRANCH}, "
+                f"and this pull request is into {base}: no verdict on its change at {sha[:12]}")
+    if state == "error":
+        return (f"ignored '{name}': {state} ({description[:120]}) at {sha[:12]} is the warm lane's, not the change's: "
+                "an advisory compile with no verdict, which tip-compile-watch retries by itself")
+    return None
+
+
 LINUX_CROSS_STATUS = "cmux-tui/linux-cross"
 LINUX_CROSS_COVERED = re.compile(r"^linux-cross: failed at .+, covered by macOS fallback$")
 LINUX_CROSS_FALLBACK = "build-darwin-fallback / build "
@@ -6240,6 +6263,8 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
     if (pool := pool_status_refusal(sha, name, status)) is not None:
         raise pool_status_refusal(sha, name, status, pool_base_seen(repo, base, name, github, evidence)) if base else pool
     state, job_name = status.get("state"), name.removesuffix(SAME_TREE_SUFFIX)
+    if name == WARM_COMPILE_STATUS and base and (line := warm_compile_ignored(sha, name, base, status)) is not None:
+        return line
     if state == "pending":
         raise Refused(f"'{name}': its status is still pending on {sha}")
     if name == FAST_GATES_STATUS and state == "success" and base:

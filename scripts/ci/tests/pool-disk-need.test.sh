@@ -12,6 +12,8 @@
 # - enough free: exit 0, the hook never runs; short and the hook frees enough: exit 0;
 # - still short: an ::error:: titled pool-disk-short naming "No space left on device", exit 75;
 # - no object, or not a pool VM: exit 0 unchecked; a declared need already larger is kept.
+# R2 reservations are charged to the filesystems used by TMPDIR and GITHUB_WORKSPACE, rather than root;
+# a roomy root cannot hide an exhausted archive filesystem, and cleanup is checked again on every filesystem.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
@@ -21,8 +23,17 @@ script="$ROOT/scripts/ci/pool-disk-need.sh"
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/df" <<EOF
 #!/usr/bin/env bash
+if [[ "\$*" == -P\ * ]]; then
+  case "\$*" in
+    *fake-runner-temp*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nrunner-temp 1 1 1 1%% /runner-temp\n'; exit 0 ;;
+    *fake-workspace*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nworkspace 1 1 1 1%% /workspace\n'; exit 0 ;;
+    *) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nroot 1 1 1 1%% /\n'; exit 0 ;;
+  esac
+fi
 case "\$*" in
   *--output=iavail*fake-compiler-temp*) printf 'IAvail\\n0\\n'; exit 0 ;;
+  *--output=avail*fake-runner-temp*) printf 'Avail\\n%s\\n' "\$(cat "$TMP/runner-temp-free" 2>/dev/null || cat "$TMP/free")"; exit 0 ;;
+  *--output=avail*fake-workspace*) printf 'Avail\\n%s\\n' "\$(cat "$TMP/workspace-free" 2>/dev/null || printf 12884901888)"; exit 0 ;;
   *--output=iavail*) printf 'IAvail\\n100\\n'; exit 0 ;;
   *fake-workspace*) printf 'Avail\\n12884901888\\n'; exit 0 ;;
 esac
@@ -32,6 +43,8 @@ cat > "$TMP/hook" <<EOF
 #!/usr/bin/env bash
 printf '%s %s %s %s\n' "\$1" "\$CMUX_DISK_JOB_BYTES" "\$CMUX_DISK_FLOOR_BYTES" "\$CMUX_DISK_START_WAIT" > "$TMP/called"
 [ ! -f "$TMP/freed" ] || cp "$TMP/freed" "$TMP/free"
+[ ! -f "$TMP/freed-runner-temp" ] || cp "$TMP/freed-runner-temp" "$TMP/runner-temp-free"
+[ ! -f "$TMP/freed-workspace" ] || cp "$TMP/freed-workspace" "$TMP/workspace-free"
 EOF
 chmod +x "$TMP/bin/df" "$TMP/hook"
 G=$((1 << 30))
@@ -123,6 +136,36 @@ echo $((17 * G)) > "$TMP/free"; echo $((40 * G)) > "$TMP/freed"
 r2run "$TMP/hook" 4 ws-new base- ws-
 [[ "$(cat "$TMP/status")" == 0 ]] || fail "r2 freed: exit $(cat "$TMP/status"): $(cat "$TMP/log")"
 grep -q '17.0 -> 40.0 GiB free.*need 24 GiB: ok' "$TMP/log" || fail "r2 freed: $(cat "$TMP/log")"
+
+mkdir -p "$TMP/fake-runner-temp" "$TMP/fake-workspace"
+r2run_split() { # <hook path> <args...>; R2 archive and extraction use different filesystems
+  rm -f "$TMP/called"; : > "$TMP/summary"
+  set +e
+  PATH="$TMP/bin:$PATH" TMPDIR="$TMP/fake-runner-temp" GITHUB_WORKSPACE="$TMP/fake-workspace" \
+    CMUX_JOB_NEED_FILE="$TMP/need" CMUX_DISK_FLOOR_HOOK="$1" GITHUB_STEP_SUMMARY="$TMP/summary" \
+    CI_CACHE_R2_PUBLIC_URL=https://r2.test RUNNER_OS=Linux RUNNER_ARCH=X64 bash "$script" --r2 "${@:2}" > "$TMP/log" 2>&1
+  echo $? > "$TMP/status"
+  set -e
+}
+# A roomy root and workspace do not mask a runner-temp filesystem that cannot hold the downloaded archive.
+echo $((149 * G)) > "$TMP/free"
+echo $((2 * G)) > "$TMP/runner-temp-free"
+echo $((25 * G)) > "$TMP/workspace-free"
+rm -f "$TMP/freed" "$TMP/freed-runner-temp" "$TMP/freed-workspace"
+r2run_split "$TMP/hook" 4 ws-new base- ws-
+[[ "$(cat "$TMP/status")" == 75 ]] || fail "r2 runner temp short: exit $(cat "$TMP/status"): $(cat "$TMP/log")"
+grep -q '149.0 -> 149.0 GiB free.*need 24 GiB' "$TMP/log" || fail "r2 runner temp short root: $(cat "$TMP/log")"
+grep -q 'R2 archive filesystem has 2.0 GiB free; restore needs 5.0 GiB' "$TMP/log" || fail "r2 runner temp short detail: $(cat "$TMP/log")"
+[[ -e "$TMP/called" ]] || fail "r2 runner temp short: cleanup never ran"
+
+# Cleanup can recover the archive filesystem even while the root was already roomy; the post-clean check sees it.
+echo $((2 * G)) > "$TMP/runner-temp-free"
+echo $((8 * G)) > "$TMP/freed-runner-temp"
+echo $((25 * G)) > "$TMP/workspace-free"
+r2run_split "$TMP/hook" 4 ws-new base- ws-
+[[ "$(cat "$TMP/status")" == 0 ]] || fail "r2 runner temp recovered: exit $(cat "$TMP/status"): $(cat "$TMP/log")"
+grep -q 'R2 archive filesystem has 8.0 GiB free; restore needs 5.0 GiB' "$TMP/log" || fail "r2 runner temp recovered: $(cat "$TMP/log")"
+grep -q '149.0 -> 149.0 GiB free.*need 24 GiB: ok' "$TMP/log" || fail "r2 runner temp recovered root: $(cat "$TMP/log")"
 
 echo 1000000000 > "$TMP/r2/objects/ws-new.tar.zst"; echo $((30 * G)) > "$TMP/free"; echo $((45 * G)) > "$TMP/need"
 r2run "$TMP/hook" 4 ws-new ws-

@@ -97,8 +97,71 @@ hook="${CMUX_DISK_FLOOR_HOOK:-/opt/cmux-disk-floor.sh}"
 disk="${CMUX_DISK_PATH:-/}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
-avail() { df -B1 --output=avail "$disk" 2>/dev/null | tail -n 1 | tr -d ' '; }
+avail_for() { df -B1 --output=avail "$1" 2>/dev/null | tail -n 1 | tr -d ' '; }
+avail() { avail_for "$disk"; }
 gib() { awk -v b="$1" 'BEGIN {printf "%.1f", b / 1073741824}'; }
+
+# r2-cache.sh downloads its archive under TMPDIR and stages the unpack beside the restore directory. A
+# runner can have a roomy root filesystem while either of those paths is a small or exhausted mount. Group
+# both reservations by the filesystem reported for the actual path so one filesystem is not charged twice
+# and a different filesystem cannot hide its own shortfall.
+filesystem_for() {
+  local path="$1" source
+  while :; do
+    source="$(df -P "$path" 2>/dev/null | awk 'NR == 2 {print $1}')"
+    [[ -n "$source" ]] && { printf '%s\n' "$source"; return 0; }
+    [[ "$path" == / ]] && break
+    path="${path%/*}"
+    [[ -n "$path" ]] || path=/
+  done
+  printf '%s\n' "$1"
+}
+
+declare -a r2_group_labels=() r2_group_paths=() r2_group_needs=() r2_group_free=() r2_group_sources=()
+r2_short=0
+r2_short_detail=""
+
+r2_add_group() {
+  local label="$1" path="$2" required="$3" source i bytes
+  bytes="$(avail_for "$path")"
+  [[ "$bytes" =~ ^[0-9]+$ ]] || return 0
+  source="$(filesystem_for "$path")"
+  for i in "${!r2_group_sources[@]}"; do
+    if [[ "${r2_group_sources[$i]}" == "$source" ]]; then
+      r2_group_labels[$i]="${r2_group_labels[$i]} + $label"
+      r2_group_paths[$i]="${r2_group_paths[$i]}|$path"
+      r2_group_needs[$i]=$((r2_group_needs[i] + required))
+      return 0
+    fi
+  done
+  r2_group_sources+=("$source")
+  r2_group_labels+=("$label")
+  r2_group_paths+=("$path")
+  r2_group_needs+=("$required")
+  r2_group_free+=("$bytes")
+}
+
+r2_check_groups() {
+  local i path bytes required label
+  r2_short=0
+  r2_short_detail=""
+  for i in "${!r2_group_sources[@]}"; do
+    path="${r2_group_paths[$i]%%|*}"
+    bytes="$(avail_for "$path")"
+    required="${r2_group_needs[$i]}"
+    label="${r2_group_labels[$i]}"
+    if [[ "$bytes" =~ ^[0-9]+$ ]]; then
+      r2_group_free[$i]="$bytes"
+      echo "pool disk: R2 $label filesystem has $(gib "$bytes") GiB free; restore needs $(gib "$required") GiB"
+      if ((bytes < required)); then
+        r2_short=1
+        r2_short_detail+="; R2 $label has $(gib "$bytes") GiB free, needs $(gib "$required") GiB"
+      fi
+    else
+      echo "pool disk: R2 $label filesystem space unreadable; not checked"
+    fi
+  done
+}
 
 # Report the filesystems the job writes, not just the host reclamation target.
 # These readings are advisory: df can still report backing space, not a slot quota.
@@ -140,11 +203,32 @@ else
   echo "pool disk: could not declare ${need_gib} GiB ($need_file not writable); the guard charges this job 17 GiB"
 fi
 if ((free >= need)); then
-  echo "pool disk: $(gib "$free") GiB free on $disk, this leg needs ${need_gib} GiB: ok"
-  echo "pool disk: $(gib "$free") GiB free, need ${need_gib} GiB, ok" >> "$summary"
-  exit 0
+  if (( !r2 )); then
+    echo "pool disk: $(gib "$free") GiB free on $disk, this leg needs ${need_gib} GiB: ok"
+    echo "pool disk: $(gib "$free") GiB free, need ${need_gib} GiB, ok" >> "$summary"
+    exit 0
+  fi
 fi
-echo "pool disk: $(gib "$free") GiB free on $disk, under this leg's ${need_gib} GiB; cleaning in line ($hook)"
+
+if ((r2)); then
+  # r2-cache.sh holds the downloaded archive and the extracted staging tree at the same time. The archive
+  # reservation belongs on TMPDIR's filesystem; extraction gets the expansion plus headroom. An explicit
+  # restore directory is available to callers whose cache is not under GITHUB_WORKSPACE.
+  r2_archive_path="${TMPDIR:-/tmp}"
+  r2_extract_path="${CMUX_R2_RESTORE_DIR:-${GITHUB_WORKSPACE:-$PWD}}"
+  r2_add_group archive "$r2_archive_path" "$archive"
+  r2_add_group extraction "$r2_extract_path" "$((archive * expansion + (headroom_gib << 30)))"
+  r2_check_groups
+  if (( !r2_short )); then
+    line="pool disk: $(gib "$free") -> $(gib "$free") GiB free, need ${need_gib} GiB"
+    echo "$line: ok"
+    echo "$line, ok" >> "$summary"
+    exit 0
+  fi
+  echo "pool disk: R2 restore filesystems are short for this leg; cleaning in line ($hook)"
+else
+  echo "pool disk: $(gib "$free") GiB free on $disk, under this leg's ${need_gib} GiB; cleaning in line ($hook)"
+fi
 t0=$SECONDS
 wait_s="${CMUX_DISK_START_WAIT:-180}"
 [[ "$wait_s" =~ ^[0-9]+$ ]] || wait_s=180
@@ -153,11 +237,14 @@ CMUX_DISK_JOB_BYTES="$need" CMUX_DISK_FLOOR_BYTES="$need" CMUX_DISK_START_WAIT="
 after="$(avail)"
 [[ "$after" =~ ^[0-9]+$ ]] || after=0
 line="pool disk: $(gib "$free") -> $(gib "$after") GiB free in $((SECONDS - t0)) s, need ${need_gib} GiB"
-if ((after >= need)); then
+if ((r2)); then
+  r2_check_groups
+fi
+if { (( !r2 )) && ((after >= need)); } || { ((r2)) && (( !r2_short )); }; then
   echo "$line: ok"
   echo "$line, ok" >> "$summary"
 elif ((r2)); then
-  echo "::error title=pool-disk-short::cmux-runner-pool: $(hostname -s 2>/dev/null) $line for $archive_key; its restore would die \"No space left on device\": ending this job as the VM's failure, not the commit's, to run again on a VM with room (scripts/ci/pool-disk-need.sh --r2)"
+  echo "::error title=pool-disk-short::cmux-runner-pool: $(hostname -s 2>/dev/null) $line for $archive_key${r2_short_detail}; its restore would die \"No space left on device\": ending this job as the VM's failure, not the commit's, to run again on a VM with room (scripts/ci/pool-disk-need.sh --r2)"
   echo "$line, short: ended as the VM's failure" >> "$summary"
   exit 75
 else

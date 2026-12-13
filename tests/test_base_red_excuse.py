@@ -3603,6 +3603,35 @@ class StatusOnlyChecks(unittest.TestCase):
         self.assertNotIn("which tested", why)
         self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
 
+    def test_a_warm_compile_with_no_verdict_is_the_lanes_not_the_changes(self):
+        """cmux#82598 at 249d1e57 (2026-12-13): tip-compile-watch posted `cmux-next/warm-compile` error "no verdict
+        (the warm lane could not build; not a compile error)" and the land stopped red_not_excused. Before: refused.
+        After: ignored, named, on a PR into feat-cmux-next (an advisory compile the watcher retries) and on one into
+        main (a merge onto feat-cmux-next is no verdict on it at all); a compile failure into feat-cmux-next stays
+        refused."""
+        self.status = {"context": excuse.WARM_COMPILE_STATUS, "state": "error", "target_url": "",
+                       "description": "no verdict (the warm lane could not build; not a compile error)"}
+        for base in ("feat-cmux-next", "main"):
+            with self.subTest(base=base):
+                excused = excuse.judge(REPO, base, HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
+                self.assertTrue([line for line in excused
+                                 if line.startswith(f"ignored '{excuse.WARM_COMPILE_STATUS}'")], excused)
+        self.status = dict(self.status, state="failure",
+                           description="compile failed merged onto the tip: Foo.swift:1: error: x")
+        excused = excuse.judge(REPO, "main", HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
+        self.assertTrue([line for line in excused if line.startswith(f"ignored '{excuse.WARM_COMPILE_STATUS}'")])
+        original = self.gh.json
+
+        def json(route, *, paginate=False):
+            if "/commits?sha=feat-cmux-next&" in route:
+                self.gh.routes.append(route)
+                return []
+            return original(route, paginate=paginate)
+
+        self.gh.json = json
+        with self.assertRaises(excuse.Refused):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[excuse.WARM_COMPILE_STATUS])
+
     def test_a_status_whose_run_has_no_such_job_is_refused_with_its_description(self):
         # same-tree-cmux-tui posts a failure when the tree is unavailable: no daemon tests ran.
         self.gh.jobs.pop(1)
