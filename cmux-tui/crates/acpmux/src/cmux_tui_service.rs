@@ -351,6 +351,13 @@ pub(crate) async fn serve_pipe<R, W>(
             RpcError::new(-32000, message).with_data(json!({"reason": refusal.get("reason")}))
         };
         let (service, held) = pipe_service(&params, port, &early);
+        // A spare (`cmux_tui_service_spare.rs`): a held pipe to this port already past its OPEN,
+        // ANSWER and resume handshake, the far service's first bytes read. No round trip here.
+        let spares = held && spare::serves(port);
+        if spares && let Some(claimed) = spare::spares().take(&daemon, port).await {
+            want_spare(&carrier, &daemon, port);
+            return Ok(Dialed::Spare(claimed));
+        }
         let dialed = carrier.dial_service_early(&daemon, service, &early).await;
         let (circuit, report, held) = match dialed {
             Ok((circuit, report)) => (circuit, report, held),
@@ -363,11 +370,29 @@ pub(crate) async fn serve_pipe<R, W>(
             }
             Err(e) => return Err(refused(e)),
         };
-        Ok((circuit, report, held.then(|| (carrier.clone(), daemon, port))))
+        if held && spares {
+            want_spare(&carrier, &daemon, port);
+        }
+        Ok(Dialed::Circuit(circuit, report, held.then(|| (carrier.clone(), daemon, port))))
     }
     .await;
     let (mut circuit, report, held) = match dialed {
-        Ok(circuit) => circuit,
+        Ok(Dialed::Circuit(circuit, report, held)) => (circuit, report, held),
+        Ok(Dialed::Spare(claimed)) => {
+            let reply = Message::ok(
+                id,
+                json!({"via": claimed.via, "dial": spare::dial_json(&claimed.via)}),
+            );
+            if writer.write_all(reply.to_line().as_bytes()).await.is_err()
+                || writer.write_all(&claimed.first).await.is_err()
+            {
+                return;
+            }
+            let mut local = tokio::io::join(reader, writer);
+            let mut io = claimed.io;
+            let _ = tokio::io::copy_bidirectional(&mut local, &mut io).await;
+            return;
+        }
         Err(error) => {
             let _ = writer.write_all(Message::err(id, error).to_line().as_bytes()).await;
             let _ = writer.shutdown().await;
@@ -395,6 +420,45 @@ pub(crate) async fn serve_pipe<R, W>(
         tracing::info!(port, "remote.pipe: a held pipe ended: {why}");
     }
 }
+
+/// What a `remote.pipe` dial got: a circuit (and, for a held pipe, what redials it), or a spare.
+enum Dialed {
+    Circuit(
+        crate::hub_carrier::HubStream,
+        crate::hub_carrier::DialReport,
+        Option<(Arc<crate::hub_carrier::HubCarrier>, String, u16)>,
+    ),
+    Spare(spare::Claimed),
+}
+
+/// Keep a spare held pipe open to `daemon`'s `port` for the next dial, while `carrier` holds
+/// the circuit to it.
+fn want_spare(carrier: &Arc<crate::hub_carrier::HubCarrier>, daemon: &str, port: u16) {
+    let service = CircuitService::CmuxTuiResume { port };
+    let lane = crate::hub_carrier::CircuitLane::of(service);
+    let make = {
+        let (carrier, daemon) = (carrier.clone(), daemon.to_owned());
+        move || {
+            let (carrier, daemon) = (carrier.clone(), daemon.clone());
+            async move {
+                let (first, report) = carrier.dial_service_early(&daemon, service, &[]).await?;
+                let redial = move || {
+                    let (carrier, daemon) = (carrier.clone(), daemon.clone());
+                    async move { carrier.dial_service(&daemon, service).await }
+                };
+                Ok(spare::Spare::start(first, redial, report.via.name().to_owned()))
+            }
+        }
+    };
+    let held = {
+        let (carrier, daemon) = (Arc::downgrade(carrier), daemon.to_owned());
+        move || carrier.upgrade().is_some_and(|carrier| carrier.holds_circuit(&daemon, lane))
+    };
+    spare::spares().want(daemon, port, make, held);
+}
+
+#[path = "cmux_tui_service_spare.rs"]
+pub(crate) mod spare;
 
 /// How long a pipe's declared early bytes may take to arrive after its request line.
 const EARLY_READ_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
