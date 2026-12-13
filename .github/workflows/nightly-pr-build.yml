@@ -393,13 +393,6 @@ jobs:
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
-      - name: Use the merge ref's Nightly driver for the source checkout
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-        env:
-          RECIPE_SHA: ${{ github.sha }}
-        run: |
-          git -c protocol.version=2 fetch --no-recurse-submodules --no-tags --depth=1 --filter=blob:none origin "$RECIPE_SHA"
-          git checkout "$RECIPE_SHA" -- scripts/ci/nightly_pr_build.py
       - name: Install Linux build dependencies
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
