@@ -67,7 +67,7 @@ import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
-import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
+import { isThought, isQuietThought, thoughtDuration, hasThoughtHeading } from "./thoughts";
 import { SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
