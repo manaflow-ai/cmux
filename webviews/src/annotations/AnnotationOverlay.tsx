@@ -12,6 +12,7 @@ import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
 import { Icon } from "../agent-session/acpmux/icons/Icon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
+import { MAX_ANNOTATION_ATTACHMENTS } from "./attachmentLimits";
 import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
 import "./annotations.css";
@@ -1049,10 +1050,10 @@ const AttachmentRow = memo(function AttachmentRow({
   removeRef.current = remove;
   return (
     <div className="cv-annotation-editor__files">
-      {files.map((file) => (
+      {files.slice(0, MAX_ANNOTATION_ATTACHMENTS).map((file) => (
         <AttachmentChip key={file.id} file={file} removeLabel={removeLabel} remove={() => removeRef.current(file.id)} />
       ))}
-      {Array.from({ length: Math.min(reading, 10) }, (_, index) => (
+      {Array.from({ length: Math.min(reading, MAX_ANNOTATION_ATTACHMENTS) }, (_, index) => (
         <span key={`reading-${index}`} className="cv-annotation-editor__file" data-reading="" aria-busy="true" />
       ))}
       {note ? <span className="cv-annotation-editor__file-note">{note}</span> : null}

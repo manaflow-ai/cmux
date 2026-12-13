@@ -8,7 +8,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { AnnotationChip, annotationChipLabel, annotationListPlacement } from "./AnnotationChip";
+import { AnnotationChip } from "./AnnotationChip";
+import { annotationChipLabel, annotationListPlacement } from "./annotationChipLayout";
 import { AnnotationRef } from "./AnnotationRef";
 import {
   annotationNumberRuns,

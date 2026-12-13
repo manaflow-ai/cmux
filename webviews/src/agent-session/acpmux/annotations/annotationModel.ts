@@ -10,6 +10,7 @@
 // l10n-allow-file: the prompt block is text for the agent, not the person, so it is not localized.
 import { useSyncExternalStore } from "react";
 import type { PasteRange } from "../conversation/promptCollapse";
+import { MAX_ANNOTATION_ATTACHMENTS } from "../../../annotations/attachmentLimits";
 import type { ComposerAttachment } from "../attachments";
 
 /** Where an annotation's text is: a reply row (`data-row-id`) and character offsets in its text. */
@@ -56,8 +57,7 @@ export type AnnotationAttachment = Pick<ComposerAttachment, "id" | "name" | "mim
   kind: "image" | "document" | "text";
 };
 
-/** The most files one annotation carries. */
-export const MAX_ANNOTATION_ATTACHMENTS = 10;
+export { MAX_ANNOTATION_ATTACHMENTS };
 /** The most characters (base64 bytes and text) a chat's annotations' files carry together: 20 MiB, so
  *  a message with all of them stays under acpmux's 31 MiB bound (attachments.ts MAX_DOCUMENT_BYTES)
  *  with room for the composer's own files. A 10 MB PDF (13.4 MiB of base64) fits. */

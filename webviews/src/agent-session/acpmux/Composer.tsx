@@ -1171,9 +1171,6 @@ function ComposerFrame({
   /// Newest `onOpenInWindow`, for a ⌘Return held until a screenshot chip is ready.
   const openInWindow = useRef(onOpenInWindow);
   const allowImages = snapshot.summary?.promptCapabilities?.image !== false;
-  // Read by the annotation editor as it takes files (annotationModel.ts `takesImages`).
-  const allowImagesRef = useRef(allowImages);
-  allowImagesRef.current = allowImages;
   // Paste on prompt or shell field, and file drop anywhere (composer/attachmentIntake.tsx).
   // The composer card and the chat column a drag covers (composer/DropOverlay.tsx).
   const composerBox = useRef<HTMLDivElement | null>(null);
@@ -2661,9 +2658,9 @@ function ComposerFrame({
       setAnnotationComposer(sessionId, {
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
-        takesImages: () => allowImagesRef.current,
+        takesImages: () => allowImages,
       }),
-    [sessionId],
+    [sessionId, allowImages],
   );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
