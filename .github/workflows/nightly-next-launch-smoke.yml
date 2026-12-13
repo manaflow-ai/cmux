@@ -160,6 +160,17 @@ jobs:
       # The newest build Nightly apps are offered (nightly_next_launch_smoke.py pick):
       # a Dev-ring (cmux-next-dev) or Canary-only item is never smoked, so a newer
       # Dev-only build is skipped and the Nightly build below it is smoked instead.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Read the feed
         id: feed
         env:
@@ -281,6 +292,17 @@ jobs:
       # A download that still fails after its retries is a smoke that could not run, like any other: the
       # launch is skipped, the verdict step reads no attempts as cannot-run, and the check stays green. Plain
       # --retry never retries a reset (exit 56); on 2026-12-10 one failed the check (run 48496343458).
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Download the feed's DMG
         id: dmg
         continue-on-error: true
@@ -470,6 +492,17 @@ jobs:
       # the nightly silently does not run (ios-reliability-matrix 11-23/11-25, cmux#57719). The cmux bot
       # App's token has its own hour; the job token stays the fallback when it cannot be minted.
       # Detector: scripts/ci/cron_dispatch_token_lint.py.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Mint the cmux bot App token
         id: app-token
         if: ${{ vars.CMUX_BOT_APP_ID != '' }}

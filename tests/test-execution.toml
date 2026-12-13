@@ -2842,6 +2842,10 @@ path = "tests/test_ci_netem_route_owned.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_job_dependencies.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_overflow_mac_xcode_pin.py"
 lane = "linux-guard"
 
