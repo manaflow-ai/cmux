@@ -3473,6 +3473,39 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertEqual(self.merge_calls(queries), 3, queries)
         self.assertIn("checks still running", self.refusal_line(result))
 
+    # cmuxterm-hq#56454 at 853a6e92 (2026-12-13 13:24Z, 13:36Z, 13:46Z): `cmux-gh wait --until landable` passed, then the
+    # judge refused on its own detached lint run in other words (a note line, an elided sha, `verdict by HH:MM:SSZ`), so
+    # the merge stopped at once each time; the verdict came back clean 72 s later. Same wait, other wording.
+    JUDGE_LINT_RUN = ("  land-judge (note): waiting on merge lints (Go compile on the merge, Skills: signal-by-name and fleet rules, "
+                      "Skills: subprocess with no timeout): the judge's own detached lint run on datapacket-1, not a GitHub check "
+                      "(pid 21865, 0 s old, verdict by 13:27:57Z at the latest; such runs here take about 196 s)\n"
+                      "  land-judge: refused [checks_running]: [never-without-ci] checks still running at 853a6e\u2026; next: "
+                      "cmux-gh wait file ~/.cache/land-judge/doc-lints/verdict-by-merge/532fa188135eca35b3944a7dbf6c95a9\u2026 "
+                      "(why: guard-why)\n")
+
+    def test_the_judges_own_detached_lint_run_is_waited_out_and_merges(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.JUDGE_LINT_RUN, merge_error_times=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 2, queries)
+        self.assertIn("merge lints are still running", result.stderr)
+
+    def test_a_judge_lint_run_that_never_finishes_refuses_after_a_bounded_retry(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.JUDGE_LINT_RUN)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(merged)
+        self.assertEqual(self.merge_calls(queries), 3, queries)
+
+    def test_checks_running_for_a_github_check_tries_the_merge_once(self):
+        result, merged, queries = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error="  land-judge: refused [checks_running]: [never-without-ci] checks still running at 853a6e\u2026: "
+                        "Tooling tests; next: cmux-gh wait pr manaflow-ai/cmux#42 --until landable\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.merge_calls(queries), 1, queries)
+
     def test_any_other_refusal_tries_the_merge_once(self):
         result, merged, queries = self.run_case(
             lint_conclusion="success", base_lint=None, head_red=(),
@@ -3539,7 +3572,11 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         statuses_rest_error=False,
         hub_slow_merge_once=False,
         merge_refusal="",
+        checks_rest_forbidden=False,
+        checks_graphql="",
     ):
+        # checks_graphql: "" (no check-suite answer), "pages" (two pages of suites, ci-status green on the
+        # second), "pages-red" (the same, ci-status red on the second), or "errors" (a GraphQL error).
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
         with tempfile.TemporaryDirectory(prefix="gh-merge-green-rest-") as directory:
@@ -3588,6 +3625,27 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                     if [ "$1" = pr ] && [ "$2" = comment ]; then
                       exit 0
                     fi
+                    if [ "$1" = auth ] && [ "$2" = status ]; then
+                      # An App installation token: gh names the account, then exits 1 on the scopes it cannot read.
+                      echo "  - Logged in to github.com account cmux-agents-lanes[bot] (GH_TOKEN)" >&2
+                      echo "  X Failed to read token scopes" >&2
+                      exit 1
+                    fi
+                    if [ "$1" = api ] && [ "$2" = graphql ] && printf '%s' "$*" | grep -q checkSuites \\
+                       && [ -n "{checks_graphql}" ]; then
+                      if [ "{checks_graphql}" = errors ]; then
+                        printf '%s\\n' '{{"errors":[{{"message":"suites unavailable"}}]}}'
+                        exit 0
+                      fi
+                      if ! printf '%s' "$*" | grep -q 'after=C1'; then
+                        printf '%s\\n' '{{"data":{{"repository":{{"object":{{"checkSuites":{{"nodes":[{{"id":"S1","app":{{"slug":"vercel"}},"checkRuns":{{"nodes":[],"pageInfo":{{"hasNextPage":false}}}}}}],"pageInfo":{{"hasNextPage":true,"endCursor":"C1"}}}}}}}}}}}}'
+                        exit 0
+                      fi
+                      conclusion=SUCCESS
+                      [ "{checks_graphql}" = pages-red ] && conclusion=FAILURE
+                      printf '{{"data":{{"repository":{{"object":{{"checkSuites":{{"nodes":[{{"id":"S2","app":{{"slug":"github-actions"}},"checkRuns":{{"nodes":[{{"databaseId":7,"name":"ci-status","status":"COMPLETED","conclusion":"%s"}}],"pageInfo":{{"hasNextPage":false}}}}}}],"pageInfo":{{"hasNextPage":false,"endCursor":"C2"}}}}}}}}}}}}\\n' "$conclusion"
+                      exit 0
+                    fi
                     if [ "$1" = api ] && [ "$2" = graphql ]; then
                       # A commit with no legacy status contexts: GitHub answers status: null.
                       jqexpr=""
@@ -3621,6 +3679,10 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                           exit 1
                           ;;
                         repos/example/repo/commits/*/check-runs*)
+                          if [ "{int(checks_rest_forbidden)}" = 1 ]; then
+                            echo 'gh: Resource not accessible by integration (HTTP 403)' >&2
+                            exit 1
+                          fi
                           printf '[{{"check_runs":[{{"id":1,"name":"ci-status","status":"completed","conclusion":"success","app":{{"slug":"github-actions"}}}}]}}]\\n'
                           ;;
                         repos/example/repo/commits/*/statuses*)
@@ -3715,6 +3777,36 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertNotIn("cannot read status contexts", result.stderr)
         self.assertTrue(any(call.startswith("api graphql") for call in calls))
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_check_runs_the_token_cannot_read_over_rest_are_read_from_every_graphql_page(self):
+        # cmuxterm-hq#56517 at 9ed8693e (2026-12-13): the lanes App has no checks:read there (REST 403), and the
+        # head carried 124 check suites, so the one-page GraphQL fallback refused "cannot read checks" twice.
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              checks_rest_forbidden=True, checks_graphql="pages")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("cannot read checks", result.stderr)
+        suite_reads = [call for call in calls if call.startswith("api graphql") and "checkSuites" in call]
+        self.assertEqual(len(suite_reads), 2, suite_reads)
+        self.assertIn("after=C1", suite_reads[1])
+        self.assertTrue(all("expr=" + HEAD in call for call in suite_reads))
+
+    def test_a_red_check_on_a_later_graphql_page_still_refuses(self):
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              checks_rest_forbidden=True, checks_graphql="pages-red")
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(call.startswith("pr merge") or "pulls/123/merge" in call for call in calls))
+
+    def test_an_unreadable_check_list_names_the_403_the_app_and_the_permission(self):
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              checks_rest_forbidden=True, checks_graphql="errors")
+        self.assertNotEqual(result.returncode, 0)
+        refusal = next(line for line in result.stderr.splitlines() if line.startswith("not green: cannot read checks"))
+        self.assertIn("HTTP 403", refusal)
+        self.assertIn("cmux-agents-lanes[bot]", refusal)
+        self.assertIn("checks:read", refusal)
+        self.assertIn("suites unavailable", refusal)
+        self.assertNotIn("restore GitHub API access", result.stderr)
+        self.assertFalse(any(call.startswith("pr merge") for call in calls))
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))

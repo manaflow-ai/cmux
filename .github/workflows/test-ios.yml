@@ -28,6 +28,8 @@ on:
       - "scripts/tests/test_lint_ios_theme_tokens.py"
       - "scripts/ci/ios_runner_pool.py"
       - "scripts/ci/select_ios_simulator.py"
+      - "scripts/ci/ios_simulator_test_product.py"
+      - "scripts/ci/parallel_artifact_download.py"
       - ".github/workflows/test-ios.yml"
   merge_group:
   workflow_dispatch:

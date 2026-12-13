@@ -721,16 +721,51 @@ graphql_workflow_response() {
   fallback_answered
   return 0
 }
+# Every check suite on the exact head, page by page. A head of a busy repository carries more than
+# 100 suites (cmuxterm-hq#56517 at 9ed8693e, 2026-12-13: 124, most of them empty suites of
+# installed Apps), and one page of them was read as unreadable: the lanes App has no checks:read
+# there, so REST answers 403 and this reader is the only route. A suite with more than 100 runs is
+# still refused, never read in part. Why a read failed goes to stderr for the refusal to name.
 graphql_check_runs_response() {
-  local owner="${repo%/*}" name="${repo#*/}" response
-  response=$(gh api graphql \
-    -f query='query($owner:String!,$name:String!,$expr:String!){repository(owner:$owner,name:$name){object(expression:$expr){... on Commit{checkSuites(first:100){nodes{id app{slug} checkRuns(first:100){nodes{databaseId name status conclusion} pageInfo{hasNextPage}}} pageInfo{hasNextPage}}}}}}' \
-    -f owner="$owner" -f name="$name" -f expr="$sha" 2>/dev/null) || return 1
-  if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 <<<"$response"; then
-    return 1
-  fi
-  jq -e 'any(.data.repository.object.checkSuites.pageInfo.hasNextPage; . == true) or any(.data.repository.object.checkSuites.nodes[].checkRuns.pageInfo.hasNextPage; . == true)' <<<"$response" >/dev/null 2>&1 && return 1
-  jq '[{check_runs: [.data.repository.object.checkSuites.nodes[] as $suite | $suite.checkRuns.nodes[] | . + {id:(.databaseId // 0),status:(.status // "")|ascii_downcase,conclusion:(.conclusion // "")|ascii_downcase,app:{slug:$suite.app.slug},check_suite:{id:$suite.id}}]}]' <<<"$response" 2>/dev/null
+  local owner="${repo%/*}" name="${repo#*/}" response after='' page=0 runs='[]' args
+  while :; do
+    page=$((page + 1))
+    if [ "$page" -gt 20 ]; then
+      echo "GraphQL: more than 20 pages of check suites" >&2
+      return 1
+    fi
+    args=(-f owner="$owner" -f name="$name" -f expr="$sha")
+    [ -z "$after" ] || args+=(-f after="$after")
+    if ! response=$(gh api graphql \
+      -f query='query($owner:String!,$name:String!,$expr:String!,$after:String){repository(owner:$owner,name:$name){object(expression:$expr){... on Commit{checkSuites(first:100,after:$after){nodes{id app{slug} checkRuns(first:100){nodes{databaseId name status conclusion} pageInfo{hasNextPage}}} pageInfo{hasNextPage endCursor}}}}}}' \
+      "${args[@]}" 2>&1); then
+      echo "GraphQL: $(printf '%s' "$response" | tr '\n' ' ' | cut -c1-200)" >&2
+      return 1
+    fi
+    if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 <<<"$response"; then
+      echo "GraphQL: $(jq -r '[.errors[].message] | join("; ")' <<<"$response" 2>/dev/null | cut -c1-200)" >&2
+      return 1
+    fi
+    if ! jq -e '.data.repository.object.checkSuites.nodes | type == "array"' >/dev/null 2>&1 <<<"$response"; then
+      echo "GraphQL: no check suites answer for $sha" >&2
+      return 1
+    fi
+    if jq -e 'any(.data.repository.object.checkSuites.nodes[].checkRuns.pageInfo.hasNextPage; . == true)' <<<"$response" >/dev/null 2>&1; then
+      echo "GraphQL: a check suite on $sha has more than 100 check runs" >&2
+      return 1
+    fi
+    runs=$(jq -c --argjson runs "$runs" '$runs + [.data.repository.object.checkSuites.nodes[] as $suite | $suite.checkRuns.nodes[] | . + {id:(.databaseId // 0),status:(.status // "")|ascii_downcase,conclusion:(.conclusion // "")|ascii_downcase,app:{slug:$suite.app.slug},check_suite:{id:$suite.id}}]' <<<"$response" 2>/dev/null) || return 1
+    if jq -e '.data.repository.object.checkSuites.pageInfo.hasNextPage == true' >/dev/null 2>&1 <<<"$response"; then
+      after=$(jq -r '.data.repository.object.checkSuites.pageInfo.endCursor // empty' <<<"$response")
+      if [ -z "$after" ]; then
+        echo "GraphQL: a further page of check suites has no cursor" >&2
+        return 1
+      fi
+      continue
+    fi
+    break
+  done
+  jq -c '[{check_runs: .}]' <<<"$runs"
 }
 graphql_pr_files_response() {
   local owner="${repo%/*}" name="${repo#*/}" response
@@ -861,11 +896,29 @@ if [ "$base" = main ] && [ "$has_app_compile" -eq 1 ]; then
     needs_app_compile=1
   fi
 fi
-if ! check_runs_json=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate --slurp 2>/dev/null); then
-  if ! check_runs_json=$(graphql_check_runs_response); then
+# In the run's temp dir, which the EXIT trap removes on every path.
+checks_rest_error="$changed_files_cache/checks-rest.err"
+checks_graphql_error="$changed_files_cache/checks-graphql.err"
+: >"$checks_rest_error"
+: >"$checks_graphql_error"
+if ! check_runs_json=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate --slurp 2>"$checks_rest_error"); then
+  if ! check_runs_json=$(graphql_check_runs_response 2>"$checks_graphql_error"); then
+    # Name the cause: a 403 "Resource not accessible by integration" is the token's App lacking
+    # checks:read on this repository, which no retry restores (cmuxterm-hq#56517, 2026-12-13).
+    # Each step here exits 0 under set -e and pipefail: an empty REST error or a failing `gh auth status` (an App
+    # installation token's usual answer) must still reach the named refusal, never a bare exit.
+    checks_why_rest=$(sed '/^gh-quota:/d' "$checks_rest_error" | tr '\n' ' ' | sed 's/  */ /g; s/ $//' | cut -c1-200)
+    checks_why_graphql=$(tr '\n' ' ' <"$checks_graphql_error" | sed 's/  */ /g; s/ $//' | cut -c1-200)
+    checks_next='restore GitHub API access or GraphQL access, then retry the exact-head check'
+    if grep -q 'Resource not accessible by integration\|HTTP 403' "$checks_rest_error"; then
+      if gh auth status >"$changed_files_cache/auth-status" 2>&1; then :; fi
+      checks_login=$(sed -n 's/.*account \([^ ]*\).*/\1/p' "$changed_files_cache/auth-status" | sed -n 1p)
+      checks_why_rest="HTTP 403: the token's App (${checks_login:-unknown login}) lacks checks:read on $repo ($checks_why_rest)"
+      checks_next="run it with a token whose App has checks:read on $repo (machines/gh-app-roles.json), or fix the GraphQL read named here; a retry with this token gets the same 403"
+    fi
     refuse \
-      "not green: cannot read checks for $sha" \
-      'restore GitHub API access or GraphQL access, then retry the exact-head check'
+      "not green: cannot read checks for $sha: REST check-runs: ${checks_why_rest:-failed}; GraphQL fallback: ${checks_why_graphql:-failed}" \
+      "$checks_next"
   fi
   echo "note: used GraphQL fallback to inspect check runs for $sha" >&2
   fallback_answered
@@ -1861,14 +1914,34 @@ merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
 # such runs here take about 25 s; ... verdict by 12:01:54Z at the latest (888 s)" and merged on a retry 2 min later.
 # At most two more tries of the same pinned head, unrolled (no loop): the first after the run's own estimate, the
 # last at its verdict deadline, both within --wait from this run's start. Any other refusal is tried once, as before.
+# The judge says the same wait in a second shape (cmuxterm-hq#56454 at 853a6e92, 2026-12-13 13:24Z, right after
+# `cmux-gh wait --until landable` passed): a note "the judge's own detached lint run on HOST, not a GitHub check (pid P,
+# N s old, verdict by HH:MM:SSZ at the latest; such runs here take about A s)" and a refusal "checks still running at
+# SHA...; next: cmux-gh wait file .../doc-lints/verdict-by-merge/...". Both are a running lint; a checks_running that
+# names a GitHub check stays one try.
 merge_lint_nap() {  # $1: first|last; prints the seconds to sleep, or fails when this refusal is not a running lint
-  local text ran about by left nap
+  local text ran about by left nap clock now
   text=$(cat "$merge_error_file")
-  grep -Eq 'checks still running at [0-9a-f]{7,40}: merge lints' <<<"$text" || return 1
-  grep -q 'running detached' <<<"$text" || return 1
-  ran=$(grep -Eo 'for [0-9]+ s under its own bound' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  if grep -Eq 'checks still running at [0-9a-f]{7,40}: merge lints' <<<"$text" && grep -q 'running detached' <<<"$text"; then
+    :
+  elif grep -q 'checks still running at ' <<<"$text" &&
+       grep -Eq "the judge's own detached lint run|doc-lints/verdict-by-merge/" <<<"$text"; then
+    :
+  else
+    return 1
+  fi
+  ran=$(grep -Eo 'for [0-9]+ s under its own bound|[0-9]+ s old' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
   about=$(grep -Eo 'take about [0-9]+ s' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
   by=$(grep -Eo 'at the latest \([0-9]+ s\)' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  clock=$(grep -Eo 'verdict by [0-9]{2}:[0-9]{2}:[0-9]{2}Z' <<<"$text" | grep -Eo '[0-9]{2}:[0-9]{2}:[0-9]{2}' | head -n 1 || true)
+  if [ -z "$by" ] && [ -n "$clock" ]; then
+    # "verdict by 13:27:57Z": the seconds from now (UTC) to that clock time, within the next hour
+    now=$(date -u +%H:%M:%S)
+    by=$(( 10#${clock:0:2} * 3600 + 10#${clock:3:2} * 60 + 10#${clock:6:2} -
+           (10#${now:0:2} * 3600 + 10#${now:3:2} * 60 + 10#${now:6:2}) ))
+    [ "$by" -ge 0 ] || by=$(( by + 86400 ))
+    [ "$by" -le 3600 ] || by=''
+  fi
   left=$(( started_at + wait_seconds - $(date +%s) ))
   [ "$left" -gt 0 ] || return 1
   if [ "$1" = first ]; then
