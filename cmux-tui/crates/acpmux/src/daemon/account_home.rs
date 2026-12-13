@@ -33,7 +33,7 @@ fn same_home(env: Option<&std::path::Path>, account: Option<&std::path::Path>) -
 /// The home a non-root process should run with when it was handed root's: its account's home folder.
 /// A root launcher that starts the app or daemon as the user with `sudo -u USER` (no `-H`) keeps
 /// `HOME=/var/root`, since macOS sudoers keeps HOME; the app's self-update restart and every daemon
-/// it starts inherit it. cmux21, 2026-12-11 05:17Z to 12-12: the NIGHTLY and its `acpmux daemon run`
+/// it starts inherit it. a test host, 2026-12-11 05:17Z to 12-12: the NIGHTLY and its `acpmux daemon run`
 /// ran with `HOME=/var/root`, so settings, Codex homes and watches read a folder the account cannot
 /// (6293 "Permission denied" lines in ~/.acpmux/daemon.log). Only root's own homes are replaced: a
 /// scratch `$HOME` a test or script chose is kept. None when nothing needs changing.
