@@ -814,7 +814,7 @@ impl Pacer {
             && connection.snd_una.is_some_and(|una| after(end, una))
         {
             connection.delay.resent();
-            if !connection.recovers(end) {
+            if !connection.recovers() {
                 self.resent.count(now);
             }
         }

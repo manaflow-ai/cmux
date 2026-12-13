@@ -6,11 +6,19 @@
 //! outage held repair on for [`crate::ultra_auto`]'s whole hold, at a quarter more bytes on a
 //! link that was only slow. Two rules tell them apart:
 //!
-//! - A resend made while the peer is silent waits for the peer. Heard within [`OUTAGE`] of
-//!   its last data, the link was up and the segment was lost; later, it was an outage.
+//! - A resend waits for the peer's next data, however lately the peer was heard. Heard within
+//!   [`OUTAGE`] of its last data, the link was up and the segment was lost; later, it was an
+//!   outage. On a link that delivers the next data is milliseconds away. An outage's first
+//!   timers fire a fraction of a second after the peer's last data (194, 366 and 370 ms in
+//!   the bench), before any silence is long enough to notice: counted at once, they turned
+//!   repair on at the start of every outage.
 //! - When a silence that long ends, everything in flight is sent again over seconds (the
-//!   stack's own recovery). Each connection's highest sequence emitted is marked then, and a
-//!   resend below the mark is not counted. Data first sent after it is judged as ever.
+//!   stack's own recovery). Each connection's highest sequence emitted is marked then, and
+//!   until the peer has acknowledged up to the mark the connection recovers: none of its
+//!   resends is counted, data first sent meanwhile included. What the outage held is still
+//!   in the carrier's queue then, so the timer of that data fires too (all 15 resends
+//!   counted after an outage's end in the bench, on a carrier that drops nothing). Once the
+//!   mark is acknowledged, resends are judged as ever.
 
 use std::time::Duration;
 
@@ -18,8 +26,6 @@ use tokio::time::Instant;
 
 use super::{Connection, after};
 
-/// The peer silent this long before a resend: the resend waits for the verdict.
-const SILENT: Duration = Duration::from_millis(500);
 /// A silence this long was an outage (the driver's `RESUME_GAP`).
 const OUTAGE: Duration = Duration::from_secs(2);
 
@@ -51,9 +57,7 @@ impl Resends {
         let Some(since) = self.since else { return 0 };
         if let Some(heard) = heard {
             if heard < since {
-                if since.saturating_duration_since(heard) >= SILENT {
-                    return 0; // Silent since before the resend: wait for the peer.
-                }
+                return 0; // Not heard since the resend: wait for the peer.
             } else if before.is_some_and(|before| {
                 before < since && heard.saturating_duration_since(before) >= OUTAGE
             }) {
@@ -72,13 +76,14 @@ impl Connection {
         self.recover_to = self.snd_emitted;
     }
 
-    /// Whether a segment ending at `end`, sent again, is the recovery of an outage.
-    pub(super) fn recovers(&mut self, end: u32) -> bool {
+    /// Whether the connection still recovers from an outage: the peer has not acknowledged
+    /// everything that was in flight when the silence ended.
+    pub(super) fn recovers(&mut self) -> bool {
         let Some(mark) = self.recover_to else { return false };
         if self.snd_una.is_some_and(|una| !after(mark, una)) {
             self.recover_to = None;
             return false;
         }
-        !after(end, mark)
+        true
     }
 }
