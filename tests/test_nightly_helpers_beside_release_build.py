@@ -259,12 +259,17 @@ class WorkflowStructureTests(unittest.TestCase):
         script = (ROOT / "scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh").read_text()
         self.assertIn('background_build.py start --state "$state" fast-cmux-tui', script)
         self.assertIn('background_build.py join --state "$state" fast-cmux-tui', script)
+        self.assertIn('target_dir="$state/fast-cmux-tui-target"', script)
+        self.assertIn('export CARGO_TARGET_DIR="$target_dir" CMUX_TUI_FAST_TARGET_DIR="$target_dir"', script)
+        self.assertIn('binary="$target_dir/aarch64-apple-darwin/release/cmux-tui"', script)
 
     def test_fast_tui_bundle_records_the_local_build_commit(self):
         bundle = self.step(FAST_TUI_BUNDLE)
         self.assertEqual(bundle["env"]["CMUX_TUI_BUILD_COMMIT"],
                          "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
         run = (ROOT / "scripts/ci/nightly-steps/app-bundle-fast-cmux-tui-client.sh").read_text()
+        self.assertIn('target_dir="${CMUX_TUI_FAST_TARGET_DIR:-$GITHUB_WORKSPACE/cmux-tui/target}"', run)
+        self.assertIn('local_client="$target_dir/aarch64-apple-darwin/release/cmux-tui"', run)
         self.assertIn("write-cmux-tui-version.sh", run)
 
     def test_helpers_are_joined_and_bundled_right_after_the_release_build(self):

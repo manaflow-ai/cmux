@@ -98,7 +98,20 @@ PRODUCTION_FEED_FRAGMENTS = (
 DEFAULT_LAB_DIR = Path.home() / "Library" / "Application Support" / "cmux-classic-upgrade-lab"
 DEFAULT_FEED_PORT = 17412
 SPARKLE_CACHE_DIR = Path.home() / "Library" / "Caches" / STABLE_BUNDLE_ID / "org.sparkle-project.Sparkle"
-SEEDED_WORKSPACE_KEYS = {"classic-lab-ws-terminals", "classic-lab-ws-browsers", "classic-lab-ws-mixed"}
+LEGACY_SEEDED_WORKSPACE_KEYS = frozenset({"classic-lab-ws-terminals", "classic-lab-ws-browsers", "classic-lab-ws-mixed"})
+
+
+def fixture_id(name: str) -> str:
+    # Classic decodes these IDs as UUIDs and re-encodes them in uppercase on quit.
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"cmux-classic-upgrade-lab/{name}")).upper()
+
+
+SEEDED_WORKSPACE_KEYS = frozenset(fixture_id(name) for name in LEGACY_SEEDED_WORKSPACE_KEYS)
+
+
+def is_seeded_workspace_set(keys: set[str | None]) -> bool:
+    # Recognize older fixtures too: they must never replace a real backup.
+    return keys in (SEEDED_WORKSPACE_KEYS, LEGACY_SEEDED_WORKSPACE_KEYS)
 
 
 def classic_support_dir(home: Path | None = None) -> Path:
@@ -278,7 +291,7 @@ def build_local_appcast_xml(
 
 
 def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[str, Any]:
-    """Create a realistic classic v1 session with split terminals and browser tabs."""
+    """Create a Classic v1 snapshot with split terminals, browser tabs and a Dock."""
     api_dir = fixture_root / "api"
     worker_dir = fixture_root / "worker"
     scripts_dir = fixture_root / "scripts"
@@ -286,7 +299,10 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
     for d in (api_dir, worker_dir, scripts_dir, web_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    group_id = "grp-migration-lab"
+    group_id = fixture_id("grp-migration-lab")
+
+    def panel(pid: str, kind: str) -> dict[str, Any]:
+        return {"id": pid, "type": kind, "isPinned": False, "isManuallyUnread": False, "listeningPorts": []}
 
     def term_panel(pid: str, folder: Path, title: str, scrollback: str | None = None) -> dict[str, Any]:
         term: dict[str, Any] = {
@@ -296,8 +312,7 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
         if scrollback:
             term["scrollback"] = scrollback
         return {
-            "id": pid,
-            "type": "terminal",
+            **panel(pid, "terminal"),
             "directory": str(folder),
             "title": title,
             "terminal": term,
@@ -305,21 +320,21 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
 
     def browser_panel(pid: str, url: str) -> dict[str, Any]:
         return {
-            "id": pid,
-            "type": "browser",
-            "browser": {"urlString": url},
+            **panel(pid, "browser"),
+            "browser": {"urlString": url, "shouldRenderWebView": True, "pageZoom": 1.0, "developerToolsVisible": False},
         }
 
-    p_api = "panel-term-api"
-    p_worker = "panel-term-worker"
-    p_scripts = "panel-term-scripts"
-    p_b1 = "panel-browser-example"
-    p_b2 = "panel-browser-cmux"
-    p_web = "panel-term-web"
-    p_b3 = "panel-browser-docs"
+    p_api = fixture_id("panel-term-api")
+    p_worker = fixture_id("panel-term-worker")
+    p_scripts = fixture_id("panel-term-scripts")
+    p_b1 = fixture_id("panel-browser-example")
+    p_b2 = fixture_id("panel-browser-cmux")
+    p_web = fixture_id("panel-term-web")
+    p_b3 = fixture_id("panel-browser-docs")
+    p_dock = fixture_id("dock-browser")
 
     ws_terminals = {
-        "stableId": "classic-lab-ws-terminals",
+        "stableId": fixture_id("classic-lab-ws-terminals"),
         "workspaceId": str(uuid.uuid4()),
         "customTitle": "Terminals & Splits",
         "customTitleSource": "user",
@@ -354,7 +369,7 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
     }
 
     ws_browsers = {
-        "stableId": "classic-lab-ws-browsers",
+        "stableId": fixture_id("classic-lab-ws-browsers"),
         "workspaceId": str(uuid.uuid4()),
         "customTitle": "Browsers Only",
         "customTitleSource": "user",
@@ -377,7 +392,7 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
     }
 
     ws_mixed = {
-        "stableId": "classic-lab-ws-mixed",
+        "stableId": fixture_id("classic-lab-ws-mixed"),
         "workspaceId": str(uuid.uuid4()),
         "customTitle": "Mixed Terminal + Browser",
         "customTitleSource": "user",
@@ -415,7 +430,12 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
             {
                 "windowId": str(uuid.uuid4()),
                 "frame": {"x": 120, "y": 120, "width": 1280, "height": 840},
-                "sidebar": {"isVisible": True, "width": 240},
+                "sidebar": {"isVisible": True, "selection": "tabs", "width": 240},
+                "dock": {
+                    "focusedPanelId": p_dock,
+                    "layout": {"type": "pane", "pane": {"panelIds": [p_dock], "selectedPanelId": p_dock}},
+                    "panels": [browser_panel(p_dock, "https://example.org/")],
+                },
                 "tabManager": {
                     "selectedWorkspaceIndex": 0,
                     "workspaceGroups": [
@@ -1100,7 +1120,7 @@ def is_seeded_classic_session(path: Path) -> bool:
         exp = extract_expected_from_classic_session(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return False
-    return {w.get("key") for w in exp} == SEEDED_WORKSPACE_KEYS
+    return is_seeded_workspace_set({w.get("key") for w in exp})
 
 
 def refresh_stale_session_backup(backup_dir: Path, manifest: dict[str, Any]) -> bool:
@@ -1578,7 +1598,7 @@ def gather_status(lab_dir: Path) -> dict[str, Any]:
             raw_sess = json.loads(sess_path.read_text(encoding="utf-8"))
             exp = extract_expected_from_classic_session(raw_sess)
             keys = {w.get("key") for w in exp}
-            is_seeded = keys == SEEDED_WORKSPACE_KEYS
+            is_seeded = is_seeded_workspace_set(keys)
             classic_sess = {
                 "path": str(sess_path),
                 "workspaces": len(exp),

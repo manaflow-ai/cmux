@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "picker.accountSecret" : {
-      "comment" : "Local account route form in the model picker. Reference syntax remains literal.",
+    "settingsPage.settingsFile.open" : {
+      "comment" : "Settings > Developer > Configuration: the Settings File row's button that opens cmux's settings file (cmux-next.json) in the editor.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Secret reference"
+            "value" : "Open"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مرجع السر"
+            "value" : "فتح"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Referenca tajne"
+            "value" : "Otvori"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reference til hemmelighed"
+            "value" : "Åbn"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geheimnisreferenz"
+            "value" : "Öffnen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Referencia al secreto"
+            "value" : "Abrir"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Référence du secret"
+            "value" : "Ouvrir"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Riferimento al segreto"
+            "value" : "Apri"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "シークレットの参照"
+            "value" : "開く"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ឯកសារយោងសម្ងាត់"
+            "value" : "បើក"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "보안 정보 참조"
+            "value" : "열기"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Referanse til hemmelighet"
+            "value" : "Åpne"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odwołanie do sekretu"
+            "value" : "Otwórz"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Referência ao segredo"
+            "value" : "Abrir"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ссылка на секрет"
+            "value" : "Открыть"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "การอ้างอิงข้อมูลลับ"
+            "value" : "เปิด"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gizli bilgi başvurusu"
+            "value" : "Aç"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Посилання на секрет"
+            "value" : "Відкрити"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tham chiếu bí mật"
+            "value" : "Mở"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "密钥引用"
+            "value" : "打开"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "密鑰參照"
+            "value" : "打開"
           }
         }
       }

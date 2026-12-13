@@ -9,6 +9,7 @@ import { Button } from "../../../ui/Button";
 import { useRowState, useSettingsState, useStore } from "../context";
 import type { AppUpdateAction, AppUpdateState, PreviousBuild } from "../ops";
 import { ActionRow } from "./ActionRow";
+import { ChangelogButton } from "./Phase1Rows";
 import { PreviousBuildRow } from "./PreviousBuildRow";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 import { useColorScheme } from "../colorScheme";
@@ -104,6 +105,8 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
               <div className="row-title update-hero-title">
                 <span>{hero.title}</span>
                 {hero.version && <span className="ver-pill">{hero.version}</span>}
+                {/* The changelog sits by the version, not as its own row (Leo 2026-12-08). */}
+                <ChangelogButton />
               </div>
               {(statusDetail || lastUpdated) && (
                 <div className="row-help update-hero-sub">

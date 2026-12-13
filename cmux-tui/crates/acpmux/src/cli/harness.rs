@@ -31,10 +31,9 @@ use crate::stderr::clean_stderr_lines;
 use cmux_json::JsonSet as _;
 
 mod claude_turn;
-mod examples;
 mod program;
 pub(crate) mod wire;
-pub use examples::{EXAMPLES, example};
+pub use crate::harness_examples::{EXAMPLES, example};
 use wire::{TempFolder, Wire};
 
 /// The guide an agent follows to integrate a harness (`cmux harness guide`).

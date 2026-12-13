@@ -117,21 +117,19 @@ test("OpenRouter stack child row omits Move up / Move down across stacks", async
 });
 
 test.each(["openrouter-key", "chatgpt", "claude-token"])(
-  "%s can be turned off and on without removing it",
+  "%s has no on/off switch; turned off, it offers Turn On",
   async (id) => {
-    const models = structuredClone(mockModels.macLogins);
-    models.personal.connections.find((connection) => connection.id === id)!.enabled = true;
-    const rendered = await render(models);
-    const toggle = () => row(rendered, id).querySelector('[role="switch"]')!;
-    expect(toggle()?.getAttribute("aria-checked")).toBe("true");
-    await click(toggle());
-    expect(toggle().getAttribute("aria-checked")).toBe("false");
-    await click(toggle());
-    expect(toggle().getAttribute("aria-checked")).toBe("true");
-    expect(rendered.provider.modelRuns).toEqual([
-      { action: "enable", id, on: false },
-      { action: "enable", id, on: true },
-    ]);
+    const on = structuredClone(mockModels.macLogins);
+    on.personal.connections.find((connection) => connection.id === id)!.enabled = true;
+    const shown = await render(on);
+    expect(row(shown, id).querySelector('[role="switch"]')).toBeNull();
+    expect(row(shown, id).querySelector("[data-turn-on]")).toBeNull();
+    shown.unmount();
+    const off = structuredClone(mockModels.macLogins);
+    off.personal.connections.find((connection) => connection.id === id)!.enabled = false;
+    const rendered = await render(off);
+    await click(row(rendered, id).querySelector<HTMLElement>("[data-turn-on]")!);
+    expect(rendered.provider.modelRuns).toEqual([{ action: "enable", id, on: true }]);
   },
 );
 
@@ -141,7 +139,9 @@ test("subscription rows keep their account details without a kind line or Cloud 
     expect(stackEl.querySelector(".models-stack-parent .models-provider-mark")).not.toBeNull();
   }
   for (const connection of card(rendered).querySelectorAll("[data-connection]")) {
-    expect(connection.querySelectorAll("button")).toHaveLength(2);
+    // The menu, plus Turn On only on the account that is off.
+    const off = connection.getAttribute("data-connection") === "openrouter-key";
+    expect(connection.querySelectorAll("button")).toHaveLength(off ? 2 : 1);
     expect(connection.querySelector('[draggable="true"]')).toBeNull();
   }
   expect(row(rendered, "codex-login").textContent).toContain("alex@example.com");
@@ -500,9 +500,9 @@ test("detected Gemini, Grok Build and Cursor sign-ins render in provider stacks"
   });
   for (const { id, label } of detected) {
     expect(row(rendered, id).textContent).toContain(label);
-    // A Google CLI sign-in names its account; the others keep Subscription.
-    expect(row(rendered, id).querySelector(".models-stack-role")?.textContent).toBe(
-      id.startsWith("gemini") ? "Google account" : "Subscription",
+    // A Google CLI sign-in names its account; the others, with no known plan, name nothing.
+    expect(row(rendered, id).querySelector(".models-row-plan")?.textContent).toBe(
+      id.startsWith("gemini") ? "Google account" : undefined,
     );
   }
   expect(connectionIds(rendered)).toEqual([
@@ -1349,7 +1349,7 @@ test("Add custom provider checks its URL and saves every model it lists through 
     model: "*",
   });
   expect(panel()).toBeNull();
-  expect(row(rendered, "inference").querySelector(".models-stack-role")?.textContent).toBe("Endpoint");
+  expect(row(rendered, "inference").querySelector(".models-row-plan")?.textContent).toBe("Endpoint");
   await chooseAction(rendered, "inference", "edit");
   expect(panel()?.querySelector("h2")?.textContent).toBe("Edit Inference");
   const edit = panel()!.querySelector<HTMLFormElement>("[data-models-endpoint-form]")!;
@@ -1640,7 +1640,7 @@ test("Edit leaves a blank key alone and replaces a filled key on the same connec
     },
   ]);
   expect(connectionIds(rendered)).toEqual(["codex-login", "chatgpt", "claude-login", "claude-token", "openrouter-key"]);
-  expect(row(rendered, "openrouter-key").querySelector(".models-stack-role")?.textContent).toBe("API key");
+  expect(row(rendered, "openrouter-key").querySelector(".models-row-plan")?.textContent).toBe("API key");
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
 });
 

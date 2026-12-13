@@ -8,10 +8,14 @@
 //! Only on a caller's ask (Settings asks when its page refreshes), never on a timer of its own.
 //! It never asks the login keychain (cx-hh0vu): a login Codex may keep there, a model provider
 //! without the OpenAI sign-in, a signed-out login and agent launches turned off answer `skipped`
-//! and start nothing; Codex runs with `cli_auth_credentials_store="file"`. Claude Code reports
-//! its limits only during a turn, so a Claude account answers the newest windows its chats here
-//! saved (`hub/account_usage.rs`), null when none did; nothing starts for it. No credential is
-//! read or returned here: the app-server reads its own login file.
+//! and start nothing; Codex runs with `cli_auth_credentials_store="file"`. A Claude login reads
+//! Anthropic's usage with its own `.credentials.json`, or with the Keychain item's text the signed
+//! app passes (`claudeCredentials`); acpmux itself never asks the Keychain, and no credential is
+//! returned or kept. Antigravity's login asks `agy` (`antigravity_usage.rs`).
+//!
+//! Each answer is kept, in memory and on disk (`account-usage.json`, usage numbers and plan only),
+//! so a page that opens shows the last numbers at once (`keptOnly`), and a read that fails answers
+//! them marked `stale` instead of nothing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -25,6 +29,11 @@ use crate::routes::{self, RouteKind};
 use crate::rpc::RpcError;
 use crate::server::Origin;
 
+#[path = "antigravity_usage.rs"]
+mod antigravity_usage;
+#[path = "claude_usage.rs"]
+pub(crate) mod claude_usage;
+
 /// Start to answer: the app-server starts in about a second and asks ChatGPT once.
 // timeout: a Codex app-server that never answers fails this usage read, not the page.
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -32,8 +41,126 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const FRESH: Duration = Duration::from_secs(60);
 /// At most this many Codex processes read at once, however many accounts or callers ask.
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
-/// The last answer per login folder, with when it was read.
-static LAST: LazyLock<Mutex<HashMap<PathBuf, (Instant, Value)>>> = LazyLock::new(Default::default);
+/// The last answer per login folder: when it was read (for [`FRESH`]), when in unix ms (the
+/// answer's `updatedAt`), and the `usageLimits`.
+static LAST: LazyLock<Mutex<HashMap<PathBuf, Read>>> = LazyLock::new(Default::default);
+
+#[derive(Clone)]
+struct Read {
+    at: Instant,
+    at_ms: i64,
+    limits: Value,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Each account's last answer by its id, kept in `account-usage.json` in acpmux's home, so a page
+/// that opens shows the numbers it showed last time at once (`keptOnly`) while the real read runs.
+/// Usage numbers and reset times only: never a credential.
+static KEPT: tokio::sync::Mutex<Option<serde_json::Map<String, Value>>> =
+    tokio::sync::Mutex::const_new(None);
+
+fn kept_path() -> PathBuf {
+    crate::config::home().join("account-usage.json")
+}
+
+/// The kept answers, read from disk the first time.
+async fn kept_answers() -> tokio::sync::MutexGuard<'static, Option<serde_json::Map<String, Value>>>
+{
+    let mut kept = KEPT.lock().await;
+    if kept.is_none() {
+        let read =
+            tokio::task::spawn_blocking(|| std::fs::read(kept_path()).ok()).await.ok().flatten();
+        let map = read
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        *kept = Some(map);
+    }
+    kept
+}
+
+/// Keeps `id`'s newest answer for the next `keptOnly` ask, on disk too.
+async fn keep(id: &str, limits: &Value, at_ms: i64) {
+    let mut kept = kept_answers().await;
+    let map = kept.get_or_insert_with(Default::default);
+    map.insert(id.to_owned(), json!({"usageLimits": limits, "updatedAt": at_ms}));
+    if let Ok(bytes) = serde_json::to_vec(&Value::Object(map.clone())) {
+        crate::config::write_atomic_later(&kept_path(), bytes);
+    }
+}
+
+/// `id`'s last kept answer, of any age, with no read: null `usageLimits` when none was kept.
+async fn kept_only(id: &str) -> Value {
+    let kept = kept_answers().await;
+    let answer = kept.as_ref().and_then(|map| map.get(id));
+    json!({
+        "id": id,
+        "usageLimits": answer.and_then(|a| a.get("usageLimits")).cloned().unwrap_or(Value::Null),
+        "updatedAt": answer.and_then(|a| a.get("updatedAt")).cloned().unwrap_or(Value::Null),
+        "kept": true,
+    })
+}
+
+/// The last answer for `key`, of any age.
+fn last(key: &Path) -> Option<Read> {
+    LAST.lock().ok().and_then(|last| last.get(key).cloned())
+}
+
+/// Reads `key`'s usage with `read` unless an answer younger than [`FRESH`] is kept. A read that
+/// fails keeps the last answer: the reply names its `error`, marks it `stale` and keeps its
+/// `updatedAt`; with no answer kept, `fallback` is the `usageLimits`, and with no fallback the
+/// read's error is the reply's.
+async fn cached<F>(
+    id: &str,
+    key: PathBuf,
+    read: F,
+    fallback: Option<Value>,
+) -> Result<Value, RpcError>
+where
+    F: std::future::Future<Output = Result<Value, String>>,
+{
+    if let Some(kept) = last(&key).filter(|kept| kept.at.elapsed() < FRESH) {
+        return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
+    }
+    match read.await {
+        Ok(limits) => {
+            let at_ms = now_ms();
+            if let Ok(mut last) = LAST.lock() {
+                let read = Read { at: Instant::now(), at_ms, limits: limits.clone() };
+                last.insert(key, read);
+            }
+            if !limits.is_null() {
+                keep(id, &limits, at_ms).await;
+            }
+            Ok(json!({"id": id, "usageLimits": limits, "updatedAt": at_ms}))
+        }
+        // A read that fails (an idle Claude login's expired token, a Codex that did not answer)
+        // answers the newest numbers it has: this run's, else the ones kept on disk, else what the
+        // chats saved, each marked stale with its time.
+        Err(error) => {
+            if let Some(kept) = last(&key) {
+                return Ok(json!({"id": id, "usageLimits": kept.limits,
+                    "updatedAt": kept.at_ms, "error": error, "stale": true}));
+            }
+            let mut kept = kept_only(id).await;
+            if !kept["usageLimits"].is_null() {
+                kept["error"] = json!(error);
+                kept["stale"] = json!(true);
+                return Ok(kept);
+            }
+            match fallback {
+                Some(fallback) => Ok(json!({"id": id, "usageLimits": fallback,
+                    "error": error, "stale": true})),
+                None => Err(RpcError::internal(error)),
+            }
+        }
+    }
+}
 
 /// What to do for one account: read the login in `home`, or answer why not.
 #[derive(Debug, PartialEq)]
@@ -41,6 +168,8 @@ enum Target {
     Read(PathBuf),
     /// A Claude login: in this folder, or the CLI's own (None).
     Claude(Option<PathBuf>),
+    /// Antigravity's own login: agy answers for it (`antigravity_usage.rs`).
+    Antigravity,
     Skip(&'static str),
 }
 
@@ -59,6 +188,10 @@ pub(super) async fn handle(
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::invalid_params("id is required"))?
         .to_owned();
+    // The numbers shown last time, at once and with no read: the page asks this first, then reads.
+    if params.get("keptOnly").and_then(Value::as_bool) == Some(true) {
+        return Ok(kept_only(&id).await);
+    }
     let (dir, configured) = {
         let config = hub.config.read().await;
         let home = dirs::home_dir().unwrap_or_default();
@@ -70,35 +203,94 @@ pub(super) async fn handle(
         .map_err(|e| RpcError::internal(e.to_string()))??;
     let home = match target {
         Target::Skip(why) => return Ok(json!({"id": id, "usageLimits": null, "skipped": why})),
-        Target::Claude(home) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64);
-            let limits = hub.claude_account_usage(home.as_deref(), now).await;
-            return Ok(json!({"id": id, "usageLimits": limits}));
-        }
+        Target::Claude(home) => return claude(hub, id, home, params).await,
+        Target::Antigravity => return antigravity(hub, id).await,
         Target::Read(home) => home,
     };
-    let fresh = LAST.lock().ok().and_then(|last| {
-        last.get(&home).filter(|(at, _)| at.elapsed() < FRESH).map(|(_, v)| v.clone())
-    });
-    let limits = match fresh {
-        Some(limits) => limits,
-        None => {
-            let limits = read(configured, &home).await?;
-            if let Ok(mut last) = LAST.lock() {
-                last.insert(home, (Instant::now(), limits.clone()));
-            }
-            limits
-        }
+    let read = async { read(configured, &home).await.map_err(|e| e.message) };
+    cached(&id, home.clone(), read, None).await
+}
+
+/// A Claude login's usage: Anthropic's own read with the login's credentials
+/// (`claude_usage.rs`): its `.credentials.json`, else the Keychain item's text the signed app
+/// passed (`claudeCredentials`). With neither, or when the read fails and none was kept, the
+/// newest windows this machine's chats saved for its folder (`hub/account_usage.rs`).
+async fn claude(
+    hub: &Arc<Hub>,
+    id: String,
+    home: Option<PathBuf>,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let passed = params
+        .get("claudeCredentials")
+        .and_then(Value::as_str)
+        .map(|text| zeroize::Zeroizing::new(text.to_owned()));
+    let folder = home.clone();
+    let credentials = match passed {
+        Some(text) => claude_usage::parse(&text),
+        None => tokio::task::spawn_blocking(move || claude_usage::from_file(folder.as_deref()))
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?,
     };
-    Ok(json!({"id": id, "usageLimits": limits}))
+    let saved = hub.claude_account_usage(home.as_deref(), now_ms() / 1000).await;
+    let key = home.unwrap_or_else(|| PathBuf::from("claude-login"));
+    let Some(credentials) = credentials else {
+        // No credentials here (the picker asks without them): this run's last read, else the one
+        // kept on disk, else what the chats saved.
+        if let Some(kept) = last(&key) {
+            return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
+        }
+        let kept = kept_only(&id).await;
+        if !kept["usageLimits"].is_null() {
+            return Ok(kept);
+        }
+        return Ok(json!({"id": id, "usageLimits": saved}));
+    };
+    let read = claude_usage::read(&credentials, now_ms());
+    cached(&id, key, read, Some(saved.unwrap_or(Value::Null))).await
+}
+
+/// Antigravity's own login's usage: agy's answer, read again only after [`FRESH`]. agy not
+/// installed, signed out, or agent launches turned off answer `skipped` and start nothing.
+async fn antigravity(hub: &Arc<Hub>, id: String) -> Result<Value, RpcError> {
+    use crate::agent_login::Agent;
+    if crate::launch_policy::agent_launch_disabled() {
+        return Ok(json!({"id": id, "usageLimits": null, "skipped": "launchesOff"}));
+    }
+    let cli = {
+        let config = hub.config.read().await;
+        super::super::agent_login::cli_for(&config, Agent::Antigravity, None)
+    };
+    let Some(cli) = cli else {
+        return Ok(json!({"id": id, "usageLimits": null, "skipped": "notInstalled"}));
+    };
+    let store = cli.store(Agent::Antigravity);
+    // A Google sign-in only: a Gemini key has no plan quota to read.
+    let check = store.clone();
+    let signed_in = tokio::task::spawn_blocking(move || {
+        check.join("antigravity-cli/antigravity-oauth-token").is_file()
+            || check.join("antigravity-acp/acp_token.json").is_file()
+    })
+    .await
+    .map_err(|e| RpcError::internal(e.to_string()))?;
+    if !signed_in {
+        return Ok(json!({"id": id, "usageLimits": null, "skipped": "signedOut"}));
+    }
+    let read = async {
+        let _turn = READS.acquire().await.map_err(|e| e.to_string())?;
+        let home = dirs::home_dir().unwrap_or_else(|| store.clone());
+        antigravity_usage::read(&cli, &home).await.map_err(|e| e.message)
+    };
+    cached(&id, store.clone(), read, None).await
 }
 
 /// The login folder of account `id`, or why its usage is not read.
 fn target(dir: Option<&Path>, id: &str) -> Result<Target, RpcError> {
     if id == super::CLAUDE_LOGIN_ID {
         return Ok(Target::Claude(None));
+    }
+    if id == antigravity_usage::LOGIN_ID {
+        return Ok(Target::Antigravity);
     }
     let route = routes::find(dir, id).map_err(|e| crate::hub::route_error(&e))?;
     let builtin = id == routes::CODEX_LOGIN_ROUTE_ID;

@@ -657,6 +657,9 @@ class Sim:
                    "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_WORKSPACE": str(self.root),
                    "GITHUB_SHA": run.spec["sha"], "RUNNER_OS": runner.get("os", "Linux"),
                    "PUBLISH_TOOLING": str(self.root / "scripts"), "NIGHTLY_NEXT_REMOTE": str(work / "no-remote"),
+                   # The world is one snapshot per step: no minute passes inside it, so a step's own wait for another
+                   # run (resolve-leave-build-slot.sh's same-commit owner) reads it once and ends at its bound.
+                   "SAME_SHA_WAIT_MINUTES": "0", "SAME_SHA_POLL_SECONDS": "0",
                    # No network: anything not stubbed fails fast, as an unreachable service does.
                    "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
                    "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}
@@ -1072,13 +1075,22 @@ def main(argv=None) -> int:
                                                          if not p.name.startswith("_"))
     failures = 0
     all_results = []
-    for path in paths:
+
+    def run_one(path):
         sc = load_scenario(path)
         sim = Sim(wf, sc, args.root.resolve())
         sim.simulate()
         result = sim.report()
         errs = [] if args.no_expect else check_expect(result, sc.get("expect", {}))
         result["expect_errors"] = errs
+        return result, errs
+
+    # Scenarios are independent and nearly all subprocess time (node decide harness, bash step scripts): run them
+    # side by side, print in file order. Serial, ten scenarios took 5+ minutes and hit the CI step bound.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(len(paths), os.cpu_count() or 2, 8) or 1) as pool:
+        outcomes = list(pool.map(run_one, paths))
+    for result, errs in outcomes:
         all_results.append(result)
         if not args.json:
             print(render_text(result, args.verbose))

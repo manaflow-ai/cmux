@@ -239,11 +239,11 @@ final class OnboardingService {
         controller.keepsAppWindowFrame = hasExistingSetup // only a new person's first window takes the walk's own size
         immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
         immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
-            read: { [weak self] in self.map { let flags = $0.services.featureFlags; return OnboardingFeatureFlags(pricingWall: flags.peekBool(.onboardingPricingWall) && flags.released(.pricing), mobileQR: flags.peekBool(.onboardingMobileQR), cloud: flags.peekBool(.onboardingCloud) && flags.released(.cloudEnvironments), mobileQRURL: flags.peekString(.onboardingMobileQRURL)) } ?? OnboardingFeatureFlags() }, // a stage also waits on its feature's release gate
+            read: { [weak self] in self.map { let flags = $0.services.featureFlags; return OnboardingFeatureFlags(pricingWall: flags.peekBool(.onboardingPricingWall) && flags.released(.pricing), mobileQR: flags.peekBool(.onboardingMobileQR), mobileQRURL: flags.peekString(.onboardingMobileQRURL)) } ?? OnboardingFeatureFlags() }, // a stage also waits on its feature's release gate
             isSignedIn: { [weak self] in self?.services.cloud.isSignedIn ?? false },
             refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
             observe: { services.featureFlags.observeUpdates($0) },
-            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.bool(.onboardingMobileQR); _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } else if s == .cloud { _ = self?.services.featureFlags.bool(.onboardingCloud) } },
+            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.bool(.onboardingMobileQR); _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } },
             openBilling: { [weak self] plan in guard let self else { return }; Task { await self.services.paidPlanUpgrade(open: { NSWorkspace.shared.openInForeground($0) }).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) } }, // task-owner: one upgrade start
             signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
             trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })

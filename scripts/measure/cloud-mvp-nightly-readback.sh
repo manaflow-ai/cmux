@@ -17,6 +17,8 @@
 #   proof=first-send-reconnect  drive one Cloud first send after the isolated agent socket drops.
 #                  Requires build=VERSION, source=SHA, and the display step's delivered sign-in.
 #                  Archives only the receipt.
+#   proof=cloud-start-timing  measure New Tab, Cloud selection, folder setup and first reply with the Cloud v2 picker.
+#                  Requires the display step's delivered sign-in. Archives only the receipt.
 # Leo, 2026-11-26 (ask-bcaf32b275): "austin was also really wanting to have a demo of the auto/hybrid cloud thing.
 # and have it in the nightly. can we put our mvp in?"
 # Prints CMR PASS/FAIL lines with numbers, then the receipt (CLOUD_MVP_READBACK {json}); report.tgz holds result.json,
@@ -32,7 +34,7 @@ for arg in "$@"; do
     dmg=https://*) dmg="${arg#dmg=}" ;;
     build=*) build="${arg#build=}" ;;
     source=*) source_sha="${arg#source=}" ;;
-    proof=first-send-reconnect) proof=first-send-reconnect ;;
+    proof=first-send-reconnect|proof=cloud-start-timing) proof="${arg#proof=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -41,13 +43,13 @@ if [[ "$proof" == first-send-reconnect ]]; then
     echo "CMR FAIL rig: first-send-reconnect needs build=VERSION and source=SHA from the NIGHTLY publication" >&2
     exit 2
   fi
-  if [[ -z "${CMUX_CI_STEP_KEY:-}" || ! -r "${CMUX_CI_SIGNIN_FILE:-}" ]]; then
-    echo "CMR FAIL rig: first-send-reconnect needs a display step with a delivered agent session" >&2
-    exit 3
-  fi
 elif [[ -n "$source_sha" ]]; then
   echo "source=SHA requires proof=first-send-reconnect" >&2
   exit 2
+fi
+if [[ "$proof" != mvp && ( -z "${CMUX_CI_STEP_KEY:-}" || ! -r "${CMUX_CI_SIGNIN_FILE:-}" ) ]]; then
+  echo "CMR FAIL rig: $proof needs a display step with a delivered agent session" >&2
+  exit 3
 fi
 rm -rf "$out" && mkdir -p "$out" || exit 3
 if [[ -n "$build" ]]; then
@@ -147,7 +149,7 @@ step_keychain || { echo "CMR FAIL rig: could not make the step's own unlocked ke
 python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --config "$config" --out "$out" \
   --build "$build" --source "$source_sha" --proof "$proof" || exit 3
 
-if [[ "$proof" == first-send-reconnect ]]; then
+if [[ "$proof" != mvp ]]; then
   # source the copy's environment only after prepare consumed the delivered session file
   eval "$("$side" cli-env "$name")"
   CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3

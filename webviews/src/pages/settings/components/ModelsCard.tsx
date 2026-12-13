@@ -454,7 +454,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const localConnectionFocus = focus?.startsWith("models.connection.")
     ? focus.slice("models.connection.".length)
     : focus;
-  const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts) : [];
+  const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
   const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
   const addingStackId = addingStack?.id ?? null;
   const hasAddingStack = addingStack ? stacks.some((stack) => stack.id === addingStack.id) : false;

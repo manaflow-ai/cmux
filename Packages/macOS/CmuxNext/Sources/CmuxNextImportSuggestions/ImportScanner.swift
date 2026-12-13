@@ -64,7 +64,7 @@ public nonisolated struct ImportScanner: Sendable {
     public static let leading: [ImportBrowser] = [.chrome, .arc, .safari, .zen, .firefox, .brave, .edge, .dia]
 
     func browsers() -> [ImportFinding] {
-        let candidates = ImportBrowser.allCases.filter { browser in
+        let candidates = ImportBrowser.offered.filter { browser in
             browser.kind == .browser && !browser.refusesSessionData && [.chromium, .firefox, .safari].contains(browser.family)
         }
         let rank = { (browser: ImportBrowser) in Self.leading.firstIndex(of: browser) ?? Self.leading.count }

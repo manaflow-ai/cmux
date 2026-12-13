@@ -350,21 +350,19 @@ jobs:
           path: ${{ runner.temp }}/iroh-relay-archive
           key: iroh-relay-${{ env.IROH_RELAY_VERSION }}-${{ env.IROH_RELAY_SHA256 }}
 
-      # A runner that already runs Tailscale (a self-hosted fleet host) would
-      # have its own node re-registered and then logged out by the join below.
-      - name: Refuse a runner that already runs Tailscale
-        run: ./scripts/e2e/require-fresh-tailnet-host.sh
-
-      - name: Join tailnet
-        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
-        with:
-          oauth-client-id: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
-          audience: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
-          tags: tag:e2e-backend
-          hostname: ${{ env.CMUX_E2E_BACKEND_TAILNET_HOSTNAME }}
+      # Its own userspace tailscaled with its own socket and in-memory state:
+      # the runner host is itself a tailnet node, and joining through the
+      # host's daemon would re-register that node and then log it out.
+      - name: Join tailnet (isolated node)
+        env:
+          TS_OIDC_CLIENT_ID: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
+          TS_OIDC_AUDIENCE: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
+          TS_TAGS: tag:e2e-backend
+          TS_HOSTNAME: ${{ env.CMUX_E2E_BACKEND_TAILNET_HOSTNAME }}
           # Tailscale SSH server: the macOS job releases this holder as
           # `runner`, the only SSH the ACL grants into tag:e2e-backend.
-          args: --ssh
+          TS_EXTRA_ARGS: --ssh
+        run: ./scripts/e2e/tailnet-join-isolated.sh up
 
       # The ACL admits Tailscale SSH into tag:e2e-backend as `runner` only, and
       # the macOS job's release is `ssh runner@... touch` of the done-file that
@@ -418,12 +416,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 3  # retention-class: report
 
-      # Runs after the log upload. Blacksmith runners are ephemeral, but the
-      # job must not rely on that: stop every process and delete the files
+      # Runs after the log upload. The runner host outlives the job: stop every process and delete the files
       # that hold the Stack server key and the per-run keys.
       - name: Stop per-run backend
         if: always()
         run: ./scripts/e2e/backend-up.sh down
+
+      - name: Leave tailnet (isolated node)
+        if: always()
+        run: ./scripts/e2e/tailnet-join-isolated.sh down
 
   mac-ios-e2e:
     # The Mac and simulator share one runner. That removes the runner-to-runner
@@ -523,6 +524,13 @@ jobs:
       - name: Refuse a runner that already runs Tailscale
         run: ./scripts/e2e/require-fresh-tailnet-host.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
       - name: Join tailnet
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
         with:
@@ -538,12 +546,6 @@ jobs:
           # (backend-env.sh hosts, the release below), never by MagicDNS.
           args: --accept-dns=false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       # --accept-dns=false is not enough on macOS: the action itself sets the
       # runner's DNS to 100.100.100.100 when the tailnet has MagicDNS, and that
       # resolver then answers no public name (files.cmux.com unreadable, runs

@@ -2,9 +2,10 @@ import Foundation
 
 /// What's New after an update (cx-ncc.45, decision D1): the staged update
 /// is recorded for the next build (``WhatsNewLastUpdate``) when it stages,
-/// off the main thread, and again at the click only when its changelog
-/// changed since (its signed notes load after staging), so the click does
-/// no file work in the usual case.
+/// and again at the click only when its changelog changed since (its signed
+/// notes load after staging). The staging write is synchronous because the
+/// automatic-install preflight can immediately write a newer record and
+/// relaunch the app.
 extension UpdaterService {
     /// The update staged: record it for the build it installs.
     func recordStagedUpdate() {
@@ -12,8 +13,8 @@ extension UpdaterService {
               record.changelog != recordedUpdate?.changelog || record.highlights != recordedUpdate?.highlights
                 || build != recordedUpdate?.toBuild else { return }
         recordedUpdate = record
-        // task-owner: one small file write that ends by itself; a newer record replaces it.
-        Task.detached { lastUpdates.write(record) }
+        // concurrency-allow: one ~1 KB atomic write per staged update, before an automatic install can relaunch.
+        lastUpdates.write(record)
     }
 
     /// The click installs: rewrite the record only when the changelog
