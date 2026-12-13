@@ -713,3 +713,77 @@ fn an_answer_names_its_pop_stun_servers_and_an_old_one_names_none() {
     let new: crate::hub_carrier::CarrierAnswer = serde_json::from_value(named).unwrap();
     assert_eq!(new.stun, vec!["pop-fsn.relay.cmux.dev:443"]);
 }
+
+/// A platform that lists no machines: the answerer below never dials anyone.
+struct NoPeers;
+
+#[async_trait::async_trait]
+impl super::super::Tickets for NoPeers {
+    async fn register(&self) -> Result<super::super::CarrierAnswer, String> {
+        Err("no peers here".into())
+    }
+
+    async fn connect(&self, _peer: &str) -> Result<super::super::CarrierAnswer, String> {
+        Err("no connect here".into())
+    }
+}
+
+/// Offer `toward` to `carrier` as a dialer does over the relay stream; the answer it reads.
+async fn offer_to(
+    carrier: &Arc<HubCarrier>,
+    toward: SocketAddr,
+) -> (tokio::task::JoinHandle<()>, Result<Offer, String>) {
+    let (ours, theirs) = tokio::io::duplex(MAX_OFFER_BYTES);
+    let serving = tokio::spawn(carrier.clone().serve_offer(theirs));
+    let (read, mut write) = tokio::io::split(ours);
+    write_offer(&mut write, &Offer { candidates: vec![toward], claim: None }).await.unwrap();
+    let mut read = tokio::io::BufReader::new(read);
+    let answer = tokio::time::timeout(Duration::from_secs(5), read_offer(&mut read))
+        .await
+        .unwrap_or_else(|_| Err("no answer in 5 s".into()));
+    (serving, answer)
+}
+
+/// 2026-12-13: dialers to a busy answerer read "offer: EOF while parsing a value" and held off the
+/// direct path for up to an hour; only a carrier restart cleared it. The answer slot was held
+/// for the punched link's whole life, so `MAX_ANSWERS_AT_ONCE` live links left every later
+/// offer closed unanswered. A slot now bounds offers being answered, not links carried.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_punched_links_do_not_hold_the_answer_slots() {
+    // A handshake bound past the test: each accepted link stays live (its Noise exchange
+    // waiting on a dialer that never speaks) for as long as the test runs.
+    let timings =
+        super::super::Timings { handshake: Duration::from_secs(120), ..Default::default() };
+    let carrier = HubCarrier::new(Arc::new(NoPeers), [7u8; 32], timings);
+    let websocket: SocketAddr = "127.0.0.1:1".parse().unwrap();
+    let incoming = Arc::new(super::super::Incoming { carrier: carrier.clone(), websocket });
+    carrier.direct.set_incoming(&incoming);
+    let answerer = punch_listener(0).unwrap();
+    carrier.set_punch_port(answerer.local_addr().unwrap().port());
+    carrier.set_punch_addresses(vec!["127.0.0.1".parse().unwrap()]);
+
+    let mut live = Vec::new();
+    for n in 0..MAX_ANSWERS_AT_ONCE {
+        let dialer = punch_listener(0).unwrap();
+        let at = dialer.local_addr().unwrap();
+        let (serving, answer) = offer_to(&carrier, at).await;
+        assert!(answer.is_ok(), "offer {n} of {MAX_ANSWERS_AT_ONCE}: {answer:?}");
+        let accepted = tokio::time::timeout(Duration::from_secs(5), dialer.accept()).await;
+        let (link, _) = accepted.expect("the answerer opened toward the dialer").unwrap();
+        live.push((serving, link, dialer));
+    }
+    assert!(live.iter().all(|(serving, _, _)| !serving.is_finished()), "all links live");
+
+    let ninth = punch_listener(0).unwrap();
+    let (serving, answer) = offer_to(&carrier, ninth.local_addr().unwrap()).await;
+    assert!(
+        answer.is_ok(),
+        "with {MAX_ANSWERS_AT_ONCE} live punched links the next offer still gets an answer: \
+         {answer:?} (capped {})",
+        carrier.direct.punch.stats.capped.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    serving.abort();
+    for (serving, _, _) in live {
+        serving.abort();
+    }
+}

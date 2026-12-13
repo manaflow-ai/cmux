@@ -1617,23 +1617,6 @@ pub async fn start_configured(
         None if punch::enabled() => start_punch(&carrier, 0),
         None => None,
     };
-    let ssh_direct = direct_ssh::from_env();
-    if !ssh_direct.is_empty() {
-        let book = Arc::downgrade(hub);
-        direct_ssh::keep(
-            &carrier,
-            ssh_direct,
-            Arc::new(move |machine: &str| {
-                let found = book.upgrade().and_then(|hub| {
-                    hub.mesh_book_machines()
-                        .into_iter()
-                        .find(|(key, host)| key == machine || host == machine)
-                        .map(|(key, _)| key)
-                });
-                found.unwrap_or_else(|| machine.to_owned())
-            }),
-        );
-    }
     if iroh_direct {
         // In the daemon's state dir, beside its node key: the endpoint id stays the same across restarts.
         let secret = Some(state_dir.join("iroh.key"));
@@ -1820,8 +1803,6 @@ pub mod placed;
 
 #[path = "hub_carrier_direct.rs"]
 pub mod direct;
-#[path = "hub_carrier_direct_ssh.rs"]
-pub mod direct_ssh;
 #[path = "hub_carrier_iroh.rs"]
 pub mod iroh_path;
 
