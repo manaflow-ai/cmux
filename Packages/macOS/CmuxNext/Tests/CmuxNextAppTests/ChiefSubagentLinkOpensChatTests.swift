@@ -61,8 +61,11 @@ struct ChiefSubagentLinkOpensChatTests {
         let session = try Self.keep(in: homes.app)
         let link = try #require(URL(string: "cmux://chief/\(chiefID)/session/\(session)"))
 
-        try await Self.withChief(homes) { services, _ in
+        try await Self.withChief(homes) { services, refusals in
+            let window = try #require(services.windows.active?.window)
             let content = try #require(services.windows.active?.workspaceContent)
+            window.setContentSize(NSSize(width: 800, height: 600))
+            window.contentView?.layoutSubtreeIfNeeded()
             let source = try #require(content.focusedPane)
             let tabs = services.agentTabs
             let chat = try await tabs.open(in: source.pane.handle, of: source.daemon).value()
@@ -75,6 +78,8 @@ struct ChiefSubagentLinkOpensChatTests {
                 guard let focused = content.focusedPane, focused !== source else { return false }
                 return focused.pane.tabs.contains { !ProvisionalTab.isProvisional(surface: $0.surface) }
             }, report: { "the second pane did not take focus" })
+            try #require(services.linkOpener.target(from: source, opening: .tool) == .pane(source.layoutPaneID),
+                         "the source must be too narrow for tool placement to split it")
 
             Self.ownChiefSidebar(services)
             #expect(CmuxAppLinks.open(link, services: services, click: .init(source: chat.key)))
@@ -84,7 +89,8 @@ struct ChiefSubagentLinkOpensChatTests {
                       let (_, pane) = services.locateTabOnAnyMachine(opened),
                       let destination = services.paneController(for: pane) else { return false }
                 return LinkOpener.rightPanes(beside: source.layoutPaneID, in: content).contains(destination.layoutPaneID)
-            }, within: .seconds(30), report: { "the subagent did not open in a pane to the right of its source chat" })
+            }, within: .seconds(30), report: { "the subagent did not open to the right of its source chat; refusals \(refusals())" })
+            #expect(source.currentTabKey == chat.key)
         }
     }
 

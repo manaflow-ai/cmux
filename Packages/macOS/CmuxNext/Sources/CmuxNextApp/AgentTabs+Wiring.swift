@@ -226,12 +226,11 @@ extension AgentTabStore {
             guard let services else { return false }
             return AgentProcessTerminal(services: services).open(viewer, beside: chat)
         }
-        // A chat opens on the right as a link does (LinkOpener, RightColumnPlacement): a split right of
-        // the chat, else one split below what is already there (a plain split's terminal included), else a tab in the lower pane.
+        // A Chief link uses link placement. Header actions open a chat using the tool placement rule.
         // A pane of another machine holds no chat of this Mac's acpmux: nothing opens there.
-        tabs.openRightScoped = { [weak services] chat, session, host, reveal in
+        tabs.openRightScoped = { [weak services] chat, session, host, reveal, opening in
             guard let services, let (_, pane) = services.locateTab(chat.key, onMachine: chat.machine), let source = services.paneController(for: pane) else { return false }
-            return services.linkOpener.open(from: source, opening: .tool) { target, placed in
+            return services.linkOpener.open(from: source, opening: opening) { target, placed in
                 guard target.daemon.isLocal else { return false }
                 return tabs.openTab(in: target, session: session, host: host, select: placed == nil) { [weak services, weak tabs] key in if let reveal { tabs?.revealTurn(reveal, in: key, machine: target.daemon.machineID) } // a reveal is on the tab before its first show, as a subagent pane's (view(for:) hands it to the page)
                     // task-owner: one creation reply; ends after tree arrival, cancellation or the mirror deadline
@@ -499,7 +498,7 @@ extension AgentTabStore {
         // pass AgentTabKey directly so duplicate ids remain isolated.
         tabs.openRight = { [weak tabs] chat, session, host in
             guard let tabs else { return false }
-            return tabs.openRightScoped?(tabs.tabKey(chat), session, host, nil) ?? false
+            return tabs.openRightScoped?(tabs.tabKey(chat), session, host, nil, .link) ?? false
         }
         tabs.openTool = { [weak tabs] chat, kind, cwd in
             guard let tabs else { return false }
