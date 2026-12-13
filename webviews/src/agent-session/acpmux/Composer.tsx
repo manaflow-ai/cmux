@@ -229,7 +229,12 @@ import { AnnotationChip } from "./annotations/AnnotationChip";
 import type { ComposerEditCommand } from "./composerEditCommand";
 import { ComposerCustomizer } from "./ComposerCustomizer";
 import { AnnotationsCard } from "./conversation/AnnotationsCard";
-import { annotationsOf, annotationsPrompt, clearAnnotations as clearReplyAnnotations, setAnnotationChat } from "./conversation/annotations";
+import {
+  annotationsOf,
+  annotationsPrompt,
+  clearAnnotations as clearReplyAnnotations,
+  setAnnotationChat,
+} from "./conversation/annotations";
 
 /// Composer copy: English defaults until the host passes localized labels.
 /// How long the Stop button that replaces Send ignores clicks after a send.
