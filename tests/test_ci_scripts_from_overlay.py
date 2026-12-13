@@ -58,9 +58,8 @@ ALLOW = {
     ("cmux-tui-build-package.yml", "build"): "merges the base's macos-stubs only when MACOS_STUBS_REF is set, which "
     "darwin-fallback-plan no longer does",
 }
-# The one file cmux tracks under scripts/ci: the language-boundaries checker, which language-boundaries.yml runs from
-# the base commit by design (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md). It also marks a cmux checkout's
-# scripts/ci for nightly.yml's overlay step.
+# language-boundaries.yml runs the checker from the base commit. It also marks a cmux checkout's scripts/ci
+# for nightly.yml's overlay step (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md).
 MARKER = "scripts/ci/language_boundaries.py"
 # #75861's Claude Code PreToolUse hook (.claude/settings.json) runs in a developer's checkout, where no overlay
 # is laid, so it stays tracked here: self-contained, it imports no other scripts/ci module.
@@ -69,6 +68,9 @@ TRACKED = {
     "scripts/ci/apfs_clone.py",
     "scripts/ci/base-red-fix-hook.sh",
     "scripts/ci/base_red_fix_dedup.py",
+    # ci.yml reads these from the base commit until cmux#75720 removes the delta CI job path.
+    "scripts/ci/deadline_http.py",
+    "scripts/ci/delta_since_green.py",
     "scripts/ci/fresh_home_launch_smoke.py",
     "scripts/ci/stable-next-smoke.sh",
 }
@@ -524,9 +526,6 @@ KNOWN_MISSING = {
     "scripts/ci/billing_nightly.py", "scripts/ci/delivery_workflows.py", "scripts/ci/display-suites.txt",
     "scripts/ci/gh_budget_wait.cjs", "scripts/ci/ios_internal_runner.py", "scripts/ci/job_token_floor.py",
     "scripts/ci/receipt-inputs/static-checks-STEP.txt",
-    # ci-stable 15b4b8c8a41 (cmux-infra ac2639b4) deleted it; ci.yml's delta step copies it under `if ! cp` and
-    # routes the pull request diff when it is gone.
-    "scripts/ci/delta_since_green.py",
 }
 
 
