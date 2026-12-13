@@ -280,6 +280,23 @@ for a page nobody sees. The opens have a few (the page is left by the tab switch
 else wants a reason. It is listed, not held to a target: the list still settles for a few seconds
 after launch in some runs (three passes in `top-tap`, one run of 2026-12-12, cause not found).
 
+The frame in which a status-bar tap's scroll begins shows a whole screen of new rows. On the iOS 27.2
+simulator the display stands still for 72 to 98 ms there, and the main thread takes 11 to 38 ms of
+processor time in that interval: most of the interval is a wait inside the system's drawing, where
+each row's text layer waits for its buffer (QuartzCore's `CABackingStoreDeleteBuffer` and
+`CABackingStoreGetFrontTexture` in the phase's stacks, 28 to 54 ms of samples), with the main thread
+not running. `late frames` counts the frame only when its processor time passes 16.7 ms; `hitch ms/s`
+carries the wait. Whether a phone waits there too is not measured.
+
+Tried and taken out again (2026-12-13): drawing only two rows' text, and what fits in half a display
+frame, per turn of the main thread while the transcript moves, and the rest in the next frame. The
+frame's processor time fell to 3 to 9 ms, the display's 74 to 83 ms did not change, one of two
+recorded taps showed a screen of bubbles without their text for a frame, and the whole bench's totals
+did not improve (0 and 2 late frames in two quiet runs, 4 and 20 in two runs on a busy host, against
+3, 2, 6 and 0 without it). Drawing the text without `drawsAsynchronously`, and keeping text layers
+in a few sizes so buffers are reused, were tried in single runs and were worse (5 late frames in
+`top-tap`; a 424 ms interval).
+
 `main late` is a rate over the phase's frames (`cpuSeconds`, first frame to last), and the phase's
 `seconds` is its wall time, which also holds the commands that begin and end it (5.0 s against 3.7 s
 in an open). Until 2026-12-10 the script took the response turn out of `rate × seconds`, which left
