@@ -336,6 +336,9 @@ jobs:
           # checkout sparse removes unrelated app/web history and makes the checkout proportional to what it builds.
           # The helper crates also compile in files outside their trees (include_str!, build.rs reads):
           # tests/test_nightly_pr_build.py lists them and fails when one is not in this set.
+          # `.gitignore` (no leading slash) checks out every .gitignore: Cargo (gix) reads a skip-worktree one from the
+          # object store, which a blobless checkout may lack, and stops with "Failed to update the excludes stack"
+          # (tests/test_nightly_helpers_gitignore_on_disk.py).
           sparse-checkout: |
             /.cargo/
             /.github/actions/runner-cargo-home/
@@ -353,6 +356,7 @@ jobs:
             /schemas/transcript-look/
             /scripts/
             /.gitmodules
+            .gitignore
           submodules: false
       - name: Use the merge ref's Nightly driver for the source checkout
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
