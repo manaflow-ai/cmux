@@ -4,7 +4,7 @@
 // turns (about 3 rows each). Light instrumentation only: one capturing keydown listener, a MutationObserver that
 // notes when the bubble's node first holds the prompt, one read per painted frame (cmuxAfterPaint), a rAF loop for
 // frame intervals, and the Long Animation Frames / Event Timing observers. Per round a fresh page.
-//   bun bench/send-paint-probe.bench.ts --history 7 --rounds 12 [--cpu 4] [--profile] [--json FILE]
+//   bun bench/send-paint-probe.bench.ts --history 7 --rounds 12 [--cpu 4] [--offline] [--profile] [--json FILE]
 // MINIFY=0 builds unminified so a --profile names functions.
 /// <reference types="bun" />
 import fs from "node:fs";
@@ -23,6 +23,9 @@ const HISTORY = Number(flag("--history") ?? 7);
 const ROUNDS = Number(flag("--rounds") ?? 10);
 const CPU = Number(flag("--cpu") ?? 1);
 const PROFILE = argv.includes("--profile");
+/// --offline: the page's network off before the Enter (DevTools Network.emulateNetworkConditions), as
+/// scripts/measure/snappy-bench.py's offline duress does.
+const OFFLINE = argv.includes("--offline");
 /// --trace: one more round under a Chromium trace; reports the style and layout passes in the Enter's task.
 const TRACE = argv.includes("--trace");
 const JSON_OUT = flag("--json");
@@ -225,6 +228,16 @@ async function round(browser: Browser, url: string, profile: boolean, trace = fa
     }
     cdp = await page.context().newCDPSession(page);
     if (CPU > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: CPU });
+    if (OFFLINE) {
+      await cdp.send("Network.enable");
+      await cdp.send("Network.emulateNetworkConditions", {
+        offline: true,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+      });
+      await page.waitForTimeout(1500);
+    }
     await page.evaluate(arm, PROMPT);
     await page.waitForTimeout(300);
     if (trace) {

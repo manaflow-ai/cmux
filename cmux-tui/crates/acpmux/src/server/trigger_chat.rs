@@ -14,7 +14,7 @@ use sha2::Digest;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "trigger_chat_tests.rs"]
 mod trigger_chat_tests;
 
@@ -322,6 +322,8 @@ async fn ensure(hub: &Arc<Hub>, scope: &TriggerScope) -> Result<Value, RpcError>
                     kind: crate::store::CreatorKind::Script,
                     workspace: Some(scope.workspace.clone()),
                     session: None,
+                    by: None,
+                    via: None,
                 }),
                 ..Default::default()
             },

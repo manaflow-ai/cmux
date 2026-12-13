@@ -49,6 +49,8 @@ export interface TunableRow {
   value_text: string;
   /** "Default: …", localized. */
   default_text: string;
+  /** "Needs a relaunch", localized, on a key the app reads only at launch; absent otherwise. */
+  relaunch_text?: string;
 }
 
 export interface TunableSectionInfo {

@@ -3534,6 +3534,37 @@ fn frontend_projection_is_durable_cas_and_exactly_once() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// After a rollback an older build reads a newer build's projection (a higher
+/// schema) as empty and would save its empty document over it. The daemon keeps
+/// the newer document instead (RFD persisted-format-migrations, ask-a2bdf9afb5).
+#[test]
+fn an_older_schema_never_writes_over_a_newer_frontend_projection() {
+    let root = temp_root("projection-newer-schema");
+    let mut registry = WorkspaceRegistry::open(&root, "session").unwrap();
+    let put = |registry: &mut WorkspaceRegistry, id: &str, schema: u32, body: &Value| {
+        registry.put_frontend_projection(
+            &WorkspaceMutation::daemon(id, "cmux-app").unwrap(),
+            "cmux-app",
+            "hidden-history",
+            "main",
+            schema,
+            None,
+            body,
+        )
+    };
+    put(&mut registry, "newer", 2, &json!({"hidden":["a","b"]})).unwrap();
+    let error = put(&mut registry, "older", 1, &json!({})).unwrap_err().to_string();
+    assert!(error.contains("has schema 2, newer than this build's 1"), "{error}");
+    let kept =
+        registry.get_frontend_projection("cmux-app", "hidden-history", "main").unwrap().unwrap();
+    assert_eq!(kept.schema_version, 2);
+    assert_eq!(kept.projection, json!({"hidden":["a","b"]}));
+    // The same build and a newer one still write.
+    put(&mut registry, "same", 2, &json!({"hidden":["a"]})).unwrap();
+    put(&mut registry, "upgrade", 3, &json!({"hidden":[]})).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// The app saves its window and sidebar documents again on many events with
 /// nothing changed. An identical save under a new mutation id is no change:
 /// no revision and no change event (`replayed`), which woke every subscriber

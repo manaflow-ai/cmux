@@ -62,6 +62,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// Whether a stop keeps this daemon's chats: agents under agent hosts (as the hub runs them,
+/// never for a memory store, whatever `ACPMUX_AGENT_HOSTS` says), or chats on disk. The
+/// app-orphan watch never stops a NIGHTLY or Release daemon without it.
+pub(super) fn keeps_chats_across_stop(hub: &crate::hub::Hub, memory_store: bool) -> bool {
+    hub.agent_hosts_enabled() || !memory_store
+}
+
 /// How long the app's socket may refuse connects before the daemon stops.
 pub(crate) const ORPHAN_EXIT_DELAY: Duration = Duration::from_secs(60 * 60);
 /// How often the daemon tries the app's socket.
@@ -115,13 +122,6 @@ pub(crate) fn is_dev_bundle(bundle_id: &str) -> bool {
     bundle_id
         .strip_prefix(DEBUG_BUNDLE_ID)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-}
-
-/// Whether `exe` sits in a DEV build's app bundle.
-pub(crate) fn in_dev_bundle(exe: &Path) -> bool {
-    containing_app_bundle(exe)
-        .and_then(|bundle| bundle_id(&bundle))
-        .is_some_and(|id| is_dev_bundle(&id))
 }
 
 /// Whether `bundle_id` is any cmux app's (`com.cmuxterm.app[.<channel>]`).
@@ -632,9 +632,7 @@ impl Owner {
     fn alive(&self) -> bool {
         #[cfg(unix)]
         {
-            // SAFETY: signal 0 only checks that the process exists.
-            let r = unsafe { libc::kill(self.pid as libc::pid_t, 0) };
-            if r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            if cmux_process::pid::gone(self.pid) {
                 return false;
             }
             match (self.start, super::owner_exit::process_start(self.pid)) {
@@ -664,6 +662,6 @@ fn app_reachable(_socket: &Path) -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "app_orphan_tests.rs"]
 mod tests;

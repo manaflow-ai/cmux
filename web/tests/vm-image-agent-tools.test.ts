@@ -3,7 +3,35 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentStepPlan, DAEMON_TERMINAL_TRIES, stallEvidenceCommand, workspaceEnsureCommand, attachedComputerUse, computerUseWorkerCommand, CU_SERVER, gatewayProblems, LEGACY_CU_SERVER, parseRecordedLaunch, probeOptionsFromArgv, rdActivateCommand, rdConnectCommand, rdOtherUserCommand, rdReadCommand, rdStaticCheckCommand, RECORD_TRIES, recorderScript, recordSteps, requiredTools, screenshotShowsDisplay, staticCheckCommand, toolListProblems, videoToolProblems } from "../scripts/cmux-vm-image/agent-tools-probe";
+import {
+  agentStepPlan,
+  DAEMON_TERMINAL_TRIES,
+  guestEvidenceCommand,
+  stallEvidenceCommand,
+  workspaceEnsureCommand,
+  attachedComputerUse,
+  computerUseWorkerCommand,
+  CU_SERVER,
+  gatewayProblems,
+  LEGACY_CU_SERVER,
+  parseRecordedLaunch,
+  probeOptionsFromArgv,
+  rdActivateCommand,
+  rdConnectCommand,
+  rdOtherUserCommand,
+  rdReadCommand,
+  rdStaticCheckCommand,
+  RECORD_TRIES,
+  recorderScript,
+  recordSteps,
+  requiredTools,
+  screenshotShowsDisplay,
+  staticCheckCommand,
+  toolListProblems,
+  videoToolProblems,
+  browserStallDiagnosticsCommand,
+  browserWarmCommand,
+} from "../scripts/cmux-vm-image/agent-tools-probe";
 import { readFileSync as readSource } from "node:fs";
 import {
   A11Y_SCRIPT,
@@ -45,7 +73,9 @@ import {
   RD_XAUTHORITY,
   rdCookieCopy,
   rdHostPath,
+  rdOpenh264InstallCommand,
   rdOpenh264Unit,
+  RD_OPENH264_START_TIMEOUT_S,
   rdSetupCommand,
   rdSocketUnit,
   rdStartScript,
@@ -63,6 +93,7 @@ import {
   desktopStarterScript,
   NO_NEW_PRIVS_ENV,
   WORK_USER_CMUX_JSON_TEXT,
+  namedCheck,
 } from "../scripts/cmux-vm-image/agent-tools";
 import { bakeOptionsFromArgv, daemonUnit, desktopRecord, refusedFirstUsePackages } from "../scripts/cmux-vm-image/bake";
 import { CURRENT_BIN, type InputsLock, type LockedProgram, readInputsLock, rolesManifest, storeEntry } from "../scripts/cmux-vm-image/lock";
@@ -892,7 +923,7 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
 
     test("OpenH264 is its own oneshot unit as cmux-rd, first start only, the only cmux-rd unit with network families", () => {
       const unit = rdOpenh264Unit(hostBin);
-      expect(unit).toContain(`ExecStart=${hostBin} openh264-install\n`);
+      expect(unit).toContain(`ExecStart=/bin/sh -c '${rdOpenh264InstallCommand(hostBin)}'\n`);
       expect(unit).toContain("ConditionPathExists=!/var/lib/cmux-rd/openh264-installed\n");
       expect(unit).toContain("ExecStartPost=/usr/bin/touch /var/lib/cmux-rd/openh264-installed\n");
       expect(unit).toContain("Type=oneshot\n");
@@ -901,6 +932,39 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
       expect(unit).toContain("\nCapabilityBoundingSet=\n");
       expect(unit).toContain("\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n");
       expect(unit).not.toContain("[Install]");
+    });
+
+    // Roll 48852573583: the first start's one download from Cisco failed (exit-code) and the host never started.
+    // Cisco's license covers only a binary each machine downloads from Cisco, so it cannot be baked: the unit retries.
+    test("OpenH264 install retries a failed download, bounded (three tries, backoff, one start timeout that covers them)", async () => {
+      const unit = rdOpenh264Unit(hostBin);
+      const command = rdOpenh264InstallCommand(hostBin);
+      // systemd expands $ and % in ExecStart, and the command sits in single quotes.
+      expect(command).not.toMatch(/[$%']/);
+      expect(command.split(`${hostBin} openh264-install`).length - 1).toBe(3);
+      expect(command).toContain("sleep 5");
+      expect(command).toContain("sleep 15");
+      // Three tries of at most 30 s connect plus reads, and the sleeps, fit the start timeout; the probe waits it out.
+      expect(RD_OPENH264_START_TIMEOUT_S).toBeGreaterThanOrEqual(200);
+      expect(unit).toContain(`TimeoutStartSec=${RD_OPENH264_START_TIMEOUT_S}\n`);
+      expect(rdActivateCommand()).toContain(`seq 1 ${(RD_OPENH264_START_TIMEOUT_S + 10) * 5}`);
+      const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-rd-openh264-"));
+      try {
+        const count = path.join(dir, "count");
+        const stub = path.join(dir, "cmux-rd");
+        // Fails its first `fails` calls, then succeeds; counts every call.
+        writeFileSync(stub, `#!/bin/sh\nn=$(($(cat ${count} 2>/dev/null || echo 0) + 1)); echo $n > ${count}\n[ "$n" -gt "$(cat ${count}.fails)" ]\n`);
+        chmodSync(stub, 0o755);
+        for (const [fails, status, calls] of [[0, 0, 1], [2, 0, 3], [5, 1, 3]] as const) {
+          rmSync(count, { force: true });
+          writeFileSync(`${count}.fails`, String(fails));
+          const r = await runChild("sh", ["-c", rdOpenh264InstallCommand(stub, [0, 0])], { timeout: 20_000 });
+          expect([fails, r.status]).toEqual([fails, status]);
+          expect([fails, readFileSync(count, "utf8").trim()]).toEqual([fails, String(calls)]);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     test("ExecStartPre: root never opens the agent's cookie; it is read as cmux (no groups, no caps), regular files only, size-capped", async () => {
@@ -1008,6 +1072,11 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
       expect(read).toBeLessThan(activate.indexOf('kill "$held"'));
       // The host is started by a connection as the work user, the link receiver's uid; another user is refused.
       expect(rdActivateCommand()).toContain(`setpriv --reuid=cmux --regid=cmux --init-groups python3`);
+      // A failed host start names the OpenH264 first-start unit's state and its last journal lines (roll 48852573583
+      // failed on "unit failed" with no reason in the step log).
+      expect(activate).toContain("rd-openh264=$(systemctl is-active cmux-agent-rd-openh264.service)");
+      expect(activate).toContain("journalctl -u cmux-agent-rd-openh264.service");
+      expect(activate).toContain("journalctl -u cmux-agent-rd.service");
       expect(rdOtherUserCommand()).toContain("setpriv --reuid=nobody --regid=nogroup --clear-groups python3");
       const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-rd-connect-"));
       try {
@@ -1075,7 +1144,47 @@ describe("refusedFirstUsePackages", () => {
   });
 });
 
+describe("browserStallDiagnosticsCommand", () => {
+  test("parses as shell, times a fresh Chrome start, and prints only the host env values it names", async () => {
+    const command = browserStallDiagnosticsCommand();
+    expect((await runChild("bash", ["-n", "-c", command], { timeout: 20_000 })).status).toBe(0);
+    expect(command).toContain("chrome-start-ms=");
+    expect(command).toContain("/proc/pressure/");
+    const env = "DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=ghp_secret\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n";
+    const sed = /sed -E '([^']+)'/.exec(command)?.[1] ?? "";
+    const out = (await runChild("sed", ["-E", sed], { input: env, timeout: 20_000 })).stdout;
+    expect(out).toBe("DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=(set)\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n");
+  });
+});
+
+describe("browserWarmCommand", () => {
+  test("parses as shell, reads Chrome's tree and the fonts once, bounded, and never fails the probe", async () => {
+    const command = browserWarmCommand();
+    expect((await runChild("bash", ["-n", "-c", command], { timeout: 20_000 })).status).toBe(0);
+    expect(command).toContain("CMUX_BROWSER_HOST_CHROMIUM=");
+    expect(command).toContain("timeout 120 find");
+    expect(command).toContain("/usr/share/fonts");
+    const noDaemon = command.replace("pgrep -f 'cmux-tui server [s]tart'", "pgrep -f no-such-process-xyz");
+    expect((await runChild("bash", ["-c", noDaemon], { timeout: 20_000 })).status).toBe(0);
+  });
+});
+
 describe("image tools (bc, browser on PATH)", () => {
+  test("the agents layer does not run cmux: this lock's cmux-tui arrives in the app layer (roll 46228478948)", async () => {
+    const m = await import("../scripts/cmux-vm-image/agent-tools");
+    const link = m.agentToolsLinkCommand("/opt/x/chrome");
+    expect(link).not.toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux &&`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux;`);
+    const check = m.agentToolsCmuxCheckCommand();
+    expect(check).toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(check).toContain("agent-tools-cmux: check failed: cmux --version");
+    await bashSyntax(check);
+    const bake = readFileSync(new URL("../scripts/cmux-vm-image/bake.ts", import.meta.url), "utf8");
+    const app = bake.slice(bake.indexOf("await wireCmuxTui(ctx);\n  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);"));
+    expect(app.length).toBeLessThan(bake.length);
+  });
+
   test("the profile exports the baked browser and the bake links and runs it headless", async () => {
     const m = await import("../scripts/cmux-vm-image/agent-tools");
     expect(m.agentToolsProfileScript("/opt/x/chrome")).toContain("export CHROME_BIN=/opt/x/chrome");
@@ -1107,5 +1216,40 @@ describe("the probe asks a slow clone's daemon for its workspace again (roll 461
     expect(out.code).toBe(0);
     expect(out.stdout).toMatch(/^uptime: \S+s load: /);
     expect(out.stdout).toMatch(/daemon(: no cmux-tui server process| \d+ threads: )/);
+  });
+});
+
+describe("a failing agent-tools-link check names itself (rolls 46227523819, 46228478948: status 1, stderr empty)", () => {
+  test("a silent test failure prints its label and the diagnostic, and stops the chain", async () => {
+    const cmd = [namedCheck("agent-tools-link", "units not running", "! true", "echo saw-active"), "echo after"].join(" && ");
+    const r = await runChild("sh", ["-c", cmd], { timeout: 20_000 });
+    expect(r.status).toBe(1);
+    expect(r.stdout).not.toContain("after");
+    expect(r.stderr).toContain("agent-tools-link: check failed: units not running");
+    expect(r.stderr).toContain("saw-active");
+  });
+  test("a passing check prints nothing extra, and every link check is named", async () => {
+    const r = await runChild("sh", ["-c", `${namedCheck("s", "ok", "true", "echo no")} && echo after`], { timeout: 20_000 });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("after");
+    expect(r.stderr).toBe("");
+    const link = agentToolsLinkCommand("/opt/x/chrome");
+    for (const label of ["browser link and headless run", "cmux-cua executable", "display and cua units not running at bake"])
+      expect(link).toContain(`agent-tools-link: check failed: ${label}`);
+    await bashSyntax(link);
+  });
+});
+
+describe("agent tools probe guest evidence", () => {
+  test("reads load, pressure, processes and every recent daemon.log, and parses as bash", async () => {
+    const cmd = guestEvidenceCommand();
+    for (const part of ["/proc/loadavg", "/proc/pressure/", "--sort=-time", "-name daemon.log", "/tmp/cmux-agent-tools-probe", "journalctl"]) expect(cmd).toContain(part);
+    await bashSyntax(`{ ${cmd}; } 2>&1`);
+  });
+
+  test("is read from the candidate and the live clone before each is deleted", () => {
+    const source = readSource(new URL("../scripts/cmux-vm-image/agent-tools-probe.ts", import.meta.url), "utf8");
+    expect(source).toContain("await guestEvidence(created.vm, outDir);\n      await deleteVm(created.vm");
+    expect(source).toContain("await guestEvidence(vm, options.outDir);\n    if (!options.vmId) await deleteVm(vm");
   });
 });

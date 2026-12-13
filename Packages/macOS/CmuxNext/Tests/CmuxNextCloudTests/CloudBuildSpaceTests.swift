@@ -73,10 +73,10 @@ struct CloudBuildSpaceTests {
         let seen = Seen()
         daemon.daemonCall = { input, _ in
             seen.input = (try JSONSerialization.jsonObject(with: input) as? [String: Any]) ?? [:]
-            return Data(#"{"ok":true,"body":[]}"#.utf8)
+            return Data(#"{"ok":true,"body":{}}"#.utf8)
         }
-        _ = try await daemon.listDomains()
-        #expect(seen.input["call"] as? String == "vm.domains")
+        try await daemon.setupDesktop("vm_1")
+        #expect(seen.input["call"] as? String == "machine.setup_desktop")
         #expect(seen.input["credential"] as? String == "session")
     }
 
@@ -89,8 +89,7 @@ struct CloudBuildSpaceTests {
             Issue.record("a misconfigured build started a daemon call")
             return Data()
         }
-        await #expect(throws: CMUXBuildSpaceError.self) { try await daemon.listDomains() }
-        await #expect(throws: CMUXBuildSpaceError.self) { try await daemon.listNetworks() }
+        await #expect(throws: CMUXBuildSpaceError.self) { try await daemon.setupDesktop("vm_1") }
     }
 
     @Test("CloudOwnerAPIClient of a misconfigured dev build refuses every request")
@@ -98,31 +97,6 @@ struct CloudBuildSpaceTests {
         let owner = CloudOwnerAPIClient(baseURL: Self.base, accessToken: { "access" }, teamID: { "team_1" },
                                         buildSpace: Self.misconfigured)
         #expect(await owner.gitHubApp(team: "team_1") == .unknown)
-    }
-
-    @Test("The wire ticket request and the /v1/wire/cloud upgrade carry the header with a build space, none without",
-          arguments: [true, false])
-    func machineWire(tagged: Bool) throws {
-        let space = Self.state(tagged)
-        let ticket = try CloudMachineWire.ticketRequest(apiBaseURL: Self.base, access: "access", buildSpace: space)
-        #expect(ticket.url?.absoluteString == "https://cloud-api-staging.cmux.dev/v1/wire/ticket")
-        #expect(ticket.value(forHTTPHeaderField: Self.header) == (tagged ? "dev:my-tag-2" : nil))
-        let socket = try CloudMachineWire.socketRequest(apiBaseURL: Self.base, ticket: "t1", team: "team_1", version: "1.0",
-                                                        buildSpace: space)
-        #expect(socket.url?.absoluteString == "wss://cloud-api-staging.cmux.dev/v1/wire/cloud")
-        #expect(socket.value(forHTTPHeaderField: "Sec-WebSocket-Protocol") == "cmux.wire.v1, ticket.t1, team.team_1")
-        #expect(socket.value(forHTTPHeaderField: Self.header) == (tagged ? "dev:my-tag-2" : nil))
-    }
-
-    @Test("A misconfigured dev build mints no wire ticket and opens no /v1/wire/cloud socket")
-    func machineWireRefuses() {
-        #expect(throws: CMUXBuildSpaceError.self) {
-            _ = try CloudMachineWire.ticketRequest(apiBaseURL: Self.base, access: "access", buildSpace: Self.misconfigured)
-        }
-        #expect(throws: CMUXBuildSpaceError.self) {
-            _ = try CloudMachineWire.socketRequest(apiBaseURL: Self.base, ticket: "t1", team: nil, version: nil,
-                                                   buildSpace: Self.misconfigured)
-        }
     }
 
     @Test("The install transport and identity of a misconfigured dev build refuse: no request, no install token")

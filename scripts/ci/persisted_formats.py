@@ -28,6 +28,8 @@ and fails when:
   - a fixture the base had is edited or deleted, other than below a `floor` this change raises;
   - a version constant goes down;
   - an `unreviewed` entry is new, or an unreviewed format's version changes (give it a policy first);
+  - a `migrate` entry does not say what an older build does with the newer data (`downgrade` = reads, refuses or one-way, with a `downgrade_note`; one-way also
+    names its `backup`): a rollback (RFD persisted-format-migrations) must not lose work;
   - a webviews storage key is not registered, a registered key is no longer named by the code without
     `retired` saying why losing its data is fine, a retired key comes back, or an entry is deleted;
   - a published settings key or a retired-keys.json entry the base had is gone;
@@ -64,6 +66,10 @@ PUBLISHED_KEYS = "schemas/settings/published-keys.txt"
 RETIRED_KEYS = "schemas/settings/retired-keys.json"
 SETTINGS_SCHEMA = "schemas/settings/settings-schema.json"
 POLICIES = ("migrate", "rebuild", "unreviewed")
+# What an older build does with data a newer build wrote (a rollback). reads: it opens it and keeps what it can
+# not decode; refuses: it declines to open it and leaves it as it is; one-way: the newer build changed it in place
+# and keeps `backup`, which the rollback restores.
+DOWNGRADES = ("reads", "refuses", "one-way")
 CONST_RE = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+([A-Z0-9_]*VERSION[A-Z0-9_]*)\s*:\s*u\d+\s*=\s*(\d+)\s*;", re.M)
 SWIFT_RE = re.compile(r"^\s*(?:(?:public|package|internal|private|fileprivate|nonisolated)\s+)*static\s+let\s+"
                       r"([a-z][A-Za-z0-9]*Version)\s*(?::\s*U?Int\d*)?\s*=\s*(\d+)\s*$", re.M)
@@ -267,6 +273,7 @@ def check_surface(root: Path, base: str | None, surface: Surface) -> list[str]:
                               f"and new shapes and a test that loads them, or `rebuild` with a why")
         elif policy == "migrate":
             errors += check_migrate(root, base, surface, entry, label, current, old)
+            errors += check_downgrade(entry, label, key[1], before, current, old, base_formats is not None)
 
     if base_formats is not None:
         for key, old in sorted(base_formats.items()):
@@ -293,6 +300,31 @@ def test_files(root: Path, surface: Surface, file: str) -> tuple[str, list[Path]
         return f"{package.as_posix()}/Tests", list((root / package / "Tests").rglob("*.swift"))
     tests = [p for p in (root / WEBVIEWS).rglob("*.ts*") if ".test." in p.name and "node_modules" not in p.parts]
     return f"{WEBVIEWS} (*.test.ts)", tests
+
+
+def check_downgrade(entry: dict, label: str, const: str, before: int | None, current: int, old: dict | None,
+                    has_base: bool) -> list[str]:
+    """Every migrate format says what an older build does with the newer data: a rollback reads it whether or not
+    this change touched its shape (cmuxterm-hq#40664, class "persisted format without migration")."""
+    downgrade = entry.get("downgrade")
+    if downgrade is None:
+        changed = has_base and (old is None or old.get("policy") != "migrate" or
+                                (before is not None and current != before))
+        if changed:
+            why = (f"{const} changed from {before} to {current}" if before is not None and current != before
+                   else "this entry is new as migrate")
+        else:
+            why = "a migrate format says what an older build does with the newer data"
+        return [f"{label}: {why}; say what an older build does with the newer data after a rollback: "
+                f"`downgrade` = {', '.join(DOWNGRADES)} with a `downgrade_note` (one-way also names `backup`)"]
+    errors = []
+    if downgrade not in DOWNGRADES:
+        errors.append(f"{label}: downgrade must be one of {', '.join(DOWNGRADES)}")
+    if not str(entry.get("downgrade_note") or "").strip():
+        errors.append(f"{label}: a downgrade says how in `downgrade_note`")
+    if downgrade == "one-way" and not str(entry.get("backup") or "").strip():
+        errors.append(f"{label}: a one-way downgrade names the `backup` a rollback restores")
+    return errors
 
 
 def check_migrate(root: Path, base: str | None, surface: Surface, entry: dict, label: str, current: int,

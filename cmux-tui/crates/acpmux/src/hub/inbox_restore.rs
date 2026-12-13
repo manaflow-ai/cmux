@@ -25,10 +25,14 @@ impl Hub {
     /// read on each restart's first prompt, a cost that grew with the chat (cmux#51494: 85 ms
     /// of a 4 GB chat's first send after a restart, 157 ms after the next, 3 ms at 1 MB).
     pub(in crate::hub) fn restore_inbox(&self, session: &Session) {
-        let point = self.read_inbox_point(session);
+        let mut point = self.read_inbox_point(session);
         // Every record through `through` is in the journal: a point saved at it skips them.
         let through = self.settled_seq(session);
-        let carry = self.inbox_point_saves(session);
+        // A point read valid at the settled seq already is the one this restore would save: it is
+        // replayed, not written again. Each restart rewrote every chat's point unchanged (1,316
+        // files, up to 24 MB each, in 11 s, 2026-12-12), each a path fseventsd holds.
+        let current = point.as_ref().is_some_and(|p| p.seq == through);
+        let carry = !current && self.inbox_point_saves(session);
         let mut seen: Vec<EventRecord> = Vec::new();
         let surge_on = self.surge_inbox_on();
         let mut counts = point.as_ref().map(|p| p.counts).unwrap_or_default();
@@ -48,13 +52,15 @@ impl Hub {
         // read it.
         let mut removed: std::collections::HashSet<String> =
             point.as_ref().map(|p| p.removed.iter().cloned().collect()).unwrap_or_default();
-        let mut answered: std::collections::HashMap<String, super::super::queue::Answer> =
-            Default::default();
+        let mut answered: std::collections::HashMap<
+            String,
+            std::sync::Arc<super::super::queue::Answer>,
+        > = Default::default();
+        // The senders read so far, each held once: a chat's messages come from a few senders,
+        // and a copy per message held 169 MB of a 709 MB start (heap sample, 2,020 chats).
+        let mut senders: Vec<std::sync::Arc<Value>> = Vec::new();
         let kinds = Self::INBOX_KINDS;
         let mut visit = |e: EventRecord| {
-            if carry && e.seq <= through {
-                seen.push(e.clone());
-            }
             counts.restore(&e);
             let ids = || {
                 let ids = e.msg.get("promptIds").and_then(Value::as_array).cloned();
@@ -69,13 +75,15 @@ impl Hub {
                     let from_session =
                         e.msg.get("fromSession").and_then(Value::as_str).map(str::to_owned);
                     let stored_sender = e.msg.get("sender");
-                    let sender = stored_sender.cloned().unwrap_or_else(|| {
-                        crate::prompt_provenance::sender_record(
+                    let sender = match stored_sender {
+                        Some(s) => intern_sender(&mut senders, s),
+                        None => crate::prompt_provenance::sender_record(
                             provenance.as_ref(),
                             from_session.as_deref(),
                             None,
                         )
-                    });
+                        .into(),
+                    };
                     let thread = field("threadId").to_owned();
                     let thread = if stored_sender.is_none() {
                         legacy_thread_key(provenance.as_ref(), field("from"), thread)
@@ -100,6 +108,12 @@ impl Hub {
                         waited: e.msg.get(crate::prompt_provenance::WAITED)
                             == Some(&Value::Bool(true)),
                         gather: super::super::cold_wake::requested(provenance.as_ref()),
+                        supersede: e
+                            .msg
+                            .get("supersede")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        watch_due: super::super::cold_wake::due_wake(provenance.as_ref()),
                         at: e.at,
                         within: crate::prompt_provenance::within(provenance.as_ref()),
                         text: field("text").to_owned(),
@@ -140,7 +154,7 @@ impl Hub {
                 }
                 "inbox_answered" => {
                     if let Some((notice, answer)) = answered_record(&e.msg) {
-                        answered.insert(notice, answer);
+                        answered.insert(notice, std::sync::Arc::new(answer));
                     }
                 }
                 "inbox_read" => read.extend(ids()),
@@ -155,15 +169,21 @@ impl Hub {
                 }
                 _ => {}
             }
+            // Moved in once the record is read, not cloned first: a chat's point holds every
+            // record its inbox is built from, and a clone of each at every chat's restore held
+            // the whole history twice at once.
+            if carry && e.seq <= through {
+                seen.push(e);
+            }
             true
         };
         // The point's records first, in their log order, then the log past it. And what was
         // changed here but is not in the journal yet (`scan_for_rebuild`).
-        let scanned = match &point {
+        let scanned = match point.as_mut() {
             Some(p) => {
-                p.records.iter().cloned().for_each(|e| {
+                for e in std::mem::take(&mut p.records) {
                     visit(e);
-                });
+                }
                 self.scan_for_rebuild_after(session, p.seq, kinds, &mut visit)
             }
             None => self.scan_for_rebuild(session, kinds, &mut visit),
@@ -336,15 +356,11 @@ impl Hub {
             ids.is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(prompt_id)))
         };
         let (mut found, mut removed, mut noticed) = (false, false, false);
+        let mut notice_ids = HashSet::new();
         let mut surge_thread = None;
         let mut answer: Option<super::super::queue::Answer> = None;
         let kinds = INBOX_ANSWER_KINDS;
-        // Only the records naming it are read whole: by `promptId`, or in a list of prompts
-        // (`promptIds`, which the head holds: a coordinator's every resend read all its notices).
-        let keep = &mut |h: &crate::store::KindHead<'_>| -> bool {
-            h.unread || h.prompt_id == Some(prompt_id) || h.names(|p| p == prompt_id)
-        };
-        let _ = self.scan_for_rebuild_keyed(session, kinds, keep, &mut |e: EventRecord| {
+        let mut visit = |e: EventRecord| {
             let own = e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id);
             match e.kind.as_str() {
                 "inbox" if own => {
@@ -354,12 +370,47 @@ impl Hub {
                     }
                 }
                 "inbox_removed" if own => removed = true,
-                "inbox_noticed" if names(&e.msg) => noticed = true,
-                "inbox_answered" if names(&e.msg) => answer = answered_record(&e.msg).map(|a| a.1),
+                "inbox_noticed" if names(&e.msg) => {
+                    noticed = true;
+                    if let Some(id) = e.msg.get("noticePromptId").and_then(Value::as_str) {
+                        notice_ids.insert(id.to_owned());
+                    }
+                }
+                "inbox_returned"
+                    if names(&e.msg)
+                        || e.msg
+                            .get("noticePromptId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| notice_ids.contains(id)) =>
+                {
+                    noticed = false
+                }
+                "inbox_answered"
+                    if names(&e.msg)
+                        || e.msg
+                            .get("noticePromptId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| notice_ids.contains(id)) =>
+                {
+                    answer = answered_record(&e.msg).map(|a| a.1)
+                }
                 _ => {}
             }
             true
-        });
+        };
+        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds, true) {
+            for record in records {
+                if !visit(record) {
+                    break;
+                }
+            }
+        } else {
+            // Keep the keyed store path as a recovery fallback if the one-time index load fails.
+            let keep = &mut |h: &crate::store::KindHead<'_>| -> bool {
+                h.unread || h.prompt_id == Some(prompt_id) || h.names(|p| p == prompt_id)
+            };
+            let _ = self.scan_for_rebuild_keyed(session, kinds, keep, &mut visit);
+        }
         if !found {
             return None;
         }
@@ -539,5 +590,50 @@ impl Hub {
             self.surge_after_read(session, Some(thread));
         }
         json!({"sessionId": session.id, "threadId": thread, "label": label(&label_key), "messages": messages})
+    }
+}
+
+/// How many distinct senders a restore keeps to share; past it, the oldest is let go (a later
+/// message from it gets its own copy, as every message did before).
+const SENDERS_SHARED: usize = 32;
+
+/// `sender` held once across a restore's messages: the one already read when it is equal, else
+/// a new one kept for the messages after it.
+fn intern_sender(
+    senders: &mut Vec<std::sync::Arc<Value>>,
+    sender: &Value,
+) -> std::sync::Arc<Value> {
+    if let Some(at) = senders.iter().position(|s| **s == *sender) {
+        let shared = senders.remove(at);
+        senders.push(shared.clone());
+        return shared;
+    }
+    if senders.len() == SENDERS_SHARED {
+        senders.remove(0);
+    }
+    let shared = std::sync::Arc::new(sender.clone());
+    senders.push(shared.clone());
+    shared
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod intern_sender_tests {
+    use super::*;
+
+    #[test]
+    fn equal_senders_share_one_value() {
+        let mut senders = Vec::new();
+        let a = json!({"label": "lane-1", "relay": {"by": "mesh-hub"}});
+        let b = json!({"label": "lane-2"});
+        let first = intern_sender(&mut senders, &a);
+        let other = intern_sender(&mut senders, &b);
+        let again = intern_sender(&mut senders, &a.clone());
+        assert!(std::sync::Arc::ptr_eq(&first, &again));
+        assert!(!std::sync::Arc::ptr_eq(&first, &other));
+        assert_eq!(senders.len(), 2);
+        for i in 0..SENDERS_SHARED + 4 {
+            intern_sender(&mut senders, &json!({ "label": i }));
+        }
+        assert_eq!(senders.len(), SENDERS_SHARED);
     }
 }

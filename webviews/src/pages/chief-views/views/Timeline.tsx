@@ -2,7 +2,7 @@
 // started waiting on you, failed or finished; a pull request was opened or merged. The app's Feed
 // draws native cards only (CmuxNextFeed), so this feed has its own small card.
 import { memo, useMemo } from "react";
-import { sameRowProps, timeline, type TimelineEvent, type TimelineKind, shownReply } from "../model";
+import { sameRowProps, shownReply, timeline, type TimelineEvent, type TimelineKind } from "../model";
 import { agentsOf, Loaded, machineLabel, PRChip } from "../parts";
 import type { ChiefViewProps } from "../registry";
 import type { StatusGlyphName } from "../../../ui/statusGlyphs.generated";

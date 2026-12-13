@@ -12,6 +12,8 @@ mod answer_after_reattach;
 mod carried_hold;
 #[path = "agent_host/claude_record.rs"]
 mod claude_record;
+#[path = "agent_host/codex_pool_keeper.rs"]
+mod codex_pool_keeper;
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 #[path = "agent_host/managed_suggestions.rs"]
@@ -62,10 +64,11 @@ fn spec(dir: &Path, session: &str) -> SpawnSpec {
         cwd: dir.to_path_buf(),
         translator: None,
         codex_bridge: false,
+        codex_prompt_suggestions: false,
+        codex_broker_cache: None,
         socket: agent_host::socket_path(&hosts, session),
         hosts_dir: hosts,
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
-        router_owner_fifo: None,
         cwd_pin: None,
         orphan_exit: None,
         prompt_suggestions_managed: None,

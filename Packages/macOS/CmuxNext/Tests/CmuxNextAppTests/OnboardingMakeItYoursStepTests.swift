@@ -340,6 +340,8 @@ import Testing
             ["path": "appearance.density", "value": "ultraCompact"],
             ["path": "agents.defaultPermissionMode", "value": "ask"],
             ["path": "notifications.sound", "value": .null],
+            ["path": "agentPane.composerLook", "value": "studio"],
+            ["path": "sidebar.groupBy", "value": "folder"],
         ])]
         _ = try await provider.call("cmux.onboarding.makeItYours.walk", params: bundle, context: clicked(650))
         await source.settled()
@@ -348,6 +350,8 @@ import Testing
         #expect(file.value(at: ["appearance", "twoTone"])?.stringValue == "auto")
         #expect(file.value(at: ["ui", "calm"])?.stringValue == "calm")
         #expect(file.value(at: ["agents", "defaultPermissionMode"])?.stringValue == "ask")
+        #expect(file.value(at: ["agentPane", "composerLook"])?.stringValue == "studio", "the Studio tile's composer")
+        #expect(file.value(at: ["sidebar", "groupBy"])?.stringValue == "folder", "the Studio tile's sidebar")
         #expect(file.value(at: ["appearance", "customDensity"]) == nil, "a bundle's density carries its linked edit")
         await Self.until { model.makeItYours.choices.density == "ultraCompact" }
         #expect(model.makeItYours.walk["appearance.twoTone"]?.stringValue == "auto")
@@ -549,23 +553,5 @@ import Testing
         #expect(offered.first?.id == "daily")
         #expect(offered.allSatisfy { $0.preview?.hasPrefix("data:image/png;base64,") == true })
         #expect(offered.dropFirst().allSatisfy { !$0.name.isEmpty })
-    }
-
-    /// Once per install and only on a first run: an upgrade marks it and never shows it.
-    @Test func theStepShowsOnceOnAFirstRunAndNeverOnAnUpgrade() async throws {
-        var shown: [OnboardingModel.Step] = []
-        let presenter = OnboardingWindowPresenter(makeModel: { OnboardingModel(services: MockOnboardingServices(), step: $0, choices: Source()) },
-                                                  activeLook: nil, present: { shown.append($0.model.step) })
-        let upgraded = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: false, defaults: upgraded)
-        #expect(shown.isEmpty && upgraded.bool(forKey: OnboardingWindowPresenter.makeItYoursShownKey))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: upgraded)
-        #expect(shown.isEmpty, "a later launch that looks like a first run still skips it")
-
-        let fresh = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours])
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours], "once per install")
     }
 }

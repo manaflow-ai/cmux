@@ -72,17 +72,20 @@ common=(
   -Wno-deprecated-declarations -Wno-undefined-var-template -Werror=unguarded-availability-new
 )
 export CXX CEF_DIR OUT_DIR
-export COMMON_FLAGS="${common[*]}"
 
 # Wrapper: every translation unit under libcef_dll, as its CMake target does.
+# The flags reach each compile as one argument per array element, never as one
+# string split again by the shell: the fleet's CEF_DIR is under
+# "/Library/Application Support", and a split -I path broke every compile
+# (tests/build-cef-shim-paths.test.sh).
 jobs="$(sysctl -n hw.ncpu)"
 (cd "$CEF_DIR/libcef_dll" && find . -type f \( -name '*.cc' -o -name '*.mm' \) -print0) |
   xargs -0 -P "$jobs" -I{} sh -c '
     src="$1"
+    shift
     obj="$OUT_DIR/obj/wrapper/$(printf "%s" "$src" | sed "s#^\./##; s#/#_#g").o"
-    # shellcheck disable=SC2086
-    "$CXX" $COMMON_FLAGS -DWRAPPING_CEF_SHARED -c "$CEF_DIR/libcef_dll/$src" -o "$obj"
-  ' _ {} || { echo "error: CEF wrapper compile failed" >&2; exit 1; }
+    "$CXX" "$@" -DWRAPPING_CEF_SHARED -c "$CEF_DIR/libcef_dll/$src" -o "$obj"
+  ' _ {} "${common[@]}" || { echo "error: CEF wrapper compile failed" >&2; exit 1; }
 libtool -static -no_warning_for_no_symbols -o "$OUT_DIR/libcef_dll_wrapper.a" "$OUT_DIR"/obj/wrapper/*.o
 
 for src in "$SHIM_DIR"/src/*.mm; do
@@ -98,12 +101,15 @@ done
   "$OUT_DIR/obj/shim/shim_extensions_ui.mm.o" "$OUT_DIR/obj/shim/shim_webstore.mm.o" \
   "$OUT_DIR/obj/shim/shim_cookie_import.mm.o" "$OUT_DIR/obj/shim/shim_browsing_data.mm.o" \
   "$OUT_DIR/obj/shim/shim_password_import.mm.o" "$OUT_DIR/obj/shim/shim_passkeys.mm.o" \
-  "$OUT_DIR/obj/shim/shim_password_core.mm.o" \
+  "$OUT_DIR/obj/shim/shim_password_core.mm.o" "$OUT_DIR/obj/shim/shim_history_actor.mm.o" \
   "$OUT_DIR/obj/shim/shim_devtools_protocol.mm.o" "$OUT_DIR/obj/shim/shim_prefs.mm.o" \
   "$OUT_DIR/obj/shim/shim_page_scheme.mm.o" "$OUT_DIR/obj/shim/shim_downloads.mm.o" \
   "$OUT_DIR/obj/shim/shim_background.mm.o" "$OUT_DIR/obj/shim/shim_bookmarks.mm.o" \
   "$OUT_DIR/obj/shim/shim_permissions.mm.o" "$OUT_DIR/obj/shim/shim_helper_host.mm.o" \
-  "$OUT_DIR/obj/shim/shim_file_dialog.mm.o" \
+  "$OUT_DIR/obj/shim/shim_file_dialog.mm.o" "$OUT_DIR/obj/shim/shim_in_tree.mm.o" \
+  "$OUT_DIR/obj/shim/shim_js_dialog.mm.o" \
+  "$OUT_DIR/obj/shim/shim_capture.mm.o" "$OUT_DIR/obj/shim/capture_client.mm.o" \
+  "$OUT_DIR/obj/shim/shim_location.mm.o" "$OUT_DIR/obj/shim/location_sessions.mm.o" \
   "$OUT_DIR/libcef_dll_wrapper.a" -framework AppKit -framework Cocoa -framework IOSurface -lobjc -lz
 
 # The helpers are copied into five helper apps each. -dead_strip (as CEF's own

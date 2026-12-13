@@ -8,8 +8,9 @@
 //! list rows, tiles and chips on lines, cards, section lines and each
 //! section's frame ([`RegionLayout`]). Drop-to-pin ([`drop_target`]) and the
 //! two bands' heights ([`band_heights`]) read that layout. The app asks over
-//! `cmux_layout_reducer_json` ops `sidebar_region_layout` ([`respond`]) and
-//! `sidebar_band_heights` ([`band_heights`]).
+//! `cmux_layout_reducer_json` ops `sidebar_region_layout` ([`respond`]),
+//! `sidebar_region_drop` ([`respond_drop`]) and `sidebar_band_heights`
+//! ([`band_heights`]).
 
 use crate::sidebar_drag_geometry::Rect;
 use crate::sidebar_layout::{Alignment, ArrangementLayout, Content, Item, Look, Section};
@@ -319,43 +320,6 @@ fn place_lines(
     }
 }
 
-/// A line of icon-only items: row-height squares, no gap unless the section
-/// sets one, wrapped when they do not fit. Leading lines put the first glyph
-/// on the rows' glyph column.
-fn place_icon_line(
-    section: &Section,
-    column: f64,
-    (x, y): (f64, f64),
-    width: f64,
-    icon_widths: &HashMap<String, f64>,
-    m: &Metrics,
-) -> Flow {
-    let side = m.row_height;
-    let gap = gap_of(section).unwrap_or(0.0);
-    let align = align_of(section);
-    let shift = if align == Alignment::Leading { 0f64.max(column - side / 2.0) } else { 0.0 };
-    let icon = |item: &Item| icon_widths.get(&item.id).copied().unwrap_or(side);
-    let widest = section
-        .items
-        .iter()
-        .map(icon)
-        .fold(None, |widest: Option<f64>, w| Some(widest.map_or(w, |v| v.max(w))));
-    let widest = widest.unwrap_or(side);
-    let per_line = 1.max(int((width - shift + gap) / (widest + gap)));
-    let tile = |item: &Item| RowKind::Tile { item: item.id.clone(), section: section.id.clone() };
-    let lines = Lines { gap, align, line_height: side, full_line: None };
-    let mut flow = lay(
-        &chunk(&section.items, per_line),
-        &tile,
-        &icon,
-        (x + shift, y),
-        0f64.max(width - shift),
-        lines,
-    );
-    flow.fixed_gap = Some(gap);
-    flow
-}
-
 /// Equal tiles in `columns` (none: as many as fit at the minimum tile width).
 /// Fitted columns (or fill) stretch the tiles to the width; fixed columns
 /// keep the tile size and place every line by the leftover of a full line,
@@ -570,7 +534,7 @@ impl RegionLayout {
 }
 
 /// `CGRect.contains`: the min edges in, the max edges out.
-fn contains(frame: &Rect, x: f64, y: f64) -> bool {
+pub(crate) fn contains(frame: &Rect, x: f64, y: f64) -> bool {
     frame.width != 0.0
         && frame.height != 0.0
         && x >= frame.min_x()
@@ -734,15 +698,14 @@ pub fn make(band: &Band) -> RegionLayout {
                     if index > 0 {
                         y += m.row_gap;
                     }
-                    result.rows.push(Row {
-                        kind: RowKind::Item { item: item.id.clone(), section: section.id.clone() },
-                        frame: Rect {
-                            x,
-                            y,
-                            width: 0f64.max(inner_width - trim),
-                            height: m.row_height,
-                        },
-                    });
+                    result.rows.push(list_row(
+                        section,
+                        item,
+                        x,
+                        y,
+                        0f64.max(inner_width - trim),
+                        m,
+                    ));
                     y += m.row_height;
                 }
                 let count = section.items.len() as i64;
@@ -784,7 +747,7 @@ pub struct Drop {
     pub frame: Rect,
 }
 
-fn union(a: Rect, b: &Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: &Rect) -> Rect {
     let (x0, y0) = (a.min_x().min(b.min_x()), a.min_y().min(b.min_y()));
     let x1 = (a.min_x() + a.width.abs()).max(b.min_x() + b.width.abs());
     let y1 = a.max_y().max(b.max_y());
@@ -869,6 +832,44 @@ pub struct Request {
     pub drop: Vec<DropAt>,
     #[serde(default)]
     pub pinned: Option<PinnedAt>,
+    /// Answer each band section's [`SectionStyle`] too (what the app's views read per item).
+    #[serde(default)]
+    pub styles: bool,
+}
+
+/// How a section's items flow, without its columns (`SectionFlow.Mode`'s case).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowKind {
+    Grid,
+    Tiles,
+    Inline,
+}
+
+/// What a band section's views read besides its frames: how its items flow
+/// (none: list rows) and how far its list rows end short of its header's right edge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectionStyle {
+    pub section: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<FlowKind>,
+    pub trailing_trim: f64,
+}
+
+/// Every band section's [`SectionStyle`], in band order (shown or not).
+pub fn section_styles(band: &Band) -> Vec<SectionStyle> {
+    band.sections
+        .iter()
+        .map(|section| SectionStyle {
+            section: section.id.clone(),
+            flow: mode(section, band.look).map(|mode| match mode {
+                Mode::Grid { .. } => FlowKind::Grid,
+                Mode::Tiles { .. } => FlowKind::Tiles,
+                Mode::Inline { .. } => FlowKind::Inline,
+            }),
+            trailing_trim: item_trailing_trim(section, band.look, &band.metrics),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -878,6 +879,9 @@ pub struct Reply {
     pub drops: Vec<Option<Drop>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_height: Option<f64>,
+    /// Each band section's style, when the request asked for `styles`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sections: Option<Vec<SectionStyle>>,
 }
 
 pub fn respond(request: &Request) -> Reply {
@@ -888,7 +892,24 @@ pub fn respond(request: &Request) -> Reply {
         .map(|at| drop_target(at.x, at.y, &layout, &request.band.sections, at.gap))
         .collect();
     let pinned_height = request.pinned.map(|p| layout.pinned_height(p.available, p.share));
-    Reply { layout, drops, pinned_height }
+    let sections = request.styles.then(|| section_styles(&request.band));
+    Reply { layout, drops, pinned_height, sections }
+}
+
+/// Op `sidebar_region_drop`: a drop over a layout the app already holds, read
+/// against `sections` (the document's, whose item indices the drop counts).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DropRequest {
+    pub layout: RegionLayout,
+    #[serde(default)]
+    pub sections: Vec<Section>,
+    pub x: f64,
+    pub y: f64,
+    pub gap: f64,
+}
+
+pub fn respond_drop(request: &DropRequest) -> Option<Drop> {
+    drop_target(request.x, request.y, &request.layout, &request.sections, request.gap)
 }
 
 /// Op `sidebar_band_heights` (`SidebarBandHeights.resolve`): the two bands'
@@ -936,6 +957,10 @@ pub fn band_heights(p: &BandHeights) -> Heights {
         below: b.max(p.below_capped.min(p.band_floor)),
     }
 }
+
+#[path = "sidebar_region_icon_rows.rs"]
+mod icon_rows;
+use icon_rows::{list_row, place_icon_line};
 
 #[cfg(test)]
 #[path = "sidebar_region_layout_tests.rs"]

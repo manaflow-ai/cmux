@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "d2e58e7363ddeea75dced973d72229d390076f4ddefc62d7d2c13dba33084783";
+pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -469,6 +469,18 @@ pub const CloseReason = enum {
     }
 };
 
+pub const CloseSizingPolicy = struct {
+    /// Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal.
+    even: ?bool = null,
+    /// Rescale surviving scrolling columns equally across the viewport when they fit before the close.
+    fit_columns: ?bool = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "even",
+        "fit_columns",
+    };
+};
+
 pub const CloseTerminalResult = struct {
     already_closed: bool,
     closed: bool,
@@ -486,6 +498,85 @@ pub const CloudConversationPresenceParticipant = struct {
 };
 
 pub const ColorHex = []const u8;
+
+pub const ColumnDock = struct {
+    /// `pinned-dock-v1`: a pinned column takes more tabs; omitted when false.
+    allow_tabs: ?bool = null,
+    /// left or right (`dock-columns-v1`), top or bottom (also `edge-docks-v1`).
+    edge: ColumnDockEdge,
+    /// `docked` takes its width out of the scrolling area; `overlay` floats above the scrolling columns.
+    mode: ColumnDockMode,
+    /// `permanent-dock-v1`: the column stays docked on `edge` for every client; omitted when false.
+    permanent: ?bool = null,
+    /// `pinned-dock-v1`: a pinned column (the Home dock); omitted when false.
+    pinned: ?bool = null,
+    /// `dock-column-role-v1`: what the column is for; omitted when unset.
+    role: ?ColumnDockRole = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "allow_tabs",
+        "permanent",
+        "pinned",
+        "role",
+    };
+};
+
+pub const ColumnDockEdge = enum {
+    left,
+    right,
+    top,
+    bottom,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "left")) return .left;
+        if (std.mem.eql(u8, value, "right")) return .right;
+        if (std.mem.eql(u8, value, "top")) return .top;
+        if (std.mem.eql(u8, value, "bottom")) return .bottom;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .left => "left",
+            .right => "right",
+            .top => "top",
+            .bottom => "bottom",
+        };
+    }
+};
+
+pub const ColumnDockMode = enum {
+    docked,
+    overlay,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "docked")) return .docked;
+        if (std.mem.eql(u8, value, "overlay")) return .overlay;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .docked => "docked",
+            .overlay => "overlay",
+        };
+    }
+};
+
+pub const ColumnDockRole = enum {
+    agent_chat,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "agent_chat")) return .agent_chat;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .agent_chat => "agent_chat",
+        };
+    }
+};
 
 pub const ColumnMoveDirection = enum {
     left,
@@ -710,6 +801,8 @@ pub const ConversationTabSplit = struct {
     direction: []const u8,
     /// Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed.
     pane_id: wire.Field([]const u8) = .absent,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    sizing: wire.Field(SplitSizingPolicy) = .absent,
     /// Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed.
     split_id: wire.Field([]const u8) = .absent,
 };
@@ -919,6 +1012,19 @@ pub const ExportLayoutResult = struct {
 pub const ExportedPane = struct {
     pane: Id,
     surfaces: []const Id,
+};
+
+pub const FloatingPane = struct {
+    /// The height, 0 to 1.
+    h: f64,
+    /// floating-panes-v1: the pane, still a leaf of the screen's layout; x, y, w and h are its frame as fractions of the screen's pane area.
+    pane: Id,
+    /// The width, 0 to 1.
+    w: f64,
+    /// The left edge, 0 to 1.
+    x: f64,
+    /// The top edge, 0 to 1.
+    y: f64,
 };
 
 pub const FocusDirectionResult = struct {
@@ -1353,7 +1459,7 @@ pub const Layout = union(enum) {
 
 pub const LayoutColumnNode = struct {
     /// dock-columns-v1: the viewport edge the column is pinned to.
-    dock: ?JsonValue = null,
+    dock: ?ColumnDock = null,
     id: Id,
     layout: Layout,
     /// rows-v1: only for a column with two or more rows.
@@ -1465,6 +1571,9 @@ pub const ListWorkspacesSince = struct {
     epoch: []const u8,
     seq: u64,
 };
+
+/// true to take a snapshot on the first page, false for none, or the snapshot id string the first page named.
+pub const ListWorkspacesSnapshot = wire.Value;
 
 pub const LivePane = struct {
     active_tab: u64,
@@ -1763,6 +1872,21 @@ pub const ProcessInfoResult = struct {
     /// Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null.
     foreground_executable: wire.Field([]const u8) = .absent,
     pid: wire.Nullable(u32),
+};
+
+pub const ProgramResumeRecord = struct {
+    accepted_at_ms: u64,
+    argv: []const []const u8,
+    cwd: wire.Nullable([]const u8),
+    cwd_from_key: bool,
+    exited_at_ms: wire.Nullable(u64),
+    owner_pid: u32,
+    state: []const u8,
+    terminal_id: []const u8,
+};
+
+pub const ProgramResumeRecordsResult = struct {
+    records: []const ProgramResumeRecord,
 };
 
 pub const ProgramStatusState = enum {
@@ -2097,7 +2221,7 @@ pub const Screen = struct {
     /// The screen's layout columns.
     columns: ?[]const LayoutColumnNode = null,
     /// floating-panes-v1: panes above the tiled layout, back to front.
-    floating: ?JsonValue = null,
+    floating: ?[]const FloatingPane = null,
     /// The screen group the screen is in.
     group: wire.Field([]const u8) = .absent,
     /// split-divider-visibility-v1: splits whose divider is hidden.
@@ -2106,6 +2230,8 @@ pub const Screen = struct {
     icon: wire.Field([]const u8) = .absent,
     id: Id,
     layout: Layout,
+    /// Monotonic layout revision incremented on structural or ratio changes to this screen.
+    layout_revision: ?u64 = null,
     name: wire.Nullable([]const u8),
     panes: []const Pane,
     /// The screen is pinned.
@@ -2125,6 +2251,7 @@ pub const Screen = struct {
         "columns",
         "floating",
         "hidden_dividers",
+        "layout_revision",
         "pinned",
         "quick_terminal",
         "short_id",
@@ -2745,6 +2872,24 @@ pub const SplitRespawn = struct {
     shell_args: wire.Field([]const []const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
     url: wire.Field([]const u8) = .absent,
+};
+
+pub const SplitSizingPolicy = enum {
+    even,
+    halve,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "even")) return .even;
+        if (std.mem.eql(u8, value, "halve")) return .halve;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .even => "even",
+            .halve => "halve",
+        };
+    }
 };
 
 pub const SurfaceResult = struct {
@@ -3760,11 +3905,16 @@ pub const Tree = struct {
     lines_written_before_read: ?u64 = null,
     next: ?u64 = null,
     order: ?[]const Id = null,
+    page_tree_revision: ?[]const u8 = null,
     pane_revision: ?u64 = null,
     registry_id: ?[]const u8 = null,
     removed: ?[]const Id = null,
     seq: ?u64 = null,
+    since_stale: ?bool = null,
+    snapshot: ?[]const u8 = null,
+    snapshot_expired: ?bool = null,
     terminal_revision: ?u64 = null,
+    too_large: ?bool = null,
     total: ?u64 = null,
     tree_revision: ?[]const u8 = null,
     unchanged: ?bool = null,
@@ -3780,11 +3930,16 @@ pub const Tree = struct {
         "lines_written_before_read",
         "next",
         "order",
+        "page_tree_revision",
         "pane_revision",
         "registry_id",
         "removed",
         "seq",
+        "since_stale",
+        "snapshot",
+        "snapshot_expired",
         "terminal_revision",
+        "too_large",
         "total",
         "tree_revision",
         "unchanged",
@@ -4667,6 +4822,8 @@ pub fn clientFocus(client: anytype, request: ClientFocusRequest) !wire.Decoded(C
 }
 
 pub const ClosePaneRequest = struct {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    close_sizing: wire.Field(CloseSizingPolicy) = .absent,
     end_terminals: ?bool = null,
     pane: Id,
 
@@ -4686,6 +4843,7 @@ pub fn closePane(client: anytype, request: ClosePaneRequest) !wire.Decoded(Close
             .since = 5,
             .capability = null,
             .fields = &.{
+                .{ .name = "close_sizing", .since = null, .capability = "close-sizing-policy-v1" },
                 .{ .name = "end_terminals", .since = 12, .capability = "batch-close-v1" },
             },
         },
@@ -4766,6 +4924,8 @@ pub fn closeScreenGroup(client: anytype, request: CloseScreenGroupRequest) !wire
 }
 
 pub const CloseSurfaceRequest = struct {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    close_sizing: wire.Field(CloseSizingPolicy) = .absent,
     surface: Id,
 };
 
@@ -4779,12 +4939,17 @@ pub fn closeSurface(client: anytype, request: CloseSurfaceRequest) !wire.Decoded
             .authority = "control",
             .since = 5,
             .capability = null,
+            .fields = &.{
+                .{ .name = "close_sizing", .since = null, .capability = "close-sizing-policy-v1" },
+            },
         },
         request,
     );
 }
 
 pub const CloseTabGroupRequest = struct {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    close_sizing: wire.Field(CloseSizingPolicy) = .absent,
     end_terminals: ?bool = null,
     group: []const u8,
 
@@ -4813,6 +4978,7 @@ pub fn closeTabGroup(client: anytype, request: CloseTabGroupRequest) !wire.Decod
             .since = 12,
             .capability = "tab-groups-v1",
             .fields = &.{
+                .{ .name = "close_sizing", .since = null, .capability = "close-sizing-policy-v1" },
                 .{ .name = "end_terminals", .since = 12, .capability = "batch-close-v1" },
             },
         },
@@ -4821,6 +4987,8 @@ pub fn closeTabGroup(client: anytype, request: CloseTabGroupRequest) !wire.Decod
 }
 
 pub const CloseTabsRequest = struct {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    close_sizing: wire.Field(CloseSizingPolicy) = .absent,
     end_terminals: ?bool = null,
     expected_generation: wire.Field([]const u8) = .absent,
     expected_revision: wire.Field(u64) = .absent,
@@ -4847,6 +5015,7 @@ pub fn closeTabs(client: anytype, request: CloseTabsRequest) !wire.Decoded(Close
             .since = 12,
             .capability = "batch-close-v1",
             .fields = &.{
+                .{ .name = "close_sizing", .since = null, .capability = "close-sizing-policy-v1" },
                 .{ .name = "reason", .since = null, .capability = "close-reason-v1" },
             },
         },
@@ -7659,6 +7828,7 @@ pub const ListWorkspacesRequest = struct {
     known: wire.Field(ListWorkspacesKnown) = .absent,
     limit: wire.Field(u64) = .absent,
     since: wire.Field(ListWorkspacesSince) = .absent,
+    snapshot: wire.Field(ListWorkspacesSnapshot) = .absent,
 };
 
 pub const ListWorkspacesResult = Tree;
@@ -7676,7 +7846,28 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
                 .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
                 .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
                 .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },
+                .{ .name = "snapshot", .since = null, .capability = "list-workspaces-snapshot-v1" },
             },
+        },
+        request,
+    );
+}
+
+pub const LiveAutoRequest = struct {
+    op: []const u8,
+    worktree: wire.Field([]const u8) = .absent,
+};
+
+pub const LiveAutoResult = JsonValue;
+
+pub fn liveAuto(client: anytype, request: LiveAutoRequest) !wire.Decoded(LiveAutoResult) {
+    return client.callTyped(
+        LiveAutoResult,
+        .{
+            .name = "live-auto",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "live-auto-v1",
         },
         request,
     );
@@ -8030,6 +8221,8 @@ pub const MoveTabGroupToSplitRequest = struct {
     group: []const u8,
     pane: PaneRef,
     ratio: wire.Field(f32) = .absent,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    sizing: wire.Field(SplitSizingPolicy) = .absent,
     transaction: wire.Field([]const u8) = .absent,
 };
 
@@ -8043,6 +8236,9 @@ pub fn moveTabGroupToSplit(client: anytype, request: MoveTabGroupToSplitRequest)
             .authority = "control",
             .since = 12,
             .capability = "tab-groups-v1",
+            .fields = &.{
+                .{ .name = "sizing", .since = null, .capability = "split-sizing-policy-v1" },
+            },
         },
         request,
     );
@@ -8116,8 +8312,11 @@ pub const MoveTabToSplitRequest = struct {
     edge: []const u8,
     keep_focus: ?bool = null,
     pane: Id,
+    pane_id: wire.Field([]const u8) = .absent,
     ratio: wire.Field(f32) = .absent,
     respawn: wire.Field(SplitRespawn) = .absent,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    sizing: wire.Field(SplitSizingPolicy) = .absent,
     surface: Id,
     transaction: wire.Field([]const u8) = .absent,
 
@@ -8138,7 +8337,9 @@ pub fn moveTabToSplit(client: anytype, request: MoveTabToSplitRequest) !wire.Dec
             .capability = "tab-drag-v1",
             .fields = &.{
                 .{ .name = "keep_focus", .since = 12, .capability = "tab-split-keep-focus-v1" },
+                .{ .name = "pane_id", .since = 12, .capability = "tab-split-client-pane-v1" },
                 .{ .name = "respawn", .since = 12, .capability = "tab-split-respawn-v1" },
+                .{ .name = "sizing", .since = null, .capability = "split-sizing-policy-v1" },
             },
         },
         request,
@@ -8885,6 +9086,23 @@ pub fn processInfo(client: anytype, request: ProcessInfoRequest) !wire.Decoded(P
     );
 }
 
+pub const ProgramResumeRecordsRequest = struct {
+    terminal_id: wire.Field([]const u8) = .absent,
+};
+
+pub fn programResumeRecords(client: anytype, request: ProgramResumeRecordsRequest) !wire.Decoded(ProgramResumeRecordsResult) {
+    return client.callTyped(
+        ProgramResumeRecordsResult,
+        .{
+            .name = "program-resume-records",
+            .authority = "control",
+            .since = 12,
+            .capability = null,
+        },
+        request,
+    );
+}
+
 pub const PutBlobRequest = struct {
     data: []const u8,
     media_type: []const u8,
@@ -9032,6 +9250,29 @@ pub fn reattachView(client: anytype, request: ReattachViewRequest) !wire.Decoded
             .authority = "control",
             .since = 12,
             .capability = "sizing-view-detach-v1",
+        },
+        request,
+    );
+}
+
+pub const RecordNotificationDeliveryRequest = struct {
+    /// shown or suppressed.
+    desktop: []const u8,
+    notification: u64,
+    /// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+    reason: wire.Field([]const u8) = .absent,
+};
+
+pub const RecordNotificationDeliveryResult = JsonValue;
+
+pub fn recordNotificationDelivery(client: anytype, request: RecordNotificationDeliveryRequest) !wire.Decoded(RecordNotificationDeliveryResult) {
+    return client.callTyped(
+        RecordNotificationDeliveryResult,
+        .{
+            .name = "record-notification-delivery",
+            .authority = "control",
+            .since = 12,
+            .capability = "notification-ack-v1",
         },
         request,
     );
@@ -10052,6 +10293,8 @@ pub fn setHostSizePolicy(client: anytype, request: SetHostSizePolicyRequest) !wi
 }
 
 pub const SetLayoutSizesRequest = struct {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    expected_layout_revision: wire.Field(u64) = .absent,
     transaction: u64,
     values: []const LayoutSizeValue,
 };
@@ -10066,6 +10309,9 @@ pub fn setLayoutSizes(client: anytype, request: SetLayoutSizesRequest) !wire.Dec
             .authority = "control",
             .since = 12,
             .capability = "layout-sizes-batch-v1",
+            .fields = &.{
+                .{ .name = "expected_layout_revision", .since = null, .capability = "layout-revision-fence-v1" },
+            },
         },
         request,
     );
@@ -10163,6 +10409,8 @@ pub fn setRatio(client: anytype, request: SetRatioRequest) !wire.Decoded(SetRati
 
 pub const SetRowHeightsRequest = struct {
     column: Id,
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    expected_layout_revision: wire.Field(u64) = .absent,
     fit: ?bool = null,
     heights: []const RowHeight,
     transaction: wire.Field(u64) = .absent,
@@ -10182,6 +10430,9 @@ pub fn setRowHeights(client: anytype, request: SetRowHeightsRequest) !wire.Decod
             .authority = "control",
             .since = 12,
             .capability = "rows-v1",
+            .fields = &.{
+                .{ .name = "expected_layout_revision", .since = null, .capability = "layout-revision-fence-v1" },
+            },
         },
         request,
     );
@@ -10291,6 +10542,8 @@ pub fn setSizePolicy(client: anytype, request: SetSizePolicyRequest) !wire.Decod
 }
 
 pub const SetSplitRatioRequest = struct {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    expected_layout_revision: wire.Field(u64) = .absent,
     ratio: f32,
     split: Id,
     transaction: wire.Field(u64) = .absent,
@@ -10307,6 +10560,7 @@ pub fn setSplitRatio(client: anytype, request: SetSplitRatioRequest) !wire.Decod
             .since = 8,
             .capability = null,
             .fields = &.{
+                .{ .name = "expected_layout_revision", .since = null, .capability = "layout-revision-fence-v1" },
                 .{ .name = "transaction", .since = 9, .capability = "layout-undo-v1" },
             },
         },
@@ -10412,6 +10666,8 @@ pub fn setTerminalTailPin(client: anytype, request: SetTerminalTailPinRequest) !
 }
 
 pub const SetViewportPaneWidthRequest = struct {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    expected_layout_revision: wire.Field(u64) = .absent,
     pane: Id,
     transaction: wire.Field(u64) = .absent,
     width: f32,
@@ -10428,6 +10684,7 @@ pub fn setViewportPaneWidth(client: anytype, request: SetViewportPaneWidthReques
             .since = 9,
             .capability = "viewport-column-resize-v1",
             .fields = &.{
+                .{ .name = "expected_layout_revision", .since = null, .capability = "layout-revision-fence-v1" },
                 .{ .name = "transaction", .since = 9, .capability = "layout-undo-v1" },
             },
         },
@@ -10559,6 +10816,7 @@ pub const ShutdownDaemonRequest = struct {
     end_terminals: ?bool = null,
     force: ?bool = null,
     generation: []const u8,
+    hand_listener_to: wire.Field([]const u8) = .absent,
     if_idle: ?bool = null,
     keep_layout: ?bool = null,
     pid: u32,
@@ -10583,6 +10841,7 @@ pub fn shutdownDaemon(client: anytype, request: ShutdownDaemonRequest) !wire.Dec
             .fields = &.{
                 .{ .name = "end_terminals", .since = 12, .capability = "terminal-reap-v1" },
                 .{ .name = "force", .since = 10, .capability = "daemon-handoff-force-v1" },
+                .{ .name = "hand_listener_to", .since = 12, .capability = "daemon-takeover-v1" },
                 .{ .name = "if_idle", .since = 12, .capability = "daemon-stop-if-idle-v1" },
                 .{ .name = "keep_layout", .since = 12, .capability = "end-terminals-keep-layout-v1" },
                 .{ .name = "restart", .since = 12, .capability = null },
@@ -10649,6 +10908,8 @@ pub const SplitRequest = struct {
     pane_id: wire.Field([]const u8) = .absent,
     rows: wire.Field(u16) = .absent,
     shell_args: wire.Field([]const []const u8) = .absent,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    sizing: wire.Field(SplitSizingPolicy) = .absent,
     split_id: wire.Field([]const u8) = .absent,
     tab_id: wire.Field([]const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
@@ -10679,6 +10940,7 @@ pub fn split(client: anytype, request: SplitRequest) !wire.Decoded(SplitResult) 
                 .{ .name = "kind", .since = 12, .capability = "pane-browser-kind-v1" },
                 .{ .name = "pane_id", .since = 12, .capability = "split-client-keys-v1" },
                 .{ .name = "shell_args", .since = 12, .capability = "terminal-shell-args-v1" },
+                .{ .name = "sizing", .since = null, .capability = "split-sizing-policy-v1" },
                 .{ .name = "split_id", .since = 12, .capability = "split-client-split-id-v1" },
                 .{ .name = "tab_id", .since = 12, .capability = "split-client-keys-v1" },
                 .{ .name = "terminal_id", .since = 12, .capability = "terminal-placement-env-v1" },
@@ -11197,6 +11459,8 @@ pub fn updateBrowserProfile(client: anytype, request: UpdateBrowserProfileReques
 }
 
 pub const UpdateFrontendBrowserTabRequest = struct {
+    /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+    engine: wire.Field([]const u8) = .absent,
     favicon_url: wire.Field([]const u8) = .absent,
     owner: wire.Field([]const u8) = .absent,
     /// Move the frontend browser tab to this browser profile; null clears its profile.
@@ -11441,6 +11705,28 @@ pub fn urlOpenSubscribe(client: anytype, request: UrlOpenSubscribeRequest) !clie
         },
         request,
         null,
+    );
+}
+
+pub const VaultEnvRequest = struct {
+    access_token: []const u8,
+    action: []const u8,
+    params: wire.Nullable(JsonValue),
+    platform_origin: []const u8,
+};
+
+pub const VaultEnvResult = JsonValue;
+
+pub fn vaultEnv(client: anytype, request: VaultEnvRequest) !wire.Decoded(VaultEnvResult) {
+    return client.callTyped(
+        VaultEnvResult,
+        .{
+            .name = "vault-env",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "vault-env-v1",
+        },
+        request,
     );
 }
 
@@ -12171,6 +12457,8 @@ pub const LayoutChangedEvent = struct {
     active_pane: ?Id = null,
     event: []const u8,
     layout: ?Layout = null,
+    /// Monotonic layout revision of the screen after this layout change.
+    layout_revision: ?u64 = null,
     screen: Id,
     transaction: ?[]const u8 = null,
     workspace: ?Id = null,
@@ -12179,6 +12467,7 @@ pub const LayoutChangedEvent = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "active_pane",
         "layout",
+        "layout_revision",
         "transaction",
         "workspace",
     };
@@ -12360,6 +12649,8 @@ pub const ScreenChangedEvent = struct {
     event: []const u8,
     index: wire.Field(u64) = .absent,
     screen: Id,
+    /// The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one.
+    transaction: wire.Field([]const u8) = .absent,
     workspace: Id,
 };
 
@@ -13371,7 +13662,7 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 315;
+pub const command_count: usize = 319;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
@@ -13525,6 +13816,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "list-terminals", .authority = "control", .since = 9, .capability = null, .stream = null },
     .{ .name = "list-workspace-groups", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
     .{ .name = "list-workspaces", .authority = "control", .since = 5, .capability = null, .stream = null },
+    .{ .name = "live-auto", .authority = "local-admin", .since = 12, .capability = "live-auto-v1", .stream = null },
     .{ .name = "machine-listening-tcp", .authority = "control", .since = 12, .capability = "machine-listening-tcp-v1", .stream = null },
     .{ .name = "machine-usage", .authority = "control", .since = 12, .capability = "machine-usage-v1", .stream = null },
     .{ .name = "mark-workspaces-provider-managed", .authority = "provider-authority", .since = 9, .capability = "provider-managed-workspace-authority-v2", .stream = null },
@@ -13572,6 +13864,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "ping", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "process-census", .authority = "local-admin", .since = 12, .capability = "process-census-v1", .stream = null },
     .{ .name = "process-info", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "program-resume-records", .authority = "control", .since = 12, .capability = null, .stream = null },
     .{ .name = "put-blob", .authority = "control", .since = 12, .capability = "icon-assets-v1", .stream = null },
     .{ .name = "put-frontend-projection", .authority = "control", .since = 7, .capability = null, .stream = null },
     .{ .name = "put-session", .authority = "control", .since = 12, .capability = "profiles-v1", .stream = null },
@@ -13579,6 +13872,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "read-screen", .authority = "control", .since = 5, .capability = null, .stream = null },
     .{ .name = "read-scrollback", .authority = "control", .since = 7, .capability = null, .stream = null },
     .{ .name = "reattach-view", .authority = "control", .since = 12, .capability = "sizing-view-detach-v1", .stream = null },
+    .{ .name = "record-notification-delivery", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "register-browser-provider", .authority = "local-admin", .since = 10, .capability = "browser-provider-v1", .stream = null },
     .{ .name = "release-attached-view-size", .authority = "frontend", .since = 10, .capability = "view-attachment-lease-v1", .stream = null },
     .{ .name = "release-surface-size", .authority = "control", .since = 7, .capability = null, .stream = null },
@@ -13684,6 +13978,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "url-open-claim", .authority = "frontend", .since = 12, .capability = null, .stream = null },
     .{ .name = "url-open-result", .authority = "frontend", .since = 12, .capability = null, .stream = null },
     .{ .name = "url-open-subscribe", .authority = "frontend", .since = 12, .capability = null, .stream = "subscribe" },
+    .{ .name = "vault-env", .authority = "local-admin", .since = 12, .capability = "vault-env-v1", .stream = null },
     .{ .name = "vt-state", .authority = "control", .since = 5, .capability = null, .stream = null },
     .{ .name = "wait-for", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "ws-listen", .authority = "local-admin", .since = 12, .capability = "ws-listen-v1", .stream = null },

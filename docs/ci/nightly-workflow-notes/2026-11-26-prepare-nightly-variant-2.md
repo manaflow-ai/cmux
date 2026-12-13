@@ -1,6 +1,6 @@
 # 2026-11-26-prepare-nightly-variant-2
 
-Above `pick-nightly-sign-runner:` (job `prepare-nightly-variant`) in `.github/workflows/nightly.yml`.
+At the `if:` of job `prepare-nightly-variant` in `.github/workflows/nightly.yml`.
 
 The owned Macs the verify jobs (`owned`) and the signing and publication jobs (`sign_owned`,
 `sign_owned_pool`) take, read right before they queue. Nightlies run only on our own minis

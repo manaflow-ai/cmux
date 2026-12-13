@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Which `session/new` counts as a sub-session for the one-parent rule (`hub/agent_vm.rs`).
 //! An agent that omits `parent` starts a child of its own session (`lineage::ParentAsk::Caller`),
 //! so a leased VM must not refuse it as a second parent (the before refused it).

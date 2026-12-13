@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -18,6 +19,18 @@ INPUTS = ROOT / INPUTS_PATH
 # v2-legacy preserves the pre-docs v2 algorithm; v1 also hashes ghostty.
 # Consumers read v2, v2-legacy, then v1 so immutable old artifacts stay valid.
 KEY_VERSIONS = ("v1", "v2", "v2-legacy")
+# RFD 0275 (CI as a pure function of declared inputs plus the step definition): a pull request head's dispatch
+# builds the darwin targets only, a different step definition, so its tree has its own key. The key is a hash of
+# the full key and the variant, 40 hex like every key, so a full-key lookup can never reach a darwin-only tree.
+VARIANTS = ("full", "darwin-only")
+
+
+def variant_key(key: str, variant: str = "full") -> str:
+    if variant not in VARIANTS:
+        raise RuntimeError(f"unknown cmux-tui tree variant {variant!r}")
+    if variant == "full":
+        return key
+    return hashlib.sha1(f"cmux-tui-tree-variant-v1\n{variant}\n{key}\n".encode()).hexdigest()
 V1_ONLY_INPUTS = frozenset({("gitlink", "ghostty")})
 # In a partial clone a missing object is fetched from the promisor remote, one
 # fetch per lookup; a revision the checkout lacks pegged a Mac for 19 minutes
@@ -38,18 +51,62 @@ def git(*args: str) -> str:
     ).strip()
 
 
+def promisor_remote() -> str:
+    """The remote a partial clone fetches missing objects from (remote.NAME.promisor), else origin."""
+    try:
+        found = subprocess.check_output(["git", "-C", str(ROOT), "config", "--get-regexp", r"^remote\..*\.promisor$"],
+                                        text=True, stderr=subprocess.DEVNULL, env=GIT_ENV,
+                                        timeout=GIT_TIMEOUT_SECONDS)
+    except subprocess.SubprocessError:
+        return "origin"
+    for line in found.splitlines():
+        name, _, value = line.partition(" ")
+        if value.strip().lower() == "true":
+            return name[len("remote."):-len(".promisor")]
+    return "origin"
+
+
 def inputs_text(revision: str) -> str:
     """The inputs list a revision is keyed by: the revision's own, as CI keys it (cmux-tui-artifacts.yml runs
     this script in a checkout of the commit it publishes). A checkout's newer list gave every older commit
     another key, one nothing was published under: #43477 added an input, and hot-apply then found no
     build for any commit before it. A revision without the file, or an INPUTS a caller set (a test's
-    fixture), reads INPUTS."""
+    fixture), reads INPUTS.
+
+    In a blob-less clone the revision's list is often not local (lazy fetch is off here). Reading the checkout's
+    list then keyed an older revision by inputs it never had: after #56351 named the
+    Localizable.xcstrings.d tree, every commit before it failed with "has no tree input ...xcstrings.d" (15
+    hot-verify looks in 24 h, 2026-11-25, holding display Macs for 1,661 s). So when the revision's tree names
+    the list, its one blob is fetched (bounded), and a list that still cannot be read is an error, never
+    another revision's list."""
     if INPUTS == ROOT / INPUTS_PATH:
         try:
             return subprocess.check_output(["git", "-C", str(ROOT), "show", f"{revision}:{INPUTS_PATH}"], text=True,
                                            stderr=subprocess.DEVNULL, env=GIT_ENV, timeout=GIT_TIMEOUT_SECONDS)
         except subprocess.CalledProcessError:
             pass
+        try:
+            listed = subprocess.check_output(["git", "-C", str(ROOT), "ls-tree", revision, "--", INPUTS_PATH],
+                                             text=True, stderr=subprocess.DEVNULL, env=GIT_ENV,
+                                             timeout=GIT_TIMEOUT_SECONDS).split()
+        except subprocess.SubprocessError as error:
+            raise RuntimeError(f"cannot determine whether {revision} has its own {INPUTS_PATH}: {error}") from None
+        if listed and (len(listed) < 3 or listed[1] != "blob"):
+            raise RuntimeError(f"{revision}'s {INPUTS_PATH} is not a blob")
+        if listed[1:2] == ["blob"]:
+            # One blob from the promisor remote, fetched by its id (a blob has no history to pull, unlike a lazy
+            # fetch, which runs the noop negotiator): the list this revision is keyed by.
+            try:
+                subprocess.run(["git", "-C", str(ROOT), "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                                "--recurse-submodules=no", "--filter=blob:none", promisor_remote(), listed[2]],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=GIT_ENV,
+                               timeout=GIT_TIMEOUT_SECONDS, check=True)
+                return subprocess.check_output(["git", "-C", str(ROOT), "cat-file", "blob", listed[2]], text=True,
+                                               stderr=subprocess.DEVNULL, env=GIT_ENV,
+                                               timeout=GIT_TIMEOUT_SECONDS)
+            except subprocess.SubprocessError:
+                raise RuntimeError(f"{revision}'s own {INPUTS_PATH} ({listed[2][:12]}) is not local and could "
+                                   "not be fetched") from None
     return INPUTS.read_text(encoding="utf-8")
 
 
@@ -224,12 +281,18 @@ def main() -> int:
             print(f"error: --version takes one of {', '.join(KEY_VERSIONS)}; see {REPAIR}", file=sys.stderr)
             return 2
         version, args = args[1], args[2:]
+    variant = "full"
+    if args[:1] == ["--variant"]:
+        if len(args) < 2 or args[1] not in VARIANTS:
+            print(f"error: --variant takes one of {', '.join(VARIANTS)}; see {REPAIR}", file=sys.stderr)
+            return 2
+        variant, args = args[1], args[2:]
     if len(args) > 1:
-        print(f"error: usage: {Path(sys.argv[0]).name} [key] [--version v1|v2|v2-legacy] [REV]; see {REPAIR}", file=sys.stderr)
+        print(f"error: usage: {Path(sys.argv[0]).name} [key] [--version v1|v2|v2-legacy] [--variant full|darwin-only] [REV]; see {REPAIR}", file=sys.stderr)
         return 2
     revision = args[0] if args else "HEAD"
     try:
-        print(tree_key(revision, version))
+        print(variant_key(tree_key(revision, version), variant))
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"error: could not compute cmux-tui tree key: {error}; see {REPAIR}", file=sys.stderr)
         return 1

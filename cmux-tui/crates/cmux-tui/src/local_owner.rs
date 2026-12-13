@@ -161,7 +161,8 @@ mod restore_bound;
 use identify::{IdentifyError, identify};
 pub(crate) use install_key::{OWNER_INSTALL_KEY_FD_ARG, install_key_from_launcher};
 pub(crate) use replace::{
-    ReplaceError, is_wedged, replace_if_backend_changed, replace_if_unresponsive, replace_if_wedged,
+    ReplaceError, is_wedged, replace_if_backend_changed, replace_if_state_changed,
+    replace_if_unresponsive, replace_if_wedged,
 };
 use restore_bound::RestoreBound;
 pub(crate) use restore_bound::debug_slow_restore;
@@ -287,6 +288,10 @@ pub(crate) struct OwnerSpec {
     /// ([`CarriedLaunch`]), set on an owner this call spawns before the
     /// values this client passes itself.
     pub carried_env: Vec<(String, String)>,
+    /// `PID:GENERATION` of a live owner that the spawned owner takes the
+    /// session from warm (`--take-over-from`, `server restart`). The
+    /// running owner is not reported: this call always spawns.
+    pub take_over_from: Option<String>,
 }
 
 /// A validated, client-ready owner.
@@ -327,6 +332,12 @@ pub(crate) enum EnsureError {
     InvalidIdentity,
     /// The server speaks a protocol incompatible with this client.
     UnsupportedProtocol,
+}
+
+/// Whether this ensure is the NEXT app launcher's (`CMUX_NEXT_CLOUD_LAUNCHER`,
+/// which the owner strips from what it spawns, so terminals never carry it).
+fn is_app_launcher() -> bool {
+    std::env::var("CMUX_NEXT_CLOUD_LAUNCHER").as_deref() == Ok("1")
 }
 
 /// The backend requested by a NEXT app launch. Classic callers do not set the
@@ -404,10 +415,44 @@ pub(crate) fn ensure_owner(
     let bound = RestoreBound::new(deadline);
     let restore_deadline = &bound;
     let requested_backend = requested_cloud_backend();
+    let app_launcher = is_app_launcher();
+    let mut replaced_stale_state = false;
+    // An owner of a deleted or replaced state dir refuses the app's ensure
+    // (`server.different_state`) for as long as it lives. The app launcher
+    // stops it once, then starts its own owner; a second refusal is returned.
+    let replace_stale_state_owner = |app_launcher: bool, replaced: &mut bool| {
+        if !app_launcher || *replaced {
+            return Ok(false);
+        }
+        *replaced = true;
+        match replace_if_state_changed(spec) {
+            Ok(_) => Ok(true),
+            Err(error) => Err(EnsureError::Spawn(io::Error::other(format!(
+                "stale state owner restart refused: {}",
+                error.code()
+            )))),
+        }
+    };
     let owner = loop {
-        if let Some(ready) =
-            wait_while_starting(spec, expected_session, restore_deadline, progress)?
+        // A warm takeover starts beside the live owner, which hands it the
+        // listener: the live owner answering is not this call's answer.
+        if spec.take_over_from.is_some() {
+            let lock = cmux_tui_core::server::SocketStartLock::acquire(
+                &spec.socket,
+                Instant::now() + cmux_tui_core::server::START_LOCK_DEADLINE,
+            )
+            .map_err(EnsureError::Spawn)?;
+            let owner = spawn_detached_owner(spec).map_err(EnsureError::Spawn);
+            drop(lock);
+            break owner?;
+        }
+        let waited = wait_while_starting(spec, expected_session, restore_deadline, progress);
+        if let Err(EnsureError::DifferentState) = waited
+            && replace_stale_state_owner(app_launcher, &mut replaced_stale_state)?
         {
+            continue;
+        }
+        if let Some(ready) = waited? {
             if let Some(expected) = requested_backend.as_deref()
                 && ready.cloud_backend.as_deref() != Some(expected)
             {
@@ -444,7 +489,16 @@ pub(crate) fn ensure_owner(
         // One probe under the lock: a concurrent ensure may have spawned the
         // owner while this call waited for the lock. A restoring owner is
         // awaited outside the lock (next turn), never while holding it.
-        match attempt(spec, expected_session, attempt_deadline(restore_deadline.deadline()))? {
+        let attempted =
+            attempt(spec, expected_session, attempt_deadline(restore_deadline.deadline()));
+        if let Err(EnsureError::DifferentState) = attempted {
+            drop(lock);
+            if replace_stale_state_owner(app_launcher, &mut replaced_stale_state)? {
+                continue;
+            }
+            return Err(EnsureError::DifferentState);
+        }
+        match attempted? {
             Attempt::Ready(ready) => {
                 if let Some(expected) = requested_backend.as_deref()
                     && ready.cloud_backend.as_deref() != Some(expected)
@@ -981,6 +1035,9 @@ fn spawn_detached_owner(spec: &OwnerSpec) -> io::Result<SpawnedOwner> {
     }
     let grace = spec.terminal_reap_grace.unwrap_or(cmux_tui_core::DEFAULT_TERMINAL_REAP_GRACE);
     command.arg("--terminal-reap-grace-seconds").arg(grace.as_secs().to_string());
+    if let Some(from) = &spec.take_over_from {
+        command.arg("--take-over-from").arg(from);
+    }
     if let Some(exit_with) = spec.exit_with_pid {
         command.arg(EXIT_WITH_PID_ARG).arg(exit_with.arg());
     }

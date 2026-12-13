@@ -609,9 +609,7 @@ impl RenderService {
     }
 }
 
-pub(super) fn json_error_to_io(error: serde_json::Error) -> std::io::Error {
-    std::io::Error::new(error.io_error_kind().unwrap_or(std::io::ErrorKind::InvalidData), error)
-}
+pub(super) use crate::tree_reply_text::json_error_to_io;
 
 pub(super) fn write_base64_json_string(
     writer: &mut BudgetedJsonWriter,

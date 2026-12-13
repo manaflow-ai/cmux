@@ -117,7 +117,7 @@ mod remote_cli_docs {
             include_str!("../../../../../docs/remote-agents-and-cloud.md"),
         ),
         ("acpmux README", include_str!("../../../acpmux/README.md")),
-        ("acpmux skill", include_str!("../../../acpmux/skills/acpmux/SKILL.md")),
+        ("agents skill", include_str!("../../../acpmux/skills/agents/SKILL.md")),
     ];
 
     fn command_lines(text: &str, binary: &str) -> Vec<Vec<String>> {
@@ -338,6 +338,8 @@ mod remote_cli_docs {
                 | ["machine", "new" | "create", ..]
                 // cloud_start_chat.rs: the CLI's own Cloud verb, not an app action.
                 | ["cloud", "start-chat", ..]
+                // cloud_preview.rs owns the guest identity and subcommand grammar.
+                | ["cloud", "preview", "ls" | "url" | "share" | "help", ..]
                 // cloud_agent.rs: the `cloud_*` MCP tools as commands.
                 | ["cloud", "chat" | "computer", ..]
         )

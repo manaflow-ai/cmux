@@ -23,7 +23,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum GroupCmd {
@@ -305,6 +305,6 @@ fn cmux_json(args: &[&str]) -> Result<Value> {
         .with_context(|| format!("cmux {} printed no JSON", args.join(" ")))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "group_tests.rs"]
 mod tests;

@@ -20,8 +20,15 @@ guard arguments.count == 2 else {
 let root = URL(fileURLWithPath: arguments[1], isDirectory: true)
 do {
     let export = SettingsSchemaExport()
-    let catalog = try export.catalogKeys(xcstrings: Data(blockingContentsOf: root.appending(
-        path: "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings")))
+    // The Localizable table is one `<key>.xcstrings` file per key in Localizable.xcstrings.d since #56351
+    // (scripts/cmux-next/string_catalogs.py); SettingsSchemaExportTests reads it the same way. Reading the old
+    // single Localizable.xcstrings failed every Mac settings export with "no such file" (base autofix 46248377601).
+    let table = root.appending(path: "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d")
+    var catalog = Set<String>()
+    for file in try FileManager.checked.contentsOfDirectory(at: table, includingPropertiesForKeys: nil)
+    where file.pathExtension == "xcstrings" {
+        catalog.formUnion(try export.catalogKeys(xcstrings: Data(blockingContentsOf: file)))
+    }
     let schema = root.appending(path: "schemas/settings/settings-schema.json")
     try FileManager.checked.createDirectory(at: schema.deletingLastPathComponent(), withIntermediateDirectories: true)
     try export.json(catalog: catalog).blockingWrite(to: schema, atomically: true, encoding: .utf8)

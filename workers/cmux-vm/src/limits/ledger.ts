@@ -10,6 +10,7 @@
 import { SnapshotCapture, SnapshotKeyFence, snapshotCapture, type SnapshotCaptureCommand, type SnapshotCaptureResult } from "./snapshot-capture.ts";
 import { pendingCreations } from "./pending-creations.ts";
 import { Schema } from "effect";
+import { PROVIDER_CREATE_BUDGET_MS } from "./create-admission.ts";
 import { GeneratedCreation, GeneratedCreationPage } from "../domain/generated-creation.ts";
 import { VmCreationReceipt } from "../api/creations.ts";
 import { SnapshotId, VmId } from "../lib/ids.ts";
@@ -21,7 +22,12 @@ export type { LedgerStorage } from "./storage.ts";
 
 /** The subset of Durable Object storage the ledger uses. Values come back untyped and are checked on read. */
 
-export type RateClass = "read" | "write" | "exec" | "files";
+/**
+ * `create` is its own budget: a VM create (or fork) spends it, not `write`, so a burst of pauses, starts and other
+ * lifecycle writes cannot refuse a create with 429 `rate` (staging saw 157 pause 429s refuse creates in one window).
+ * `mesh` is its own budget too, for mesh, device and ACL writes.
+ */
+export type RateClass = "read" | "write" | "create" | "exec" | "files" | "mesh";
 
 export interface RateRule {
   /** Requests allowed per minute (also the burst size). */
@@ -133,6 +139,16 @@ export const creationNeverSent = async (storage: LedgerStorage, key: string): Pr
   const p = readRecord(await storage.get(`idem:${key}`))?.progress;
   return p?.phase === "creating" && (p.dispatch?.state === "ready" || p.dispatch?.state === "rejected");
 };
+/**
+ * Whether beginCreateSend would let a send for `vmId` under this record begin now: the read-only half of that gate. A
+ * create checks it before it takes a provider create slot (upstream/live-create.ts), so a retry whose send the gate
+ * would refuse (a send still in flight or of unknown outcome, a cancelled or finished creation) answers at once and
+ * holds no slot. beginCreateSend still decides, inside its transaction.
+ */
+export const createSendOpen = (record: IdempotencyRecord | null | undefined, vmId: string, nowMs: number | undefined): boolean => {
+  const p = record?.progress;
+  return p !== undefined && p.phase === "creating" && p.vmId === vmId && p.cancelRequested !== true && p.dispatch !== undefined && sendResendable(p.dispatch, nowMs);
+};
 /** Decodes a stored idempotency record (plain or generated); exported for the scan oracle in test/support. */
 export const readIdempotencyRecord = readRecord;
 /** A held create's idempotency state, as an agent key's cap refusal names it: its phase and its dispatch receipt. */
@@ -191,13 +207,19 @@ export const CREATE_SEND_GRACE_MS = 10 * 60 * 1000;
  * exact-slug read answered 404. The provider refuses a second VM at a slug ("409 CONFLICT: that slug is already used by
  * another VM in your account"; nothing here passes `reassignSlug`), so a resend can never make a second VM: either the
  * first send made nothing and this one creates it, or it answers 409 and the read after it adopts the first send's VM.
- * It is the 120 s create timeout plus 30 s, so no two of this key's sends are open at once, and it sits well inside the
- * platform's 5-minute create retry window (cmux-platform `CREATE_RETRY_WINDOW_MS`). Before this, the resend waited the
- * whole CREATE_SEND_GRACE_MS: one provider timeout failed every retry of that create (staging vm_9fca061251a7f47ec504,
- * 2026-11-26: 1 timed-out send, then 7 refused retries and cloud.provider.unavailable). Settling a cancellation as
- * "nothing was made" still waits CREATE_SEND_GRACE_MS: no provider answer backs that one.
+ * It is the provider create budget (PROVIDER_CREATE_BUDGET_MS, the send's own timeout) plus 30 s, so no two of this
+ * key's sends are waiting on the provider's first answer at once, and it sits well inside the platform's 5-minute create retry
+ * window (cmux-platform `CREATE_RETRY_WINDOW_MS`). Before this, the resend waited the whole CREATE_SEND_GRACE_MS: one
+ * provider timeout failed every retry of that create (staging vm_9fca061251a7f47ec504, 2026-11-26: 1 timed-out send,
+ * then 7 refused retries and cloud.provider.unavailable). It was a fixed 150 s, sized for the old 120 s send timeout;
+ * once sends were cut at 45 s, a cut create's retries were refused for 105 s more than any send could still be open
+ * (production 2026-11-28 17:25-17:55Z: 35 sends cut at 45 s, then 111 retries refused at the send fence and
+ * create_overdue). Settling a cancellation as "nothing was made" still waits CREATE_SEND_GRACE_MS: no provider answer
+ * backs that one.
+ * A send the provider accepted (202) may still be polled past this (PROVIDER_CREATE_ANSWER_WAIT_MS); a resend then is
+ * one more create at the same unique slug, which the provider refuses (409) and the exact-slug read adopts.
  */
-export const CREATE_RESEND_AFTER_MS = 150 * 1000;
+export const CREATE_RESEND_AFTER_MS = PROVIDER_CREATE_BUDGET_MS + 30_000;
 type Dispatch = { readonly state: "ready" | "sent" | "rejected"; readonly at?: number | undefined };
 const sentAgo = (dispatch: Dispatch, nowMs: number | undefined, ms: number) =>
   dispatch.state !== "sent" || (nowMs !== undefined && dispatch.at !== undefined && nowMs - dispatch.at >= ms);
@@ -265,7 +287,7 @@ export class TenantLedger {
       const record = readRecord(await storage.get(`idem:${key}`));
       if (record === undefined) return false;
       const p = record.progress;
-      if (p.phase !== "creating" || p.vmId !== vmId || p.cancelRequested === true || p.dispatch === undefined || !sendResendable(p.dispatch, nowMs)) return false;
+      if (!createSendOpen(record, vmId, nowMs) || p.phase !== "creating") return false;
       await putRecord(storage, `idem:${key}`, { ...record, progress: { ...p, dispatch: { state: "sent", token, ...(nowMs === undefined ? {} : { at: nowMs }) } } });
       return true;
     });

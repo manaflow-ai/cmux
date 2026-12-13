@@ -413,9 +413,11 @@ fn every_safe_transport_operation_has_a_noun_first_path() {
                         // Cloud API calls carry the caller's access token;
                         // `cmux cloud` reaches them through its own stdin
                         // request, not a CLI verb per op.
+                        | "cloud.artifacts.read"
                         | "cloud.machine.chat_access"
                         | "cloud.machine.io"
                         | "cloud.machine.share_chat"
+                        | "cloud.machine.chat_secrets"
                         | "cloud.machine.chief_start"
                         | "cloud.machine.chief_resize"
                         | "cloud.machine.setup_desktop"
@@ -436,6 +438,8 @@ fn every_safe_transport_operation_has_a_noun_first_path() {
                         | "cloud.owner.harness_login_copy"
                         | "cloud.owner.slack"
                         | "cloud.owner.slack_awake"
+                        | "cloud.owner.account"
+                        | "cloud.owner.flags"
                         | "cloud.owner.op"
                         | "cloud.owner.turn_checkpoint"
                         | "cloud.owner.turn_rewind"

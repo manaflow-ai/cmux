@@ -199,7 +199,7 @@ test("Normal places all steps above the reply and Messages restores the run card
     reactions: [],
   };
   book.setSteps(run, steps, true);
-  const render = (detail: "messages" | "normal") =>
+  const render = (detail: "messages" | "normal" | "thinking") =>
     act(async () =>
       root!.render(
         <RunsContext.Provider value={{ book, strings, detail, onLoad: () => {}, onOpen: () => {} }}>
@@ -218,15 +218,55 @@ test("Normal places all steps above the reply and Messages restores the run card
   await render("normal");
   const transcript = container.querySelector(".lg-run-transcript")!;
   expect(transcript.textContent).toContain("progress");
-  expect(transcript.textContent).toContain("reason");
+  // Normal draws no reasoning (https://github.com/manaflow-ai/cmux/issues/66574); Thinking does.
+  expect(transcript.textContent).not.toContain("reason");
   expect(transcript.textContent).toContain("report");
-  expect(transcript.querySelectorAll(".lg-run-block")).toHaveLength(5);
+  expect(transcript.querySelectorAll(".lg-run-block")).toHaveLength(4);
   expect(container.querySelector(".lg-run-toggle")).toBeNull();
   expect(container.textContent!.indexOf("progress")).toBeLessThan(container.textContent!.indexOf("Final reply"));
+  await render("thinking");
+  expect(container.querySelector(".lg-run-transcript")!.textContent).toContain("reason");
+  expect(container.querySelector(".lg-run-transcript")!.querySelectorAll(".lg-run-block")).toHaveLength(5);
   await render("messages");
   expect(container.querySelector(".lg-run-transcript")).toBeNull();
   expect(container.querySelector(".lg-run-toggle")).not.toBeNull();
   expect(container.querySelector(".hc-msg-main")!.lastElementChild!.classList.contains("lg-run")).toBe(true);
+});
+
+test("a Gemini run keeps its reasoning visible in Normal detail", async () => {
+  const container = installDom();
+  const book = new RunBook();
+  const geminiRun: HomeRun = { ...run, id: "gemini-run", harness: "antigravity", model: "gemini-4-neon" };
+  const reply: HomeMessage = {
+    id: "m-gemini",
+    conversation: "c",
+    author: "chief",
+    clientMessageId: "turn",
+    seq: 2,
+    createdAt: 2,
+    retracted: false,
+    parts: [{ type: "text", text: "Final reply", mentions: [] }],
+    reactions: [],
+  };
+  book.setSteps(geminiRun, steps, true);
+  await act(async () =>
+    root!.render(
+      <RunsContext.Provider value={{ book, strings, detail: "normal", onLoad: () => {}, onOpen: () => {} }}>
+        <MessageRow
+          message={reply}
+          head={false}
+          people={new Map()}
+          strings={strings}
+          timeFormat={new Intl.DateTimeFormat("en")}
+          editing={false}
+          onReact={() => {}}
+        />
+      </RunsContext.Provider>,
+    ),
+  );
+  const transcript = container.querySelector(".lg-run-transcript")!;
+  expect(transcript.textContent).toContain("reason");
+  expect(transcript.querySelectorAll(".lg-run-block")).toHaveLength(5);
 });
 
 test("a silent completed summary remains discoverable in Transcript before hydration", () => {

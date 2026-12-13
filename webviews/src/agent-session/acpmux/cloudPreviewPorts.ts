@@ -1,7 +1,7 @@
 // A Cloud chat's new preview ports, kept per pane view (goal memory-per-chat, paneView.ts): in a
 // shared pane document each chat has its own context, known ports and cards, so one chat's app never
 // shows in another's. The null view is the page itself, which is every page today.
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { usePaneView } from "./paneViewStore";
 
 export type CloudPreviewPort = { port: number; process?: string };
@@ -147,7 +147,10 @@ export function setCloudPreviewContext(next: CloudPreviewContext, view: string |
       ...(state.knownByContext.get(machineSessionKey(next)) ?? []),
       ...state.unscopedKnown,
     ]);
-    state.knownByContext.set(key, state.knownPorts);
+    // Only a turn that knows a port is kept: an empty set says what a missing key does, and every
+    // turn of a long chat would otherwise keep one (a 7,000-turn chat held 1,942 empty sets, 0.3 MB,
+    // growing with the transcript). A port event or seed stores this set when it gains one.
+    if (state.knownPorts.size > 0) state.knownByContext.set(key, state.knownPorts);
   }
   const queued = state.pending;
   state.pending = [];
@@ -199,6 +202,11 @@ export function dropCloudPreviewPorts(view: string): void {
   if (byView.delete(view)) wake(view);
 }
 
+/// Tests: how many chat contexts `view` keeps known ports for.
+export function cloudPreviewContextsKept(view: string | null = null): number {
+  return byView.get(view)?.knownByContext.size ?? 0;
+}
+
 /// Tests: forgets every view's ports.
 export function resetCloudPreviewPorts(): void {
   const views = [...byView.keys()];
@@ -224,8 +232,10 @@ export function subscribeCloudPreviewPorts(listener: () => void, view: string | 
 /// React: the calling component's view's new ports.
 export function useCloudPreviewPorts(): readonly CloudPreviewPort[] {
   const view = usePaneView();
+  // A stable subscribe: a new one each render made React resubscribe on every streamed commit.
+  const subscribe = useCallback((listener: () => void) => subscribeCloudPreviewPorts(listener, view), [view]);
   return useSyncExternalStore(
-    (listener) => subscribeCloudPreviewPorts(listener, view),
+    subscribe,
     () => cloudPreviewPorts(view),
     () => cloudPreviewPorts(view),
   );

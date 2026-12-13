@@ -19,9 +19,13 @@
 //! Three waivers, each only where a caller's rules allow it ([`ParkRules`]):
 //! - an idle Claude Code or Codex TUI whose session a respawn resumes (the agent roster: idle or
 //!   done, with a harness session id) parks with its shell's children
-//!   (`workspaces.freeing.agents`, on by default);
-//! - a running command parks with its shell when the person chose
-//!   `workspaces.freeing.runningCommands: relaunch` (the freed shell offers it again);
+//!   (`workspaces.freeing.agents`, on by default), only while the command that runs is that agent
+//!   ([`command_is_agent`]): a row whose agent exited without `SessionEnd` stays in the roster, and
+//!   a vim run after it must not be ended for a resume of the agent;
+//! - a quiet running command parks with its shell when the person chose
+//!   `workspaces.freeing.runningCommands: relaunch` (the freed shell offers it again); an
+//!   interactive one (`in_use`: vim, ssh, a REPL) never does, since relaunching it loses its buffer
+//!   or session;
 //! - `park-tabs` alone also parks a shell nobody used yet that has not drawn its first prompt
 //!   (no client input, no command seen, no child): the classic migration parks the workspaces it
 //!   brings over right after their shells start.
@@ -82,6 +86,8 @@ pub(crate) struct ParkFacts {
     pub(crate) program_reported: bool,
     /// A command runs (OSC 133 `C` seen, its `D` not yet).
     pub(crate) command_running: bool,
+    /// That command is interactive (`in_use`: it took the terminal, like vim, ssh or a REPL).
+    pub(crate) interactive_command: bool,
     /// When its shell drew the prompt it sits at (Unix ms); `None`: a command runs or the shell
     /// sends no OSC 133.
     pub(crate) prompt_since_ms: Option<u64>,
@@ -93,6 +99,8 @@ pub(crate) struct ParkFacts {
     pub(crate) shell: bool,
     /// An agent TUI is idle in it with a session a respawn resumes (the agent roster).
     pub(crate) resumable_agent: bool,
+    /// The running command is that agent ([`command_is_agent`]); false while no command runs.
+    pub(crate) command_is_agent: bool,
 }
 
 /// The waivers a caller allows (module docs).
@@ -100,7 +108,7 @@ pub(crate) struct ParkFacts {
 pub(crate) struct ParkRules {
     /// An idle agent TUI with a resumable session parks (`workspaces.freeing.agents`).
     pub(crate) agents: bool,
-    /// A running command parks with its shell (`workspaces.freeing.runningCommands: relaunch`).
+    /// A quiet running command parks with its shell (`workspaces.freeing.runningCommands: relaunch`).
     pub(crate) running_commands: bool,
     /// A shell nobody used that has not drawn its first prompt parks (`park-tabs` only).
     pub(crate) unused_before_prompt: bool,
@@ -127,14 +135,16 @@ pub(crate) fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRe
         return Some(ParkRefusal::StateNotSaved);
     }
     // The agent path: the respawn resumes the session, so the agent (the shell's child) may end.
-    if rules.agents && facts.resumable_agent {
+    // A command run after the agent is not the agent: the respawn would replace it.
+    if rules.agents && facts.resumable_agent && (!facts.command_running || facts.command_is_agent) {
         return None;
     }
     if facts.program_reported {
         return Some(ParkRefusal::ProgramStatus);
     }
     if facts.command_running {
-        return (!rules.running_commands).then_some(ParkRefusal::CommandRunning);
+        return (!rules.running_commands || facts.interactive_command)
+            .then_some(ParkRefusal::CommandRunning);
     }
     match facts.children {
         None => return Some(ParkRefusal::ChildrenUnknown),
@@ -147,6 +157,18 @@ pub(crate) fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRe
         return Some(ParkRefusal::NoPrompt);
     }
     None
+}
+
+/// Whether the command that runs (its OSC 133 `C` at `command_since_ms`) is the agent whose newest
+/// report the roster stamped at `agent_reported_at_ms`. An agent reports only from inside the
+/// command it runs in, so all its reports come after that command started; a command that started
+/// after the agent's newest report is a later one (`claude`, the agent exits and its `SessionEnd`
+/// is lost, then `vim`). Both are Unix ms of this machine. Only hook rows carry a session to
+/// resume, and each hook is its own journal row, so a resumed agent counts again at its first hook.
+/// When the clocks disagree (a late PTY read stamps `C` after the hook), the answer is false and
+/// the terminal keeps running: the error is on the safe side.
+pub(crate) fn command_is_agent(command_since_ms: u64, agent_reported_at_ms: u64) -> bool {
+    agent_reported_at_ms >= command_since_ms
 }
 
 /// Whether a terminal's shell state (its environment, functions, history, directory stack) is
@@ -176,128 +198,5 @@ pub(crate) fn is_shell_program(program: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A shell idle at its prompt with nothing running: the one case that parks.
-    fn idle_shell() -> ParkFacts {
-        ParkFacts {
-            saved_state_ready: true,
-            prompt_since_ms: Some(1_000),
-            children: Some(false),
-            used: true,
-            shell: true,
-            ..ParkFacts::default()
-        }
-    }
-
-    const PARK_TABS: ParkRules =
-        ParkRules { agents: true, running_commands: false, unused_before_prompt: true };
-
-    #[test]
-    fn only_an_idle_shell_at_its_prompt_parks() {
-        let all = [ParkRules::PRESSURE, PARK_TABS];
-        let table: [(&str, ParkFacts, Option<ParkRefusal>); 10] = [
-            ("prompt idle", idle_shell(), None),
-            (
-                "a foreground job",
-                ParkFacts { children: Some(true), ..idle_shell() },
-                Some(ParkRefusal::Children),
-            ),
-            (
-                "a background job or a suspended vim at the prompt",
-                ParkFacts { children: Some(true), prompt_since_ms: Some(5), ..idle_shell() },
-                Some(ParkRefusal::Children),
-            ),
-            (
-                "children unknown",
-                ParkFacts { children: None, ..idle_shell() },
-                Some(ParkRefusal::ChildrenUnknown),
-            ),
-            ("attached", ParkFacts { attached: true, ..idle_shell() }, Some(ParkRefusal::Attached)),
-            ("kept", ParkFacts { kept: true, ..idle_shell() }, Some(ParkRefusal::Kept)),
-            (
-                "a pinned or kept-awake workspace",
-                ParkFacts { workspace_kept: true, ..idle_shell() },
-                Some(ParkRefusal::WorkspaceKept),
-            ),
-            (
-                "OSC 7501",
-                ParkFacts { program_reported: true, ..idle_shell() },
-                Some(ParkRefusal::ProgramStatus),
-            ),
-            (
-                "a running command",
-                ParkFacts { command_running: true, prompt_since_ms: None, ..idle_shell() },
-                Some(ParkRefusal::CommandRunning),
-            ),
-            (
-                "no shell integration",
-                ParkFacts { prompt_since_ms: None, ..idle_shell() },
-                Some(ParkRefusal::NoPrompt),
-            ),
-        ];
-        for (name, facts, want) in table {
-            for rules in all {
-                assert_eq!(park_refusal(&facts, rules), want, "{name} under {rules:?}");
-            }
-        }
-        assert_eq!(
-            park_refusal(&ParkFacts { saved_state_ready: false, ..idle_shell() }, PARK_TABS),
-            Some(ParkRefusal::StateNotSaved),
-            "the save-state hook keeps a shell whose state is not saved"
-        );
-    }
-
-    #[test]
-    fn a_resumable_agent_parks_with_its_shells_children_only_when_allowed() {
-        let agent = ParkFacts {
-            resumable_agent: true,
-            program_reported: true,
-            children: Some(true),
-            prompt_since_ms: None,
-            ..idle_shell()
-        };
-        assert_eq!(park_refusal(&agent, PARK_TABS), None);
-        assert_eq!(park_refusal(&agent, ParkRules::PRESSURE), Some(ParkRefusal::ProgramStatus));
-        let watched = ParkFacts { attached: true, ..agent };
-        assert_eq!(park_refusal(&watched, PARK_TABS), Some(ParkRefusal::Attached));
-        let working = ParkFacts { resumable_agent: false, ..agent };
-        assert_eq!(park_refusal(&working, PARK_TABS), Some(ParkRefusal::ProgramStatus));
-    }
-
-    #[test]
-    fn a_running_command_parks_only_under_relaunch() {
-        let running = ParkFacts {
-            command_running: true,
-            children: Some(true),
-            prompt_since_ms: None,
-            ..idle_shell()
-        };
-        let relaunch = ParkRules { running_commands: true, ..PARK_TABS };
-        assert_eq!(park_refusal(&running, relaunch), None);
-        assert_eq!(park_refusal(&running, PARK_TABS), Some(ParkRefusal::CommandRunning));
-    }
-
-    #[test]
-    fn an_unused_starting_shell_parks_only_through_park_tabs() {
-        let starting = ParkFacts { prompt_since_ms: None, used: false, ..idle_shell() };
-        assert_eq!(park_refusal(&starting, PARK_TABS), None);
-        assert_eq!(park_refusal(&starting, ParkRules::PRESSURE), Some(ParkRefusal::NoPrompt));
-        let used = ParkFacts { used: true, ..starting };
-        assert_eq!(park_refusal(&used, PARK_TABS), Some(ParkRefusal::NoPrompt));
-        let program = ParkFacts { shell: false, ..starting };
-        assert_eq!(park_refusal(&program, PARK_TABS), Some(ParkRefusal::NoPrompt));
-        let busy = ParkFacts { children: Some(true), ..starting };
-        assert_eq!(park_refusal(&busy, PARK_TABS), Some(ParkRefusal::Children));
-    }
-
-    #[test]
-    fn names_shells_by_their_program() {
-        assert!(is_shell_program("/bin/zsh"));
-        assert!(is_shell_program("-zsh"));
-        assert!(is_shell_program("/usr/bin/login"));
-        assert!(!is_shell_program("/usr/local/bin/vim"));
-        assert!(!is_shell_program("claude"));
-    }
-}
+#[path = "park_eligibility_tests.rs"]
+mod tests;

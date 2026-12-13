@@ -30,6 +30,9 @@ use std::sync::Arc;
 #[path = "register_auto.rs"]
 mod auto;
 
+#[path = "register_list.rs"]
+mod list;
+
 /// The tag a registered chat carries.
 pub const REGISTERED_TAG: &str = "bridge.registered";
 
@@ -130,10 +133,15 @@ pub struct RegisterRequest {
     /// `--resume` that conversation, with no code. Anything else gets nothing: no code is ever
     /// delivered for it, so a hook never wakes a session (`renewed_name`).
     pub renew: bool,
-    /// What asked for an automatic first step (`origin`): `hook` (cmux's prompt hook,
-    /// `cli/hook_register.rs`) or `send` (`acpmux send`, `cli/reply_address.rs`). It picks what
-    /// the code's message says asked for it.
+    /// What asked for an automatic first step (`origin`): `send` (`acpmux send`,
+    /// `cli/reply_address.rs`), the only one a code goes for, or `hook` (`acpmux register --auto`,
+    /// which only asks whether the chat is reached). An ask that names none gets no code.
     pub origin: Option<Origin>,
+    /// `acpmux register NAME` from a CLI that finishes in one step (`direct`): when the kernel
+    /// shows the chat itself ran the command ([`chat_ran_it`]), the chat is registered at once
+    /// and told so in its inbox, with no code to echo. Any other caller (a script, a program the
+    /// chat started) still gets the code. An older CLI never asks, and keeps both steps.
+    pub direct: bool,
 }
 
 /// What asked for an automatic first step.
@@ -169,6 +177,10 @@ impl RegisterRequest {
             Some("send") => Some(Origin::Send),
             _ => None,
         };
+        let direct = params.get("direct").and_then(Value::as_bool) == Some(true)
+            && !auto
+            && !renew
+            && code.is_none();
         Ok(Self {
             name: name.to_owned(),
             socket: text("socket").map(PathBuf::from),
@@ -177,6 +189,7 @@ impl RegisterRequest {
             auto,
             renew,
             origin,
+            direct,
         })
     }
 }
@@ -256,9 +269,38 @@ pub(crate) fn chat_ran_it(between: &[(u32, String, Vec<String>)]) -> bool {
     })
 }
 
+/// Whether `acpmux register NAME` finishes in one step: the CLI asked for it (`direct`) and
+/// every process between the caller and its Claude Code process is the chat's own command line
+/// ([`chat_ran_it`]), so the chat (or its person, at its prompt) typed this very command. The
+/// code's echo proved the same thing with a round trip: that the chat chose to run `register`.
+/// A script or any other program the chat started is not the chat, and keeps the code.
+pub(crate) fn one_step(direct: bool, between: &[(u32, String, Vec<String>)]) -> bool {
+    direct && chat_ran_it(between)
+}
+
 /// Why an automatic step sent no code: the send came from a process the chat did not run
 /// itself ([`chat_ran_it`]).
 pub const NOT_OWN_SEND: &str = "register.not_own_send";
+
+/// Why an automatic step sent no code: nothing the chat sent asked for it (cmux's prompt hook,
+/// or an older CLI that does not say what asked).
+pub const NO_SEND: &str = "register.no_send";
+
+/// What an automatic first step the proof passed gets, for what asked (`origin`) and the
+/// processes `between` the caller and its Claude Code process: why a code goes (`host` this
+/// machine, `by` the caller, [`Caller::named`]), or why none does.
+fn auto_why(
+    origin: Option<Origin>,
+    between: &[(u32, String, Vec<String>)],
+    host: String,
+    by: String,
+) -> Result<Why, &'static str> {
+    match origin {
+        Some(Origin::Send) if chat_ran_it(between) => Ok(Why::Send { host, by }),
+        Some(Origin::Send) => Err(NOT_OWN_SEND),
+        Some(Origin::Hook) | None => Err(NO_SEND),
+    }
+}
 
 /// The nearest of `ancestry` that `live` lists, with `socket` its inbox when one is given.
 pub(crate) fn nearest_claude(
@@ -316,7 +358,7 @@ impl Hub {
                 reserved.failed(auto::OFFERED);
             }
             Ok(v) if v.get("offered").and_then(Value::as_bool) == Some(false) => {
-                reserved.failed(NOT_OWN_SEND);
+                reserved.failed(v.get("reason").and_then(Value::as_str).unwrap_or(NOT_OWN_SEND));
             }
             Ok(_) => {}
         }
@@ -392,9 +434,11 @@ impl Hub {
         if req.renew && renewed.is_none() {
             return Ok(json!({"renewed": false, "reason": NOT_RENEWABLE}));
         }
+        let direct =
+            req.code.is_none() && renewed.is_none() && one_step(req.direct, &caller.between);
         if let Some(code) = req.code.as_deref() {
             take_code(claimed.pid, code, started, &inbox, &token, &req.name)?;
-        } else if renewed.is_none() {
+        } else if renewed.is_none() && !direct {
             let (name, why) = if req.auto {
                 match self.auto_plan(claimed, &req.name).await {
                     auto::Plan::Reachable(name) => {
@@ -417,15 +461,14 @@ impl Hub {
                             return Ok(json!({"offered": true, "name": name}));
                         }
                         let (host, by) = (crate::host_pressure::host_name(), caller.named());
-                        let why = match req.origin {
-                            Some(Origin::Hook) => Why::Hook { host, by },
-                            _ if !chat_ran_it(&caller.between) => {
-                                tracing::info!(chat = %id, by = %by, "register: no code for a send the chat did not run");
+                        let why = match auto_why(req.origin, &caller.between, host, by.clone()) {
+                            Ok(why) => why,
+                            Err(reason) => {
+                                tracing::info!(chat = %id, by = %by, reason, "register: no automatic code");
                                 return Ok(
-                                    json!({"offered": false, "reason": NOT_OWN_SEND, "name": name, "by": by}),
+                                    json!({"offered": false, "reason": reason, "name": name, "by": by}),
                                 );
                             }
-                            _ => Why::Send { host, by },
                         };
                         tracing::info!(chat = %id, by = %why.by(), "register: an automatic code goes");
                         let sent =
@@ -439,7 +482,8 @@ impl Hub {
                     }
                 }
             } else {
-                (req.name.clone(), Why::Asked)
+                let (host, by) = (crate::host_pressure::host_name(), caller.named());
+                (req.name.clone(), Why::Asked { host, by })
             };
             return send_code(claimed, &claude_home, &token, &name, started, why).await;
         }
@@ -484,6 +528,15 @@ impl Hub {
             &crate::config::home(),
             &claude_home,
         )?;
+        // A one-step register the same process repeats says nothing more into the chat.
+        let repeat = direct
+            && shown.as_ref().is_some_and(|s| {
+                is_registered(s) && s.read_meta(|m| m.name == name) && {
+                    let (home, id) = (crate::config::home(), s.id.clone());
+                    crate::qos::off_worker(|| crate::claude_peers::kept_token(&home, &id))
+                        .is_some_and(|k| k.pid == claimed.pid && k.started == Some(started))
+                }
+            });
         // Validate the claimant before mutating the incumbent. A failed takeover must leave a
         // dead holder's address intact so its next registration can retry cleanly.
         if let Some(holder) = holder {
@@ -491,7 +544,7 @@ impl Hub {
         }
         let session = match shown {
             Some(s) => {
-                if s.meta().name != name {
+                if s.read_meta(|m| m.name.clone()) != name {
                     self.rename_as(&s, name.clone(), super::task_names::Naming::Address).await?;
                 }
                 s
@@ -515,14 +568,14 @@ impl Hub {
                     })?
             }
         };
-        if session.meta().name != name {
+        if session.read_meta(|m| m.name.clone()) != name {
             return Err(RpcError::invalid_params(format!(
                 "session name {name:?} was taken meanwhile: pick another"
             ))
             .with_data(json!({"reason": "register.name_taken"})));
         }
         // A session acpmux runs itself is reached over ACP: the name is all it needs.
-        let watched = session.meta().watching.is_some();
+        let watched = session.read_meta(|m| m.watching.clone()).is_some();
         let mut token_kept = false;
         if watched {
             let mut tags = tags;
@@ -534,7 +587,11 @@ impl Hub {
             })?;
             // A stale or contested registration this one replaces no longer holds
             // (`bridge.rs` `note_unreached`).
-            let unreachable = [super::bridge::UNREACHABLE_TAG.to_owned()];
+            // Nor is it view only any more (`desktop_bridge.rs`): its own token reaches it.
+            let unreachable = [
+                super::bridge::UNREACHABLE_TAG.to_owned(),
+                crate::claude_peers::SEND_TAG.to_owned(),
+            ];
             self.set_tags(&session, tags.as_object(), &unreachable, None);
             // Its row reads disconnected once this process exits (`app_exit.rs`).
             self.follow_app(&session, pid);
@@ -578,6 +635,32 @@ impl Hub {
         if let (Some(_), Some(obj)) = (&renewed, out.as_object_mut()) {
             obj.insert("renewed".into(), json!(true));
         }
+        if direct && watched && !repeat {
+            // The chat is told who registered it and where it answers, through the inbox the
+            // name now delivers to: the first delivery, so a token that opens nothing shows now.
+            let host = crate::host_pressure::host_name();
+            let text = registered_text(&host, &name, &caller.named());
+            let uuid = uuid::Uuid::now_v7().to_string();
+            let from = crate::claude_peers::from_address("register");
+            let told = crate::claude_peers::deliver(
+                &claude_home,
+                claimed,
+                text.as_str(),
+                &uuid,
+                &from,
+                Some(token.as_str()),
+            )
+            .await;
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("oneStep".into(), json!(true));
+                obj.insert("delivered".into(), json!(told.is_ok()));
+                if let Err(e) = told {
+                    obj.insert("deliveryError".into(), json!(e.to_string()));
+                }
+            }
+        } else if let (true, Some(obj)) = (direct, out.as_object_mut()) {
+            obj.insert("oneStep".into(), json!(true));
+        }
         Ok(out)
     }
 
@@ -609,14 +692,14 @@ impl Hub {
         if recorded_live {
             return Err(unproven(format!(
                 "chat {:?} is registered to process {}, which still runs",
-                s.meta().name,
+                s.read_meta(|m| m.name.clone()),
                 kept.as_ref().map_or(0, |k| k.pid)
             )));
         }
         if launched_for != Some(agent_session_id) {
             return Err(unproven(format!(
                 "chat {:?} is registered to another process; only a session started with `--resume {agent_session_id}` takes it over",
-                s.meta().name
+                s.read_meta(|m| m.name.clone())
             )));
         }
         Ok(())
@@ -700,21 +783,20 @@ fn renewable(registered: bool, launched_for: Option<&str>, session_id: &str) -> 
     registered && launched_for == Some(session_id)
 }
 
-/// Why a code goes to a session: `acpmux register NAME` asked; `acpmux send` from the chat's
-/// own shell, which has no reply address until it registers; or cmux's prompt hook, which gives
-/// a terminal chat an address. `host` is this machine's name, `by` the process that asked
+/// Why a code goes to a session: `acpmux register NAME` asked, or `acpmux send` from the chat's
+/// own shell, which has no reply address until it registers. Nothing else sends one: a code
+/// arrives as a prompt in the chat, so it goes only when the chat did something that needs it
+/// (Lawrence, 2026-11-28). `host` is this machine's name, `by` the process that sent
 /// ([`Caller::named`]).
 enum Why {
-    Asked,
+    Asked { host: String, by: String },
     Send { host: String, by: String },
-    Hook { host: String, by: String },
 }
 
 impl Why {
     fn by(&self) -> &str {
         match self {
-            Why::Asked => "acpmux register",
-            Why::Send { by, .. } | Why::Hook { by, .. } => by,
+            Why::Asked { by, .. } | Why::Send { by, .. } => by,
         }
     }
 }
@@ -722,8 +804,9 @@ impl Why {
 /// The message that carries `code`.
 fn code_text(name: &str, code: &str, why: &Why) -> String {
     match why {
-        Why::Asked => format!(
-            "acpmux register: to finish registering this session as {name}, run this in your shell: \
+        Why::Asked { host, by } => format!(
+            "acpmux register: {by} asked to give this session the name {name}, so other sessions \
+             can message it at {host}/{name}. To agree, run this one command in your shell: \
              acpmux register {name} --code {code}\n(If neither you nor the person asked to register \
              this session, ignore it. The code is good for ten minutes.)"
         ),
@@ -735,13 +818,19 @@ fn code_text(name: &str, code: &str, why: &Why) -> String {
              again what still needs an answer. acpmux sends this chat no other code on its own. \
              (If this session ran no such send, ignore it. The code is good for ten minutes.)"
         ),
-        Why::Hook { host, by } => format!(
-            "acpmux register: cmux's prompt hook, {by}, offers this chat an acpmux address, so \
-             other sessions can message it as {host}/{name}. To take it, run this in your shell: \
-             acpmux register {name} --code {code}\nIf no one asked for that, ignore this: acpmux \
-             sends this chat no other code on its own. (The code is good for ten minutes.)"
-        ),
     }
+}
+
+/// What a chat registered in one step is told ([`one_step`]): its address, who asked (`by`,
+/// [`Caller::named`]), how others reach it, and what keeps the name across a restart.
+fn registered_text(host: &str, name: &str, by: &str) -> String {
+    format!(
+        "acpmux register: this session is now {host}/{name}, registered by {by}. Other sessions \
+         reach it with `acpmux send {host}/{name} MESSAGE`, and its own `acpmux send` goes out \
+         under that name. The name lasts until this Claude Code process exits: `acpmux register \
+         --install-hook`, run once by the person in a terminal, keeps it across restarts. \
+         Nothing to run now, and no reply is needed."
+    )
 }
 
 /// A code `send_code` delivered, waiting for its session to echo it.
@@ -891,10 +980,10 @@ fn not_found() -> RpcError {
     .with_data(json!({"reason": "register.no_session"}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "register_name_tests.rs"]
 mod name_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "register_tests.rs"]
 mod tests;

@@ -1,70 +1,52 @@
 import CmuxNextDesign
+@testable import CmuxNextSidebar
 @testable import CmuxNextTabs
 import CoreGraphics
 import Testing
 
-/// A tab's x is Helium's, concentric with the tab (Lawrence msg 48706: "match helium in terms of shape + hover ... color
-/// + shape + size + roundness etc must all match (and be concentric with the tab roundness itself)").
-///
-/// Helium (tabs.patch, tab_close_button.cc): a `RoundRectHighlightPathGenerator` plate. At its Default density that is a
-/// 14 pt square with a 4 pt corner, which cannot nest in the 8 pt tab corner; at Spacious, `Insets(1)` on a 32 pt tab
-/// gives a 24 pt plate 4 pt inside the pill, rounded 4 = 8 - 4. cmux draws that concentric plate at every density: half
-/// the pill's corner in from its top, bottom and end, rounded with the rest. The ink is close_weight500_custom's: a
-/// 2.25 unit stroke on 13.42 units of ink.
+/// Horizontal tab and screen close buttons match the sidebar workspace row's close button (`SidebarIconButton.rowClose`):
+/// the `controlSize` square (`2/3` of the row height), the proportional continuous corner
+/// (`Metrics.buttonCornerRadius(proportionalTo:)`), the icon-pack glyph at `SidebarStyle.rowSymbolSide`, and even
+/// trailing padding inside the tab pill at every density.
 @MainActor @Suite(.serialized) struct HeliumTabCloseButtonTests {
     nonisolated static let presets = DensityPreset.allCases
 
-    private func withDensity(_ preset: DensityPreset, _ body: (TabStripMetrics, CGFloat) -> Void) {
+    private func withDensity(_ preset: DensityPreset, sidebarDensity: SidebarDensity = .compact,
+                             textSize: SidebarTextSize = .standard, _ body: (TabStripMetrics, CGFloat) -> Void) {
         let design = DesignSettings.shared
-        let saved = design.densityTokens
-        defer { design.densityTokens = saved }
+        let saved = (design.densityTokens, design.sidebarSections.density, design.sidebarSections.textSize)
+        defer { (design.densityTokens, design.sidebarSections.density, design.sidebarSections.textSize) = saved }
         design.densityTokens = preset.tokens
+        design.sidebarSections.density = sidebarDensity
+        design.sidebarSections.textSize = textSize
         body(TabStripMetrics.standard, Metrics.tabHeight)
     }
 
-    private static func half(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
-
-    /// The plate sits as far from the pill's top and bottom as from its end, and its corner is the pill's less that gap.
+    /// Horizontal tab close geometry matches the workspace row close button at every density and sidebar setting.
     @Test(arguments: presets)
-    func thePlateIsConcentricWithTheTab(_ preset: DensityPreset) {
-        withDensity(preset) { m, row in
-            let outer = min(m.cornerRadius, row / 2)
-            let gap = (row - m.closePlateSide) / 2
-            // Half the corner in, unless that would reach a point short of the favicon's gap before the slot.
-            let reach = m.closeButtonSize + 2 * max(0, m.titleCloseSpacing - 1)
-            #expect(m.closePlateSide == min(row - 2 * max(2, outer / 2), reach),
-                    "\(preset): plate \(m.closePlateSide) on a \(row) pt tab with a \(outer) pt corner")
-            #expect(m.closePlateSide > m.closeButtonSize, "\(preset): the plate is larger than the slot")
-            #expect(m.closeCornerRadius == max(0, outer - gap), "\(preset): plate corner \(m.closeCornerRadius), gap \(gap)")
-            // The slot's center is half a row from the pill's end (on the half-point grid), so the cell can set the
-            // plate `gap` from the end.
-            #expect(abs(m.contentTrailingInset + m.closeButtonSize / 2 - row / 2) <= 0.25, "\(preset): x center \(m.contentTrailingInset + m.closeButtonSize / 2) pt in")
-            // The slot keeps Helium's share of the row, so titles and minimum widths keep their room.
-            #expect(m.closeButtonSize == Self.half(15 * CGFloat(preset.scaleFactor)))
-            #expect(m.closeGlyphInk == Self.half(8.5 * CGFloat(preset.scaleFactor)), "\(preset): x ink \(m.closeGlyphInk)")
-            #expect(abs(m.closeGlyphLineWidth - m.closeGlyphInk * 2.25 / 13.42) < 0.0001)
+    func theXMatchesWorkspaceRowCloseMetrics(_ preset: DensityPreset) {
+        for (density, text) in [(SidebarDensity.compact, SidebarTextSize.standard), (.comfortable, .large)] {
+            withDensity(preset, sidebarDensity: density, textSize: text) { m, row in
+                let expectedSide = SidebarStyle.controlSize
+                let expectedCorner = Metrics.buttonCornerRadius(proportionalTo: expectedSide)
+                let expectedGlyph = SidebarStyle.rowSymbolSide
+                let expectedTrailing = (row - expectedSide) / 2
+                #expect(abs(m.closeButtonSize - expectedSide) < 0.01, "\(preset)/\(density)/\(text): square \(m.closeButtonSize), workspace row \(expectedSide)")
+                #expect(abs(m.closePlateSide - expectedSide) < 0.01, "\(preset)/\(density)/\(text): plate \(m.closePlateSide), workspace row \(expectedSide)")
+                #expect(abs(m.closeCornerRadius - expectedCorner) < 0.01, "\(preset)/\(density)/\(text): corner \(m.closeCornerRadius), workspace row \(expectedCorner)")
+                #expect(abs(m.closeGlyphSize - expectedGlyph) <= 0.5, "\(preset)/\(density)/\(text): glyph \(m.closeGlyphSize), workspace row \(expectedGlyph)")
+                #expect(abs(m.contentTrailingInset - expectedTrailing) < 0.01, "\(preset)/\(density)/\(text): trailing \(m.contentTrailingInset), expected \(expectedTrailing)")
+            }
         }
     }
 
-    /// Default's 30 pt tab with its 9 pt corner: a 21 pt plate 4.5 pt in, rounded 4.5, its x 15 pt from the end.
-    @Test func theDefaultPlate() {
+    /// Default (30 pt row): 20 pt square with its proportional corner and 5 pt even trailing padding.
+    @Test func theDefaultX() {
         withDensity(.cozy) { m, row in
             #expect(row == 30)
-            #expect(m.cornerRadius == 9)
-            #expect(m.closePlateSide == 21)
-            #expect(m.closeCornerRadius == 4.5)
-            #expect(m.contentTrailingInset == 7.5)
-            #expect(m.titleCloseSpacing >= 4, "the plate's 3 pt past the slot stays clear of the favicon")
+            #expect(m.closeButtonSize == 20 && m.closePlateSide == 20 && m.contentTrailingInset == 5)
+            #expect(m.closeCornerRadius == Metrics.buttonCornerRadius(proportionalTo: 20))
         }
-    }
-
-    /// A capsule tab (`appearance.tabShape` rounded) gets a round plate, concentric with its ends; a square tab a square
-    /// one, no larger than the room beside the slot allows.
-    @Test func aCapsuleTabGetsACircle() {
-        let plate = BrowserChromeTuning.closePlate(pillHeight: 30, pillRadius: 15, slot: 15, maximumSide: 21)
-        #expect(plate.side == 15 && plate.corner == 7.5)
-        let square = BrowserChromeTuning.closePlate(pillHeight: 30, pillRadius: 0, slot: 15, maximumSide: 21)
-        #expect(square.side == 21 && square.corner == 0, "a square tab: capped at the room beside the slot, square")
     }
 
     /// The click target keeps Apple's 20 x 20 pt minimum around the x.

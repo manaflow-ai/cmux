@@ -32,6 +32,11 @@
 #     swift-test-bench.sh: --ref FEAT_TIP --arg cmux-next-ios/CmuxMobileKit
 #     --arg TranscriptReadFirstR1Bench --arg source=PR_HEAD --arg config=release
 #     --arg enable=CMUX_TRANSCRIPT_R1_BENCH (mode duress, n=20, 1x/10x/100x).
+#   terminal-r1 (R1 of one terminal, mode=links and mode=duress, macOS only):
+#     cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TerminalReadFirstR1Bench.swift (tap to
+#     the first drawn frame of a kept terminal from the phone's read-first store, link cut; rows
+#     `terminal | no-link@1 | cold|warm | Nx | r1_ms`, apart from the terminal surface's link rows by
+#     their profile). The same swift test leg as transcript (cmux#59358 added the bench).
 # Each prints NETCOND lines; ios-network-conditions-report.py makes report.json (profile x surface
 # x phase x scale x metric: p50, p95, n) and report.md (the table a PR body pastes, with a before
 # column and the change when before= is given).
@@ -88,7 +93,7 @@
 set -euo pipefail
 trap 'echo "ios-network-conditions.sh: line $LINENO exited $? ($BASH_COMMAND)" >&2' ERR
 
-before="" after="" mode=links duress_profiles="lte,lossy-3" n=5 profiles="" surfaces="terminal,chat" scales="1x,10x,100x" seed=0 relay="" blackout_ms=3000 send_rows="idle,lte,lossy-3,link-down,duress" n_given="" away="1m,10m,1h,8h" loads="idle,busy" attach_bytes="" attach_rows="" attach_sends=""
+before="" after="" mode=links duress_profiles="lte,lossy-3" n=5 profiles="" surfaces="terminal,chat" scales="1x,10x,100x" seed=0 relay="" blackout_ms=3000 send_rows="idle,lte,lossy-3,link-down,duress" n_given="" away="1m,10m,1h,8h" loads="idle,busy" attach_bytes="" attach_rows="" attach_sends="" leg=headless evidence=""
 for kv in "$@"; do
   case "$kv" in
     before=*) before="${kv#*=}" ;;
@@ -108,7 +113,9 @@ for kv in "$@"; do
     attach_bytes=*) attach_bytes="${kv#*=}" ;;
     attach_rows=*) attach_rows="${kv#*=}" ;;
     attach_sends=*) attach_sends="${kv#*=}" ;;
-    *) echo "ios-network-conditions.sh: unknown arg '$kv' (before=, after=, mode=, duress_profiles=, n=, profiles=, surfaces=, scales=, seed=, relay=, blackout_ms=, send_rows=, away=, loads=, attach_bytes=, attach_rows=, attach_sends=)" >&2; exit 2 ;;
+    leg=*) leg="${kv#*=}" ;;
+    evidence=*) evidence="${kv#*=}" ;;
+    *) echo "ios-network-conditions.sh: unknown arg '$kv' (before=, after=, mode=, duress_profiles=, n=, profiles=, surfaces=, scales=, seed=, relay=, blackout_ms=, send_rows=, away=, loads=, attach_bytes=, attach_rows=, attach_sends=, leg=, evidence=)" >&2; exit 2 ;;
   esac
 done
 [[ -z "$before" || "$before" =~ ^[0-9a-f]{40}$ ]] || { echo "ios-network-conditions.sh: before= is a 40-character SHA" >&2; exit 2; }
@@ -121,13 +128,39 @@ done
 [[ "$mode" == send && -z "$n_given" ]] && n=25
 [[ "$n" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "ios-network-conditions.sh: n is 1-999" >&2; exit 2; }
 [[ "$seed" =~ ^[0-9]{1,9}$ ]] || { echo "ios-network-conditions.sh: seed is a number" >&2; exit 2; }
-[[ "$surfaces" =~ ^(terminal|chat|transcript)(,(terminal|chat|transcript)){0,2}$ ]] || { echo "ios-network-conditions.sh: surfaces=terminal,chat,transcript" >&2; exit 2; }
+[[ "$surfaces" =~ ^(terminal|chat|transcript|terminal-r1)(,(terminal|chat|transcript|terminal-r1)){0,3}$ ]] || { echo "ios-network-conditions.sh: surfaces=terminal,chat,transcript,terminal-r1" >&2; exit 2; }
 [[ "$scales" =~ ^[0-9]+x(,[0-9]+x)*$ ]] || { echo "ios-network-conditions.sh: scales=1x,10x,100x" >&2; exit 2; }
 [[ -z "$profiles" || "$profiles" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { echo "ios-network-conditions.sh: profiles=NAME,..." >&2; exit 2; }
 [[ -z "$attach_bytes" || "$attach_bytes" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ios-network-conditions.sh: attach_bytes is the photo size in bytes (default 5242880)" >&2; exit 2; }
 [[ -z "$attach_rows" || "$attach_rows" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { echo "ios-network-conditions.sh: attach_rows=idle,lte,duress" >&2; exit 2; }
 [[ -z "$attach_sends" || "$attach_sends" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "ios-network-conditions.sh: attach_sends is 1-999 (default 20)" >&2; exit 2; }
 [[ -z "$relay" || "$relay" =~ ^[a-z0-9-]+$ ]] || { echo "ios-network-conditions.sh: relay=NAME (one link profile)" >&2; exit 2; }
+[[ "$leg" == headless || "$leg" == sim ]] || { echo "ios-network-conditions.sh: leg=headless or leg=sim" >&2; exit 2; }
+
+if [[ "$leg" == sim ]]; then
+  root="$(git rev-parse --show-toplevel)"
+  work="$root/.build/ios-network-conditions"
+  mkdir -p "$work"
+  if [[ -z "$evidence" ]]; then
+    command -v xcrun >/dev/null || {
+      echo "ios-network-conditions.sh: leg=sim needs a Mac with Xcode (a simulator worker) or evidence=PATH;" \
+        "from Linux run the fleet step in this script's header, then pass its evidence.zip" >&2; exit 2; }
+    (( n >= 1 && n <= 30 )) || { echo "ios-network-conditions.sh: leg=sim takes n=1-30 cold runs" >&2; exit 2; }
+    code=0
+    "$root/scripts/ci/cmux-next-ios-sim.sh" test ui=ReadFirstUITests,ReadFirstColdUITests "coldruns=$n" || code=$?
+    echo "NETCOND-STATUS sim read-first exit=$code"
+    evidence="$root/artifacts/ios-sim"
+  fi
+  python3 -I "$root/scripts/measure/ios-read-first-rows.py" "$evidence" >"$work/lines-sim.txt"
+  echo "NETCOND-MACHINE leg=sim evidence=$evidence rows=$(wc -l <"$work/lines-sim.txt" | tr -d ' ')"
+  sed 's/^after /NETCOND /' "$work/lines-sim.txt"
+  : >"$work/lines.txt"
+  cat "$work/lines-sim.txt" >>"$work/lines.txt"
+  python3 "$root/scripts/measure/ios-network-conditions-report.py" "$work/lines.txt" \
+    --json "$work/report.json" --markdown "$work/report.md" --after "$(git rev-parse HEAD)"
+  sed 's/^/NETCOND-TABLE /' "$work/report.md"
+  exit "${code:-0}"
+fi
 
 export GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=120
 root="$(git rev-parse --show-toplevel)"
@@ -199,6 +232,7 @@ harness_files=(
   cmux-tui/crates/cmux-tui/tests/mobile_link_conditions.rs
   cmux-tui/crates/acpmux/tests/mobile_link_conditions.rs
   cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TranscriptReadFirstR1Bench.swift
+  cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TerminalReadFirstR1Bench.swift
 )
 overlay() {  # overlay TREE: the yardstick of this ref laid over TREE.
   local tree="$1" file
@@ -245,14 +279,20 @@ r1() {
   (( code == 0 )) || { tail -n 40 "$log" | sed "s/^/NETCOND-LOG $label r1 /"; return 1; }
 }
 
-# transcript LABEL TREE: R1 of one kept agent chat from AgentTranscriptCache with the link cut
-# (CmuxMobileLiveTests TranscriptReadFirstR1Bench, swift test on macOS); NETCOND lines into lines.txt.
-transcript() {
-  local label="$1" tree="$2" log="$work/$1-transcript.log" code=0
-  local bench=cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TranscriptReadFirstR1Bench.swift
-  [[ "$mode" == links || "$mode" == duress ]] || { echo "NETCOND-SKIP $label transcript: mode=links or mode=duress only"; return 0; }
-  [[ "$(uname -s)" == Darwin ]] || { echo "NETCOND-SKIP $label transcript: needs swift test on macOS (CmuxMobileLive)"; return 0; }
-  [[ -f "$tree/$bench" ]] || { echo "NETCOND-SKIP $label transcript: no TranscriptReadFirstR1Bench at this ref"; return 0; }
+# swift_r1 LABEL TREE SURFACE: R1 read from the phone's own store with the link cut, swift test on
+# macOS (CmuxMobileLiveTests): transcript = one kept agent chat from AgentTranscriptCache
+# (TranscriptReadFirstR1Bench), terminal-r1 = one kept terminal (TerminalReadFirstR1Bench);
+# NETCOND lines into lines.txt.
+swift_r1() {
+  local label="$1" tree="$2" surface="$3" log="$work/$1-$3.log" code=0 suite enable
+  case "$surface" in
+    transcript) suite=TranscriptReadFirstR1Bench enable=CMUX_TRANSCRIPT_R1_BENCH ;;
+    terminal-r1) suite=TerminalReadFirstR1Bench enable=CMUX_READ_FIRST_R1 ;;
+  esac
+  local bench="cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/$suite.swift"
+  [[ "$mode" == links || "$mode" == duress ]] || { echo "NETCOND-SKIP $label $surface: mode=links or mode=duress only"; return 0; }
+  [[ "$(uname -s)" == Darwin ]] || { echo "NETCOND-SKIP $label $surface: needs swift test on macOS (CmuxMobileLive)"; return 0; }
+  [[ -f "$tree/$bench" ]] || { echo "NETCOND-SKIP $label $surface: no $suite at this ref"; return 0; }
   # swift-test-bench.sh's release suite build: @testable needs -enable-testing, DEBUG stays defined,
   # and the Xcode 26.6 optimizer's CopyPropagation crash is avoided.
   local release=(-c release -Xswiftc -enable-testing -Xswiftc -DDEBUG -Xswiftc -Xllvm -Xswiftc -sil-disable-pass=copy-propagation)
@@ -263,21 +303,22 @@ transcript() {
     (cd "$tree" && swift build "${release[@]}" --package-path cmux-next-ios/CmuxMobileKit --build-tests) >>"$log" 2>&1 || code=$?
   fi
   if (( code == 0 )); then
-    (cd "$tree" && CMUX_TRANSCRIPT_R1_BENCH=1 NETCOND_MODE="$mode" NETCOND_SCALES="$scales" NETCOND_RUNS="$n" \
+    (cd "$tree" && env "$enable=1" NETCOND_MODE="$mode" NETCOND_SCALES="$scales" NETCOND_RUNS="$n" \
       NETCOND_SEED_BASE="$seed" swift test "${release[@]}" --package-path cmux-next-ios/CmuxMobileKit --skip-build \
-      --filter TranscriptReadFirstR1Bench 2>&1 | tee -a "$log" |
+      --filter "$suite" 2>&1 | tee -a "$log" |
       { sed -un "s/$netcond_line/NETCOND-LIVE $label /p" || true; }) || code=$?
   fi
   sed -n "s/$netcond_line/$label /p" "$log" >>"$work/lines.txt"
   grep -E '^NETCOND-ERROR' "$log" | sed "s/^/$label /" || true
-  echo "NETCOND-STATUS $label transcript exit=$code log=$log"
-  (( code == 0 )) || { tail -n 40 "$log" | sed "s/^/NETCOND-LOG $label transcript /"; return 1; }
+  echo "NETCOND-STATUS $label $surface exit=$code log=$log"
+  (( code == 0 )) || { tail -n 40 "$log" | sed "s/^/NETCOND-LOG $label $surface /"; return 1; }
 }
 
 # bench LABEL TREE SURFACE: one surface's bench in TREE; its NETCOND lines labelled into lines.txt.
 bench() {
   local label="$1" tree="$2" surface="$3" crate log code=0
-  [[ "$surface" == transcript ]] && { transcript "$label" "$tree"; return; }
+  local target=mobile_link_conditions prefix=
+  [[ "$surface" == transcript || "$surface" == terminal-r1 ]] && { swift_r1 "$label" "$tree" "$surface"; return; }
   case "$surface" in terminal) crate=cmux-tui ;; chat) crate=acpmux ;; esac
   [[ -f "$tree/cmux-tui/crates/$crate/tests/mobile_link_conditions.rs" ]] || {
     echo "NETCOND-SKIP $label $surface: no bench file at this ref"; return 0; }
@@ -285,13 +326,20 @@ bench() {
   local locked=(--locked)
   [[ "$tree" != "$root" && "$overlaid" == *" $label "* ]] && locked=()
   local filter=()
-  [[ "$mode" == duress && "$surface" == terminal ]] && filter=(--exact open_path_under_duress)
-  [[ "$mode" == links && "$surface" == terminal ]] && filter=(--exact terminal_attach_under_link_profiles)
+  # Newer cmux-tui revisions compile this file as a module of the shared
+  # integration test binary. An older comparison tree uses the original target.
+  if [[ "$surface" == terminal ]] && grep -Fxq 'autotests = false' "$tree/cmux-tui/crates/$crate/Cargo.toml"; then
+    target=it
+    prefix=mobile_link_conditions::
+    filter=("$prefix")
+  fi
+  [[ "$mode" == duress && "$surface" == terminal ]] && filter=(--exact "${prefix}open_path_under_duress")
+  [[ "$mode" == links && "$surface" == terminal ]] && filter=(--exact "${prefix}terminal_attach_under_link_profiles")
   # The send phase and the time-away bench have their own tests; the other modes skip them.
   [[ "$mode" != send && "$mode" != background && "$surface" == chat ]] && filter=(--skip chat_send_under_link_conditions --skip chat_attach_under_link_conditions --skip chat_background_catch_up_after_time_away)
-  [[ "$mode" == send && "$surface" == terminal ]] && filter=(--exact terminal_send_under_link_conditions)
+  [[ "$mode" == send && "$surface" == terminal ]] && filter=(--exact "${prefix}terminal_send_under_link_conditions")
   [[ "$mode" == send && "$surface" == chat ]] && filter=(--exact chat_send_under_link_conditions chat_attach_under_link_conditions)
-  [[ "$mode" == background && "$surface" == terminal ]] && filter=(--exact background_catch_up_after_time_away)
+  [[ "$mode" == background && "$surface" == terminal ]] && filter=(--exact "${prefix}background_catch_up_after_time_away")
   [[ "$mode" == background && "$surface" == chat ]] && filter=(--exact chat_background_catch_up_after_time_away)
   # One target directory for every leg: the dependencies build once.
   # env, not a bare prefix: a ${x:+NAME=v} expansion is never an assignment, bash runs it as the command.
@@ -300,7 +348,7 @@ bench() {
     NETCOND_DURESS_PROFILES="$duress_profiles" NETCOND_SENDS="$n" NETCOND_SEND_BLACKOUT_MS="$blackout_ms" \
     NETCOND_SEND_ROWS="$send_rows" NETCOND_AWAY="$away" NETCOND_LOADS="$loads" ${attach_bytes:+NETCOND_ATTACH_BYTES="$attach_bytes"} \
     ${attach_rows:+NETCOND_ATTACH_ROWS="$attach_rows"} ${attach_sends:+NETCOND_ATTACH_SENDS="$attach_sends"} \
-    cargo test --release ${locked[@]+"${locked[@]}"} -p "$crate" --test mobile_link_conditions -- \
+    cargo test --release ${locked[@]+"${locked[@]}"} -p "$crate" --test "$target" -- \
       ${filter[@]+"${filter[@]}"} --ignored --nocapture --test-threads 1 2>&1 | tee "$log" |
     # Live as they come, so a run cut at its deadline still shows how far it got.
     { sed -un -e "s/$netcond_line/NETCOND-LIVE $label /p" -e "s/^netcond: /NETCOND-PROGRESS $label /p" || true; }) || code=$?
@@ -316,7 +364,7 @@ bench() {
 
 : >"$work/lines.txt"
 status=0
-IFS=, read -r -a surface_list <<<"$surfaces"
+IFS=, read -r -a surface_list < <(printf '%s\n' "$surfaces")
 # Labels whose tree got this checkout's harness files, space-separated: a plain string, since macOS
 # runs /bin/bash 3.2, which has no associative arrays (declare -A).
 overlaid=" "
@@ -327,7 +375,7 @@ trap 'for tree in ${cleanup[@]+"${cleanup[@]}"}; do git -C "$root" worktree remo
 checkout() {
   local label="$1" sha="$2" tree="$work/$1-src" file depth=()
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
-  git rev-parse --verify -q "$sha^{commit}" >/dev/null || git fetch -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$sha"
+  git rev-parse --verify -q "$sha^{commit}" >/dev/null || git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$sha"
   git worktree add -q --detach "$tree" "$sha"
   cleanup+=("$tree")
   git -C "$tree" submodule update --init --depth 1 ghostty-next >/dev/null

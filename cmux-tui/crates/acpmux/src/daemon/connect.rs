@@ -48,7 +48,9 @@ where
             !owner.is_current() && owner.liveness() == cmux_supervise_core::Liveness::Alive
         })
     };
-    if !starting() {
+    // A keeper holds the socket and no daemon holds the lock: the dial below would sit in the
+    // keeper backlog for the whole budget (8 s per restart, RFD 0082 path 8); the start follows.
+    if !starting() || keeper_without_daemon(home) {
         return None;
     }
     // timeout: a daemon that holds the home and never binds is a hung start; the caller's own
@@ -82,21 +84,37 @@ where
     // Bounded: a holder whose accept loop stopped leaves the dial queued with no answer forever
     // (`daemon/hung_holder.rs`); past it the command waits on, and may replace, that holder.
     let dialed = tokio::time::Instant::now();
-    let first = tokio::time::timeout(DIAL_BOUND, connect()).await;
-    if let Ok(Ok(value)) = first {
+    // A keeper holds the stopped daemon's socket and no daemon holds the home (a restart between
+    // the old daemon's exit and the next one's start, `daemon/listener_keeper.rs`): a dial would
+    // only queue in the keeper's backlog until the bound, so the next daemon starts at once.
+    let first = if keeper_without_daemon(current_home) {
+        None
+    } else {
+        Some(tokio::time::timeout(DIAL_BOUND, connect()).await)
+    };
+    if let Some(Ok(Ok(value))) = first {
         return Ok(value);
     }
     // The dial queued the whole bound against a holder that served before: that time counts as
     // unanswered in `wait_on_holder`, and the holder is not a start in progress to wait for.
-    let hung_since = (first.is_err() && serving_holder(current_home)).then_some(dialed);
+    let hung_since =
+        (matches!(first, Some(Err(_))) && serving_holder(current_home)).then_some(dialed);
     // A daemon that holds the home and is not serving yet (a restart or an update mid-dial):
     // wait for it to answer instead of failing or starting a second one (F10).
-    if hung_since.is_none() {
-        if let Some(value) = connect_when_ready(current_home, &connect).await {
-            return Ok(value);
-        }
+    if hung_since.is_none()
+        && let Some(value) = connect_when_ready(current_home, &connect).await
+    {
+        return Ok(value);
     }
     if !autostart {
+        // A managed unit mid-restart (a self-update swap) has no lock holder for a moment: wait
+        // for its next daemon instead of failing in that gap.
+        if hung_since.is_none()
+            && let Some(value) =
+                managed_unit_restart_wait(systemctl, current_home, path, &connect).await
+        {
+            return Ok(value);
+        }
         return Err(anyhow!("no acpmux daemon at {} (run `acpmux daemon`)", path.display()));
     }
     // Starting the managed unit can recreate a removed home, just like a detached start.
@@ -168,7 +186,22 @@ where
         // (`daemon/hung_holder.rs`): wait with it rather than start one more every retry.
         #[cfg(unix)]
         if hung_holder::says_waiter_stands(&ready) {
+            // Bounded: the standing waiter may never replace a holder it may not (cmux16,
+            // 2026-11-29: refused 14,196 times); past the budget the command says so.
+            let budget = hung_holder::Bounds::current().starting;
+            let began = tokio::time::Instant::now();
             while hung_holder::waiter_stands(&home()) {
+                let waited = began.elapsed();
+                let bound = crate::client_deadline::bound();
+                if waited >= budget
+                    || (crate::client_deadline::armed().is_some() && waited >= bound)
+                {
+                    return Err(crate::client_deadline::not_answering(
+                        &format!("a dial of {} while another start waits on it", path.display()),
+                        waited,
+                        lock::live_holder_pid(&home().join("daemon.lock")),
+                    ));
+                }
                 tokio::time::sleep(HANDOVER_RETRY).await;
                 // Bounded: the holder may be the hung one, whose queue nobody accepts from.
                 if let Ok(Ok(c)) = tokio::time::timeout(hung_holder::PROBE_BOUND, connect()).await {
@@ -186,6 +219,16 @@ where
             return Ok(c);
         }
     }
+}
+
+/// Whether a listener keeper holds `home`'s socket while no daemon holds its lock.
+#[cfg(unix)]
+fn keeper_without_daemon(home: &std::path::Path) -> bool {
+    listener_keeper::holds(home) && lock::live_holder_pid(&home.join("daemon.lock")).is_none()
+}
+#[cfg(not(unix))]
+fn keeper_without_daemon(_home: &std::path::Path) -> bool {
+    false
 }
 
 /// Whether the home's lock holder is a daemon that served (its beat says so): a dial that timed
@@ -241,6 +284,21 @@ where
             }
         };
         let unanswered = now - since;
+        // A one-shot call (`acpmux ls`) never waits out a holder that does not answer, nor
+        // stands as the waiter that replaces it: the bound, then the error naming it
+        // (`client_deadline.rs`). 515 of them queued behind one on cmux16.
+        if crate::client_deadline::armed().is_some() {
+            let bound = crate::client_deadline::bound();
+            if unanswered >= bound {
+                return Err(crate::client_deadline::not_answering(
+                    &format!("a dial of {}", socket_path().display()),
+                    unanswered,
+                    Some(pid),
+                ));
+            }
+            tokio::time::sleep(HANDOVER_RETRY).await;
+            continue;
+        }
         if hung_holder::stalled(unanswered, hung_holder::beat_of(&home, pid), bounds) {
             match hung_holder::stand(&home) {
                 Ok(_standing) => {
@@ -295,8 +353,9 @@ pub fn mark_explicit_start() {
 /// Refuses a start whose home or socket cannot be this command's daemon's
 /// ([`crate::config::autostart_refusal`]).
 pub(super) fn check_autostart(home: &std::path::Path, path: &std::path::Path) -> Result<()> {
-    let configured =
-        std::env::var_os("ACPMUX_SOCKET").filter(|v| !v.is_empty()).map(|_| path.to_path_buf());
+    let configured = crate::config::env_path("ACPMUX_SOCKET")
+        .filter(|v| !v.is_empty())
+        .map(|_| path.to_path_buf());
     #[cfg(unix)]
     let own = crate::config::socket_path_for(home, None);
     // Windows derives its pipe path its own way; only the missing-home rule applies there.
@@ -304,7 +363,7 @@ pub(super) fn check_autostart(home: &std::path::Path, path: &std::path::Path) ->
     let own = path.to_path_buf();
     match crate::config::autostart_refusal(
         home,
-        std::env::var_os("ACPMUX_HOME").is_some(),
+        crate::config::env_path("ACPMUX_HOME").is_some(),
         configured.as_deref(),
         &own,
     ) {
@@ -343,6 +402,11 @@ pub(super) fn serves_elsewhere(path: &std::path::Path, other: &std::path::Path) 
 #[cfg(unix)]
 pub(super) async fn holder_elsewhere(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let home = home();
+    // A keeper holds the socket and no daemon holds the lock (a restart mid-swap): a dial would
+    // sit in the keeper backlog until its bound, and no daemon serves elsewhere.
+    if keeper_without_daemon(&home) {
+        return None;
+    }
     let mut candidates = Vec::new();
     for socket in lock::holder_socket(&home.join("daemon.lock"))
         .into_iter()

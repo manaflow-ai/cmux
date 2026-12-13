@@ -279,3 +279,34 @@ fn group_summary_reads_and_writes_its_json() {
         ]})
     );
 }
+
+/// The request as the app sends it (`GroupHoverSummaryWire`): activities and sections by their Swift
+/// case names, Foundation reference-date seconds, and the reply's tags as the app reads them.
+#[test]
+fn the_app_request_reads_and_its_reply_answers_by_tag() {
+    let request: Request = serde_json::from_value(serde_json::json!({
+        "members": [
+            {"title": "api", "activity": "working", "unread": 2, "last_activity": 1000.0, "branch": "main", "ports": ":3000, :5173"},
+            {"title": " ", "activity": "failed", "unread": -1, "branch": "main"},
+            {"title": "web", "activity": "idle", "unread": 0, "last_activity": 1590.0},
+        ],
+        "sections": ["status", "members", "activity", "git", "ports"],
+        "max_members": 8,
+        "now": 1600.0,
+    }))
+    .unwrap();
+    let reply = serde_json::to_value(summarize(&request)).unwrap();
+    assert_eq!(
+        reply,
+        serde_json::json!({"blocks": [
+            {"section": "status", "tone": "danger", "lines": [{"line": "status", "parts": [
+                {"kind": "working", "count": 1}, {"kind": "failed", "count": 1}, {"kind": "unread", "count": 2}]}]},
+            {"section": "members", "tone": "secondary", "lines": [
+                {"line": "count", "count": 3}, {"line": "member", "title": "api"}, {"line": "member", "title": "web"}]},
+            {"section": "activity", "tone": "secondary", "lines": [
+                {"line": "latest", "title": "web", "age_seconds": 10.0, "just_now": true}]},
+            {"section": "git", "tone": "secondary", "lines": [{"line": "branches", "listed": "main", "more": 0}]},
+            {"section": "ports", "tone": "secondary", "lines": [{"line": "ports", "listed": ":3000, :5173", "more": 0}]},
+        ]})
+    );
+}

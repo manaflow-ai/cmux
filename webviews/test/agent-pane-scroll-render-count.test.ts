@@ -50,9 +50,10 @@ await requireBrowserLane("agent-pane-scroll-render-count.test.ts", async () => {
   });
 
   /// Two frames and a task after them: whatever the event scheduled has committed.
+  // fixed-wait: a wheel event has no completion signal; the task after it (0 ms, or 300 ms for the step that leaves the followed end) is the measured settle
   const settle = (page: Page, ms = 0) =>
     page.evaluate(
-      (wait) =>
+      (ms) =>
         new Promise<void>((resolve) =>
           setTimeout(
             () =>
@@ -63,11 +64,21 @@ await requireBrowserLane("agent-pane-scroll-render-count.test.ts", async () => {
                   channel.port2.postMessage(0);
                 }),
               ),
-            wait,
+            ms,
           ),
         ),
       ms,
     );
+  /// Settles until the scroller's offset holds still across a settle: the scroll and what it caused are done.
+  const settleScroll = async (page: Page) => {
+    const offset = () => page.evaluate(() => document.querySelector(".acpmux-scroll")!.scrollTop);
+    for (let last = await offset(); ;) {
+      await settle(page);
+      const now = await offset();
+      if (now === last) return;
+      last = now;
+    }
+  };
 
   test(`a 40 px scroll step up a ${TURNS}-turn chat re-renders at most ${MAX_RENDERS_PER_STEP} components, the composer at most ${MAX_COMPOSER_RENDERS} times in ${STEPS}`, async () => {
     const port = await servePane(webviews, { unminified: true }, releases);
@@ -89,7 +100,7 @@ await requireBrowserLane("agent-pane-scroll-render-count.test.ts", async () => {
     await page.locator(".acpmux-scroll").hover();
     // One step first, outside the window: the first scroll up leaves the followed end, a state change of its own.
     await page.mouse.wheel(0, -40);
-    await settle(page, 300);
+    await settleScroll(page);
     const before = await page.evaluate(() => document.querySelector(".acpmux-scroll")!.scrollTop);
     await renderCountsReset(page);
     for (let i = 0; i < STEPS; i += 1) {
@@ -115,5 +126,54 @@ await requireBrowserLane("agent-pane-scroll-render-count.test.ts", async () => {
     );
     expect(composer).toBeLessThanOrEqual(MAX_COMPOSER_RENDERS);
     expect(per.renders).toBeLessThanOrEqual(MAX_RENDERS_PER_STEP);
+  });
+
+  // Near the latest message, where a reader rests and reads the last reply: small steps inside the soft edge's
+  // 96 px (threadMinimap/model.ts transcriptFadeReach). The edge's depth there moves each pixel; it is written to
+  // the scroller from the scroll handler (transcript/softEdges.ts), so a step that mounts no row commits no
+  // transcript render for it. Measured (bench/render-counts.bench.ts, 6 steps of 16 px from the latest row, 2026-12-01):
+  // 3.0 transcript commits a step while the depth was rendered, 1.83 after.
+  const NEAR_STEPS = 5;
+  const NEAR_PX = 16;
+  const MAX_TRANSCRIPT_COMMITS_NEAR_END = Number(process.env.CMUX_SCROLL_NEAR_END_BUDGET ?? 0) || 2;
+  test(`a ${NEAR_PX} px step near the latest message commits the transcript at most ${MAX_TRANSCRIPT_COMMITS_NEAR_END} times`, async () => {
+    const port = await servePane(webviews, { unminified: true }, releases);
+    browser ??= await chromium.launch({ headless: true });
+    const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage();
+    await addRenderCountProbe(page);
+    page.on("pageerror", (error) => console.error(`page error: ${error.message}`));
+    await page.goto(`http://127.0.0.1:${port}/?mock`);
+    await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
+    expect(await renderCountProbeAttached(page)).toBe(true);
+    const seeded = (await page.evaluate(
+      (count) => (window as any).cmuxAcpmuxDebug.loadSeed(count, { light: true }),
+      TURNS,
+    )) as Record<string, unknown>;
+    expect(seeded.error).toBeUndefined();
+    await page.locator(PROMPT).first().waitFor({ timeout: 20_000 });
+    await settle(page, 1500); // fixed-wait: the open's read-ahead and fonts land first, as the bench does.
+
+    await page.locator(".acpmux-scroll").hover();
+    // Leaving the followed end is a state change of its own: outside the window.
+    await page.mouse.wheel(0, -NEAR_PX);
+    await settleScroll(page);
+    const before = await page.evaluate(() => document.querySelector(".acpmux-scroll")!.scrollTop);
+    await renderCountsReset(page);
+    for (let i = 0; i < NEAR_STEPS; i += 1) {
+      await page.mouse.wheel(0, -NEAR_PX);
+      await settle(page);
+    }
+    const counts = await renderCountsTake(page);
+    const after = await page.evaluate(() => document.querySelector(".acpmux-scroll")!.scrollTop);
+    const per = perEvent(counts, NEAR_STEPS);
+    const transcript = per.byComponent.TranscriptView ?? 0;
+    console.log(formatRenderCounts(`scroll near the end (per ${NEAR_PX}px wheel)`, per));
+    console.log(
+      `SCROLL_NEAR_END transcript_commits=${transcript} commits=${per.commits} moved_px=${Math.round(before - after)}`,
+    );
+
+    expect(counts.minified).toBe(false);
+    expect(before - after).toBeGreaterThan(NEAR_STEPS * 8);
+    expect(transcript).toBeLessThanOrEqual(MAX_TRANSCRIPT_COMMITS_NEAR_END);
   });
 });

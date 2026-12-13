@@ -6,7 +6,7 @@
 # the reopened process's start to its first window and to a settled UI.
 #   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/quit-gamut.sh --ref <sha> [--arg=paths=dock,kill] [--arg=states=midturn,tool] \
-#     [--arg=build=N] [--arg=video=midturn,tool] --artifact .build/quit-gamut/report.tgz --timeout 3600
+#     [--arg=build=N] [--arg=video=midturn,tool] [--arg=sample=idle] --artifact .build/quit-gamut/report.tgz --timeout 3600
 #   build=N      the nightly build to measure (default: the newest the NIGHTLY feed offers); the update rounds
 #                start on the feed's build before it
 #   head=SHA     instead of a nightly, an A/B of two commits built as launch-ready.sh's dmg=build builds them (a
@@ -37,6 +37,7 @@ for arg in "$@"; do
     many=*) extra+=(--many "${arg#many=}") ;;
     long_turns=*) extra+=(--long-turns "${arg#long_turns=}") ;;
     video=*) extra+=(--video "${arg#video=}") ;;
+    sample=*) extra+=(--sample "${arg#sample=}") ;;
     fresh_rounds=*) extra+=(--fresh-rounds "${arg#fresh_rounds=}") ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -138,8 +139,8 @@ curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-quit-gamut/1 -H
 picked="$(python3 scripts/ci/nightly_next_launch_smoke.py pick --feed "$out/feed.xml" ${build:+--build "$build"})" \
   || { echo "GAMUT no nightly build on the feed"; exit 3; }
 echo "$picked" | sed 's/^/GAMUT pick /'
-newest="$(sed -n 's/^build=//p' <<<"$picked")"
-dmg="$(sed -n 's/^url=//p' <<<"$picked")"
+newest="$(sed -n 's/^build=//p' < <(printf '%s\n' "$picked"))"
+dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
 # The update rounds' older build: the newest Nightly-offered item below the measured one.
 older="$(python3 -c '
 import re, sys

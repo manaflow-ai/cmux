@@ -67,6 +67,98 @@ use serde_json::Value;
 
 use super::Auth;
 
+/// Lightweight metadata fingerprint for a harness's known sign-in files on disk:
+/// each candidate path paired with `Some((len, modified_ns))` when present, or `None` when absent.
+/// Never reads file contents or touches the OS keychain; used to detect sign-ins, account switches,
+/// or logouts so cached model lists revalidate immediately.
+pub(crate) type AuthFingerprint = Vec<(PathBuf, Option<(u64, u64)>)>;
+
+/// Known sign-in / credential file paths for harness `family` in `env`.
+pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> Vec<PathBuf> {
+    let Some(home) =
+        env.get("HOME").filter(|h| !h.is_empty()).map(PathBuf::from).or_else(dirs::home_dir)
+    else {
+        return Vec::new();
+    };
+    let dir = |key: &str, fallback: PathBuf| {
+        env.get(key).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or(fallback)
+    };
+    match family {
+        "antigravity" => vec![
+            dir("GEMINI_HOME", home.join(".gemini")).join("antigravity-acp/acp_token.json"),
+            home.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+        ],
+        "gemini" => {
+            let folder = dir("GEMINI_CLI_HOME", home).join(".gemini");
+            vec![
+                folder.join("oauth_creds.json"),
+                folder.join("gemini-credentials.json"),
+                folder.join("google_accounts.json"),
+            ]
+        }
+        "opencode" => {
+            vec![dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json")]
+        }
+        "pi" => vec![dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")],
+        "cursor" => vec![
+            dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
+            home.join(".cursor/auth.json"),
+        ],
+        "copilot" | "github-copilot-cli" => {
+            vec![dir("COPILOT_HOME", home.join(".copilot")).join("config.json")]
+        }
+        "grok" => vec![
+            dir("GROK_HOME", home.join(".grok")).join("auth.json"),
+            home.join(".grok/user-settings.json"),
+        ],
+        "deepseek" => vec![dir("DSH_HOME", home.join(".dsh")).join(".env")],
+        "prime" => {
+            vec![dir("PRIME_AGENT_CODING_AGENT_DIR", home.join(".prime/agent")).join("auth.json")]
+        }
+        "hermes" => {
+            let suffix = env.get("HERMES_DATA_DIR_SUFFIX").map(String::as_str).unwrap_or("");
+            let folder = match env.get("HERMES_HOME").map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                Some(named) => {
+                    let p = PathBuf::from(named);
+                    if !p.is_absolute() {
+                        return Vec::new();
+                    }
+                    p
+                }
+                None => home.join(format!(".hermes{suffix}")),
+            };
+            vec![folder.join(".env"), folder.join("auth.json")]
+        }
+        "claude" => vec![dir("CLAUDE_CONFIG_DIR", home.join(".claude")).join(".credentials.json")],
+        "codex" => vec![dir("CODEX_HOME", home.join(".codex")).join("auth.json")],
+        _ => Vec::new(),
+    }
+}
+
+/// Metadata-only fingerprint of `auth_file_paths(family, env)` (no file reads, no keychain).
+/// Returns `None` when `family` has no known auth file paths.
+pub(crate) fn auth_fingerprint(
+    family: &str,
+    env: &BTreeMap<String, String>,
+) -> Option<AuthFingerprint> {
+    let paths = auth_file_paths(family, env);
+    if paths.is_empty() {
+        return None;
+    }
+    let stamps = paths
+        .into_iter()
+        .map(|path| {
+            let stamp = std::fs::metadata(&path).ok().and_then(|meta| {
+                let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+                let modified_ns = u64::try_from(since.as_nanos()).ok()?;
+                Some((meta.len(), modified_ns))
+            });
+            (path, stamp)
+        })
+        .collect();
+    Some(stamps)
+}
+
 /// The sign-in evidence for harness `family` whose program is `program`, in
 /// the environment `env` it starts with. None: no evidence either way.
 pub(super) fn file_auth(
@@ -131,13 +223,8 @@ pub(super) fn file_auth(
         }),
         "copilot" => set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]).or_else(|| {
             let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
-            let config = read_json(&file)?;
-            let user = config.get("lastLoggedInUser").is_some_and(|u| u.is_object())
-                || config
-                    .get("loggedInUsers")
-                    .and_then(Value::as_array)
-                    .is_some_and(|users| !users.is_empty());
-            user.then(|| signed_in(format!("{} names a signed-in user", file.display())))
+            copilot_has_user(&file)
+                .then(|| signed_in(format!("{} names a signed-in user", file.display())))
         }),
         "grok" => set(&["GROK_API_KEY", "XAI_API_KEY"]).or_else(|| {
             let session = dir("GROK_HOME", home.join(".grok")).join("auth.json");
@@ -217,6 +304,18 @@ fn dotenv_sets(file: &Path, keys: &[&str]) -> Option<(Auth, Option<String>)> {
     Some(signed_in(format!("{} sets {key}", file.display())))
 }
 
+pub(crate) fn copilot_has_user(file: &Path) -> bool {
+    let Some(config) = read_json(file) else { return false };
+    let named = |user: &Value| {
+        user.get("login").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+    };
+    config.get("lastLoggedInUser").is_some_and(named)
+        || config
+            .get("loggedInUsers")
+            .and_then(Value::as_array)
+            .is_some_and(|users| users.iter().any(named))
+}
+
 fn signed_in(detail: String) -> (Auth, Option<String>) {
     (Auth::SignedIn, Some(detail))
 }
@@ -263,6 +362,6 @@ fn providers_where(file: &Path, counts: impl Fn(&str) -> bool) -> Option<(Auth, 
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "agent_files_tests.rs"]
 mod tests;

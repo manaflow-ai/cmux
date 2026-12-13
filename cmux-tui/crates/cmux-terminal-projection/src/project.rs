@@ -3,9 +3,7 @@
 //! the phone's grid, and kept up to date by repainting only from the first
 //! row that changed.
 
-use std::cmp::Ordering;
-use std::collections::HashMap;
-
+use crate::line_runs::LineRuns;
 use crate::relayout;
 use crate::style::{Color, FAINT, Style};
 use crate::terminal::{Cell, Row, SPACER_HEAD, Terminal, WIDE, WIDE_TAIL};
@@ -648,7 +646,7 @@ pub fn joins(term: &Terminal, prev: &Row, next: &Row, compact: bool) -> bool {
 }
 
 /// Whether `rows[i]` joins `rows[i + 1]`; false when either is out of range.
-fn joins_at(term: &Terminal, rows: &[&Row], i: usize, compact: bool) -> bool {
+pub(crate) fn joins_at(term: &Terminal, rows: &[&Row], i: usize, compact: bool) -> bool {
     match (rows.get(i), i.checked_add(1).and_then(|j| rows.get(j))) {
         (Some(prev), Some(next)) => joins(term, prev, next, compact),
         _ => false,
@@ -701,134 +699,6 @@ pub fn rows_back(term: &Terminal, end: usize, cols: usize, want: usize, compact:
     start
 }
 
-/// The host's last lines laid out at some width, as a terminal of that
-/// width holds them (Ghostty's reflow): which rows continue a soft wrap,
-/// where the content ends, and the cursor's row.
-struct Shape {
-    /// Per row: it continues the row above it (a soft wrap).
-    continues: Vec<bool>,
-    /// Rows through the last line with something in it, or the cursor's.
-    end: usize,
-    cursor: usize,
-    /// Rows above `continues` (at least: an older line takes one or more).
-    above: usize,
-}
-
-impl Shape {
-    /// The host's lines from `want` host rows above its screen on, at `cols`.
-    fn of(term: &Terminal, cols: usize, compact: bool, want: usize) -> Option<Shape> {
-        let history_len = term.history.len();
-        let from = line_start(term, history_len.saturating_sub(want), compact);
-        let (cursor_x, cursor_y) = term.primary_cursor();
-        let rows: Vec<&Row> =
-            term.history.iter().skip(from).chain(term.primary_rows().iter()).collect();
-        let cursor_row = history_len - from + cursor_y;
-        let mut continues = Vec::new();
-        let mut keep = 0;
-        let mut cursor = None;
-        let mut start = 0;
-        while start < rows.len() {
-            let mut end = start;
-            while end + 1 < rows.len() && joins_at(term, &rows, end, compact) {
-                end += 1;
-            }
-            let in_line =
-                (start..=end).contains(&cursor_row).then(|| (cursor_row - start, cursor_x));
-            let line = rows.get(start..=end).unwrap_or_default();
-            let wrapped = wrap_line(term, line, term.cols, cols, in_line, compact);
-            if let Some((row, _)) = wrapped.cursor {
-                cursor = Some(continues.len() + row);
-            }
-            continues.extend((0..wrapped.rows.len()).map(|k| k > 0));
-            if !wrapped.empty {
-                keep = continues.len();
-            }
-            start = end + 1;
-        }
-        let cursor = cursor?;
-        Some(Shape { continues, end: keep.max(cursor + 1), cursor, above: from })
-    }
-
-    /// Rows below the cursor's, with `pad` rows below the content.
-    fn below_cursor(&self, pad: usize) -> usize {
-        self.end + pad - self.cursor - 1
-    }
-
-    /// Soft-wrap continuations from the top of the active area (the last
-    /// `rows` rows) down to the cursor's row.
-    fn wraps_to_cursor(&self, pad: usize, rows: usize) -> usize {
-        if self.below_cursor(pad) >= rows {
-            return 0;
-        }
-        let top = (self.end + pad).saturating_sub(rows);
-        self.continues.get(top..=self.cursor).map_or(0, |c| c.iter().filter(|&&w| w).count())
-    }
-
-    /// A change of rows only (PageList.resizeWithoutReflow): fewer rows trim
-    /// blank ones from the bottom first; more rows pull scrollback down when
-    /// the cursor is on the last row, else add blank rows at the bottom.
-    fn rows_changed(&self, rows: usize, pad: usize, new_rows: usize) -> usize {
-        match new_rows.cmp(&rows) {
-            Ordering::Less => pad - pad.min(rows - new_rows),
-            Ordering::Greater if self.below_cursor(pad) == 0 => {
-                pad + new_rows.saturating_sub(self.above + self.end + pad)
-            }
-            Ordering::Greater => pad + (new_rows - rows),
-            Ordering::Equal => pad,
-        }
-    }
-}
-
-/// A change of columns (PageList.resizeCols): the lines re-wrap, blank rows
-/// at the bottom are dropped, the grid is filled to `rows`, and rows are
-/// added so the cursor keeps the rows it had below it (less the rows its
-/// own lines grew by above it).
-fn reflowed(before: &Shape, pad: usize, after: &Shape, rows: usize) -> usize {
-    let remaining = before.below_cursor(pad).min(rows.saturating_sub(1));
-    let wrapped_before = before.wraps_to_cursor(pad, rows);
-    let pad = rows.saturating_sub(after.above + after.end);
-    let current = after.below_cursor(pad);
-    if current >= rows {
-        return pad;
-    }
-    let grew = after.wraps_to_cursor(pad, rows).saturating_sub(wrapped_before);
-    pad + remaining.saturating_sub(grew).saturating_sub(current)
-}
-
-/// The blank rows a terminal keeps below the host's content after it is
-/// resized from `old` (cols, rows, blank rows below the content) to `new`
-/// (cols, rows), the way Ghostty resizes a grid: a phone that rotates
-/// keeps the rows a Mac resized the same way would. None: no cursor on the
-/// primary screen to lay out by.
-pub fn rows_below_after_resize(
-    term: &Terminal,
-    compact: bool,
-    old: (usize, usize, usize),
-    new: (usize, usize),
-) -> Option<usize> {
-    let ((old_cols, old_rows, pad), (cols, rows)) = (old, new);
-    let want = old_rows.max(rows) + 1;
-    let before = Shape::of(term, old_cols, compact, want)?;
-    if cols == old_cols {
-        return Some(before.rows_changed(old_rows, pad, rows));
-    }
-    let after = Shape::of(term, cols, compact, want)?;
-    Some(if cols < old_cols {
-        // Rows first, then the columns (PageList.resize).
-        let pad = before.rows_changed(old_rows, pad, rows);
-        reflowed(&before, pad, &after, rows)
-    } else {
-        let pad = reflowed(&before, pad, &after, old_rows);
-        after.rows_changed(old_rows, pad, rows)
-    })
-}
-
-/// The blank rows the host's own grid has below its content.
-pub fn host_rows_below(term: &Terminal) -> Option<usize> {
-    let shape = Shape::of(term, term.cols, false, term.rows + 1)?;
-    Some(shape.continues.len().saturating_sub(shape.end))
-}
-
 /// What a feed gives the phone's terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Paint {
@@ -866,20 +736,26 @@ pub struct View {
     window_from: u64,
     /// Settled lines as a reset writes them at this view's width, by the
     /// host row they start at: a reset from older rows (the reader scrolling
-    /// up) re-wraps only the rows it has not written before.
-    line_cache: HashMap<u64, (Vec<u8>, u64)>,
+    /// up) re-wraps only the rows it has not written before, and copies the
+    /// rest a run at a time.
+    line_cache: LineRuns,
     /// Bytes painted since creation (for benches).
     pub bytes_out: u64,
     pub resets: u64,
+    /// Steps the last reset's walk over settled lines took: a line encoded
+    /// or a cached run copied. Constant per scroll-up step at any history
+    /// length (the CI gate on `load_older`'s cost, counted, not timed).
+    pub reset_walk: u64,
     /// Right-anchored rows wider than the phone are laid out at its width
     /// ([`compact_anchored`]). Set before the first paint.
     pub compact: bool,
     /// Blank rows the phone's grid has below its content (the last line
     /// with something in it, or the cursor's row), as of the last paint.
     pub rows_below: usize,
-    /// The grid's rows as a resize leaves them ([`rows_below_after_resize`]):
-    /// a reset keeps the blank rows below the content it had, and new output
-    /// takes them before the grid grows. None: the host's screen decides.
+    /// The grid's rows as a resize leaves them
+    /// ([`crate::resize_rows::rows_below_after_resize`]): a reset keeps the
+    /// blank rows below the content it had, and new output takes them before
+    /// the grid grows. None: the host's screen decides.
     grid_below: Option<usize>,
     /// No paint yet: the grid's rows were set for this host state.
     fresh: bool,
@@ -903,9 +779,10 @@ impl View {
             keep_from: None,
             pushed_at_paint: None,
             window_from: 0,
-            line_cache: HashMap::new(),
+            line_cache: LineRuns::default(),
             bytes_out: 0,
             resets: 0,
+            reset_walk: 0,
             compact: true,
             rows_below: 0,
             grid_below: None,
@@ -915,9 +792,10 @@ impl View {
     }
 
     /// The blank rows below the content the phone's grid starts with (a
-    /// resize's, [`rows_below_after_resize`]). Set before the first paint.
-    /// `cleared`: the host's [`Terminal::screen_cleared`] now (a view made
-    /// on the alternate screen first paints after the switch back).
+    /// resize's, [`crate::resize_rows::rows_below_after_resize`]). Set before
+    /// the first paint. `cleared`: the host's [`Terminal::screen_cleared`]
+    /// now (a view made on the alternate screen first paints after the
+    /// switch back).
     pub fn set_rows_below(&mut self, rows: Option<usize>, cleared: u64) {
         self.grid_below = rows;
         self.cleared_at = Some(cleared);
@@ -1034,20 +912,31 @@ impl View {
         let mut newly: Vec<ProjectedRow> = Vec::new();
         if reset {
             // Settled lines, each as it was written before at this width.
-            self.line_cache.retain(|start, _| *start >= base);
+            self.line_cache.drop_before(base);
             self.phone_style = Some(Style::default());
             let cols = self.cols;
             let compact = self.compact;
+            out.reserve(self.line_cache.bytes_from(base + first as u64));
             let mut count = 0;
-            while let Some(last) = settled_end(term, first, compact) {
-                let (bytes, rows) =
-                    self.line_cache.entry(base + first as u64).or_insert_with(|| {
-                        let rows: Vec<&Row> =
-                            term.history.iter().take(last + 1).skip(first).collect();
-                        encode_line(term, &rows, cols, compact)
-                    });
-                out.extend_from_slice(bytes);
-                count += *rows;
+            self.reset_walk = 0;
+            loop {
+                self.reset_walk += 1;
+                let at = base + first as u64;
+                if let Some(cached) = self.line_cache.find(at)
+                    && cached.to - base <= history_len as u64
+                {
+                    // Lines written before, to the end of their run, in one copy.
+                    out.extend_from_slice(cached.bytes);
+                    count += cached.rows;
+                    first = (cached.to - base) as usize;
+                    continue;
+                }
+                let Some(last) = settled_end(term, first, compact) else { break };
+                let rows: Vec<&Row> = term.history.iter().take(last + 1).skip(first).collect();
+                let (bytes, rows) = encode_line(term, &rows, cols, compact);
+                self.line_cache.push(at, base + last as u64 + 1, &bytes, rows);
+                out.extend_from_slice(&bytes);
+                count += rows;
                 first = last + 1;
             }
             self.settled_end = count;

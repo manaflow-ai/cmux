@@ -215,7 +215,14 @@ export function runMockModels(state: ModelsState, run: ModelsRun): ModelsState {
       return personal({ connections: connections.filter((c) => c.id !== run.id) });
     }
     case "connectChatGPT":
-      return { ...state, chatgpt: { attempt: "attempt-mock", error: null } };
+      return {
+        ...state,
+        chatgpt: {
+          attempt: "attempt-mock",
+          error: null,
+          ...(run.id ? { target: run.id } : {}),
+        },
+      };
     case "cancelChatGPT":
       return { ...state, chatgpt: { attempt: null, error: null } };
     case "connectChatGPTDevice":
@@ -316,6 +323,12 @@ export function runMockModels(state: ModelsState, run: ModelsRun): ModelsState {
         throw new Error("the connection changed while it was open");
       return personal({ connections: connections.map((row) => (row === replacing ? added : row)) });
     }
+    case "checkGoogleLogin":
+    case "connectGoogleLogin":
+    case "finishGoogleLogin":
+    case "cancelGoogleLogin":
+    case "signOutGoogleLogin":
+      return state;
     case "orgKey": {
       if (!state.organization.canEdit) throw new Error("only owners and admins change the team's keys");
       const last4 = run.key ? run.key.slice(-4) : null;

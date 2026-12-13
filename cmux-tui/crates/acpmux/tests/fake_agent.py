@@ -143,12 +143,16 @@ agent reads (a response has "method": null), so a test counts what reached the a
 A rate-limit storm (tests/hub_integration/auto_resume_429_storm.rs):
 FAKE_RATE_LIMIT_FILE=<path>: while <path> exists, every prompt fails with the account's 429, naming
 no reset, as a model endpoint that refuses every request on a spent account limit.
+FAKE_RATE_LIMIT_DELAY_MS=<ms>: that refusal comes that many ms after the prompt.
 FAKE_UPSTREAM_URL=<url>: every prompt is a model call to a fake Anthropic upstream at <url> (the
 529-storm chaos test's, tests/hub_integration/auto_resume_529_chaos.rs); see `upstream_turn`.
 FAKE_CAPACITY_FILE=<path>: while <path> exists, every prompt, `/compact` too, fails with a capacity
 error, in turn the provider's 529 overloaded, the SR2 gateway's 503 "no non-exhausted accounts"
 and the worker gateway's 502 "at its call limit": an overload storm. Each prompt's text is appended
 to <path>.seen, one JSON string per line, so a test sees what reached the model.
+FAKE_PROMPT_ERROR=<message>: every prompt fails with <message> as its error, as a harness's
+model call that came back with that error (a capture shows the pane's card for one exact error,
+scripts/cmux-next/media/states/turn-failure-gateway-stalled.json).
 FAKE_QUIT_429_FILE=<path>: while <path> exists, an agent started on a chat's conversation
 (session/load) answers the load, then, idle, prints <path>'s line on stderr and exits 0 on its own,
 as a CLI does that quits on its account's 429 between turns (`quit-after:` once, this at every start).
@@ -190,16 +194,50 @@ def counted(target):
 capacity_storm = [0]
 cancelled = set()
 failed_once = set()
+# "cap-fail-then-hold:": the chats whose continuation answers, then holds its turn open.
+cap_holds = set()
 # "goal:" and "/goal": each session's goal as Codex reports it (session_info_update _meta.goal).
 goals = {}
 cap_failures = {}
 capacity_inner_loops = set()
+codex_502_failures = set()
 failed_digest = set()
 # Sessions whose "net-down" prompt cut the connection for good (auto-resume tests).
 net_down = set()
 # "rate-fail-n:N:ERROR" fails the session's turns with ERROR until N of them failed, whatever
-# their text (acpmux's continuations included); the next one runs.
+# their text (acpmux's continuations included); the next one runs. The count outlives this
+# process (a file under ACPMUX_HOME, as the outage it stands for does): acpmux may restart the
+# agent before a retry (`hub/stale_host_respawn.rs` `end_refused_before_retry`), and a gateway
+# that is down stays down for the fresh one. The file is named by acpmux's chat id
+# (ACPMUX_SESSION_ID, the same across restarts); this agent's own ids ("fake-1") repeat across
+# chats. Without that id the count stays in this process.
 rate_failures = {}
+
+
+def rate_failures_file(sid):
+    chat = os.environ.get("ACPMUX_SESSION_ID")
+    if not chat:
+        return None
+    home = os.environ.get("ACPMUX_HOME") or os.path.expanduser("~")
+    return os.path.join(home, "fake-agent-rate-failures", f"{chat}-{sid}.json")
+
+
+def rate_failures_load(sid):
+    path = rate_failures_file(sid)
+    if path and sid not in rate_failures:
+        try:
+            with open(path) as f:
+                rate_failures[sid] = json.load(f)
+        except (OSError, ValueError):
+            pass
+
+
+def rate_failures_save(sid):
+    path = rate_failures_file(sid)
+    if path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(rate_failures[sid], f)
 # Sessions whose "net-flaky" prompt left one more prompt to fail (auto-resume tests).
 net_flaky = set()
 next_id = 100
@@ -230,6 +268,17 @@ def boot_work():
 boot_work()
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def send(obj):
     send_all([obj])
 
@@ -244,6 +293,21 @@ FAKE_SENT_LOG = os.environ.get("FAKE_SENT_LOG")
 # far, the entry, on top of what earlier turns spent): the spend burn-rate warnings' bench
 # (hub/spend_burn.rs).
 FAKE_USAGE_UPDATES = json.loads(os.environ["FAKE_USAGE_UPDATES"]) if os.environ.get("FAKE_USAGE_UPDATES") else None
+# FAKE_CALL_USAGE=<output tokens>: a "ticking:N:MS" turn sends, after each tick, one model call's own
+# usage as acpmux's Claude Code reader marks it (claude_stdio/prompt_cache.rs: `_meta.acpmux.call`,
+# `outputTokens`), so a client sees the running turn's tokens grow mid-turn, before its answer (the
+# live line's count, agentPane.display.liveLineTokens; hub_integration/turn_cost.rs).
+FAKE_CALL_USAGE = int(os.environ["FAKE_CALL_USAGE"]) if os.environ.get("FAKE_CALL_USAGE") else None
+
+
+def call_usage(sid, call):
+    """Model call CALL's (from 0) marked usage update for session SID, FAKE_CALL_USAGE tokens out."""
+    used = 12_000 + call * (FAKE_CALL_USAGE + 400)
+    update(sid, {"sessionUpdate": "usage_update", "used": used, "size": 200_000, "inputTokens": 400,
+                 "cachedReadTokens": used - 400, "cachedWriteTokens": 0, "outputTokens": FAKE_CALL_USAGE,
+                 "contextTokens": used + FAKE_CALL_USAGE, "_meta": {"acpmux": {"call": True}}})
+
+
 # FAKE_USAGE_UPDATES: each prompt request's session, and each session's cumulative cost.
 prompt_sessions = {}
 session_spent = {}
@@ -495,6 +559,21 @@ def codex_prompt(rid, params):
             return
         codex_turns[sid] = [rid]
     update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "turn: " + text}})
+    # "codex-502-once: X" reports a terminal Codex stream failure with the HTTP
+    # status nested in codexErrorInfo, then succeeds when acpmux resumes the turn.
+    # The generic text is intentional: continuation must preserve the structured
+    # 502 rather than relying on user-facing wording.
+    if text.startswith("codex-502-once:") and sid not in codex_502_failures:
+        codex_502_failures.add(sid)
+        update(sid, {"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {
+            "message": "stream disconnected", "willRetry": False,
+            "additionalDetails": "upstream request failed",
+            "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 502}}
+        }}}})
+        with lock:
+            ids = codex_turns.pop(sid)
+        send({"jsonrpc": "2.0", "id": ids[-1], "result": {"stopReason": "end_turn"}})
+        return
     # "slow-stop": the turn runs until session/cancel (bounded), then takes 5 s
     # to stop; a prompt in that time joins it and is answered for it.
     if text == "slow-stop":
@@ -839,6 +918,9 @@ def handle_prompt(rid, params):
         return
     if os.environ.get("FAKE_UPSTREAM_URL"):
         return upstream_turn(rid, sid, text)
+    if os.environ.get("FAKE_PROMPT_ERROR"):
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": os.environ["FAKE_PROMPT_ERROR"]}})
+        return
     cap_file = os.environ.get("FAKE_CAPACITY_FILE")
     if cap_file:
         with open(cap_file + ".seen", "a") as seen:
@@ -940,15 +1022,20 @@ def handle_prompt(rid, params):
         return
     limit_file = os.environ.get("FAKE_RATE_LIMIT_FILE")
     if limit_file and os.path.exists(limit_file):
+        # FAKE_RATE_LIMIT_DELAY_MS: the refusal comes that late, as Claude Code answers a 429 only
+        # after its own retries; a steer can reach the turn meanwhile.
+        time.sleep(int(os.environ.get("FAKE_RATE_LIMIT_DELAY_MS", "0")) / 1000)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: Request rejected (429) · This request would exceed your account's rate limit"}})
         return
     # Recovery fixtures: preserve the session, fail the first turn with the supplied
     # provider error, then answer the continuation normally.
+    rate_failures_load(sid)
     if text.startswith("rate-fail-n:") and sid not in rate_failures:
         _, n, error = text.split(":", 2)
         rate_failures[sid] = [int(n), error]
     if sid in rate_failures and rate_failures[sid][0] > 0:
         rate_failures[sid][0] -= 1
+        rate_failures_save(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": rate_failures[sid][1]}})
         return
     # "interim-then-final: A | B" says A, calls a tool, then ends the turn saying B: a turn whose
@@ -983,6 +1070,26 @@ def handle_prompt(rid, params):
     if text.startswith("cap-fail-once:") and sid not in failed_once:
         failed_once.add(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:4016). (error type server_error, HTTP 503)"}})
+        return
+    # "cap-fail-then-hold: X" fails that prompt once as "cap-fail-once" does; a second after its
+    # continuation arrives, its model answers one chunk, then the turn runs until session/cancel
+    # (at most 30 s): a test reads the chat while capacity is back and the continuation runs.
+    if text.startswith("cap-fail-then-hold:") and sid not in failed_once:
+        failed_once.add(sid)
+        cap_holds.add(sid)
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. (error type server_error, HTTP 503)"}})
+        return
+    if sid in cap_holds and "Your previous turn was cut off by" in text:
+        cap_holds.discard(sid)
+        time.sleep(1.0)
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "back "}})
+        for _ in range(600):
+            if sid in cancelled:
+                cancelled.discard(sid)
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
+                return
+            time.sleep(0.05)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "cap-fail-three: X" keeps the SR2 capacity error across the first three
     # turns.  The fourth prompt succeeds so liveness tests can verify that a
@@ -1111,6 +1218,24 @@ def handle_prompt(rid, params):
                 return
             time.sleep(0.1)
         done("et-fg", "test result: ok. 412 passed")
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "dev-server: PATH PORT": a background shell gone on running, as Claude Code reports a dev
+    # server: it prints its loopback URL to PATH (its output file, named in `_meta.acpmux.outputFile`
+    # as the Claude translator names it), then a short reply; the shell is never ended. The test
+    # holds PORT open itself, so the hub's preview watch finds it listening.
+    if text.startswith("dev-server: "):
+        path, port = text[len("dev-server: "):].rsplit(" ", 1)
+        with open(path, "w") as f:
+            f.write("  VITE ready\n  Local:   http://localhost:%s/\n" % port)
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "ds-1", "title": "npm run dev", "kind": "execute",
+                     "status": "in_progress", "rawInput": {"command": "npm run dev"}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "ds-1", "status": "completed",
+                     "content": [{"type": "content", "content": {"type": "text", "text": "Command running in background with ID: ds-task."}}]})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
+            "sessionUpdate": "background_task_update", "taskId": "ds-task", "toolCallId": "ds-1",
+            "command": "npm run dev", "state": "running"}, "_meta": {"acpmux": {"outputFile": path}}}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "dev server up"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "plan-json: [ENTRIES]" reports a plan with those entries (as Claude's TodoWrite or Codex's
@@ -1405,6 +1530,38 @@ def handle_prompt(rid, params):
                      "content": {"type": "text", "text": "cursor " + json.dumps(res, sort_keys=True)}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "elicit-question: Q" asks Q through ACP `elicitation/create` the way
+    # Antigravity's `ask_question` does (`q1` select + `q1_other` write-in) and
+    # echoes the client's JSON reply.
+    if text.startswith("elicit-question:"):
+        question_text = text[16:].strip()
+        res = request("elicitation/create", {
+            "sessionId": sid,
+            "mode": "form",
+            "message": "The agent has a question.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q1": {
+                        "type": "string",
+                        "title": question_text,
+                        "oneOf": [
+                            {"const": "opt_a", "title": "Option A"},
+                            {"const": "opt_b", "title": "Option B"},
+                        ],
+                    },
+                    "q1_other": {
+                        "type": "string",
+                        "title": "Other",
+                        "description": f"Optional free-form answer to: {question_text}",
+                    },
+                },
+            },
+        })
+        update(sid, {"sessionUpdate": "agent_message_chunk",
+                     "content": {"type": "text", "text": "elicit " + json.dumps(res, sort_keys=True)}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "gate-ask: PATH" blocks on the FIFO at PATH (as "gate:"), then asks
     # like "ask:"; "drift-ask: MODE" changes its own mode to MODE, then asks.
     # Both let a test change the session between the dispatch and the ask.
@@ -1519,6 +1676,24 @@ def handle_prompt(rid, params):
                     return
                 time.sleep(0.05)
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": " kept planning"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "agy-question: TEXT" asks as Antigravity asks the person a question: a permission request
+    # whose tool call id starts with "interaction_", offering a one-time allow.
+    if text.startswith("agy-question:"):
+        res = request(
+            "session/request_permission",
+            {
+                "sessionId": sid,
+                "toolCall": {"toolCallId": "interaction_1", "title": text[13:].strip(), "kind": "other", "status": "pending"},
+                "options": [
+                    {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+                ],
+            },
+        )
+        chosen = (res or {}).get("outcome", {}).get("optionId", (res or {}).get("outcome", {}).get("outcome"))
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"chose {chosen}"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     if text.startswith("ask:"):
@@ -2050,6 +2225,36 @@ def handle_prompt(rid, params):
         update(sid, {"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {"message": "Error", "willRetry": False, "additionalDetails": "Selected model is at capacity.", "codexErrorInfo": {"serverOverloaded": {}}}}}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "agy-fail: X" mirrors Antigravity ACP Server (agy_acp_server), which streams fatal
+    # errors as a plain "\n⚠ X\n" agent_message_chunk and still resolves session/prompt
+    # with stopReason "end_turn".
+    if text.startswith("agy-fail-once:"):
+        msg = text[14:].strip()
+        if sid not in failed_once:
+            failed_once.add(sid)
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            return
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "continued"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-fail:"):
+        msg = text[9:].strip()
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-partial-fail:"):
+        prefix, _, msg = text[17:].partition("|")
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": prefix.strip()}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg.strip()}\n"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text.startswith("agy-warn-then-ok:"):
+        msg = text[17:].strip()
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "recovered"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "fail-streamed: X" streams X as the answer, then fails with X.
     if text.startswith("fail-streamed:"):
         msg = text[14:].strip()
@@ -2331,6 +2536,8 @@ def handle_prompt(rid, params):
                 cancelled.discard(sid)
                 return
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"tick{i} "}})
+            if FAKE_CALL_USAGE is not None:
+                call_usage(sid, i)
             time.sleep(ms / 1000)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
@@ -2366,6 +2573,18 @@ def handle_prompt(rid, params):
 # FAKE_MODE_OPTION=1: a harness whose mode is its "mode" config option (with FAKE_NO_MODES=1, its
 # only mode): normal, strict or full-access, per session.
 MODE_OPTION = {}
+
+
+# FAKE_COLLAB=1: Codex's `collaboration_mode` option (default or plan) beside its modes, per session.
+COLLAB = {}
+
+
+def collab_options(sid):
+    return [{"id": "model", "name": "Model", "type": "select", "currentValue": "m1",
+             "options": [{"value": "m1", "name": "m1"}, {"value": "m2", "name": "m2"}]},
+            {"id": "collaboration_mode", "name": "Collaboration", "type": "select",
+             "currentValue": COLLAB.get(sid, "default"),
+             "options": [{"value": v, "name": v} for v in ("default", "plan")]}]
 
 
 def mode_options(sid):
@@ -2477,7 +2696,7 @@ def main():
     if gate:
         import select
         while not os.path.exists(gate):
-            if select.select([sys.stdin.fileno()], [], [], 0.02)[0]:
+            if _readable([sys.stdin.fileno()], 0.02):
                 chunk = os.read(sys.stdin.fileno(), 65536)
                 if not chunk:
                     return
@@ -2586,7 +2805,20 @@ def main():
             elif m == "session/set_model" and params.get("modelId") == os.environ.get("FAKE_REFUSE_ID"):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "model not available"}})
             elif m == "session/set_model":
-                send({"jsonrpc": "2.0", "id": rid, "result": {}})
+                result = {}
+                # FAKE_SET_MODEL_STATE=1: changing model refreshes the target agent's modes and
+                # effort levels, as the Cloud v2 bridge does when a fork crosses agent families.
+                if os.environ.get("FAKE_SET_MODEL_STATE") == "1":
+                    result = {
+                        "modes": {"currentModeId": "default", "availableModes": [
+                            {"id": "default", "name": "Default"},
+                            {"id": "bypassPermissions", "name": "Bypass Permissions"}]},
+                        "configOptions": [{"id": "effort", "name": "Reasoning", "category": "thought_level",
+                                            "type": "select", "currentValue": "medium",
+                                            "options": [{"value": v, "name": v}
+                                                        for v in ("low", "medium", "high", "xhigh")]}],
+                    }
+                send({"jsonrpc": "2.0", "id": rid, "result": result})
                 if claude_like:
                     update(sid, {"sessionUpdate": "config_option_update", "configOptions": options})
             elif params.get("configId") == "model" and claude_like:
@@ -2638,6 +2870,20 @@ def main():
         if m == "session/new" and os.environ.get("FAKE_CWD_LOG"):
             with open(os.environ["FAKE_CWD_LOG"], "a") as log:
                 log.write(json.dumps({"process": os.getcwd(), "session": params.get("cwd")}) + "\n")
+        # FAKE_AWS_SDK_CHAIN=1: an agent with no provider picked that falls back to the AWS SDK's
+        # default chain at session/new (Hermes Agent's Bedrock detection): it runs the
+        # credential_process of the profile in AWS_CONFIG_FILE or ~/.aws/config, as botocore does.
+        if m == "session/new" and os.environ.get("FAKE_AWS_SDK_CHAIN") == "1":
+            import configparser, shlex, subprocess
+            path = os.environ.get("AWS_CONFIG_FILE") or os.path.expanduser("~/.aws/config")
+            parser = configparser.ConfigParser()
+            if os.path.isfile(path):
+                parser.read(path)
+            name = os.environ.get("AWS_PROFILE") or "default"
+            section = name if name == "default" else f"profile {name}"
+            helper = parser.get(section, "credential_process", fallback=None)
+            if helper:
+                subprocess.run(shlex.split(helper), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # FAKE_REQUIRE_KEY_AUTH=1: an agent that signs in with an API key (Antigravity's `agy acp`):
         # it lists "gemini-api-key" and starts, loads or resumes a session only after an
         # authenticate with it, and only when GEMINI_API_KEY is set.
@@ -2678,7 +2924,7 @@ def main():
                 "protocolVersion": 1,
                 "_meta": {"steering": {"supported": "1" in (os.environ.get("FAKE_CODEX_STEER"), os.environ.get("FAKE_CLAUDE_STEER"))}},
                 "agentInfo": {"name": os.environ.get("FAKE_AGENT_NAME", "fake"), "version": "0"},
-                "agentCapabilities": {"loadSession": os.environ.get("FAKE_NO_LOAD") != "1", "sessionCapabilities": {} if os.environ.get("FAKE_NO_FORK") == "1" else {"fork": {}},
+                "agentCapabilities": {"loadSession": os.environ.get("FAKE_NO_LOAD") != "1", "sessionCapabilities": {**({} if os.environ.get("FAKE_NO_FORK") == "1" else {"fork": {}}), **({"resume": {}} if os.environ.get("FAKE_SUPPORTS_RESUME") == "1" else {})},
                                       # FAKE_MCP_HTTP=1: it takes HTTP MCP servers, as Codex
                                       # (cmux-codex-acp) and Claude Code do.
                                       **({"mcpCapabilities": {"http": True, "sse": False}} if os.environ.get("FAKE_MCP_HTTP") == "1" else {}),
@@ -2710,6 +2956,8 @@ def main():
             }
             if os.environ.get("FAKE_MODE_OPTION") == "1":
                 result["configOptions"] = mode_options(new_sid)
+            if os.environ.get("FAKE_COLLAB") == "1":
+                result["configOptions"] = collab_options(new_sid)
             # FAKE_PI_MODES=1: pi-acp 0.0.33's answer: its thinking levels as its `thought_level`
             # option and, for clients older than config options, again as ACP `modes`.
             if os.environ.get("FAKE_PI_MODES") == "1":
@@ -2732,6 +2980,11 @@ def main():
             if os.environ.get("FAKE_GEMINI_MODES") == "1":
                 result["modes"] = {"currentModeId": "yolo", "availableModes": [
                     {"id": mode, "name": mode} for mode in ["default", "autoEdit", "yolo", "plan"]]}
+            # FAKE_AGY_MODES=1: Antigravity's ACP modes (agy 1.5.19): no full-access mode; `auto`
+            # approves edits and safe commands and still asks before each MCP tool call.
+            if os.environ.get("FAKE_AGY_MODES") == "1":
+                result["modes"] = {"currentModeId": "default", "availableModes": [
+                    {"id": mode, "name": mode} for mode in ["default", "accept-edits", "auto", "plan"]]}
             # FAKE_FULL_ACCESS=1: a harness that also offers a full-access mode.
             if os.environ.get("FAKE_FULL_ACCESS") == "1" and "modes" in result:
                 result["modes"]["availableModes"].append({"id": "full-access", "name": "Full access"})
@@ -2792,7 +3045,15 @@ def main():
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "Internal error", "data": {"details": "no rollout found for thread id " + params["sessionId"]}}})
         elif m == "session/load" and CLAUDE_STORE and not claude_load(params.get("cwd") or os.getcwd(), params["sessionId"]):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "Internal error", "data": {"details": "No conversation found with session ID: " + params["sessionId"]}}})
-        elif m == "session/load":
+        elif m in ("session/load", "session/resume"):
+            # FAKE_LOAD_ERROR_FILE=<path>: if the file exists, fail with its JSON error object
+            # (allows swapping errors or removing the file to recover across retries in one test).
+            err_file = os.environ.get("FAKE_LOAD_ERROR_FILE")
+            if err_file and os.path.exists(err_file):
+                with open(err_file) as f:
+                    raw_err = json.load(f)
+                send({"jsonrpc": "2.0", "id": rid, "error": raw_err})
+                continue
             # FAKE_LOAD_ERROR=<details>: the load fails as codex-acp does while
             # another Codex holds the thread: "Internal error", the reason in data.details.
             if os.environ.get("FAKE_LOAD_ERROR") and not (
@@ -2800,6 +3061,10 @@ def main():
             ):
                 error = {"code": -32603, "message": "Internal error", "data": {"details": os.environ["FAKE_LOAD_ERROR"]}}
                 send({"jsonrpc": "2.0", "id": rid, "error": error})
+                continue
+            if m == "session/resume":
+                known.add(params["sessionId"])
+                send({"jsonrpc": "2.0", "id": rid, "result": {}})
                 continue
             # FAKE_LOAD_GATE=<path>: the load answers once that file exists, on
             # its own thread, and until then the session is unknown: a prompt
@@ -2828,6 +3093,20 @@ def main():
                 for _ in range(int(os.environ.get("FAKE_LOAD_REPLAY_CHUNKS", "1"))):
                     update(params["sessionId"], {"sessionUpdate": "agent_message_chunk",
                                                  "content": {"type": "text", "text": os.environ["FAKE_LOAD_REPLAY_REPLY"]}})
+            # FAKE_LOAD_REPLAY_FILE=<path>: the history also holds one later turn per line of that
+            # file (`prompt<TAB>reply`), read at each load: what another process ran since.
+            later = os.environ.get("FAKE_LOAD_REPLAY_FILE")
+            if later and os.path.exists(later):
+                with open(later) as f:
+                    for line in f.read().splitlines():
+                        asked, _, said = line.partition("\t")
+                        update(params["sessionId"], {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": asked}})
+                        update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}})
+            # FAKE_LOAD_ANSWER=<json>: the load answers with that result, as an `agy` whose account
+            # had not loaded answers: its start mode, fewer modes and options, no models.
+            if os.environ.get("FAKE_LOAD_ANSWER"):
+                send({"jsonrpc": "2.0", "id": rid, "result": json.loads(os.environ["FAKE_LOAD_ANSWER"])})
+                continue
             # FAKE_LOAD_MODE=<id>: the load restores the chat's own mode, as an adapter that keeps
             # it with the conversation does (with FAKE_FULL_ACCESS=1, a full-access one too).
             load_mode = os.environ.get("FAKE_LOAD_MODE")
@@ -2893,6 +3172,12 @@ def main():
                      "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]},
                     {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
                      "options": [{"value": v, "name": n} for v, n in CLAUDE_MODELS]}]
+            # FAKE_FORK_MODELS=<id,id>: a fork can expose the bridge's account-wide models before
+            # its first prompt, even when the parent session listed only its current agent's model.
+            if os.environ.get("FAKE_FORK_MODELS"):
+                ids = [i for i in os.environ["FAKE_FORK_MODELS"].split(",") if i]
+                result["models"] = {"currentModelId": ids[0],
+                                    "availableModels": [{"modelId": i, "name": i} for i in ids]}
             if os.environ.get("FAKE_FORK_DELAY_MS"):
                 reply = {"jsonrpc": "2.0", "id": rid, "result": result}
                 threading.Timer(int(os.environ["FAKE_FORK_DELAY_MS"]) / 1000, send, args=(reply,)).start()
@@ -2943,6 +3228,10 @@ def main():
                     send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": None}})
                     continue
                 send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": mode_options(params.get("sessionId"))}})
+                continue
+            if os.environ.get("FAKE_COLLAB") == "1" and params.get("configId") == "collaboration_mode":
+                COLLAB[params.get("sessionId")] = v
+                send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": collab_options(params.get("sessionId"))}})
                 continue
             send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": [{"id": "model", "name": "Model", "type": "select", "currentValue": v, "options": []}]}})
         elif m == "session/prompt":

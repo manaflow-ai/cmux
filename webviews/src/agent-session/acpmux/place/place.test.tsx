@@ -30,11 +30,12 @@ import {
   triggerKey,
 } from "./placeModel";
 import { evacuateActions, placeActions } from "./usePlace";
-import { AutoSizeDock, ComputerStatusLine, MoveDock, PlaceChip } from "./PlaceMounts";
+import { ComputerStatusLine, MoveDock, PlaceChip, AutoSizeDock } from "./PlaceMounts";
 import { autoSizeRowsOf } from "../autosize/autosizeModel";
 import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autosize/autosizeModel.fixtures";
 import { HybridChip } from "../hybrid/HybridMounts";
 import { setExperimentSwitches } from "../../../experiments/switches";
+import { setChatDisplay } from "../chatDisplay";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -67,7 +68,11 @@ function installDom(): HTMLElement {
   return dom.window.document.getElementById("root")!;
 }
 
-beforeEach(() => resetHeaderStateForTests());
+beforeEach(() => {
+  resetHeaderStateForTests();
+  // AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on. The flag-off test turns it off.
+  setChatDisplay({ "labs.autoCloud": true });
+});
 afterEach(async () => {
   resetHeaderStateForTests();
   if (root) await act(async () => root!.unmount());
@@ -188,6 +193,44 @@ test("the chat's cloud controls draw only while Settings > Experiments' Cloud To
   expect(off.textContent).not.toBe("");
   await act(async () => setExperimentSwitches({}));
   expect(off.textContent).toBe("");
+});
+
+test("with AutoCloud on in Settings and Cloud Toggle off, the chip offers this chat AutoCloud off and on, both ways", async () => {
+  // Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud" and
+  // "we're not putting autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION."
+  expect(placeOf({ mode: "local", at: "local", modes: ["auto", "bogus", "local"] })?.modes).toEqual(["local", "auto"]);
+  expect(placeOf({ mode: "local", at: "local" })?.modes).toBeUndefined();
+  setExperimentSwitches({});
+  setHeaderState({ place: { mode: "local", at: "local" } });
+  const chip = await draw(<PlaceChip session="s1" />);
+  expect(chip.textContent).toBe("");
+  await act(async () => setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "auto"] } }));
+  expect(chip.textContent).not.toBe("");
+  expect(chip.querySelector('button[data-menu="Place"]')?.textContent).toBe("Local");
+  await act(async () => root!.unmount());
+  root = undefined;
+  // The two choices, picked both ways: AutoCloud on, then off again.
+  const picks: string[] = [];
+  const two = await draw(<PlaceControl place={PLACES.twoLocal} look="segmented" onMode={(m) => picks.push(m)} />);
+  const radios = [...two.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  expect(radios).toHaveLength(2);
+  await act(async () => radios[1]!.click());
+  await act(async () => radios[0]!.click());
+  expect(picks).toEqual(["auto", "local"]);
+  const calls: unknown[] = [];
+  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
+    "action.run": (params: unknown) => {
+      calls.push(params);
+      return Promise.resolve();
+    },
+  };
+  const actions = placeActions("s1");
+  actions.setMode("auto");
+  actions.setMode("local");
+  expect(calls).toEqual([
+    { id: "chatPlace.set", session: "s1", mode: "auto" },
+    { id: "chatPlace.set", session: "s1", mode: "local" },
+  ]);
 });
 
 test("the status line beside the place button says place.status, and runs only the actions the app has", async () => {
@@ -364,10 +407,26 @@ test("the control offers Local, Cloud and Auto, marks the choice, and a pick cal
   expect(picks).toEqual(["cloud"]);
 });
 
+test("with AutoCloud's feature flag off (labs.autoCloud, the default), no place control offers Auto", async () => {
+  setChatDisplay({});
+  setExperimentSwitches({});
+  // A chat whose app offers Local and AutoCloud only: dropping AutoCloud leaves nothing to pick, so no chip.
+  setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "auto"] } });
+  const chip = await draw(<PlaceChip session="s1" />);
+  expect(chip.textContent).toBe("");
+  await act(async () => root!.unmount());
+  root = undefined;
+  // The control itself: Local and Cloud, no Auto, even for a chat the app offers all three.
+  const container = await draw(<PlaceControl place={PLACES.autoLocal} look="segmented" onMode={() => {}} />);
+  const radios = [...container.querySelectorAll<HTMLElement>('[role="radio"]')];
+  expect(radios.map((radio) => radio.textContent)).toEqual(["Local", "Cloud"]);
+  expect(container.querySelector('[data-testid="place-auto"]')).toBeNull();
+});
+
 test("the rule of Auto is one line and says what moves it", () => {
   const rule = translate("placeAuto.rule");
   expect(rule).not.toContain("\n");
-  for (const word of ["sleeps", "power", "memory", "disk", "10 min", "15 min", "idle"]) expect(rule).toContain(word);
+  for (const word of ["sleeps", "runs low", "10 min", "15 min", "idle"]) expect(rule).toContain(word);
 });
 
 test("the chip's face says the choice, where Auto runs, and a move's destination", async () => {

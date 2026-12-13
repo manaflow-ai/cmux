@@ -300,6 +300,31 @@
           ]
         },
         {
+          "key": "labs.automations",
+          "note": "Settings > Automations: the cloud automation list, condition and action editor, preview, and run log. Off by default while the automations and webhooks surface is being shaped.",
+          "title": {
+            "key": "settings.labs.automations",
+            "text": "Automations"
+          },
+          "help": {
+            "key": "settings.labs.automations.help",
+            "text": "Show the cloud automations and webhook editor in Settings. Still being shaped."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "labs",
+            "automations",
+            "automation",
+            "webhooks",
+            "webhook",
+            "schedule",
+            "conditions",
+            "autocloud",
+            "triggers"
+          ]
+        },
+        {
           "key": "labs.commentThreads",
           "name": "commentThreads",
           "note": "Opt-in comment threads from the browser pane and terminal selections (goal all-surface-comments-round-trip): a design mode card's Send, and Comment… on a terminal selection, save the comment on the session host and send it in a threaded diff.comments.send (diff-comments-threads-v1), so the agent's reply comes back into the same thread. Off by default: the browser card sends as a chip and Comment… on a terminal selection stays unavailable, as before. Off while Leo's UI merge hold stands (2026-11-24, ask-82b08b7ed7).",
@@ -353,6 +378,29 @@
           ]
         },
         {
+          "key": "labs.autoCloud",
+          "name": "autoCloud",
+          "note": "Launch gate for AutoCloud / moved-chat machine picker surfaces (2026-12-03: not ready for launch). Off, a started chat's composer draws no machine chip and Remote Mac / moved-chat controls stay hidden; on, Cloud v2 / Remote Mac moved-chat controls appear. Off by default.",
+          "title": {
+            "key": "settings.labs.autoCloud",
+            "text": "AutoCloud"
+          },
+          "help": {
+            "key": "settings.labs.autoCloud.help",
+            "text": "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "labs",
+            "autocloud",
+            "auto",
+            "cloud",
+            "place",
+            "move"
+          ]
+        },
+        {
           "key": "labs.teamCompute",
           "name": "teamCompute",
           "note": "Opt-in Settings > Cloud > Compute card (webviews ComputeCard, Ledger layout): the team's monthly Cloud allotment and each member's use this month, read from the Cloud app server's cloud.allotment.get through `cmux.settings.cloud.allotment.get`. Read-only: the app does not serve cloud.allotment.set yet. Off by default; off, the card draws nothing and the page asks for nothing.",
@@ -375,29 +423,6 @@
             "cloud",
             "members",
             "spend"
-          ]
-        },
-        {
-          "key": "labs.hostsSidebar",
-          "note": "Rex-style Hosts section in the sidebar. It projects the Machines page catalog, including Add Host and per-machine terminal actions. Off by default until the sidebar surface is ready.",
-          "title": {
-            "key": "settings.labs.hostsSidebar",
-            "text": "Hosts Sidebar"
-          },
-          "help": {
-            "key": "settings.labs.hostsSidebar.help",
-            "text": "Shows your machines in the sidebar with Add Host and per-host terminal actions."
-          },
-          "kind": "toggle",
-          "default": false,
-          "keywords": [
-            "labs",
-            "hosts",
-            "sidebar",
-            "machines",
-            "remote",
-            "add",
-            "terminal"
           ]
         },
         {

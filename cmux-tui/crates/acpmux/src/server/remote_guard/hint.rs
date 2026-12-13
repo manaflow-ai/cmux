@@ -64,6 +64,19 @@ pub(in crate::server) async fn new_on(
     peer: &crate::peer::Peer,
     params: &Value,
     p: Value,
+    link: Option<u64>,
+) -> Result<Value, RpcError> {
+    let started = start_on(peer, params, p, link).await;
+    // A host that refuses starts leaves `machine pick` for a while (`placement/reach.rs`).
+    crate::placement::reach::note_start_outcome(&peer.name, started.as_ref().err());
+    started
+}
+
+async fn start_on(
+    peer: &crate::peer::Peer,
+    params: &Value,
+    p: Value,
+    link: Option<u64>,
 ) -> Result<Value, RpcError> {
     let method = crate::rpc::method::SESSION_NEW;
     let web = via_web(&p);
@@ -86,8 +99,9 @@ pub(in crate::server) async fn new_on(
         ))
         .with_data(json!({"reason": "peer_start_timeout", "host": peer.name}))
     };
-    let result =
-        tokio::time::timeout(budget, peer.request(method, p)).await.map_err(|_| start_timeout())?;
+    let result = tokio::time::timeout(budget, peer.request_on(method, p, link))
+        .await
+        .map_err(|_| start_timeout())?;
     // `Peer::send_request` gives session/new this same budget, and a timeout polls its inner
     // future first, so the request's own deadline usually ends it first: that is the same
     // start timeout, said the same way.
@@ -517,6 +531,6 @@ fn quote(text: &str) -> String {
     if plain { text.to_owned() } else { format!("'{}'", text.replace('\'', r"'\''")) }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "hint_tests.rs"]
 mod tests;

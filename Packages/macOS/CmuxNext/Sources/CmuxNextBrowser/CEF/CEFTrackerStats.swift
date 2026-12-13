@@ -38,10 +38,19 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
     /// Full page geometries worked out (`CEFHostGeometry`: ancestor walks for the rect, the visible rect and the clip
     /// inputs, and the window's occluders), by page update requests and fork reads together.
     public var geometryBuilds = 0
+    /// Placement keys worked out (``CEFHostView/PlacementKey``: the host's rect in its window and the window's occluders
+    /// over it) by motion frames' page update requests; a page hidden then and still hidden works out none.
+    public var placementKeys = 0
     /// Detached hosting (fork API 30): pages detached for a resize motion and attached again at its landing
     /// (``CEFLayerHosting/resizeMotion(active:)``).
     public var detaches = 0
     public var attaches = 0
+    /// Main-thread seconds of the fork's detached-hosting calls (``CEFLayerHosting``'s `setDetached`: the page window's
+    /// order-out or order-in and Chromium's observers), detaches and attaches apart. Goal instant-splits: nightly
+    /// 59518be6c s9-browser-w30 divider_drag showed a 341 ms first frame while its 9 pages detached; this says how much
+    /// of it the calls themselves take.
+    public var detachSeconds = 0.0
+    public var attachSeconds = 0.0
     /// Window frame sync (fork API 32, ``CEFResizeFence``): window fences made, pages that joined one, pages whose frame
     /// at the new size carried it, pages that missed the GPU's deadline, and fences this app dropped at its own deadline
     /// with a page still out.
@@ -67,16 +76,21 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
         resizeFenceReplySeconds += max(0, seconds)
         if seconds > Self.lateFenceReplySeconds { resizeFenceRepliesLate += 1 }
     }
-    /// Pane commits a page drew ahead for with no fence (``CEFCommitPageWait``), by how each wait ended: the page
-    /// answered that it laid out at the new size, the wait reached its bound first, or the page hid or left.
+    /// Pane commits a page drew ahead for with no fence (``CEFCommitPageWait``; no commit waits for it), by how its
+    /// layout went: it answered that it laid out at the new size, it had not by the bound, or it hid or left.
     public var commitWaitsAnswered = 0
     public var commitWaitsAtBound = 0
     public var commitWaitsLeft = 0
-    /// Page answers of those waits (``CEFCommitLayoutWait/laidOut``) that came after the wait reported at its bound,
-    /// evaluations that failed, and the seconds from each wait's start to the answer that ended it, summed.
+    /// Page answers of those (``CEFCommitLayoutWait/laidOut``) that came after the bound, evaluations that failed, and
+    /// the seconds from each page's resize to its answer, summed.
     public var commitAnswersLate = 0
     public var commitAnswersFailed = 0
     public var commitAnswerSeconds = 0.0
+    /// In-tree pages (fork API 39, ``CEFInTreeHosting``): pages the fork put into the tree, and requests it refused.
+    public var inTreeAttaches = 0
+    public var inTreeRefused = 0
+    /// Window page-update fan-outs an in-tree page skipped (``CEFHostView/pagesNeedUpdate(force:geometryOnly:)``).
+    public var inTreeGeometrySkips = 0
 
     public init() {}
 
@@ -101,13 +115,16 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
          "clip_hits": Double(clipHits), "clip_ms": clipSeconds * 1_000, "geometry_posts": Double(geometryPosts),
          "hosted_pages": Double(hostedPages), "hosting_refused": Double(hostingRefused), "geometry_skips": Double(geometrySkips),
          "detaches": Double(detaches), "attaches": Double(attaches),
+         "detach_ms": detachSeconds * 1_000, "attach_ms": attachSeconds * 1_000,
          "fences": Double(resizeFences), "fence_joined": Double(resizeFenceJoined),
          "fence_presented": Double(resizeFencePresented), "fence_missed": Double(resizeFenceMissed),
          "fences_expired": Double(resizeFencesExpired), "fence_join_ms": resizeFenceJoinSeconds * 1_000,
          "fence_reply_ms": resizeFenceReplySeconds * 1_000, "fence_reply_late": Double(resizeFenceRepliesLate),
          "commit_answered": Double(commitWaitsAnswered), "commit_at_bound": Double(commitWaitsAtBound),
          "commit_left": Double(commitWaitsLeft), "commit_answer_late": Double(commitAnswersLate),
-         "commit_answer_failed": Double(commitAnswersFailed), "commit_answer_ms": commitAnswerSeconds * 1_000]
+         "commit_answer_failed": Double(commitAnswersFailed), "commit_answer_ms": commitAnswerSeconds * 1_000,
+         "in_tree_attaches": Double(inTreeAttaches), "in_tree_refused": Double(inTreeRefused),
+         "in_tree_geometry_skips": Double(inTreeGeometrySkips)]
     }
 
     /// Monotonic seconds for timing a read.

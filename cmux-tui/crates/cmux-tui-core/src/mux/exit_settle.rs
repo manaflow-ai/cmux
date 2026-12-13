@@ -215,6 +215,6 @@ struct WakeOwnerKeepers<'a>(&'a Mux);
 
 impl Drop for WakeOwnerKeepers<'_> {
     fn drop(&mut self) {
-        self.0.control_clients.notify_client_presence();
+        self.0.clients.notify_client_presence();
     }
 }

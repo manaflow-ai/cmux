@@ -83,6 +83,10 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     /// Written by `cmux chief shutdown` (cmux-tui `cli/chief/shutdown.rs`):
     /// while it is there the app starts no brain on its own, only when asked.
     var shutdownMarker: URL { root.appendingPathComponent("state/shutdown") }
+    /// The host's memory (optchat-chief `paths.rs`): only a host creates it (or a migration copies
+    /// one from an old Chief), so it says a Chief ran here. Not `state/host.lock`: the app creates
+    /// that one itself (ChiefAdoption, ChiefMigration) before any host starts.
+    var hostMemory: URL { root.appendingPathComponent("optchat/memory.sqlite3") }
     /// While a turn waits for the compactor: how far it is (optchat-chief settle_status.rs).
     var settleStatusFile: URL { root.appendingPathComponent("state/settle.json") }
     /// `ACPMUX_HOME` of the Chief's own daemon, where its turn, compactor and subagent sessions
@@ -250,8 +254,27 @@ package nonisolated struct HomeEngineRules {
 package nonisolated struct ChiefHomeRules: Sendable {
     package init() {}
 
+    /// Runs the cmux-home-rules op `op` (its full name) for a service target that may not import the
+    /// ui-layer `CmuxNextHomeModel` (the arch layer gate), such as CmuxNextHostedChief.
+    package static func rule<In: Encodable, Out: Decodable>(_ op: String, _ input: In) throws -> Out {
+        try HomeRules.call(op, input)
+    }
+
     package func call<In: Encodable, Out: Decodable>(_ name: String, _ input: In) throws -> Out {
         try HomeRules.call("chief_home." + name, input)
+    }
+
+    /// Runs `name` on `request`, a JSON object the app built (`JSONSerialization`), and answers its JSON object.
+    package func call(_ name: String, object request: [String: Any]) throws -> [String: Any] {
+        guard JSONSerialization.isValidJSONObject(request) else {
+            throw HomeRulesError(op: "chief_home." + name, code: .encode, detail: "not a JSON object")
+        }
+        let data = try JSONSerialization.data(withJSONObject: request, options: [.withoutEscapingSlashes])
+        let reply = try HomeRules.callJSON("chief_home." + name, String(decoding: data, as: UTF8.self))
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] else {
+            throw HomeRulesError(op: "chief_home." + name, code: .decode, detail: "not a JSON object")
+        }
+        return object
     }
 
     /// Runs `name` on `{"value": value}`, a JSON value the app decoded (`JSONSerialization`).

@@ -13,6 +13,8 @@ struct PointStore {
     points: Arc<StdMutex<HashMap<String, Vec<u8>>>>,
     /// The seq each read of the inbox kinds began past.
     from: Arc<StdMutex<Vec<u64>>>,
+    /// How many inbox points were written.
+    saves: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 const ID: &str = "inbox-point-chat";
@@ -33,6 +35,7 @@ impl PointStore {
             keeps,
             points: Default::default(),
             from: Default::default(),
+            saves: Default::default(),
         }
     }
 
@@ -104,6 +107,7 @@ impl Store for PointStore {
         self.points.lock().unwrap().get(id).cloned()
     }
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> anyhow::Result<()> {
+        self.saves.fetch_add(1, Ordering::SeqCst);
         if self.keeps {
             self.points.lock().unwrap().insert(id.to_owned(), bytes.to_vec());
         }
@@ -228,6 +232,41 @@ fn an_inbox_from_its_point_holds_what_the_whole_log_gives_and_reads_past_it_only
     assert!(!ids.contains(&"m5"), "a resend of a trimmed message stays out");
 }
 
+/// A restart with nothing past the point replays it and writes nothing: every chat's point was
+/// written again unchanged on each daemon start, up to 24 MB a chat (2026-12-12).
+#[test]
+fn a_restart_with_nothing_past_the_point_does_not_write_it_again() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    history(&hub, &s);
+    hub.save_meta(&s);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    let first = restored(&s);
+    let saved = store.saves.load(Ordering::SeqCst);
+    assert!(saved >= 1, "the first restore saves a point");
+    let point = hub.read_inbox_point(&s).unwrap().seq;
+    drop(hub);
+    store.inbox_scans();
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    assert_eq!(restored(&s), first, "the point replays the same inbox");
+    assert_eq!(store.inbox_scans(), vec![point], "the point is read");
+    assert_eq!(
+        store.saves.load(Ordering::SeqCst),
+        saved,
+        "an unchanged point is not written again"
+    );
+    // A message past the point: the next restart moves the point on.
+    message(&hub, &s, "late");
+    hub.save_meta(&s);
+    drop(hub);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    assert!(store.saves.load(Ordering::SeqCst) > saved, "a point behind the log is saved again");
+    assert!(hub.read_inbox_point(&s).unwrap().seq > point);
+}
+
 /// A point whose record is not the log's (an import replaced the log) is not read.
 #[test]
 fn a_point_that_names_another_record_is_not_read() {
@@ -241,4 +280,78 @@ fn a_point_that_names_another_record_is_not_read() {
     point.at += 1;
     store.points.lock().unwrap().insert(ID.into(), serde_json::to_vec(&point).unwrap());
     assert!(hub.read_inbox_point(&s).is_none());
+}
+
+/// A daemon's hub (one in a runtime) reads a chat's inbox lazily, on its first reader, under the
+/// chat's `inbox_load` lock (`Session::inbox`). Its restore read the inbox again through
+/// `archive_aged_inbox` and waited on that lock forever: the daemon at start wedged every runtime
+/// worker behind the chat's inbox (cmux#64241; Leo, 2026-11-28: "anyways it mostly just doesnt
+/// load"). Hubs built outside a runtime restore inside the log load, so no test took this path.
+#[test]
+fn a_daemons_first_inbox_read_restores_it_and_returns() {
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let _inside = runtime.enter();
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    history(&hub, &s);
+    hub.save_meta(&s);
+    drop((hub, s));
+    // The restart: a runtime-backed hub, so the log load leaves the inbox to its first reader.
+    let (hub, s) = store.start();
+    assert!(s.hub_ref.get().is_some(), "a hub in a runtime reads inboxes lazily");
+    hub.load_session_log(&s);
+    let (done, read) = std::sync::mpsc::channel();
+    let reader = s.clone();
+    std::thread::spawn(move || {
+        let held = reader.inbox().items.len();
+        let _ = done.send(held);
+    });
+    let Ok(held) = read.recv_timeout(std::time::Duration::from_secs(30)) else {
+        // The wedge leaves blocking tasks waiting on the lock; dropping the runtime would wait for
+        // them, so the test would hang instead of failing.
+        std::mem::forget((hub, s, _inside));
+        std::mem::forget(runtime);
+        panic!("the first read of a chat's inbox returns (its restore re-read it under its lock)");
+    };
+    assert_eq!(held, KEEP, "the read sees the restored inbox");
+    assert!(s.inbox_loaded.load(Ordering::Acquire));
+    drop(hub);
+}
+
+/// cmux#65717: NIGHTLY 4614691423701 shipped a daemon whose first read of a chat's inbox after a
+/// start never returned. `Session::inbox` restores the inbox under `inbox_load` (a std mutex,
+/// not reentrant), and the restore aged the inbox through `session.inbox()` again, which waited
+/// on that same lock forever; every later reader of the chat (a list, a send, a wait) parked a
+/// runtime worker behind it until the daemon ran no task at all. The lazy read runs only with
+/// the hub's self-reference, which a hub gets inside a runtime: the `#[test]`s above restore
+/// through `load_session_log` and never took this path. The read runs on its own thread so a
+/// deadlock fails the test instead of hanging it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_inbox_read_after_a_start_restores_without_reentering_its_own_load() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    for i in 0..3 {
+        message(&hub, &s, &format!("m{i}"));
+    }
+    hub.save_meta(&s);
+    drop((hub, s));
+    let (hub, s) = store.start();
+    assert!(s.hub_ref.get().is_some(), "a hub made in a runtime reads a chat's inbox lazily");
+    // As a start leaves a chat that no reader looked at yet: its log read, its inbox not.
+    s.log_loaded.store(true, Ordering::SeqCst);
+    s.inbox_loaded.store(false, Ordering::Release);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = Arc::clone(&s);
+    std::thread::spawn(move || {
+        let ids: Vec<String> = reader.inbox().items.iter().map(|i| i.prompt_id.clone()).collect();
+        let _ = tx.send(ids);
+    });
+    // timeout: a deadlock never answers; a restore of three messages takes milliseconds
+    let ids = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the first inbox read after a start deadlocked on the chat's own inbox load");
+    assert_eq!(ids, ["m0", "m1", "m2"], "the lazy read restores the logged messages");
+    assert!(s.inbox_loaded.load(Ordering::Acquire));
+    drop(hub);
 }

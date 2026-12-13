@@ -58,6 +58,7 @@ pub(crate) fn tools() -> Value {
                     "name": {"type": "string", "description": "A short name for it among your sub-sessions, e.g. \"tests\" (default: from the prompt)."},
                     "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: the same agent as yours."},
                     "model": {"type": "string", "description": "The model. Default: the agent's default."},
+                    "effort": {"type": "string", "description": "Thinking effort supported by the chosen harness and model, e.g. low, medium or high. Default: the harness's default. Selects a separate session when fork is omitted; cannot be combined with fork: true."},
                     "cwd": {"type": "string", "description": "Absolute folder to work in (default: yours). An untrusted folder waits on a Trust / Not now card in your chat; Not now refuses (do not ask again)."},
                     "host": {"type": "string", "description": "This machine only. \"auto\" first checks this machine has room (free RAM, busy cores, disk, lane limit; as `cmux agent new --machine auto`) and the result's line says why (\"placed on ...\"); past its room it starts anyway with a warning. \"auto-build\" also requires a build machine, else refused. Default: unchecked."},
                     "fork": {"type": "boolean", "description": "Fork this chat with its history. Default for your own chat with history and fork support. Set false for a separate session. Giving a harness, model, effort, cwd or worktree selects a separate session when fork is omitted."},
@@ -66,14 +67,16 @@ pub(crate) fn tools() -> Value {
                 "required": ["prompt"]
             }
         },
+        // AutoCloud (`on: "auto"`) is behind the `labs.autoCloud` flag, not ready for launch: the
+        // tool offers local and cloud; the daemon refuses auto while the flag is off.
         {
             "name": "move_chat",
-            "description": "Move this chat between Local (this Mac), Cloud (runs in cmux Cloud and stays there) and AutoCloud (here while the Mac is up, in the Cloud while it sleeps). You may move your own chat off the Mac (to cloud or auto) only while the person's AutoCloud setting is on; bringing it back to local always needs the person. A move you may not make changes nothing and returns status needs_person with the command the person runs (cmux chat move ID --on PLACE): tell them, do not retry. Say why in reason.",
+            "description": "Move this chat between Local (this Mac) and Cloud (your cmux Cloud machine): the app's Move to Cloud or Bring Back Local, as `cmux chat move --on local|cloud`. Answers once the chat has landed (up to 20 minutes).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "on": {"type": "string", "enum": ["local", "cloud", "auto"], "description": "Where the chat should run."},
-                    "reason": {"type": "string", "description": "One line on why, shown to the person and logged."}
+                    "on": {"type": "string", "enum": ["local", "cloud"], "description": "Where the chat should run."},
+                    "reason": {"type": "string", "description": "One line on why, logged with the move."}
                 },
                 "required": ["on"]
             }
@@ -314,13 +317,7 @@ fn moved_text(r: &Value) -> String {
     let to = r["to"].as_str().unwrap_or("?");
     match r["status"].as_str() {
         Some("moved") => format!("Moved this chat to {to}."),
-        Some("moving") => format!("This chat is on its way to {to}."),
-        Some("already") => format!("This chat already runs {to}."),
-        _ => format!(
-            "Not moved: {}. Ask the person to run: {}",
-            r["why"].as_str().unwrap_or("the person decides this move"),
-            r["command"].as_str().unwrap_or_default()
-        ),
+        _ => format!("Not moved: {}.", r["error"].as_str().unwrap_or("the move failed")),
     }
 }
 
@@ -377,11 +374,14 @@ async fn call(daemon: &Client, session: &str, params: &Value) -> Value {
             Err(e) => refusal(e),
         },
         "move_chat" => {
-            let mut p = args;
-            p["sessionId"] = json!(session);
-            match request(method::MUX_CHAT_MOVE, p).await {
-                Ok(r) => ok(moved_text(&r), r),
-                Err(e) => refusal(e),
+            let Some(to) = args["on"].as_str().and_then(crate::chat_place::Place::parse) else {
+                return error_result("on takes local or cloud".to_owned());
+            };
+            let r = crate::chat_place::move_now(session, to).await;
+            if r["status"] == "moved" {
+                ok(moved_text(&r), r)
+            } else {
+                error_result(moved_text(&r))
             }
         }
         "wait_for_sessions" => wait(daemon, &args).await,
@@ -458,76 +458,6 @@ async fn wait(daemon: &Client, args: &Value) -> Value {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What the tools promise about where the user sees a sub-session:
-    /// listed under the parent chat in the chat list, and its own chat only once
-    /// it is opened, so the text names how to open it.
-    #[test]
-    fn the_tools_say_where_the_user_sees_a_sub_session() {
-        let tools = tools();
-        let start = tools
-            .as_array()
-            .and_then(|t| t.iter().find(|t| t["name"] == "start_session"))
-            .and_then(|t| t["description"].as_str())
-            .expect("start_session")
-            .to_owned();
-        assert!(!start.contains("sees under yours in the sidebar"), "{start}");
-        assert!(start.contains("under your chat in the chat list"), "{start}");
-        assert!(start.contains(CMUX_APP_TOOL), "{start}");
-        let rules = instructions();
-        assert!(rules.contains(&format!("cmux.{CMUX_APP_TOOL}(")), "{rules}");
-        assert!(rules.contains(&format!("cmux.{CMUX_APP_TAB_TOOL}(")), "{rules}");
-        assert!(!rules.contains("agent_report"), "agent.report needs a terminal: {rules}");
-    }
-
-    /// `retry_session` takes the contract's `{session, subagent?}` and sends `_acpmux/subsession/retry`'s
-    /// `{sessionId, subagentId?}`.
-    #[test]
-    fn retry_session_names_the_session_and_maps_its_arguments() {
-        let tools = tools();
-        let retry = tools
-            .as_array()
-            .and_then(|t| t.iter().find(|t| t["name"] == "retry_session"))
-            .expect("retry_session")
-            .clone();
-        assert_eq!(retry["inputSchema"]["required"], json!(["session"]), "{retry}");
-        assert!(retry["inputSchema"]["properties"]["subagent"].is_object(), "{retry}");
-        assert_eq!(
-            retry_params(&json!({"session": "s1", "subagent": "a1"})),
-            json!({"sessionId": "s1", "subagentId": "a1"})
-        );
-        assert_eq!(retry_params(&json!({"sessionId": "s2"})), json!({"sessionId": "s2"}));
-        let text = retried_text(&json!({"promptId": "p~resume-1", "turnId": "t2", "kind": "turn"}));
-        assert!(text.starts_with("Retrying: prompt p~resume-1 started turn t2."), "{text}");
-    }
-
-    /// `host` documents `auto` and `auto-build`, and a placed start says why
-    /// in `new --host auto`'s words.
-    #[test]
-    fn start_session_documents_host_auto_and_says_where_it_was_placed() {
-        let tools = tools();
-        let host = tools
-            .as_array()
-            .and_then(|t| t.iter().find(|t| t["name"] == "start_session"))
-            .and_then(|t| t["inputSchema"]["properties"]["host"]["description"].as_str())
-            .expect("start_session host")
-            .to_owned();
-        assert!(host.contains("\"auto\"") && host.contains("\"auto-build\""), "{host}");
-        assert!(
-            host.contains("cmux agent new --machine auto") && host.contains("placed on "),
-            "{host}"
-        );
-        let placed = "placed on box: 40 GB RAM free, room for 4";
-        let r = json!({"shortName": "t", "sessionId": "s", "depth": 1, "placed": placed});
-        let text = started_text(&r);
-        assert!(
-            text.starts_with("Started sub-session t") && text.ends_with(&format!("\n{placed}")),
-            "{text}"
-        );
-        let r = json!({"shortName": "t", "sessionId": "s", "depth": 1});
-        assert!(!started_text(&r).contains("placed on"));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subsession_mcp_tests.rs"]
+mod tests;

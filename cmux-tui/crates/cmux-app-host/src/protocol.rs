@@ -38,6 +38,11 @@ pub fn kept_state_refusal(values: &Value, json_bytes: usize) -> Option<String> {
     None
 }
 
+/// Items of one app stream ([`FromHost::Open`]) the supervisor sends before the VM answers
+/// [`FromHost::Consumed`]. A stream with no room waits; a render stream then skips to its newest
+/// frame, so a slow app never fills the host's queue (a full queue kills the host).
+pub const STREAM_WINDOW: usize = 4;
+
 /// `cmux-app-host --profile script`: a script session
 /// (plans/cmux-next/scripting-runtime.md) instead of an app.
 pub const SCRIPT_PROFILE: &str = "script";
@@ -167,7 +172,23 @@ pub enum FromHost {
         stream: String,
         filter: Value,
     },
+    /// `sub` ends a subscription, or closes a stream ([`FromHost::Open`]).
     Unsubscribe {
+        sub: u64,
+    },
+    /// Opens a stream op (`stream_open`, `terminal.attach`) as stream `sub`. `cb` resolves with
+    /// the open's answer; then each item arrives as `event {sub, body: {item}}` and the end, once,
+    /// as `event {sub, body: {end}}` (a `StreamEnd`). At most [`STREAM_WINDOW`] items are in
+    /// flight: the host answers each item it handled with [`FromHost::Consumed`].
+    Open {
+        cb: u64,
+        sub: u64,
+        name: String,
+        params: Value,
+        options: Value,
+    },
+    /// The VM handled one item of stream `sub`: the supervisor may send one more.
+    Consumed {
         sub: u64,
     },
     /// Joins the daemon's signals cache entry of (`name`, `params`) as watch `watch`, for

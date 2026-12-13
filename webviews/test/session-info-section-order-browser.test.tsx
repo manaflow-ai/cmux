@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture names, not shipped UI.
-// Session Info before any drag is the panel it was (Leo, 2026-10-29: "LITERALLY BE THE EXACT SAME
-// FUCKING SITUTAION AS BEFORE BUT NOW YOU CAN FUCKING FCLICK AND DRAG TO REARRANGE"). The gallery's
+// Session Info before any drag is the panel it was (Leo, 2026-10-29: "Literally be the exact same
+// situtaion as before but now you can fclick and drag to rearrange"). The gallery's
 // full chat is rendered in jsdom, then laid out in real Chromium from the pane's stylesheets, and
 // its pixels are compared with the same panel with the six-dot handles and their positioning taken
 // out, which is the markup and the styles from before the handles: they must be byte-identical. On
@@ -12,11 +12,10 @@ import path from "node:path";
 import type { Browser, Page } from "playwright";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
-
-const { requireBrowserLane } = await importWithDom(() => import("./support/requireBrowserLane"));
-const { gridLength } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptGrid"));
+import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("session-info-section-order-browser.test.tsx", async () => {
+  const { gridLength } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptGrid"));
   setDefaultTimeout(60_000);
   const { JSDOM, VirtualConsole } = await import("jsdom");
   const dom = new JSDOM("<!doctype html><div id=root></div>", {

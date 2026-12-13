@@ -9,7 +9,7 @@ impl Hub {
     pub(crate) fn machine_info(&self, session: &Session) -> Value {
         let meta = session.meta();
         let mut unavailable = Vec::new();
-        let identity = match crate::cli::cloud_join::identity() {
+        let identity = match crate::cloud_join::identity() {
             Ok(identity) => identity,
             Err(error) => {
                 unavailable.push(format!(
@@ -116,8 +116,13 @@ impl Hub {
             repo_root,
             branch: self.git_branch_now(&meta),
             background_jobs,
-            // acpmux has no listener inventory or preview-forwarding state yet.
-            ports: None,
+            // The listening ports here (`listening_ports.rs`); no preview forwarding yet.
+            ports: crate::listening_ports::here().map(|ports| {
+                ports
+                    .into_iter()
+                    .map(|port| crate::machine_info::Port { port, preview_url: None })
+                    .collect()
+            }),
             browser_available,
             display_available,
             preview_urls: None,
@@ -152,6 +157,6 @@ trait Pipe: Sized {
 
 impl<T> Pipe for T {}
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "machine_info_tests.rs"]
 mod tests;

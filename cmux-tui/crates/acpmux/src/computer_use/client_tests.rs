@@ -422,6 +422,22 @@ fn machine_goes_through_the_daemon_route_and_list_machines_is_local() {
     assert_eq!(sent["session"], "s-1");
     // The machine leaves the tool's own arguments.
     assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+
+    let Outcome::Output(out) = caller.call(
+        "screenshot",
+        &json!({
+            "machine": "studio",
+            "window_id": "w",
+            "scope": {"app_id": "com.apple.Safari", "window_id": "w"}
+        }),
+        "c-scope",
+    ) else {
+        panic!()
+    };
+    assert_eq!(out.body, json!({"remote": "studio"}));
+    let sent = remote.lock().unwrap()[1].clone();
+    assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+    assert_eq!(sent["scope"], json!({"app_id": "com.apple.Safari", "window_id": "w"}));
     let Outcome::Output(list) = caller.call("list_machines", &json!({}), "c-l") else { panic!() };
     assert_eq!(list.body["machines"][0]["name"], "studio");
 }
@@ -569,6 +585,40 @@ fn a_session_attaches_once_and_a_relayed_one_never() {
     let relayed = caller(FakeDaemon::new(vec![Ok(relayed_worker.ready())])).with_origin(origin);
     assert!(matches!(relayed.call("status", &json!({}), "c"), Outcome::Output(_)));
     assert!(relayed_worker.attaches.lock().unwrap().is_empty());
+}
+
+/// The `cmux computer-use call` CLI is one process per call: a presence connection would close
+/// at its exit and end its session on the worker, so the element ids one call showed were stale
+/// in the next. A detached caller never attaches and hides its cursor with `session/idle`, which
+/// keeps the session's state.
+#[test]
+fn a_detached_caller_never_attaches_and_idles_after_its_call() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    for id in ["c1", "c2"] {
+        // A new process per call, as the CLI runs.
+        let cli =
+            Caller::new(FakeDaemon::new(vec![Ok(worker.ready())]), "cli".into(), "cmux CLI".into())
+                .detached();
+        assert!(!cli.attaches());
+        assert!(matches!(cli.call("get_ui_tree", &json!({}), id), Outcome::Output(_)));
+        cli.idle();
+    }
+    assert!(worker.attaches.lock().unwrap().is_empty());
+    let seen = worker.seen.lock().unwrap().clone();
+    let methods: Vec<&str> = seen.iter().map(|r| r["method"].as_str().unwrap()).collect();
+    assert_eq!(methods, ["tools/call", "session/idle", "tools/call", "session/idle"]);
+    assert!(seen.iter().all(|r| r["session"] == "cli"), "{seen:?}");
+    assert!(!methods.contains(&"session/end"));
+}
+
+#[test]
+fn a_caller_that_never_reached_the_worker_sends_no_idle() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    let cli = Caller::new(FakeDaemon::new(vec![]), "cli".into(), "cmux CLI".into()).detached();
+    cli.idle();
+    assert!(worker.seen.lock().unwrap().is_empty());
 }
 
 #[test]

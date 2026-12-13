@@ -37,6 +37,55 @@ fn usage(input: u64, write: u64, read: u64, output: u64) -> Value {
 }
 
 /// A Claude chat in `home` (its CLAUDE_CONFIG_DIR), and the path of its transcript.
+/// A finished subagent keeps no message ids: it is never read again, and its ids weighed on every
+/// save of the chat's tracker (a coordinator's hundreds of finished subagents were half of its
+/// tracker, rewritten whole once a minute). A tracker saved before this drops them on its next
+/// pass, and counts nothing twice.
+#[test]
+fn a_finished_subagent_keeps_no_message_ids_in_the_saved_tracker() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    let saved = home.path().join("usage-trackers/chat-1.json");
+    let now = crate::store::now_ms();
+    let ago = |minutes: u64| iso(now - minutes * MINUTE_MS);
+    append(&path, &[assistant("msg_1", &ago(60), usage(1, 0, 0, 1), false)]);
+    let dir = path.parent().unwrap().join(SID).join("subagents");
+    let agent = dir.join("agent-a1.jsonl");
+    append(
+        &agent,
+        &[
+            json!({"type": "user", "isSidechain": true, "timestamp": ago(20)}),
+            assistant("msg_a1", &ago(19), usage(100, 0, 0, 10), true),
+            assistant("msg_a2", &ago(18), usage(100, 0, 0, 10), true),
+        ],
+    );
+    std::fs::write(dir.join("agent-a1.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
+    let mut tracker = Tracker::default();
+    tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(tracker.subagents[&agent].tail.recent.len(), 2, "a running one keeps its ids");
+
+    std::fs::write(dir.join("agent-a1.meta.json"), r#"{"finished":true}"#).unwrap();
+    let stats = tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(stats.tokens24h, Some(2 + 220));
+    assert!(tracker.subagents[&agent].done);
+    assert!(tracker.subagents[&agent].tail.recent.is_empty(), "finished: no ids kept");
+    assert!(tracker.save_if_due(&saved, now));
+    let text = std::fs::read_to_string(&saved).unwrap();
+    assert!(!text.contains("msg_a1") && !text.contains("msg_a2"), "none saved: {text}");
+
+    // A tracker saved before this: its finished subagent still holds ids, dropped on the next
+    // pass with nothing counted twice.
+    let mut old: Value = serde_json::from_str(&text).unwrap();
+    let key = agent.display().to_string();
+    old["tracker"]["subagents"][&key]["tail"]["recent"] = json!(["msg_a1", "msg_a2"]);
+    std::fs::write(&saved, old.to_string()).unwrap();
+    let mut loaded = Tracker::load(&saved).unwrap();
+    assert_eq!(loaded.subagents[&agent].tail.recent.len(), 2);
+    let again = loaded.refresh(&source, now, &models()).unwrap();
+    assert_eq!(again.tokens24h, Some(2 + 220), "nothing counted twice");
+    assert!(loaded.subagents[&agent].tail.recent.is_empty());
+}
+
 fn claude(home: &Path) -> (Source, PathBuf) {
     let cwd = PathBuf::from("/work/repo.x");
     let mut env = BTreeMap::new();
@@ -110,6 +159,50 @@ fn a_claude_transcript_counts_each_message_once_and_reads_only_what_was_appended
         (Some(0), Some(0), None)
     );
     assert_eq!(later.context_tokens, Some(1));
+}
+
+#[test]
+fn transcripts_outside_their_folder_are_found_through_one_shared_listing() {
+    // Claude: the cwd's folder has none; another project folder has it, plain or compressed.
+    let home = tempfile::tempdir().unwrap();
+    let (source, _) = claude(home.path());
+    let now = ms("2026-10-30T12:00:00Z");
+    std::fs::create_dir_all(home.path().join("projects/-other")).unwrap();
+    assert_eq!(locate(&source, ".jsonl", now), None);
+    let moved = home.path().join("projects/-elsewhere").join(format!("{SID}.jsonl"));
+    append(&moved, &[assistant("msg_1", "2026-10-30T11:00:00Z", usage(1, 0, 0, 1), false)]);
+    // The listing made at `now` answers until it is INDEX_TTL_MS old, then is made again.
+    assert_eq!(locate(&source, ".jsonl", now + 1000), None);
+    assert_eq!(locate(&source, ".jsonl", now + INDEX_TTL_MS), Some(moved.clone()));
+    let archived = moved.with_extension("jsonl.zst");
+    std::fs::rename(&moved, &archived).unwrap();
+    let later = now + 2 * INDEX_TTL_MS;
+    assert_eq!(locate(&source, ".jsonl", later), None);
+    assert_eq!(locate(&source, ".jsonl.zst", later), Some(archived.clone()));
+    // A file listed but gone since is not returned.
+    std::fs::remove_file(&archived).unwrap();
+    assert_eq!(locate(&source, ".jsonl.zst", later), None);
+
+    // Codex: a rollout far from its creation day, newest day first.
+    let home = tempfile::tempdir().unwrap();
+    let mut env = BTreeMap::new();
+    env.insert("CODEX_HOME".to_owned(), home.path().display().to_string());
+    let source = Source {
+        family: "codex".into(),
+        agent_session_id: SID.into(),
+        cwd: "/w".into(),
+        created_at: now,
+        argv: None,
+        env,
+        unprompted: false,
+    };
+    let old = home.path().join(format!("sessions/2026/09/01/rollout-a-{SID}.jsonl"));
+    let new = home.path().join(format!("sessions/2026/10/20/rollout-b-{SID}.jsonl"));
+    std::fs::create_dir_all(home.path().join("sessions/2026/10/30")).unwrap();
+    append(&old, &[json!({})]);
+    append(&new, &[json!({})]);
+    assert_eq!(locate(&source, ".jsonl", now), Some(new));
+    assert_eq!(locate(&source, ".jsonl.zst", now), None);
 }
 
 #[test]
@@ -228,7 +321,7 @@ fn claude_subagents_count_as_spawns_and_spend_and_live_until_finished() {
 }
 
 fn iso(at: u64) -> String {
-    crate::server::iso(at)
+    crate::clock_text::iso(at)
 }
 
 #[test]
@@ -585,9 +678,11 @@ fn counts_are_unknown_until_the_reads_cover_the_day() {
     assert!(known >= 3, "{seen:?}");
     assert!(seen[known..].iter().all(|t| *t == Some(80)), "{seen:?}");
 
-    // A transcript it can no longer read leaves the counts unknown.
+    // A transcript it can no longer read leaves the counts unknown: gone, it is looked for
+    // again, and not found, the chat has no stats at all (`Tracker::refresh`).
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(stepped.refresh(&source, now, &models()).unwrap().tokens24h, None);
+    let gone = stepped.refresh(&source, now, &models());
+    assert!(gone.as_ref().is_none_or(|s| s.tokens24h.is_none()), "{gone:?}");
 }
 
 #[test]
@@ -1072,6 +1167,38 @@ fn a_saved_tracker_reads_on_after_a_restart_and_keeps_the_day_known() {
     assert_eq!(over.refresh(&source, now + MINUTE_MS, &models()).unwrap().tokens24h, None);
 }
 
+/// A saved tracker whose transcript is still the length it read it to gives its stats without
+/// reading the transcript ([`Tracker::settled`]), as of the time asked, and the day known; once
+/// the transcript grew, none: the pass reads it. A daemon's first read on a host too loaded for
+/// its first pass to finish answered every row with no `usageStats` (2026-11-29).
+#[test]
+fn a_saved_tracker_with_nothing_written_since_settles_without_a_read() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    let saved = home.path().join("usage-trackers/chat-1.json");
+    let now = ms("2026-10-30T12:20:00Z");
+    append(&path, &[assistant("msg_0", "2026-10-30T11:10:00Z", usage(3, 0, 0, 4), false)]);
+    let mut before = Tracker::default();
+    assert_eq!(before.refresh(&source, now, &models()).unwrap().tokens24h, Some(7));
+    assert!(before.save_if_due(&saved, now));
+
+    let later = now + 5 * MINUTE_MS;
+    let mut loaded = Tracker::load(&saved).unwrap();
+    let settled = loaded.settled(&source, later, &models()).expect("nothing written since");
+    assert_eq!(settled.tokens24h, Some(7));
+    assert_eq!(settled.calls24h, Some(1));
+    assert_eq!(settled.updated_at, later);
+
+    // A day on, the minute it counted is out of the window.
+    let mut loaded = Tracker::load(&saved).unwrap();
+    assert_eq!(loaded.settled(&source, now + DAY_MS, &models()).unwrap().tokens24h, Some(0));
+
+    append(&path, &[assistant("msg_1", "2026-10-30T12:21:00Z", usage(5, 0, 0, 6), false)]);
+    let mut loaded = Tracker::load(&saved).unwrap();
+    assert!(loaded.settled(&source, later, &models()).is_none(), "it grew: the pass reads it");
+    assert!(Tracker::default().settled(&source, later, &models()).is_none(), "never read");
+}
+
 /// A loaded tracker saves again only once it read something and its last save is a minute old;
 /// a save of another version, or one that is not JSON, reads as none.
 #[test]
@@ -1108,13 +1235,15 @@ fn a_tracker_saves_at_most_once_a_minute_and_reads_only_its_own_version() {
 fn a_saved_codex_tracker_keeps_its_running_total() {
     let home = tempfile::tempdir().unwrap();
     let saved = home.path().join("usage-trackers/chat-1.json");
-    let mut tracker = Tracker::default();
-    tracker.main = Some(Tail {
-        path: home.path().join("rollout.jsonl"),
-        last_total: Some(1234),
-        covered_from: Some(0),
-        ..Tail::default()
-    });
+    let mut tracker = Tracker {
+        main: Some(Tail {
+            path: home.path().join("rollout.jsonl"),
+            last_total: Some(1234),
+            covered_from: Some(0),
+            ..Tail::default()
+        }),
+        ..Tracker::default()
+    };
     tracker.minutes.insert(ms("2026-10-30T11:00:00Z"), Bucket { tokens: 7, ..Bucket::default() });
     assert!(tracker.save_if_due(&saved, ms("2026-10-30T12:00:00Z")));
     let loaded = Tracker::load(&saved).unwrap();
@@ -1122,4 +1251,50 @@ fn a_saved_codex_tracker_keeps_its_running_total() {
     assert_eq!(tail.last_total, Some(1234));
     assert_eq!(tail.covered_from, Some(0));
     assert_eq!(loaded.minutes[&ms("2026-10-30T11:00:00Z")].tokens, 7);
+}
+
+/// A writer killed mid-line (a chat or subagent stopped while it appended) leaves its file's
+/// last line cut off for good: once the file has been quiet for [`LIVE_QUIET_MS`] that is its
+/// end, so the chat's day is known again; a cut-off line that held a count stays unknown for
+/// its day. Before, one such subagent transcript left every count null (`no_counters`).
+#[test]
+fn a_transcript_cut_off_mid_line_by_a_dead_writer_still_reads_to_its_end() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    let now = crate::store::now_ms();
+    let ago = |minutes: u64| iso(now - minutes * MINUTE_MS);
+    append(&path, &[assistant("msg_1", &ago(5), usage(1, 0, 0, 1), false)]);
+    let dir = path.parent().unwrap().join(SID).join("subagents");
+    let agent = dir.join("agent-cut.jsonl");
+    append(&agent, &[assistant("msg_a", &ago(120), usage(100, 0, 0, 10), true)]);
+    let mut f = std::fs::OpenOptions::new().append(true).open(&agent).unwrap();
+    write!(f, r#"{{"type":"user","isSidechain":true,"timestamp":"{}","message":{{"con"#, ago(119))
+        .unwrap();
+    drop(f);
+    let set_written = |path: &Path, minutes: u64| {
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(minutes * 60);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+    };
+
+    // Still being written a minute ago: unknown, as a line being written always was.
+    set_written(&agent, 1);
+    let mut tracker = Tracker::default();
+    assert_eq!(tracker.refresh(&source, now, &models()).unwrap().tokens24h, None);
+
+    // Quiet for two hours: its writer is gone, and the cut-off line held no count.
+    set_written(&agent, 119);
+    let stats = tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(stats.tokens24h, Some(2 + 110));
+    assert_eq!(stats.subagents24h, Some(1));
+
+    // A cut-off reply is a count lost: its day is unknown, not short.
+    let mut main_cut = Tracker::default();
+    let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    write!(f, r#"{{"type":"assistant","timestamp":"{}","message":{{"id":"msg_2","us"#, ago(4))
+        .unwrap();
+    drop(f);
+    set_written(&path, 60);
+    assert_eq!(main_cut.refresh(&source, now, &models()).unwrap().tokens24h, None);
+    let day_later = main_cut.refresh(&source, now + DAY_MS, &models()).unwrap();
+    assert_eq!(day_later.tokens24h, Some(0));
 }

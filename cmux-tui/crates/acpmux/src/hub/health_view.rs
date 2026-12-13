@@ -6,6 +6,10 @@ use super::*;
 use crate::harness_health::{REFRESH_EVERY, Subject};
 use cmux_json::JsonSet as _;
 
+// The model picker's rule over the daemon RPC, declared here: `hub/mod.rs` is past its size bound.
+#[path = "pick_view.rs"]
+mod pick_view;
+
 impl Hub {
     pub(super) async fn harness_turn(
         &self,
@@ -74,12 +78,14 @@ impl Hub {
             self.wait_startup().await;
             rows = self.health.first_check(self.health_subjects().await).await;
         }
+        self.refresh_for_version_changes(&rows, None).await;
         if update {
             self.announce_harnesses().await;
             let hub = self.clone();
             tokio::spawn(async move { hub.auto_update_harnesses().await });
         }
-        Ok(json!({"harnesses": rows}))
+        // Each row with its one verdict, which the picker, Settings and onboarding read.
+        Ok(json!({"harnesses": crate::harness_health::verdict::with_verdicts(&rows)}))
     }
 
     /// `_acpmux/harness/update {ids?}` (Update Everything, cx-1mbnu): checks
@@ -88,9 +94,9 @@ impl Hub {
     /// that needs no sudo (`harness_health::auto::run_updates`), waits for
     /// them and checks again. Answers `{results: [{id, ok, version?,
     /// error?}]}`; a harness already current is `ok` without a run. The
-    /// caller names only harness ids, never a command. Sessions keep their
-    /// process (`restart_harnesses` moves them); pooled ones end, so new
-    /// chats start the new version.
+    /// caller names only harness ids, never a command. Pooled sessions end
+    /// and live ones restart once quiet (`move_to_installed`), as after an
+    /// auto-update.
     pub async fn update_harnesses(self: &Arc<Self>, params: &Value) -> Result<Value, RpcError> {
         let ids = match params.get("ids") {
             None | Some(Value::Null) => None,
@@ -112,11 +118,13 @@ impl Hub {
                 .filter(|(_, r)| matches!(r, Requested::Ran { ok: true, .. }))
                 .map(|(id, _)| id.clone())
                 .collect();
+            let rows = self.health.check(self.health_subjects().await, false).await;
             if !updated.is_empty() {
-                self.drain_pool();
-                self.probe_live_models(false, Some(updated)).await;
+                self.move_to_installed(&updated);
+                self.probe_live_models(false, Some(updated.clone())).await;
             }
-            self.health.check(self.health_subjects().await, false).await
+            self.refresh_for_version_changes(&rows, Some(&updated)).await;
+            rows
         } else {
             rows
         };
@@ -156,11 +164,32 @@ impl Hub {
         Ok(json!({"results": results}))
     }
 
+    /// An update of `updated` landed (auto-update, or Update / Update all): pooled spares end, so
+    /// new chats start the new version, and every live session of those harnesses restarts once
+    /// quiet. A between-turn harness can still have unreported descendants, so the idle reaper
+    /// checks its gates and census before hibernating it; its next wake runs the installed
+    /// version. A manual update moved only the pool before, leaving other chats of that agent on
+    /// the old binary until they hibernated on their own.
+    fn move_to_installed(self: &Arc<Self>, updated: &std::collections::BTreeSet<String>) {
+        self.drain_pool();
+        for session in self.live_session_handles() {
+            if session.read_meta(|meta| {
+                matches!(
+                    meta.status,
+                    SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting
+                ) && updated.contains(&meta.harness)
+                    && !super::route_switch::is_chief(meta)
+            }) {
+                self.respawn_when_quiet(&session);
+            }
+        }
+    }
+
     /// Runs auto-update for the harnesses that want it, and checks again after any ran.
     pub async fn auto_update_harnesses(self: &Arc<Self>) -> Vec<String> {
         let ran = self.health.run_auto_updates().await;
         if !ran.is_empty() {
-            let rows = self.health.check(self.health_subjects().await, false).await;
+            let rows = self.health.check_in_background(self.health_subjects().await).await;
             let changed: std::collections::BTreeSet<_> = rows
                 .iter()
                 .filter(|row| {
@@ -172,10 +201,10 @@ impl Hub {
                 .map(|row| row.id.clone())
                 .collect();
             if !changed.is_empty() {
-                self.drain_pool();
+                self.move_to_installed(&changed);
                 self.probe_live_models(false, Some(changed.clone())).await;
-                self.restart_harnesses(Some(&changed), None).await;
             }
+            self.refresh_for_version_changes(&rows, Some(&changed)).await;
         }
         ran
     }
@@ -245,9 +274,65 @@ impl Hub {
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
-            self.health.check(self.health_subjects().await, false).await;
+            // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
+            let rows = self.health.check_in_background(self.health_subjects().await).await;
+            self.refresh_for_version_changes(&rows, None).await;
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
+    }
+
+    /// An external CLI upgrade (for example `codex update` run in a terminal, or an upgrade
+    /// behind a wrapper script whose own file metadata stays unchanged) shows up as a new
+    /// `version` in a health check. Drain stale pooled sessions and re-probe those harnesses'
+    /// live model lists in the background once per `(harness, version)` so pickers pick up new
+    /// models without waiting for the age TTL or a daemon restart.
+    async fn refresh_for_version_changes(
+        self: &Arc<Self>,
+        rows: &[crate::harness_health::HarnessHealth],
+        already_refreshed: Option<&std::collections::BTreeSet<String>>,
+    ) {
+        if self.health.fixed() {
+            return;
+        }
+        let live_candidates: Vec<(String, String)> = rows
+            .iter()
+            .filter_map(|row| {
+                let version = row.version.as_ref()?;
+                (self.live_models_for(&row.id).is_some()
+                    && !already_refreshed.is_some_and(|done| done.contains(&row.id)))
+                .then(|| (row.id.clone(), version.clone()))
+            })
+            .collect();
+        let stale_cached = if live_candidates.is_empty() {
+            Vec::new()
+        } else {
+            tokio::task::spawn_blocking(move || {
+                let cache =
+                    crate::live_models::Cache::new(crate::live_models::Cache::default_dir());
+                live_candidates
+                    .into_iter()
+                    .filter(|(id, current)| {
+                        cache.recorded_version(id).is_some_and(|recorded| recorded != *current)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default()
+        };
+        let mut changed = self.health.claim_version_refreshes(stale_cached);
+        if let Some(done) = already_refreshed {
+            for id in done {
+                changed.remove(id);
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        self.move_to_installed(&changed);
+        let hub = self.clone();
+        self.scope.spawn_named("version-change-live-models", async move {
+            hub.probe_live_models(false, Some(changed)).await;
+        });
     }
 }

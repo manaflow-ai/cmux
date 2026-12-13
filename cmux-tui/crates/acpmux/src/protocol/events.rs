@@ -174,6 +174,11 @@ pub struct EventsParams {
     /// to its id and the start of its text (`Hub::prompt_index`). `limit` and `maxBytes` bound the
     /// page; `hasMore` says an older page remains, whose `beforeSeq` is the first event's seq.
     pub prompt_index: Option<bool>,
+    /// With `promptIndex`: whether to scan the raw log to attach reply previews (`true` by default).
+    /// `false` skips the 4 MiB raw-log reply scan so thousands of prompt heads load in one fast read.
+    pub include_replies: Option<bool>,
+    /// Whether to include `turnOpener` for a page that opens mid-turn.
+    pub turn_opener: Option<bool>,
     /// Only this subagent's own records: the updates acpmux tagged with it and those that start
     /// or change it (`EventFilter::of_subagent`). A subagent pane reads its subagent with it.
     pub subagent: Option<String>,
@@ -182,6 +187,13 @@ pub struct EventsParams {
     /// delivered, so an answer ahead of the records queued before it reads a healthy stream as
     /// stalled (`server/outbound.rs` `reply_lane`). Default false: a tool call's read goes ahead.
     pub in_order: Option<bool>,
+    /// A window of the chat's newest turns (1 to 200): the records from the prompt that opened
+    /// the `turns`-th newest turn on, read without walking the rest of the log
+    /// (`Hub::turn_window`). `limit` and `maxBytes` still bound it. Cannot combine with
+    /// `sinceSeen`, `afterSeq`, `beforeSeq` or `promptIndex`.
+    pub turns: Option<u64>,
+    /// With `turns`: the window before the one whose reply gave this cursor (opaque).
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -200,6 +212,13 @@ pub struct EventsResult {
     /// The cutover used by sinceSeen, null on a first visit. Absent from ordinary pages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen_seq: Option<u64>,
+    /// With `turns`: how many turns the window starts at (fewer than asked: the chat has no more).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turns: Option<u64>,
+    /// With `turns`: the cursor of the window before this one; null when this one reaches the
+    /// log's start. Sent back as `cursor` with `turns`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -241,6 +260,11 @@ pub struct ViewParams {
 pub struct ViewDone {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_return: Option<crate::store::LastReturn>,
+    /// The person's seen cursor (`_acpmux/seen`) when this view shows the chat to them: a read on
+    /// another of their clients moved it past what this one sent, and a line drawn from this one's
+    /// own cursor goes over replies they read there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_through: Option<u64>,
 }
 
 /// `_acpmux/seen`: the person had the chat's rows through `seq` on screen while attending it

@@ -5,7 +5,7 @@
 //! steps the spring each display frame.
 
 use super::geometry::{adjacent_snap, rubber_band, snap_target};
-use super::strip::{Axis, ColumnStrip};
+use super::strip::ColumnStrip;
 use super::view_offset::{self, Snap};
 use super::{swift_max, swift_min, swift_min_by};
 use crate::{ColumnId, PaneId};
@@ -357,6 +357,7 @@ impl ColumnScrollState {
         delta
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_against(
         &mut self,
         new: &ColumnStrip,
@@ -498,8 +499,13 @@ impl ColumnScrollState {
         if focused == old_pane && old == new && !restored && !deferred {
             return delta;
         }
+        // Same-column focus switches only reveal the newly focused pane minimally
+        // so moving between visible panes inside a partially clipped or uncentered
+        // column/row never scrolls or re-centers the whole column.
         let mut effective_mode =
-            if matches!(source, ColumnFocusSource::Pointer | ColumnFocusSource::Scroll) {
+            if matches!(source, ColumnFocusSource::Pointer | ColumnFocusSource::Scroll)
+                || (!column_changed && focused != old_pane)
+            {
                 CenterFocusedColumn::Never
             } else {
                 self.mode

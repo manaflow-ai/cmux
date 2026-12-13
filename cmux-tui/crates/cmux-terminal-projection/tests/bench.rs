@@ -292,3 +292,53 @@ fn layout_change_before_and_after() {
         "a layout change under projection fits one frame ({worst_after:.0} us)"
     );
 }
+
+/// The phone's half of a scroll-up step after a rotation: its terminal takes
+/// `ESC c` and the step's whole Reset (a terminal cannot take rows above its
+/// scrollback), so it parses everything loaded so far. Times that apply in
+/// a ghostty-vt mirror at the phone's size, beside the Mac's step, so the
+/// two halves of one step read in one harness (ask-1105ee4cc6).
+#[test]
+#[ignore = "bench"]
+fn scrolling_up_after_a_rotation_phone_apply() {
+    use ghostty_vt::{Callbacks, Terminal as Vt};
+    let mut projection = session(100_000);
+    drop(projection.set_viewport(116, 16));
+    let mut rows = Vec::new();
+    loop {
+        let start = Instant::now();
+        let segments = projection.load_older(2_000);
+        let mac_us = start.elapsed().as_secs_f64() * 1e6;
+        if segments.is_empty() {
+            break;
+        }
+        let mut mirror = Vt::new(116, 16, 256 << 20, Callbacks::default()).unwrap();
+        let start = Instant::now();
+        mirror.vt_write(b"\x1bc");
+        for s in &segments {
+            match s {
+                Segment::Paint(b) | Segment::Reset(b) | Segment::Raw(b) => mirror.vt_write(b),
+                Segment::Alternate(_) => {}
+            }
+        }
+        let phone_us = start.elapsed().as_secs_f64() * 1e6;
+        rows.push((mac_us, phone_us, bytes(&segments)));
+    }
+    for (i, (m, p, b)) in rows.iter().enumerate() {
+        if i == 0 || i == rows.len() / 2 || i + 1 == rows.len() {
+            println!(
+                "bench: step {:>2}/{}: mac {:.0} us, phone apply {:.0} us, {} bytes",
+                i + 1,
+                rows.len(),
+                m,
+                p,
+                b
+            );
+        }
+    }
+    let worst_phone = rows.iter().map(|r| r.1).fold(0.0, f64::max);
+    let worst_mac = rows.iter().map(|r| r.0).fold(0.0, f64::max);
+    println!(
+        "bench: 100000 rows, worst mac {worst_mac:.0} us, worst phone apply {worst_phone:.0} us"
+    );
+}

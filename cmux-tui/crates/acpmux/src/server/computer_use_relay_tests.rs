@@ -72,6 +72,7 @@ fn a_call_for_a_machine_is_never_forwarded_by_its_session() {
         method::MUX_COMPUTER_USE_MACHINES,
         method::MUX_COMPUTER_USE_STATE,
         method::MUX_MACHINE_FILES_CALL,
+        method::MUX_MACHINE_PORTS_CALL,
         method::MUX_KEYS_MINT,
     ] {
         assert!(!super::super::peer_forward::names_a_session(m), "{m}");
@@ -102,6 +103,19 @@ fn a_call_names_one_catalog_tool_with_object_arguments() {
         let mut p = base();
         p[key] = value.clone();
         assert!(parse(&p).is_err(), "{key}={value}");
+    }
+}
+
+#[test]
+fn a_remote_call_scope_requires_one_app_and_window() {
+    let mut p = base();
+    p["scope"] = json!({"app_id": "com.apple.Safari", "window_id": "1"});
+    let parsed = parse(&p).unwrap();
+    assert_eq!(parsed.scope.as_ref().unwrap().app_id, "com.apple.Safari");
+    assert_eq!(parsed.scope.as_ref().unwrap().window_id, "1");
+    for scope in [json!({}), json!({"app_id": "com.apple.Safari"}), json!("window")] {
+        p["scope"] = scope;
+        assert!(parse(&p).is_err());
     }
 }
 
@@ -140,6 +154,15 @@ fn the_call_sent_on_keeps_its_tool_and_names_no_chat() {
     assert_eq!(far.call_id, "c");
     // Sent on again (a retry), the key is not prefixed twice.
     assert_eq!(onward(&far)["session"], "cu:0f8e2c1a-chat-id");
+}
+
+#[test]
+fn the_call_sent_on_keeps_its_exact_scope() {
+    let mut p = base();
+    p["machine"] = json!("studio");
+    p["scope"] = json!({"app_id": "com.apple.Safari", "window_id": "1"});
+    let sent = onward(&parse(&p).unwrap());
+    assert_eq!(sent["scope"], json!({"app_id": "com.apple.Safari", "window_id": "1"}));
 }
 
 #[test]

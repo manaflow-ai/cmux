@@ -230,6 +230,12 @@ impl SocketDaemon {
 }
 
 impl crate::daemon_skew::RawDaemon for SocketDaemon {
+    fn restart_lock(&self) -> Option<std::path::PathBuf> {
+        let mut name = self.path.file_name()?.to_os_string();
+        name.push(".skew-restart.lock");
+        Some(self.path.with_file_name(name))
+    }
+
     fn restart_in_place(&self, cli: &std::path::Path) -> Result<(), String> {
         crate::daemon_skew::restart_in_place(cli, &self.path)
     }
@@ -426,9 +432,25 @@ fn open_admitted(
 }
 
 fn exchange(endpoint: &Endpoint, request: &Value) -> Result<Value, Attempt> {
+    exchange_with(endpoint, request, true)
+}
+
+/// One request to the worker at `endpoint`, answered within the hello's read timeout
+/// ([`HELLO_WAIT`]): no retry, no presence connection and never a wait on the person. For acpmux's
+/// own passive reads (turn frames of a native window, `hub/turn_frames_native.rs`), which give up
+/// rather than wait. The worker's result, or why there was none.
+pub(crate) fn call_bounded(endpoint: &Endpoint, request: &Value) -> Result<Value, String> {
+    exchange_with(endpoint, request, false).map_err(|e| match e {
+        Attempt::Transport(why) | Attempt::Worker(why) => why,
+    })
+}
+
+fn exchange_with(endpoint: &Endpoint, request: &Value, wait: bool) -> Result<Value, Attempt> {
     let transport = |e: io::Error| Attempt::Transport(e.to_string());
     let (mut reader, unbounded) = open_admitted(endpoint)?;
-    unbounded();
+    if wait {
+        unbounded();
+    }
     let mut line = request.to_string();
     line.push('\n');
     reader.get_mut().write_all(line.as_bytes()).map_err(transport)?;
@@ -535,6 +557,7 @@ pub struct Caller<D: Daemon> {
     /// authenticated peer (`server/computer_use_relay.rs`); never from a
     /// request. None: the worker treats the call as local.
     origin: Option<Value>,
+    scope: Option<wire::TargetScope>,
     budget: Duration,
     sleep: fn(Duration),
     endpoint: Mutex<Option<Endpoint>>,
@@ -547,6 +570,8 @@ pub struct Caller<D: Daemon> {
     /// ends and its cursor never lingers. None until the first call, and
     /// again once the worker it was open to went away.
     attached: std::sync::Arc<Mutex<Option<Endpoint>>>,
+    /// No presence connection ([`Self::detached`]): the session outlives this process.
+    detached: bool,
 }
 
 /// Where the agent cursor's tag comes from.
@@ -567,13 +592,30 @@ impl<D: Daemon> Caller<D> {
             session,
             label: Mutex::new(label),
             origin: None,
+            scope: None,
             budget: RETRY_BUDGET,
             sleep: std::thread::sleep,
             endpoint: Mutex::new(None),
             next_id: std::sync::atomic::AtomicU64::new(1),
             tag: Mutex::new(CursorTag::default()),
             attached: std::sync::Arc::new(Mutex::new(None)),
+            detached: false,
         }
+    }
+
+    /// The same caller with no presence connection (`session/attach`): its session outlives
+    /// this process, so the element ids one short-lived process (the `cmux computer-use call`
+    /// CLI) was shown still act in the next one with the same session key. The worker ends
+    /// such a session once it has been idle a while (`server/detached.rs`); [`Self::idle`]
+    /// hides its cursor after each call.
+    pub fn detached(mut self) -> Self {
+        self.detached = true;
+        self
+    }
+
+    /// Whether this caller opens a presence connection on its first call.
+    pub fn attaches(&self) -> bool {
+        !self.detached && self.origin.is_none()
     }
 
     /// Opens this session's presence connection to `endpoint` (`session/attach`) unless one is
@@ -582,7 +624,7 @@ impl<D: Daemon> Caller<D> {
     /// worker. Only for this machine's own agent (a relayed call's session is the other
     /// machine's).
     fn attach(&self, endpoint: &Endpoint) {
-        if self.origin.is_some() {
+        if !self.attaches() {
             return;
         }
         let Ok(mut attached) = self.attached.lock() else { return };
@@ -664,6 +706,11 @@ impl<D: Daemon> Caller<D> {
         self
     }
 
+    pub fn with_scope(mut self, scope: Option<wire::TargetScope>) -> Self {
+        self.scope = scope;
+        self
+    }
+
     /// What the person sees as the caller (the agent's MCP `clientInfo`).
     pub fn set_label(&self, label: &str) {
         let label: String = label.chars().filter(|c| !c.is_control()).take(80).collect();
@@ -702,6 +749,18 @@ impl<D: Daemon> Caller<D> {
             .and_then(|a| a.remove("machine"))
             .and_then(|m| m.as_str().map(str::trim).map(str::to_owned))
             .filter(|m| !m.is_empty());
+        let scope = match arguments.as_object_mut().and_then(|a| a.remove("scope")) {
+            None => None,
+            Some(scope) => match serde_json::from_value::<wire::TargetScope>(scope) {
+                Ok(scope) => Some(scope),
+                Err(_) => {
+                    return Outcome::Failed {
+                        code: "invalid_arguments".into(),
+                        message: "scope must contain app_id and window_id".into(),
+                    };
+                }
+            },
+        };
         if self.origin.is_some() && (machine.is_some() || name == "list_machines") {
             // A call another machine sent runs here, never one hop further.
             return Outcome::Failed {
@@ -713,7 +772,7 @@ impl<D: Daemon> Caller<D> {
             return self.list_machines();
         }
         if let Some(machine) = machine {
-            return self.remote(&machine, name, &arguments, call_id);
+            return self.remote(&machine, name, &arguments, call_id, scope);
         }
         let request = CallRequest {
             id: self.id(),
@@ -724,6 +783,7 @@ impl<D: Daemon> Caller<D> {
             label: self.label(),
             call_id: Some(call_id.to_owned()),
             tag: self.cursor_tag(),
+            scope: self.scope.clone(),
         };
         let mut request = serde_json::to_value(&request).unwrap_or(Value::Null);
         if let (Some(origin), Some(map)) = (&self.origin, request.as_object_mut()) {
@@ -774,6 +834,15 @@ impl<D: Daemon> Caller<D> {
     pub fn end_session(&self) {
         let Ok(Some(endpoint)) = self.endpoint.lock().map(|e| e.clone()) else { return };
         let request = json!({"id": self.id(), "method": "session/end", "session": self.session});
+        let _ = exchange(&endpoint, &request);
+    }
+
+    /// The session's Computer Use is no longer active (`session/idle`): its cursor hides, its
+    /// state (element ids, last looks) stays for its next call. Once, best effort, and only
+    /// when a call reached the worker (no endpoint: nothing to hide).
+    pub fn idle(&self) {
+        let Ok(Some(endpoint)) = self.endpoint.lock().map(|e| e.clone()) else { return };
+        let request = json!({"id": self.id(), "method": "session/idle", "session": self.session});
         let _ = exchange(&endpoint, &request);
     }
 
@@ -902,7 +971,14 @@ impl<D: Daemon> Caller<D> {
     /// One call on `machine`: the local daemon forwards it over the
     /// person's authenticated machine link; the remote daemon sets the
     /// origin from that link. A lost link retries the same call id.
-    fn remote(&self, machine: &str, name: &str, arguments: &Value, call_id: &str) -> Outcome {
+    fn remote(
+        &self,
+        machine: &str,
+        name: &str,
+        arguments: &Value,
+        call_id: &str,
+        scope: Option<wire::TargetScope>,
+    ) -> Outcome {
         let deadline = Instant::now() + self.budget;
         let mut backoff = FIRST_BACKOFF;
         let params = json!({
@@ -913,6 +989,7 @@ impl<D: Daemon> Caller<D> {
             "label": self.label(),
             "call_id": call_id,
             "tag": self.cursor_tag(),
+            "scope": scope,
         });
         loop {
             match self.daemon.remote_call(params.clone()) {
@@ -968,6 +1045,6 @@ pub(crate) fn routable_in(data: &Value, except: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "client_tests.rs"]
 mod tests;

@@ -409,6 +409,14 @@ def _download(args: argparse.Namespace) -> int:
     deadline = float(os.environ.get("CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS", "300"))
 
     def expire(_signum, _frame):
+        # Past the flat deadline a large object goes on only while it keeps the
+        # floor rate; a trickle is cut here, not after size/floor seconds.
+        elapsed = time.monotonic() - _PROGRESS["started"]
+        floor_rate = _PROGRESS["floor_rate"]
+        if (elapsed < _PROGRESS["needed"] and floor_rate > 0
+                and _PROGRESS["size"] >= floor_rate * elapsed):
+            signal.setitimer(signal.ITIMER_REAL, max(0.05, min(deadline, _PROGRESS["needed"] - elapsed)))
+            return
         raise DownloadDeadline(f"the download did not finish within {deadline:g}s, too slow")
 
     previous = signal.signal(signal.SIGALRM, expire)
@@ -419,6 +427,27 @@ def _download(args: argparse.Namespace) -> int:
         signal.signal(signal.SIGALRM, previous)
 
 
+# What the SIGALRM handler reads to tell a large, steady read from a trickle.
+_PROGRESS = {"started": 0.0, "size": 0, "needed": 0.0, "floor_rate": 0.0}
+
+
+def _size_deadline(started: float, deadline: float, expected: str | None) -> None:
+    """Stretch this attempt's alarm to what the object's size needs at the slowest
+    rate that is not a trickle. A flat 300 s was sized for a 30 MB binary; the
+    305 MB nightly-next DMG read back at about 1 MB/s ran past it on
+    all four attempts and the build never reached the feed (run 47636171499,
+    2026-12-06). A trickle (4-35 KB/s) still trips it: the alarm stays at the flat
+    deadline and re-arms only while the bytes read keep the floor rate, so a
+    trickle that claims 1 GiB is cut at the deadline, not after 4096 s."""
+    _PROGRESS.update(started=started, size=0, needed=deadline, floor_rate=0.0)
+    if expected is None or not expected.isdigit():
+        return
+    floor_rate = float(os.environ.get("CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND", str(256 * 1024)))
+    if floor_rate <= 0:
+        return
+    _PROGRESS.update(needed=max(deadline, int(expected) / floor_rate), floor_rate=floor_rate)
+
+
 def _download_attempts(args: argparse.Namespace, attempts: int, retry_delay: float, partial: str,
                        deadline: float) -> int:
     for attempt in range(1, attempts + 1):
@@ -426,15 +455,19 @@ def _download_attempts(args: argparse.Namespace, attempts: int, retry_delay: flo
             "%Y%m%dT%H%M%SZ"
         )
         try:
+            started = time.monotonic()
+            _PROGRESS.update(started=started, size=0, needed=deadline, floor_rate=0.0)
             signal.setitimer(signal.ITIMER_REAL, deadline)
             try:
                 get = _build_signed_request(args, b"", amz_date, method="GET")
                 with _open_signed_request(get, timeout=60) as response, open(partial, "wb") as out:
                     expected = response.headers.get("Content-Length")
+                    _size_deadline(started, deadline, expected)
                     size = 0
                     while chunk := response.read1(1 << 16):
                         out.write(chunk)
                         size += len(chunk)
+                        _PROGRESS["size"] = size
             finally:
                 signal.setitimer(signal.ITIMER_REAL, 0)
             if expected is not None and size != int(expected):

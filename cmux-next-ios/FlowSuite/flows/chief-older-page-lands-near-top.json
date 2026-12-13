@@ -1,0 +1,21 @@
+{
+  "id": "chief-older-page-lands-near-top",
+  "title": "Going up a Chief conversation, the page above is read ahead (from the phone's history when it is there) and lands only near the top of what is loaded, so the scroll indicator does not jump while the reader is still screens away",
+  "source": ["aziz:chief-disk-pages"],
+  "kit": [],
+  "ui": ["ChiefOlderPageLandsNearTheTopUITests"],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationOlderFromDeviceTests"},
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationHistoryPrefetchTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationTranscriptCache.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationHistoryDatabase.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationHistoryPrefetch.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Bench.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Bench/**",
+    "cmux-next-ios/UITests/ChiefBenchUITests.swift"
+  ]
+}

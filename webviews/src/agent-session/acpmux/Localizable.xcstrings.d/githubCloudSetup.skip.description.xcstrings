@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "githubCloudSetup.skip.description" : {
+      "comment" : "Agent pane: first-time Cloud GitHub setup card option 3 description (GitHubCloudSetupCard.tsx)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المستودعات العامة فقط. يمكنك ربط GitHub في أي وقت من الإعدادات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samo javni repozitoriji. GitHub možete povezati bilo kad u Postavkama."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kun offentlige repositories. Du kan altid forbinde GitHub i Indstillinger."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur öffentliche Repositories. Du kannst GitHub jederzeit in den Einstellungen verbinden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Public repos only. You can connect GitHub anytime in Settings."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo repositorios públicos. Puedes conectar GitHub en cualquier momento en Ajustes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dépôts publics uniquement. Vous pouvez connecter GitHub à tout moment dans les Réglages."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo repository pubblici. Puoi connettere GitHub in qualsiasi momento nelle Impostazioni."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パブリックリポジトリのみ。GitHub はいつでも設定から接続できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ឃ្លាំងកូដសាធារណៈប៉ុណ្ណោះ។ អ្នកអាចភ្ជាប់ GitHub គ្រប់ពេលក្នុងការកំណត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공개 저장소만 사용할 수 있습니다. 언제든 설정에서 GitHub를 연결할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bare offentlige repositorier. Du kan koble til GitHub når som helst i Innstillinger."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tylko publiczne repozytoria. Możesz połączyć GitHuba w dowolnym momencie w Ustawieniach."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apenas repositórios públicos. Você pode conectar o GitHub a qualquer momento nos Ajustes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Только публичные репозитории. Подключить GitHub можно в любой момент в Настройках."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เฉพาะรีโปซิทอรีสาธารณะเท่านั้น คุณสามารถเชื่อมต่อ GitHub ได้ทุกเมื่อในการตั้งค่า"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca herkese açık depolar. GitHub'ı istediğiniz zaman Ayarlar'dan bağlayabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лише публічні репозиторії. Підключити GitHub можна будь-коли в Налаштуваннях."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ kho lưu trữ công khai. Bạn có thể kết nối GitHub bất cứ lúc nào trong Cài đặt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅限公开仓库。你可以随时在设置中连接 GitHub。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅限公開儲存庫。你可以隨時在設定中連線 GitHub。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

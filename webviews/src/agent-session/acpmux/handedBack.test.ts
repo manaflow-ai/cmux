@@ -1,5 +1,11 @@
 import { afterEach, expect, test } from "vitest";
-import { noteHandedBack, onHandedBackRecorded, promptRecorded, withoutHandedBack } from "./handedBack";
+import {
+  giveBackUnlessRecorded,
+  noteHandedBack,
+  onHandedBackRecorded,
+  promptRecorded,
+  withoutHandedBack,
+} from "./handedBack";
 
 const heard: string[] = [];
 let stop = onHandedBackRecorded((back) => heard.push(back.text));
@@ -29,4 +35,25 @@ test("only the replayed words leave the draft; the next message stays", () => {
 
 test("an edited copy is the person's own and stays", () => {
   expect(withoutHandedBack("old one, more", "old two")).toBe("old one, more");
+});
+
+// Leo, 2026-11-29: "ok. when i sent off a prompt, the composer text stayed?" A lost prompt given
+// back after its wait gave up was resent by the host's journal and queued, with Send now, while the
+// composer still held its words.
+test("a lost prompt given back leaves the composer when the host's resend is recorded", () => {
+  const composer: string[] = [];
+  const off = onHandedBackRecorded((back) => composer.splice(composer.indexOf(back.text), 1));
+  const text = "> quoted\n\nwhy doesnt cmux own this?";
+  expect(giveBackUnlessRecorded("lost-resent", { text, attachments: [] }, () => composer.push(text))).toBe(true);
+  expect(composer).toEqual([text]);
+  promptRecorded("lost-resent");
+  expect(composer).toEqual([]);
+  off();
+});
+
+test("a lost prompt acpmux already recorded never goes back to the composer", () => {
+  promptRecorded("lost-already");
+  let restored = false;
+  expect(giveBackUnlessRecorded("lost-already", { text: "hi", attachments: [] }, () => (restored = true))).toBe(false);
+  expect(restored).toBe(false);
 });

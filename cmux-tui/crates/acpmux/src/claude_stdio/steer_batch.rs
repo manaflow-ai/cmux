@@ -42,6 +42,14 @@ pub(super) const STEP_STOPPED_NOTE: &str = "[acpmux] The interruption just befor
      was acpmux delivering it at once, not anyone stopping you: no one asked you to stop or to \
      wait for the user. Read this message, then go on with your work.";
 
+/// [`STEP_STOPPED_NOTE`] as a line of its own, for a stop of the step for a steer already written
+/// (`MUX_STEP_NOW`): it goes in before the interrupt, so Claude Code reads it with that steer.
+/// No steer waits on its echo; an echo of an unknown line is ignored (`inbound.rs`).
+pub(super) fn step_stopped_line() -> Value {
+    let uuid = uuid::Uuid::now_v7().to_string();
+    json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": [{"type": "text", "text": STEP_STOPPED_NOTE}]}})
+}
+
 /// One message of another session in a line of them.
 #[derive(Debug, Clone)]
 pub(super) struct Part {
@@ -194,7 +202,11 @@ impl Translator {
         // Sent now (`_meta.steerNow`): the current step stops, so it reads the line at once; the
         // turn runs on. Not while a foreground subagent runs (`interrupt_ends_work`).
         let stops_step = now && !self.interrupt_ends_work().await;
-        if stops_step {
+        // The person asked for this stop: their words go alone (`PERSON_STEER_NOW`).
+        let meta = p.get("_meta");
+        let persons = meta.and_then(|m| m.get(super::PERSON_STEER_NOW)).and_then(Value::as_bool)
+            == Some(true);
+        if stops_step && !persons {
             content.push(json!({"type": "text", "text": STEP_STOPPED_NOTE}));
         }
         let from = p.pointer("/_meta/batch/from").and_then(Value::as_str);

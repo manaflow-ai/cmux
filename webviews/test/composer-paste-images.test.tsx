@@ -50,6 +50,14 @@ beforeAll(() => {
     url: "https://cmux.test/",
   });
   const { window } = dom;
+  // jsdom lays nothing out and has no Range.getClientRects, which the composer's caret plugin
+  // (composer/inlineCaret.ts) reads on each editor update: `getClientRects is not a function` failed
+  // the paste and drop tests here. A range jsdom lays out has no boxes, so it gets none.
+  if (typeof window.Range.prototype.getClientRects !== "function") {
+    window.Range.prototype.getClientRects = function getClientRects() {
+      return Object.assign([], { item: () => null }) as unknown as DOMRectList;
+    };
+  }
   Object.assign(scope, {
     ResizeObserver: class {
       observe() {}
@@ -80,6 +88,8 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  const { DEFAULT_COMPOSER, setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  setComposerSettings(DEFAULT_COMPOSER);
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -178,6 +188,10 @@ async function openComposer(
 ) {
   const { createRoot } = await import("react-dom/client");
   const { Composer } = await import("../src/agent-session/acpmux/Composer");
+  // These tests read each placed attachment's chip in the text: the inline view. The strip view (the
+  // default since #55723) draws no chip in its hidden nodes since #65738.
+  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  setComposerSettings({ attachmentView: "inline" });
   const handle = createRef<ComposerHandle>();
   opened = handle;
   const sessionId = newChat ? undefined : `chat-${++composerCount}`;

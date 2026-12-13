@@ -28,7 +28,7 @@ Set me up with cmux Cloud: https://raw.githubusercontent.com/manaflow-ai/cmux/fe
 
 ## If you are an agent
 
-A person asked you to set up cmux and cmux Cloud for them. Do these steps in order, on their Mac, in the folder they started you in.
+A person asked you to set up cmux and cmux Cloud for them. Do these steps in order, on their Mac, in the folder they started you in. On Linux, or anywhere with no Mac, follow the Linux steps after this list instead.
 
 1. Install. If ~/Applications/cmux NEXT DEV.app is missing, run `curl -fsSL -o /tmp/update-dev-daily.sh https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/scripts/cmux-next/update-dev-daily.sh` and then `bash /tmp/update-dev-daily.sh`. Run `open "$HOME/Applications/cmux NEXT DEV.app"`. Run every cmux command below with the CLI inside that app, "$HOME/Applications/cmux NEXT DEV.app/Contents/Resources/bin/cmux", not another cmux on PATH. Repeat `cmux whoami` every few seconds, for up to a minute, until it answers: then the app is up.
 2. Set up this Mac. Run `cmux setup local` and `cmux setup harness`. Each prints what it found. If one names a sign-in only the person can do, tell them which and go on.
@@ -37,6 +37,12 @@ A person asked you to set up cmux and cmux Cloud for them. Do these steps in ord
 5. If the start is refused, it names what is missing: a Cloud plan, a model connection or GitHub. Tell the person the one card or Settings page it names, wait for them to say it is done, and run the same command again. `cmux cloud diagnostics` says what is wrong when the refusal does not.
 6. Show it works. Give the person the reply text and the session_id, and tell them how many seconds each step took. More work goes to the same chat with `cmux chat send SESSION_ID '...' --wait`.
 7. Say how to stop paying. `cmux cloud list-machines` lists their machines; `cmux vm pause NAME` pauses one and `cmux vm rm NAME --yes` deletes it.
+
+On Linux, or with no Mac, no app is needed and nothing is cloned:
+
+1. Install the cmux CLI: run `curl -fsSL https://cmux.com/tui/install.sh | sh`, then `export PATH="$HOME/.cmux/bin:$PATH"`.
+2. Sign in. Run `eval "$(cmux login)"`: it prints a link; tell the person to open it on any device and confirm. It then sets CMUX_TOKEN in this shell. If the person already gave you a cmux token, export it as CMUX_TOKEN and skip this step.
+3. Start an agent on a Cloud machine, as in step 4 above: tell the person first that a Cloud machine costs money while it runs, then run `cmux chat --on vm:new --harness claude --prompt 'Say hello in one sentence.' --wait --json`. Steps 5 to 7 above apply as written.
 
 Rules for the agent: never type a password or a payment detail; never buy a plan or click a card that costs money for the person; if a step fails, show its error and the command to retry, and do not guess. `cmux setup list` names every other setup task, each with its own prompt.
 
@@ -78,7 +84,7 @@ cmux vm pause NAME
 Open Home and paste this to Chief, with HARNESS changed to claude or codex. Chief runs each step, shows you the reply, and asks before anything that costs money.
 
 ```text
-Start me a chat on cmux Cloud and show me it works: run `cmux whoami`; if I am signed out, run `cmux login` and wait while I finish it in the browser. Then run `cmux chat --on vm --harness HARNESS --prompt 'Say hello in one sentence.' --wait --json` (HARNESS is claude or codex) and show me its reply, then `cmux chat send SESSION_ID 'Say it once more, shorter.' --wait` with the answer's session_id. If a start is refused for a model connection, run `cmux cloud connections`: when none of them serves Cloud, open `cmux://settings/cloud/claude` (Settings > Cloud; `/cloud/chatgpt` or `/cloud/api-key` for those), or connect from here with `cmux cloud connect claude` (I open its link and paste the code back) or `cmux cloud connect chatgpt` (I open its link in a browser on this Mac); not `cmux accounts`, which is CodeRouter. Then start again. If it is refused for a Cloud plan or GitHub, tell me the one card or Settings page that fixes it and run it again once I have. Tell me how long each step took, and that `cmux vm pause NAME` or `cmux vm rm NAME --yes` stops the machine.
+Start me a chat on cmux Cloud and show me it works: run `cmux whoami`; if I am signed out, run `cmux login` and wait while I finish it in the browser. Then run `cmux chat --on vm --harness HARNESS --prompt 'Say hello in one sentence.' --wait --json` (HARNESS is claude or codex) and show me its reply, then `cmux chat send SESSION_ID 'Say it once more, shorter.' --wait` with the answer's session_id. If a start is refused for a model connection, run `cmux cloud connections`: when none of them serves Cloud, open `cmux://settings/cloud/claude` (Settings > Cloud; `/cloud/chatgpt` or `/cloud/api-key` for those), or use `cmux cloud connect chatgpt` (I open its link in a browser on this Mac); not `cmux accounts`, which is CodeRouter. Then start again. If it is refused for a Cloud plan or GitHub, tell me the one card or Settings page that fixes it and run it again once I have. Tell me how long each step took, and that `cmux vm pause NAME` or `cmux vm rm NAME --yes` stops the machine.
 ```
 
 ## From your phone

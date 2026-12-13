@@ -84,6 +84,43 @@ where
     tries_with(true, None, SEND_MAX_RETRY_AFTER, call).await
 }
 
+/// The spacing of [`ride_out`]'s tries.
+pub const OUTAGE_STEP: Duration = Duration::from_secs(2);
+
+/// A call whose caller already waits minutes for its answer (a session move's `move`,
+/// `move_out`, `move_forget` control, `hub/transfer_pull.rs`), tried again on every failure that
+/// passes, [`OUTAGE_STEP`] apart (or the hub's `retryAfterSeconds`), until `deadline`. [`retry`]'s
+/// few seconds do not cover a hub outage of minutes: on 2026-11-28 10:15..10:18Z the hub answered
+/// `503 mesh.unavailable` for about three minutes, and a move begun in it failed in 338 ms though
+/// it had ten minutes to land. The call must carry an idempotency key or be a read;
+/// `not_found_passes` as [`transient`] takes it (false for a receipt read: a 404 there is gone).
+pub async fn ride_out<T, F, Fut>(
+    not_found_passes: bool,
+    deadline: Instant,
+    mut call: F,
+) -> Result<T, HubError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, HubError>>,
+{
+    loop {
+        let e = match tokio::time::timeout_at(deadline, call()).await {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(e)) => e,
+            Err(_) => return Err(HubError::unavailable("the mesh hub did not answer in time")),
+        };
+        if !transient(&e, not_found_passes) {
+            return Err(e);
+        }
+        let wait = e.retry_after.map_or(OUTAGE_STEP, |after| after.max(OUTAGE_STEP));
+        if Instant::now() + wait >= deadline {
+            return Err(e);
+        }
+        tracing::debug!(error = %e, "mesh hub call failed; riding it out to the caller's deadline");
+        tokio::time::sleep(wait).await;
+    }
+}
+
 async fn tries<T, F, Fut>(
     not_found_passes: bool,
     deadline: Option<Instant>,
@@ -135,6 +172,66 @@ where
     }
 }
 
-#[cfg(test)]
+/// How long a control to a daemon this machine already resolved (a move's target, a move's
+/// source) rides out the hub's `404 mesh.unknown_recipient`: two heartbeats
+/// (`server/mesh_relay.rs` `heartbeat_every`, 30 s) and a step. The hub lists a daemon only from
+/// its live heartbeat, so a daemon whose beat is late, or whose hub link is reconnecting, is
+/// briefly unknown to it though it is up. Before this the first such answer failed the move at
+/// once: gcp-agent-lane-21's moves to hetzner-2 on 2026-11-30 17:03..17:44Z failed 12 of 48 so
+/// while the other 35 landed, each leaving its chat frozen for the move's lease.
+pub const UNLISTED_RIDE: Duration = Duration::from_secs(65);
+
+/// Whether `e` is the hub saying it lists no such recipient (`404 mesh.unknown_recipient`).
+pub fn unlisted(e: &HubError) -> bool {
+    e.refused && e.status == Some(404) && e.code.as_deref() == Some("mesh.unknown_recipient")
+}
+
+/// Whether the failure `e` proves the hub holds nothing of the call: it never left this daemon,
+/// or the hub answered a 4xx refusal (it checks a send before it queues it). A lost answer or a
+/// 5xx may come after the hub took it.
+pub fn nothing_held(e: &HubError) -> bool {
+    e.unsent || (e.refused && e.status.is_some_and(|s| (400..500).contains(&s)))
+}
+
+/// What [`ride_out_listing`] ended on, when it failed.
+#[derive(Debug)]
+pub struct Unsent {
+    pub error: HubError,
+    /// Every try failed in a way that proves the hub holds nothing ([`nothing_held`]): the
+    /// caller may end what it began, for no message of it can arrive later.
+    pub nothing_held: bool,
+}
+
+/// [`ride_out`] for a send to a daemon the caller already resolved: a `404
+/// mesh.unknown_recipient` passes too, for [`UNLISTED_RIDE`] from the first try (and never past
+/// `deadline`). The failure says whether the hub provably holds nothing of the send.
+pub async fn ride_out_listing<T, F, Fut>(deadline: Instant, mut call: F) -> Result<T, Unsent>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, HubError>>,
+{
+    let unlisted_until = Instant::now() + UNLISTED_RIDE;
+    let mut held_nothing = true;
+    loop {
+        let e = match tokio::time::timeout_at(deadline, call()).await {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(e)) => e,
+            Err(_) => {
+                let error = HubError::unavailable("the mesh hub did not answer in time");
+                return Err(Unsent { error, nothing_held: false });
+            }
+        };
+        held_nothing &= nothing_held(&e);
+        let passes = transient(&e, true) || (unlisted(&e) && Instant::now() < unlisted_until);
+        let wait = e.retry_after.map_or(OUTAGE_STEP, |after| after.max(OUTAGE_STEP));
+        if !passes || Instant::now() + wait >= deadline {
+            return Err(Unsent { error: e, nothing_held: held_nothing });
+        }
+        tracing::debug!(error = %e, "mesh hub send failed; riding it out");
+        tokio::time::sleep(wait).await;
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "mesh_retry_tests.rs"]
 mod tests;

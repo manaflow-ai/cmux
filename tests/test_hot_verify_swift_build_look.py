@@ -7,6 +7,8 @@ needs-build for every Swift plan, so no record was posted and cmux/ui-proof stay
 """
 from __future__ import annotations
 
+import os
+import sys
 import importlib.util
 import json
 import tempfile
@@ -16,9 +18,12 @@ from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("hot_verify_swift_look", ROOT / "scripts/cmux-next/hot-verify.py")
-hv = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(hv)
+hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if hv is None:
+    spec = importlib.util.spec_from_file_location('hot_verify', ROOT / "scripts/cmux-next/hot-verify.py")
+    hv = importlib.util.module_from_spec(spec)
+    sys.modules['hot_verify'] = hv
+    spec.loader.exec_module(hv)
 
 HEAD = "c" * 40
 
@@ -42,8 +47,7 @@ class CanBuild(unittest.TestCase):
         self.assertTrue(hv.can_build_swift_app(plan({"Swift, resources or manifests": [
             "Packages/macOS/CmuxNext/Tests/T.swift", *themes, "Packages/X/Sources/X/Resources/icon.png"]})))
         for path in ("Resources/Info.plist", "Resources/cmux.entitlements", "Resources/bin/cmux",
-                     "Resources/shell-integration.sh", "Resources/.DS_Store", "theme-files/sakura.json",
-                     "Packages/App/Package.swift"):
+                     "Resources/shell-integration.sh", "Resources/.DS_Store", "theme-files/sakura.json"):
             with self.subTest(path=path):
                 self.assertFalse(hv.can_build_swift_app(plan({"Swift, resources or manifests": [path]})))
 
@@ -53,19 +57,38 @@ class CanBuild(unittest.TestCase):
                                                      hv.HELPERS_REASON: ["cmux-tui/Cargo.lock"]})))
         self.assertFalse(hv.can_build_swift_app(plan({"Swift": ["Sources/A.swift"], hv.HELPERS_REASON: []})))
 
-    def test_a_manifest_or_other_reason_does_not(self):
-        self.assertFalse(hv.can_build_swift_app(plan({"Swift": ["Package.swift"]})))
+    def test_a_package_manifest_builds(self):
+        # cmux#64204: a complete fleet app carries the head's package manifests, so they build (no NIGHTLY swap can).
+        self.assertTrue(hv.can_build_swift_app(plan({"Swift": ["Package.swift"]})))
+        self.assertTrue(hv.can_build_swift_app(plan({"Swift, resources or manifests": ["Packages/App/Package.swift"]})))
+
+    def test_another_reason_does_not(self):
         self.assertFalse(hv.can_build_swift_app(plan({"strings": ["Sources/A.swift"]})))
         self.assertFalse(hv.can_build_swift_app(plan({"Swift": ["A.swift"], "Rust FFI": ["x.h"]})))
         self.assertFalse(hv.can_build_swift_app({"needs_build": False, "build": {"Swift": ["A.swift"]}}))
 
 
+class SwapCarries(unittest.TestCase):
+    # 2026-11-28: a Swift PR's look on a fleet Mac (scripts/measure/ui-proof-look.sh) swaps the head's Swift into
+    # NIGHTLY's copy (look --head-app): it carries Swift, manifests, resources and strings, and nothing a helper or the
+    # FFI needs; the rust and web layers go in after it.
+    def test_swift_manifests_and_strings_swap(self):
+        self.assertTrue(hv.swap_carries(plan({"Swift": ["A.swift"], "Swift, resources or manifests": ["Package.swift"],
+                                              "strings": ["L.xcstrings"]})))
+
+    def test_helpers_ffi_or_no_build_do_not(self):
+        self.assertFalse(hv.swap_carries(plan({"Swift": ["A.swift"], hv.HELPERS_REASON: ["cmux-tui/Cargo.lock"]})))
+        self.assertFalse(hv.swap_carries(plan({"Swift": ["A.swift"], "Rust the app links (FFI)": ["x.rs"]})))
+        self.assertFalse(hv.swap_carries({"needs_build": False, "build": {}}))
+
+
 class RecordsABuiltLook(unittest.TestCase):
-    def run_recorded(self, receipt: dict, code: int):
+    def run_recorded(self, receipt: dict, code: int, no_post: bool = False):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
             (out / "receipt.json").write_text(json.dumps(receipt))
-            args = SimpleNamespace(record=True, pr=1, out=d, repo_slug="manaflow-ai/cmux", repo=str(ROOT))
+            args = SimpleNamespace(record=True, pr=1, out=d, repo_slug="manaflow-ai/cmux", repo=str(ROOT),
+                                   no_post=no_post)
             ran = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout="", stderr=""))
             fake_verdict = SimpleNamespace(build_record=lambda *a, **k: {"verdict": "pass"},
                                            summary=lambda r: "", rerun_gate=lambda *a: "gate rerun")
@@ -75,12 +98,20 @@ class RecordsABuiltLook(unittest.TestCase):
                     mock.patch.dict("sys.modules", {"ui_proof_verdict": fake_verdict,
                                                     "proof_record": SimpleNamespace(render=lambda r, s: "x")}):
                 self.assertEqual(hv.command_look_recorded(args), code)
+            if no_post:
+                self.assertEqual((out / "proof-record.md").read_text(), "x")
             return [c for c in ran.call_args_list if c.args and c.args[0][:3] == ["gh", "pr", "comment"]]
 
     def test_a_built_app_look_with_no_hot_layers_posts(self):
         posted = self.run_recorded({"plan": {"head": HEAD, "layers": []}, "errors": [],
                                     "applied": {"app": {"commit": HEAD}}}, hv.EXIT_LOOKED)
         self.assertEqual(len(posted), 1)
+
+    def test_no_post_writes_the_record_and_posts_nothing(self):
+        # A fleet step has no GitHub token: it writes proof-record.md and its caller posts it.
+        posted = self.run_recorded({"plan": {"head": HEAD, "layers": ["rust"]}, "errors": [],
+                                    "applied": {"app": {"commit": HEAD}}}, hv.EXIT_LOOKED, no_post=True)
+        self.assertEqual(posted, [])
 
     def test_a_refused_build_posts_nothing(self):
         posted = self.run_recorded({"plan": {"head": HEAD, "layers": []}, "errors": ["needs a build"]},

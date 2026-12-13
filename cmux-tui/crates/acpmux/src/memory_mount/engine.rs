@@ -57,15 +57,106 @@ pub struct State {
     /// The store's sequence number at the last pass.
     #[serde(default)]
     pub remote_seq: Option<u64>,
+    /// Which `state.log` lines follow this snapshot: those carrying the same epoch.
+    #[serde(default)]
+    pub log_epoch: u64,
 }
 
 impl State {
+    /// `state.json`, then the `state.log` lines written since it.
     pub fn load(state_dir: &Path) -> State {
-        std::fs::read(state_dir.join("state.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        load_with_log(state_dir).0
     }
+
+    fn apply(&mut self, delta: Delta) {
+        for (path, base) in delta.files {
+            match base {
+                Some(base) => self.files.insert(path, base),
+                None => self.files.remove(&path),
+            };
+        }
+        self.last_seq = delta.last_seq;
+        if let Some(refused) = delta.refused {
+            self.refused = refused;
+        }
+        self.last_error = delta.last_error;
+        self.last_ok = delta.last_ok;
+        self.remote_seq = delta.remote_seq;
+    }
+}
+
+/// One saved pass in `state.log`: the files it moved (`None` is gone) and the small fields
+/// whole. A pass that pulls one note appends a line, not the whole `files` map again (two
+/// megabytes on a fleet's private scope, rewritten on every remote change).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Delta {
+    /// The `logEpoch` of the snapshot this line follows; lines of an older one are stale.
+    epoch: u64,
+    #[serde(default)]
+    files: BTreeMap<String, Option<Base>>,
+    last_seq: u64,
+    #[serde(default)]
+    refused: Option<BTreeMap<String, Refused>>,
+    #[serde(default)]
+    last_error: Option<String>,
+    #[serde(default)]
+    last_ok: Option<u64>,
+    #[serde(default)]
+    remote_seq: Option<u64>,
+}
+
+impl Delta {
+    fn between(saved: &State, now: &State) -> Delta {
+        let mut files = BTreeMap::new();
+        for (path, base) in &now.files {
+            if saved.files.get(path) != Some(base) {
+                files.insert(path.clone(), Some(base.clone()));
+            }
+        }
+        for path in saved.files.keys() {
+            if !now.files.contains_key(path) {
+                files.insert(path.clone(), None);
+            }
+        }
+        Delta {
+            epoch: now.log_epoch,
+            files,
+            last_seq: now.last_seq,
+            refused: (saved.refused != now.refused).then(|| now.refused.clone()),
+            last_error: now.last_error.clone(),
+            last_ok: now.last_ok,
+            remote_seq: now.remote_seq,
+        }
+    }
+}
+
+/// The log is folded into a new snapshot once it outgrows this or the snapshot, whichever is
+/// larger: each line stays O(change) and a load reads at most about twice the state.
+const LOG_COMPACT_BYTES: u64 = 1 << 20;
+
+/// The state, the log's length, and whether its tail is torn (a crash mid-append): appending
+/// after a torn line would glue the next line onto it, so the next save compacts.
+fn load_with_log(state_dir: &Path) -> (State, u64, bool) {
+    let mut state: State = std::fs::read(state_dir.join("state.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let Ok(log) = std::fs::read(state_dir.join("state.log")) else {
+        return (state, 0, false);
+    };
+    let mut torn = !log.is_empty() && !log.ends_with(b"\n");
+    for line in log.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        match serde_json::from_slice::<Delta>(line) {
+            Ok(delta) if delta.epoch == state.log_epoch => state.apply(delta),
+            Ok(_) => {}
+            Err(_) => {
+                torn = true;
+                break;
+            }
+        }
+    }
+    (state, log.len() as u64, torn)
 }
 
 /// What a pass did.
@@ -79,8 +170,28 @@ pub struct Report {
     pub refused: Vec<String>,
 }
 
+/// Entries a pull fetches ahead and then applies, saving its place after each window.
+const PULL_WINDOW: usize = 256;
+/// File gets in flight at once while a window is fetched.
+const PULL_FETCHES: usize = 8;
+
+/// How far a pull of more than one window has got: entries applied of the tree's `total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub scope: Scope,
+    pub done: usize,
+    pub total: usize,
+}
+
 pub struct Engine {
     client: Client,
+    /// Called before a pull of more than one window and after each window: a new host's first
+    /// pull of thousands of files ran for minutes with no word until it ended.
+    pub progress: Option<Box<dyn FnMut(Progress) + Send + Sync>>,
+    /// Bytes [`Engine::prefetch`] got for the window being applied (`None`: deleted since).
+    prefetched: HashMap<String, Option<Vec<u8>>>,
+    /// The store answered batch with 404 or 405 (one from before the route): one get per file.
+    no_batch: bool,
     scope: Scope,
     dir: PathBuf,
     state_dir: PathBuf,
@@ -91,6 +202,16 @@ pub struct Engine {
     hashed: HashMap<String, (Stamp, String)>,
     /// The state as `state.json` last held it: a pass that changed nothing writes nothing.
     saved: Option<State>,
+    /// `state.log`'s length; past [`LOG_COMPACT_BYTES`] and the snapshot the next save compacts.
+    log_bytes: u64,
+    /// `state.json`'s length at the last compaction.
+    snapshot_bytes: u64,
+    /// The next save writes a whole snapshot (a torn log tail, a failed append).
+    compact_due: bool,
+    /// Unreferenced bases are listed and removed on a full pass, not on every pull.
+    prune_due: bool,
+    /// Bytes written to `state.json` and `state.log` since start (tests read it).
+    pub state_bytes_written: u64,
     /// Files read and hashed by pushes since start (what the stamp cache saves; tests read it).
     pub hashed_reads: u64,
     /// Whole-folder walks since start: one per full pass, none per [`Engine::pass_changed`]
@@ -165,10 +286,15 @@ impl Engine {
                     return Err(e).context("take the memory sync lock");
                 }
             };
-        let state = State::load(&state_dir);
+        let (state, log_bytes, torn) = load_with_log(&state_dir);
+        let snapshot_bytes =
+            std::fs::metadata(state_dir.join("state.json")).map(|m| m.len()).unwrap_or(0);
         let saved = Some(state.clone());
         Ok(Engine {
             client,
+            progress: None,
+            prefetched: HashMap::new(),
+            no_batch: false,
             scope,
             dir,
             state_dir,
@@ -176,6 +302,11 @@ impl Engine {
             state,
             hashed: HashMap::new(),
             saved,
+            log_bytes,
+            snapshot_bytes,
+            compact_due: torn,
+            prune_due: true,
+            state_bytes_written: 0,
             hashed_reads: 0,
             scans: 0,
             dirty: BTreeSet::new(),
@@ -190,6 +321,7 @@ impl Engine {
     /// Pull, then push every file under the folder; the state is saved either way.
     pub async fn pass(&mut self) -> Result<Report> {
         let mut report = Report::default();
+        self.prune_due = true;
         let result = async {
             self.pull(&mut report).await?;
             self.push(&mut report).await
@@ -228,12 +360,107 @@ impl Engine {
     pub async fn pull(&mut self, report: &mut Report) -> Result<()> {
         let mut tree = self.client.tree(self.scope, self.state.last_seq).await?;
         tree.entries.sort_by_key(|e| e.seq);
-        for entry in &tree.entries {
-            self.apply_remote(entry, report).await?;
+        // A new host's first pull is the whole store: fetched a window at a time with gets in
+        // parallel, its place saved after each window. A file the store will
+        // not serve is passed over, not waited behind: the rest still lands, and the next pass
+        // starts just before the first one that failed (what follows it is skipped as held).
+        let windowed = tree.entries.len() > PULL_WINDOW;
+        let mut failed: Option<(u64, anyhow::Error)> = None;
+        let total = tree.entries.len();
+        let mut applied = 0;
+        if windowed {
+            self.report_progress(applied, total);
+        }
+        for window in tree.entries.chunks(PULL_WINDOW) {
+            self.prefetch(window).await;
+            for entry in window {
+                if let Err(e) = self.apply_remote(entry, report).await {
+                    failed.get_or_insert((entry.seq, e));
+                }
+            }
+            self.prefetched.clear();
+            applied += window.len();
+            if windowed {
+                self.report_progress(applied, total);
+                let mut done = window.last().map_or(0, |e| e.seq);
+                if let Some((seq, _)) = &failed {
+                    done = done.min(seq.saturating_sub(1));
+                }
+                self.state.last_seq = self.state.last_seq.max(done);
+                self.state.remote_seq = Some(tree.seq);
+                self.save_if_changed()?;
+            }
+        }
+        self.state.remote_seq = Some(tree.seq);
+        if let Some((seq, e)) = failed {
+            self.state.last_seq = self.state.last_seq.max(seq.saturating_sub(1));
+            return Err(e);
         }
         self.state.last_seq = self.state.last_seq.max(tree.seq);
-        self.state.remote_seq = Some(tree.seq);
         Ok(())
+    }
+
+    fn report_progress(&mut self, done: usize, total: usize) {
+        let scope = self.scope;
+        if let Some(progress) = self.progress.as_mut() {
+            progress(Progress { scope, done, total });
+        }
+    }
+
+    /// Get the bytes a window's entries need: in batch calls, or [`PULL_FETCHES`] gets at a time
+    /// where the store has no batch route or would not answer one; one get after another left a
+    /// newly joined host hours behind. A path that still fails is left out, and
+    /// [`Engine::apply_remote`] gets it itself.
+    async fn prefetch(&mut self, window: &[Entry]) {
+        use futures::StreamExt;
+        let mut paths = Vec::new();
+        for e in window {
+            if e.deleted || !safe_rel(&e.path) || skipped_name(&e.path) {
+                continue;
+            }
+            if self.state.files.get(&e.path).is_some_and(|b| b.version >= e.version) {
+                continue;
+            }
+            let local = self.read_local(&e.path).ok().flatten();
+            if local.as_deref().map(sha256_hex).as_deref() == Some(e.sha256.as_str()) {
+                continue;
+            }
+            paths.push(e.path.clone());
+        }
+        if paths.is_empty() {
+            return;
+        }
+        if !self.no_batch {
+            match self.client.batch(self.scope, &paths).await {
+                Ok(Some(got)) => {
+                    for (path, bytes) in got.files {
+                        self.prefetched.insert(path, Some(bytes));
+                    }
+                    for path in got.missing {
+                        self.prefetched.insert(path, None);
+                    }
+                    paths.retain(|p| !self.prefetched.contains_key(p));
+                }
+                Ok(None) => self.no_batch = true,
+                // A batch the store would not answer: the same paths one get each, so one bad
+                // file is passed over and the rest still land.
+                Err(_) => {}
+            }
+        }
+        let (client, scope) = (&self.client, self.scope);
+        let got: Vec<(String, Result<Option<Vec<u8>>>)> = futures::stream::iter(paths)
+            .map(|path| async move {
+                let got = client.get_retrying(scope, &path).await;
+                (path, got)
+            })
+            .buffer_unordered(PULL_FETCHES)
+            .collect()
+            .await;
+        for (path, got) in got {
+            if let Ok(bytes) = got {
+                self.prefetched.insert(path, bytes);
+            }
+        }
     }
 
     /// One remote entry: written here when the local file still matches its base (or is the
@@ -266,7 +493,11 @@ impl Engine {
             self.record(&e.path, e.version, &bytes);
             return Ok(());
         }
-        let Some(theirs) = self.client.get(self.scope, &e.path).await? else {
+        let fetched = match self.prefetched.remove(&e.path) {
+            Some(bytes) => bytes,
+            None => self.client.get_retrying(self.scope, &e.path).await?,
+        };
+        let Some(theirs) = fetched else {
             return Ok(()); // deleted since; the next pull sees the tombstone
         };
         let Some(ours) = local.filter(|_| !unchanged) else {
@@ -299,6 +530,14 @@ impl Engine {
                     self.record(rel, their_version, theirs);
                     self.dirty.insert(rel.to_owned());
                     report.merged.push(rel.to_owned());
+                }
+            }
+            Merged::Conflict if merge::generated_index(rel) => {
+                // MEMORY.md and INDEX-all.md are regenerated from the notes on every host: a copy of
+                // ours beside it is only a new file to push, archive and pull everywhere (875 of them
+                // piled up in archive/ on one Mac). Theirs takes the name; the regenerate rebuilds it.
+                if self.write_local(rel, theirs, Some(&ours_sha))? {
+                    self.record(rel, their_version, theirs);
                 }
             }
             Merged::Conflict => {
@@ -532,15 +771,43 @@ impl Engine {
         }
     }
 
-    pub fn save(&self) -> Result<()> {
+    /// Write the whole state as a new snapshot and start an empty log after it.
+    pub fn save(&mut self) -> Result<()> {
+        self.state.log_epoch += 1;
         let bytes = serde_json::to_vec(&self.state)?;
         write_atomic(&self.state_dir.join("state.json"), &bytes)
-            .context("save the memory sync state")
+            .context("save the memory sync state")?;
+        // The old log's lines carry the old epoch, so a crash before this leaves them ignored.
+        write_atomic(&self.state_dir.join("state.log"), b"")
+            .context("reset the memory sync log")?;
+        self.state_bytes_written += bytes.len() as u64;
+        self.snapshot_bytes = bytes.len() as u64;
+        self.log_bytes = 0;
+        self.compact_due = false;
+        self.saved = Some(self.state.clone());
+        Ok(())
     }
 
-    /// Save (and prune the bases) only when the pass changed the state; `last_ok` alone is
-    /// written at most once a minute. A pass per remote change on a folder of thousands of
-    /// files otherwise rewrote a megabyte of JSON and listed every base, each time.
+    /// Append what moved since the last save as one `state.log` line.
+    fn append(&mut self, saved: &State) -> std::io::Result<Delta> {
+        use std::io::Write as _;
+        let delta = Delta::between(saved, &self.state);
+        let mut line = serde_json::to_vec(&delta)?;
+        line.push(b'\n');
+        let mut log = crate::home_fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.state_dir.join("state.log"))?;
+        log.write_all(&line)?;
+        self.log_bytes += line.len() as u64;
+        self.state_bytes_written += line.len() as u64;
+        Ok(delta)
+    }
+
+    /// Save only when the pass changed the state (`last_ok` alone at most once a minute), as a
+    /// log line of what moved; a snapshot only once the log outgrows it. Bases are pruned on a
+    /// full pass or a snapshot. A pull per remote change on a folder of thousands of files
+    /// otherwise rewrote two megabytes of JSON and listed every base, about once a second.
     fn save_if_changed(&mut self) -> Result<()> {
         let (files_moved, changed) = match &self.saved {
             None => (true, true),
@@ -557,12 +824,32 @@ impl Engine {
                 (files_moved, changed)
             }
         };
-        if files_moved {
-            self.prune_bases();
+        if !changed {
+            return Ok(());
         }
-        if changed {
+        let compact = self.compact_due
+            || self.log_bytes > LOG_COMPACT_BYTES.max(self.snapshot_bytes)
+            || self.saved.is_none();
+        if compact {
             self.save()?;
-            self.saved = Some(self.state.clone());
+        } else if let Some(mut saved) = self.saved.take() {
+            match self.append(&saved) {
+                Ok(delta) => {
+                    saved.apply(delta);
+                    self.saved = Some(saved);
+                }
+                Err(e) => {
+                    self.saved = Some(saved);
+                    // fleet-only-ok: log compaction of acpmux's own state file after a failed append, not context compaction; every user's daemon needs it
+                    self.compact_due = true;
+                    tracing::warn!("append the memory sync log: {e}; writing a snapshot");
+                    self.save()?;
+                }
+            }
+        }
+        if files_moved && (self.prune_due || compact) {
+            self.prune_bases();
+            self.prune_due = false;
         }
         Ok(())
     }

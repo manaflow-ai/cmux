@@ -130,6 +130,7 @@ fn request(origin: &str, cache: &std::path::Path, op: Op) -> Request {
         app_version: None,
         local_only: false,
         max_bytes: None,
+        answer_within_ms: None,
     }
 }
 
@@ -157,7 +158,7 @@ fn an_empty_spooled_read_keeps_the_json_contract_and_output_errors_propagate() {
         status: 200,
         code: None,
         body: json!({ "path": "/empty", "size": 0 }),
-        file: Some(Spool::Bytes(tempfile::tempfile().unwrap())),
+        file: Some(Spool::Bytes(private_spool().unwrap())),
     };
     assert_eq!(
         wire_body(Route::Direct, &mut answer),
@@ -781,16 +782,14 @@ fn a_large_read_spools_to_disk_and_streams_the_existing_wire_format() {
     };
     let (route, mut answer) = go(&request, T0);
     assert_eq!((route, answer.status), (Route::Direct, 200));
-    let Some(Spool::Bytes(stored)) = answer.file.as_ref() else {
-        panic!("read bytes stay on disk until stdout consumes them");
+    let Some(Spool::Bytes(stored)) = answer.file.as_mut() else {
+        panic!("read bytes stay spooled until stdout consumes them");
     };
-    assert_eq!(stored.metadata().unwrap().len(), size as u64);
-    assert_eq!(
-        stored.metadata().unwrap().nlink(),
-        0,
-        "no named temporary file survives cancellation or process exit"
-    );
-    assert_eq!(stored.metadata().unwrap().mode() & 0o777, 0o600);
+    assert!(stored.is_rolled(), "a read past the in-memory bound moves to a temporary file");
+    let meta = stored.disk_file().unwrap().metadata().unwrap();
+    assert_eq!(meta.nlink(), 0, "no named temporary file survives cancellation or process exit");
+    assert_eq!(meta.mode() & 0o777, 0o600);
+    assert_eq!(stored.seek(SeekFrom::End(0)).unwrap(), size as u64);
     assert!(answer.body.get("dataBase64").is_none(), "metadata carries no file-sized string");
     assert_eq!(count(&seen, Seen::is_exec_await), 4, "four bounded ranged reads");
 
@@ -1155,14 +1154,14 @@ fn a_listing_exactly_at_max_bytes_is_whole_and_one_byte_under_is_refused() {
         path: Some(root.display().to_string()),
         ..request(&origin, &dir.path().join("cache"), Op::Dir)
     };
-    let size = |answer: &Answer| match answer.file.as_ref() {
-        Some(Spool::Json(file)) => file.metadata().unwrap().len(),
+    let size = |answer: &mut Answer| match answer.file.as_mut() {
+        Some(Spool::Json(file)) => file.seek(std::io::SeekFrom::End(0)).unwrap(),
         other => panic!("no listing: {other:?}"),
     };
-    let (_, whole) = go(&base, T0);
-    let exact = size(&whole);
-    let (_, at) = go(&Request { max_bytes: Some(exact), ..base.clone() }, T0);
-    assert_eq!((at.status, size(&at)), (200, exact), "exactly the limit is whole");
+    let (_, mut whole) = go(&base, T0);
+    let exact = size(&mut whole);
+    let (_, mut at) = go(&Request { max_bytes: Some(exact), ..base.clone() }, T0);
+    assert_eq!((at.status, size(&mut at)), (200, exact), "exactly the limit is whole");
     let (_, under) = go(&Request { max_bytes: Some(exact - 1), ..base.clone() }, T0);
     assert_eq!(under.code.as_deref(), Some("too_large"));
     let (_, tiny) = go(&Request { max_bytes: Some(13), ..base }, T0);
@@ -1340,7 +1339,7 @@ fn a_paused_machine_is_resumed_and_the_read_and_the_send_then_answer() {
         let started = std::time::Instant::now();
         let (route, answer) =
             runtime.block_on(perform_with(&client(), &req, || T0, policy, &move |step| {
-                log.lock().unwrap().push(step.to_owned())
+                log.lock().unwrap().push(step.to_owned());
             }));
         assert_eq!((route, answer.status), (Route::Proxy, 200), "{op:?}: {answer:?}");
         assert!(started.elapsed() < std::time::Duration::from_secs(20));
@@ -1370,4 +1369,109 @@ fn a_machine_that_stays_paused_ends_as_the_refusal_after_the_budget() {
     };
     let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
     assert_eq!(answer.status, 409);
+}
+
+/// A machine still waking when the caller's wait ends: the platform's exec route holds the ask
+/// for the wake, then refuses "not running". The resume and its asks again stop when the next ask
+/// could not answer inside `answer_within_ms`, so the app gets that refusal (which its callers
+/// resume on) before its own bound, never "cmux did not answer" ("Couldn't reach cmux Cloud",
+/// `chat.settings_refused`, hq#39915).
+#[test]
+fn a_machine_still_waking_answers_its_refusal_inside_the_callers_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, seen) = fake(|s| {
+        if s.line.contains("/resume ") {
+            return (200, json!({"id": VM, "status": "starting"}).to_string());
+        }
+        // The route's wake hold.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        (
+            409,
+            json!({"ok": false, "error": {"code": "vm_not_running",
+                "message": "the machine is not running; start it first"}})
+            .to_string(),
+        )
+    });
+    let req = Request {
+        route: RouteChoice::Proxy,
+        command: Some("echo hi".into()),
+        answer_within_ms: Some(1_000),
+        ..request(&origin, dir.path(), Op::Exec)
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let policy = Resume {
+        budget: std::time::Duration::from_secs(150),
+        poll: std::time::Duration::from_millis(100),
+    };
+    let started = std::time::Instant::now();
+    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
+    assert_eq!(answer.status, 409, "{answer:?}");
+    assert!(machine_asleep(&answer), "the machine's own refusal: {answer:?}");
+    // Well inside the app's own bound past `answer_within_ms` (its 30 s margin; 2 s here).
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.iter().filter(|s| s.line.contains("/resume ")).count(), 1);
+    // The first ask (300 ms), one more that fits (100 ms + 300 ms), none that would end past 1 s.
+    assert_eq!(seen.iter().filter(|s| !s.line.contains("/resume ")).count(), 2);
+}
+
+/// With room in the caller's wait, a paused machine is still woken and the exec answers.
+#[test]
+fn a_machine_that_wakes_inside_the_callers_wait_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&asks);
+    let (origin, _seen) = fake(move |s| {
+        if s.line.contains("/resume ") {
+            return (200, json!({"id": VM, "status": "starting"}).to_string());
+        }
+        if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 {
+            return proxy_reply();
+        }
+        (409, json!({"error": {"code": "vm_not_running", "message": "start it first"}}).to_string())
+    });
+    let req = Request {
+        route: RouteChoice::Proxy,
+        command: Some("echo hi".into()),
+        answer_within_ms: Some(10_000),
+        ..request(&origin, dir.path(), Op::Exec)
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let policy = Resume {
+        budget: std::time::Duration::from_secs(150),
+        poll: std::time::Duration::from_millis(20),
+    };
+    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
+    assert_eq!(answer.status, 200, "{answer:?}");
+}
+
+#[test]
+fn a_small_spool_stays_in_memory_and_a_large_one_is_an_unnamed_private_file() {
+    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+    use std::os::unix::fs::MetadataExt as _;
+    let mut small = private_spool().unwrap();
+    small.write_all(&[7; 64 * 1024]).unwrap();
+    assert!(!small.is_rolled(), "a 64 KiB read makes no temporary file");
+    small.set_len(10).unwrap();
+    small.rewind().unwrap();
+    let mut back = Vec::new();
+    small.read_to_end(&mut back).unwrap();
+    assert_eq!(back, vec![7; 10]);
+
+    let mut large = private_spool().unwrap();
+    large.write_all(b"head").unwrap();
+    large.write_all(&vec![7; SPOOL_IN_MEMORY]).unwrap();
+    assert!(large.is_rolled());
+    let meta = large.disk_file().unwrap().metadata().unwrap();
+    assert_eq!(meta.len(), SPOOL_IN_MEMORY as u64 + 4);
+    assert_eq!(meta.nlink(), 0, "no named temporary file survives cancellation or process exit");
+    assert_eq!(meta.mode() & 0o777, 0o600);
+    large.seek(SeekFrom::Start(0)).unwrap();
+    let mut head = [0; 4];
+    large.read_exact(&mut head).unwrap();
+    assert_eq!(&head, b"head", "what was in memory moved with it");
+
+    let mut disk = SpoolFile::new(0).unwrap();
+    assert!(disk.is_rolled(), "a bound of 0 always spools to disk");
+    disk.write_all(b"x").unwrap();
 }

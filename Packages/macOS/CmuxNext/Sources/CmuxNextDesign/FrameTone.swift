@@ -4,7 +4,7 @@ import Foundation
 /// The two-tone frame and the gooey tab's states as one material: the content card's surface, and the theme's ink
 /// washed over it at the design system's ladder shares (hq `docs/design/design-system-decisions.md`, Fills: frame 4,
 /// hover 8, selected 12, every state the share of ink in the result). Leo, 2026-11-23: "proper contrast that is only
-/// as contrasty as necessary and probably not much more to not fuck up themes and bgs, and then simply properly
+/// as contrasty as necessary and probably not much more to not mess up themes and bgs, and then simply properly
 /// unifying the transparency and/or translucency and/or highlighting of the gooey things so that it all looks
 /// consistent and good".
 ///
@@ -20,8 +20,6 @@ public nonisolated struct FrameTone {
     public nonisolated init() {}
     /// The ink ladder's frame rung: the least share.
     public static let frameRung = 0.04
-    /// The hover rung (and a multi-selected tab's).
-    public static let hoverRung = 0.08
     /// The selected rung: the most a frame takes. A press takes it too (Leo, 2026-10-18: no brighter press tone that
     /// flashes on a click).
     public static let selectedRung = 0.12

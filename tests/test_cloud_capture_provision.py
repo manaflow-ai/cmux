@@ -242,6 +242,44 @@ class Provision(unittest.TestCase):
         self.assertEqual(open_sealed(bundle["secrets"]["CMUX_DOGFOOD_STACK_PASSWORD"], pk, sk), PASSWORD)
 
     @unittest.skipIf(SODIUM is None, "needs the system libsodium")
+    def test_the_accounts_probe_target_has_its_own_production_account_sealed_to_the_journey_environment(self):
+        # accounts-nightly-probe.yml (cmux-next-cloud-journey) reads CMUX_ACCOUNTS_PROBE_STACK_* and refused every run
+        # with "dedicated CMUX_ACCOUNTS_PROBE_* workflow secrets are required": nothing provisioned the pair. Its flow
+        # cmux-sign-in signs the account out, so it is never the journey's account, and it joins no team.
+        journey = provision.TARGETS["journey-production"]
+        fake = FakeStack([{"id": "user-1", "primary_email": journey.email, "password": "journey-password",
+                           "client_read_only_metadata": {"cmuxVmPlan": "pro"}}])
+        key, pk, sk = keypair()
+        target = provision.TARGETS["accounts-probe"]
+        self.assertEqual(target.project, provision.PRODUCTION_PROJECT_ID)  # the probe signs in to cloud-api.cmux.dev
+        self.assertIsNone(target.team_id)
+        self.assertEqual((target.key_id, target.key), (journey.key_id, journey.key))  # the same environment's key
+        self.assertNotIn(target.email, [t.email for n, t in provision.TARGETS.items() if n != "accounts-probe"])
+        prod = provision.Stack(provision.PRODUCTION_PROJECT_ID, "server-key", "client-key", transport=fake,
+                               expected_project=provision.PRODUCTION_PROJECT_ID)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bundle.json"
+            action = provision.provision(prod, out, log=lambda _: None, lib=SODIUM, key_id="42", key=key,
+                                         make_password=lambda: PASSWORD, target=target)
+            bundle = json.loads(out.read_text())
+        self.assertEqual(action, "created")
+        self.assertEqual(fake.users["user-1"]["password"], "journey-password")  # the journey's account is untouched
+        self.assertFalse([r for r in fake.requests if r[1].startswith("/team-memberships")])
+        created = [r for r in fake.requests if r[0] == "POST" and r[1] == "/users"]
+        self.assertEqual(created[0][3]["primary_email"], "cmux-cloud-capture-accounts-probe@manaflow.dev")
+        self.assertEqual((bundle["repo"], bundle["environment"]), ("manaflow-ai/cmux", "cmux-next-cloud-journey"))
+        self.assertEqual(sorted(bundle["secrets"]),
+                         ["CMUX_ACCOUNTS_PROBE_STACK_EMAIL", "CMUX_ACCOUNTS_PROBE_STACK_PASSWORD"])
+        self.assertEqual(open_sealed(bundle["secrets"]["CMUX_ACCOUNTS_PROBE_STACK_PASSWORD"], pk, sk), PASSWORD)
+
+    def test_the_accounts_probe_reads_the_names_the_accounts_probe_target_seals(self):
+        target = provision.TARGETS["accounts-probe"]
+        probe = (ROOT / ".github" / "workflows" / "accounts-nightly-probe.yml").read_text()
+        self.assertIn(f"  name: {target.environment}\n", probe)
+        for name in (target.email_secret, target.password_secret):
+            self.assertIn(f"secrets.{name}", probe)
+
+    @unittest.skipIf(SODIUM is None, "needs the system libsodium")
     def test_the_production_team_target_has_its_own_account_sealed_beside_the_probes(self):
         # cmuxterm-hq's cloud-chat-replies-production-team row (cmuxterm-hq#8541): a second production account that
         # joins a shared team. The hourly probe's account must stay in no shared team, so it is never this one.
@@ -327,20 +365,11 @@ class Provision(unittest.TestCase):
             if production:
                 self.assertIn(f"inputs.target != '{name}'", grant)
 
-    def test_preclaim_signs_in_with_the_staging_pair_and_keeps_production_names(self):
+    def test_the_journey_targets_keep_their_environments(self):
         # cmux-next-cloud-journey's CMUX_DOGFOOD_STACK_* is the production account, which staging refuses
         # (EMAIL_PASSWORD_MISMATCH); cmux-next-vm-image-dev's is the journey target's staging account (TARGETS above).
         self.assertEqual(provision.TARGETS["journey"].environment, "cmux-next-vm-image-dev")
         self.assertEqual(provision.TARGETS["journey-production"].environment, "cmux-next-cloud-journey")
-        text = (ROOT / ".github" / "workflows" / "cloud-journey-prod.yml").read_text()
-        job = text.split("\n  preclaim:\n", 1)[1]
-        self.assertIn("      name: cmux-next-vm-image-dev\n", job.split("    steps:", 1)[0])
-        preclaim = job.split("- name: Staging preclaim login burst", 1)[1].split("- name: Upload staging preclaim evidence", 1)[0]
-        self.assertIn("CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}", preclaim)
-        self.assertIn("CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}", preclaim)
-        production = text.split("- name: Cloud journey (prod,", 1)[1].split("- name: ", 1)[0]
-        self.assertIn("CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}", production)
-        self.assertIn("name: cmux-next-cloud-journey", text.split("\n  preclaim:\n", 1)[0])
 
     def test_the_platform_targets_seal_to_cmux_platform_repository_secrets_with_their_own_accounts(self):
         key, pk, sk = keypair()
@@ -817,6 +846,44 @@ class GrantOnly(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(provision.main(["--grant-only", ""]), 1)
         rotate.assert_not_called()
+
+
+class IdOnly(unittest.TestCase):
+    TARGET = provision.TARGETS["production"]
+
+    def test_it_prints_the_id_with_reads_only(self):
+        fake = FakeStack([{"id": "u7", "primary_email": self.TARGET.email, "password": "kept",
+                           "client_read_only_metadata": {}}])
+        logs = []
+        self.assertEqual(provision.id_only(prod_stack(fake), self.TARGET, log=logs.append), "u7")
+        self.assertIn(f"hub owner id {provision.PRODUCTION_PROJECT_ID}:u7", logs[0])
+        self.assertEqual({r[0] for r in fake.requests}, {"GET"})
+
+    def test_a_missing_account_is_never_created(self):
+        fake = FakeStack()
+        with self.assertRaisesRegex(provision.ProvisionError, "never creates"):
+            provision.id_only(prod_stack(fake), self.TARGET, log=lambda _: None)
+        self.assertEqual({r[0] for r in fake.requests}, {"GET"})
+
+    def test_main_runs_id_only_without_rotating(self):
+        env = {"NEXT_PUBLIC_STACK_PROJECT_ID": provision.PRODUCTION_PROJECT_ID, "STACK_SECRET_SERVER_KEY": "k",
+               "NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY": "c"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(provision, "id_only") as read, \
+                mock.patch.object(provision, "provision") as rotate, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(provision.main(["--target", "production", "--id-only"]), 0)
+        rotate.assert_not_called()
+        self.assertIs(read.call_args.args[1], self.TARGET)
+
+    def test_the_workflow_step_reads_only_and_every_writing_step_skips_it(self):
+        text = (ROOT / ".github" / "workflows" / "cloud-capture-provision.yml").read_text()
+        self.assertIn("id_only:", text.split("permissions:", 1)[0])
+        step = text.split("- name: Print the account's Stack user id only", 1)[1].split("- name:", 1)[0]
+        self.assertIn('--target "$TARGET" --id-only', step)
+        for name in ("Provision and seal", "Upload the sealed bundle (ciphertext only)", "libsodium",
+                     "Grant the operator plan only", "Join the company team only",
+                     "Set the journey account's plan only", "Make the probe teams only"):
+            guard = text.split(f"- name: {name}", 1)[1].split("\n", 2)[1]
+            self.assertIn("!inputs.id_only", guard, name)
 
 
 class PlanOnly(unittest.TestCase):

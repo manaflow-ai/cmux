@@ -1,9 +1,9 @@
 // cmux-web-test-timeout: 300
 // l10n-allow-file: test fixture prompts, replies and asks, not shipped UI.
 // A turn's end moves nothing that was already on screen, in a real scroller. Leo, 2026-11-22, with a
-// recording of his own chat: "IT FUCKING JUMPS ... WHEN A TURN BY AN AGENT END / STOP ADDING FUCKING
-// DINGLEBERRIES OF TOOL CALLS AND BULLSHIT THAT SHIFTS POORLY. IF IT NEEDS TO SHIFT, IT SHIFTS
-// MOTHERFUCKING GRACEFULLY."
+// recording of his own chat: "IT JUMPS ... When a turn by an agent end / STOP ADDING
+// dingleberries of tool calls and nonsense that shifts poorly. If it needs to shift, it shifts
+// GRACEFULLY."
 //
 // The rows only an ended turn used to draw -- its walkthrough, its tagged next-step card, its cut-off
 // ask card -- were appended when `turn_result` arrived, at their full measured height. `shapeTurn`

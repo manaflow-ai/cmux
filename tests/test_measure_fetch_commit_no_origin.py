@@ -10,6 +10,13 @@ the same command. Branch fetches (a literal branch name, a refspec, a $base) are
 import pathlib
 import re
 import unittest
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # `fetch ... origin X` where X is a 40-hex literal or a quoted variable that is not a base branch.
@@ -24,9 +31,11 @@ def logical_lines(text):
     i = 0
     while i < len(lines):
         start, line = i, lines[i]
-        while line.endswith("\\") and i + 1 < len(lines):
+        # A command continues past a trailing backslash, and past a trailing `||`, `&&` or `|` (cu-pointer-stays.sh puts
+        # its public-repository fallback on the line after `... origin "$engine_ref" 2>/dev/null ||`).
+        while i + 1 < len(lines) and (line.endswith("\\") or re.search(r"(\|\||&&|\|)\s*$", line)):
             i += 1
-            line = line[:-1] + lines[i]
+            line = (line[:-1] if line.endswith("\\") else line + " ") + lines[i]
         yield start + 1, line
         i += 1
 
@@ -54,6 +63,12 @@ class MeasureFetchCommitNoOrigin(unittest.TestCase):
         self.assertTrue(COMMIT_FROM_ORIGIN.search("git fetch --no-tags --depth=1 origin " + "a" * 40))
         self.assertFalse(COMMIT_FROM_ORIGIN.search('git fetch -q origin "${base#origin/}"'))
         self.assertFalse(COMMIT_FROM_ORIGIN.search("git fetch -q origin feat-cmux-next main"))
+
+    def test_a_fallback_after_a_trailing_or_counts(self):
+        text = 'git fetch -q origin "$sha" 2>/dev/null ||\n  git fetch -q https://github.com/manaflow-ai/cmux.git "$sha"\n'
+        joined = [line for _, line in logical_lines(text) if line.strip()]
+        self.assertEqual(len(joined), 1)
+        self.assertTrue(FALLBACK.search(joined[0]))
 
 
 if __name__ == "__main__":

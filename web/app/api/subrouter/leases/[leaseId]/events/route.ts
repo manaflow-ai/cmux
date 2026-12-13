@@ -1,7 +1,7 @@
-import { readBoundedJsonRecord } from "../../../../../../services/subrouter/boundedJson";
-import { resolveSubrouterRequestContext } from "../../../../../../services/subrouter/requestContext";
-import { subrouterErrorResponse } from "../../../../../../services/subrouter/routeHelpers";
-import type { SubrouterCredentialLeaseOutcome } from "../../../../../../services/subrouter/types";
+import { readBoundedJsonRecord } from "../../../../../../services/modelPool/boundedJson";
+import { resolveModelPoolRequestContext } from "../../../../../../services/modelPool/requestContext";
+import { modelPoolErrorResponse } from "../../../../../../services/modelPool/routeHelpers";
+import type { ModelPoolCredentialLeaseOutcome } from "../../../../../../services/modelPool/types";
 import { jsonResponse } from "../../../../../../services/vms/routeHelpers";
 
 
@@ -9,7 +9,7 @@ type RouteContext = {
   readonly params: Promise<{ readonly leaseId: string }>;
 };
 
-const outcomes = new Set<SubrouterCredentialLeaseOutcome>([
+const outcomes = new Set<ModelPoolCredentialLeaseOutcome>([
   "success",
   "unauthorized",
   "rate_limited",
@@ -27,7 +27,7 @@ export async function POST(
     return jsonResponse({ error: "invalid_request" }, 400);
   }
 
-  const resolved = await resolveSubrouterRequestContext(request);
+  const resolved = await resolveModelPoolRequestContext(request);
   if (!resolved.ok) return resolved.response;
   const context = resolved.value;
 
@@ -36,7 +36,7 @@ export async function POST(
     return jsonResponse({ error: "invalid_request" }, parsed.status);
   }
   const body = parsed.value;
-  if (!outcomes.has(body.outcome as SubrouterCredentialLeaseOutcome)) {
+  if (!outcomes.has(body.outcome as ModelPoolCredentialLeaseOutcome)) {
     return jsonResponse({ error: "invalid_request" }, 400);
   }
   const statusCode = body.statusCode;
@@ -59,12 +59,12 @@ export async function POST(
       tenant.tenantKey,
       leaseId,
       {
-        outcome: body.outcome as SubrouterCredentialLeaseOutcome,
+        outcome: body.outcome as ModelPoolCredentialLeaseOutcome,
         ...(typeof statusCode === "number" ? { statusCode } : {}),
       },
     );
     return jsonResponse(result);
   } catch (error) {
-    return subrouterErrorResponse(error);
+    return modelPoolErrorResponse(error);
   }
 }

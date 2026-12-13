@@ -228,7 +228,7 @@ fn own_network(peer: &Peer) -> tokio::sync::watch::Sender<u64> {
     changes
 }
 
-/// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+/// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 /// faster". A Wi-Fi switch, a VPN or an address change leaves an ssh link riding a route that is
 /// gone. It used to wait out the silence budget (measured 7.0 s from the change to the first
 /// answer); now it pings at once and redials when nothing answers within `NETWORK_PROBE`.
@@ -617,7 +617,7 @@ async fn wake_on_a_dead_link(before: Duration, slow: bool) -> (Duration, String)
     if slow {
         // A short probe once dropped a link that reopened at once: the peer proved slow.
         peer.with_silence(|b| {
-            b.probe_dropped();
+            b.probe_dropped(0);
             b.opened(tokio::time::Instant::now());
         });
     }
@@ -737,6 +737,12 @@ where
     {
         let timings = &mut Arc::get_mut(&mut peer).expect("only this test holds it").timings;
         timings.ping_every = ping_every;
+        // Its budget is three pings, as these tests are timed: the default became four (2 s at
+        // 500 ms, #54786), which put a 200 ms link's budget past the backlog's start.
+        timings.ping_misses = 3;
+        // Three misses, as these tests' budgets were written against: the default (4 since
+        // #54786) would make each budget a third longer.
+        timings.ping_misses = 3;
         timings.handshake = Duration::from_secs(3_600);
     }
     peer.set_serving(Some(crate::peer_paths::Via::Url));

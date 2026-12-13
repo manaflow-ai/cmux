@@ -29,8 +29,8 @@ export type PaneChat = { handshaken: boolean; newSession: boolean };
 /// other chat by its session arriving in the snapshot (`showsLocationRow` then reads its turns).
 /// Before that the pane may be an existing chat being restored or opened, its agent service still
 /// starting: its snapshot is empty and looks like a new chat's.
-/// Leo (2026-10-30): "WHEN I OPEN UP A FUCKING EXISTING TAB I SHOULDN'T FUCKING SEE CHOOSE PROJECT
-/// CHOOSE ENVIRONMENT AT THE TOP OF THE FFUCKING COMPOSER".
+/// Leo (2026-10-30): "When I open up a existing tab I shouldn't see choose project
+/// choose environment at the top of the composer".
 export function paneKnowsNewChat(
   pane: PaneChat,
   state: Pick<AcpmuxSnapshot, "sessionId"> & Partial<Pick<AcpmuxSnapshot, "switching">>,
@@ -61,11 +61,17 @@ export function showsLocationRow(state: LocationState, known = true): boolean {
 /// (Lucas, 2026-11-12: "its completely detached"), and the part's arrival moves the rows anyway.
 export type StripSlot = { session?: string };
 
+///
+/// `restored`: the relaunch copy drew this chat's composer with the slot (chatSnapshot/restoredDraft.ts
+/// `restoredStripSlot`). The live composer takes it as if it had seen the strip itself, so it comes up
+/// as tall as the copy and the swap moves nothing. Only the restored chat's copy says so: a chat
+/// reopened from the list still never inherits a slot.
 export function stripSlot(
   slot: StripSlot,
-  now: { visible: boolean; session?: string; queued: boolean; stackAbove: boolean },
+  now: { visible: boolean; session?: string; queued: boolean; stackAbove: boolean; restored?: boolean },
 ): { slot: StripSlot; keep: boolean } {
   if (now.visible && now.session !== undefined) return { slot: { session: now.session }, keep: false };
+  if (now.restored && slot.session === undefined && now.session !== undefined) slot = { session: now.session };
   const held = !now.stackAbove && now.session !== undefined && slot.session === now.session;
   if (!held) return { slot: {}, keep: false };
   return { slot, keep: !now.visible && !now.queued };

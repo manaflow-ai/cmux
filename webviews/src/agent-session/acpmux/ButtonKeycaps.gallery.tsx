@@ -33,9 +33,12 @@ const REBOUND: ShortcutLabels = {
 const PALETTES: Record<Palette, React.CSSProperties> = {
   light: {
     "--agent-text": "#1d1d1f",
-    "--agent-muted": "rgba(29, 29, 31, 0.6)",
+    // 0.64 is the lightest secondary ink that holds 4.5:1 on white (0.6 read 4.41).
+    "--agent-muted": "rgba(29, 29, 31, 0.64)",
     "--agent-soft": "rgba(29, 29, 31, 0.35)",
-    "--acpmux-composer-dim": "rgba(29, 29, 31, 0.6)",
+    "--acpmux-composer-dim": "rgba(29, 29, 31, 0.64)",
+    // The cards mix their fill from the page; pin it to this palette, not the gallery scheme's.
+    "--agent-page-bg": "#ffffff",
     colorScheme: "light",
     background: "#ffffff",
     color: "#1d1d1f",
@@ -45,6 +48,7 @@ const PALETTES: Record<Palette, React.CSSProperties> = {
     "--agent-muted": "rgba(242, 242, 242, 0.62)",
     "--agent-soft": "rgba(242, 242, 242, 0.35)",
     "--acpmux-composer-dim": "rgba(242, 242, 242, 0.62)",
+    "--agent-page-bg": "#1e1e22",
     colorScheme: "dark",
     background: "#1e1e22",
     color: "#f2f2f2",

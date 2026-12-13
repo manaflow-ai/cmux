@@ -16,8 +16,12 @@ pub(crate) struct Authority {
 
 impl Authority {
     pub(super) fn current(legacy: PathBuf) -> Result<Self> {
+        #[cfg(test)]
+        let account = crate::config::test_home().to_path_buf();
+        #[cfg(not(test))]
+        let account = account_home()?;
         Ok(Self {
-            root: crate::config::resolve_supervised_home(&account_home()?).join("machine-consent"),
+            root: crate::config::resolve_supervised_home(&account).join("machine-consent"),
             legacy,
         })
     }
@@ -103,13 +107,10 @@ impl Authority {
 
     /// Whether the marker says only sign-in joins made it.
     fn marker_by_sign_in(&self) -> bool {
-        crate::config::private_state_file(&self.root.join("enrolled.json"))
-            .ok()
-            .and_then(|file| serde_json::from_reader::<_, Value>(file).ok())
-            .is_some_and(|marker| {
-                marker.get("by").and_then(Value::as_str)
-                    == Some(crate::machine_record::JOINED_BY_SIGN_IN)
-            })
+        read_json::<Value>(&self.root.join("enrolled.json")).is_some_and(|marker| {
+            marker.get("by").and_then(Value::as_str)
+                == Some(crate::machine_record::JOINED_BY_SIGN_IN)
+        })
     }
 
     /// Whether the account's consent requirement comes only from joins signing in made, and the
@@ -133,10 +134,7 @@ impl Authority {
             Ok(true) => {}
             Err(_) => return true,
         }
-        let Some(consent) = crate::config::private_state_file(&path)
-            .ok()
-            .and_then(|file| serde_json::from_reader::<_, Consent>(file).ok())
-        else {
+        let Some(consent) = read_json::<Consent>(&path) else {
             return true;
         };
         let legacy = consent.control_source.is_none() && consent.screen_source.is_none();
@@ -164,8 +162,8 @@ impl Authority {
     }
 
     fn validate_marker(&self) -> Result<()> {
-        let file = crate::config::private_state_file(&self.root.join("enrolled.json"))?;
-        let value: Value = serde_json::from_reader(std::io::BufReader::new(file))?;
+        let bytes = crate::state_read_cache::read(&self.root.join("enrolled.json"))?;
+        let value: Value = serde_json::from_slice(&bytes)?;
         anyhow::ensure!(value["schema"] == 1, "invalid machine enrollment marker");
         Ok(())
     }
@@ -192,9 +190,7 @@ impl Authority {
     }
 
     pub(super) fn consent(&self) -> Consent {
-        crate::config::private_state_file(&self.root.join("consent.json"))
-            .ok()
-            .and_then(|file| serde_json::from_reader::<_, Consent>(file).ok())
+        read_json::<Consent>(&self.root.join("consent.json"))
             .map(|mut consent| {
                 consent.on_disk = true;
                 consent
@@ -213,8 +209,7 @@ impl Authority {
         let refusal = required
             .as_ref()
             .ok()
-            .and_then(|_| crate::config::private_state_file(&self.root.join("refusal.json")).ok())
-            .and_then(|file| serde_json::from_reader::<_, Value>(file).ok());
+            .and_then(|_| read_json::<Value>(&self.root.join("refusal.json")));
         json!({"consentRequired":required.unwrap_or(true),"consent":consent,"lastRefusal":refusal})
     }
 
@@ -261,10 +256,10 @@ impl Authority {
         }
         // Control and Screen keep what they were, now with their sources, so the file never reads
         // as an older build's (whose values were the person's own).
-        consent.control_local = crate::cli::consent_grant::local_of(&consent, "control");
-        consent.screen_local = crate::cli::consent_grant::local_of(&consent, "screen");
+        consent.control_local = crate::consent_grant::local_of(&consent, "control");
+        consent.screen_local = crate::consent_grant::local_of(&consent, "screen");
         let account = crate::machine_record::machine_user_id();
-        crate::cli::consent_grant::recompute(&self.root, &mut consent, account.as_deref());
+        crate::consent_grant::recompute(&self.root, &mut consent, account.as_deref());
         if granted {
             consent.granted_at = Some(crate::store::now_ms().to_string());
         }
@@ -273,7 +268,7 @@ impl Authority {
             &serde_json::to_vec(&consent)?,
         )?;
         // The change is made; a log that cannot be written does not undo it.
-        let _ = crate::cli::consent_grant::log_local(self, surface, Some(granted));
+        let _ = crate::consent_grant::log_local(self, surface, Some(granted));
         Ok(consent)
     }
 
@@ -289,12 +284,12 @@ impl Authority {
     ) -> Result<Consent> {
         self.prepare()?;
         // Waits a moment for a grant being applied, as `consent_grant::apply` does.
-        let _lock = crate::cli::consent_grant::lock_waiting(self)?;
+        let _lock = crate::consent_grant::lock_waiting(self)?;
         let mut consent = self.consent();
         // Read before the change: a file an older build wrote holds its local setting as the value.
         let (control, screen) = (
-            crate::cli::consent_grant::local_of(&consent, "control"),
-            crate::cli::consent_grant::local_of(&consent, "screen"),
+            crate::consent_grant::local_of(&consent, "control"),
+            crate::consent_grant::local_of(&consent, "screen"),
         );
         consent.control_local = control;
         consent.screen_local = screen;
@@ -303,7 +298,7 @@ impl Authority {
             "control" => consent.control_local = local,
             _ => anyhow::bail!("unknown consent surface"),
         }
-        crate::cli::consent_grant::recompute(&self.root, &mut consent, account);
+        crate::consent_grant::recompute(&self.root, &mut consent, account);
         if local == Some(true) {
             consent.granted_at = Some(crate::store::now_ms().to_string());
         }
@@ -311,7 +306,7 @@ impl Authority {
             &self.root.join("consent.json"),
             &serde_json::to_vec(&consent)?,
         )?;
-        let _ = crate::cli::consent_grant::log_local(self, surface, local);
+        let _ = crate::consent_grant::log_local(self, surface, local);
         Ok(consent)
     }
 
@@ -405,6 +400,13 @@ pub(super) fn has_own_requirement(legacy: &Path) -> Result<bool> {
     Ok(exists(&legacy.join("machine-credential.json"))? || exists(&legacy.join("consent.json"))?)
 }
 
+/// A consent file's JSON, read once per change of the file (`state_read_cache.rs`): every read
+/// still stats it, so a consent revoked on disk is what the very next read returns.
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let bytes = crate::state_read_cache::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 fn exists(path: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -457,6 +459,6 @@ pub(crate) fn account_home() -> Result<PathBuf> {
     Ok(path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "machine_consent_tests.rs"]
 mod tests;

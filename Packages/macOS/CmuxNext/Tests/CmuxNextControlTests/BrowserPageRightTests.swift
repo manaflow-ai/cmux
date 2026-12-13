@@ -63,6 +63,8 @@ import Testing
         snapshot.catalog = ControlCatalog(actions: [
             BrowserPageTabsTests.action("openBrowser", [ControlArgumentInfo(name: "url", title: "URL", kind: .string, isRequired: false),
                                                         ControlArgumentInfo(name: "profile", title: "Profile", kind: .string, isRequired: false)]),
+            // `browser right release` closes the agent's own tab through `closeTab`.
+            BrowserPageTabsTests.action("closeTab"),
         ], targetKinds: ["tab"], debugActionsAvailable: false)
         var chat = ControlTabInfo(id: "tab_chat", surface: "30", kind: "page", title: "Home")
         chat.page = "home-dock"
@@ -237,16 +239,18 @@ import Testing
         return snapshot
     }
 
-    @Test func withNoColumnRightOfTheChatTheTabOpensBesideThePersonsCurrentTab() async throws {
+    /// #74419: a Chief's browser stays in Home. With no column right of the Home chat its tab opens in a new
+    /// column there, even while the person works in another workspace; never beside their tab in that workspace.
+    @Test func withNoColumnRightOfTheChatTheTabOpensInANewColumnInHomeNeverThePersonsWorkspace() async throws {
         let (router, executor) = install(Self.noColumnSnapshot(focusOnWork: true))
         let opened = try await right(router, ["agent": "Chief", "url": "https://github.com/login"]).get()
         let run = try #require(executor.last)
-        #expect(run.target?.id == "tab_shell", "beside the person's current tab")
+        #expect(run.target?.id != "tab_shell", "the Chief's tab opened in the person's workspace")
+        #expect(run.callerHomeChat == true)
+        #expect(run.newColumnBeside == true, "never a tab in the chat's dock")
         #expect(run.focus == false)
-        #expect(run.background == true, "never over the page the person works on")
         #expect(opened["tab"] == "tab_new1")
-        #expect(opened["pane"] == "pane_work")
-        #expect(opened["workspace"] == "ws_work")
+        #expect(opened["workspace"] == "ws_home")
         #expect(opened["created"] == true)
         // Later calls find the agent's own tab there, without opening another.
         let again = try await right(router, ["agent": "Chief", "verb": "browser.page.click"]).get()
@@ -266,9 +270,33 @@ import Testing
 
     @Test func withNoColumnTheAgentNeverTakesThePersonsTab() async throws {
         let (router, executor) = install(Self.noColumnSnapshot(focusOnWork: true))
-        let opened = try await right(router, ["agent": "Chief", "verb": "browser.page.click"]).get()
+        let opened = try await right(router, ["agent": "Chief", "url": "https://cmux.com/"]).get()
         #expect(opened["created"] == true)
         #expect(executor.count == 1)
+    }
+
+    /// Leo 2026-12-10: "randomly, a white new tab in our built in browwser sometimes opens". A verb with no URL
+    /// and no tab of the agent's to run on (a click, a wait, an eval after the agent's tab closed) opened a tab with
+    /// no URL: a blank New Tab page at the strip's end. It answers `no_tab` and opens nothing.
+    @Test func aVerbWithNoURLAndNoTabOpensNoBlankTab() async throws {
+        for focusOnWork in [true, false] {
+            let (router, executor) = install(Self.noColumnSnapshot(focusOnWork: focusOnWork))
+            for verb in ["browser.page.click", "browser.page.eval", "browser.page.wait", "browser.page.snapshot"] {
+                let refused = await right(router, ["agent": "Chief", "verb": .string(verb)])
+                guard case .failure(let error) = refused else {
+                    Issue.record("\(verb) answered a tab with nothing to run on")
+                    continue
+                }
+                #expect(error.code == "no_tab", "\(verb)")
+            }
+            #expect(executor.count == 0, "a blank tab opened")
+            // A navigation still opens the agent's own tab, with its URL; a verb then runs on it.
+            let opened = try await right(router, ["agent": "Chief", "url": "https://cmux.com/"]).get()
+            #expect(opened["created"] == true)
+            #expect(executor.last?.arguments["url"]?.json == "https://cmux.com/")
+            #expect(try await right(router, ["agent": "Chief", "verb": "browser.page.click"]).get()["tab"] == opened["tab"])
+            #expect(executor.count == 1)
+        }
     }
 
     @Test func releaseHandsTheTabToTheNextAgent() async throws {
@@ -277,5 +305,21 @@ import Testing
         let released = try await right(router, ["agent": "Chief", "release": true]).get()
         #expect(released["released"] == ["tab_user"])
         #expect(try await right(router, ["agent": "Cloud Chief", "take": true]).get()["tab"] == "tab_user")
+        #expect(released["closed"] == [], "the person's tab is handed back, never closed")
+    }
+
+    /// Agents' tabs piled up (222 live in one app, many three copies of one page): `release` closes
+    /// the tab the agent opened itself, and only that one.
+    @Test func releaseClosesTheTabTheAgentOpened() async throws {
+        let (router, executor) = install()
+        let opened = try await right(router, ["agent": "Chief", "url": "https://cmux.com/"]).get()
+        #expect(opened["tab"] == "tab_new1")
+        let released = try await right(router, ["agent": "Chief", "release": true]).get()
+        #expect(released["closed"] == ["tab_new1"])
+        let close = executor.requests.withLock { $0 }.last
+        #expect(close?.actionID == "closeTab")
+        #expect(close?.target?.id == "tab_new1")
+        let again = try await right(router, ["agent": "Chief", "release": true]).get()
+        #expect(again["closed"] == [], "a second release closes nothing")
     }
 }

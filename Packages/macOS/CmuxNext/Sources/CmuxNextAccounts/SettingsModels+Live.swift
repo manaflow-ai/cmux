@@ -88,12 +88,27 @@ extension SettingsModels {
     /// opens in cmux's own browser (the person's when there is none), and acpmux's answer is awaited off the main thread
     /// (`chatgpt.wait`, a long poll the loop calls again while pending). `id`: an existing
     /// chatgpt-plan connection to sign in again.
-    func connectChatGPT(id: String?) async throws -> JSONValue {
+    func connectChatGPT(id: String?, servesCloud: Bool? = nil) async throws -> JSONValue {
         let environment = try await requireDaemonEnvironment()
         if let attempt = chatgptAttempt { await endAttempt(attempt, environment) }
+        let target = id.flatMap { $0.isEmpty ? nil : $0 }
+        if servesCloud == true, let target,
+           let plan = connections.first(where: {
+               $0["id"]?.stringValue == target && $0["kind"]?.stringValue == "chatgpt-plan"
+           }), plan["enabled"] == .bool(false), plan["signedIn"] == .bool(false) {
+            var enable: [String: any Sendable] = ["id": target, "enabled": true]
+            if let instance = plan["credentialInstance"]?.stringValue { enable["instance"] = instance }
+            _ = try await daemon(environment, .accountSet, enable)
+        }
         var params: [String: any Sendable] = [:]
-        if let id, !id.isEmpty { params["id"] = id }
-        let reply = try JSONValue.parse(try await daemon(environment, .chatgptBegin, params))
+        if let target { params["id"] = target }
+        let reply: JSONValue
+        do {
+            reply = try JSONValue.parse(try await daemon(environment, .chatgptBegin, params))
+        } catch {
+            setChatGPT(attempt: nil, error: Self.daemonRefusal(error) ?? "unreachable", target: target)
+            throw error
+        }
         // Only OpenAI's own sign-in page: the daemon's answer never opens anything else.
         guard let attempt = reply["attempt"]?.stringValue, !attempt.isEmpty,
               let url = reply["url"]?.stringValue.flatMap(URL.init(string:)), url.scheme == "https", url.host == "auth.openai.com",
@@ -102,7 +117,7 @@ extension SettingsModels {
             if let attempt = reply["attempt"]?.stringValue, !attempt.isEmpty { await endAttempt(attempt, environment) }
             throw PageError(code: "cmux.models.chatgpt_bad_reply", message: "acpmux did not start a ChatGPT sign-in")
         }
-        setChatGPT(attempt: attempt, error: nil)
+        setChatGPT(attempt: attempt, error: nil, target: target)
         do {
             try await openSignIn(url, owner: "chatgpt:\(attempt)")
         } catch {
@@ -142,13 +157,20 @@ extension SettingsModels {
             case "pending":
                 continue
             case "done":
-                finish(attempt, error: nil)
                 await refresh()
+                finish(attempt, error: nil)
                 return
             case "cancelled":
                 return finish(attempt, error: nil)
             default:
-                return finish(attempt, error: reply["error"]?.stringValue ?? "failed")
+                let code = reply["error"]?.stringValue ?? "failed"
+                var wrong: (actual: String, expected: String)?
+                if code == "different_account",
+                   let actual = reply["actual"]?.stringValue,
+                   let expected = reply["expected"]?.stringValue {
+                    wrong = (actual: actual, expected: expected)
+                }
+                return finish(attempt, error: code, wrongAccount: wrong)
             }
         }
         await endAttempt(attempt, environment)
@@ -173,10 +195,16 @@ extension SettingsModels {
         _ = try? await daemon(environment, .chatgptCancel, ["attempt": attempt])
     }
 
-    private func finish(_ attempt: String, error: String?) {
+    private func finish(
+        _ attempt: String,
+        error: String?,
+        wrongAccount: (actual: String, expected: String)? = nil
+    ) {
         guard chatgptAttempt == attempt else { return }
-        setChatGPT(attempt: nil, error: error)
+        let target = error != nil ? chatgptTarget : nil
+        setChatGPT(attempt: nil, error: error, target: target, wrongAccount: wrongAccount)
         dismissSignInPage?("chatgpt:\(attempt)")
+        if let error { onSignInFailed?("codex", error) }
     }
 
     /// Connect Claude in one click (Leo, 2026-11-25: no copy and paste at all): acpmux runs
@@ -305,6 +333,7 @@ extension SettingsModels {
         guard claudeTokenAttempt == attempt else { return }
         setClaudeToken(attempt: nil, phase: nil, error: error, saved: saved)
         dismissSignInPage?("claude-token:\(attempt)")
+        if let error { onSignInFailed?("claude", error) }
     }
 
     /// Save an API key in the Keychain and send its reference to the connection owner.
@@ -361,33 +390,18 @@ extension SettingsModels {
         try await mutate(.connectionsRemove, ["id": replacing.id, "instance": replacing.instance])
     }
 
-    nonisolated static let claudeTokenPrefix = "sk-ant-oat"
+    nonisolated static let claudeTokenPrefix = ClaudeSetupToken.prefix
 
     nonisolated static func isModelAPIKey(_ key: String) -> Bool {
         isOneWord(key) && !key.hasPrefix("sk-ant-oat")
     }
 
-    /// TOKEN with every space, tab, line break and invisible space (zero-width, BOM) taken out. A setup
-    /// token never holds whitespace, so a pasted one loses only what the copy added.
-    nonisolated static func withoutWhitespace(_ secret: String) -> String {
-        String(String.UnicodeScalarView(secret.unicodeScalars.filter { scalar in
-            !scalar.properties.isWhitespace && !invisibleSpaces.contains(scalar.value)
-        }))
-    }
+    /// TOKEN with every space, tab, line break and invisible space (zero-width, BOM) taken out
+    /// (``ClaudeSetupToken/withoutWhitespace(_:)``, which the chat's Add account checks with too).
+    nonisolated static func withoutWhitespace(_ secret: String) -> String { ClaudeSetupToken.withoutWhitespace(secret) }
 
-    /// Zero-width space, non-joiner, joiner, word joiner and BOM: not whitespace to Unicode, but a paste adds them.
-    nonisolated private static let invisibleSpaces: Set<UInt32> = [0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF]
-
-    /// Whether TOKEN reads as a Claude setup token: `sk-ant-oat`, two digits, a dash, then base64url
-    /// (letters, digits, `-`, `_`), as webviews' `claudeSetupToken.ts` checks it.
-    nonisolated static func isClaudeToken(_ token: String) -> Bool {
-        guard token.hasPrefix(claudeTokenPrefix), token.utf8.count <= keyLimit else { return false }
-        let rest = Array(token.utf8.dropFirst(claudeTokenPrefix.utf8.count))
-        guard rest.count > 3, rest[0] >= 0x30, rest[0] <= 0x39, rest[1] >= 0x30, rest[1] <= 0x39, rest[2] == 0x2D else { return false }
-        return rest.dropFirst(3).allSatisfy { byte in
-            (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || byte == 0x2D || byte == 0x5F
-        }
-    }
+    /// Whether TOKEN reads as a Claude setup token (``ClaudeSetupToken/isValid(_:)``).
+    nonisolated static func isClaudeToken(_ token: String) -> Bool { ClaudeSetupToken.isValid(token) }
 
     /// One line of printable characters with no spaces, as a key or token is; the Keychain line must not break.
     nonisolated static func isOneWord(_ secret: String) -> Bool {

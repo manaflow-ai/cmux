@@ -29,6 +29,7 @@ pub(crate) const KEYED_KINDS: &[&str] = &[
     "dequeued",
     "inbox",
     "inbox_noticed",
+    "inbox_returned",
     "inbox_answered",
     "inbox_removed",
 ];
@@ -553,7 +554,14 @@ impl LocalStore {
         visit: &mut dyn FnMut(EventRecord) -> bool,
         sealed: Option<Folders>,
     ) -> Result<bool> {
-        let scan = kind_index::Scan { kinds, copied: true, strict: false, heads: false };
+        let scan = kind_index::Scan {
+            kinds,
+            copied: true,
+            strict: false,
+            heads: false,
+            whole: false,
+            calls: false,
+        };
         if let Some(folders) = sealed
             && let Some(heads) = self.kind_heads.whole(id, index, folders)
         {

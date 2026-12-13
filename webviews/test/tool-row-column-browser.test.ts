@@ -1,5 +1,5 @@
-// Tool rows share one column (Leo, 2026-10-31: "WHY IS THERE PRETOOLUSE", "WHY IS IT ALGINED SO
-// [...] SHIT", "WHY IS IT RENDERED SO SHIT", "why are these indented for no reason"): a commands
+// Tool rows share one column (Leo, 2026-10-31: "Why is there pretooluse", "Why is it algined so
+// [...] BADLY", "Why is it rendered so bad", "why are these indented for no reason"): a commands
 // group holding a call a hook blocked, one that failed and one that went on in the background,
 // beside lone rows. Every row's glyph and words start at the same x, every step shows its glyph, a
 // verb is followed by one space, and a hook's block says "blocked by hook" with no "PreToolUse" until
@@ -72,7 +72,7 @@ await requireBrowserLane("tool-row-column-browser.test.ts", async () => {
                 textLeft: range.getBoundingClientRect().left - column.left,
                 right: box.right - column.right,
                 status: status?.textContent?.trim(),
-                // A status word is read aloud and never drawn: out of the flow, clipped away whole.
+                // A status word ("Exit 1", "failed") is drawn on its row, never clipped away (Leo, 2026-11-29).
                 statusShown: statusStyle
                   ? !(statusStyle.position === "absolute" && statusStyle.clipPath === "inset(50%)")
                   : false,
@@ -149,7 +149,7 @@ await requireBrowserLane("tool-row-column-browser.test.ts", async () => {
             expect(Math.abs(row.iconLeft - icon), `icon x: ${row.text}`).toBeLessThanOrEqual(0.5);
             expect(Math.abs(row.textLeft - text), `text x: ${row.text}`).toBeLessThanOrEqual(0.5);
             expect(row.right, `right edge: ${row.text}`).toBeLessThanOrEqual(0.5);
-            expect(row.statusShown, `status drawn: ${row.text}`).toBe(false);
+            expect(row.statusShown, `status drawn: ${row.text}`).toBe(row.status !== undefined);
           }
           // A hook's block: its plain status on the row, no "PreToolUse" and no line of its words.
           expect(m.columnText).not.toContain("PreToolUse");
@@ -157,7 +157,7 @@ await requireBrowserLane("tool-row-column-browser.test.ts", async () => {
           // A blocked merge says no outcome: its row reads as its line, never "Merged PR #101".
           expect(m.columnText).not.toContain("Merged");
           expect(m.rows.filter((row) => row.status === "blocked by hook").length).toBe(2);
-          // The failed calls keep their word for screen readers, and the lone one its cause.
+          // The failed calls draw their word, and the lone one keeps its cause for screen readers.
           expect(m.rows.some((row) => row.status === "Exit 1")).toBe(true);
           expect(m.under.length).toBeGreaterThan(0);
           for (const hidden of m.under) expect(hidden).toBe(true);
