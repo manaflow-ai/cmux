@@ -217,6 +217,10 @@ struct Lanes {
     peak_gb: f64,
     build_peak_gb: f64,
     free_gb_floor: f64,
+    /// The host's own `lanes.min_free_gb`, the floor lane-place and `disk_floor` hold it to. The
+    /// registry rejects `free_gb_floor` now, so the disk term read the 10 GB default while a host
+    /// set 30 (cmux21, 2026-12-13: lanes placed on it at 3-11 GiB free, under its 30 GiB floor).
+    min_free_gb: Option<f64>,
     disk_per_lane_gb: f64,
     cores_per_lane: f64,
     max_lanes: Option<f64>,
@@ -245,6 +249,7 @@ impl Default for Lanes {
             peak_gb: DEFAULT_PEAK_GB,
             build_peak_gb: DEFAULT_BUILD_PEAK_GB,
             free_gb_floor: 10.0,
+            min_free_gb: None,
             disk_per_lane_gb: 3.0,
             cores_per_lane: 1.0,
             max_lanes: None,
@@ -273,6 +278,10 @@ impl Lanes {
             peak_gb: num("peak_gb", d.peak_gb),
             build_peak_gb: num("build_peak_gb", d.build_peak_gb),
             free_gb_floor: num("free_gb_floor", d.free_gb_floor),
+            min_free_gb: v
+                .get("min_free_gb")
+                .and_then(Value::as_f64)
+                .filter(|n| n.is_finite() && *n >= 0.0),
             disk_per_lane_gb: num("disk_per_lane_gb", d.disk_per_lane_gb).max(0.1),
             cores_per_lane: num("cores_per_lane", d.cores_per_lane).max(0.1),
             max_lanes: v
@@ -919,6 +928,10 @@ struct Weighed {
     /// reading): `-32` for a host 32 sessions over its lane cap. Room is clamped at 0, so this
     /// is what tells two hosts with no room apart in the overloaded fallback (`place`).
     short: f64,
+    /// Its free disk, less its floor, holds under one lane's image: a lane there dies on ENOSPC,
+    /// which is no load that only warns, so the overloaded fallback takes it only when every
+    /// host it could take is as short (`place`).
+    disk_short: bool,
     /// Live agents from the reading; `None` when it has none (unknown, never 0).
     live: Option<u64>,
     refused: Option<String>,
@@ -990,6 +1003,7 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
         lanes: lanes.clone().unwrap_or_default(),
         room: None,
         short: 0.0,
+        disk_short: false,
         live,
         refused: None,
         load: false,
@@ -1043,7 +1057,10 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     }
     if let Some(free) = reading(h, "/disk/freeBytes") {
         parts.push(format!("{:.0} GB disk free", free / GB));
-        rooms.push(("disk", (free / GB - lanes.free_gb_floor) / lanes.disk_per_lane_gb));
+        let floor = lanes.min_free_gb.unwrap_or(lanes.free_gb_floor);
+        let disk = (free / GB - floor) / lanes.disk_per_lane_gb;
+        w.disk_short = disk < 1.0;
+        rooms.push(("disk", disk));
     }
     // AutoCloud's local share (`local_share.rs`): this machine only, while AutoCloud is on.
     if let Some(budget) = local_share::of_candidate(c, &lanes, work) {
@@ -1204,6 +1221,11 @@ pub fn place_demoting(
             (false, false) => (under, true),
             (true, _) => (weighed.iter().filter(takes).collect(), true),
         };
+        // A host whose disk cannot hold one more lane image goes only when every other choice is
+        // as short: work goes elsewhere first, never onto a disk it will fill.
+        if order.iter().any(|w| !w.disk_short) {
+            order.retain(|w| !w.disk_short);
+        }
     }
     // Lanes against the cap first, in lane_admission's pick order: under `max_lanes` (or no cap
     // configured), then past it on headroom, then a cap with no live count read, then full. An

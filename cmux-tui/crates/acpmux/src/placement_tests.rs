@@ -105,6 +105,27 @@ fn a_full_swap_or_an_over_budget_verdict_passes_a_host_over_but_never_refuses_th
 }
 
 #[test]
+fn a_host_under_its_min_free_gb_is_short_of_disk_and_the_overloaded_pick_goes_elsewhere() {
+    // cmux21, 2026-12-13: a 16 GiB lane Mac with lanes.min_free_gb 30 took lanes at 3-11 GiB
+    // free. Its disk term read the 10 GB default floor, and with every host past its limits the
+    // fallback chose it as least far past, though a lane there dies on ENOSPC.
+    let mut reg = registry();
+    reg["machines"]["big"]["lanes"]["min_free_gb"] = json!(30);
+    reg["machines"]["big"]["lanes"]["max_lanes"] = json!(40);
+    // big: 26 GB free is under its own 30 GB floor; laptop: room for no lane (its lane cap).
+    let cands = [
+        c("big", health(60.0, 32, 1.0, 26.0, 1)),
+        c("laptop", health(40.0, 8, 1.0, 300.0, 3)),
+    ];
+    let v = place(&cands, Some(&reg), Work::Agent);
+    assert_eq!(host(&v, "big")["refused"], "no room: disk is the limit", "{v:#}");
+    assert_eq!((&v["pick"], &v["overloaded"]), (&json!("laptop"), &json!(true)), "{v:#}");
+    // With no other host it still takes the work: placement never refuses for room.
+    let v = place(&[c("big", health(60.0, 32, 1.0, 26.0, 1))], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "big", "{v:#}");
+}
+
+#[test]
 fn a_host_at_its_lane_cap_or_out_of_ram_has_no_room_yet_the_work_still_goes_somewhere() {
     let full =
         [c("light", health(40.0, 12, 1.0, 300.0, 3)), c("laptop", health(12.5, 8, 1.0, 300.0, 0))];
