@@ -2301,6 +2301,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_pr_build.py
 
+      - name: Validate the nightly helpers checkout has every .gitignore on disk
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_helpers_gitignore_on_disk.py
+
       - name: Validate registered style guards level
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_style_guards_level.py
