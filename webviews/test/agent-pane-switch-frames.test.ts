@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { installFeelProbe, record } from "./feel/probe";
+import { values } from "./feel/verdicts";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -362,9 +363,8 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
         await fold.click();
         await page.locator(".cv-tool").first().waitFor();
       });
-      const click = trace.events.find((event) => event.type === "click")!;
-      const firstTool = trace.frames.find((frame) => frame.states.tool)!;
-      console.log(`cached-finished: click to first tool ${Math.round(firstTool.t - click.t)} ms`);
+      expect(trace.events.filter((event) => event.type === "click")).toHaveLength(1);
+      expect(values(trace, "tool")).toEqual([null, "1"]);
       expect(await fold.getAttribute("aria-expanded")).toBe("true");
     } finally {
       chats.delete(finished.listed.sessionId);
