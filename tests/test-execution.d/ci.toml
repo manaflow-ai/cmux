@@ -258,6 +258,10 @@ path = "tests/test_ci_cmux_tui_tree_targets.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_compile_output_cache.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_compile_preflight.py"
 lane = "linux-guard"
 
@@ -293,6 +297,10 @@ lane = "linux-guard"
 path = "tests/test_ci_db_expand_contract.py"
 lane = "manual"
 reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
+
+[[test]]
+path = "tests/test_ci_decide_skip_unchanged_app.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
@@ -1244,7 +1252,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_push_workflows_have_pr_path.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_push_workflows_have_pr_path.py"
+reason = "Red at feat-cmux-next 2026-12-11 (push workflow without a PR path: cloud-vm-image-qcow2.yml); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_push_workflows_have_pr_path.py"
 
 [[test]]
 path = "tests/test_ci_quota_hold_gate.py"
@@ -1703,6 +1711,10 @@ path = "tests/test_ci_tui_build_first_attempt_cap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_clippy_pool_r2_save.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_clippy_pool_warm.py"
 lane = "linux-guard"
 
@@ -1797,6 +1809,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_warm_sources.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_warm_target_elastic_claim.py"
+lane = "manual"
+reason = "Its docstring's lane (#78543 added it unregistered, which made the helper walk send scripts/ci/machine-channel-warm-target.sh's every reader to every area); run python3 tests/test_ci_warm_target_elastic_claim.py yourself after changing machine-channel-warm-target.sh pool-dir (no build, about 1 s)."
 
 [[test]]
 path = "tests/test_ci_web_bundles_compiler_cache.py"
