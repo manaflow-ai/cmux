@@ -49,7 +49,7 @@ import { sentMessageLook } from "./sentMessageLook.experiment";
 import { SubsessionContext, SubsessionStore } from "../subagents/subsessions";
 import "./AgentMessageRow.css";
 import "./SubsessionCallCard.css";
-import { look, listeners, recipientPlace, targetChat } from "./sentMessageLineModel";
+import { look, listeners, recipientPlace, SEND_PAGE_SIZE, targetChat } from "./sentMessageLineModel";
 import { sentPageMatches } from "./sentPageMatches";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -541,10 +541,6 @@ export function SentMessageGroup({
     </div>
   );
 }
-
-/// Rendering page size only: a large group keeps every message (an MCP send's receipt is complete,
-/// acpmuxMcpSends.ts) and mounts one page of their rows at a time.
-export const SEND_PAGE_SIZE = 32;
 
 /// An open group of more than SEND_PAGE_SIZE messages: one page of their rows and a pager on the
 /// rows' grid. While Find has matches here, the group mounts exactly the rows that hold them, each

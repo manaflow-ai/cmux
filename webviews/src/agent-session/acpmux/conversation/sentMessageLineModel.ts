@@ -1,6 +1,9 @@
 import { SubsessionStore } from "../subagents/subsessions";
 import { senderLabel } from "./incomingMessageCardModel";
 
+/// Rendering page size for an opened sent-message group.
+export const SEND_PAGE_SIZE = 32;
+
 /// How the line reads. `sentence`, the default: "Sent to tests", then the first line muted
 /// (Leo 2026-10-24: "sending message or sent message to X or Y"). The others are gallery versions
 /// kept beside it (SentMessageLine.gallery.ts): `arrow`, "→ tests: <first line>" (#24977's line),

@@ -123,6 +123,7 @@ import { mcpCall } from "./conversation/mcpCalls";
 import { hidesEveryCall, visibleToolItems } from "./conversation/mcpPresentation";
 import { subsessionCall } from "./conversation/subsessionCalls";
 import { agentMessage } from "./conversation/agentMessages";
+import { SEND_PAGE_SIZE } from "./conversation/sentMessageLineModel";
 import type { ChatTool } from "./summary/chatTools";
 import type { TaskGoal } from "./goal";
 import { MessagePlacement } from "./conversation/messagePlacement";
@@ -2539,6 +2540,7 @@ function foldedGroupHeight(
             openSendBody(entry.item.tool!, width, sessionId, [entry.send])
           : activityStepHeight(entry.item, width, { sessionId });
     }
+    if (group.entries.length > SEND_PAGE_SIZE) height += toolRowHeight();
     return height;
   }
   if (group.type === "group") return toolRowHeight();
