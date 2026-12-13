@@ -137,11 +137,11 @@ mod tests {
         assert!(!faults.due(RELAY));
     }
 
-    /// datapacket-1, 2026-12-13: every refusal counted was "relay circuit became unavailable
+    /// Seen live, 2026-12-13: every refusal counted was "relay circuit became unavailable
     /// (peer-disconnected)", a dialer that hung up during the handshake, while other circuits
     /// joined the same slot between them. Five such hang-ups in 120 s dropped a slot that was
     /// carrying circuits (21 registrations again in 2 h), and each drop cut the kept circuits
-    /// riding it: lane-gh calls from hetzner-1 lost their answer ("the broker sent no answer").
+    /// riding it: calls over those circuits lost their answer ("the broker sent no answer").
     /// A circuit that joins proves the slot carries circuits in, so the count starts again.
     #[test]
     fn a_circuit_that_joins_the_slot_starts_the_count_again() {
