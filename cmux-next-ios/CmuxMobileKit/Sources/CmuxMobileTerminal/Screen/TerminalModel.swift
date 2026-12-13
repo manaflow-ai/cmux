@@ -403,6 +403,8 @@ public final class TerminalModel {
                 putBackComposerText(held.text)
             }
             heldComposerSend = nil
+        case .inputSent:
+            composerNotice = TerminalConnectionState.noticeAfterInputSent(composerNotice)
         case .hostGrid, .hostGridOwner:
             break
         }
