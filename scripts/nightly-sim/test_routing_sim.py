@@ -179,8 +179,8 @@ class RoutingSimTest(unittest.TestCase):
             return {"name": name, "status": status, "busy": False, "labels": [{"name": l} for l in labels]}
         path = self.dir / "jit.json"
         path.write_text(json.dumps({"runners": [
-            runner("ovh-4-el-43d7d2a2", "online", ["cmux-need-secret-deploy"]),
-            runner("ovh-3-el-03de1d20", "offline", ["cmux-need-secret-deploy"]),
+            runner("host-4-el-43d7d2a2", "online", ["cmux-need-secret-deploy"]),
+            runner("host-3-el-03de1d20", "offline", ["cmux-need-secret-deploy"]),
             runner("cmux-mini-glaeda-2", "online", ["mac-nightly"])]}))
         runners = routing_sim.load_census(str(path))
         jobs = [routing_sim.Job("d.yml", f"deploy{i}", ("cmux-need-secret-deploy",), 1.0) for i in range(5)]
