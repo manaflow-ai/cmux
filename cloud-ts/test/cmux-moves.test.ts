@@ -367,6 +367,40 @@ test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a 
   local.close();
 }, 400_000);
 
+test("`--on local` while AutoCloud brings the Auto chat home in another process answers already, not a refusal", async () => {
+  // Chat move readback run 49103734711: Cloud -> Auto, then Auto -> Local by the CLI failed "the chat does not run in
+  // Cloud", because the bridge's AutoCloud loop brought the chat home (the computer is awake) under the CLI's call.
+  const local = new Local();
+  const b = bridge(local, "race");
+  const repo = makeRepo("race-proj");
+  const chat = await local.start(repo);
+  await local.say(chat, "hello");
+  const call = client.call.bind(client);
+  // The other process's AutoCloud tick, once, right before the CLI's call `at` reaches Cloud.
+  let at: RegExp | null = null;
+  (client as { call: unknown }).call = async (method: string, path: string, body?: unknown) => {
+    if (at && at.test(`${method} ${path}`)) {
+      at = null;
+      await comeBack(b.deps, b.deps.registry.find(chat)!, { force: true });
+    }
+    return call(method, path, body);
+  };
+  try {
+    for (const when of [/^PUT .*\/policy$/, /^POST .*\/back\/begin$/]) {
+      expect(await place(b.deps, chat, "cloud")).toMatchObject({ status: "moved", place: "cloud" });
+      expect(await place(b.deps, chat, "auto")).toMatchObject({ status: "set", place: "cloud", policy: "auto" });
+      at = when;
+      expect(await place(b.deps, chat, "local")).toMatchObject({ status: "already", place: "local", policy: "here" });
+      expect(at).toBeNull();
+      expect((await client.call<{ chat: { place: string; policy: string } }>("GET", `/v1/move/chats/${b.deps.registry.find(chat)!.chatId}`)).chat).toMatchObject({ place: "local", policy: "here" });
+      expect(await local.say(chat, "home")).toMatch(/: home$/);
+    }
+  } finally {
+    (client as { call: unknown }).call = call;
+    local.close();
+  }
+}, 400_000);
+
 test("use my GitHub login rides at the start and later, follows the setting, and the card's calls reach v2", async () => {
   const local = new Local();
   const settings = join(tmp, "cmux-next.json");
