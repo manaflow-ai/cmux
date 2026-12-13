@@ -78,9 +78,9 @@ import Testing
         }
 
         let spent = call(Seen(), answer: #"{"ok":true,"body":{"status":401,"reply":null}}"#)
-        let unauthorized = try await spent.send(.ops, ["op": "feed.adopt"])
+        let unauthorized = try await spent.call(.ops, ["op": "feed.adopt"])
         #expect(unauthorized.status == 401 && unauthorized.body == nil)
-        #expect(throws: FeedServiceError.self) { try FeedOwnerCall.read(unauthorized) }
+        #expect(throws: FeedServiceError.self) { try FeedOwnerCall.read(unauthorized.body) }
     }
 
     @Test func noCredentialIsSignedOutAndNothingRuns() async {

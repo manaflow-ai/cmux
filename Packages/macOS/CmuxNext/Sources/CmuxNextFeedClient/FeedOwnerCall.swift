@@ -61,15 +61,15 @@ package nonisolated struct FeedOwnerCall: Sendable {
     /// ``send(_:_:)`` and ``read(_:)`` off the caller's actor: only the request's JSON text is made on it, and the
     /// body comes back read. RFD 0226: the team publish (`CloudTeamPublisher.flush`) ran the daemon call and both
     /// JSON passes on main, 10 of 303 main-thread samples in Leo's NIGHTLY 1e406d1.
-    package func call(_ route: Route, _ body: [String: Any]) async throws -> sending (status: Int, body: [String: Any]) {
+    package func call(_ route: Route, _ body: [String: Any]) async throws -> sending (status: Int, body: [String: Any]?) {
         let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
         return try await Self.read(route, json: text, on: self)
     }
 
     @concurrent private static func read(_ route: Route, json text: String, on call: FeedOwnerCall) async throws
-        -> sending (status: Int, body: [String: Any]) {
+        -> sending (status: Int, body: [String: Any]?) {
         let reply = try await call.send(route, json: text)
-        return (reply.status, try read(reply))
+        return (reply.status, reply.body)
     }
 
     @concurrent private func send(_ route: Route, json text: String) async throws -> Reply {
@@ -91,7 +91,11 @@ package nonisolated struct FeedOwnerCall: Sendable {
     /// ``send(_:_:)``'s reply as the feed reads it: the body, or ``FeedServiceError/owner(code:message:)`` for
     /// the Worker's `{error: {code, message}}`, or ``FeedServiceError/badReply`` when it is not a JSON object.
     package static func read(_ reply: Reply) throws -> [String: Any] {
-        guard let body = reply.body else { throw FeedServiceError.badReply }
+        try read(reply.body)
+    }
+
+    package static func read(_ body: [String: Any]?) throws -> [String: Any] {
+        guard let body else { throw FeedServiceError.badReply }
         if let error = body["error"] as? [String: Any] {
             throw FeedServiceError.owner(code: error["code"] as? String ?? "error", message: error["message"] as? String ?? "")
         }
