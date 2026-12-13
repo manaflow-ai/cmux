@@ -8686,7 +8686,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
-      - *nightly-step-dup-3
+      - *unpack-this-runs-scripts-ci
       - *nightly-scripts-mirror
       - *pub-tooling-checkout
       - *ci-infra-scripts

@@ -363,19 +363,11 @@ jobs:
       - name: CEF Objective-C contract
         if: ${{ !cancelled() }}
         run: python3 -I scripts/cmux-next/check-cef-objc-contract.py
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled()"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable scripts/ci for the stable tooling
+        if: ${{ !cancelled() }}
+        uses: ./.stable-tooling/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: ".stable-tooling/scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "!cancelled()"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x ".stable-tooling/scripts/ci" 2>/dev/null || true
+          path: .stable-tooling/scripts/ci
       # The crash-class ratchet against the commit the stable feed serves: no new hit since the last
       # stable build. (The whole-tree ratchet is red on feat-cmux-next itself, so it would block
       # every night on debt the last stable build already shipped.) The first stable build has no
