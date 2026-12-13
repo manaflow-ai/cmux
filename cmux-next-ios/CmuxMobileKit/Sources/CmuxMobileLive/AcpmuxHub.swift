@@ -1040,6 +1040,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var kept: [JSONValue] = []
     /// The Mac holds records older than `kept`'s first.
     private var keptEarlier = false
+    /// The read of the whole kept copy behind a reopened chat's first frame (`restoreKept`). An
+    /// older read with the link down waits for it: a scroll up right after the reopen finds the
+    /// turns above the first frame, where it would have found neither them nor a page on disk.
+    private var wholeKept: Task<Void, Never>?
     /// The kept records are being read from disk: the attach waits, so it reads on from them.
     private var restoring = false
     /// The chat shows restored kept records and has not caught up since (``CatchUpRead/fromKept``).
@@ -1064,7 +1068,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             restore(head)
             guard head.earlier, keptRestored else { return }
             let headSeq = head.lastSeq
-            Task { [weak self] in
+            wholeKept = Task { [weak self] in
                 guard let whole = await cache.load(key), let self, self.keptRestored, whole.sessionID == self.sessionID,
                       whole.lastSeq == headSeq, whole.records.count > head.records.count else { return }
                 let newer = self.kept.filter { Int($0["seq"]?.numberValue ?? 0) > headSeq }
@@ -3251,12 +3255,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let sessionID = sessionID
         let mapper = records
         let carry = earlierCarry
-        let kept = kept, keptEarlier = keptEarlier
         let cache = hub.pageCache
         // The version the pages were kept under on this run; after a relaunch, the one on disk.
         let known = pagesAhead?.chat?.version
         let shapes = Self.pagesShapes
-        earlierTask = Task { [weak self] in
+        earlierTask = Task { [weak self, wholeKept] in
+            await wholeKept?.value
+            let kept = self?.kept ?? [], keptEarlier = self?.keptEarlier ?? false
             var found = known
             if found == nil, let cache { found = await cache.keptVersion(key, sessionID: sessionID, shapes: shapes) }
             let version = found

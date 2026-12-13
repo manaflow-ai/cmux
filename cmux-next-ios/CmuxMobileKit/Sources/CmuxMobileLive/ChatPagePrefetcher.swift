@@ -252,8 +252,12 @@ final class ChatPagePrefetcher {
             // The chat may have changed, closed or been held while the disk was read.
             guard !Task.isCancelled, open, self.chat == chat, self.anchor == anchor else { continue }
             guard case .fetch(let before) = next else {
-                state = .whole
                 let bytes = await cache.bytes(chat.key), pages = await cache.pages(chat.key)
+                // The loop ends in the turn that says `whole`: an attach that names another log
+                // (a new stamp) right then starts its own loop, where one that landed while the
+                // disk was counted found this loop still running and was never read.
+                guard !Task.isCancelled, open, self.chat == chat, self.anchor == anchor else { continue }
+                state = .whole
                 log.info("pages ahead \(chat.version.sessionID, privacy: .public): whole, \(pages, privacy: .public) pages, \(bytes, privacy: .public) bytes on disk; read now \(self.pagesAhead, privacy: .public) pages, \(self.bytesAhead, privacy: .public) bytes")
                 return
             }
