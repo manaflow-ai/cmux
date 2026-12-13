@@ -9893,10 +9893,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     lit: litSplits,
   } = useHeaderState();
   // The moves the chat's right-click menu offers now; the composer's picker offers the same.
-  // cmux Cloud off by release flag: keep both transfer directions out of every menu until Cloud is enabled again.
+  // Cloud transfers stay out of every menu while the temporary transfer block is active.
   const offloads = useMemo(
-    () => (["move", "bringBack"] as const).filter((kind) => cloudRelease && moves.includes(CONNECT_ACTIONS[kind])),
-    [moves, cloudRelease],
+    () =>
+      (["move", "bringBack"] as const).filter(
+        (kind) =>
+          moves.includes(CONNECT_ACTIONS[kind]) &&
+          cloudReleaseAllowsMove(kind === "move" ? "local" : "cloud", kind === "move" ? "cloud" : "local"),
+      ),
+    [moves],
   );
   const visibleMoveTargets = moveTargetsForCloudRelease(
     moveTargets,

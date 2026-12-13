@@ -405,6 +405,26 @@ test("Cloud off by release flag hides both transfer directions", async () => {
   expect(cloudMenu.textContent).not.toContain(translate("composer.moveToMenu"));
 });
 
+test("Cloud transfer rows stay hidden while release is on, but SSH targets remain", async () => {
+  setExperimentSwitches({ cloudRelease: true });
+  const { container } = await renderDevices(DEVICES.slice(0, 1), {
+    otherDevices: false,
+    offload: "move",
+    moveTargets: [
+      { id: "vm-1", label: "vm-1", kind: "cloud" },
+      { id: "studio", label: "studio", kind: "ssh" },
+    ],
+    onOffload: () => undefined,
+    onMoveTo: () => undefined,
+  });
+  await open(container);
+  const menu = document.querySelector<HTMLElement>(".acpmux-env-popover")!;
+  expect(menu.textContent).not.toContain(translate("composer.moveToCloud"));
+  expect(menu.textContent).toContain(translate("composer.moveToMenu"));
+  await choose('[data-action="moveTo"]');
+  expect(optionRows().map(rowLabel)).toEqual(["This Mac", "studio"]);
+});
+
 const optionRows = () =>
   [...document.querySelectorAll<HTMLElement>('.acpmux-env-popover [role="option"]')].filter(
     (option) => option.querySelector(".acpmux-env-row") !== null,
@@ -661,8 +681,8 @@ test("Move to… heads with a way back to the main list", async () => {
     onOffload: () => undefined,
     offload: "move",
     moveTargets: [
-      { id: "vm-dev", label: "dev-box", kind: "cloud" },
-      { id: "vm-gpu", label: "gpu-box", kind: "cloud" },
+      { id: "studio", label: "studio", kind: "ssh" },
+      { id: "gpu-box", label: "gpu-box", kind: "ssh" },
     ],
     onMoveTo: () => undefined,
   });
@@ -690,14 +710,14 @@ test("Move to… lists where the chat runs now, checked, before its targets; pic
     onOffload: () => undefined,
     offload: "move",
     moveTargets: [
-      { id: "vm-dev", label: "dev-box", kind: "cloud" },
-      { id: "vm-gpu", label: "gpu-box", kind: "cloud" },
+      { id: "studio", label: "studio", kind: "ssh" },
+      { id: "gpu-box", label: "gpu-box", kind: "ssh" },
     ],
     onMoveTo: (id) => moves.push(id),
   });
   await open(container);
   await choose('[data-action="moveTo"]');
-  expect(optionRows().map(rowLabel)).toEqual(["This Mac", "dev-box", "gpu-box"]);
+  expect(optionRows().map(rowLabel)).toEqual(["This Mac", "studio", "gpu-box"]);
   const here = document.querySelector<HTMLElement>('.acpmux-env-moves [data-action="moveHere"]')!;
   expect(here.hasAttribute("data-current")).toBe(true);
   expect(here.querySelector(".acpmux-location-check svg")).not.toBeNull();
@@ -715,15 +735,15 @@ test("a target picked from Move to… still moves the chat there", async () => {
     onOffload: () => undefined,
     offload: "move",
     moveTargets: [
-      { id: "vm-dev", label: "dev-box", kind: "cloud" },
-      { id: "vm-gpu", label: "gpu-box", kind: "cloud" },
+      { id: "studio", label: "studio", kind: "ssh" },
+      { id: "gpu-box", label: "gpu-box", kind: "ssh" },
     ],
     onMoveTo: (id) => moves.push(id),
   });
   await open(container);
   await choose('[data-action="moveTo"]');
   await choose('[data-action="moveTarget"]');
-  expect(moves).toEqual(["vm-dev"]);
+  expect(moves).toEqual(["studio"]);
 });
 
 // The Environment dropdown lists a fixed set of places, so it keeps its fit: no resize grips, and a
