@@ -141,6 +141,21 @@ class NightlyNextOneJobTests(unittest.TestCase):
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
+    def test_direct_handoff_seed_uses_the_signer_artifact_identity(self) -> None:
+        producer = self.jobs["nightly-next-prebuild"]
+        steps = producer.get("steps") or []
+        names = [str(step.get("name") or "") for step in steps]
+        upload = names.index("Upload the prebuilt app")
+        retry = names.index("Upload the prebuilt app (retry)")
+        seed = names.index("Seed the direct LAN handoff")
+        self.assertLess(upload, seed)
+        self.assertLess(retry, seed)
+        env = steps[seed].get("env") or {}
+        self.assertIn("steps.up_app.outputs.artifact-id", str(env.get("ARTIFACT_ID")))
+        self.assertIn("steps.up_app_retry.outputs.artifact-id", str(env.get("ARTIFACT_ID")))
+        self.assertIn("steps.up_app.outputs.artifact-digest", str(env.get("ARTIFACT_PROVIDER_DIGEST")))
+        self.assertIn("steps.up_app_retry.outputs.artifact-digest", str(env.get("ARTIFACT_PROVIDER_DIGEST")))
+        self.assertIn("steps.prebuild-pack.outputs.sha256", str(env.get("ARTIFACT_PROVIDER_DIGEST")))
     def test_rc_and_nightly_share_the_verified_iphone_host_cache(self) -> None:
         resolver = self.jobs["resolve-nightly-cmux-tui-client"]
         self.assertEqual(resolver["outputs"]["mobile_host_source_key"], "${{ steps.mobile-host-source.outputs.key }}")
@@ -163,7 +178,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
                 self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
                 self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
                 if name != "nightly-next-hedge":
-                    save = next(step for step in steps if step.get("name") == "Publish the iPhone host for unchanged inputs")
+                    save = next(step for step in steps if step.get("name") == "Cache the iPhone host for unchanged inputs")
                     self.assertLess(steps.index(by_id["chief-bundle"]), steps.index(save))
                     self.assertEqual(restore["with"], save["with"])
                     for term in ("refs/heads/nightly-next", "refs/heads/rc/", "github.event_name == 'push'"):

@@ -45,6 +45,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-fast-verdict-dispatch
@@ -185,6 +186,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/fleet_config.py
             scripts/ci/ios_fast_verdict.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/proof_record.py
             scripts/ci/gate_read.py
             scripts/ci/ci_steps.py
@@ -211,7 +213,6 @@ jobs:
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py
             scripts/ci/test_execution_registry.py
-            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The cmux-bot App's own REST budget, as the land tier and fast-gates statuses post with: the job's
