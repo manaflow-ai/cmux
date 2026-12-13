@@ -739,10 +739,13 @@ class NightlyGateTest(unittest.TestCase):
                                 "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
-        # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
+        # scripts/, shell-no-here-strings (inputs scripts/**/*.sh). Any file under scripts/ also reaches the
+        # whole-tree scan guards (tests/test_ci_noclobber_sweep.py lists scripts/ through `git ls-files`), so
+        # python-tests-reading-changes runs too (#81989).
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes",
-                 "shell-no-here-strings"]
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts",
+                 "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3",
+                 "python-tests-reading-changes-4", "shell-guards-reading-changes", "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
 
@@ -868,8 +871,12 @@ class NightlyGateTest(unittest.TestCase):
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["rust-notices", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
-                                                    "shell-guards-reading-changes", "phone-speed-icount"]
-                            }.get(path, ["phone-speed-icount"])
+                                                    "shell-guards-reading-changes", "phone-speed-icount"],
+                            # A file under scripts/ reaches the whole-tree scan guards that list scripts/ (#81989).
+                            "scripts/bench/phone-speed/src/main.rs": ["python-tests-reading-changes-1", "python-tests-reading-changes-2",
+                                                                      "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                                                      "phone-speed-icount"],
+                            }[path]
                 self.assertEqual(only, expected)
 
     def test_phone_speed_does_not_depend_on_the_nightly_mirror_switch(self) -> None:
