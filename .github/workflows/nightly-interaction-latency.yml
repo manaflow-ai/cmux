@@ -30,13 +30,6 @@ env:
 jobs:
   # scripts/ci/playwright-install.sh lives only in cmux-infra's ci-stable scripts/ci (RFD 0284); without this
   # overlay the benches job failed at Install Playwright browsers with exit 127 (run 48943660459).
-  ci-infra-overlay:
-    if: github.repository == 'manaflow-ai/cmux'
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: nightly-interaction-latency
-      public: true
-
   # The benches on an exclusive build-fleet Linux worker (scripts/measure/interaction-latency-linux.sh). The fleet
   # controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route to the
   # controller"), so this job, which only drives the fleet client, runs on the gateway runner. That runner's
@@ -184,7 +177,7 @@ jobs:
   # The benches on this Linux runner whenever the fleet job published no state: the fleet returned no results, the
   # gateway refused or lost the job, or it failed before writing one.
   benches:
-    needs: [benches-fleet, ci-infra-overlay]
+    needs: [benches-fleet]
     if: ${{ always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.benches-fleet.outputs.published == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # The script's 90-minute bench budget plus setup, plus the state read's rate-limit waits.
@@ -204,10 +197,8 @@ jobs:
           submodules: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
 
       # Trees of feat-cmux-next's recent first-parent line, no blobs: enough to diff this nightly against the last
