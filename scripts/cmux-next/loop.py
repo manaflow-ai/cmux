@@ -4569,7 +4569,7 @@ def refresh_stable_from_shipped(args, script: Path | None = None) -> str | None:
     """A remote op run from a caller's shipped copy (loop-HASH.py) also refreshes the keep-warm agent's loop.py.
     Only keep-warm called refresh_stable_script, so a Mac whose loop.py predates that function never ran it: its
     agent kept the 2026-12-12 09:24 copy, without budget_profile's keep-newest pass, and the slot's cargo try/ sat at
-    25.8 GiB over a 6 GiB budget, every tick logging "kept" while the volume was 20 GiB free (cmux20, 2026-12-13).
+    25.8 GiB over a 6 GiB budget, every tick logging "kept" while the volume was 20 GiB free (a slot Mac, 2026-12-13).
     Every lease and push runs a shipped copy, so the next one fixes it. Never fails the op."""
     script = script or SCRIPT
     if getattr(args, "verb", None) != "remote" or not SHIPPED_COPY.match(script.name):

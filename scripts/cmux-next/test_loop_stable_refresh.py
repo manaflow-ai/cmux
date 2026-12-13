@@ -2,7 +2,7 @@
 """loop.py refresh_stable_from_shipped: a remote op run from a shipped loop-HASH.py refreshes the keep-warm agent's
 stable loop.py, so a Mac whose stable copy predates refresh_stable_script still gets the current trim code.
 
-cmux20, 2026-12-13: the agent ran a 09:24 copy without budget_profile's keep-newest pass; slot-a's cargo try/ sat at
+A slot Mac, 2026-12-13: the agent ran a 09:24 copy without budget_profile's keep-newest pass; slot-a's cargo try/ sat at
 25.8 GiB over a 6 GiB budget while the volume was 20 GiB free.
 Run: python3 scripts/cmux-next/test_loop_stable_refresh.py
 """
