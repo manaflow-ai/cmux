@@ -632,7 +632,7 @@ class DigestCache:
             return
         if not where:
             base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), "Library", "Caches")
-            where = os.path.join(base, "cmux", "web-bundle-key")
+            where = os.path.join(base, "cmux-next-web-bundle-key")
         self.dir = where
         self.root = None
 
