@@ -1080,6 +1080,12 @@ _ROUTING_TABLES = frozenset({
 # every script that check runs (scripts/ci/cmux-tui-test-target.sh, the testbox mtimes helper) went on
 # through base_red_excuse's 82 namers and failed open.
 _RUNS_NO_SCRIPT_IT_NAMES = frozenset({"scripts/ci/base_red_excuse.py"})
+# Python whose tuples, lists, sets and dicts of paths are the paths it routes, never ones it runs: it starts only
+# git, and loads a module by file only from a lone string constant (cmux_next_route.py's GENERATED_OUTPUTS and
+# ACTION_EXPORT_INPUTS), which still counts, as its imports do. Its native inputs list
+# scripts/ci/owned_build_state.py, and focused_tests.py imports it, which carried owned_build_state.py on to
+# ci-web.yml and made it a web change (cmux#81709, 2026-12-13).
+_ROUTES_THE_PATHS_IT_LISTS = frozenset({"scripts/ci/cmux_next_route.py"})
 # Files that list test paths without running them: the routing tables,
 # cmux-next.yml's path router, the guard wiring test's manual-lane list, and
 # base_red_excuse.py's guard-test input table with its test's fixtures (#30467).
@@ -1397,18 +1403,25 @@ def _imported_siblings(root: Path, referrer: str, text: str) -> list[str]:
 
 
 def _python_names(text: str, token: str, *, imports_only: bool = False, modules_only: bool = False,
-                  runs_only: bool = False) -> Optional[bool]:
+                  runs_only: bool = False, listed_are_data: bool = False) -> Optional[bool]:
     """Whether Python source imports `token` or names it in a string that is not
     a docstring (a path it runs), or None when it does not parse. A routing
     table's strings are paths it classifies, so there only imports count.
     `modules_only`: only an import or a string naming `token.py` (a module it
     loads by file) counts (_RUNS_NO_SCRIPT_IT_NAMES). `runs_only`: a string the
-    file only asserts on (_assertion_only_strings) is a path it checks, not runs."""
+    file only asserts on (_assertion_only_strings) is a path it checks, not runs. `listed_are_data`: a string
+    in a tuple, list, set or dict literal is a path it routes (_ROUTES_THE_PATHS_IT_LISTS)."""
     parsed = _parsed_python(text)
     if parsed is None:
         return None
     tree, nodes = parsed
     docstrings = _assertion_only_strings(tree) if runs_only else set()
+    if listed_are_data:
+        for node in nodes:
+            if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+                docstrings.update(id(element) for element in node.elts if isinstance(element, ast.Constant))
+            elif isinstance(node, ast.Dict):
+                docstrings.update(id(item) for item in (*node.keys, *node.values) if isinstance(item, ast.Constant))
     for node in nodes:
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             body = getattr(node, "body", [])
@@ -1657,6 +1670,21 @@ def ci_helper_areas(
     base_root: Optional[Path] = None,
     why: Optional[list[str]] = None,
 ) -> Optional[ChangeAreas]:
+    """_ci_helper_areas() inside a _helper_walk_scope: a caller outside classify_files() (cmux's
+    tests/test_ci_change_areas.py) gets the same naming cache and deadline, where with neither one helper's walk
+    ran 54 minutes and its job timed out (cmux#81709, 2026-12-13). Inside classify_files() the scope is the
+    classification's own."""
+    with _helper_walk_scope():
+        return _ci_helper_areas(path, root, test_references, base_root, why)
+
+
+def _ci_helper_areas(
+    path: str,
+    root: Path,
+    test_references: Optional[tuple[frozenset[str], frozenset[str]]],
+    base_root: Optional[Path] = None,
+    why: Optional[list[str]] = None,
+) -> Optional[ChangeAreas]:
     """The areas whose routed jobs could execute this scripts/ci helper, or None
     for every area.
 
@@ -1763,7 +1791,8 @@ def ci_helper_areas(
                 starts, loads = _python_file_can_run(text) if referrer.endswith(".py") else (True, True)
                 named = (
                     _python_names(text, token, imports_only=referrer in _ROUTING_TABLES or not (starts or loads),
-                                  modules_only=referrer in _RUNS_NO_SCRIPT_IT_NAMES or not starts)
+                                  modules_only=referrer in _RUNS_NO_SCRIPT_IT_NAMES or not starts,
+                                  listed_are_data=referrer in _ROUTES_THE_PATHS_IT_LISTS)
                     if referrer.endswith(".py") else None
                 )
                 if named is False or (named is None and not _names(text, token)):

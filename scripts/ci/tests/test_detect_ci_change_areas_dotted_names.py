@@ -246,6 +246,51 @@ class DottedNames(unittest.TestCase):
             module.ast.parse = real
         self.assertEqual(len(calls), 1)
 
+    def test_the_router_lists_paths_it_routes_and_runs_none(self):
+        # cmux#81709: scripts/ci/cmux_next_route.py lists scripts/ci/owned_build_state.py among its native
+        # inputs; focused_tests.py imports the router and ci-web.yml runs it, which made owned_build_state.py a
+        # web change. Its lists are paths it routes; an import and a lone module path it loads by file still run.
+        router = "scripts/ci/cmux_next_route.py"
+        listed = (
+            'import subprocess\nINPUTS = ("scripts/nightly-sim/sim.py", "x.sh")\nMORE = ["scripts/nightly-sim/sim.py"]\n'
+            'BY = {"scripts/nightly-sim/sim.py": "native"}\nsubprocess.run(["git", "status"])\n'
+        )
+        self.assertIs(module._python_names(listed, "sim", listed_are_data=True), False)
+        self.assertIs(module._python_names(listed, "sim"), True)
+        for text in ('import sim\n', 'import subprocess\nLOADED = "scripts/nightly-sim/sim.py"\n'):
+            with self.subTest(text=text):
+                self.assertIs(module._python_names(text, "sim", listed_are_data=True), True)
+        self.assertIn(router, module._ROUTES_THE_PATHS_IT_LISTS)
+        # Followed as a script, the router would carry the walk on to cmux_next_route, which nothing names here:
+        # every area.
+        areas, why = self.walk({router: listed})
+        self.assertEqual(areas, module.NO_AREAS, why)
+
+    def test_the_walk_keeps_a_deadline_outside_a_classification(self):
+        # cmux#81709: cmux's tests/test_ci_change_areas.py calls ci_helper_areas() with no scope of its own, and
+        # with no naming cache and no deadline one helper's walk ran 54 minutes.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for path, text in {".github/workflows/ci.yml": CI_YML, HELPER: "print('sim')\n",
+                               "scripts/run.sh": "python3 scripts/nightly-sim/sim.py\n"}.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text, encoding="utf-8")
+            for args in (["init", "-q"], ["add", "-A"]):
+                subprocess.run(["git", "-C", tmp, *args], check=True, env=module._git_env())
+            old = module.os.environ.get(module.HELPER_WALK_BUDGET_ENV)
+            module.os.environ[module.HELPER_WALK_BUDGET_ENV] = "0.000001"
+            try:
+                why: list[str] = []
+                areas = module.ci_helper_areas(HELPER, root, None, why=why)
+            finally:
+                if old is None:
+                    module.os.environ.pop(module.HELPER_WALK_BUDGET_ENV, None)
+                else:
+                    module.os.environ[module.HELPER_WALK_BUDGET_ENV] = old
+            self.assertIsNone(areas, why)
+            self.assertTrue(any("budget" in reason for reason in why), why)
+            self.assertIsNone(module._naming_cache)
+
     def test_the_strip_keeps_script_extensions_and_paths(self):
         strip = module._without_dotted_uses
         self.assertEqual(strip('"sim.stream" sim.state', "sim"), '"" ')
