@@ -133,6 +133,10 @@ path = "tests/test_ci_bun_pin.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_bwrap_jobs_ask_userns.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_cache_restore_receipt.py"
 lane = "linux-guard"
 
@@ -957,6 +961,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). #30878 registered it as linux-guard with no ci-guards.yml step, which reddened tooling-tests on every pull request. Checks that no Linux runs-on picks a fixed Blacksmith size where the live pool (RUNNER_POOLS.linux) would pick; run python3 tests/test_ci_overflow_pick_reads_pool.py yourself after changing a Linux runs-on or the pool picker (about 2 s, no build)."
 
 [[test]]
+path = "tests/test_ci_overlay_lay_every_event.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_overlay_not_committed.py"
 lane = "linux-guard"
 
@@ -1489,6 +1497,10 @@ path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_same_head_compile_wait.py"
 lane = "linux-guard"
 
@@ -1808,6 +1820,10 @@ lane = "linux-guard"
 path = "tests/test_ci_warm_target_elastic_claim.py"
 lane = "manual"
 reason = "Its docstring's lane (#78543 added it unregistered, which made the helper walk send scripts/ci/machine-channel-warm-target.sh's every reader to every area); run python3 tests/test_ci_warm_target_elastic_claim.py yourself after changing machine-channel-warm-target.sh pool-dir (no build, about 1 s)."
+
+[[test]]
+path = "tests/test_ci_web_bundle_builders_set_up_bun.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_web_bundles_compiler_cache.py"

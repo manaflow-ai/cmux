@@ -9,7 +9,7 @@ import type { Account, Provider } from "../model.ts"
 import type { ProviderPace } from "../pace.ts"
 import { weeklyPace } from "../pace.ts"
 import { now, paceOf, paces, readingAt } from "../store.ts"
-import { menuItems, NoticeLine, ProblemView, providerList, statusHelp, stateTone, paceTone, type Actions } from "./parts.ts"
+import { menuItems, MeterOverview, NoticeLine, ProblemView, providerList, statusHelp, stateTone, paceTone, type Actions } from "./parts.ts"
 
 const alarming = (p: ProviderPace) => p.metered && (p.verdict === "over" || p.verdict === "none" || p.usable === 0)
 
@@ -75,6 +75,7 @@ export const tableHeader = () =>
 export function quietPane() {
   return VStack({ spacing: 0 }, [
     NoticeLine("caption"),
+    () => MeterOverview(),
     () => ProblemView(),
     Text(tableHeader).font("caption2").monospaced().color("tertiary").padding({ top: 8, leading: 12, bottom: 0, trailing: 12 }),
     ForEach({ items: providerList, key: (p) => p.id }, (p) => providerBlock(p))])
@@ -83,6 +84,7 @@ export function quietPane() {
 export function quietSection(actions: Actions) {
   return VStack({ spacing: 1 }, [
     NoticeLine("caption2"),
+    () => MeterOverview(),
     () => ProblemView(),
     ForEach({ items: providerList, key: (p) => p.id }, (p) => {
       const pace = () => paceOf(p().id)
