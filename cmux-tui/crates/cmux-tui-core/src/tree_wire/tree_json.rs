@@ -455,37 +455,34 @@ pub(crate) fn slim_fields(workspace: &mut Value) {
 /// workspace delta ring keeps it beside the whole row's (workspace_delta.rs), so a row that
 /// changed only in a field the slim row leaves out is not sent again to a phone.
 pub(crate) fn slim_digest(workspace: &Value) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash as _, Hasher as _};
-    fn kept(
-        hasher: &mut std::collections::hash_map::DefaultHasher,
-        object: &Value,
+    /// Hashes the `fields` of `object` it holds, but not `children` (an array hashed by the
+    /// caller, item by item); returns that array's items.
+    fn kept<'a>(
+        hasher: &mut DefaultHasher,
+        object: &'a Value,
         fields: &[&str],
-        child: Option<(&str, &dyn Fn(&mut std::collections::hash_map::DefaultHasher, &Value))>,
-    ) {
-        let Some(object) = object.as_object() else {
-            object.to_string().hash(hasher);
-            return;
-        };
-        for field in fields {
-            let Some(value) = object.get(*field) else { continue };
-            field.hash(hasher);
-            match (child, value.as_array()) {
-                (Some((name, each)), Some(items)) if name == *field => {
-                    items.len().hash(hasher);
-                    for item in items {
-                        each(hasher, item);
-                    }
-                }
-                _ => value.to_string().hash(hasher),
+        children: &str,
+    ) -> &'a [Value] {
+        for field in fields.iter().filter(|field| **field != children) {
+            if let Some(value) = object.get(*field) {
+                field.hash(hasher);
+                value.to_string().hash(hasher);
+            }
+        }
+        let items = object.get(children).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        items.len().hash(hasher);
+        items
+    }
+    let mut hasher = DefaultHasher::new();
+    for screen in kept(&mut hasher, workspace, SLIM_WORKSPACE, "screens") {
+        for pane in kept(&mut hasher, screen, SLIM_SCREEN, "panes") {
+            for tab in kept(&mut hasher, pane, SLIM_PANE, "tabs") {
+                kept(&mut hasher, tab, SLIM_TAB, "");
             }
         }
     }
-    let tab = |hasher: &mut _, tab: &Value| kept(hasher, tab, SLIM_TAB, None);
-    let pane = |hasher: &mut _, pane: &Value| kept(hasher, pane, SLIM_PANE, Some(("tabs", &tab)));
-    let screen =
-        |hasher: &mut _, screen: &Value| kept(hasher, screen, SLIM_SCREEN, Some(("panes", &pane)));
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    kept(&mut hasher, workspace, SLIM_WORKSPACE, Some(("screens", &screen)));
     hasher.finish()
 }
 
