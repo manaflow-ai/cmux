@@ -935,10 +935,13 @@ fi
 # The newest check run of each name, but a completed skipped run never replaces an older one of
 # that name: a skip is no verdict (2026-11-09: a same-tree dispatch of cmux-next.yml on #39027's
 # branch posted newer skipped runs of every job it did not run, which hid an older red). A name
-# with only skipped runs stays skipped.
+# with only skipped runs stays skipped. A cancelled run is no verdict either: when a workflow's concurrency
+# group cancels a run that a newer run of it at the same head replaced, the newer run's skipped job stands
+# (cmuxterm-hq#56878, #56882, #56940, 2026-12-13: an older cancelled 'Agent guard tests' refused heads whose
+# newest run passed). Of two no-verdict runs the newer stands, so a newer cancel still refuses.
 if ! runs=$(jq -r '
   (map(.check_runs) | add)
-  | sort_by(.name, (if .status == "completed" and .conclusion == "skipped" then 0 else 1 end), (.id // 0))
+  | sort_by(.name, (if .status == "completed" and (.conclusion == "skipped" or .conclusion == "cancelled") then 0 else 1 end), (.id // 0))
   | group_by(.name)[]
   | last
   | [.name,.status,(.conclusion // "")]
