@@ -1,5 +1,5 @@
-/// The settings Meet Chief reads and writes (``ChiefOnboarding``): what Chief may do on this Mac, the density and
-/// the text size.
+/// The settings Meet Chief reads and writes (``ChiefOnboarding``): what Chief may do on this Mac, and whether it
+/// routes its subagents to the best agent.
 ///
 /// The app conforms with its settings (each write is the person's own, as Settings makes it); tests pass a fake.
 /// The properties are read inside observation, so an observable conformer wakes the card when a setting changes
@@ -14,17 +14,9 @@ public protocol ChiefOnboardingSettings: AnyObject {
     /// - Throws: The settings write's error (a managed key, a file that could not be written).
     func setMode(_ mode: ChiefPermissionMode) async throws
 
-    /// The density in effect, nil when it is one Meet Chief does not offer (Ultra-compact, Spacious, a custom one).
-    var density: ChiefOnboardingDensity? { get }
-    /// Writes `density` as the person's pick.
+    /// Whether Chief routes each subagent to the agent best at its task (`chief.autoRouteSubagents`).
+    var autoRouteSubagents: Bool { get }
+    /// Writes `on` as the person's pick.
     /// - Throws: The settings write's error.
-    func setDensity(_ density: ChiefOnboardingDensity) async throws
-
-    /// The interface text size in effect, in points (the density's own size while the setting is unset).
-    var textSize: Double { get }
-    /// The sizes the setting takes.
-    var textSizeRange: ClosedRange<Double> { get }
-    /// Writes `points` as the person's text size.
-    /// - Throws: The settings write's error.
-    func setTextSize(_ points: Double) async throws
+    func setAutoRouteSubagents(_ on: Bool) async throws
 }

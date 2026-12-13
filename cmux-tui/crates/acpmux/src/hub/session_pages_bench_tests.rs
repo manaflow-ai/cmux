@@ -362,3 +362,66 @@ async fn a_whole_paged_read_builds_each_row_once_not_per_page() {
     }
     println!("PERF whole-paged-read {times:?} (chats, rows built, ms)");
 }
+
+/// The app's census with `activeOnly`, through the wire handler, on a daemon of `idle` quiet idle
+/// chats (some left memory, `evict.rs`): it reads the chats it counts (one with a draft in
+/// memory, one with a draft that left memory, one with work below, one with an agent) in one
+/// page, not every idle chat in pages of 64.
+#[tokio::test]
+async fn the_active_census_reads_the_chats_it_counts_not_every_idle_chat() {
+    let idle = 3_000;
+    let hub = seeded(0, idle);
+    let set_meta = |id: &str, edit: &dyn Fn(&mut crate::store::SessionMeta)| {
+        let session = hub.sessions.lock().unwrap().get(id).cloned().unwrap();
+        session.edit_meta_for_test(|m| edit(m));
+    };
+    set_meta("s-00010", &|m| m.composer_draft = Some("unsent words".into()));
+    set_meta("s-00011", &|m| m.composer_draft = Some("unsent, then it left memory".into()));
+    set_meta("s-00012", &|m| m.composer_draft = Some("   ".into()));
+    set_meta("s-00013", &|m| m.status = crate::store::SessionStatus::Ready);
+    {
+        let session = hub.sessions.lock().unwrap().get("s-00014").cloned().unwrap();
+        *session.work_below_since.lock().unwrap() = 1;
+    }
+    hub.evicted.set_after(Some(std::time::Duration::from_nanos(1)));
+    for id in ["s-00011", "s-00020", "s-00021"] {
+        let session = hub.sessions.lock().unwrap().get(id).cloned().unwrap();
+        session.hibernated_at.store(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    hub.warm_list_order_for_test();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    for id in ["s-00011", "s-00020", "s-00021"] {
+        assert_eq!(hub.evict_now_for_test(id), None, "{id} leaves memory");
+    }
+    let census = json!({"localOnly": true, "excludeStatus": ["closed"], "orderBy": "sessionId", "limit": 64});
+    let whole = |params: Value| {
+        let hub = hub.clone();
+        async move {
+            let (mut ids, mut pages, mut bytes, mut ms, mut params) =
+                (Vec::new(), 0, 0, 0.0, params);
+            loop {
+                let (page, size, time) = read(&hub, "_acpmux/sessions", params.clone()).await;
+                (pages, bytes, ms) = (pages + 1, bytes + size, ms + time);
+                for row in page["sessions"].as_array().unwrap() {
+                    ids.push(row["sessionId"].as_str().unwrap().to_owned());
+                }
+                if page["nextCursor"].is_null() {
+                    break (ids, pages, bytes, ms);
+                }
+                params["cursor"] = page["nextCursor"].clone();
+            }
+        }
+    };
+    let (all, all_pages, all_bytes, all_ms) = whole(census.clone()).await;
+    assert_eq!(all.len(), idle);
+    let mut active = census.clone();
+    active["activeOnly"] = json!(true);
+    let (counted, pages, bytes, ms) = whole(active).await;
+    assert_eq!(counted, ["s-00010", "s-00011", "s-00013", "s-00014"]);
+    assert_eq!(pages, 1);
+    println!(
+        "PERF active-census rows={}->{} pages={all_pages}->{pages} bytes={all_bytes}->{bytes} ms={all_ms:.3}->{ms:.3}",
+        all.len(),
+        counted.len()
+    );
+}

@@ -32,11 +32,11 @@ When the newest failed run failed a build leg on a Rust compile error (cmux_tui_
 the tick holds: no rerun and no dispatch, since both build the same source and fail the same way.
 
 CLOUD_MACHINE (cmux_tui_channel_heal.py --cloud-machine; the workflow's second step): the Cloud machine channel
-(files.cmux.com/cmux-tui/channels/cloud-machine.json) is moved only by cmux-machine-channel.yml's point jobs, on push,
-and nothing reran a failed build: 2026-11-28 the kernel OOM-killed the acpmux rustc on both legs of runs 46151055654
+(files.cmux.com/cmux-tui/channels/cloud-machine.json) is moved only by cmux-machine-channel.yml's point jobs, on push
+or a healer dispatch, and nothing reran a failed build: 2026-11-28 the kernel OOM-killed the acpmux rustc on both legs of runs 46151055654
 and 46154021183 and the channel held f3ac175f for about 3 h (cmuxterm-hq goals/fix-running-cloud-channel.md, bound
-60 min; cmux#64759, cmux#64901). That workflow pushes on nearly every merge and has no workflow_dispatch, so this
-mode never dispatches and never waits for runs in flight (some always are). When the oldest missing cmux-tui/ change
+60 min; cmux#64759, cmux#64901). That workflow pushes on nearly every merge and now also accepts a healer
+workflow_dispatch, so this mode waits for its own dispatch while push runs continue in flight. When the oldest missing cmux-tui/ change
 on the branch is over CLOUD_LAG_MIN (25) minutes old, it takes the newest completed run that ran long enough to have
 built (CLOUD_MIN_RUN_MIN, 8 minutes: a run whose plan a newer push replaced ends in seconds, and those are routine),
 reads its jobs once, and reruns its failed jobs when a build-machine-channel job failed and it has attempts left.
@@ -51,7 +51,7 @@ two hours behind a branch landing several commits a minute, while a merged compo
 tick acts on the larger of the two lags, so a Mac live file stuck behind a moving acpmux channel (its job failed or
 timed out) dispatches too, and past MAC_LIVE_ALARM_MIN (default 180) it prints its own ::error and the run goes red.
 
-Usage: cmux_tui_channel_heal.py [--dry-run] [--cloud-machine]
+Usage: cmux_tui_channel_heal.py [--dry-run] [--cloud-machine | --lag-alarm]
 Env: GH_TOKEN (actions: write), GITHUB_REPOSITORY, CHANNEL_URL, BRANCH (default feat-cmux-next),
      HEAL_LAG_MIN (default 45), HEAL_RERUN_MAX_AGE_H (default 6), HEAL_MAX_ATTEMPT (default 3),
      HEAL_STARVE_MIN (default 120: past it only an in-flight dispatch holds a tick),
@@ -96,7 +96,8 @@ class Run:
     attempt: int
     created: float  # unix seconds
     minutes: float = 0.0  # run_started_at to updated_at: how long the attempt ran
-    event: str = "push"  # push or workflow_dispatch: the heal's own dispatch is the one in-flight run that always blocks
+    event: str = "push"  # push or workflow_dispatch: a healer dispatch stays in flight until its point job runs
+    started: float | None = None  # run_started_at: this attempt's start (a re-run keeps created_at, not this)
 
 
 def _ts(value: str | None) -> float | None:
@@ -110,7 +111,7 @@ def parse_runs(payload: dict) -> list[Run]:
         started, updated = _ts(r.get("run_started_at")) or created, _ts(r.get("updated_at"))
         minutes = (updated - started) / 60 if updated is not None else 0.0
         runs.append(Run(int(r["id"]), r["status"], r.get("conclusion"), int(r.get("run_attempt") or 1), created,
-                        minutes, r.get("event") or "push"))
+                        minutes, r.get("event") or "push", started))
     return runs
 
 
@@ -118,13 +119,13 @@ def cloud_candidate(lag_min: float | None, runs: list[Run], now: float, *, lag_b
                     min_run_min: float = 8, rerun_max_age_h: float = 6,
                     max_attempt: int = 2) -> tuple[str, int | None, str]:
     """The Cloud machine channel's first step: (fresh | waiting | candidate | none, run_id, why). A candidate is the
-    run whose jobs to read (build_failed decides the rerun). No dispatch: cmux-machine-channel.yml has none."""
+    run whose jobs to read (build_failed decides rerun versus a fresh dispatch)."""
     if lag_min is not None and lag_min < lag_bound:
         return "fresh", None, f"oldest missing cmux-tui/ change {lag_min:.0f} min old (bound {lag_bound:.0f})"
     lag_txt = "unknown" if lag_min is None else f"{lag_min:.0f} min"
     for r in runs:
-        if r.status in IN_FLIGHT and r.attempt > 1:
-            return "waiting", r.id, f"lag {lag_txt}; rerun {r.id} (attempt {r.attempt}) is {r.status}"
+        if r.status in IN_FLIGHT and (r.attempt > 1 or r.event == "workflow_dispatch"):
+            return "waiting", r.id, f"lag {lag_txt}; run {r.id} ({r.event}, attempt {r.attempt}) is {r.status}"
     for r in runs:  # newest first
         if r.status != "completed" or r.minutes < min_run_min or now - r.created >= rerun_max_age_h * 3600:
             continue
@@ -141,9 +142,18 @@ def build_failed(jobs: dict) -> list[str]:
             if j.get("name", "").startswith("build-machine-channel") and j.get("conclusion") == "failure"]
 
 
+def cloud_recovery_action(candidate_action: str, failed_jobs: list[str]) -> str:
+    """Choose rerun for failed build legs, or dispatch a fresh build when cancellation left no leg to rerun."""
+    if candidate_action != "candidate":
+        return candidate_action
+    return "rerun" if failed_jobs else "dispatch"
+
+
 def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: float = 45,
            rerun_max_age_h: float = 6, max_attempt: int = 3, starve_min: float = 120,
-           compile_red: Callable[[int], bool] = lambda run_id: False) -> tuple[str, int | None, str]:
+           dispatch_bound_min: float = 90,
+           compile_red: Callable[[int], bool] = lambda run_id: False,
+           doomed: Callable[[int], str | None] = lambda run_id: None) -> tuple[str, int | None, str]:
     """Return (action, run_id, why). action is fresh, waiting, hold, rerun or dispatch.
 
     hold: the newest completed run failed a build leg on a Rust compile error (compile_red). A rerun builds the same
@@ -160,9 +170,25 @@ def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: flo
     # does (this job's own, or cmux-tui-tree-request.yml's), which builds in its own per-run group and cannot be
     # replaced by a newer window, so ticks still never stack dispatches.
     starved = lag_min is None or lag_min > starve_min
+    # DOOMED DISPATCH: a starved tick still waited on an in-flight dispatch however it was going. 2026-12-08
+    # 13:53Z-15:19Z every tick said "waiting" on dispatch 48079768384 while its cmux_next_ daemon tests had already
+    # failed at 14:19Z (runner disk under the floor), so the channel sat 3.3 h behind with nothing to rerun until the
+    # run's slow publish jobs ended. A starved tick now passes a dispatch whose required job already failed (doomed)
+    # or whose attempt has run past dispatch_bound_min: neither can move the channel, so it holds no tick.
+    passed: list[str] = []
     for r in runs:
-        if r.status in IN_FLIGHT and (not starved or r.event == "workflow_dispatch"):
-            return "waiting", r.id, f"lag {lag_txt}; run {r.id} ({r.event}) is {r.status}"
+        if r.status not in IN_FLIGHT or (starved and r.event != "workflow_dispatch"):
+            continue
+        if starved:
+            ran_min = (now - (r.started or r.created)) / 60
+            why_not = doomed(r.id) or (f"its attempt has run {ran_min:.0f} min (bound {dispatch_bound_min:.0f})"
+                                       if ran_min > dispatch_bound_min else None)
+            if why_not:
+                passed.append(f"in-flight dispatch {r.id} no longer holds the tick: {why_not}")
+                continue
+        return "waiting", r.id, f"lag {lag_txt}; run {r.id} ({r.event}) is {r.status}"
+    if passed:
+        lag_txt = f"{lag_txt}; " + "; ".join(passed)
     for r in runs:  # newest first, as the API lists them
         if r.status != "completed":
             continue
@@ -269,14 +295,25 @@ def failed_on_compile_error(repo: str, run_id: int) -> bool:
     return compile_error_failure(jobs, log_of)
 
 
+REQUIRED_JOB_PREFIXES = ("cmux_next_ daemon tests", "build / build ", "build-linux / build ")
+
+
+def required_job_failed(jobs: dict) -> str | None:
+    """The first required job (daemon tests or a build leg) of a run's latest attempt that already failed, named."""
+    for j in jobs.get("jobs", []):
+        name = j.get("name", "")
+        if name.startswith(REQUIRED_JOB_PREFIXES) and j.get("conclusion") == "failure":
+            return f"its job '{name}' already failed"
+    return None
+
+
 def cloud_main(dry: bool) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
     branch = os.environ.get("BRANCH", "feat-cmux-next")
     now = time.time()
     commit = channel_commit(os.environ.get("CLOUD_CHANNEL_URL", CLOUD_CHANNEL_URL))
     lag = lag_minutes(commit, branch, now, CLOUD_LAG_PATHS)
-    runs = parse_runs(gh("GET", f"repos/{repo}/actions/workflows/{CLOUD_WORKFLOW}/runs?branch={branch}"
-                                f"&event=push&per_page=100"))
+    runs = parse_runs(gh("GET", f"repos/{repo}/actions/workflows/{CLOUD_WORKFLOW}/runs?branch={branch}&per_page=100"))
     action, run_id, why = cloud_candidate(lag, runs, now,
                                           lag_bound=float(os.environ.get("CLOUD_LAG_MIN", "25")),
                                           min_run_min=float(os.environ.get("CLOUD_MIN_RUN_MIN", "8")),
@@ -288,21 +325,78 @@ def cloud_main(dry: bool) -> int:
         failed = build_failed(gh("GET", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"))
         if failed:
             why += f"; failed builds: {', '.join(failed)}"
-            action = "rerun"
-        else:
-            action, why = "none", why + "; no build-machine-channel job failed"
+        action = cloud_recovery_action(action, failed)
+        if action == "dispatch":
+            why += "; no build-machine-channel job failed, dispatching a fresh build"
     print(f"cloud-channel-heal: channel {commit[:12] or '?'} action={action} {why}")
     if action == "rerun" and not dry:
         gh("POST", f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
         print(f"cloud-channel-heal: reran the failed jobs of https://github.com/{repo}/actions/runs/{run_id}")
+    elif action == "dispatch" and not dry:
+        gh("POST", f"repos/{repo}/actions/workflows/{CLOUD_WORKFLOW}/dispatches", {"ref": branch})
+        print(f"cloud-channel-heal: dispatched {CLOUD_WORKFLOW} on {branch}")
     if line:
         print(line)
         return 0 if dry else 1
     return 0
 
 
+# What holds each channel, named in its alarm. 2026-12-08 11:34Z to 2026-12-10: feat-cmux-next.json sat on 50f274197
+# for 46 h while 208 commits landed and trees kept publishing: the point job moves only to a daemon-tested tree, no
+# tree passed the daemon tests (on 12-10 every run's failed to compile loopback_forward_tests.rs), and the heal ticks
+# held on the GITHUB_TOKEN floor and stayed green.
+LAG_ALARM_HINTS = {
+    "acpmux": ("; the point job moves only to a published, daemon-tested tree: read the newest run's cmux_next_ daemon "
+               "tests and build legs (a red there on every run is a base red to fix, not a rerun)"),
+    "Cloud machine": "; newer builds exist: read the point job of the newest cmux-machine-channel run, rerun it or dispatch",
+}
+
+
+def lag_alarm_lines(lags: dict[str, float | None], bounds: dict[str, float]) -> list[str]:
+    """The ::error lines for channels whose oldest missing change is older than their bound, and a ::warning for a
+    channel whose lag could not be read. lags and bounds are keyed by channel name."""
+    out = []
+    for name, lag in lags.items():
+        bound = bounds[name]
+        if bound <= 0:
+            continue
+        if lag is None:
+            out.append(f"::warning title={name} channel lag unknown::the channel's commit is not in the fetched history")
+        elif lag >= bound:
+            out.append(f"::error title={name} channel behind::the {name} channel lacks a change {lag / 60:.1f} h old "
+                       f"(alarm at {bound / 60:.1f} h){LAG_ALARM_HINTS.get(name, '')}")
+    return out
+
+
+def lag_alarm_main() -> int:
+    """--lag-alarm: the detector that needs no GitHub call. It reads the channel files (files.cmux.com) and the checkout's
+    git history only, so it still speaks when the heal step is held by the GITHUB_TOKEN floor (2026-12-09: the shared
+    hour was spent, ticks 17:27 to 18:02Z held with 0 of 5000 left, success-green, while the Cloud machine channel sat
+    behind newer cmux-tui builds for about 2 h and the cloud image roll planned 'stays' on every tick). Exits 1 with an
+    ::error past CLOUD_ALARM_MIN (default 90, cmux-tui/ changes only) or HEAL_ALARM_MIN (default 180) of lag."""
+    branch = os.environ.get("BRANCH", "feat-cmux-next")
+    now = time.time()
+    lags: dict[str, float | None] = {}
+    for name, url, paths in (("Cloud machine", os.environ.get("CLOUD_CHANNEL_URL", CLOUD_CHANNEL_URL), CLOUD_LAG_PATHS),
+                             ("acpmux", os.environ.get("CHANNEL_URL", f"https://files.cmux.com/cmux-tui/channels/{branch}.json"), ())):
+        try:
+            lags[name] = lag_minutes(channel_commit(url), branch, now, paths)
+        except Exception as err:  # noqa: BLE001 - one unread file must not hide the other
+            print(f"::warning title={name} channel unread::{err}")
+    bounds = {"Cloud machine": float(os.environ.get("CLOUD_ALARM_MIN", "90")),
+              "acpmux": float(os.environ.get("HEAL_ALARM_MIN", "180"))}
+    for name, lag in lags.items():
+        print(f"channel-lag-alarm: {name} lag {'unknown' if lag is None else f'{lag:.0f} min'} (alarm {bounds[name]:.0f})")
+    lines = lag_alarm_lines(lags, bounds)
+    for line in lines:
+        print(line)
+    return 1 if any(line.startswith("::error") for line in lines) else 0
+
+
 def main() -> int:
     dry = "--dry-run" in sys.argv[1:]
+    if "--lag-alarm" in sys.argv[1:]:
+        return lag_alarm_main()
     if "--cloud-machine" in sys.argv[1:]:
         return cloud_main(dry)
     repo = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
@@ -325,7 +419,10 @@ def main() -> int:
                                  rerun_max_age_h=float(os.environ.get("HEAL_RERUN_MAX_AGE_H", "6")),
                                  max_attempt=int(os.environ.get("HEAL_MAX_ATTEMPT", "3")),
                                  starve_min=float(os.environ.get("HEAL_STARVE_MIN", "120")),
-                                 compile_red=lambda run_id: failed_on_compile_error(repo, run_id))
+                                 dispatch_bound_min=float(os.environ.get("HEAL_DISPATCH_BOUND_MIN", "90")),
+                                 compile_red=lambda run_id: failed_on_compile_error(repo, run_id),
+                                 doomed=lambda run_id: required_job_failed(
+                                     gh("GET", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")))
     mac_txt = "unknown" if mac_lag is None else f"{mac_lag:.0f} min"
     print(f"channel-heal: channel {commit[:12] or '?'} mac-live {mac_commit[:12] or '?'} (lag {mac_txt}) "
           f"action={action} {why}")

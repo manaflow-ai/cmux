@@ -137,7 +137,7 @@ enum DebugPages {
             page.setConnected(params["value"]?.boolValue ?? true)
             return ["connected": .bool(page.router.connected)]
         default:
-            return ["error": "unknown action"]
+            return PageDebugReload.answer(params["action"]?.stringValue, page: page) ?? ["error": "unknown action"]
         }
     }
 

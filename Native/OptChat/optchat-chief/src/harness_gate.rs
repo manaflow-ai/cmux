@@ -14,10 +14,12 @@
 //! `claude-stdio` profile whose command is `sr claude proxy` (the team
 //! subrouter pool), `claude` for one whose command is `claude` (the direct
 //! login). The profile is found by kind and command in `_acpmux/harnesses`,
-//! so a user profile named `claude` that runs an ACP adapter is never
-//! picked. Any other harness keeps its name; a Claude-family one must still
-//! be kind `claude-stdio`. Codex and the other families are not Claude and
-//! are admitted as acpmux reports them.
+//! with this Native adapter also recognizing the legacy team-subrouter
+//! profile that carries the route in `ANTHROPIC_BASE_URL`. A user profile
+//! named `claude` that runs an ACP adapter is never picked. Any other harness
+//! keeps its name. A Claude-family one must still be kind `claude-stdio`.
+//! Codex and the other families are not Claude and are admitted as acpmux
+//! reports them.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -68,8 +70,56 @@ impl Admitted {
     }
 }
 
-/// The team subrouter's addresses (cmux_chief::policy::harness).
+/// The team subrouter's addresses used by the Native route adapter.
 pub use cmux_chief::policy::harness::TEAM_SUBROUTER_URLS;
+
+fn routed_to_team_subrouter(profile: &Value) -> bool {
+    let argv = profile
+        .get("argv")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    let url = profile
+        .get("env")
+        .and_then(|env| env.get("ANTHROPIC_BASE_URL"))
+        .and_then(Value::as_str)
+        .map(|value| value.trim().trim_end_matches('/'));
+    argv.len() == 1
+        && argv[0].rsplit('/').next() == Some("claude")
+        && url.is_some_and(|value| TEAM_SUBROUTER_URLS.contains(&value))
+}
+
+fn team_subrouter_admission(answer: &Value, requested: &str) -> Option<Admitted> {
+    (requested == "claude-sr").then_some(())?;
+    let mut found = answer
+        .get("harnesses")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, profile)| {
+            profile.get("kind").and_then(Value::as_str) == Some(CLAUDE_STDIO)
+                && profile.get("unavailable").is_none()
+                && routed_to_team_subrouter(profile)
+        })
+        .collect::<Vec<_>>();
+    found.sort_by_key(|(name, _)| ((*name).as_str() != requested, (*name).to_owned()));
+    let (profile, value) = found.first()?;
+    Some(Admitted {
+        requested: requested.to_owned(),
+        profile: (*profile).to_owned(),
+        kind: CLAUDE_STDIO.to_owned(),
+        argv0: value
+            .get("argv")
+            .and_then(Value::as_array)
+            .and_then(|argv| argv.first())
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        family: Family::Claude,
+    })
+}
 
 /// The profile `requested` runs on, from an `_acpmux/harnesses` answer, or
 /// why the Chief refuses it.
@@ -87,7 +137,10 @@ pub fn admit(answer: &Value, requested: &str) -> Result<Admitted, String> {
     {
         return Err(format!("acpmux's {requested} is unavailable: {why}"));
     }
-    cmux_chief::policy::harness::admit(answer, requested).map(|a| admitted(requested, a))
+    match cmux_chief::policy::harness::admit(answer, requested) {
+        Ok(a) => Ok(admitted(requested, a)),
+        Err(reason) => team_subrouter_admission(answer, requested).ok_or(reason),
+    }
 }
 
 /// A profile by its exact name (a session's harness after acpmux resolved

@@ -101,6 +101,7 @@ impl ConfigStore {
             ConfigStore { state, config_path, seed_path, state_dir, history, last_good, reader };
         store.catch_up();
         store.migrate_once();
+        store.restore_explicit_offs();
         store.note_good();
         store.write_cache();
         store
@@ -126,9 +127,7 @@ impl ConfigStore {
             return;
         }
         let mut ledger = Ledger::read(&dir);
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
+        let at = now_secs();
         for migration in pending(&self.state.file_root, &ledger) {
             let moved = !migration.edits.is_empty();
             if moved {
@@ -156,6 +155,68 @@ impl ConfigStore {
         let _ = ledger.write(&dir);
     }
 
+    /// Gives back, once, a person's "off" for the phone settings T45 turned on by default, read from the
+    /// settings history ([`crate::migrations::explicit_off`]). The ledger records the run, with or without a
+    /// change, so a later change is never read as an old one.
+    fn restore_explicit_offs(&mut self) {
+        use crate::migrations::explicit_off::{ID, plan, ran_before_t45};
+        use crate::migrations::once::Ledger;
+
+        let Some(dir) = self.state_dir.clone() else { return };
+        if self.state.file_problem.is_some() || Ledger::read(&dir).has(ID) {
+            return;
+        }
+        // No file of the person's own (none yet, or a classic seed): nothing was turned off in it, so the run is
+        // recorded without the config lock. The lock file goes beside the settings file and creates its folder,
+        // and before the first save that folder does not exist: a new install must not get one from this run
+        // (idle_wakeups::cmux_next_daemon_idle_ignores_writes_below_a_missing_settings_folder, red from #75973).
+        if !self.config_path.is_file() {
+            let mut ledger = Ledger::read(&dir);
+            ledger.record(ID.to_string(), false, now_secs());
+            let _ = ledger.write(&dir);
+            return;
+        }
+        let Some(_lock) = lock_config(&self.config_path) else { return };
+        self.reload();
+        let mut ledger = Ledger::read(&dir);
+        if self.state.file_problem.is_some() || ledger.has(ID) {
+            return;
+        }
+        let history = self.history.as_ref().map(HistoryLog::read).unwrap_or_default();
+        let before_t45 =
+            ran_before_t45(&history, ledger.applied.values().map(|recorded| recorded.at));
+        // No file of the person's own (none yet, or a classic seed): nothing was turned off in it.
+        let edits = if self.config_path.is_file() {
+            plan(&self.state.file_root, &history, before_t45)
+        } else {
+            Vec::new()
+        };
+        let mut moved = false;
+        if !edits.is_empty() {
+            let meta = store::WriteMeta {
+                origin: store::Origin::App,
+                if_revision: Some(self.state.revision()),
+                ..Default::default()
+            };
+            match self.apply_locked(Op::Edit { edits, meta }, true).result {
+                Ok(_) => {
+                    moved = true;
+                    eprintln!("cmux settings migration: {ID}");
+                }
+                // A hand edit during the run or an I/O failure: run again on the next open.
+                Err(
+                    Refusal::RevisionConflict { .. }
+                    | Refusal::FileUnreadable { .. }
+                    | Refusal::Io { .. },
+                ) => return,
+                // A managed value: the policy decides, and the file keeps no copy.
+                Err(_) => {}
+            }
+        }
+        ledger.record(ID.to_string(), moved, now_secs());
+        let _ = ledger.write(&dir);
+    }
+
     pub fn state(&self) -> &State {
         &self.state
     }
@@ -175,12 +236,18 @@ impl ConfigStore {
         snapshot
     }
 
-    /// Whether `file` names the settings file this owner reads and writes,
-    /// both paths standardized without touching the disk (`.` and `..`
-    /// folded, as Swift's `standardizedFileURL`; symlinks not followed).
+    /// Whether `file` names the settings file this owner reads and writes:
+    /// the same path once `.` and `..` are folded, or the same file once the
+    /// folders' symlinks are resolved. Swift's `standardizedFileURL` (the app
+    /// sends `file` through it) also drops the leading `/private` of a path
+    /// that exists, so an owner started on `/private/tmp/.../cmux-next.json`
+    /// was sent `/tmp/.../cmux-next.json` and refused every write as another
+    /// file: a copy whose settings file is under `/private/tmp` never saved a
+    /// setting ("settings are not available" with its daemon connected).
     /// `settings.edit`'s `file`: an owner started on another file refuses.
     pub fn serves(&self, file: &Path) -> bool {
         standardized(file) == standardized(&self.config_path)
+            || resolved(file).is_some_and(|file| Some(file) == resolved(&self.config_path))
     }
 
     /// The settings history, newest first (at most
@@ -443,6 +510,13 @@ fn read_theme(config_dir: &Path, name: &str) -> ThemeRead {
     }
 }
 
+/// Unix seconds now (a migration ledger's `at`).
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
 /// The settings file's text, or the seed's while the file does not exist.
 fn read_settings(config_path: &Path, seed_path: Option<&Path>) -> FileRead {
     match seed_path {
@@ -457,6 +531,14 @@ fn read_settings(config_path: &Path, seed_path: Option<&Path>) -> FileRead {
 }
 
 /// `path` made absolute with `.` and `..` folded, without reading the disk.
+/// `path` with its folder's symlinks resolved (`/tmp` to `/private/tmp`), its
+/// file name kept as given; None when the folder cannot be resolved.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let path = standardized(path);
+    let name = path.file_name()?;
+    Some(std::fs::canonicalize(path.parent()?).ok()?.join(name))
+}
+
 fn standardized(path: &Path) -> PathBuf {
     use std::path::Component;
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -543,5 +625,26 @@ mod serves_tests {
         assert!(!store.serves(&dir.join("other.json")));
         assert!(!store.serves(&dir.join("sub/cmux-next.json")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The app sends `file` through Swift's `standardizedFileURL`, which turns
+    /// `/private/tmp/x` into `/tmp/x`: the same file by another folder link is
+    /// served; another file there still is not.
+    #[test]
+    fn the_owner_serves_its_file_by_a_linked_folder() {
+        let root = std::env::temp_dir().join(format!("cmux-serves-link-{}", std::process::id()));
+        let real = root.join("private-tmp");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = root.join("tmp");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let reader = Box::new(crate::managed::FixedManagedReader::default());
+        let store = ConfigStore::open(real.join("cmux-next.json"), None, None, reader);
+        assert!(store.serves(&link.join("cmux-next.json")));
+        assert!(!store.serves(&link.join("other.json")));
+        let reader = Box::new(crate::managed::FixedManagedReader::default());
+        let by_link = ConfigStore::open(link.join("cmux-next.json"), None, None, reader);
+        assert!(by_link.serves(&real.join("cmux-next.json")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

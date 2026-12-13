@@ -2223,7 +2223,7 @@ fn the_ls_row_counts_new_messages_past_their_deadline_and_names_the_soonest() {
 /// A warm idle chat holds a report for [`WARM_HOLD_MS`] so what else comes goes in with it as one
 /// turn; a blocker, a fire notice and a message from its delegator still wake after the 2 s
 /// burst window, and a held report wakes the chat once it is [`WARM_HOLD_MS`] old. Leo,
-/// 2026-11-26: "us not getting fucking swamped by our own fucking wake-ups, our own tool calls".
+/// 2026-11-26: "us not getting swamped by our own wake-ups, our own tool calls".
 #[tokio::test]
 async fn a_warm_idle_chat_holds_a_report_for_company_and_blockers_still_wake() {
     let burst = now_ms().saturating_sub(WAKE_DEBOUNCE_MS + 1);
@@ -2574,4 +2574,31 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
     assert_eq!(waits[9], admit::REFUSED_RETRY_MAX_MS, "{waits:?}");
     inbox.refusals = u32::MAX;
     assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
+}
+
+/// A notice its agent answers `unknown session` (the agent lost the chat's conversation) is not
+/// answered: its messages wait again on the refused backoff. Any other error still answers them.
+#[tokio::test]
+async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
+    for (error, lost) in [
+        (RpcError::new(-32602, "unknown session 01a25234-3441"), true),
+        (RpcError::internal("the agent died"), false),
+    ] {
+        let (hub, session) = hub_with_chat(if lost { "lost-conv" } else { "died-conv" });
+        let notice = "inbox-notice-lost";
+        {
+            let mut inbox = session.inbox();
+            let mut it = item("p1", "t", "other", PromptClass::Result, now_ms(), "please review");
+            it.noticed = true;
+            inbox.items.push(it);
+            inbox.written.push(notice.to_owned());
+        }
+        assert_eq!(agent_lost_conversation(&Err(error.clone())), lost);
+        hub.notice_done(&session, notice, &["p1".to_owned()], Err(error));
+        let inbox = session.inbox();
+        let p1 = inbox.items.iter().find(|i| i.prompt_id == "p1").expect("kept");
+        assert_eq!(p1.answered.is_none(), lost, "lost: {lost}");
+        assert_eq!(!p1.noticed, lost, "lost: {lost}");
+        assert_eq!(inbox.refusals, u32::from(lost));
+    }
 }

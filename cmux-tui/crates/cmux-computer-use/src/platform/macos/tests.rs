@@ -94,6 +94,21 @@ fn a_press_that_may_have_run_is_not_clicked_again() {
     assert!(!roles::press_error_falls_back(-25200)); // failure
 }
 
+/// 2026-12-12: an app the kernel paused for swap exhaustion is named
+/// as paused, not as a window with "no accessibility element".
+#[test]
+fn a_kernel_paused_app_is_named_as_paused() {
+    assert!(roles::paused_by_kernel(0x1000));
+    assert!(roles::paused_by_kernel(0x1000 | 0x400 | 0x1));
+    assert!(!roles::paused_by_kernel(0x400)); // pcontrol suspend set, not applied
+    assert!(!roles::paused_by_kernel(0x800)); // throttled, not suspended
+    let m = roles::paused_app_message(26288);
+    assert!(m.contains("pid 26288") && m.contains("swap exhaustion"));
+    assert!(m.contains("proc_clear_vmpressure(26288)"));
+    // This test process is running, so the live read says not paused.
+    assert!(!sys::paused_by_kernel(std::process::id() as i32));
+}
+
 /// Review 3 (8, 9): the scope runs only on the verified minors (26.5+,
 /// 27.0+; earlier versions and other majors run with it off), and any off
 /// switch that says 0 turns it off, whichever source says it.
@@ -3650,7 +3665,10 @@ fn cursor_is_hidden_when_target_window_is_behind_cmux_or_offscreen() {
     let stack = vec![own, cmux, calc];
 
     // Point inside calc that is covered by cmux in front: cursor hides.
-    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, Some(20), &stack, 999), Placement::Hidden);
+    assert_eq!(
+        placement_for(Point { x: 300.0, y: 200.0 }, Some(20), &stack, 999),
+        Placement::Hidden
+    );
     // Point inside calc peeking out to the right of cmux: cursor sits right above calc.
     assert_eq!(
         placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stack, 999),
@@ -3662,7 +3680,13 @@ fn cursor_is_hidden_when_target_window_is_behind_cmux_or_offscreen() {
         Placement::AboveWindow { window_id: 10, level: 0 }
     );
     // Target window not on screen (minimized, hidden, or another Space): cursor hides.
-    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, Some(99), &stack, 999), Placement::Hidden);
+    assert_eq!(
+        placement_for(Point { x: 300.0, y: 200.0 }, Some(99), &stack, 999),
+        Placement::Hidden
+    );
     // No target window (Show Cursor spotlight): floats on top.
-    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, None, &stack, 999), Placement::AlwaysOnTop);
+    assert_eq!(
+        placement_for(Point { x: 300.0, y: 200.0 }, None, &stack, 999),
+        Placement::AlwaysOnTop
+    );
 }

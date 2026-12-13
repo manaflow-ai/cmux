@@ -21,8 +21,52 @@ import Testing
         #expect(summary["meters"] == JSONValue.array([.object(["id": .string("machine_hours"), "limit": .number(7)])]))
     }
 
+    /// `account_usage` is the control plane's answer as it is, fields the app does not know included.
+    @Test func accountUsageRidesAlongUntouched() async throws {
+        let usage: JSONValue = ["version": "v9", "bars": [["kind": "inference_zdr", "used": 1.5, "limit": 8]], "later_field": ["x": 1]]
+        let billing = SettingsBillingUsage(cli: { URL(fileURLWithPath: "/bin/true") }, accountUsage: { usage },
+                                           runCLI: { _, _ in (0, Data((Self.answer + "\n").utf8), Data()) })
+        let summary = try await billing.call(SettingsBillingUsage.summaryOp, params: .null, context: PageCallContext(page: "cmux.settings"))
+        #expect(summary["account_usage"] == usage)
+        #expect(summary["plan_id"]?.stringValue == "next_pro")
+    }
+
+    /// A read that gave nothing (signed out, an older backend, a failure) leaves the field out; the card still shows.
+    @Test func aMissingAccountUsageLeavesTheFieldOut() async throws {
+        let summary = try await provider { _ in nil }
+            .call(SettingsBillingUsage.summaryOp, params: .null, context: PageCallContext(page: "cmux.settings"))
+        #expect(summary["plan_id"]?.stringValue == "next_pro")
+        #expect(summary.objectValue?.keys.contains("account_usage") == false)
+        let plain = JSONValue.object(["plan_id": "next_pro"])
+        #expect(SettingsBillingUsage.with(accountUsage: nil, in: plain) == plain)
+        #expect(SettingsBillingUsage.with(accountUsage: .null, in: plain) == plain)
+        #expect(SettingsBillingUsage.with(accountUsage: "unavailable", in: plain) == plain)
+    }
+
     @Test func noPlanKeepsTheCLIsAnswer() {
         let none = JSONValue.object(["plan_id": .string("free"), "plan_name": .string("free"), "has_plan": .bool(false)])
         #expect(SettingsBillingUsage.named(none) { _ in "cmux NEXT Pro" } == none)
+    }
+
+    /// Signed out of Cloud, `cmux --json billing usage` fails. Through the app's own runner (the default, a
+    /// `@concurrent` process runner) the failure path must still be on the main actor when it reads the reply:
+    /// it trapped in `dispatch_assert_queue` there (rc/v2.0.0, 2026-12-10, same class as #54632).
+    @Test func aSignedOutReadThroughTheAppsRunnerFailsOnTheMainActor() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-billing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cli = folder.appendingPathComponent("cmux")
+        let refusal = #"{"error":{"code":"cloud.signed_out","message":"sign in to cmux Cloud"}}"#
+        try Data("#!/bin/sh\necho '\(refusal)' >&2\nexit 1\n".utf8).write(to: cli)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+        // The app's wiring: no runCLI, so the default runner runs.
+        let billing = SettingsBillingUsage(cli: { cli })
+        do {
+            _ = try await billing.call(SettingsBillingUsage.summaryOp, params: .null, context: PageCallContext(page: "cmux.settings"))
+            Issue.record("a failed read answered")
+        } catch let error as PageError {
+            #expect(error.code == "cloud.signed_out")
+        }
+        #expect(pthread_main_np() != 0) // Thread.isMainThread is unavailable from async contexts
     }
 }

@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.phone.keepAwakeWhileConnected.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على البطارية أيضًا، أثناء اتصال هاتف ولمدة دقيقتين بعده. لا يزال إغلاق الغطاء يضع جهاز Mac في وضع السكون."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I na bateriji, dok je telefon povezan i još dvije minute nakon toga. Zatvaranje poklopca i dalje uspavljuje Mac."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Også på batteri, mens en telefon er forbundet og to minutter efter. Når du lukker låget, går Mac'en stadig i dvale."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auch im Batteriebetrieb, solange ein Telefon verbunden ist, und zwei Minuten danach. Das Zuklappen versetzt den Mac weiterhin in den Ruhezustand."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También con batería, mientras haya un teléfono conectado y dos minutos después. Cerrar la tapa sigue poniendo el Mac en reposo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aussi sur batterie, tant qu'un téléphone est connecté et deux minutes après. Fermer l'écran met toujours le Mac en veille."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anche a batteria, mentre un telefono è connesso e per due minuti dopo. Chiudere lo schermo mette comunque il Mac in stop."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バッテリー駆動時も、電話の接続中とその後2分間は有効です。蓋を閉じるとMacはスリープします。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ក៏នៅពេលប្រើថ្មដែរ ពេលទូរសព្ទកំពុងភ្ជាប់ និងរយៈពេលពីរនាទីបន្ទាប់។ ការបិទគម្របនៅតែធ្វើឱ្យ Mac ដេក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "배터리 사용 중에도 휴대폰이 연결된 동안과 그 후 2분 동안 적용됩니다. 덮개를 닫으면 Mac은 여전히 잠자기 상태가 됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Også på batteri, mens en telefon er tilkoblet og i to minutter etterpå. Når du lukker lokket, går Macen fortsatt i dvale."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Także na baterii, gdy telefon jest połączony i przez dwie minuty potem. Zamknięcie pokrywy nadal usypia Maca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Também na bateria, enquanto um celular estiver conectado e por dois minutos depois. Fechar a tampa ainda coloca o Mac em repouso."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Также от аккумулятора, пока подключён телефон, и ещё две минуты после. Если закрыть крышку, Mac всё равно уснёт."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รวมถึงขณะใช้แบตเตอรี่ ระหว่างที่โทรศัพท์เชื่อมต่ออยู่และอีกสองนาทีหลังจากนั้น การปิดฝายังคงทำให้ Mac หลับ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilde de, bir telefon bağlıyken ve sonrasında iki dakika boyunca. Kapağı kapatmak Mac'i yine uyutur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Також від акумулятора, поки підключено телефон, і ще дві хвилини після. Якщо закрити кришку, Mac однаково засне."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cả khi dùng pin, trong lúc điện thoại kết nối và hai phút sau đó. Gập nắp vẫn khiến máy Mac ngủ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用电池时同样有效，在手机连接期间及之后两分钟内保持唤醒。合上盖子仍会让 Mac 进入睡眠。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用電池時同樣有效，在手機連線期間及之後兩分鐘內保持喚醒。闔上螢幕仍會讓 Mac 進入睡眠。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

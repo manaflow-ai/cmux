@@ -174,7 +174,7 @@ class DarwinRestore(unittest.TestCase):
         self.assertTrue((self.home / ".bun" / "bin").is_dir())
 
     def test_dangling_bun_link_gets_its_target_back(self):
-        # base autofix 46214877420 (aws-m4pro-4): setup-bun's mkdir of ~/.bun/bin answered ENOENT.
+        # base autofix 46214877420 (a cloud Mac): setup-bun's mkdir of ~/.bun/bin answered ENOENT.
         out = self.run_script("restore", "bun", "8.8.8", prepare=lambda h: (h / ".bun").symlink_to(h / "gone" / "bun-home"))
         gone = self.home / "gone" / "bun-home"
         self.assertEqual(out.returncode, 0, out.stderr)

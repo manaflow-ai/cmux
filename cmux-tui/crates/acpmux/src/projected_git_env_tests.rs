@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
@@ -57,4 +58,22 @@ fn git_reads_the_entries_it_is_given() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "minimal");
+}
+
+#[test]
+fn only_projection_mounts_enable_the_stat_config() {
+    let table = "22 1 8:1 / / rw - ext4 /dev/vda1 rw\n\
+        40 22 0:41 / /home/cmux/work/empty\\040folder rw - fuse.cmux cmux-projection:/Users/p/Desktop/empty%20folder rw\n\
+        41 22 0:42 / /home/cmux/work/other rw - fuse.sshfs host:/x rw\n";
+    assert!(is_projection(Path::new("/home/cmux/work/empty folder/src"), table));
+    assert!(!is_projection(Path::new("/home/cmux/work/other"), table));
+    assert!(!is_projection(Path::new("/home/cmux/work/plain"), table));
+}
+
+#[test]
+fn malformed_projection_sources_are_rejected() {
+    let table = "40 22 0:41 / /w rw - fuse.cmux cmux-projectionX rw\n\
+        41 22 0:41 / /v rw - fuse.cmux cmux-projection:%zz rw\n";
+    assert!(!is_projection(Path::new("/w"), table));
+    assert!(!is_projection(Path::new("/v"), table));
 }

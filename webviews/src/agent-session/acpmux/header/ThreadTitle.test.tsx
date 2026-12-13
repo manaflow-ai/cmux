@@ -176,7 +176,7 @@ test("a guarded title row passes its selection event on (Option-click Fork opens
   expect(seen).toEqual([true]);
 });
 
-// Leo (2026-10-31): "I ALREADY TOLD YOU GUYS THIS IS FUCKING WEIRD TO SEE ON THE FUCKING RIGHT IDK WHAT
+// Leo (2026-10-31): "I already told you guys this is weird to see on the right idk what
 // IM SUPPOSED TO DO WITH THESE". A menu row draws a keycap only when it carries a modifier.
 const MODIFIER = /[⌘⌥⌃⇧]/;
 

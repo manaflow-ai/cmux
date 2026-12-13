@@ -12,7 +12,9 @@
 //! Set through `GIT_CONFIG_COUNT`, after any entries the environment has, so every git the
 //! session starts reads them and a person's own `-c` still wins.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+const PROJECTION_FSNAME: &str = "cmux-projection";
 
 /// `cmux_projection::GIT_STAT_CONFIG` (acpmux does not depend on that crate).
 pub const STAT_CONFIG: [(&str, &str); 2] =
@@ -23,10 +25,72 @@ pub const STAT_CONFIG: [(&str, &str); 2] =
 pub fn entries(env: &[(String, String)], cwd: &Path) -> Vec<(String, String)> {
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let resolved = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    if !crate::cloud_folder::is_projection(&resolved, &mountinfo) {
+    if !is_projection(&resolved, &mountinfo) {
         return Vec::new();
     }
     entries_with(env)
+}
+
+fn is_projection(path: &Path, mountinfo: &str) -> bool {
+    let mut deepest: Option<(PathBuf, String, String)> = None;
+    for line in mountinfo.lines() {
+        let Some((before, after)) = line.split_once(" - ") else { continue };
+        let Some(mount) = before.split(' ').nth(4).map(unescape) else { continue };
+        let mut fields = after.split(' ');
+        let (Some(kind), Some(source)) = (fields.next(), fields.next()) else { continue };
+        let mount = PathBuf::from(mount);
+        if path.starts_with(&mount)
+            && deepest.as_ref().is_none_or(|(current, ..)| {
+                mount.components().count() >= current.components().count()
+            })
+        {
+            deepest = Some((mount, kind.to_owned(), unescape(source)));
+        }
+    }
+    let Some((_, kind, source)) = deepest else { return false };
+    if !kind.starts_with("fuse") {
+        return false;
+    }
+    let Some(mac) = source.strip_prefix(PROJECTION_FSNAME) else { return false };
+    mac.is_empty() || mac.strip_prefix(':').and_then(percent_decode).is_some()
+}
+
+fn unescape(field: &str) -> String {
+    let bytes = field.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let octal = bytes
+            .get(index + 1..index + 4)
+            .filter(|digits| bytes[index] == b'\\' && digits.iter().all(|b| (b'0'..=b'7').contains(b)));
+        if let Some(digits) = octal {
+            out.push(digits.iter().fold(0u8, |value, digit| {
+                value.wrapping_mul(8).wrapping_add(digit - b'0')
+            }));
+            index += 4;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// [`STAT_CONFIG`] as `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` after `env`'s own entries.

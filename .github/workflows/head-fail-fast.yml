@@ -42,7 +42,7 @@ env:
 jobs:
   cancel:
     name: head fail-fast
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: write
@@ -53,6 +53,12 @@ jobs:
           persist-credentials: false
           path: .head-fail-fast-src
           sparse-checkout: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .head-fail-fast-src/scripts/ci
       - name: Cancel this head's other heavy runs
         env:
           GH_TOKEN: ${{ github.token }}

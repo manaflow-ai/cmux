@@ -1,4 +1,6 @@
 #![cfg(acpmux_tests_server)]
+// The running turn waits on a FIFO (libc::mkfifo), which Windows has no form of.
+#![cfg(unix)]
 //! A connection the daemon's own restart closes leaves its ephemeral sessions, turn and all, to
 //! the next daemon (`ephemeral.rs` `kept_for_next_daemon`); a client that leaves still purges
 //! them. A lane host, 2026-12-01: a self-update restart closed the connections of two `acpmux run
@@ -15,7 +17,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 fn hub(home: &Path) -> Arc<crate::hub::Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Local;

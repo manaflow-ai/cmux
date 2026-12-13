@@ -595,13 +595,15 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "help.documentation",
         group: GROUP,
-        title: t("ActionCatalog", "action.help.documentation", "cmux Documentation…"),
+        title: t("ActionCatalog", "action.help.documentation", "cmux Documentation"),
         keywords: &["docs", "help", "manual"],
         category: "settings",
         symbol: "book",
         surfaces: MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::TOPIC],
+        // Optional: the palette row and the Help menu open cmux.com/next/docs at once (Lawrence, 2026-12-07:
+        // "without weird search stuff"); a caller that passes a topic still opens that page under it.
+        arguments: &[args::TOPIC.optional()],
         cli_name: "settings documentation",
         main_menu: Some("help"),
         ..Action::DEFAULT
@@ -1353,7 +1355,8 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.appearance.uiScale.increase", "Increase App Zoom"),
         keywords: &["appearance", "scale", "interface", "pages", "bigger", "zoom"],
-        default_shortcut: Some(Shortcut { key: "=", modifiers: CTRL | SHIFT | CMD }),
+        // Ctrl-Shift-Cmd-= is Equalize Splits (classic cmux's key), so increase takes Ctrl-Opt-Cmd-=.
+        default_shortcut: Some(Shortcut { key: "=", modifiers: CTRL | OPT | CMD }),
         category: "settings",
         symbol: "plus.magnifyingglass",
         surfaces: PALETTE | KEYBOARD | MENU,

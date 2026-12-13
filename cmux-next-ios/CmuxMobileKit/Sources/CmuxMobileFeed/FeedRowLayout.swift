@@ -540,21 +540,27 @@ private struct FeedRowBuilder {
             }
             var card: FeedRowLayout.CommandCard?
             var partTop: CGFloat?
+            // Every answer the agent offers, lasting grants too (T45, Aziz: "Everything
+            // should be allowed by default"), two to a row so a third or fourth stays readable.
+            let options = request.options
+            let perRow = min(max(options.count, 1), Self.answersPerRow)
+            let rows = CGFloat((max(options.count, 1) + perRow - 1) / perRow)
+            let buttonsHeight = rows * 44 + (rows - 1) * 8
             if let command = request.toolCall.command {
                 let built = commandCard(command)
-                partTop = place(built.frame.height + 8 + 44)
+                partTop = place(built.frame.height + 8 + buttonsHeight)
                 card = built
                 card?.frame.origin = CGPoint(x: columnX, y: partTop ?? 0)
             }
-            let buttonsTop = partTop.map { $0 + (card?.frame.height ?? 0) + 8 } ?? place(44)
-            let options = request.phoneOptions
-            let count = CGFloat(max(options.count, 1))
+            let buttonsTop = partTop.map { $0 + (card?.frame.height ?? 0) + 8 } ?? place(buttonsHeight)
+            let count = CGFloat(perRow)
             let each = (columnWidth - 8 * (count - 1)) / count
             let font = styles.font(.headline)
             let buttons = options.enumerated().map { index, option in
                 let kind: FeedRowLayout.CapsuleButton.Kind = option.kind == .allowOnce ? .primary : (option.isAllow ? .secondary : .destructive)
                 let title = attributed(Self.feedTitle(option), font, capsuleColor(kind), alignment: .center)
-                return capsule(option.id, title, kind: kind, x: columnX + CGFloat(index) * (each + 8), y: buttonsTop, width: each)
+                let column = CGFloat(index % perRow), row = CGFloat(index / perRow)
+                return capsule(option.id, title, kind: kind, x: columnX + column * (each + 8), y: buttonsTop + row * (44 + 8), width: each)
             }
             return .permission(card: card, buttons: buttons)
         default:
@@ -562,12 +568,16 @@ private struct FeedRowBuilder {
         }
     }
 
-    /// The Mac agent pane's words: "Allow once", "Deny".
+    /// The most answer buttons side by side in one row.
+    static let answersPerRow = 2
+
+    /// The Mac agent pane's words: "Allow once", "Always allow", "Deny", "Always deny".
     static func feedTitle(_ option: ACPPermissionOption) -> String {
         switch option.kind {
         case .allowOnce: "Allow once"
-        case .allowAlways: "Allow for this chat"
-        case .rejectOnce, .rejectAlways: "Deny"
+        case .allowAlways: "Always allow"
+        case .rejectOnce: "Deny"
+        case .rejectAlways: "Always deny"
         }
     }
 

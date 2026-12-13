@@ -72,8 +72,7 @@ pub(super) use agent_gather::{AGENT_GATHER_MS, end_gather, gather_until, gathers
 /// Text one turn of agent messages takes at most (the first message always goes in whole).
 pub(super) const DIGEST_MAX_BYTES: usize = 128 * 1024;
 
-/// Longest sender name in `_meta.acpmux.fromAgent`, in characters.
-pub const MAX_FROM_AGENT_CHARS: usize = 64;
+pub use crate::prompt_provenance::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
 
 /// What a joined prompt's wait gets (`queue.rs` `QueuedPrompt::joined`): the turn it joined and,
 /// once that turn ends, its answer.
@@ -140,43 +139,6 @@ pub(super) fn named_sender(provenance: Option<&Value>) -> Option<String> {
     }
     let field = |k: &str| p.get(k).and_then(Value::as_str).filter(|v| !v.trim().is_empty());
     Some(field("fromName").or_else(|| field("from")).unwrap_or("another agent").to_owned())
-}
-
-/// `_meta.acpmux.fromAgent` of a `session/prompt`: `None` when absent or null.
-pub fn declared_sender(params: &Value) -> Result<Option<String>, RpcError> {
-    match params.pointer("/_meta/acpmux/fromAgent") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(name))
-            if !name.trim().is_empty()
-                && name.chars().count() <= MAX_FROM_AGENT_CHARS
-                && !name.chars().any(|c| c.is_control()) =>
-        {
-            Ok(Some(name.trim().to_owned()))
-        }
-        Some(_) => Err(RpcError::invalid_params(format!(
-            "fromAgent must be one line of 1 to {MAX_FROM_AGENT_CHARS} characters"
-        ))
-        .with_data(json!({"reason": "from_agent.value_refused"}))),
-    }
-}
-
-/// `declared` as `HOST/NAME` for a prompt a peer daemon forwarded: `host` is the machine that
-/// daemon stamped on its own proven caller (`messageSender.host`, `peer_forward.rs`
-/// `name_sender`), which no client of it can set. A name that already starts with that host keeps
-/// it once; any other `HOST/` a sender wrote into its label stays part of the name, under the
-/// stamped host. No host (a peer from before it sent one) leaves the name as it was.
-pub fn on_peer_host(declared: String, host: Option<&str>) -> String {
-    let Some(host) = host
-        .map(str::trim)
-        .filter(|h| !h.is_empty() && !h.contains('/') && !h.chars().any(char::is_control))
-    else {
-        return declared;
-    };
-    if declared.strip_prefix(host).is_some_and(|rest| rest.starts_with('/')) {
-        return declared;
-    }
-    let named = format!("{host}/{declared}");
-    named.chars().take(MAX_FROM_AGENT_CHARS).collect::<String>().trim().to_owned()
 }
 
 /// The blocks of one turn of agent messages, `parts` oldest first: a line saying what follows,
@@ -437,7 +399,8 @@ impl Hub {
                     }),
                     same_rules: q.run.control == head.control
                         && q.run.trust_gate == head.trust_gate
-                        && q.run.cloud_mobile == head.cloud_mobile,
+                        && q.run.cloud_mobile == head.cloud_mobile
+                        && q.run.full_access_device == head.full_access_device,
                     fits: bytes + size <= DIGEST_MAX_BYTES,
                 };
                 match queue_fold::step(lead, next) {
@@ -524,6 +487,7 @@ impl Hub {
                 resume: false,
                 steer: false,
                 steer_on_start: false,
+                agent_steer: false,
                 held: false,
                 awaiting_owner: false,
                 revision: 0,
@@ -590,7 +554,7 @@ impl Hub {
         for q in &taken {
             position += 1;
             let text = prompt_text(&q.run.blocks);
-            let mut queued = json!({"text": text, "client": q.client, "position": position, "promptId": q.prompt_id, "turnId": q.turn_id, "prompt": q.run.blocks, "control": q.run.control.as_str(), "trustGate": q.run.trust_gate, "cloudMobile": q.run.cloud_mobile, "requeued": true});
+            let mut queued = json!({"text": text, "client": q.client, "position": position, "promptId": q.prompt_id, "turnId": q.turn_id, "prompt": q.run.blocks, "control": q.run.control.as_str(), "trustGate": q.run.trust_gate, "cloudMobile": q.run.cloud_mobile, "phoneAsApp": self.phone_record(q.run.control, q.run.full_access_device.as_deref()), "requeued": true});
             if let Some(agent) = &q.run.agent {
                 queued.set("fromAgent", json!(agent));
             }

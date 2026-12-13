@@ -221,8 +221,15 @@
 .onb-agent-detail {
   color: var(--page-text-2);
 }
-.onb-agent-detail.is-error {
-  color: var(--ds-color-danger);
+/* "More agents": the heading over the agents cmux can install that are not on this Mac. */
+.onb-agents-more {
+  margin: var(--ds-space-4) 0 var(--ds-space-2);
+  padding-inline: var(--ds-space-4);
+  color: var(--page-text-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-weight: var(--weight-emphasis);
 }
 .onb-agent-trailing {
   display: inline-flex;
@@ -305,6 +312,21 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Import: standalone 640x520 Command Palette window uses BrowserImportView's centered fanned-icon
+   header and scrollable modern profile list; compact scaffold margins keep the footer visible with
+   no clipping regardless of profile count. */
+.onb-scaffold[data-step="importData"] {
+  padding-inline: var(--ds-space-6);
+  padding-top: var(--ds-space-4);
+}
+.onb-scaffold[data-step="importData"] .onb-body {
+  margin-top: 0;
+  margin-bottom: var(--ds-space-3);
+}
+.onb-scaffold[data-step="importData"] .onb-footer {
+  margin-bottom: var(--ds-space-4);
 }
 
 /* Import */
