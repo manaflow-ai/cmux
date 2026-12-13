@@ -43,6 +43,11 @@ final class WorkerServices: @unchecked Sendable { // crash-allow: mutable state 
     /// The live preview's window streams (the engine's `preview` callback).
     let previews: PreviewStreams
     private let lock = NSLock()
+    /// iPhone Use's mirroring requests, one at a time, off the control thread.
+    private let mirroringQueue = DispatchQueue(label: "remote-cu-iphone-mirroring")
+    /// iPhone Use's Bluetooth keyboard, pointer and screen capture (IPhoneBluetooth.swift): one per worker, kept for
+    /// its life, so the HID record is published once and the phone's link stays open between inputs.
+    let iphoneBluetooth = IPhoneBluetooth()
     private var engine: ComputerUseEngine?
     private var server: ServerHandle?
     private var flags = PolicyFlags()
@@ -171,6 +176,19 @@ final class WorkerServices: @unchecked Sendable { // crash-allow: mutable state 
                 return
             }
             if let id { channel.write(RemoteWire.answer(id: id, result: ["raised": true, "pid": Int(pid)])) }
+        case .iphoneMirroring(let id, let request):
+            // Its own serial queue: a long press or a capture never holds the control thread (a Stop must get through).
+            mirroringQueue.async { [channel] in
+                let fields = (try? JSONSerialization.jsonObject(with: request)) as? [String: Any] ?? [:]
+                let reply: Data
+                switch IPhoneMirroring().handle(fields) {
+                case .success(let result): reply = RemoteWire.answer(id: id, result: result)
+                case .failure(let failure): reply = RemoteWire.failure(id: id, code: failure.code, message: failure.description)
+                }
+                if id != nil { channel.write(reply) }
+            }
+        case .iphoneBluetooth(let id, let request):
+            answerBluetooth(id: id, request: request)
         case .unknown(let id, let type):
             if let id { channel.write(RemoteWire.failure(id: id, code: "unknown_method", message: "unknown control line \(type)")) }
         }

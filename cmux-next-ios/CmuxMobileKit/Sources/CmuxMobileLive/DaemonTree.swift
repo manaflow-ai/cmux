@@ -24,6 +24,9 @@ public struct DaemonTree: Sendable {
     public var surfaces: [String: Int]
     /// Each tab's working directory on the Mac, unabbreviated, when the daemon reports one.
     public var directories: [String: String] = [:]
+    /// Each phone tab's route on the Mac (`sim:<udid>`, the device it shows), by app tab id,
+    /// when the Mac's tab names one: Duplicate Tab opens the same device.
+    public var pageRoutes: [String: String] = [:]
     /// The pane a new tab of each workspace goes to: its active screen's
     /// active pane, else its first pane.
     public var panes: [String: Int] = [:]
@@ -191,6 +194,7 @@ public struct DaemonTree: Sendable {
         var agentTabs: [String: AgentBinding] = [:]
         var surfaces: [String: Int] = [:]
         var directories: [String: String] = [:]
+        var pageRoutes: [String: String] = [:]
         var panes: [String: Int] = [:]
         var places: [String: TabPlace] = [:]
         var terminals: [String: TerminalRef] = [:]
@@ -214,6 +218,7 @@ public struct DaemonTree: Sendable {
             var activeTab: [String: Any]?
             var working = false
             var blocked = false
+            var drives: [AgentDrive] = []
             var observed: Date?
             var focusOrder = 0
             var layoutScreens: [WorkspaceLayout.Screen] = []
@@ -258,6 +263,8 @@ public struct DaemonTree: Sendable {
                                                                  createdAt: AgentState.date(marker["created_at_ms"]))
                         }
                         if let cwd = tab["cwd"] as? String, cwd.hasPrefix("/") { directories[id] = cwd }
+                        if let page = tab["conversation"] as? [String: Any], page["page"] as? String == "phone",
+                           let route = page["route"] as? String, !route.isEmpty { pageRoutes[id] = route }
                         // An ended shell runs no agent: a stale report must not mark the
                         // workspace working or waiting.
                         let state = tab["dead"] as? Bool == true ? nil : agents[surface]
@@ -277,6 +284,10 @@ public struct DaemonTree: Sendable {
                             isPaneSelected: pane["active_tab"] as? Int == index, harnessSession: state?.harnessSession,
                             agentSession: agentTabs[id]?.session)
                         if let group = tab["group"] as? String { mapped.group = groups[group] ?? WorkspaceTab.TabGroupRef(id: group) }
+                        if tab["dead"] as? Bool != true, let drive = agents.drives[surface] {
+                            drives.append(AgentDrive(kind: drive.kind, tabID: id, harness: drive.agent ?? mapped.harness,
+                                                     chatSession: agentTabs[id]?.session))
+                        }
                         tabs.append(mapped)
                         screenTabs.append(id)
                         paneTabIDs.append(id)
@@ -347,6 +358,7 @@ public struct DaemonTree: Sendable {
             workspace.isHome = isHome
             workspace.hasCustomTitle = (ws["title"] as? String).map { !$0.isEmpty && $0 != ws["name"] as? String } ?? false
             workspace.isPinned = legacyPinned.contains(key)
+            workspace.agentDrives = drives
             if isHome { home.append(workspace) } else { result.append(workspace) }
         }
         self.legacyPinned = legacyPinned
@@ -355,6 +367,7 @@ public struct DaemonTree: Sendable {
         self.agentTabs = agentTabs
         self.surfaces = surfaces
         self.directories = directories
+        self.pageRoutes = pageRoutes
         self.panes = panes
         self.tabPlaces = places
         self.terminals = terminals
@@ -581,6 +594,9 @@ public struct AgentStates: Sendable {
     /// acpmux session id → the chat's title (`SessionSummary.title`: its generated title, else
     /// its first prompt), which the Mac's tab and sidebar row read as.
     public var chatTitles: [String: String] = [:]
+    /// surface → what its agent drives now (`agent-presence-changed` with a drive activity: an
+    /// iPhone, the Mac's screen, a browser). Absent: it drives nothing.
+    public var drives: [Int: AgentDrive.Report] = [:]
 
     public init() {}
 
@@ -692,6 +708,9 @@ public enum DaemonEvent: Equatable, Sendable {
     /// The Mac's host holds this channel while cmux on the Mac starts (`mac-starting`, sent by the host
     /// before the daemon answers anything): the list waits and says so.
     case macStarting(MacStarting)
+    /// What a surface's agent drives now (`agent-presence-changed`): nil when it drives nothing, its
+    /// presence cleared, or the activity is one this phone does not know.
+    case agentPresence(surface: Int, drive: AgentDrive.Report?)
     case other
 
     public static func parse(_ line: Data) -> DaemonEvent {
@@ -705,6 +724,11 @@ public enum DaemonEvent: Equatable, Sendable {
             return .agentChanged(surface: surface, state: object["state"] as? String ?? "unknown", agent: object["agent"] as? String,
                                  updatedAt: AgentState.date(object["updated_at_ms"]),
                                  harnessSession: AgentState.session(object["agent_session_id"]))
+        case "agent-presence-changed":
+            guard let surface = object["surface"] as? Int else { return .other }
+            let drive = AgentDrive.Kind(activity: object["activity"] as? String)
+                .map { AgentDrive.Report(kind: $0, agent: object["agent"] as? String) }
+            return .agentPresence(surface: surface, drive: drive)
         case "title-changed":
             guard let surface = object["surface"] as? Int else { return .other }
             return .titleChanged(surface: surface, title: object["title"] as? String ?? "")

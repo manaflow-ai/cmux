@@ -351,7 +351,9 @@ final class ComputerUseSetup {
            app.pathExtension == "app" {
             helper = app
         }
-        return .answered(ComputerUsePermissions(accessibility: accessibility, screenRecording: screen), helper: helper)
+        // `bluetooth` is optional: a helper without the Bluetooth probe leaves it out (unknown).
+        return .answered(ComputerUsePermissions(accessibility: accessibility, screenRecording: screen,
+                                                bluetooth: fields["bluetooth"] as? Bool), helper: helper)
     }
 
     /// The running host, else this build's signed Computer Use host.
@@ -449,6 +451,7 @@ extension ComputerUseSetup {
             "phase": .string(phase.rawValue),
             "accessibility": known ? .bool(permissions.accessibility) : .null,
             "screen_recording": known ? .bool(permissions.screenRecording) : .null,
+            "bluetooth": known ? permissions.bluetooth.map(CmuxNextSettings.JSONValue.bool) ?? .null : .null,
             "helper": helperAppURL.map { .string($0.deletingPathExtension().lastPathComponent) } ?? .null,
         ]
         remote?.addSettingsFields(to: &fields)

@@ -324,6 +324,9 @@ public struct TabsKitContentContext {
     public var showsTabStrip: Bool = false
     /// The page menu is open: a page's own page-menu and reload buttons dim, as the bar's do.
     public var isPageMenuOpen: Bool = false
+    /// The software keyboard's height from the screen's bottom (0 when hidden). It changes inside the
+    /// keyboard's own animation; the accessory row rides on top of it.
+    public var keyboard: CGFloat = 0
     let onScroll: @MainActor (CGFloat) -> Void
     var onBeginAddressEditing: @MainActor () -> Void = {}
     var onOpenPageMenu: @MainActor (CGRect) -> Void = { _ in }

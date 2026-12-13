@@ -555,6 +555,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             return TabsKitNewTabOption(id: "terminal", title: "New Terminal", systemImage: "apple.terminal", kind: .terminal)
         case .browser:
             return TabsKitNewTabOption(id: "browser", title: "New Browser Tab", systemImage: "globe", kind: .web)
+        case .simulator:
+            return TabsKitNewTabOption(id: "simulator", title: "New Simulator", systemImage: "iphone", kind: .web)
         }
     }
 
@@ -566,7 +568,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let model = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
             return .agent(AgentChatStart(harness: harness, model: model))
         }
-        return option.id == "browser" ? .browser : .terminal
+        switch option.id {
+        case "browser": return .browser
+        case "simulator": return .simulator
+        default: return .terminal
+        }
     }
 
     // MARK: Agent chooser

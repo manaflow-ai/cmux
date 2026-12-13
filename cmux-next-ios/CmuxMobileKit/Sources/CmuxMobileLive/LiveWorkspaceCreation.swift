@@ -53,6 +53,13 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         capabilities.map { $0.contains("browser-stream-v1") || !$0.contains("removal-v1") } ?? true
     }
 
+    /// Whether a Mac streams its phone tabs' simulators: it said `surface-stream-v1` (hostd says
+    /// it only when the Mac app has a simulator source: Xcode's developer folder and its phone
+    /// service). A Mac that has not answered yet does not offer it: its tab would never stream.
+    nonisolated static func streamsSimulators(_ capabilities: Set<String>?) -> Bool {
+        capabilities?.contains("surface-stream-v1") ?? false
+    }
+
     public init(sync: WorkspaceSync, link: LinkController, acpmux: AcpmuxHub? = nil) {
         self.sync = sync
         self.link = link
@@ -478,17 +485,25 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         // Never taken away while the agents channel comes back (I62): opening the tab waits for it,
         // or needs none on a Mac that starts a tab's chat itself.
         let agents: [NewTabKind] = canStartAgents ? [.agentChat] : []
-        return agents + [.terminal] + (Self.streamsBrowser(capabilities(macID)) ? [.browser] : [])
+        let caps = capabilities(macID)
+        return agents + [.terminal] + (Self.streamsBrowser(caps) ? [.browser] : [])
+            + (Self.streamsSimulators(caps) ? [.simulator] : [])
     }
 
     /// What the phone shows but can't open yet, with why: an older Mac that does not stream
-    /// browser tabs. Never agents (I62, Aziz: no "Agents on <Mac> aren't connected" toast): a new
-    /// chat opens and starts once the Mac's agents channel is back.
+    /// browser tabs, or one that streams no simulators. Never agents (I62, Aziz: no "Agents on
+    /// <Mac> aren't connected" toast): a new chat opens and starts once the Mac's agents channel
+    /// is back.
     public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] {
         guard canManage(on: macID) else { return [] }
         var out: [(kind: NewTabKind, reason: String)] = []
-        if !Self.streamsBrowser(capabilities(macID)) {
+        let caps = capabilities(macID)
+        if !Self.streamsBrowser(caps) {
             out.append((.browser, Self.browserUpdateReason))
+        }
+        // Only once the Mac answered: before that, nothing is known to say.
+        if caps != nil, !Self.streamsSimulators(caps) {
+            out.append((.simulator, Self.simulatorUnavailableReason))
         }
         return out
     }
@@ -514,6 +529,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
 
     /// An older Mac (its hostd does not say `browser-stream-v1`).
     public static let browserUpdateReason = "Update cmux on your Mac to open browser tabs from your phone."
+
+    /// A Mac whose hostd does not say `surface-stream-v1`: no Xcode there, or an older cmux.
+    public static let simulatorUnavailableReason = "Simulators need Xcode and the latest cmux on your Mac."
 
     /// The Mac's agents now: `_acpmux/harnesses`, and `_acpmux/models` when it answers.
     public func agentCatalog(on macID: String) async throws -> AgentCatalog {
@@ -555,6 +573,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// until the Mac lists it, so the phone shows only what the Mac has:
     /// - terminal: `new-tab` (the Mac's default shell; no program, folder or env from the phone);
     /// - browser: `new-browser-tab about:blank`;
+    /// - simulator: `new-conversation-tab {pane, page: phone}` with no route, so the Mac shows
+    ///   its default device (its first booted simulator), as its own new phone tab does;
     /// - agent: acpmux `session/new` in the workspace's folder (asking
     ///   policy, no MCP servers; acpmux's remote guard checks the folder),
     ///   then `new-conversation-tab` showing that session (cmux-mobile-host records
@@ -573,6 +593,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                 reply = try await client.request("new-tab", params: ["pane": pane])
             case .browser:
                 reply = try await client.request("new-browser-tab", params: ["url": "about:blank", "pane": pane])
+            case .simulator:
+                reply = try await client.request("new-conversation-tab", params: Self.phoneTabParams(pane: pane, route: nil))
             case .agent(let start) where supportsAppTabStart(on: workspace.macID):
                 // The tab opens at once, unbound, as the Mac's New Tab does; its first message
                 // starts the chat (``startAppTab``) with these picks.
@@ -945,7 +967,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// The Mac's New Tab rows (`newTabOfPaneKind`): a tab of the pane's kind, `new-tab {pane}`
     /// for a terminal, `new-browser-tab {url: about:blank, pane}` for a page and a new chat of
     /// the same agent (`new-conversation-tab {pane, agent_session}`), then `move-tab {surface,
-    /// pane, index}` to the position. Nothing new on the daemon lane.
+    /// pane, index}` to the position; a phone tab is a new phone tab
+    /// (`new-conversation-tab {pane, page: phone}`) on the Mac's default device. Nothing new on
+    /// the daemon lane.
     public func newTab(besides tab: WorkspaceTab, at position: NewTabPosition, in workspace: Workspace) async throws -> WorkspaceTab {
         let (client, _) = try target(tab, in: workspace)
         guard let place = sync.tree?.tabPlaces[tab.id] else { throw WorkspaceCreationError("The Mac doesn't list this tab") }
@@ -962,7 +986,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                     "pane": place.pane, "agent_session": ["harness": harness, "session": session],
                 ])
             case .simulator:
-                throw WorkspaceCreationError("Open phone tabs on your Mac.", isForPerson: true)
+                // A phone tab on the Mac's default device, as the Mac's own new phone tab.
+                reply = try await client.request("new-conversation-tab", params: Self.phoneTabParams(pane: place.pane, route: nil))
             }
             guard let surface = (try WorkspaceSync.check(reply)["data"] as? [String: Any])?["surface"] as? Int else {
                 throw WorkspaceCreationError("The Mac didn't say which tab it opened")
@@ -989,7 +1014,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
 
     /// The Mac's Duplicate Tab: a terminal is a new terminal in the tab's pane (the Mac
     /// picks the folder, as for any new terminal from a phone); a browser tab is the same
-    /// web page in a new browser tab there; an agent chat is a second tab of the same chat.
+    /// web page in a new browser tab there; an agent chat is a second tab of the same chat; a
+    /// phone tab is a new phone tab on the same device.
     public func duplicateTab(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
         let (client, _) = try target(tab, in: workspace)
         guard let place = sync.tree?.tabPlaces[tab.id] else {
@@ -1005,7 +1031,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                 // Mac's own Duplicate Tab; the Mac decides (T45).
                 reply = try await client.request("new-browser-tab", params: ["url": tab.url?.absoluteString ?? "about:blank", "pane": place.pane])
             case .simulator:
-                throw WorkspaceCreationError("Duplicate phone tabs on your Mac.", isForPerson: true)
+                // The same device when the Mac's tab names one (`sim:<udid>`), else its default.
+                reply = try await client.request("new-conversation-tab",
+                                                 params: Self.phoneTabParams(pane: place.pane, route: sync.tree?.pageRoutes[tab.id]))
             case .agent:
                 // The Mac's Duplicate Tab on a chat opens a second tab of the same chat
                 // (`PaneController.duplicateAgentTab`), never a copy of the conversation.
@@ -1155,6 +1183,14 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         case .agent, .simulator:
             return clean(tab.title)
         }
+    }
+
+    /// `new-conversation-tab`'s params for a phone tab (`page: phone`) in `pane`, on `route`
+    /// (`sim:<udid>`) when given; with none the Mac shows its default device.
+    nonisolated static func phoneTabParams(pane: Int, route: String?) -> sending [String: Any] {
+        var params: [String: Any] = ["pane": pane, "page": "phone"]
+        if let route, !route.isEmpty { params["route"] = route }
+        return params
     }
 
     /// `workspace-N`, the daemon's default name.

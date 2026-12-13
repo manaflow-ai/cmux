@@ -18,6 +18,8 @@ public protocol PhoneBackend: Sendable {
     func send(_ input: PhoneInput, to id: PhoneDeviceID) async throws
     /// The screen's accessibility tree, frames in device points.
     func accessibilityTree(_ id: PhoneDeviceID) async throws -> PhoneElement
+    /// The element at `point` (device points), without its children; nil when nothing is there.
+    func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement?
     /// The screen size in the points taps use (iOS points, Android dp), current orientation.
     func screenPoints(_ id: PhoneDeviceID) async throws -> PhonePoint
     /// The argv that streams the device log to a terminal (`cmux phone logs` opens it in a terminal tab).
@@ -37,6 +39,11 @@ extension PhoneBackend {
 
     public func accessibilityTree(_ id: PhoneDeviceID) async throws -> PhoneElement {
         throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree")
+    }
+
+    /// The smallest element of the tree whose frame holds `point`.
+    public func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement? {
+        try await accessibilityTree(id).element(at: point)
     }
 
     public func appearance(_ id: PhoneDeviceID) async throws -> PhoneAppearance {
@@ -59,6 +66,29 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
     case outsideScreen
     /// The tool answered something cmux could not read.
     case unreadable(what: String)
+    /// A real iPhone's driver was asked for by name and is not set up for that phone.
+    case driverNotReady(kind: IPhoneDriverKind, why: IPhoneDriverReadiness)
+    /// The phone took a request and did not answer it in time.
+    case timedOut(what: String)
+    /// iPhone Use refused an agent's call (the mode, a saved Never, the person's Deny): `code` for agents and the
+    /// `ip_*` tools (`iphone_use_off`, `phone_never_allowed`, `approval_denied`), the sentence says why.
+    case iPhoneUseDenied(code: String, message: String)
+    /// The person pressed Stop on the phone: agents may not act on it until they allow it again.
+    case stoppedByPerson
+
+    /// A refusal with no reason given.
+    static var iPhoneUseRefused: PhoneError {
+        .iPhoneUseDenied(code: "approval_denied", message: "The person did not allow agents to use this phone. Tell them; do not retry.")
+    }
+
+    /// The control error code a caller (the `ip_*` tools) reads; nil for the phone's own failures.
+    public var code: String? {
+        switch self {
+        case .iPhoneUseDenied(let code, _): code
+        case .stoppedByPerson: "approval_denied"
+        default: nil
+        }
+    }
 
     public var description: String {
         switch self {
@@ -74,6 +104,13 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
             "the Android SDK is not installed; install Android Studio or set ANDROID_HOME for Android emulators"
         case .unreadable(let what): "could not read \(what)"
         case .outsideScreen: "that point is outside the phone's screen"
+        case .driverNotReady(let kind, .needsSetup(let step)): "the \(kind.rawValue) driver needs setup: \(step)"
+        case .driverNotReady(let kind, .unavailable(let why)): "the \(kind.rawValue) driver is unavailable: \(why)"
+        case .driverNotReady(let kind, .ready): "the \(kind.rawValue) driver is not ready"
+        case .iPhoneUseDenied(_, let why): why
+        case .stoppedByPerson:
+            "the person stopped agents on this phone; it takes no agent actions until they allow it again in its tab"
+        case .timedOut(let what): "the iPhone stopped answering (\(what))"
         }
     }
 }

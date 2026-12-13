@@ -59,6 +59,8 @@ pub enum AgentPresenceActivity {
     Browsing,
     #[serde(rename = "computer_use")]
     ComputerUse,
+    #[serde(rename = "phone_use")]
+    PhoneUse,
     #[serde(rename = "waiting")]
     Waiting,
 }

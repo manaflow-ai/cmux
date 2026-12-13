@@ -145,6 +145,10 @@ plistlib.dump({
     "LSMinimumSystemVersion": "14.0",
     "LSUIElement": True,
     "NSHumanReadableCopyright": "GPL-3.0-or-later. Includes cmux Computer Use (MIT) and WebRTC (BSD-3-Clause).",
+    # iPhone Use's bluetooth driver runs in the Computer Use worker (IPhoneBluetooth.swift), so these grants are
+    # cmux Remote's, asked once like Screen Recording and Accessibility.
+    "NSBluetoothAlwaysUsageDescription": "cmux Remote acts as a Bluetooth keyboard and pointer so agents can use your iPhone.",
+    "NSCameraUsageDescription": "cmux Remote reads a connected iPhone's screen so agents can see it.",
     "CmuxRemoteSourceTree": tree,
     "CmuxComputerUseEngineSha256": engine,
 }, open(path, "wb"))

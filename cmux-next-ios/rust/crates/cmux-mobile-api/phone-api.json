@@ -16777,6 +16777,7 @@
         "running",
         "browsing",
         "computer_use",
+        "phone_use",
         "waiting"
       ]
     },

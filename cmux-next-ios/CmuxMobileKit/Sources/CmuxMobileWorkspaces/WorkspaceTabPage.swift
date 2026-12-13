@@ -114,7 +114,7 @@ struct WorkspaceTabPage: View {
             }
         case .simulator:
             if let model = source.simulator(tab) {
-                StreamedSimulatorPage(model: model, insets: insets)
+                StreamedSimulatorPage(model: model, insets: insets, keyboard: context.keyboard)
             } else {
                 Text("Connect to \(source.macName) to see this simulator.")
                     .font(.callout).foregroundStyle(.secondary)

@@ -5,16 +5,39 @@ public import Foundation
 ///
 /// Simulator: boot, screenshot, video (`.mov`), log stream, open URL,
 /// clipboard, appearance, location, locale, install and launch; with a
-/// ``SimulatorHIDSending`` also touches, typing and hardware buttons. Real
-/// device: screenshot and video (`.mp4`).
+/// ``SimulatorHIDSending`` also touches, typing and hardware buttons; with a
+/// ``SimulatorAccessibilityReading`` the accessibility tree. Real
+/// device: screenshot and video (`.mp4`); with a ready ``IPhoneDeviceDriver``
+/// also input, the screen size and the accessibility tree (the driver named for
+/// the phone, ``IPhoneDriverRegistry/prefer(_:for:)``, else the first ready one), and its screenshot.
 public struct XcodePhoneBackend: PhoneBackend {
     private let runner: any PhoneCommandRunning
     private let hid: (any SimulatorHIDSending)?
+    private let accessibility: (any SimulatorAccessibilityReading)?
+    /// The real-phone drivers, read on every call (a driver registered after launch is used at once).
+    private let drivers: IPhoneDriverRegistry
+    /// The Xcode every `xcrun` here uses (`DEVELOPER_DIR`); nil: `xcode-select`'s.
+    private let developerDirectory: String?
 
-    /// - Parameter hid: the simulator input path; nil leaves touch, keys and buttons off.
-    public init(runner: any PhoneCommandRunning = PhoneProcessRunner(), hid: (any SimulatorHIDSending)? = nil) {
-        self.runner = runner
+    /// - Parameters:
+    ///   - runner: runs the commands; nil runs them under `xcrun` with `developerDirectory`.
+    ///   - developerDirectory: the Xcode to use (``SimulatorKitHID/selectedDeveloperDirectory(environment:)``).
+    ///   - hid: the simulator input path; nil leaves touch, keys and buttons off.
+    ///   - accessibility: the simulator accessibility tree; nil leaves `phone ui` off for simulators.
+    ///   - drivers: the real-phone drivers (the app's shared registry by default).
+    public init(runner: (any PhoneCommandRunning)? = nil, developerDirectory: String? = nil, hid: (any SimulatorHIDSending)? = nil,
+                accessibility: (any SimulatorAccessibilityReading)? = nil, drivers: IPhoneDriverRegistry = IPhoneDriverRegistry()) {
+        self.runner = runner ?? PhoneProcessRunner(developerDirectory: developerDirectory)
+        self.developerDirectory = developerDirectory
         self.hid = hid
+        self.accessibility = accessibility
+        self.drivers = drivers
+    }
+
+    /// The app's backend: input through `simulatorKit`, and every `xcrun` on the Xcode it loaded from. With
+    /// `xcode-select`'s choice instead, a Mac that selects the Command Line Tools listed no phones.
+    public init(simulatorKit: SimulatorKitHID, drivers: IPhoneDriverRegistry) {
+        self.init(developerDirectory: simulatorKit.developerDirectory, hid: simulatorKit, accessibility: simulatorKit, drivers: drivers)
     }
 
     public func devices() async throws -> [PhoneDevice] {
@@ -24,21 +47,44 @@ public struct XcodePhoneBackend: PhoneBackend {
         if let real = try? await runner.run(["devicectl", "list", "devices", "--json-output", "-", "--quiet"], deadline: .seconds(20)),
            real.status == 0, let devices = try? DevicectlDeviceList().parse(real.stdout) {
             phones.append(contentsOf: devices)
+            // Which real phones a driver can drive now, for the synchronous capability check.
+            for device in devices where device.mode == .device { await drivers.refreshReadiness(device.id.raw) }
         }
         return phones
     }
 
     public func capabilities(for device: PhoneDevice) -> PhoneCapabilities {
-        PhoneCapabilities(for: device.mode, liveInput: hid != nil)
+        var capabilities = PhoneCapabilities(for: device.mode, liveInput: hid != nil,
+                                             deviceDriver: device.mode == .device && drivers.hasReadyDriver(device.id.raw))
+        // The tree needs the accessibility bridge itself, not only SimulatorKit (cmux-phone-core turns it on with
+        // live input; the bridge is a separate private framework that can be missing on its own).
+        if device.mode == .simulator {
+            if accessibility?.isAccessibilityAvailable == true { capabilities.insert(.accessibility) } else { capabilities.remove(.accessibility) }
+        }
+        return capabilities
+    }
+
+    /// The driver for real phone `udid`: the one the action named, else the first ready one.
+    func driver(_ udid: String) async throws -> any IPhoneDeviceDriver {
+        try await drivers.drivers.driver(for: udid, kind: drivers.preferred(udid))
+    }
+
+    /// The driver for `udid` when one is ready (or named): nil sends the call down the devicectl path.
+    private func readyDriver(_ udid: String) async -> (any IPhoneDeviceDriver)? {
+        if drivers.preferred(udid) == nil, !drivers.hasReadyDriver(udid) { return nil }
+        return try? await driver(udid)
     }
 
     public func boot(_ id: PhoneDeviceID) async throws {
         try requireSimulator(id, "boot")
         let result = try await runner.run(["simctl", "boot", id.raw], deadline: .seconds(120))
-        // Booting a booted simulator is success for us.
-        guard result.status == 0 || result.stderr.contains("current state: Booted") else {
+        // Booting a booted (or booting: another tab, the CLI) simulator is success for us; bootstatus waits for it.
+        guard result.status == 0 || result.stderr.contains("current state: Booted") || result.stderr.contains("current state: Booting") else {
             throw PhoneError.commandFailed(command: "simctl boot", status: result.status, stderr: result.stderr)
         }
+        // "Booted" comes before the phone draws its screen; a live screen watched before then stays black.
+        // `bootstatus` returns once it has finished starting. Best effort: an older Xcode without it boots as before.
+        _ = try? await runner.run(["simctl", "bootstatus", id.raw], deadline: .seconds(180))
     }
 
     public func shutdown(_ id: PhoneDeviceID) async throws {
@@ -54,6 +100,10 @@ public struct XcodePhoneBackend: PhoneBackend {
         case .simulator:
             _ = try await checked(["simctl", "io", id.raw, "screenshot", "--type=png", file.path], name: "simctl screenshot")
         case .device:
+            if let driver = await readyDriver(id.raw) {
+                try await driver.screenshot(id.raw, to: file)
+                return
+            }
             _ = try await checked(["devicectl", "device", "capture", "screenshot", "--device", id.raw,
                                    "--destination", file.path, "--quiet"], name: "devicectl screenshot", deadline: .seconds(60))
         case .virtualMachine, .emulator, .androidDevice:
@@ -81,6 +131,10 @@ public struct XcodePhoneBackend: PhoneBackend {
     }
 
     public func send(_ input: PhoneInput, to id: PhoneDeviceID) async throws {
+        if id.mode == .device {
+            try await driver(id.raw).send(input, to: id.raw)
+            return
+        }
         guard id.mode == .simulator else { throw PhoneError.unsupported(mode: id.mode, what: input.kind) }
         switch input {
         case .openURL(let url):
@@ -111,6 +165,18 @@ public struct XcodePhoneBackend: PhoneBackend {
         case .swipe(let from, let to, let seconds):
             let hid = try requireHID(input)
             try await hid.send(touches: try await gesture(id, hid).swipe(from: from, to: to, seconds: seconds), to: id.raw)
+        case .doubleTap(let point):
+            let hid = try requireHID(input)
+            try await hid.send(touches: try await gesture(id, hid).doubleTap(point), to: id.raw)
+        case .longPress(let point, let seconds):
+            let hid = try requireHID(input)
+            try await hid.send(touches: try await gesture(id, hid).longPress(point, seconds: seconds), to: id.raw)
+        case .drag(let from, let to, let seconds, let hold):
+            let hid = try requireHID(input)
+            try await hid.send(touches: try await gesture(id, hid).drag(from: from, to: to, seconds: seconds, hold: hold), to: id.raw)
+        case .key(let key, let modifiers, let count):
+            let hid = try requireHID(input)
+            try await hid.send(keys: PhoneKeyboard().strokes(for: key, modifiers: modifiers, count: count), to: id.raw)
         case .text(let text):
             let hid = try requireHID(input)
             if let strokes = PhoneKeyboard().strokes(for: text) {
@@ -122,6 +188,11 @@ public struct XcodePhoneBackend: PhoneBackend {
             }
         case .softwareKeyboard:
             try await requireHID(input).toggleSoftwareKeyboard(on: id.raw)
+        case .button(.appSwitch):
+            // iOS has no App Switcher button: Home pressed twice opens it, on every model (Simulator's
+            // Device > App Switcher does the same).
+            let hid = try requireHID(input)
+            for _ in 0..<2 { try await hid.press(page: 0x0C, usage: 0x40, on: id.raw) }
         case .button(let button):
             let hid = try requireHID(input)
             guard let usage = Self.consumerUsage(button) else {
@@ -129,6 +200,22 @@ public struct XcodePhoneBackend: PhoneBackend {
             }
             try await hid.press(page: 0x0C, usage: usage, on: id.raw)
         }
+    }
+
+    /// A simulator's tree through CoreSimulator's accessibility bridge; a real phone's through its driver.
+    public func accessibilityTree(_ id: PhoneDeviceID) async throws -> PhoneElement {
+        if id.mode == .device { return try await driver(id.raw).accessibilityTree(id.raw) }
+        guard id.mode == .simulator, let accessibility else { throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree") }
+        return try await accessibility.accessibilityTree(of: id.raw)
+    }
+
+    public func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement? {
+        if id.mode == .device { return try await driver(id.raw).accessibilityTree(id.raw).element(at: point) }
+        guard id.mode == .simulator, let accessibility else { throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree") }
+        // The simulator's own hit test answers in one round trip, but it can name the nearest element rather than
+        // one under the point (a large title below an empty bar); then the tree's smallest frame there decides.
+        if let hit = try await accessibility.accessibilityElement(at: point, of: id.raw), hit.frame.contains(point) { return hit }
+        return try await accessibility.accessibilityTree(of: id.raw).element(at: point)
     }
 
     /// The simulator's current appearance (`simctl ui <udid> appearance` with no value prints it).
@@ -141,6 +228,7 @@ public struct XcodePhoneBackend: PhoneBackend {
     }
 
     public func screenPoints(_ id: PhoneDeviceID) async throws -> PhonePoint {
+        if id.mode == .device { return try await driver(id.raw).screenPoints(id.raw) }
         guard id.mode == .simulator, let hid else { throw PhoneError.unsupported(mode: id.mode, what: "touch") }
         let size = try await hid.screenSize(of: id.raw)
         return PhonePoint(x: size.width, y: size.height)
@@ -148,7 +236,9 @@ public struct XcodePhoneBackend: PhoneBackend {
 
     public func logCommand(_ id: PhoneDeviceID) async throws -> [String] {
         guard id.mode == .simulator else { throw PhoneError.unsupported(mode: id.mode, what: "logs") }
-        return ["/usr/bin/xcrun", "simctl", "spawn", id.raw, "log", "stream", "--style", "compact", "--level", "info"]
+        let xcrun = ["/usr/bin/xcrun", "simctl", "spawn", id.raw, "log", "stream", "--style", "compact", "--level", "info"]
+        guard let developerDirectory else { return xcrun }
+        return ["/usr/bin/env", "DEVELOPER_DIR=\(developerDirectory)"] + xcrun
     }
 
     private func requireHID(_ input: PhoneInput) throws -> any SimulatorHIDSending {
@@ -162,7 +252,8 @@ public struct XcodePhoneBackend: PhoneBackend {
     }
 
     /// iOS hardware buttons as HID consumer-page usages (the Xcode 27 DTUHID
-    /// usages; the legacy Indigo path maps them back). Nil for Android-only buttons.
+    /// usages; the legacy Indigo path maps them back). Nil for Android's Back, and for App Switch, which
+    /// is Home twice.
     static func consumerUsage(_ button: PhoneButton) -> UInt32? {
         switch button {
         case .home: 0x40

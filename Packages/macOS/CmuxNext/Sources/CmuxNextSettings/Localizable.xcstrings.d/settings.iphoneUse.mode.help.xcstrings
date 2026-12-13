@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.iphoneUse.mode.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما يمكن للوكلاء فعله بأجهزة iPhone والمحاكيات التي يراها هذا الـ Mac. في وضع الهواتف المعتمدة، لا تحتاج المحاكيات إلى موافقة؛ ويسأل جهاز iPhone الحقيقي في المرة الأولى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šta agenti smiju raditi s iPhoneima i simulatorima koje ovaj Mac vidi. U načinu Odobreni telefoni simulatorima ne treba odobrenje; pravi iPhone pita prvi put."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvad agenter må gøre med de iPhones og simulatorer, denne Mac ser. Med Godkendte telefoner kræver simulatorer ingen godkendelse; en rigtig iPhone spørger første gang."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was Agenten mit den iPhones und Simulatoren tun dürfen, die dieser Mac sieht. Bei „Freigegebene Telefone“ brauchen Simulatoren keine Freigabe; ein echtes iPhone fragt beim ersten Mal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo que los agentes pueden hacer con los iPhone y simuladores que ve este Mac. Con Teléfonos aprobados, los simuladores no necesitan aprobación; un iPhone real pregunta la primera vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce que les agents peuvent faire avec les iPhone et simulateurs que ce Mac voit. Avec Téléphones autorisés, les simulateurs n’ont besoin d’aucune autorisation ; un vrai iPhone demande la première fois."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cosa possono fare gli agenti con gli iPhone e i simulatori che questo Mac vede. Con Telefoni approvati i simulatori non richiedono approvazione; un iPhone reale chiede la prima volta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacが認識するiPhoneとシミュレータでエージェントができること。「承認済みの電話」では、シミュレータは承認不要で、実機のiPhoneは初回に確認します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អ្វីដែលភ្នាក់ងារអាចធ្វើជាមួយ iPhone និងកម្មវិធីក្លែងធ្វើដែល Mac នេះមើលឃើញ។ ក្នុងរបៀបទូរសព្ទដែលបានយល់ព្រម កម្មវិធីក្លែងធ្វើមិនត្រូវការការយល់ព្រមទេ ហើយ iPhone ពិតសួរនៅលើកដំបូង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac이 인식하는 iPhone과 시뮬레이터로 에이전트가 할 수 있는 일입니다. 승인된 전화에서는 시뮬레이터에 승인이 필요 없고, 실제 iPhone은 처음에 한 번 묻습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hva agenter kan gjøre med iPhonene og simulatorene denne Macen ser. Med Godkjente telefoner trenger simulatorer ingen godkjenning; en ekte iPhone spør første gang."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Co agenci mogą robić z iPhone’ami i symulatorami widocznymi dla tego Maca. W trybie Zatwierdzone telefony symulatory nie wymagają zgody; prawdziwy iPhone pyta za pierwszym razem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que os agentes podem fazer com os iPhones e simuladores que este Mac vê. Em Telefones aprovados, simuladores não precisam de aprovação; um iPhone real pergunta na primeira vez."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что агенты могут делать с iPhone и симуляторами, которые видит этот Mac. В режиме «Одобренные телефоны» симуляторам не нужно разрешение; для настоящего iPhone спрашивает в первый раз."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สิ่งที่เอเจนต์ทำได้กับ iPhone และเครื่องจำลองที่ Mac เครื่องนี้มองเห็น ในโหมดโทรศัพท์ที่อนุมัติแล้ว เครื่องจำลองไม่ต้องขออนุมัติ ส่วน iPhone จริงจะถามครั้งแรก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajanların bu Mac'in gördüğü iPhone'lar ve simülatörlerle neler yapabileceği. Onaylı telefonlar modunda simülatörler onay gerektirmez; gerçek bir iPhone ilk seferde sorar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Що агенти можуть робити з iPhone і симуляторами, які бачить цей Mac. У режимі «Схвалені телефони» симуляторам не потрібен дозвіл; для справжнього iPhone питає першого разу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Những gì tác nhân được làm với iPhone và trình mô phỏng mà máy Mac này thấy. Ở chế độ Điện thoại đã duyệt, trình mô phỏng không cần phê duyệt; iPhone thật sẽ hỏi lần đầu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体可对这台 Mac 识别到的 iPhone 和模拟器执行的操作。在“已批准的手机”模式下，模拟器无需批准；真实 iPhone 首次使用时会询问。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理程式可對這台 Mac 偵測到的 iPhone 和模擬器進行的操作。在「已核准的手機」模式下，模擬器不需核准；實體 iPhone 首次使用時會詢問。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

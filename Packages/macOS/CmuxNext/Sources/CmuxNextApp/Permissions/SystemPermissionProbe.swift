@@ -34,6 +34,10 @@ final class SystemPermissionProbe: PermissionProbe {
             let held = setup.permissions
             let granted = kind.grants.allSatisfy { $0 == .accessibility ? held.accessibility : held.screenRecording }
             return granted ? .granted : .denied
+        case .bluetooth:
+            // The helper's own Bluetooth grant, unknown until a helper that probes it answers.
+            guard setup.phase == .ready, let granted = setup.permissions.bluetooth else { return .unknown }
+            return granted ? .granted : .denied
         case .fullDiskAccess:
             return await SystemPermissionAccess().fullDiskAccess()
         case .camera:

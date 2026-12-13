@@ -10,6 +10,7 @@
 // shows the raw input: no path found is an empty list (the card says "Unknown file").
 import { cmuxTitle } from "./conversation/cmuxExec";
 import { computerUseTitle } from "./conversation/computerUseCalls";
+import { iphoneUseTitle } from "./conversation/iphoneUseCalls";
 import { mcpCall, mcpDescription, mcpPlainLine, mcpUsing } from "./conversation/mcpCalls";
 import { harnessToolLabel } from "./harnessToolLabels";
 import { currentLanguage, translatorFor } from "./i18n";
@@ -95,6 +96,7 @@ export function toolLabel(
     const running = tool.status === "pending" || tool.status === "in_progress";
     return (
       mcpDescription(call) ??
+      iphoneUseTitle(t, [call], [tool], running) ??
       computerUseTitle(t, [call], [tool], new Map(), running) ??
       cmuxTitle(t, [call], [tool]) ??
       mcpPlainLine(t, [call], new Map(), running) ??

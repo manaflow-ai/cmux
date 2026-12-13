@@ -27,6 +27,10 @@ enum WorkerControl: Equatable, Sendable {
     case spotlight(id: Int?, session: String)
     /// Show Window: raise the window the session works in, within its app.
     case raiseWindow(id: Int?, session: String)
+    /// iPhone Use's mirroring driver: one `IPhoneMirroring` request (its JSON object).
+    case iphoneMirroring(id: Int?, request: Data)
+    /// iPhone Use's bluetooth driver: one `IPhoneBluetooth` request (its JSON object).
+    case iphoneBluetooth(id: Int?, request: Data)
     /// A line this worker does not know (ignored, answered when it has an id).
     case unknown(id: Int?, type: String)
 
@@ -54,6 +58,13 @@ enum WorkerControl: Equatable, Sendable {
                 return
             }
             self = line["type"] as? String == "cursor/spotlight" ? .spotlight(id: id, session: session) : .raiseWindow(id: id, session: session)
+        case let type? where type == "iphone-mirroring" || type == "iphone-bluetooth":
+            guard let request = line["request"] as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]) else {
+                self = .unknown(id: id, type: type)
+                return
+            }
+            self = type == "iphone-mirroring" ? .iphoneMirroring(id: id, request: data) : .iphoneBluetooth(id: id, request: data)
         case let type:
             self = .unknown(id: id, type: type ?? "")
         }

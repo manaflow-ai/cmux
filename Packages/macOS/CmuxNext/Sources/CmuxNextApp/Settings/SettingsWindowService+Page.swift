@@ -5,6 +5,7 @@ import CmuxNextCloud
 import CmuxNextDesign
 import CmuxNextImportCards
 import CmuxNextPages
+import CmuxNextPhoneActions
 import CmuxNextSettings
 import CmuxNextServer
 import CmuxNextSettingsWindow
@@ -87,6 +88,8 @@ extension SettingsWindowService {
             // Computer Use Setup (Agents): the helper's grants, the same state as the palette action.
             section("computer_use") { ["computer_use": $0.services.onboarding.computerUseSetup.pageJSON] },
             section("iphone") { ["iphone": $0.services.iphone.pageJSON] },
+            // Settings › Computer Use › iPhone Use: the saved approvals, each with Forget.
+            section("iphone_use") { ["iphone_use": IPhoneUsePage.hostList($0.services.phones)] },
             // Settings > Server: status, version line, Restart Recommended, socket and tailnet address.
             section("server") { ["server": $0.services.serverUpdates.settingsPageJSON] },
             section("import_suggestions") { _ in ["import_suggestions": ImportSuggestionsCenter.shared.settingsJSON] },

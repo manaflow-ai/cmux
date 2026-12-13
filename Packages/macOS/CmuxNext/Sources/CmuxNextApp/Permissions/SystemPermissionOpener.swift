@@ -15,18 +15,22 @@ final class SystemPermissionOpener: PermissionSettingsOpening {
     /// Opens (or brings forward) the Computer Use window.
     private let showComputerUse: @MainActor () -> Void
     private let openURL: @MainActor (URL) -> Void
+    /// Asks the Computer Use helper for one of its grants by its wire name (cmux Remote's `request`).
+    private let requestHelperGrant: @MainActor (String) -> Void
 
     init(setup: ComputerUseSetup, showComputerUse: @escaping @MainActor () -> Void,
-         openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }) {
+         openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.openInBackground($0) },
+         requestHelperGrant: @escaping @MainActor (String) -> Void = { _ in }) {
         self.setup = setup
         self.showComputerUse = showComputerUse
         self.openURL = openURL
+        self.requestHelperGrant = requestHelperGrant
     }
 
     /// Whether Continue on `kind` hands the person to the Computer Use window (cmux Remote's
     /// grants, with the drag panel docked to System Settings); the presenter reads this same rule.
     nonisolated static func guidesInWindow(_ kind: PermissionKind) -> Bool {
-        kind.heldByComputerUseHelper
+        kind.heldByComputerUseHelper && kind != .bluetooth
     }
 
     func open(_ kind: PermissionKind, target: String?) {
@@ -42,6 +46,12 @@ final class SystemPermissionOpener: PermissionSettingsOpening {
         // The window guides both of cmux Remote's grants in order, with the drag panel docked to System Settings.
         case .accessibility, .screenRecording, .computerUse:
             showComputerUse()
+        // macOS asks the helper once, the first time it uses Bluetooth (its grant request,
+        // `requestGrant("bluetooth")`); the list shows where to turn it back on.
+        case .bluetooth:
+            requestHelperGrant("bluetooth")
+            guard let url = kind.settingsURL else { return }
+            openURL(url)
         case .fullDiskAccess:
             guard let url = kind.settingsURL else { return }
             openURL(url)

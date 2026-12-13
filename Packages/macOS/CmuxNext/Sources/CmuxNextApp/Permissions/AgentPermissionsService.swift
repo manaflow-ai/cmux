@@ -22,6 +22,9 @@ final class AgentPermissionsService {
         self.probe = probe
         let opener = SystemPermissionOpener(setup: setup, showComputerUse: { [weak services] in
             services?.onboarding.show(step: .computerUse)
+        }, requestHelperGrant: { [weak services] permission in
+            // task-owner: one grant request to cmux Remote's helper; the probe's next read sees the answer.
+            Task { await services?.cmuxRemote.requestGrant(permission) }
         })
         let requests = AgentPermissionRequests(probe: probe, opener: opener)
         self.opener = opener

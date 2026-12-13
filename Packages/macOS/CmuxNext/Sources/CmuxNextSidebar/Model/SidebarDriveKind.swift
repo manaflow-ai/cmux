@@ -6,12 +6,15 @@ public nonisolated enum SidebarDriveKind: String, Hashable, Sendable, CaseIterab
     case screen
     /// The agent drives a browser tab.
     case browser
+    /// iPhone Use: the agent taps and types on an iPhone or a simulator.
+    case phone
 
     /// The SF Symbol the indicators draw for it.
     public var symbol: String {
         switch self {
         case .screen: "display"
         case .browser: "globe"
+        case .phone: "iphone"
         }
     }
 }

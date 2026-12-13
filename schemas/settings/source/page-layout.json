@@ -7,6 +7,7 @@
     {"id": "terminalInfo"},
     {"id": "ghosttyDiagnostics"},
     {"id": "computerUse"},
+    {"id": "iphoneUse", "note": "Settings > Computer Use, under the Computer Use card: iPhone Use (plans/cmux-next/iphone-use.md). The iPhone Use card draws the mode (iphoneUse.mode) with a line per choice and the saved iPhone approvals with Forget (the host lists' `iphone_use`, the app action phone.approval.forget); the page does not draw that row (in the `settings.group.computerUse` group) a second time."},
     {"id": "harnesses"},
     {"id": "spaces"},
     {"id": "browserProfiles"},
@@ -567,11 +568,11 @@
           "id": "computerUse",
           "title": {"key": "settings.category.computerUse", "text": "Computer Use"},
           "symbol": "cursorarrow.click.2",
-          "note": "Every Computer Use setting on one page (Aziz 2026-11-05: \"all CU settings in their own Settings tab\"): the Computer Use card draws the status (engine, permissions, worker), the mode, the denied apps, the saved approvals and the switches from the `settings.group.computerUse` rows; the page does not draw that group a second time.",
+          "note": "Every Computer Use setting on one page (Aziz 2026-11-05: \"all CU settings in their own Settings tab\"): the Computer Use card draws the status (engine, permissions, worker), the mode, the denied apps, the saved approvals and the switches from the `settings.group.computerUse` rows; the page does not draw that group a second time. The iPhone Use card follows it (iPhones and simulators: iphoneUse.mode, a row of the same group).",
           "groups": [
             {"group": "settings.group.computerUse"}
           ],
-          "lead": ["computerUse"]
+          "lead": ["computerUse", "iphoneUse"]
         },
         {
           "id": "mcpServers",

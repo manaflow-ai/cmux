@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use crate::devices::{PhoneDevice, PhoneDeviceId, PhoneMode};
 use crate::recording::{PhoneInput, Recorder, Recording};
 use crate::{
-    android, devices, feedback, input, log_tail, recording, replica, service, uiautomator,
+    android, bluetooth_hid, devices, feedback, input, iphone_use, keys, log_tail, recording,
+    replica, service, uiautomator,
 };
 
 #[derive(Deserialize)]
@@ -69,6 +70,26 @@ enum Request {
         emulator: bool,
         scale: f64,
     },
+    /// The bluetooth driver's HID service record, in bluetoothd's form (hex).
+    BluetoothHidRecord {
+        name: String,
+    },
+    /// The timed HID reports (hex) that perform one input on a real phone's screen (points).
+    BluetoothHidPlan {
+        input: Value,
+        screen: (f64, f64),
+        #[serde(default)]
+        pointer: bluetooth_hid::PointerMode,
+    },
+    /// `devicectl device info displays --json-output` output; answers the screen in points.
+    BluetoothDisplayPoints {
+        output: String,
+    },
+    /// The measured pointer mapping from (commanded, landed) point pairs per axis.
+    BluetoothHidFit {
+        x: Vec<(f64, f64)>,
+        y: Vec<(f64, f64)>,
+    },
     KeyStrokes {
         text: String,
     },
@@ -84,6 +105,59 @@ enum Request {
         from: (f64, f64),
         to: (f64, f64),
         seconds: f64,
+    },
+    DoubleTap {
+        screen: (f64, f64),
+        point: (f64, f64),
+    },
+    LongPress {
+        screen: (f64, f64),
+        point: (f64, f64),
+        #[serde(default)]
+        seconds: f64,
+    },
+    Drag {
+        screen: (f64, f64),
+        from: (f64, f64),
+        to: (f64, f64),
+        seconds: f64,
+        #[serde(default)]
+        hold: f64,
+    },
+    /// A named key (`return`, `up`) with `modifiers` (`"shift,command"`) as HID usages.
+    KeyUsages {
+        key: String,
+        #[serde(default)]
+        modifiers: String,
+        #[serde(default = "one")]
+        repeat: u32,
+    },
+    /// iPhone Use: may an agent look at or act on `phone` now.
+    IphoneUseDecide {
+        #[serde(default)]
+        mode: Option<String>,
+        phone: String,
+        access: iphone_use::Access,
+        #[serde(default)]
+        saved: iphone_use::SavedApprovals,
+        /// Phone ids this agent session has approved.
+        #[serde(default)]
+        session: Vec<String>,
+    },
+    /// iPhone Use: the person's answer to an approval prompt.
+    IphoneUseAnswer {
+        phone: String,
+        decision: String,
+        #[serde(default)]
+        remember: bool,
+        #[serde(default)]
+        saved: iphone_use::SavedApprovals,
+    },
+    /// iPhone Use: drop a phone's remembered answer.
+    IphoneUseForget {
+        phone: String,
+        #[serde(default)]
+        saved: iphone_use::SavedApprovals,
     },
     DrawnRect {
         screen: (f64, f64),
@@ -115,6 +189,9 @@ enum Request {
         live_input: bool,
         #[serde(default)]
         android: bool,
+        /// A real-iPhone driver is ready for this phone.
+        #[serde(default)]
+        device_driver: bool,
     },
     /// An input's kind and the capability bit it needs; with `capabilities`,
     /// whether it may go to the phone `id`.
@@ -246,6 +323,14 @@ enum Request {
 #[derive(Debug)]
 pub struct BadRequest(pub serde_json::Error);
 
+fn one() -> u32 {
+    1
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn log_limit() -> usize {
     8
 }
@@ -301,11 +386,95 @@ fn answer(request: Request) -> Value {
                 }
             }
         }
+        Request::BluetoothHidRecord { name } => {
+            json!({ "record": hex(&bluetooth_hid::sdp_record(&name)) })
+        }
+        Request::BluetoothHidPlan { input, screen, pointer } => {
+            let Ok(input) = serde_json::from_value::<bluetooth_hid::HidInput>(input) else {
+                return json!({ "error": "unsupported", "what": "that input" });
+            };
+            match bluetooth_hid::plan(&input, screen, pointer) {
+                Ok(steps) => json!({
+                    "steps": steps
+                        .iter()
+                        .map(|step| json!({ "report": hex(&step.report), "after_ms": step.after_ms }))
+                        .collect::<Vec<_>>()
+                }),
+                Err(bluetooth_hid::PlanError::OutsideScreen) => {
+                    json!({ "error": "outside_screen" })
+                }
+                Err(bluetooth_hid::PlanError::Unsupported(what)) => {
+                    json!({ "error": "unsupported", "what": what })
+                }
+            }
+        }
+        Request::BluetoothDisplayPoints { output } => match bluetooth_hid::lit_display(&output) {
+            Some(display) => {
+                json!({ "width": display.width, "height": display.height, "display": display.id })
+            }
+            None => unreadable("devicectl's display list"),
+        },
+        Request::BluetoothHidFit { x, y } => json!({
+            "pointer": bluetooth_hid::PointerMode {
+                x: bluetooth_hid::fit_axis(&x),
+                y: bluetooth_hid::fit_axis(&y),
+            }
+        }),
         Request::KeyStrokes { text } => json!({ "strokes": input::strokes(&text) }),
         Request::MacKeyUsage { code } => json!({ "usage": input::usage_for_mac_key_code(code) }),
         Request::Tap { screen, point } => touches(input::tap(screen, point)),
         Request::Swipe { screen, from, to, seconds } => {
             touches(input::swipe(screen, from, to, seconds))
+        }
+        Request::DoubleTap { screen, point } => touches(input::double_tap(screen, point)),
+        Request::LongPress { screen, point, seconds } => {
+            touches(input::long_press(screen, point, seconds))
+        }
+        Request::Drag { screen, from, to, seconds, hold } => {
+            touches(input::drag(screen, from, to, seconds, hold))
+        }
+        Request::KeyUsages { key, modifiers, repeat } => {
+            let Some(key) = keys::PhoneKey::parse(&key) else {
+                return json!({ "error": "unknown_key", "what": key });
+            };
+            match keys::parse_modifiers(&modifiers) {
+                Ok(modifiers) => json!({ "usages": keys::usages(key, &modifiers, repeat) }),
+                Err(word) => json!({ "error": "unknown_modifier", "what": word }),
+            }
+        }
+        Request::IphoneUseDecide { mode, phone, access, saved, session } => {
+            let mode = mode.as_deref().and_then(iphone_use::Mode::parse).unwrap_or_default();
+            let session_approved = session.iter().any(|id| id.eq_ignore_ascii_case(&phone));
+            let request = iphone_use::Request {
+                mode,
+                phone: &phone,
+                access,
+                saved: &saved,
+                session_approved,
+            };
+            match iphone_use::decide(&request) {
+                iphone_use::Decision::Allow => {
+                    json!({ "decision": "allow", "mode": mode.as_str() })
+                }
+                iphone_use::Decision::Ask { remember } => json!({
+                    "decision": "ask", "remember": remember, "mode": mode.as_str(),
+                    "reason": "approval_required",
+                }),
+                iphone_use::Decision::Deny(refusal) => json!({
+                    "decision": "deny", "mode": mode.as_str(),
+                    "reason": refusal.code(), "message": refusal.message(),
+                }),
+            }
+        }
+        Request::IphoneUseAnswer { phone, decision, remember, saved } => {
+            let Some(answer) = iphone_use::Answer::parse(&decision) else {
+                return unreadable("the approval decision");
+            };
+            json!(iphone_use::answer(&phone, answer, remember, &saved))
+        }
+        Request::IphoneUseForget { phone, mut saved } => {
+            saved.forget(&phone);
+            json!({ "saved": saved })
         }
         Request::DrawnRect { screen, view } => json!({ "rect": input::drawn_rect(screen, view) }),
         Request::DevicePoint { screen, view, point } => {
@@ -323,8 +492,8 @@ fn answer(request: Request) -> Value {
                 Err(uiautomator::Unreadable) => unreadable("the UI Automator dump"),
             }
         }
-        Request::Capabilities { mode, live_input, android } => {
-            let bits = service::capabilities(mode, live_input, android);
+        Request::Capabilities { mode, live_input, android, device_driver } => {
+            let bits = service::capabilities(mode, live_input, android, device_driver);
             json!({ "bits": bits, "names": devices::capability_names(bits) })
         }
         Request::InputCheck { input, id, capabilities } => {

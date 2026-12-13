@@ -250,6 +250,14 @@ const focusApprovals: PageFixtureStep = {
   selector: '[data-card="computer-use"] [data-approval] button',
   action: "focus",
 };
+const focusIPhoneUse: PageFixtureStep = {
+  selector: '[data-card="iphone-use"] [data-iphone-mode][data-checked] input',
+  action: "focus",
+};
+const focusIPhoneApprovals: PageFixtureStep = {
+  selector: '[data-card="iphone-use"] [data-iphone-approval] button',
+  action: "focus",
+};
 const focusDenied: PageFixtureStep = {
   selector: '[data-card="computer-use"] [data-denied-input]',
   action: "focus",
@@ -1587,6 +1595,39 @@ Object.assign(variants, {
     steps: [wait('[data-card="computer-use"] [data-denied-app="name:Notes"]'), focusDenied],
     note: "A short custom deny list: Restore Defaults is enabled; Add a Running App offers Safari, Notes and Figma.",
   }),
+  // Settings > Computer Use > iPhone Use (IPhoneUseCard, plans/cmux-next/iphone-use.md): Approved Phones
+  // by default with no saved answers, saved iPhone approvals with Forget, Full Access, and Off.
+  "iphone-use-default": variant("computerUse", {
+    host: { ...host, computer_use: computerUseReady },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-mode]'), focusIPhoneUse],
+    note: "Approved Phones by default: simulators need no approval, each iPhone asks once; no saved answers yet.",
+  }),
+  "iphone-use-approvals": variant("computerUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [
+          { phone_id: "dev:00008160-001074203A080036", name: "Aziz's iPhone", decision: "always" },
+          { phone_id: "dev:00008140-001E3C840E8B001C", name: "Work iPhone", decision: "deny" },
+        ],
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-approval]'), focusIPhoneApprovals],
+    note: "Saved iPhone Approvals: one phone always allowed, one never, each with Forget (phone.approval.forget).",
+  }),
+  "iphone-use-full-access": variant("computerUse", {
+    host: { ...host, computer_use: computerUseReady },
+    options: { values: { "iphoneUse.mode": "fullAccess" } },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-mode="fullAccess"][data-checked]'), focusIPhoneUse],
+    note: "Full Access: agents use any iPhone or simulator without asking.",
+  }),
+  "iphone-use-off": variant("computerUse", {
+    host: { ...host, computer_use: computerUseReady },
+    options: { values: { "iphoneUse.mode": "off" } },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-mode="off"][data-checked]'), focusIPhoneUse],
+    note: "Off: no agent sees or uses an iPhone or simulator.",
+  }),
   // Settings > Agents > Agent Harnesses (BRING-YOUR-OWN-HARNESS).
   "agents-harnesses": variant("agents", {
     steps: [wait("[data-agent-harness]")],
@@ -2231,6 +2272,7 @@ export default settingsPageEntry({
     "pages/settings/components/AgentToolsCard.tsx",
     "pages/settings/components/McpServersCard.tsx",
     "pages/settings/components/ComputerUseCard.tsx",
+    "pages/settings/components/IPhoneUseCard.tsx",
     "pages/settings/components/DevicesCard.tsx",
     "pages/settings/components/ChiefsCard.tsx#ChiefsCard",
     "pages/settings/components/HarnessesCard.tsx",

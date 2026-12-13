@@ -3030,6 +3030,13 @@ export class MockSettingsProvider {
       this.runApprovalAction(action, args);
       return;
     }
+    if (action === "phone.approval.forget") {
+      const iphoneUse = this.host.iphone_use;
+      if (!iphoneUse) return;
+      const approvals = (iphoneUse.approvals ?? []).filter((approval) => approval.phone_id !== args.phone);
+      this.setHost({ ...this.host, iphone_use: { ...iphoneUse, approvals } });
+      return;
+    }
     const id = target?.startsWith("browser-profile:") ? target.slice("browser-profile:".length) : null;
     const profiles = this.host.browser_profiles;
     const edit = (patch: Partial<BrowserProfile>) =>

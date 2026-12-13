@@ -19,6 +19,26 @@ import Testing
         await #expect(throws: SimulatorSurfaceServer.Failure.self) { _ = try await noKit.start() }
     }
 
+    /// `xcode-select` naming the Command Line Tools (no SimulatorKit) left the phone's simulator tab on "this Xcode
+    /// gives no live simulator screen" with Xcode installed (2026-12-09): the installed Xcode is used instead.
+    @Test func commandLineToolsSelectedStillFindsXcode() {
+        let xcode = "/Applications/Xcode.app/Contents/Developer"
+        let tools = "/Library/Developer/CommandLineTools"
+        func pick(_ env: [String: String] = [:], apps: [String] = ["Xcode.app"], kits: [String]) -> String {
+            let have = Set(kits.map { "\($0)/../SharedFrameworks/SimulatorKit.framework" })
+            return SimulatorKitHID.developerDirectory(environment: env, selectLink: { tools }, applications: { apps },
+                                                      exists: have.contains)
+        }
+        #expect(pick(kits: [xcode]) == xcode)
+        // Only a versioned Xcode installed (fleet Macs: Xcode_27.2.app): that one.
+        let versioned = "/Applications/Xcode_27.2.app/Contents/Developer"
+        #expect(pick(apps: ["Safari.app", "Xcode_27.2.app"], kits: [versioned]) == versioned)
+        // A selected Xcode with SimulatorKit is kept; with no Xcode at all, the selection stands.
+        let beta = "/Applications/Xcode-beta.app/Contents/Developer"
+        #expect(pick(["DEVELOPER_DIR": beta], kits: [xcode, beta]) == beta)
+        #expect(pick(apps: [], kits: []) == tools)
+    }
+
     /// The bytes cmux-mobile-host writes and reads (`SourceFrame::encode`, `SourceDeframer`).
     @Test func sf1MatchesHostd() throws {
         var wire = SurfaceSourceWire()
@@ -59,6 +79,34 @@ import Testing
         #expect(SimulatorSurfaceServer.Session.keyUsage("Enter") == 0x28)
     }
 
+    /// A phone's viewer sends any key with its modifiers (hostd `input.full`, T45): letters, digits and
+    /// punctuation map by DOM code, and the modifier mask becomes held HID modifiers, so Shift-A types "A".
+    @Test func aPhoneKeyKeepsItsCodeAndModifiers() {
+        #expect(SimulatorSurfaceServer.Session.keyUsage("KeyA") == 0x04)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("KeyZ") == 0x1D)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("Digit1") == 0x1E)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("Digit0") == 0x27)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("Slash") == 0x38)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("Keya") == nil)
+        #expect(SimulatorSurfaceServer.Session.keyUsage("KeyAA") == nil)
+        #expect(SimulatorSurfaceServer.Session.modifierUsages(0) == [])
+        #expect(SimulatorSurfaceServer.Session.modifierUsages(1) == [0xE1])
+        #expect(SimulatorSurfaceServer.Session.modifierUsages(1 | 8) == [0xE1, 0xE3])
+        #expect(SimulatorSurfaceServer.Session.modifierUsages(-1) == [0xE1, 0xE0, 0xE2, 0xE3])
+    }
+
+    /// A swipe up from the bottom over an app scrolled the app (2026-12-09): the touch carried no edge.
+    /// SimulatorKit's `IndigoHIDMessageForMouseNSEvent` (Xcode 27.2) maps edge 3 to "swipe up from the edge"
+    /// (`0x1040000`), 1, 2 and 4 to down, right and left; a finger snapped onto the bottom row is edge 3.
+    @Test func aTouchThatStartsOnTheBottomRowCarriesTheBottomEdge() {
+        #expect(SimulatorHIDTransport.Edge.bottom.rawValue == 3)
+        #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: 1) == .bottom)
+        var snap = PhoneEdgeSnap()
+        #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: snap.apply(.began, CGPoint(x: 0.5, y: 0.98)).y) == .bottom)
+        #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: 0.5) == .none)
+        #expect(SimulatorHIDTransport.Edge.at(x: 0, y: 0) == .none)
+    }
+
     @Test func aRetinaScreenIsScaledToFitAndKeptEven() {
         let portrait = SurfaceFrameEncoder.encodedSize(width: 1206, height: 2622)
         #expect(portrait.width == 882 && portrait.height == 1920)
@@ -93,5 +141,15 @@ import Testing
         // After the hello the full limit applies again.
         big.maximumFrame = SurfaceSourceWire.maximumIncoming
         #expect(try big.next() == nil)
+    }
+
+    /// A phone's Simulator tab with no device named streams the Mac's booted simulator, even while a recording
+    /// runs on a real iPhone (review: `defaultDevice()` answers the recording's phone first, so it said none).
+    @Test func aPhoneOpenedSimulatorTabFindsTheBootedSimulator() async throws {
+        let runner = FakePhoneRunner()
+        runner.answer(["simctl", "list"], PhoneCommandResult(status: 0, stdout: try fixture("simctl-list")))
+        runner.answer(["devicectl", "list"], PhoneCommandResult(status: 0, stdout: try fixture("devicectl-list")))
+        let phones = PhoneService(backend: XcodePhoneBackend(runner: runner), recordings: temporaryFolder(), scratch: temporaryFolder())
+        #expect(await SimulatorSurfaceSources.bootedSimulator(phones)?.raw == "6A05764C-FFD1-4B40-AA2E-AD27ADAC7A56")
     }
 }

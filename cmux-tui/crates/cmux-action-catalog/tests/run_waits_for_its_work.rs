@@ -171,3 +171,15 @@ fn every_handler_that_hands_back_awaited_work_declares_the_wait() {
         "FINISHES_WITHIN_CONTROL_DEADLINE names actions the check no longer finds unwaited; drop them: {stale:?}"
     );
 }
+
+/// `cmux phone boot` waits for `simctl bootstatus`, which takes tens of seconds on a cold
+/// simulator. Without the flag a socket caller got `action.run did not finish` two seconds in
+/// while the boot went on and finished (simulator-panes capture, 2026-12-10).
+#[test]
+fn phone_boot_waits_for_the_simulator_to_finish_starting() {
+    let action = find("phone.boot").expect("phone.boot is in the catalog");
+    assert!(
+        action.waits_for_result,
+        "phone.boot must get the waited-run deadline, not the 2 s one"
+    );
+}

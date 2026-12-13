@@ -48,6 +48,7 @@ mod history;
 mod home;
 mod home_message;
 mod import;
+mod iphone_use;
 mod joined_machine;
 mod key_mode;
 mod layout;
@@ -180,6 +181,7 @@ pub static GROUPS: &[&[Action]] = &[
     forum::ACTIONS,
     tasks::ACTIONS,
     phone::ACTIONS,
+    iphone_use::ACTIONS,
     files_pane::ACTIONS,
     link::ACTIONS,
     share::ACTIONS,

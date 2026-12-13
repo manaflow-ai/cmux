@@ -36,6 +36,13 @@ public struct SidebarDriveMenuItems {
         case .stop(let tab, .screen):
             let arguments: [String: ActionValue] = ["terminals": .string(terminals(tab).joined(separator: ","))]
             return registry.makeArgumentMenuItem(for: "computerUseStop", arguments: arguments, title: title)
+        case .stop(_, .phone):
+            // Every phone an agent drives stops; the next agent action on one asks again (`phone.stopAgents`).
+            return registry.makeMenuItem(for: "phone.stopAgents").map { item in
+                item.title = title
+                item.keyEquivalent = ""
+                return item
+            }
         }
     }
 

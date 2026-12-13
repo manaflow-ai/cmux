@@ -103,6 +103,11 @@ pub(super) fn from_list(list: &Value) -> (Vec<ActionTool>, Vec<Exclusion>) {
                 continue;
             }
         }
+        // iPhone Use's curated `ip_*` tools run these actions: one way to tap for an agent.
+        if let Some(tool) = super::iphone_tools::covering_tool(&id) {
+            exclude(&format!("The iPhone Use tool {tool} runs it (`cmux.docs(\"ip\")`)."));
+            continue;
+        }
         let Some(name) = tool_name(&cli_name) else {
             exclude("Its CLI name does not make a valid tool name.");
             continue;

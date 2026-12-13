@@ -403,6 +403,8 @@ static SKILL_FILES: &[(&str, &str)] = &[
     ),
     ("cmux-computer-use/SKILL.md", include_str!("../../../../skills/cmux-computer-use/SKILL.md")),
     ("cmux-customization/SKILL.md", include_str!("../../../../skills/cmux-customization/SKILL.md")),
+    // The ip_* tools live in the main `cmux` server, so the skill has no SKILL_SERVERS row.
+    ("cmux-iphone-use/SKILL.md", include_str!("../../../../skills/cmux-iphone-use/SKILL.md")),
     (
         "cmux-customization/references/examples.md",
         include_str!("../../../../skills/cmux-customization/references/examples.md"),

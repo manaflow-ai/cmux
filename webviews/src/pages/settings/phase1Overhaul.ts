@@ -144,7 +144,7 @@ export const PHASE1_CARDS: Readonly<
   },
   cloud: { lead: ["cloudModels"], trail: ["cloudCompute"], actions: [] },
   projects: { lead: ["cloudEnvironments"], trail: [], actions: [] },
-  computerUse: { lead: ["computerUse"], trail: [], actions: [] },
+  computerUse: { lead: ["computerUse", "iphoneUse"], trail: [], actions: [] },
   models: { lead: ["models"], trail: [], actions: [] },
   mcpServers: { lead: ["mcpServers"], trail: [], actions: [] },
   accounts: { lead: ["accounts", "billing"], trail: [], actions: [] },

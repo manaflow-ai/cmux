@@ -21,5 +21,9 @@ extension AppServices: MenuBarExtraHost {
     func menuBarResumeComputerUse(_ session: String) { cmuxRemote.sendComputerUseSession(.resume, session: session) }
     func menuBarShowComputerUseCursor(_ session: String) { cmuxRemote.sendComputerUseSession(.spotlight, session: session) }
     func menuBarExtensionRows() -> [NSView] { apps.client.statusItems.menuBarRows() }
+    var menuBarIPhoneUse: [MenuBarIPhoneUse] {
+        phones.iPhoneUse.activity.sorted { $0.value.lastAction > $1.value.lastAction }
+            .map { MenuBarIPhoneUse(phoneID: $0.key.description, phoneName: $0.value.phoneName, agent: $0.value.agent.name) }
+    }
     func menuBarOpenChat(_ id: String) { if let lane = AgentPriorityChats.app.lane(id) { SidebarPriorityFeed.open(lane, services: self) } }
 }

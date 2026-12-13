@@ -1,0 +1,102 @@
+import CmuxNextActions
+import CmuxNextDesign
+import Testing
+@testable import CmuxNextPhone
+@testable import CmuxNextPhoneActions
+
+/// iPhone Use's actions: who counts as an agent, who may answer, the approval card, and element lookup.
+@MainActor @Suite struct IPhoneUseActionsTests {
+    func run(_ origin: ActionOrigin, terminal: String? = nil, chat: String? = nil, home: Bool = false) -> ActionInvocation {
+        var invocation = ActionInvocation(origin: origin)
+        invocation.callerTerminal = terminal
+        invocation.callerAgentSession = chat
+        invocation.callerHomeChat = home
+        return invocation
+    }
+
+    @Test func agentsAreGatedAndPeoplePass() {
+        #expect(PhoneAgentGate.agent(run(.user)) == nil)
+        #expect(PhoneAgentGate.agent(run(.cli)) == nil, "a shell outside cmux is the person's")
+        #expect(PhoneAgentGate.agent(run(.mcp))?.session == "mcp")
+        #expect(PhoneAgentGate.agent(run(.mcp, terminal: "t1"))?.session == "terminal:t1")
+        #expect(PhoneAgentGate.agent(run(.cli, terminal: "t2"))?.session == "terminal:t2")
+        #expect(PhoneAgentGate.agent(run(.user, chat: "s1"))?.session == "chat:s1")
+        #expect(PhoneAgentGate.agent(run(.user, home: true))?.session == "home")
+    }
+
+    @Test func onlyThePersonAnswers() {
+        #expect(PhoneAgentGate.mayAnswer(run(.user)))
+        #expect(PhoneAgentGate.mayAnswer(run(.cli)))
+        #expect(PhoneAgentGate.mayAnswer(run(.remote)))
+        #expect(!PhoneAgentGate.mayAnswer(run(.mcp)))
+        #expect(!PhoneAgentGate.mayAnswer(run(.cli, terminal: "t1")), "an agent's terminal could approve itself")
+        #expect(!PhoneAgentGate.mayAnswer(run(.user, chat: "s1")))
+        #expect(!PhoneAgentGate.mayAnswer(run(.page)))
+    }
+
+    @Test func actingActionsAreGatedAndSeeingOnesLook() {
+        #expect(PhoneAgentGate.access("phone.doubleTap") == .act)
+        #expect(PhoneAgentGate.access("phone.key") == .act)
+        #expect(PhoneAgentGate.access("phone.screenshot") == .look)
+        #expect(PhoneAgentGate.access("phone.status") == .discover)
+        #expect(PhoneAgentGate.access("phone.stopAgents") == nil, "anyone may stop")
+    }
+
+    @Test func approvalCardAllowsOnlyByThePerson() {
+        let phone = PhoneDeviceID(mode: .device, raw: "DEV-1")
+        let agent = IPhoneUseAgent(session: "chat:a", name: "Claude Code")
+        let remembering = IPhoneUseApprovalPrompt.spec(IPhoneUseQuestion(id: "q1", phone: phone, phoneName: "Foldable", agent: agent, remember: true))
+        #expect(remembering.buttons.map(\.id) == ["once", "session", "always", "never", "deny"])
+        let allows = remembering.buttons.filter { $0.id != "deny" && $0.id != "never" }
+        #expect(allows.allSatisfy { $0.personOnly })
+        #expect(remembering.title.contains("Claude Code") && remembering.title.contains("Foldable"))
+        let once = IPhoneUseApprovalPrompt.spec(IPhoneUseQuestion(id: "q2", phone: phone, phoneName: "Foldable", agent: agent, remember: false))
+        #expect(once.buttons.map(\.id) == ["once", "session", "deny"])
+        #expect(IPhoneUseApprovalPrompt.answer(CmuxDialogAnswer(button: "once", role: .default)) == .once)
+        #expect(IPhoneUseApprovalPrompt.answer(CmuxDialogAnswer(button: "always", role: .normal, isDismissal: true)) == .deny,
+                "a card that closed unanswered denies")
+    }
+
+    @Test func elementsResolveByIndexIdentifierOrLabel() {
+        let frame = PhoneRect(x: 10, y: 20, width: 100, height: 40)
+        let button = PhoneElement(role: "button", label: "Done", identifier: "done-button", frame: frame)
+        let field = PhoneElement(role: "textField", label: "Name", value: "Aziz", frame: PhoneRect(x: 0, y: 0, width: 10, height: 10))
+        let tree = PhoneElement(role: "application", frame: PhoneRect(x: 0, y: 0, width: 400, height: 800), children: [button, field])
+        #expect(PhoneElementLookup.find("1", in: tree) == button)
+        #expect(PhoneElementLookup.find("e2", in: tree) == field)
+        #expect(PhoneElementLookup.find("done-button", in: tree) == button)
+        #expect(PhoneElementLookup.find("done", in: tree) == button)
+        #expect(PhoneElementLookup.find("aziz", in: tree) == field)
+        #expect(PhoneElementLookup.find("Nope", in: tree) == nil)
+        #expect(PhoneElementLookup.find("1", in: tree)?.frame.center == PhonePoint(x: 60, y: 40))
+    }
+
+    @Test func settingsListsSavedApprovals() {
+        let backend = XcodePhoneBackend(runner: FakePhoneRunner())
+        let phones = PhoneService(backend: backend, recorder: PhoneRecorder(backend: backend, root: temporaryFolder(), makeID: { "rec" }),
+                                  scratch: temporaryFolder())
+        #expect(IPhoneUsePage.rows(phones).isEmpty)
+        phones.iPhoneUse.setSaved("dev:A", allowed: true)
+        phones.iPhoneUse.setSaved("dev:B", allowed: false)
+        let rows = IPhoneUsePage.rows(phones)
+        #expect(rows.map(\.phoneID) == ["dev:A", "dev:B"])
+        #expect(rows.map(\.decision) == ["always", "never"])
+        #expect(rows.first?.name == "dev:A", "a phone this Mac does not see shows its id")
+        phones.iPhoneUse.forget("dev:A")
+        #expect(IPhoneUsePage.rows(phones).map(\.phoneID) == ["dev:B"])
+    }
+
+    @Test func phoneUINumbersElementsAsTheLookupReadsThem() throws {
+        let button = PhoneElement(role: "Button", label: "Done", frame: PhoneRect(x: 0, y: 0, width: 10, height: 10))
+        let tree = PhoneElement(role: "Application", frame: PhoneRect(x: 0, y: 0, width: 100, height: 100), children: [button])
+        let json = try PhoneLookAnswers.treeJSON(tree)
+        #expect(json.contains("\"id\":\"e0\"") && json.contains("\"id\":\"e1\""))
+        #expect(PhoneElementLookup.find("e1", in: tree) == button)
+    }
+
+    @Test func refusalsKeepTheirCode() {
+        let failure = PhoneActionBinding.failure(PhoneError.iPhoneUseDenied(code: "phone_never_allowed", message: "Never"))
+        #expect(failure.code == "phone_never_allowed")
+        #expect(PhoneActionBinding.failure(PhoneError.outsideScreen).code == nil)
+    }
+}

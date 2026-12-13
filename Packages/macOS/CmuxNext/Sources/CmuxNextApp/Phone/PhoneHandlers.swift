@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextPhone
+import CmuxNextPhoneActions
 
 /// The phone actions (PhoneActionCatalog): palette, `cmux phone ...` and the
 /// `app_phone_*` MCP tools all run these, over the one ``PhoneService``.
@@ -12,21 +13,14 @@ enum PhoneHandlers {
         let page = PhonePageTab(phones: services.phones)
         services.pages.register(page) // at launch, so a restored tab finds it
         services.phones.feedbackSink = services.phoneFeedback
+        IPhoneUseActions.wire(services.phones, mode: { [weak services] in
+            CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones
+        }, activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() })
+        IPhoneDriverWiring.register(services.phones, bluetooth: { [remote = services.cmuxRemote] in try await remote.iphoneBluetooth($0) },
+                                    mirroring: { [remote = services.cmuxRemote] in try await remote.iphoneMirroring($0) })
 
         func work(_ id: ActionID, _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> Void) {
-            registry.bind(id, run: { invocation in
-                let phones = services.phones
-                registry.track(Task { @MainActor in
-                    do {
-                        try await body(invocation, phones)
-                        return nil
-                    } catch {
-                        let reason = (error as? PhoneError)?.description ?? String(describing: error)
-                        registry.refuse(reason)
-                        return ActionWorkFailure(stringLiteral: reason)
-                    }
-                })
-            })
+            PhoneActionBinding.work(id, into: registry, phones: { services.phones }, body)
         }
 
         work("phone.show") { invocation, phones in
@@ -43,19 +37,7 @@ enum PhoneHandlers {
         }
         /// Work that answers fields (`action.run` `result`), so the CLI and MCP get data back.
         func answer(_ id: ActionID, _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> [String: ActionResultValue]) {
-            registry.bind(id, run: { invocation in
-                let phones = services.phones
-                // task-owner: the action run; a capturing caller awaits it through the registry.
-                registry.track(result: Task { @MainActor in
-                    do {
-                        return .success(try await body(invocation, phones))
-                    } catch {
-                        let reason = (error as? PhoneError)?.description ?? String(describing: error)
-                        registry.refuse(reason)
-                        return .failure(ActionWorkFailure(stringLiteral: reason))
-                    }
-                })
-            })
+            PhoneActionBinding.answer(id, into: registry, phones: { services.phones }, body)
         }
 
         answer("phone.screenshot") { invocation, phones in
@@ -63,7 +45,7 @@ enum PhoneHandlers {
             let file = invocation["path"]?.stringValue.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             let saved = try await phones.screenshot(device.id, to: file)
             if invocation.origin == .user { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(saved.path, forType: .string) }
-            return ["path": .string(saved.path), "device": .string(device.id.description)]
+            return await PhoneLookAnswers.screenshot(saved, device, phones)
         }
         answer("phone.list") { _, phones in
             let listed = try await phones.reload()
@@ -80,14 +62,8 @@ enum PhoneHandlers {
             try await phones.shutdown(try await device(invocation, phones).id)
         }
         work("phone.tap") { invocation, phones in
-            try await phones.send(.tap(PhonePoint(x: try number(invocation, "x"), y: try number(invocation, "y"))),
-                                  to: try await device(invocation, phones).id)
-        }
-        work("phone.swipe") { invocation, phones in
-            let from = PhonePoint(x: try number(invocation, "fromX"), y: try number(invocation, "fromY"))
-            let to = PhonePoint(x: try number(invocation, "toX"), y: try number(invocation, "toY"))
-            let seconds = invocation["seconds"]?.stringValue.flatMap(Double.init) ?? 0.3
-            try await phones.send(.swipe(from: from, to: to, seconds: seconds), to: try await device(invocation, phones).id)
+            let id = try await device(invocation, phones).id
+            try await phones.send(.tap(try await point(invocation, phones, id)), to: id)
         }
         work("phone.type") { invocation, phones in
             try await phones.send(.text(invocation["text"]?.stringValue ?? ""), to: try await device(invocation, phones).id)
@@ -98,14 +74,7 @@ enum PhoneHandlers {
             }
             try await phones.send(.button(button), to: try await device(invocation, phones).id)
         }
-        answer("phone.ui") { invocation, phones in
-            let device = try await device(invocation, phones)
-            let tree = try await phones.accessibilityTree(device.id)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            return ["device": .string(device.id.description), "elements": .int(tree.flattened.count),
-                    "tree": .string(String(decoding: try encoder.encode(tree), as: UTF8.self))]
-        }
+        answer("phone.ui") { try await PhoneLookAnswers.tree($0, $1) } // each element with its id
         work("phone.appearance") { invocation, phones in
             guard let name = invocation["appearance"]?.stringValue, let appearance = PhoneAppearance(rawValue: name) else {
                 throw PhoneError.unreadable(what: "the appearance")
@@ -158,6 +127,7 @@ enum PhoneHandlers {
         work("phone.paste") { invocation, phones in
             try await phones.send(.pasteboard(invocation["text"]?.stringValue ?? ""), to: try await device(invocation, phones).id)
         }
+        IPhoneUseActions.bind(into: registry, phones: { services.phones }, personBacksPage: { [weak services] in services?.personInput.backsNow ?? false })
     }
 
     /// The phone tab's keyboard shortcuts (`simulatorFocused`, published while a phone tab has the
@@ -198,27 +168,12 @@ enum PhoneHandlers {
         return device
     }
 
-    /// A required number argument (sent as a string so points may have fractions).
-    static func number(_ invocation: ActionInvocation, _ name: String) throws -> Double {
-        guard let text = invocation[name]?.stringValue ?? invocation[name]?.intValue.map(String.init), let value = Double(text), value.isFinite else {
-            throw PhoneError.unreadable(what: name)
-        }
-        return value
-    }
+    // The shared argument readers (CmuxNextPhoneActions), named as the handlers above use them.
+    static func number(_ invocation: ActionInvocation, _ name: String) throws -> Double { try PhoneActionArgs.number(invocation, name) }
+    static func device(_ invocation: ActionInvocation, _ phones: PhoneService) async throws -> PhoneDevice { try await PhoneActionArgs.device(invocation, phones) }
+    static func point(_ invocation: ActionInvocation, _ phones: PhoneService, _ id: PhoneDeviceID) async throws -> PhonePoint { try await PhoneActionArgs.point(invocation, phones, id) }
 
     static func json(_ object: Any) throws -> String {
         String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
-    }
-
-    /// The phone named by `device` (`sim:<udid>`, `dev:<udid>`, or a name), else the default.
-    @MainActor
-    static func device(_ invocation: ActionInvocation, _ phones: PhoneService) async throws -> PhoneDevice {
-        guard let text = invocation["device"]?.stringValue, !text.isEmpty else { return try await phones.defaultDevice() }
-        if let id = PhoneDeviceID(text) { return try await phones.device(id) }
-        if phones.devices.isEmpty { try await phones.reload() }
-        guard let named = phones.devices.first(where: { $0.name.caseInsensitiveCompare(text) == .orderedSame }) else {
-            throw PhoneError.unknownDevice(text)
-        }
-        return named
     }
 }
