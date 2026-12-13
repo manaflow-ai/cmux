@@ -79,8 +79,11 @@ class SwiftLinuxPackagesCheckout(unittest.TestCase):
         got = patterns(first_checkout(job, fleet), fleet)
         self.assertEqual(sorted(p.strip("/") for p in got), sorted(["scripts/ci", LAY]))
         fork = {"env.VIA_STEP": "0"}
-        self.assertEqual(patterns(first_checkout(job, fork), fork), [],
-                         "a fork's fallback runs ./scripts/select-ci-xcode.sh and swift test on the whole tree")
+        step = first_checkout(job, fork)
+        got = patterns(step, fork)
+        whole = got == [] or ("/*" in got and str(step["with"].get("sparse-checkout-cone-mode")).lower() == "false")
+        self.assertTrue(whole, f"a fork's fallback runs ./scripts/select-ci-xcode.sh and swift test on the whole "
+                        f"tree, not {got}")
 
 
 if __name__ == "__main__":
