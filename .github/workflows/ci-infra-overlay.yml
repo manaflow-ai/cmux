@@ -54,7 +54,9 @@ jobs:
   # scripts/ci there, minutes behind ci-stable; cmux#79085 moved NIGHTLY to it). It holds no secret, so it takes the
   # hosted gate switch and never waits in an owned queue: every check of a pull request waits on this job, and on the
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
-  # While the gate switch names a Blacksmith label it takes the 2 vCPU pool (RUNNER_POOLS.linux_owned_small): on
+  # It no longer reads RUNNER_POOLS.linux_owned_small when the gate switch names a Blacksmith label: a runs-on
+  # reading a variable outside the switch tail is what goal linux-pickers-gone removes
+  # (tests/test_ci_linux_runs_on_no_variable.py), and the gate switch now names a Namespace label. On
   # 2026-12-10 22:53Z these fetches were 1074 of the 1387 jobs queued for cmux-linux. Never the owned lane hosts
   # (cmux-lane-host-linux): about 35 of these a minute against a pool that serves about 6 left 2,052 of its 2,073
   # queued jobs as this one on 2026-12-12 01:47Z (cmux#79859). Any other gate value keeps the gate/overflow route.
@@ -69,7 +71,7 @@ jobs:
     # Both jobs here hold the same-repository gate (tests/test_ci_fork_runner_routing.py), so a fork's
     # pull_request_target run starts neither; its jobs fall back to cmux's own scripts/ci.
     if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.enabled && (github.event_name == 'pull_request' || inputs.public || vars.CI_INFRA_PUBLIC_FETCH == '1' && contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.public && !contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name) && 'ubuntu-24.04' || inputs.runner || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.public && !contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name) && 'ubuntu-24.04' || inputs.runner || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:

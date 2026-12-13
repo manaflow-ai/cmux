@@ -1637,7 +1637,7 @@ jobs:
     if: ${{ github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && (needs.workflow-start-lint.outputs.ios_placeholder != 'false' || vars.IOS_PLACEHOLDER_BOUNDS_EVERY_HEAD == '1') && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
     container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 10
     permissions:
@@ -1698,7 +1698,7 @@ jobs:
     if: ${{ github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && needs.workflow-start-lint.outputs.spec_checks != 'false' && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
     container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 15
     permissions:
@@ -1817,7 +1817,7 @@ jobs:
     # occupying a larger cmux-linux host.
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
     # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
     container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 10
     permissions:

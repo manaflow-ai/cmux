@@ -696,7 +696,7 @@ jobs:
     # size, so a slot was sized from that host's own rows: on 2026-12-12 job 150557965434 (base 179cc826973e) got a
     # unit where cargo-mem-jobs.sh chose CARGO_BUILD_JOBS=2 and the acpmux rustc was SIGKILLed at 11.9 GiB RSS (exit
     # -9), a red NOW blamed on that Swift-only commit. While the overflow switch is on it takes the l overflow pool.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || 'cmux-need-l' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || fromJSON('["cmux-linux","cmux-l"]') }}
     # A cold build of acpmux's lib test target does not fit 25 min, and a cold build is this job's usual case, not a
     # rare one. 2026-12-06: no GitHub cache entry named cmux-tui-acpmux-* existed (the store sat at 11.9 GB, over its
     # 10 GB cap, so saves are evicted), and the R2 target key is per workspace path, which differs per elastic slot
@@ -1585,7 +1585,7 @@ jobs:
     # beside it overflowed. Switch off, or the key missing, it takes the owned l pool, cmux-need-l. The set
     # [cmux-linux, cmux-l] had no runner behind it (0 online carried cmux-l): on 2026-12-09 job 148708349163 of run
     # 48408549645 waited past 2 h on it, alone in that label's queue.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || 'cmux-need-l' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || fromJSON('["cmux-linux","cmux-l"]') }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
