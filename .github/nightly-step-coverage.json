@@ -19,7 +19,6 @@
       "Fetch the resolved cmux-tui tree companions",
       "Finish building in-tree acpmux for the compilation cache",
       "Finish fetching the Chromium engine",
-      "Finish the webview checks before any signing secret",
       "Guard nightly-next publication",
       "Hold the whole Mac before any credential",
       "Inject the Ghostty dependency licenses (cmux-next)",
@@ -1053,6 +1052,10 @@
         }
       },
       "verify-signed-nightly": {
+        "Empty the signed app and daemon asset download directories": {
+          "plumbing": true,
+          "note": "rm -rf of the two download directories so a file an earlier job left on a persistent Mac is never verified as this run's; no product check"
+        },
         "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
@@ -1107,6 +1110,10 @@
         }
       },
       "verify-final-dmg-nightly": {
+        "Empty the final DMG download directory": {
+          "plumbing": true,
+          "note": "rm -rf of the DMG download directory so a DMG an earlier job left on a persistent Mac is never verified as this run's; no product check"
+        },
         "Restore RC DMG alias for verification": {
           "plumbing": true
         },
@@ -2309,6 +2316,9 @@
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
         },
+        "Expect this job's digest": {
+          "nightly_only": "checks the app digest this nightly build job outputs is a sha256 before the signer takes it; a pull request runs no nightly build job"
+        },
         "Start the bash 3.2 parse of the signing and notarize scripts": {
           "plumbing": true,
           "note": "starts check-bash32-parse.sh in the background; its verdict is 'Parse signing and notarize scripts with /bin/bash 3.2', which has its own entry"
@@ -2558,6 +2568,9 @@
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
         },
+        "Expect this job's digest": {
+          "nightly_only": "checks the app digest this nightly build job outputs is a sha256 before the signer takes it; a pull request runs no nightly build job"
+        },
         "Start the bash 3.2 parse of the signing and notarize scripts": {
           "plumbing": true,
           "note": "starts check-bash32-parse.sh in the background; its verdict is 'Parse signing and notarize scripts with /bin/bash 3.2', which has its own entry"
@@ -2608,6 +2621,35 @@
         },
         "Release the manual build source after split publication": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        }
+      },
+      "nightly-next-one-presign": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
+        "Check out the build source from this run's pack": {
+          "plumbing": true
+        },
+        "Restore pinned Bun 1.4.4 from the CI cache bucket": {
+          "plumbing": true,
+          "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
+        },
+        "Restore pinned Node from the CI cache bucket": {
+          "plumbing": true,
+          "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
+        },
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
+        "Webview checks on the build commit": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publishes no red webview tree and no known-bad commit",
+          "note": "the same fast_gate_webviews_checks.py pieces run on every feat-cmux-next pull request in ci-web.yml react-apps-check (1); nightly-next-one needs this job, so publication waits for them"
+        },
+        "Report the lint-class webview checks": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate lint-class webview checks are fixed forward on the nightly"
+        },
+        "Hand a type error with no machine fix to fixit-handoff": {
+          "nightly_only": "writes fixit-compile's no-fix record to this job's outputs for the fixit-handoff job (scripts/ci/oops/fixit_handoff.py signal; tests/test_ci_fixit_handoff.py)"
         }
       },
       "nightly-next-one": {
@@ -2686,9 +2728,6 @@
         },
         "Release the Nightly build source reservation": {
           "nightly_only": "releases the build source reservation the signer adopted; continue-on-error, and pull requests reserve no nightly source"
-        },
-        "Hand a type error with no machine fix to fixit-handoff": {
-          "nightly_only": "writes fixit-compile's no-fix record to this job's outputs for the fixit-handoff job (scripts/ci/oops/fixit_handoff.py signal; tests/test_ci_fixit_handoff.py)"
         },
         "Hold the whole Mac before any credential": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
@@ -2856,9 +2895,6 @@
         "Shadow: capture the fresh unsigned Release manifest": {
           "nightly_only": "shadow-captures the nightly's unsigned Release manifest for the golden compare; continue-on-error, gates nothing, and pull requests publish no nightly"
         },
-        "Start the webview checks on the build commit": {
-          "plumbing": true
-        },
         "Bundle the OptChat Chief and the iPhone host": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly helper builds beside the Release build",
           "note": "joins the background Chief, iPhone host and Screen Sharing helper builds and runs bundle-optchat-chief.sh, bundle-mobile-host.sh and bundle-screen-sharing-helper.sh on the Release app; tests/test_nightly_helpers_beside_release_build.py runs the join on fixtures"
@@ -2932,13 +2968,6 @@
         },
         "Verify nightly binary architectures": {
           "nightly_only": "lipo -archs and file on every bundled binary of the thinned Release app; needs the Release cmux.app that only the nightly builds (xcodebuild Release on a Mac)"
-        },
-        "Finish the webview checks before any signing secret": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publishes no red webview tree and no known-bad commit",
-          "note": "the same fast_gate_webviews_checks.py pieces run on every feat-cmux-next pull request in ci-web.yml react-apps-check (1); this test pins that the nightly runs them on its build commit and that publication waits for them"
-        },
-        "Report the lint-class webview checks": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate lint-class webview checks are fixed forward on the nightly"
         },
         "Install build deps": {
           "plumbing": true
@@ -3170,9 +3199,6 @@
         "Reuse the validated on-host Ghostty CLI helper": {
           "plumbing": true,
           "note": "restores the on-host Ghostty CLI helper cache (helper-build.sh --cache-only); continue-on-error"
-        },
-        "Expect the build job's digest": {
-          "nightly_only": "reads the app digest the nightly-next-build job output; a pull request runs no nightly build job"
         },
         "Start the language packs beside the download publish": {
           "nightly_only": "starts publishing the language packs to R2 (publish-language-packs.sh; language-packs.py is tested by tests/test_cmux_next_language_packs.py)"
