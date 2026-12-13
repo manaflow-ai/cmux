@@ -39,10 +39,10 @@ pub(super) fn read_noted(
 ) -> Option<Vec<u8>> {
     let before = Identity::of(path);
     let bytes = read(path)?;
-    if let Some(identity) = before.filter(|b| b.len == bytes.len() as u64) {
-        if Identity::of(path) == Some(identity) {
-            remember(path, identity, Digest::of(&bytes));
-        }
+    if let Some(identity) = before.filter(|b| b.len == bytes.len() as u64)
+        && Identity::of(path) == Some(identity)
+    {
+        remember(path, identity, Digest::of(&bytes));
     }
     Some(bytes)
 }
