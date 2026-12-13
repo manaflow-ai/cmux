@@ -390,7 +390,6 @@ final class FFIChannel: LinkChannel, TimelineTagged, @unchecked Sendable {
     }
 }
 
-<<<<<<< HEAD
 /// The session timeline's words for one link: the phone and the Mac as hashes, and the join key of the two
 /// (the Mac's phone host computes the same three, `cmux-mobile-host` `timeline.rs`).
 struct LinkTimelineTags: Sendable {
@@ -417,8 +416,6 @@ struct LinkTimelineTags: Sendable {
     }
 }
 
-||||||| parent of 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
-=======
 /// The chats' channel as the Rust link splits it (cmux-mobile-link-ffi `chat_split.rs`).
 final class FFISplitChannel: LinkChannel, OnScreenChats, @unchecked Sendable {
     private let handle: AcpmuxSplitHandle
@@ -454,7 +451,6 @@ final class FFISplitChannel: LinkChannel, OnScreenChats, @unchecked Sendable {
     }
 }
 
->>>>>>> 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
 /// Bridges Rust link events into `LinkState`.
 final class StateObserver: LinkObserver, @unchecked Sendable {
     let stream: AsyncStream<LinkState>
