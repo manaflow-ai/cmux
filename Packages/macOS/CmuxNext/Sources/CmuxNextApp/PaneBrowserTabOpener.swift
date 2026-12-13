@@ -114,13 +114,11 @@ struct PaneBrowserTabOpener {
             let beside = then == nil && controller.isOpenPinnedDockPane
             // Keep a Home-dock tab out of the dock strip until it lands beside the dock.
             let outbound = beside ? OutboundTab.begin(in: controller) : nil
-            // A person's foreground tab: shown with its page in this turn (openStandIn). Not one aimed
-            // at Home: the stand-in selects it in Home's dock, and its strip would come back (Lawrence
-            // 2026-10-29: "chief in home should not have horizontal tabbar").
-            if !beside, standInApplies(child: child, opener: opener, background: background,
-                                        placementOwner: placementOwner) {
-                openStandIn(choice, address: url?.absoluteString ?? newTabAddress, focusesAddressBar: url == nil,
-                            profile: profile, notice: notice, then: then)
+            // Shown in this turn (openStandIn) for both foreground and background link opens; never aimed at Home's dock.
+            if !beside, standInApplies(opener: opener, placementOwner: placementOwner) {
+                let address = url?.absoluteString ?? (child == nil ? newTabAddress : BrowserNewTabPage.blankURL)
+                openStandIn(choice, address: address, adopting: child, opener: opener, background: background,
+                            focusesAddressBar: url == nil && child == nil && !background, profile: profile, notice: notice, then: then)
                 return true
             }
             let linkOpener = services.linkOpener
@@ -242,49 +240,47 @@ extension PaneBrowserTabOpener {
 // MARK: Stand-in
 
 extension PaneBrowserTabOpener {
-    /// A person's foreground tab of this Mac's daemon in a normal window, with no popup page to
-    /// adopt and no opener slot (decided after the reply).
-    private func standInApplies(child: (any BrowserTab)?, opener: SurfaceID?, background: Bool,
-                                 placementOwner: Bool) -> Bool {
-        child == nil && opener == nil && !background && !placementOwner && controller.daemon.isLocal && controller.daemon.connection != nil
-            && ActionRunScope.viewChangeAllowed() && !controller.services.cache.browserTabs.isIncognitoPane(controller.pane)
+    /// A person's browser tab of this Mac's daemon in a normal window (foreground or background, with or without an adopted page or opener slot).
+    private func standInApplies(opener: SurfaceID?, placementOwner: Bool) -> Bool {
+        (opener.map { !ProvisionalTab.isProvisional(surface: $0) } ?? true) && !placementOwner && controller.daemon.isLocal
+            && controller.daemon.connection != nil && ActionRunScope.viewChangeAllowed() && !controller.services.cache.browserTabs.isIncognitoPane(controller.pane)
     }
 
-    /// A new browser tab that waits for nothing (PL-cef-tab): the stand-in (`NewBrowserTabCommand`)
-    /// is selected and shown with its page in the key's turn, so the tab and its themed content area
-    /// draw in the key's frame and the page starts loading at once instead of after the daemon's
-    /// reply. One path for every person's foreground tab `PaneBrowserTabOpener` sends to the daemon
-    /// (New Browser Tab, the New Tab page's browser, a link in a new tab, New WebKit Tab). On the
-    /// reply the stand-in's page and chrome move to the daemon's tab (`TabContentCache.moveBrowser`),
-    /// which keeps its cell, selection and view. A blank tab's omnibar takes the keyboard in the key's turn too, on the stand-in, and the keys typed after the key go into it (an omnibar that edits ends the creation hold).
-    private func openStandIn(_ choice: BrowserEngineChoice, address: String, focusesAddressBar: Bool, profile: String?, notice: String?, // perf-hot: 10ms new-tab (the stand-in shows in the key's turn)
-                             then: (@MainActor (SurfaceID) -> Void)?) {
-        let controller = controller, services = controller.services, cache = services.cache, model = controller.pane
-        let command = NewBrowserTabCommand(pane: model.handle, url: address, engine: choice.engine.rawValue,
-                                           profile: cache.browserTabs.resolveProfile(model, profile))
-        let intent = controller.workspace?.beginFocusIntent(), window = controller.view.window
-        let pending = BenchSpans.measure("browserTab.intend") {
-            command.intendNow(on: controller.daemon) { try await cache.browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice) }
+    /// Shows a browser tab in the input's frame (PL-cef-tab), in its Chrome opener slot when opened from a page,
+    /// without waiting for the daemon reply; on reply `moveBrowser` transfers its live page, chrome and cell in place.
+    private func openStandIn(_ choice: BrowserEngineChoice, address: String, adopting child: (any BrowserTab)?, opener: SurfaceID?, // perf-hot: 10ms new-tab
+                             background: Bool, focusesAddressBar: Bool, profile: String?, notice: String?, then: (@MainActor (SurfaceID) -> Void)?) {
+        let controller = controller, services = controller.services, cache = services.cache, model = controller.pane, pageRequests = cache.pageRequests
+        let provisional = ProvisionalTab(), standInAfter = opener.map { pageRequests.openers.standInSlot(after: $0, foreground: !background, provisional: provisional.surface, in: model) }
+        let command = NewBrowserTabCommand(pane: model.handle, url: address, engine: choice.engine.rawValue, profile: cache.browserTabs.resolveProfile(model, profile),
+                                           after: standInAfter, title: child?.state.title)
+        let intent = background ? nil : controller.workspace?.beginFocusIntent(), window = controller.view.window
+        let pending = BenchSpans.measure("browserTab.intend") { command.intendNow(on: controller.daemon, provisional: provisional) }
+        if let child { cache.install(child, for: pending.tab) } else if background { pageRequests.mountPage(on: pending.surface, daemon: controller.daemon) }
+        let keys = background ? nil : services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, tab: pending.tab, typesIntoTab: false)
+        if background {
+            controller.apply(controller.snapshot()); if controller.view.stripView.window != nil { controller.view.stripView.syncFromModel() }
+        } else {
+            CATransaction.begin(); CATransaction.setDisableActions(true); controller.selectWhenReported(surface: pending.surface); CATransaction.commit()
+            if focusesAddressBar { controller.workspace?.expectFocus(on: pending.surface, target: .addressBar, generation: intent) }
         }
-        let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, tab: pending.tab, typesIntoTab: false)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        controller.selectWhenReported(surface: pending.surface)
-        CATransaction.commit()
-        if focusesAddressBar { controller.workspace?.expectFocus(on: pending.surface, target: .addressBar, generation: intent) } // not after the reply, a round trip later
         services.registry.track(Task {
-            var landed = false
-            defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) }
+            var landed = false; defer { if let keys { services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) } }
             do {
-                let surface = try await pending.send { surface in
-                    if let tab = controller.daemon.store.tab(surface: surface) { _ = cache.moveBrowser(pending.tab, to: tab) }
+                var moved = false
+                let surface = try await pageRequests.openers.open(opener, foreground: !background, in: model, browserTabs: cache.browserTabs, replacing: provisional.surface) { after in
+                    try await pending.send({ try await cache.browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice, activate: !background, after: after) }) { surface in
+                        if let tab = controller.daemon.store.tab(surface: surface) { moved = cache.moveBrowser(pending.tab, to: tab) }
+                    }
                 }
-                let selected = (controller.successor ?? controller).stripModel.selectedID?.rawValue // after Cmd-N's hand-over, the daemon pane's
-                controller.workspace?.expectFocus(on: surface, target: focusesAddressBar ? .addressBar : .content, generation: intent) // before the show: the tab shows with its omnibar focused, never its page for a step
-                if selected == nil || selected == pending.tab || (controller.successor ?? controller).pendingSelect.surface == pending.surface { controller.selectWhenReported(surface: surface) }
-                landed = true
-                then?(surface)
-                return nil
+                if !moved { if let child { pageRequests.adopt(child, surface: surface, on: controller.daemon) } else if background { pageRequests.mountPage(on: surface, daemon: controller.daemon) } }
+                let target = controller.successor ?? controller, selected = target.stripModel.selectedID?.rawValue
+                if !background { controller.workspace?.expectFocus(on: surface, target: focusesAddressBar ? .addressBar : .content, generation: intent) }
+                if selected == pending.tab || (!background && (selected == nil || target.pendingSelect.surface == pending.surface)) { controller.selectWhenReported(surface: surface) }
+                landed = true; then?(surface); return nil
             } catch {
+                if !(error is NewBrowserTabCancelled) { pending.reject() }
+                if opener != nil { pageRequests.openers.forgetStandIn(provisional.surface) }
                 cache.release(pending.tab)
                 if error is NewBrowserTabCancelled { return nil }
                 controller.daemon.logger.error("new-frontend-browser-tab failed: \(String(describing: error), privacy: .public)")

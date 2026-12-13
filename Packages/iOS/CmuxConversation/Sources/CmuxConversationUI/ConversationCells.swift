@@ -160,10 +160,20 @@ final class MessageCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The collection view hides a row it scrolled away (and keeps it for reuse): its loading
+    /// bands stop sweeping until it shows again.
+    override var isHidden: Bool {
+        didSet {
+            guard isHidden != oldValue else { return }
+            for view in imageViews { (view as? ConversationPhotoView)?.isOnScreen = !isHidden }
+        }
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         imageTasks.forEach { $0.cancel() }
         imageTasks = []
+        for view in imageViews { (view as? ConversationPhotoView)?.isLoadingMedia = false }
         previousRowID = nil
         isFlightHidden = false
         statusGrowsOnLanding = false
@@ -500,18 +510,20 @@ final class MessageCell: UICollectionViewCell {
             view.layer.cornerRadius = 0
             let attachment = media[index]
             // A video: its poster under the play disc and its length (Messages).
-            if let photo = view as? ConversationPhotoView {
-                photo.setVideo(attachment.kind == .video ? attachment.video?.clock ?? "" : nil,
-                               bottomInset: tailed ? ConversationTheme.tailDrop : 0)
-            }
+            let photo = view as? ConversationPhotoView
+            photo?.setVideo(attachment.kind == .video, bottomInset: tailed ? ConversationTheme.tailDrop : 0)
             let pixelWidth = view.frame.width * (window?.screen.scale ?? 3)
             if let cached = ConversationImageLoader.shared.cachedImage(for: attachment, pixelWidth: pixelWidth) {
                 view.image = cached
+                photo?.isLoadingMedia = false
                 continue
             }
             // Keep what this row already shows (the local copy) while the
             // server copy decodes, so an ack never flashes the placeholder.
             if !sameImageRow { view.image = nil }
+            // Until the picture is there the tile, already at its final size,
+            // shows the loading band; nothing moves when it arrives.
+            photo?.isLoadingMedia = true
             let rowID = model.rowID
             imageTasks.append(Task { @MainActor [weak self, weak view] in
                 let image = await ConversationImageLoader.shared.image(for: attachment, pixelWidth: pixelWidth)
@@ -519,6 +531,7 @@ final class MessageCell: UICollectionViewCell {
                 // motion: allow crossfade, the Reduce Motion form
                 UIView.transition(with: view, duration: 0.18, options: .transitionCrossDissolve) {
                     view.image = image
+                    (view as? ConversationPhotoView)?.isLoadingMedia = false
                 }
             })
         }
@@ -1085,9 +1098,11 @@ extension UIView {
 /// a tall empty gray bubble).
 final class ConversationPhotoView: UIImageView {
     private let glyph = UIImageView(image: UIImage(systemName: "photo"))
-    /// A video's play disc and length, over its poster (nil for a photo).
+    /// The loading state: a band sweeping over the fill until the picture or poster is there.
+    private let shimmer = ConversationMediaShimmerView()
+    /// A video's play button over its poster (nil for a photo).
     private var videoOverlay: ConversationVideoOverlay?
-    /// The tail's drop under a tailed video: its length sits above it.
+    /// The tail's drop under a tailed video: the play button centers on the bubble above it.
     private var overlayBottomInset: CGFloat = 0
 
     override init(frame: CGRect) {
@@ -1095,6 +1110,7 @@ final class ConversationPhotoView: UIImageView {
         glyph.contentMode = .scaleAspectFit
         glyph.tintColor = ConversationTheme.secondaryText
         glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
+        addSubview(shimmer)
         addSubview(glyph)
         updateGlyph()
     }
@@ -1103,31 +1119,59 @@ final class ConversationPhotoView: UIImageView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var image: UIImage? {
-        didSet { updateGlyph() }
+        didSet {
+            if image != nil { shimmer.isLoading = false }
+            videoOverlay?.poster = image
+            updateGlyph()
+        }
     }
+
+    /// The picture is on its way (true) or the wait is over (false: it is shown, or it could not
+    /// be loaded and the glyph stands in). The tile keeps its size either way.
+    var isLoadingMedia: Bool {
+        get { shimmer.isLoading }
+        set {
+            shimmer.isLoading = newValue && image == nil
+            updateGlyph()
+        }
+    }
+
+    /// The tile's row is in view: the loading band sweeps only then.
+    var isOnScreen: Bool {
+        get { shimmer.isOnScreen }
+        set { shimmer.isOnScreen = newValue }
+    }
+
+    /// What the loading state does now (tests and the lab read it).
+    var loadingState: ConversationMediaShimmer.State { shimmer.state }
+
+    /// Whether this tile shows a video's play button.
+    var isVideo: Bool { videoOverlay != nil }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        shimmer.frame = bounds
         glyph.frame = CGRect(x: bounds.midX - 20, y: bounds.midY - 20, width: 40, height: 40)
         videoOverlay?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - overlayBottomInset))
     }
 
-    /// Shows this tile as a video of length `clock` (an empty clock: length unknown); nil makes it
-    /// a photo again. (VoiceOver reads the bubble: "Video, 0:12", with a Play Video action.)
-    func setVideo(_ clock: String?, bottomInset: CGFloat) {
+    /// Shows this tile as a video (its play button) or as a photo again. (VoiceOver reads the
+    /// bubble: "Video, 0:12", with a Play Video action.)
+    func setVideo(_ video: Bool, bottomInset: CGFloat) {
         overlayBottomInset = bottomInset
-        if let clock {
-            let overlay = videoOverlay ?? ConversationVideoOverlay()
+        if video {
             if videoOverlay == nil {
+                let overlay = ConversationVideoOverlay()
+                overlay.poster = image
                 addSubview(overlay)
                 videoOverlay = overlay
             }
-            overlay.clock = clock.isEmpty ? nil : clock
         } else {
             videoOverlay?.removeFromSuperview()
             videoOverlay = nil
         }
-        glyph.image = UIImage(systemName: clock == nil ? "photo" : "video")
+        glyph.image = UIImage(systemName: video ? "video" : "photo")
+        updateGlyph()
         setNeedsLayout()
     }
 
@@ -1137,7 +1181,9 @@ final class ConversationPhotoView: UIImageView {
     }
 
     private func updateGlyph() {
-        glyph.isHidden = image != nil
+        // The glyph stands in for a picture that could not be loaded: not while it loads, and
+        // not under a video's play button.
+        glyph.isHidden = image != nil || shimmer.isLoading || videoOverlay != nil
     }
 }
 #endif

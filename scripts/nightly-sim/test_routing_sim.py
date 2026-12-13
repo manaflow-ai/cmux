@@ -157,6 +157,40 @@ class RoutingSimTest(unittest.TestCase):
         self.assertEqual(routing_sim._pr_weight({"on": {"pull_request": {"types": ["closed"]}}}), 0.0)
         self.assertEqual(routing_sim._pr_weight({"on": "push"}), 0.0)
 
+    def test_dropping_an_elastic_job_replays_listed_queues_unchanged(self):
+        # cmux#79390 (2026-12-12): its only routing change dropped elastic nscloud jobs (40.2 -> 34.4 a push), yet with
+        # one shared random stream every later job drew different arrivals, and the unchanged cmux-mac jobs read p95
+        # 1439 s -> 3213 s. Each job draws from its own stream now, so a job the head drops moves no other job.
+        runners = routing_sim.load_census(str(census(self.dir / "tight.json", broad=3, few=1)))
+        listed = [routing_sim.Job("w.yml", f"j{i}", ("cmux-linux",), 0.6) for i in range(20)]
+        vendor = ("nscloud-ubuntu-24.04-amd64-4x8",)
+        base = [routing_sim.Job("v.yml", "vendor", vendor, 0.5), *listed]
+        head = listed
+        for seed in range(5):
+            b = routing_sim.replay(base, runners, {}, 40.0, 2.0, seed=seed)["cmux-linux"]
+            h = routing_sim.replay(head, runners, {}, 40.0, 2.0, seed=seed)["cmux-linux"]
+            self.assertGreater(b["max_depth"], 0, "the replay must queue for this to test anything")
+            self.assertEqual(b, h, f"seed {seed}")
+
+    def test_owned_jit_label_is_elastic(self):
+        # OWNED_JIT_ELASTIC (2026-12-13): cmux-need-secret-deploy, served one JIT runner per job, read as one server
+        # (p95 25594 s) while its real jobs started within a minute
+        def runner(name, status, labels):
+            return {"name": name, "status": status, "busy": False, "labels": [{"name": l} for l in labels]}
+        path = self.dir / "jit.json"
+        path.write_text(json.dumps({"runners": [
+            runner("host-4-el-43d7d2a2", "online", ["cmux-need-secret-deploy"]),
+            runner("host-3-el-03de1d20", "offline", ["cmux-need-secret-deploy"]),
+            runner("cmux-mini-glaeda-2", "online", ["mac-nightly"])]}))
+        runners = routing_sim.load_census(str(path))
+        jobs = [routing_sim.Job("d.yml", f"deploy{i}", ("cmux-need-secret-deploy",), 1.0) for i in range(5)]
+        jobs += [routing_sim.Job("n.yml", f"nightly{i}", ("mac-nightly",), 1.0) for i in range(5)]
+        out = routing_sim.replay(jobs, runners, {}, 20.0, 2.0)
+        self.assertEqual(out["cmux-need-secret-deploy"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S)
+        self.assertEqual(out["cmux-need-secret-deploy"]["backlog_end"], 0)
+        self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
+                           "a fixed runner, not a JIT one, still queues")
+
     def test_replay_is_fast(self):
         import time
         base = tree(self.dir / "base", BROAD, callers=80)

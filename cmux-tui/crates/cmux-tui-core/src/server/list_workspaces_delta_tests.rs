@@ -64,11 +64,29 @@ fn the_ring_wraps_and_a_cursor_older_than_it_gets_none() {
     assert_eq!(ring.since(&cursor(&ring, base + 1)), None, "still older than the ring");
     let delta = ring.since(&cursor(&ring, base + 2)).unwrap();
     assert_eq!(ids(&delta), vec![1]);
-    // A change bigger than the whole ring leaves no seq before it answerable.
+}
+
+/// One read that finds more ids changed than the ring holds (a phone that was away while most
+/// of a busy Mac's rows changed) is still answered to the cursor right before it: the newest
+/// batch stays whatever its size. Before, it left the ring in the read that made it, the
+/// cursor was `since_stale`, and the phone read the whole list again.
+#[test]
+fn one_batch_larger_than_the_ring_stays_for_the_cursor_before_it() {
+    let mut ring = WorkspaceDeltaRing::new("e".into(), 4);
+    ring.record(&[(1, 0), (2, 0)], 0);
+    ring.record(&[(1, 1), (2, 0)], 0);
     let before = ring.seq();
     ring.record(&[(1, 99), (2, 99), (3, 99), (4, 99), (5, 99)], 0);
-    assert_eq!(ring.since(&cursor(&ring, before)), None);
+    let delta = ring.since(&cursor(&ring, before)).expect("the cursor before the batch");
+    assert_eq!(ids(&delta), vec![1, 2, 3, 4, 5]);
+    assert_eq!(ring.since(&cursor(&ring, before - 1)), None, "older seqs left the ring");
     assert_eq!(ring.since(&cursor(&ring, ring.seq())), Some(Delta::default()));
+    // The next change takes its place: the ring is back within its capacity.
+    let large = ring.seq();
+    ring.record(&[(1, 100), (2, 99), (3, 99), (4, 99), (5, 99)], 0);
+    assert_eq!(ring.held(), 1);
+    assert_eq!(ring.since(&cursor(&ring, before)), None);
+    assert_eq!(ids(&ring.since(&cursor(&ring, large)).unwrap()), vec![1]);
 }
 
 #[test]
@@ -80,7 +98,7 @@ fn another_epoch_or_a_seq_never_given_gets_none() {
 }
 
 /// A held list snapshot pins the cursor its first page gave: a change bigger than the ring, and
-/// many after it, stay answerable from that cursor; with no pin they leave the ring as before.
+/// many after it, stay answerable from that cursor; with no pin the big change stays only while it is the newest batch.
 #[test]
 fn a_pinned_cursor_stays_answerable_past_the_rings_capacity() {
     let tree = |round: u64| (1..=20u64).map(|id| (id, round)).collect::<Vec<_>>();
@@ -107,10 +125,15 @@ fn a_pinned_cursor_stays_answerable_past_the_rings_capacity() {
     assert_eq!(ring.since(&cursor(&ring, base)), None);
     assert_eq!(ids(&ring.since(&cursor(&ring, ring.seq() - 1)).unwrap()), vec![2]);
 
-    // The same changes with no pin at all: the big change leaves at once, as before.
+    // The same changes with no pin at all: the big change is the newest batch, so it stays for
+    // the cursor just before it; the change after it pushes it out.
     let mut unpinned = WorkspaceDeltaRing::new("e".into(), 4).with_pinned_capacity(100);
     let base = unpinned.record(&tree(0), 0);
     unpinned.record(&tree(1), 0);
+    assert_eq!(unpinned.since(&cursor(&unpinned, base)).map(|delta| delta.ids.len()), Some(20));
+    let mut rows = tree(1);
+    rows[0].1 = 2;
+    unpinned.record(&rows, 0);
     assert_eq!(unpinned.since(&cursor(&unpinned, base)), None);
 }
 
@@ -202,6 +225,62 @@ fn one_rename_after_since_is_one_changed_entry_far_smaller_than_the_tree() {
     let restarted = list_since(&mux, &json!("0000000000000000"), &seq);
     assert!(restarted.get("delta").is_none());
     assert_eq!(restarted["workspaces"].as_array().unwrap().len(), 39);
+    mux.shutdown();
+}
+
+/// A phone that holds a list and a cursor asks `since` with `limit` for its next list (a
+/// refresh on a live channel, or the first list of a new one after its link dropped). More
+/// rows changed meanwhile than the ring holds (300 of 400, the ring holds 256 ids): the answer
+/// is still a delta of those rows, a fraction of the tree, not `since_stale` and the whole
+/// list read again. A cursor two such batches back is past the ring and is stale.
+#[test]
+fn a_reader_that_asks_since_for_each_list_gets_a_delta_past_the_rings_capacity() {
+    let mux = Mux::new_for_test("workspace-delta-large-batch", SurfaceOptions::default());
+    let mut workspaces = Vec::new();
+    for index in 0..400 {
+        let created =
+            mux.create_empty_workspace(Some(format!("workspace {index}")), None, None).unwrap();
+        workspaces.push(created.workspace);
+    }
+    let catch_up = |epoch: &Value, seq: &Value| {
+        run(
+            &mux,
+            json!({"cmd": "list-workspaces", "limit": 100_000, "since": {"epoch": epoch, "seq": seq}}),
+        )
+    };
+    let whole = list_since(&mux, &json!(""), &json!(0));
+    let (epoch, first) = (whole["epoch"].clone(), whole["seq"].clone());
+    let changes = 300;
+    assert!(changes > crate::workspace_delta::WORKSPACE_DELTA_RING_IDS);
+
+    for (index, id) in workspaces.iter().take(changes).enumerate() {
+        assert!(mux.rename_workspace(*id, format!("renamed {index}")));
+    }
+    let delta = catch_up(&epoch, &first);
+    assert_eq!(delta.get("since_stale"), None, "stale after one large batch: {delta}");
+    assert_eq!(delta["delta"], json!(true), "{delta}");
+    assert_eq!(delta["changed"].as_array().unwrap().len(), changes);
+    assert!(delta["tree_revision"].is_string(), "the reader holds a revision after it: {delta}");
+    let tree_bytes =
+        serde_json::to_vec(&run(&mux, json!({"cmd": "list-workspaces"}))).unwrap().len();
+    let delta_bytes = serde_json::to_vec(&delta).unwrap().len();
+    println!("300 of 400 renamed: delta {delta_bytes} bytes, whole tree {tree_bytes} bytes");
+    assert!(delta_bytes < tree_bytes, "delta {delta_bytes} vs tree {tree_bytes}");
+
+    // One rename later, from the cursor that reply gave: one row.
+    let second = delta["seq"].clone();
+    assert!(mux.rename_workspace(workspaces[399], "last".into()));
+    let one = catch_up(&epoch, &second);
+    assert_eq!(one["changed"].as_array().unwrap().len(), 1, "{one}");
+    // A cursor no snapshot's pages gave gets the sidebar order each time (about 6 bytes a row):
+    // the reader's rows are in the Mac's order after every catch-up.
+    assert_eq!(one["order"].as_array().map(Vec::len), Some(400), "{one}");
+
+    // The first cursor is now two batches back, the large one gone from the ring: stale, and
+    // never the whole tree in one reply.
+    let stale = catch_up(&epoch, &first);
+    assert_eq!(stale["since_stale"], json!(true), "{stale}");
+    assert_eq!(stale["workspaces"], json!([]));
     mux.shutdown();
 }
 
