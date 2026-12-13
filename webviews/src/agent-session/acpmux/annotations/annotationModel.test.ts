@@ -96,7 +96,7 @@ test("the bubble reads the annotations and the words back, also without the lead
   const prompt = withAnnotations("please fix\nboth", sent);
   for (const text of [prompt, prompt.slice(1)]) {
     const parsed = parseAnnotatedPrompt(text);
-    expect(parsed?.annotations).toEqual(sent);
+    expect(parsed?.annotations).toEqual(sent.map((item, index) => ({ ...item, number: index + 1 })));
     expect(parsed?.request).toBe("please fix\nboth");
   }
   expect(withoutAnnotationsBlock(withAnnotations("", sent))).toBe("");
@@ -170,6 +170,13 @@ test("the prompt carries its running index for the agent", () => {
   const block = annotationsBlock([second], "prompt-chat");
   expect(block).toContain('"index":2');
   resetAnnotationStore();
+  const restored = parseAnnotatedPrompt(block)!.annotations;
+  expect(numberedAnnotations(restored, "prompt-chat", false)[0]?.number).toBe(2);
+  rememberSentAnnotations(restored);
+  expect(sentAnnotation(2)?.id).toBe(second.id);
+  const legacy = parseAnnotatedPrompt(block.replace('"index":2,', ""))!.annotations;
+  resetAnnotationStore();
+  expect(numberedAnnotations(legacy, "prompt-chat", false)[0]?.number).toBe(1);
 });
 
 test("a paste's range moves back by the block, and one inside the block goes", () => {
@@ -190,7 +197,7 @@ test("a paste's range moves back by the block, and one inside the block goes", (
 test("an edited prompt keeps its block: words replaced, never wrapped twice", () => {
   const text = withAnnotations("old words", sent);
   const edited = withRequest(text, "new words");
-  expect(parseAnnotatedPrompt(edited)?.annotations).toEqual(sent);
+  expect(parseAnnotatedPrompt(edited)?.annotations).toEqual(sent.map((item, index) => ({ ...item, number: index + 1 })));
   expect(parseAnnotatedPrompt(edited)?.request).toBe("new words");
   expect(withRequest("plain", "other")).toBe("other");
 });
@@ -285,7 +292,7 @@ test("the block names a file annotation's file and lines, and its parse keeps wh
   const block = annotationsBlock([fileAnnotation]);
   expect(block).toContain('"file":"/repo/README.md","lines":"3-4"');
   const parsed = parseAnnotatedPrompt(withAnnotations("fix it", [fileAnnotation]));
-  expect(parsed?.annotations).toEqual([fileAnnotation]);
+  expect(parsed?.annotations).toEqual([{ ...fileAnnotation, number: 1 }]);
   expect(parsed?.request).toBe("fix it");
 });
 
@@ -300,7 +307,9 @@ const diffAnnotation: ResponseAnnotation = {
 test("a diff annotation names its file, lines and side, and its parse keeps where it was made", () => {
   const block = annotationsBlock([diffAnnotation]);
   expect(block).toContain('"file":"/repo/src/a.ts","lines":"7-8","side":"old"');
-  expect(parseAnnotatedPrompt(withAnnotations("fix it", [diffAnnotation]))?.annotations).toEqual([diffAnnotation]);
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [diffAnnotation]))?.annotations).toEqual([
+    { ...diffAnnotation, number: 1 },
+  ]);
   // A diff place with no side or no root is no viewer's annotation.
   const { side: _, ...noSide } = diffAnnotation.where as Record<string, unknown>;
   expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noSide } })).toBeUndefined();
@@ -326,7 +335,9 @@ test("a browser pick names its page and element, and its parse keeps where it wa
   const block = annotationsBlock([browserPick]);
   expect(block).toContain('"page":"https://example.com/"');
   expect(block).toContain('"details":"Element: <button>"');
-  expect(parseAnnotatedPrompt(withAnnotations("fix it", [browserPick]))?.annotations).toEqual([browserPick]);
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [browserPick]))?.annotations).toEqual([
+    { ...browserPick, number: 1 },
+  ]);
   expect(viewerAnnotationChange({ op: "put", annotation: browserPick })).toEqual({
     op: "put",
     annotation: browserPick,
@@ -465,7 +476,7 @@ test("the block names each file as it goes, never its bytes; viewers never see t
   expect(block).not.toContain("SECRETTEXT");
   expect(annotationAttachmentName(3, "plan.pdf")).toBe("Annotation 3 - plan.pdf");
   // The block's names parse back to no files (the bytes went as their own blocks).
-  expect(parseAnnotatedPrompt(block)?.annotations[1]).toEqual({ id: "b2", text: "two", source });
+  expect(parseAnnotatedPrompt(block)?.annotations[1]).toEqual({ id: "b2", text: "two", source, number: 2 });
   applyViewerAnnotation("chat-view", { op: "put", annotation: { ...two, where: fileAnnotation.where } });
   expect(viewerAnnotations(annotationDraft("chat-view"))[0]).not.toHaveProperty("attachments");
   clearAnnotations("chat-view");

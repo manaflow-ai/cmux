@@ -32,6 +32,7 @@ export type DiffSide = "additions" | "deletions";
 
 export type ResponseAnnotation = {
   id: string;
+  number?: number;
   /** The selected text, trimmed, as Copy reads it. */
   text: string;
   /** The person's comment, trimmed; absent when empty. */
@@ -643,7 +644,12 @@ export function parseAnnotatedPrompt(text: string): AnnotatedPrompt | undefined 
     return undefined;
   }
   if (!Array.isArray(items)) return undefined;
-  const annotations = items.flatMap((item) => annotationOf(item) ?? []);
+  const annotations = items.flatMap((item) => {
+    const annotation = annotationOf(item);
+    if (!annotation) return [];
+    if (Number.isSafeInteger(item.index) && item.index > 0) annotation.number = item.index;
+    return [annotation];
+  });
   let at = close + ANNOTATIONS_CLOSE.length + 1;
   while (at < start.length && /\s/.test(start[at]!)) at++;
   if (start.startsWith(REQUEST_HEADING, at)) {
@@ -729,7 +735,9 @@ export function numberedAnnotations(
   let next = extend ? pending.length + 1 : 1;
   return annotations.map((annotation) => ({
     ...annotation,
-    number: numbers.get(annotation.id) ?? sentById.get(annotation.id)?.index ?? next++,
+    number: extend
+      ? numbers.get(annotation.id) ?? next++
+      : annotation.number ?? sentById.get(annotation.id)?.index ?? next++,
   }));
 }
 
@@ -816,7 +824,7 @@ export function rememberSentAnnotations(annotations: readonly ResponseAnnotation
   annotations.forEach((annotation, index) => {
     if (sentById.get(annotation.id)?.annotation.text !== annotation.text) added = true;
     const existing = sentById.get(annotation.id);
-    const number = existing?.index ?? index + 1;
+    const number = annotation.number ?? existing?.index ?? index + 1;
     sentById.set(annotation.id, { annotation, index: number });
     sentByNumber.set(number, annotation);
   });
