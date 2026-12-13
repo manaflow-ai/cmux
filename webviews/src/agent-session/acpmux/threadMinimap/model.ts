@@ -70,6 +70,20 @@ export const ROW_PITCH = 10;
 export const ROW_WIDTH = 36;
 /// The tick's line box; a tick draws `tickLength(progress)` of it from the left.
 export const TICK_BOX = 26;
+
+/// The rail always has a painted surface, even when its ticks overlap transcript text. Occlusion only
+/// removes pointer capture until the edge strip, keyboard focus or an open card reveals the working rail.
+export function railVisibility(
+  overlapsText: boolean,
+  revealed: boolean,
+  focused: boolean,
+  cardOpen: boolean,
+  scrubbing: boolean,
+): { rendered: true; interactive: boolean; occluded: boolean } {
+  const interactive = !overlapsText || revealed || focused || cardOpen || scrubbing;
+  return { rendered: true, interactive, occluded: overlapsText && !interactive };
+}
+
 /// Pure pane-edge geometry; useRailPlacement reads CSS spacing tokens once per layout change.
 /// The inset is the widest spacing step while the pane's gutter leaves full room, so the sidebar
 /// toggle never moves the rail; it shrinks toward the narrowest only when the gutter runs short

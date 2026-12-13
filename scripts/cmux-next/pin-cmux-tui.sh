@@ -2162,19 +2162,29 @@ resolve_newest_published_tree() {
   for same_path in ${same_paths[@]+"${same_paths[@]}"}; do
     tip_blobs+=("$(git rev-parse -q --verify "HEAD:$same_path" 2>/dev/null || echo missing)")
   done
-  # A depth-1 CI checkout holds no window; deepen once (best effort). Only
-  # this commit's history: a bare `fetch --deepen` deepens every branch of
-  # origin, which outlasted path routing's 5 minutes (#18698).
-  if [[ "$(git rev-parse --is-shallow-repository)" == true ]] && (( $(git rev-list --count HEAD) < limit )); then
-    git fetch --no-recurse-submodules -q --no-tags --deepen="$limit" origin "$tip" 2>/dev/null \
-      || echo "warning: could not deepen the shallow checkout; searching the history it has" >&2
-  fi
   temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-tree.XXXXXX")"
   # shellcheck disable=SC2064 # expand now: the trap must remove this temp dir
   trap "rm -rf '$temp_dir'" EXIT
-  # Commit-date order covers both parents of a merge (a safe-push auto-merge
-  # puts the previous branch tip on the second parent).
-  while read -r rev; do
+  # HEAD is always first in a single-tip date-ordered walk. Probe it before
+  # fetching any history: a verified tip needs no ancestor, especially on
+  # a hosted RC runner with only a depth-64 checkout and a 300-commit window.
+  local index revs=("$tip") ancestor
+  for ((index = 0; index < limit; index++)); do
+    if (( index == 1 )); then
+      # Only a tip miss needs the history. Deepen this tip once, best effort;
+      # a bare fetch --deepen would fetch every branch (#18698).
+      if [[ "$(git rev-parse --is-shallow-repository)" == true ]] && (( $(git rev-list --count "$tip") < limit )); then
+        git fetch --no-recurse-submodules -q --no-tags --deepen="$limit" origin "$tip" 2>/dev/null \
+          || echo "warning: could not deepen the shallow checkout; searching the history it has" >&2
+      fi
+      # Preserve date order over both parents of merges, and exclude the
+      # already-probed tip. Never fetch past the original candidate bound.
+      while IFS= read -r ancestor; do
+        [[ "$ancestor" == "$tip" ]] || revs+=("$ancestor")
+      done < <(git rev-list --date-order --max-count="$limit" "$tip")
+    fi
+    (( index < ${#revs[@]} )) || break
+    rev="${revs[$index]}"
     checked=$((checked + 1))
     rev_time="$(git log -1 --format=%ct "$rev")"
     behind_hours=$(( (tip_time - rev_time) / 3600 ))
@@ -2264,7 +2274,7 @@ resolve_newest_published_tree() {
       } >> "$GITHUB_STEP_SUMMARY"
     fi
     return 0
-  done < <(git rev-list --date-order --max-count="$limit" HEAD)
+  done
   if [[ "${CMUX_TUI_TREE_CHANNEL_LOOK:-}" == 1 ]] && resolve_channel_tree "$tip" "$tip_time" "$tip_key" "$max_age" "$temp_dir"; then
     return 0
   fi

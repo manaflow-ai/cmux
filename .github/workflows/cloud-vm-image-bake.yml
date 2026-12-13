@@ -169,8 +169,10 @@ env:
 jobs:
   # prod-copy only, before any job names the production environment (a job that names a missing
   # environment creates it, unprotected): it must exist and allow feat-cmux-next only.
+  # Every job holds the same-repository gate (tests/test_ci_fork_runner_routing.py): cloud-vm-image-canary.yml calls
+  # this on pull_request_target, and a fork's run must start none of it. Push and dispatch callers pass it unchanged.
   prod-gate:
-    if: inputs.mode == 'prod-copy'
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.mode == 'prod-copy' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     env:
@@ -192,7 +194,7 @@ jobs:
   bake:
     needs: prod-gate
     # Every mode but prod-copy skips prod-gate and runs as before; prod-copy runs only after it passed.
-    if: ${{ !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.roll && 'cmux-need-secret-deploy' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The cmux-next dev Freestyle account only (D-A7): never the shared classic account.
     # prod-copy alone bakes on the production account, in its own environment.
@@ -847,7 +849,7 @@ jobs:
   # cmux-vm-production holds the App key (feat-cmux-next only); the PR still needs its review and checks to merge.
   relock-pr:
     needs: bake
-    if: ${{ !cancelled() && inputs.roll && needs.bake.outputs.relock == 'true' }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && inputs.roll && needs.bake.outputs.relock == 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     environment: cmux-vm-production
     timeout-minutes: 10
@@ -906,7 +908,7 @@ jobs:
   # Time to first build on new machines of the dev channel's image, which has no dev tree:
   # clone, toolchains and a cold build of this run's commit (first-build.ts --mode before), while the bake runs.
   first-build-before:
-    if: inputs.mode == 'bake' && inputs.dev_tree
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.mode == 'bake' && inputs.dev_tree }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: cmux-next-vm-image-dev
@@ -1000,7 +1002,7 @@ jobs:
 
   # The before/after table in the run summary (first-build.ts --report; no Freestyle access).
   first-build-report:
-    if: ${{ !cancelled() && inputs.mode == 'bake' && inputs.dev_tree }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && inputs.mode == 'bake' && inputs.dev_tree }}
     needs: [bake, first-build-before]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5

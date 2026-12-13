@@ -1,4 +1,5 @@
 import { acpmuxPerf } from "./perf";
+import { useRefreshOnPickerOpen } from "./catalog";
 import { useSameRows, useStableProps } from "./stableProps";
 import { authBlocksSend, authChipText, authLoginText, authParty, authText, canSessionLogin } from "./sessionAuth";
 import { isHarnessUnsigned, useSignIn } from "./signIn";
@@ -873,6 +874,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const refreshCloudServedRef = useRef(refreshCloudServed);
   refreshCloudServedRef.current = refreshCloudServed;
   const shown = open || quickOpen;
+  useRefreshOnPickerOpen(shown);
   useEffect(() => {
     if (shown) refreshCloudServedRef.current?.();
   }, [shown]);
