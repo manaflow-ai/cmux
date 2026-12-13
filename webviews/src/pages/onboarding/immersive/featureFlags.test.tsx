@@ -104,6 +104,27 @@ test("StepDots keeps Cloud and billing out of onboarding even when legacy flags 
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
 });
 
+test("StepDots filters legacy Plans entries from configured stages", async () => {
+  const { root } = await mount(
+    makePayload({
+      activeStages: [
+        { stageIndex: 0, label: "Splash" },
+        { stageIndex: 1, label: "Live Tour" },
+        { stageIndex: 2, label: "Agents" },
+        { stageIndex: 3, label: "Permissions" },
+        { stageIndex: 4, label: "Import" },
+        { stageIndex: 5, label: "Make Yours" },
+        { stageIndex: 6, label: "Card" },
+        { stageIndex: 8, label: "Plans" },
+      ],
+    }),
+  );
+
+  const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
+  expect(labels).toHaveLength(5);
+  expect(labels.some((label) => label?.includes("Plans"))).toBe(false);
+});
+
 test("renders MobileQR with default and custom TestFlight URLs", async () => {
   const defaultQr = await mount(
     makePayload({

@@ -318,7 +318,9 @@ const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }
 ];
 
 function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageIndex: number; label: string }> {
-  if (state.activeStages && state.activeStages.length > 0) return state.activeStages;
+  if (state.activeStages && state.activeStages.length > 0) {
+    return state.activeStages.filter((step) => step.stageIndex !== 8 && step.label !== "Plans");
+  }
   if (!state.featureFlags) return DEFAULT_ACTIVE_STAGES;
   const stages: Array<{ stageIndex: number; label: string }> = [
     { stageIndex: 0, label: "Splash" },
