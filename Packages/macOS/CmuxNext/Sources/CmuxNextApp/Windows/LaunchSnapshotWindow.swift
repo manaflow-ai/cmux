@@ -28,11 +28,11 @@ struct LaunchSnapshotWindow {
         let saved = WindowRegistry(records: document.windows)
         guard let front = saved.frontOpen(where: manager.hasMirroredWorkspace),
               let record = document.windows.first(where: { $0.id == front }), let window = saved.window(front) else { return false }
-        manager.deferLaunchPresentation = false; manager.launchWindowID = front
+        manager.launchWindowID = front
         manager.state(for: front).adopt(record)
         manager.launchFocus = LaunchFocusChoice(shownAtLaunch: manager.state(for: front).workspaceID)
         manager.registry.provisional[front] = window.workspaceIDs
-        // Unregistered (no workspaces), so it is presented at once.
+        // Unregistered (no workspaces), so it is presented unless launch restore is deferred.
         manager.makeController(for: WindowRegistry.Window(id: front, frame: window.frame, display: window.display))
         DebugTimings.markLaunch("launch_snapshot_shown")
         return true
@@ -47,7 +47,7 @@ struct LaunchSnapshotWindow {
         let workspaces = store.workspaces.map(\.id)
         guard !workspaces.isEmpty, !manager.incognitoLedger.hasLeftovers else { return false }
         let id = UUID().uuidString.lowercased()
-        manager.deferLaunchPresentation = false; manager.launchWindowID = id
+        manager.launchWindowID = id
         manager.registry.provisional[id] = workspaces
         let last = manager.services.daemon.launchSnapshotWindows
         manager.makeController(for: WindowRegistry.Window(id: id, frame: last?.lastFrame?.rect, display: last?.lastDisplay))
