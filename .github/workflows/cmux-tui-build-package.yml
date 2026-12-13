@@ -907,6 +907,7 @@ jobs:
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**') }}
         shell: bash
         run: |
