@@ -136,6 +136,7 @@ tests/test_ci_ios_base_bisect.py
 tests/test_ci_ios_bot_rerun_route.py
 tests/test_ci_ios_fast_cold_mac.py
 tests/test_ci_ios_fast_dispatch.py
+tests/test_ci_ios_kit_crash_report.py
 tests/test_ci_ios_kit_measured_alone.py
 tests/test_ci_ios_launch_tti_intent.py
 tests/test_ci_ios_reliability_matrix.py

@@ -5194,6 +5194,8 @@ inputs = [
   "scripts/ci/ios_sim_udid.py",
   # The measured tests' run of their own after the rest (T43).
   "scripts/ci/ios_kit_measured_alone.py",
+  # What a crashed test runner said (its result bundle's diagnostics and crash reports).
+  "scripts/ci/ios_kit_crash_report.py",
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
   "scripts/ci/ios_sim_public.py",
@@ -5326,6 +5328,13 @@ for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 ' || echo "::warning::could not read the result bundle"
+# A runner that crashed fails every test it had not finished with one line ("Crash: xctest at <symbol>", "Test crashed
+# with signal trap"): print what the result bundle and the crash reports say, which name the test and the reason
+# (scripts/ci/ios_kit_crash_report.py). Read into a variable: `grep -q` ending the pipe early fails it under pipefail.
+crashes="$(xcrun xcresulttool get test-results tests --path "$bundle" --compact 2>/dev/null | grep -Eo 'Crash: |crashed with signal' | sort -u || true)"
+if [ -n "$crashes" ]; then
+  python3 -I scripts/ci/ios_kit_crash_report.py "$(( mac_seconds + 120 ))" "$bundle" || true
+fi
 # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone: beside the other
 # @MainActor suites their frames measured those suites' work too (T43). Same products, no build.
 measured=0
