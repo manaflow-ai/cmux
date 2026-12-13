@@ -82,6 +82,7 @@ export const toChat = (b: Json): Json | string => {
     }
     if (!Array.isArray(m.content)) return "message content must be a string or an array of blocks"
     let body = ""
+    let thought = ""
     const calls: Array<Json> = []
     const results: Array<Json> = []
     for (const block of m.content as Array<Json>) {
@@ -101,6 +102,8 @@ export const toChat = (b: Json): Json | string => {
           results.push({ role: "tool", tool_call_id: splitToolId(String(block.tool_use_id ?? "")).id, content: (block.is_error ? "Error: " : "") + text(block.content) })
           break
         case "thinking":
+          thought += String(block.thinking ?? "")
+          break
         case "redacted_thinking":
           break
         default:
@@ -108,7 +111,7 @@ export const toChat = (b: Json): Json | string => {
       }
     }
     messages.push(...results)
-    if (m.role === "assistant") messages.push({ role: "assistant", content: body || null, ...(calls.length ? { tool_calls: calls } : {}) })
+    if (m.role === "assistant") messages.push({ role: "assistant", content: body || null, ...(thought ? { reasoning_content: thought } : {}), ...(calls.length ? { tool_calls: calls } : {}) })
     else if (body) messages.push({ role: "user", content: body })
   }
   const out: Json = { model: b.model, messages, max_tokens: b.max_tokens, stream: b.stream === true }
