@@ -4,12 +4,9 @@
 // 3 Trust and noise (the agents' permission, explained per mode, and banners and sound), 4 Tune (density,
 // asked only here, and the background rows below). Each opens on what the settings hold, so Return four
 // times is a good setup. The look, trust and noise rows are walk.ts's writes, one publish per click.
-// The rows of screens 2 (How you work, Where chats run) and 4 (Density, Background):
+// The rows of screens 2 (How you work) and 4 (Density, Background):
 //   1. How you work: Agents first (recommended; Cmd-T opens the New Tab page, where a chat starts) or
 //      Terminal first (Cmd-T opens a terminal). The words never say "classic".
-//   1b. Where chats run: This Mac (the default) or Cloud (`agentPane.newChatsIn`), each with one
-//      caption, so a Mac with no agent installed still has a way to start (ask c-8f5f7ff8b3). An
-//      older host that sends no `chatsRunIn` gets no row.
 //   2. Density: every density Settings has, by Settings' names (the host sends them).
 //   3. Background: None, Shuffle Paintings or one of a few built-in works, then the two rows
 //      Settings > Appearance draws under its own picker: Opacity (how much of the theme color covers

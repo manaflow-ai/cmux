@@ -198,6 +198,7 @@ export interface ImmersivePayload {
   mobileQRDataURI?: string | null;
   mobileQRURL?: string;
   isSignedInToCmux?: boolean;
+  // Kept in the payload for older hosts; pricing is no longer an onboarding stage.
   /** Set while onboarding stepped aside for another app, panel or permission alert (System Settings, a sign-in). */
   handoffWait?: { reason: string; placement: string } | null;
   language?: string;
