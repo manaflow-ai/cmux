@@ -1,9 +1,9 @@
 import UIKit
 import XCTest
 
-/// Aziz, 2026-12-12 (iPhone, screen recording): "there's a bug where the text doesn't appear in the
-/// second line once the first line is full." Chief's composer held a video card above its text; he
-/// typed until the draft wrapped, the field grew a line, and the new line stayed blank while the
+/// A bug report, 2026-12-12 (iPhone, screen recording): "there's a bug where the text doesn't appear in the
+/// second line once the first line is full." Chief's composer held a video card above its text; the
+/// person typed until the draft wrapped, the field grew a line, and the new line stayed blank while the
 /// first line kept showing.
 ///
 /// Types into Chief's composer with the real keyboard, a letter at a time, past the wrap, with a
@@ -37,6 +37,13 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
     @MainActor func testSecondLineShowsAfterSelectingAndDeletingWithAPastedImageDark() throws {
         try run(.dark, video: false, edits: true, paste: true)
     }
+    /// The video still preparing the whole time, its ring ticking (`-cmux-mobile-video-hold-preparing`),
+    /// as the reported 13 s recording was during typing: each tick redraws the card beside the text.
+    @MainActor func testSecondLineShowsBesideAPreparingVideoDark() throws { try run(.dark, video: true, preparing: true) }
+    @MainActor func testSecondLineShowsBesideAPreparingVideoLight() throws { try run(.light, video: true, preparing: true) }
+    @MainActor func testSecondLineShowsAfterSelectingAndDeletingBesideAPreparingVideoDark() throws {
+        try run(.dark, video: true, edits: true, preparing: true)
+    }
     /// The agent chat's composer (its own growing text view, `ChatComposerField`) past the same wrap.
     @MainActor func testAgentChatSecondLineShowsDark() throws { try agentChat(.dark) }
     @MainActor func testAgentChatSecondLineShowsLight() throws { try agentChat(.light) }
@@ -63,8 +70,9 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
     // MARK: Flow
 
     @MainActor
-    private func run(_ look: Look, video: Bool, edits: Bool = false, paste: Bool = false) throws {
-        let name = "\(video ? "video" : paste ? "pasted" : "plain")\(edits ? "-edits" : "")-\(look.rawValue)"
+    private func run(_ look: Look, video: Bool, edits: Bool = false, paste: Bool = false, preparing: Bool = false) throws {
+        let card = video ? (preparing ? "preparing" : "video") : paste ? "pasted" : "plain"
+        let name = "\(card)\(edits ? "-edits" : "")-\(look.rawValue)"
         XCUIDevice.shared.appearance = look.device
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.appearance = .light }
@@ -73,6 +81,7 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", "chief-videos"]
+        if preparing { app.launchArguments += ["-cmux-mobile-video-hold-preparing", "YES"] }
         app.launch()
         defer { app.terminate() }
         _ = app.wait(for: .runningForeground, timeout: 20)
@@ -80,7 +89,7 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
         let field = app.textViews["conversation.composer.text"]
         try require(field.waitForExistence(timeout: 30), "Chief's composer", app)
         if video {
-            try attachVideo(app, name)
+            try attachVideo(app, name, preparing: preparing)
         }
         try require(C.showKeyboard(app, field: field, "Chief composer") == nil, "the keyboard", app)
         if paste { try pasteImage(app, field, name) }
@@ -90,6 +99,11 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
             draft = String(Self.draft.dropFirst("launch an agent to perfect ".count))
         }
         try type(app, field, draft, name, bottomPadding: 10)
+        if preparing {
+            let card = app.descendants(matching: .any).matching(identifier: "conversation.composer.attachment").firstMatch
+            XCTAssertTrue((card.label).localizedCaseInsensitiveContains("preparing"),
+                          "\(name): the card still prepares at the end (\(card.label))")
+        }
     }
 
     /// Types `draft` a letter at a time; from two letters after the wrap, the field's last line
@@ -221,7 +235,7 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
 
     /// The 0:06 sample picked in the Photos drawer: its card on the field, then the drawer closed.
     @MainActor
-    private func attachVideo(_ app: XCUIApplication, _ name: String) throws {
+    private func attachVideo(_ app: XCUIApplication, _ name: String, preparing: Bool) throws {
         let plus = app.buttons["conversation.composer.plus"]
         try require(plus.waitForExistence(timeout: 30), "the composer's +", app)
         try require(C.tap(plus, "+") == nil, "+ tapped", app)
@@ -231,9 +245,9 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
         let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.photo.' AND label == %@", Self.scenes)).firstMatch
         try require(cell.waitForExistence(timeout: 90), "the drawer's 0:06 video", app)
         cell.tap()
-        let card = app.descendants(matching: .any).matching(identifier: "conversation.composer.attachment")
-            .matching(NSPredicate(format: "label == %@", Self.scenes)).firstMatch
-        try require(card.waitForExistence(timeout: 60), "the video's card on the composer", app)
+        let ready = preparing ? NSPredicate(format: "label CONTAINS[c] 'preparing'") : NSPredicate(format: "label == %@", Self.scenes)
+        let card = app.descendants(matching: .any).matching(identifier: "conversation.composer.attachment").matching(ready).firstMatch
+        try require(card.waitForExistence(timeout: 60), "the video's card on the composer (\(preparing ? "preparing" : "ready"))", app)
         for _ in 0..<3 where drawer.exists {
             drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01))
                 .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
