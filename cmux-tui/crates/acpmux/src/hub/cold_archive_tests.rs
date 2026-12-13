@@ -159,9 +159,13 @@ async fn the_automatic_pass_takes_only_chats_idle_past_the_setting() {
     age_log(&root.0, "old", now_ms() - 40 * day);
     age_log(&root.0, "recent", now_ms() - 10 * day);
     let (_, hub) = open(&root.0);
+    hub.evicted.set_after(Some(std::time::Duration::from_nanos(1)));
+    assert_eq!(hub.evict_now_for_test("old"), None, "old leaves memory");
+    assert!(hub.evicted_row_for_test("old").is_some(), "old is evicted before the pass");
     let after = std::time::Duration::from_millis(30 * day);
     assert_eq!(hub.cold_pass_after(after), 1);
     assert!(hub.store.is_cold("old"));
+    assert!(hub.evicted_row_for_test("old").is_some(), "old is evicted again after the pass");
     assert!(!hub.store.is_cold("recent"));
     assert!(!hub.store.is_cold("today"));
     // A chat with an agent attached or a turn open is left too: here, one a client attached.

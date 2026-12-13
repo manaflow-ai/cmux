@@ -376,6 +376,39 @@ impl Hub {
         session
     }
 
+    /// Brings back the evicted chats for a maintenance pass, returning the ids this pass owns.
+    pub(super) fn rehydrate_evicted_for_maintenance(&self) -> std::collections::HashSet<String> {
+        self.evicted
+            .rows()
+            .into_iter()
+            .filter_map(|row| {
+                let id = row.keys.id.clone();
+                self.rehydrate(&id).map(|_| id)
+            })
+            .collect()
+    }
+
+    /// Returns maintenance rehydrates to the evicted tier after the pass, when idle eviction is on.
+    pub(super) fn evict_maintenance_rehydrates(
+        &self,
+        ids: &std::collections::HashSet<String>,
+    ) {
+        if self.evicted.after().is_none() {
+            return;
+        }
+        let now = self.clock_now();
+        for id in ids {
+            let Some(session) =
+                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
+            else {
+                continue;
+            };
+            if let Err(why) = self.evict(session, now, 0) {
+                tracing::debug!(session = %id, %why, "maintenance rehydrate stayed in memory");
+            }
+        }
+    }
+
     /// Brings back every evicted chat `key` may name (its id or qualified id, whole name, alias,
     /// last name segments, or a prefix of id, name or alias), so a resolve by key picks among the
     /// same chats it did before any left memory (`Hub::resolve_here` and the other name reads).

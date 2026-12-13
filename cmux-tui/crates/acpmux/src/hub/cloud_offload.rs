@@ -135,6 +135,7 @@ impl Hub {
             return Err(RpcError::internal(format!("agent host records: {e:#}")));
         }
         let hosted = Self::live_host_sessions();
+        let rehydrated = self.rehydrate_evicted_for_maintenance();
         let mut sessions = self.session_handles();
         sessions.sort_by_key(|s| std::cmp::Reverse(s.read_meta(|m| m.updated_at)));
         let newest: std::collections::HashSet<String> =
@@ -196,6 +197,7 @@ impl Hub {
                 }
             }
         }
+        self.evict_maintenance_rehydrates(&rehydrated);
         let mut report = json!({
             "dryRun": dry_run,
             "olderThanDays": after.as_secs() / 86_400,
