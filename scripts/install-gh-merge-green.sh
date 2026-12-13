@@ -344,6 +344,21 @@ cmd_update() {
     say "origin/main ${main:0:10} already failed the gh-merge-green tests; waiting for a newer commit"
     return 1
   fi
+  # Install with main's own installer, not this snapshot's, so an installer bug fixed on main reaches a host
+  # whose installed copy has it. 2026-12-10 to 12-13: a snapshot's origin check (it read the insteadOf
+  # rewrite) refused every update, and update ran that same copy, so the fix on main never installed and the
+  # pin stayed on a Dec 10 snapshot. Main's installer is reviewed code; its tests gate still decides.
+  if [ "${GH_MERGE_GREEN_UPDATE_FROM_MAIN:-}" != 1 ]; then
+    local fresh status=0
+    fresh="$(mktemp "${TMPDIR:-/tmp}/install-gh-merge-green.XXXXXX")"
+    if git -C "$repo" show "$main:scripts/install-gh-merge-green.sh" >"$fresh" 2>/dev/null &&
+       ! cmp -s "$fresh" "$SELF"; then
+      GH_MERGE_GREEN_UPDATE_FROM_MAIN=1 bash "$fresh" install --ref "$main" || status=$?
+      rm -f "$fresh"
+      return "$status"
+    fi
+    rm -f "$fresh"
+  fi
   cmd_install --ref "$main"
 }
 
