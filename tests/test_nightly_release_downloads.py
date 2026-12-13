@@ -150,6 +150,7 @@ class WiringTest(unittest.TestCase):
                 for name, env in wanted.items():
                     if f"nightly-steps/{name}" not in run:
                         continue
+                    # A cache probe makes no download. A published-feed budget reads its predecessor from R2.
                     if name == "helper-build.sh" and run.rstrip().endswith('nightly-steps/helper-build.sh" --cache-only'):
                         continue
                     step_env = step.get("env") or {}
