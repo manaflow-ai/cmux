@@ -20,3 +20,5 @@ the signer, and the nightly compares it with the app its live step signed. Every
     Only the whole identifier is renamed, not helpers' own identifiers.
   - Live moves the Chromium runtime and the packs out of the bundle when they are on. Mach-Os that only one side has
     are counted, not compared.
+
+2026-12-13: the compare step runs after "Restore signed app". Before it, `signed/` is empty, so run 49126218544 read "Signer shadow parity: not run (no live signed app at signed/cmux NIGHTLY.app)" and compared nothing.
