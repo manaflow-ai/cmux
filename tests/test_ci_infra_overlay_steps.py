@@ -67,12 +67,7 @@ AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
 
 
 def readers() -> set[str]:
-    manifest = ROOT / ".github" / "ci-infra.manifest"
-    tests = set()
-    if manifest.exists():
-        tests = {line.split()[1] for line in manifest.read_text().splitlines()
-                 if line.strip() and not line.startswith("#") and line.split()[1].startswith("tests/")}
-    return {"scripts/ci"} | tests
+    return {"scripts/ci"}
 
 
 def only_called(doc: dict) -> bool:
@@ -140,6 +135,12 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
+            # The composite lay action (.github/actions/ci-infra-lay, called locally or by sha) fetches ci-infra/stable
+            # itself inside the job, so it lays with no ci-infra-overlay job to need (#81419's smoke job).
+            if isinstance(download, str) and download.split("@")[0].rstrip("/").endswith(".github/actions/ci-infra-lay"):
+                laid = True
+                destinations.add(str(with_args.get("path", "")).rstrip("/"))
+                continue
             if cmux_tree(step):
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
                 if checkout in AUXILIARY_CHECKOUTS:
@@ -153,7 +154,11 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             cwd = (step.get("working-directory") or
                    ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or
                    ((doc.get("defaults") or {}).get("run") or {}).get("working-directory") or ".")
-            step_text = str(step)
+            # A shell comment that names scripts/ci reads nothing (#81447's compile-check names job_deadline.sh in one).
+            run = step.get("run")
+            step_text = str({**step, "run": "\n".join(line for line in run.splitlines()
+                                                     if not line.lstrip().startswith("#"))}
+                            if isinstance(run, str) else step)
             reads_from_auxiliary_checkout = any(
                 path in AUXILIARY_CHECKOUTS and
                 (f"{path}/scripts/ci" in step_text or f"{path}/scripts/ci" in str(cwd))
@@ -272,6 +277,32 @@ jobs:
         run: python3 scripts/ci/check.py
 """
         self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+
+    def test_the_guard_counts_the_lay_action_and_ignores_shell_comments(self) -> None:
+        wf = """on: pull_request
+jobs:
+  smoke:
+    steps:
+      - uses: actions/checkout@abc
+      - name: Lay scripts/ci
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - run: find scripts/ci -type f
+  compile:
+    steps:
+      - uses: actions/checkout@abc
+      - run: |
+          # no scripts/ci/job_deadline.sh here
+          echo ok
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+        by_sha = wf.replace("./.github/actions/ci-infra-lay", "manaflow-ai/cmux/.github/actions/ci-infra-lay@abc")
+        self.assertEqual(findings("w.yml", by_sha, {"scripts/ci"}), [])
+        other_action = wf.replace("./.github/actions/ci-infra-lay", "./.github/actions/other")
+        self.assertEqual(len(findings("w.yml", other_action, {"scripts/ci"})), 1)
+        real_read = wf.replace("# no scripts/ci", "cat scripts/ci")
+        self.assertEqual(len(findings("w.yml", real_read, {"scripts/ci"})), 1)
 
 
 if __name__ == "__main__":

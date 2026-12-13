@@ -168,6 +168,22 @@ class CiInfraOverlayIdleSkipTests(unittest.TestCase):
             with self.subTest(workflow=wf):
                 self.assertFalse(eval_overlay(wf, action="synchronize", variables=prod_vars))
 
+    def test_pagedlist_overlay_matches_stress_event_gate(self) -> None:
+        doc = yaml.safe_load(
+            (WORKFLOWS / "cmux-next-ios-pagedlist-stress.yml").read_text(encoding="utf-8")
+        )
+        overlay_if_expr = gh.condition(doc["jobs"]["ci-infra-overlay"]["if"])
+        stress_if_expr = gh.condition(doc["jobs"]["stress"]["if"])
+        self.assertEqual(overlay_if_expr, stress_if_expr)
+        self.assertTrue(eval_overlay("cmux-next-ios-pagedlist-stress.yml", event_name="push"))
+        self.assertTrue(
+            eval_overlay("cmux-next-ios-pagedlist-stress.yml", event_name="workflow_dispatch")
+        )
+        self.assertFalse(
+            eval_overlay("cmux-next-ios-pagedlist-stress.yml", event_name="pull_request")
+        )
+        self.assertFalse(eval_overlay("cmux-next-ios-pagedlist-stress.yml", event_name="schedule"))
+
     def test_other_overlays_run_on_their_active_events(self) -> None:
         self.assertTrue(eval_overlay("cmux-next-batch.yml", event_name="workflow_dispatch"))
         self.assertTrue(
