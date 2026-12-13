@@ -11,7 +11,8 @@ import Foundation
 /// the index. Whoever sends resends an entry under its own id, which the receiver answers with the
 /// copy it has, so a message that did arrive is never posted twice.
 ///
-/// Capacity, per account: ``messageLimit`` messages and ``byteLimit`` bytes of media.
+/// Capacity, per conversation (`key`: each Chief has its own room, Aziz, 2026-12-11: "For each
+/// chief"): ``messageLimit`` messages and ``byteLimit`` bytes of media.
 /// - Over the bytes: the oldest message's media goes first and its entry says so
 ///   (``Entry/lostMedia``); its text stays. The message being kept is the last to lose its own.
 /// - Over the messages: the oldest that already failed leaves, else the oldest.
@@ -178,20 +179,22 @@ public final class UnsentStore: @unchecked Sendable {
 
     // MARK: Capacity
 
-    /// Lets media and messages go until the limits hold. Returns the files to delete.
+    /// Lets media and messages of the kept message's conversation go until its limits hold.
+    /// Another conversation's are never touched: each has its own room. Returns the files to delete.
     private func makeRoom(keeping id: String) -> [String] {
+        guard let key = entries.first(where: { $0.id == id })?.key else { return [] }
         var removed: [String] = []
         // Bytes: the oldest media first; the message being kept gives up its own last.
-        while Self.bytes(entries) > byteLimit {
-            guard let index = entries.firstIndex(where: { !$0.blobs.isEmpty && $0.id != id })
-                ?? entries.firstIndex(where: { !$0.blobs.isEmpty }) else { break }
+        while Self.bytes(entries.filter { $0.key == key }) > byteLimit {
+            guard let index = entries.firstIndex(where: { $0.key == key && !$0.blobs.isEmpty && $0.id != id })
+                ?? entries.firstIndex(where: { $0.key == key && !$0.blobs.isEmpty }) else { break }
             removed += entries[index].blobs.map(\.file)
             entries[index].blobs = []
             entries[index].lostMedia = true
         }
-        while entries.count > messageLimit {
-            guard let index = entries.firstIndex(where: { $0.failure != nil && $0.id != id })
-                ?? entries.firstIndex(where: { $0.id != id }) else { break }
+        while entries.count(where: { $0.key == key }) > messageLimit {
+            guard let index = entries.firstIndex(where: { $0.key == key && $0.failure != nil && $0.id != id })
+                ?? entries.firstIndex(where: { $0.key == key && $0.id != id }) else { break }
             removed += entries.remove(at: index).blobs.map(\.file)
         }
         return removed

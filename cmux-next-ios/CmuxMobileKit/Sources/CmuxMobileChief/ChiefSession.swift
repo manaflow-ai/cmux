@@ -244,7 +244,7 @@ public final class ChiefSession {
     private let transcripts: ConversationTranscriptCache?
     /// Every Chief's unsent messages and their media, kept on this phone per account until the
     /// Chief takes them (``ChiefSendOutbox``, ``UnsentStore``): 50 messages and 200 MB of media
-    /// an account, emptied at sign-out.
+    /// for each Chief, emptied at sign-out.
     public static let unsent = UnsentStore.inApplicationSupport("cmux-mobile-chief-unsent")
     private let unsent: UnsentStore?
     /// The kept transcript's key when the session names it (a conversation of a Mac's Home list,
