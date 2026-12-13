@@ -40,6 +40,14 @@ def helper_sparse_patterns() -> list[str]:
     return patterns
 
 
+def cargo_runs() -> bool:
+    # A rustup shim with no default toolchain is on PATH on some machines: it is not a cargo that can walk.
+    if not shutil.which("cargo"):
+        return False
+    probe = subprocess.run(["cargo", "--version"], capture_output=True, text=True, cwd=tempfile.gettempdir())
+    return probe.returncode == 0
+
+
 def git(*args: str, cwd: Path) -> str:
     env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
@@ -84,7 +92,7 @@ class HelpersCheckoutHasEveryGitignoreOnDisk(unittest.TestCase):
         self.assertTrue((self.work / ".gitignore").is_file())
         self.assertFalse((self.work / "other/file.txt").exists(), "only .gitignore files join the sparse set")
 
-    @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed")
+    @unittest.skipUnless(cargo_runs(), "no cargo that runs (missing, or a rustup shim with no toolchain)")
     def test_cargo_walks_the_package_in_the_blobless_sparse_checkout(self) -> None:
         crate = self.work / "crate"
         (crate / "target").mkdir()
