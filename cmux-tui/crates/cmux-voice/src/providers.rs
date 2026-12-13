@@ -292,6 +292,12 @@ pub enum ProviderStatus {
     ProviderError,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoveryStatus {
+    Unsupported,
+    Provider(ProviderStatus),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TranscriptionError {
     #[error(transparent)]
@@ -365,6 +371,20 @@ pub fn classify_status(status: u16) -> Result<(), TranscriptionError> {
         _ => ProviderStatus::ProviderError,
     };
     Err(TranscriptionError::Provider(failure))
+}
+
+pub fn classify_discovery_status(status: u16) -> Result<(), DiscoveryStatus> {
+    let failure = match status {
+        200..=299 => return Ok(()),
+        404 | 405 => return Err(DiscoveryStatus::Unsupported),
+        401 | 403 => ProviderStatus::Unauthorized,
+        413 => ProviderStatus::TooLarge,
+        422 | 400 => ProviderStatus::Rejected,
+        429 => ProviderStatus::RateLimited,
+        500..=599 => ProviderStatus::ProviderError,
+        _ => ProviderStatus::ProviderError,
+    };
+    Err(DiscoveryStatus::Provider(failure))
 }
 
 #[cfg(test)]
@@ -475,6 +495,46 @@ mod tests {
         assert_eq!(
             classify_status(503),
             Err(TranscriptionError::Provider(ProviderStatus::ProviderError))
+        );
+    }
+
+    #[test]
+    fn discovery_404_and_405_are_optional_unsupported() {
+        assert_eq!(classify_discovery_status(404), Err(DiscoveryStatus::Unsupported));
+        assert_eq!(classify_discovery_status(405), Err(DiscoveryStatus::Unsupported));
+    }
+
+    #[test]
+    fn discovery_success_accepts_successful_responses() {
+        assert_eq!(classify_discovery_status(200), Ok(()));
+        assert_eq!(classify_discovery_status(204), Ok(()));
+    }
+
+    #[test]
+    fn discovery_failures_preserve_provider_categories() {
+        assert_eq!(
+            classify_discovery_status(401),
+            Err(DiscoveryStatus::Provider(ProviderStatus::Unauthorized))
+        );
+        assert_eq!(
+            classify_discovery_status(429),
+            Err(DiscoveryStatus::Provider(ProviderStatus::RateLimited))
+        );
+        assert_eq!(
+            classify_discovery_status(503),
+            Err(DiscoveryStatus::Provider(ProviderStatus::ProviderError))
+        );
+    }
+
+    #[test]
+    fn transcription_404_and_405_remain_bad_endpoint() {
+        assert_eq!(
+            classify_status(404),
+            Err(TranscriptionError::Provider(ProviderStatus::BadEndpoint))
+        );
+        assert_eq!(
+            classify_status(405),
+            Err(TranscriptionError::Provider(ProviderStatus::BadEndpoint))
         );
     }
 }
