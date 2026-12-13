@@ -7,7 +7,10 @@ Polls the copy's `mac_screen.state` up to --wait-s for its hub to run with this 
 leg needs that on both copies, and the account sign-in the copy was handed does not prove it: the hub starts only
 once the app has an account and its device identity loads. A hub that is not up reads, beside its own row, why:
 the app's `auth.status` (signed in, restoring, its error) and whether the copy traded the staged refresh token for
-an access token (the token store file's keys, never a value). Typed fields only: no device list, no account name.
+an access token (the token store file's keys, never a value), and the copy's own device-hub lines from the unified
+log (`hub_log`): DeviceHubService says there which of its three gates kept the hub off ("device hub not started:
+address ..., signed in ..., left hub ..."), or that it started and a removal (close 4001) stopped it. Those lines
+are the app's public words (codes and states, never a token). Typed fields only: no device list, no account name.
 Information, never a failure of the half.
 """
 import argparse
@@ -72,6 +75,44 @@ def store_row(path) -> dict:
     return {"store": "refreshed" if data.get("accessToken") else "refresh token only"}
 
 
+LOG_CATEGORIES = ("device-hub", "share-host-device")
+
+
+def app_log(app: str, minutes: float) -> dict:
+    """The copy's last device-hub and share-host-device log lines (`log show`, info level, its own pids only)."""
+    try:
+        found = subprocess.run(["pgrep", "-f", app.rstrip("/") + "/Contents/MacOS/"], capture_output=True, text=True,
+                               timeout=10).stdout.split()
+    except Exception as e:  # noqa: BLE001 - reported in the row
+        return {"hub_log": f"pgrep {type(e).__name__}"}
+    pids = [p for p in found if p.isdigit()]
+    if not pids:
+        return {"hub_log": "the copy is not running"}
+    categories = ", ".join(json.dumps(c) for c in LOG_CATEGORIES)
+    predicate = (f'subsystem == "com.cmuxterm.app.next" AND category IN {{{categories}}} '
+                 f'AND processIdentifier IN {{{", ".join(pids)}}}')
+    try:
+        out = subprocess.run(["log", "show", "--info", "--style", "ndjson", "--last", f"{int(minutes)}m",
+                              "--predicate", predicate], capture_output=True, text=True, timeout=90).stdout
+    except Exception as e:  # noqa: BLE001 - reported in the row
+        return {"hub_log": f"log show {type(e).__name__}"}
+    lines, last_list = [], None
+    for raw in out.splitlines():
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and isinstance(event.get("eventMessage"), str):
+            text = f"{event.get('category', '')}: {event['eventMessage']}"[:240]
+            # The device list is read every few seconds: only its latest read, so it never crowds out why the hub stopped.
+            if "device hub list read" in text:
+                last_list = text
+            else:
+                lines.append(text)
+    lines = lines[-8:] + ([last_list] if last_list else [])
+    return {"hub_log": lines or "no device-hub lines (info lines may have left the log's memory)"}
+
+
 def ready(row: dict) -> bool:
     return bool(row.get("running") and row.get("registered"))
 
@@ -86,6 +127,7 @@ def main(argv=None) -> int:
     ap.add_argument("app")
     ap.add_argument("--store", default="")
     ap.add_argument("--wait-s", type=float, default=30)
+    ap.add_argument("--log-minutes", type=float, default=10)
     a = ap.parse_args(argv)
     deadline, row = time.time() + a.wait_s, {}
     while True:
@@ -96,6 +138,7 @@ def main(argv=None) -> int:
     if not ready(row):
         row.update(auth_row(rpc(a.vs, a.app, "auth.status", {})))
         row.update(store_row(a.store))
+        row.update(app_log(a.app, a.log_minutes))
     print(line(row))
     return 0
 

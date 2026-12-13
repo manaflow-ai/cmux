@@ -53,6 +53,7 @@ class SideHubTests(unittest.TestCase):
 
         out = []
         with mock.patch.object(self.m, "rpc", fake), mock.patch.object(self.m.time, "sleep", lambda s: None), \
+                mock.patch.object(self.m, "app_log", lambda app, minutes: {"hub_log": ["device-hub: logged"]}), \
                 mock.patch("builtins.print", lambda s: out.append(s)):
             self.m.main(["vs.py", "/x/copy.app", "--store", store, "--wait-s", "0"])
         return out[0], calls
@@ -91,6 +92,36 @@ class SideHubTests(unittest.TestCase):
         self.assertNotIn("devices", line)
         self.assertNotIn("dev-1", line)
         self.assertNotIn("store=", line)
+        self.assertNotIn("hub_log", line)
+
+    def test_a_hub_that_stays_down_carries_the_copys_device_hub_lines(self):
+        line, _ = self.run_main({"mac_screen.state": HUB_DOWN, "auth.status": {"signed_in": True}})
+        self.assertIn('hub_log=["device-hub: logged"]', line)
+
+    def test_app_log_reads_only_the_copys_own_pids_and_keeps_the_last_lines(self):
+        runs = []
+
+        def fake_run(argv, **kw):
+            runs.append(argv)
+            if argv[0] == "pgrep":
+                return mock.Mock(stdout="123\n456\n")
+            events = [json.dumps({"category": "device-hub", "eventMessage": f"line {i}"}) for i in range(10)]
+            events += [json.dumps({"category": "device-hub", "eventMessage": f"device hub list read: {n} devices"})
+                       for n in (1, 2)]
+            return mock.Mock(stdout="\n".join(["not json"] + events))
+
+        with mock.patch.object(self.m.subprocess, "run", fake_run):
+            row = self.m.app_log("/x/copy.app/", 10)
+        self.assertEqual(runs[0][:2], ["pgrep", "-f"])
+        self.assertEqual(runs[0][2], "/x/copy.app/Contents/MacOS/")
+        self.assertIn("processIdentifier IN {123, 456}", runs[1][-1])
+        self.assertIn('category IN {"device-hub", "share-host-device"}', runs[1][-1])
+        self.assertEqual(row["hub_log"], [f"device-hub: line {i}" for i in range(2, 10)]
+                         + ["device-hub: device hub list read: 2 devices"])
+
+    def test_app_log_of_a_copy_that_is_gone_says_so(self):
+        with mock.patch.object(self.m.subprocess, "run", lambda argv, **kw: mock.Mock(stdout="")):
+            self.assertEqual(self.m.app_log("/x/copy.app", 10), {"hub_log": "the copy is not running"})
 
     def test_the_pair_script_hands_side_hub_the_staged_store(self):
         text = (ROOT / "scripts" / "measure" / "screen-share-vs-pair.sh").read_text()
