@@ -329,13 +329,22 @@ impl Daemon {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let _ = std::fs::remove_file(&stderr);
         // A connect proves only the bind (`daemon.rs`): the daemon may still save its generated
         // web config to config.json after it, over a test's own edit of that file (a harness
         // `session_move_as` adds then found unknown). It answers only once serving, after its saves.
-        tokio::time::timeout_at(deadline, Rpc::connect(&socket))
-            .await
-            .unwrap_or_else(|_| panic!("daemon {tag} never answered"));
+        // A daemon that binds and never serves says where its start stopped: the last step it
+        // wrote to its beat file (`daemon/hung_holder.rs`) and its stderr, kept until it answers.
+        // "daemon pds-bd never answered" alone (base runs on loaded runners, 2026-12-13) named
+        // neither, so no run showed which start step took the 20 s.
+        if tokio::time::timeout_at(deadline, Rpc::connect(&socket)).await.is_err() {
+            let exited = child.try_wait().ok().flatten();
+            let beat = std::fs::read_to_string(home.join("daemon.beat")).unwrap_or_default();
+            let said = std::fs::read_to_string(&stderr).unwrap_or_default();
+            panic!(
+                "daemon {tag} never answered (exit: {exited:?}); its last start step: {beat}; its stderr:\n{said}"
+            );
+        }
+        let _ = std::fs::remove_file(&stderr);
         Self { home, socket, child }
     }
 }
