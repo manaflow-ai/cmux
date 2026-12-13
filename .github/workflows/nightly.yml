@@ -7411,6 +7411,7 @@ jobs:
           APP_NAME: *same-nightly-product-app-name-49
           FALLBACK: ${{ steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" signed
+      - *x73
       # Why: docs/ci/nightly-workflow-notes/2026-12-11-signer-shadow-parity.md
       - name: Compare the signer shadow with the live signed app
         if: *same-if-40
@@ -7421,7 +7422,6 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           mode: compare
           app: ${{ env.CHANNEL_APP_PATH }}
-      - *x73
       - *x74
       - *x75
       - *x76
