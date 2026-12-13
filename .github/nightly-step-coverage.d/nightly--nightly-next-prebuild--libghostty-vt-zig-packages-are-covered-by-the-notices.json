@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "libghostty-vt Zig packages are covered by the notices",
+  "pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures",
+  "note": "check_ghostty_vt_notices.py --license-manifest on fixture manifests; the real manifests come from the source archive"
+}

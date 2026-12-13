@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Fetch the Chromium engine",
+  "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)",
+  "note": "ensure-cef-store.test.sh runs ensure-cef.sh, the fetch this step starts, against a fixture store. Since #72420 no pull request runs cmux-next.yml release-compile (its fetch of the real engine); the feat-cmux-next push still does"
+}
