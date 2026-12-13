@@ -253,6 +253,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .background { SettingsScrollProbe.Attach() }
             #endif
             .listStyle(.insetGrouped)
+            // Prompt brand: color means a live agent, so switches are ink, not green.
+            .tint(CmuxMobileBrand.shared.isPrompt ? CmuxBrand.Palette.ink.color : nil)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
@@ -814,9 +816,10 @@ struct VersionFooter: View {
         let tag = (info["CmuxMobileTag"] as? String).flatMap { $0.isEmpty ? nil : $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
         let line = "Version \(version) (\(build))" + (tag.map { " · \($0)" } ?? "")
         if CmuxMobileBrand.shared.isPrompt {
-            // Prompt brand: the cmux mark (the icon's chevron, a resting cursor) over the version in mono.
-            VStack(spacing: CmuxBrand.Space.s) {
-                CmuxPromptMark(height: 16, cursor: .done)
+            // Prompt brand: the cmux mark (the icon's chevron, a resting cursor) before the version in mono.
+            // One line, as tall as today's: the mark sized to the version's caps.
+            HStack(spacing: CmuxBrand.Space.s) {
+                CmuxPromptMark(height: 11, cursor: .done)
                 Text(verbatim: line)
                     .font(CmuxBrand.Typeface.stamp)
                     .foregroundStyle(CmuxBrand.Palette.ink3)

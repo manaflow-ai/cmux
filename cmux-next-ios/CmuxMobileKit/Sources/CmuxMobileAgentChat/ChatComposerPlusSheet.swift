@@ -37,7 +37,7 @@ struct ComposerPlusSheet: View {
                             )) {
                                 rowLabel("Plan Mode", symbol: "checklist")
                             }
-                            .tint(CmuxBrand.Palette.signal.color)
+                            .tint(CmuxBrand.Palette.ink.color)
                             .padding(.vertical, CmuxBrand.Space.s)
                             .accessibilityIdentifier("agentChat.plus.planMode")
                         }

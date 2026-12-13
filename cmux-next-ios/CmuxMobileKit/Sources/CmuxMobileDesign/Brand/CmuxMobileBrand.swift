@@ -86,9 +86,10 @@ public enum CmuxBrand {
         /// cmux Blue, the web's product blue: a working agent's cursor, the prompt chevron, the caret.
         /// 6.5:1 on black, 4.7:1 on white, so it also reads as text.
         public static let signal = pair("#0091FF", "#0073D9")
-        /// An agent waiting for you: the Mac's attention color (StatusDotHue, design-scale `attention`).
-        /// 14.9:1 on black, 5.2:1 on white.
-        public static let attention = pair("#FFD60A", "#A15C00")
+        /// An agent waiting for you: the Mac's attention yellow (StatusDotHue) in dark; a gold in light
+        /// that keeps the yellow's hue and still clears 3:1 for a mark without text. 14.9:1 on black,
+        /// 3.4:1 on white.
+        public static let attention = pair("#FFD60A", "#C27C00")
         /// A finished agent: the hollow cursor's outline.
         public static let done = ink2
         /// The app icon's gradient (web/public/cmux-icon.svg). Only the chevron mark may wear it,
@@ -176,8 +177,9 @@ public enum CmuxBrand {
         /// every cursor on screen, and every spinner, keeps the same clock. On for half, off for half,
         /// eased: a terminal's blink, softened.
         public static let blinkPeriod: TimeInterval = 1.0
-        /// How far a blink dims (never to nothing: the cursor stays where it is).
-        public static let blinkFloor: Float = 0.18
+        /// How far a blink dims: never to nothing, so the cursor reads as one steady pulse and a still
+        /// frame never loses it.
+        public static let blinkFloor: Float = 0.35
     }
 }
 #endif

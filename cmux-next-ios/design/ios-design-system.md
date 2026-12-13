@@ -46,12 +46,12 @@ discipline of color only on live things, and the chevron.
 | seam | `#FFFFFF` 12% | `#000000` 10% | hairlines |
 | ink / ink2 / ink3 | `#FFFFFF` / `#EBEBF5` 62% / 32% | `#0A0A0B` / `#3C3C43` 68% / 34% | text strengths |
 | signal (cmux Blue) | `#0091FF` (6.5:1 on ground) | `#0073D9` (4.7:1) | working cursor, chevron, caret |
-| attention | `#FFD60A` (14.9:1) | `#A15C00` (5.2:1) | waiting cursor |
+| attention | `#FFD60A` (14.9:1) | `#C27C00` (3.4:1, a mark without text) | waiting cursor |
 | done | ink2 | ink2 | hollow cursor outline |
 | icon gradient | `#12C7F5` to `#2D8CFF` to `#6C5CFF` | same | the chevron mark only |
 
-cmux Blue is the web's `--cmux-product-blue`; attention is the Mac's `StatusDotHue` attention and design-scale
-`attention`. The Mac's default accent stays neutral, and so does the phone's chrome.
+cmux Blue is the web's `--cmux-product-blue`; attention is the Mac's `StatusDotHue` attention yellow (a gold in
+light, which keeps the hue and clears 3:1). The Mac's default accent stays neutral, and so does the phone's chrome.
 
 ### Type (all Dynamic Type)
 
@@ -73,7 +73,7 @@ cmux Blue is the web's `--cmux-product-blue`; attention is the Mac's `StatusDotH
 - Icons: SF Symbols, monochrome ink, regular weight; tiles 22 pt. The only custom glyphs are the chevron and the
   cursor. `chevron.right` stays the system's disclosure; the cmux chevron is never a disclosure.
 - Motion: the Mac's motion scale: 120 / 180 / 240 ms springs with no overshoot; cursor blink 1.0 s (on about 42%,
-  eased fall, off, eased rise), floor 18% opacity.
+  eased fall, dim, eased rise), floor 35% opacity: a pulse, never gone.
 
 ## Where it applies (behind the switch)
 
@@ -83,7 +83,7 @@ cmux Blue is the web's `--cmux-product-blue`; attention is the Mac's `StatusDotH
 | Agent chat | spinner on the working row; gray bubble | blinking cursor where the reply starts; deeper bubble |
 | Composer | plain placeholder and caret | cmux chevron leads the draft; blue caret |
 | + menu | system menu | sheet: Camera / Photos / Files tiles, Plan Mode, Permission Mode, `/commands` in mono |
-| Settings | system headers, plain version | mono section labels; the cmux mark over the version |
+| Settings | system headers, plain version | mono section labels; the cmux mark before the version |
 
 ## Directions considered
 
