@@ -401,6 +401,10 @@ describe("growth that needs the room rendered", () => {
     };
   }
   const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const nextGrowthFrame = async () => {
+    await nextFrame();
+    await nextTask();
+  };
 
   for (const follows of [true, false]) {
     test(`${follows ? "a short followed chat" : "a scrolled-up chat"} renders after the growth observer yields`, async () => {
@@ -410,7 +414,7 @@ describe("growth that needs the room rendered", () => {
         await Promise.resolve();
         chat.motion.resized();
         expect(chat.measured).toEqual([]);
-        await nextTask();
+        await nextGrowthFrame();
         expect(chat.measured).toEqual([22]);
       } finally {
         chat.stop();
@@ -426,7 +430,7 @@ describe("growth that needs the room rendered", () => {
       await Promise.resolve();
       fieldGrows(chat.stack.field, 106);
       expect(chat.measured).toEqual([]);
-      await nextTask();
+      await nextGrowthFrame();
       expect(chat.measured).toEqual([66]);
     } finally {
       chat.stop();
@@ -438,9 +442,9 @@ describe("growth that needs the room rendered", () => {
       const chat = watch();
       try {
         fieldGrows(chat.stack.field, 62);
-        if (!beforeFrame) await nextTask();
+        if (!beforeFrame) await nextFrame();
         chat.motion.stop();
-        await nextTask();
+        await nextGrowthFrame();
         expect(chat.measured).toEqual([]);
       } finally {
         chat.stop();
