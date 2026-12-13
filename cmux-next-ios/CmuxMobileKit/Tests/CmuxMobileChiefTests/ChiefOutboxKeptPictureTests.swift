@@ -63,9 +63,10 @@ import Testing
         #expect(second.store.messages.last { $0.text == "the chart" }?.attachments.first?.localData == tinyPNG)
         let live = try await backend(daemon, kept: disk.launch(), scope: scope)
         second.use(live)
+        // The fake Mac's own records are read only once the send is over: it writes them on the
+        // link's thread, and the session's row is what says the Mac answered.
         try await waitUntil("the picture's message to reach the Mac") {
-            daemon.sentParts.contains { parts in parts.contains { $0["hash"] as? String == hash } }
-                && second.store.messages.last { $0.text == "the chart" }?.seq != nil
+            second.store.messages.last { $0.text == "the chart" }?.seq != nil
         }
         for _ in 0..<20 { await Task.yield() }
         try await Task.sleep(for: .milliseconds(200))
