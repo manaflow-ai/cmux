@@ -179,7 +179,7 @@ const liveLine = () => row("live", "thinking", { text: "Thinking", below: true }
 /// The view is still past the wait after which held blank room goes.
 // fixed-wait: the quiet window itself (HELD_ROOM_QUIET_MS) is the input under test.
 const quiet = () => act(async () => new Promise((resolve) => setTimeout(resolve, HELD_ROOM_QUIET_MS + 150)));
-const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
+const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => setTimeout(resolve, 0)));
 const REST = restRoom();
 /// How far `gap` is from `want`. A list writes its offset in whole px, so a gap named from the rest gap
 /// is under a px off it (the rows' heights do not sum to a whole px).
