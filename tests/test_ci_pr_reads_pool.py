@@ -188,6 +188,12 @@ class PrReadsPool(unittest.TestCase):
 
     def test_reviewed_steps_still_exist(self) -> None:
         live = {(f, jid, step_name(step, i)) for f, jid, _job, i, step in pr_steps()}
+        # cmux#76071 cuts backend-migrations.yml's dead merge_group trigger (RFD 0217 R27); after it no PR event
+        # starts that workflow, so its two entries may be gone. Drop them from REVIEWED once cmux#76071 has landed.
+        cut = {("backend-migrations.yml", "plan", "Changed files and head migrations"),
+               ("backend-migrations.yml", "apply-staging", "Consume the apply label")}
+        if not cut & live:
+            live |= cut
         self.assertEqual(sorted(set(REVIEWED) - live), [], "a reviewed step is gone or renamed: drop or rename it")
 
     def test_a_pooled_read_follows_a_base_branch_mint(self) -> None:
