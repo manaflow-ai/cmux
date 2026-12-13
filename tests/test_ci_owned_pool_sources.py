@@ -55,6 +55,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from pathlib import Path
 
@@ -704,6 +705,18 @@ class FetchLeavesTheCheckoutAlone(unittest.TestCase):
         self.checkout("--depth=1")
         self.assertEqual(fetch("origin/main"), PRIVATE_REFS + "main")
         self.assertEqual(git("show", f"{PRIVATE_REFS}main:{sources.WORKFLOWS_DIR}/ci.yml").stdout, "name: ci 2\n")
+
+    def test_a_fetch_that_loses_a_lock_to_a_neighbour_tries_again(self) -> None:
+        # Post-merge batch 49068474539 (12-13): new_red_only.sh's base re-run, in a worktree of the job's shared
+        # checkout while other steps ran beside it, fetched neither branch, so the head's twin drift (red on the
+        # base as well) read as this change's new red. A neighbour's lock held for a moment must not lose the tip.
+        checkout = self.checkout("--depth=1")
+        lock = checkout / ".git" / "shallow.lock"
+        lock.write_text("")
+        released = threading.Timer(1.0, lock.unlink)
+        released.start()
+        self.addCleanup(released.cancel)
+        self.assertEqual(fetch("origin/main"), PRIVATE_REFS + "main")
 
 
 if __name__ == "__main__":
