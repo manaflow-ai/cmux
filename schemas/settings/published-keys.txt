@@ -26,6 +26,7 @@ agentPane.display.font.proseFamily
 agentPane.display.font.size
 agentPane.display.font.ui
 agentPane.display.font.uiFamily
+agentPane.display.framesPreview
 agentPane.display.fullWidth
 agentPane.display.harnessPlacement
 agentPane.display.headerBreadcrumb
@@ -139,6 +140,7 @@ agents.defaults.claude.effort
 agents.defaults.claude.model
 agents.defaults.codex.effort
 agents.defaults.codex.model
+agents.desktopSessions.enabled
 agents.env
 agents.envExclude
 agents.guidance.claude
@@ -355,6 +357,7 @@ appearance.toolbarButtonStyle
 appearance.twoTone
 appearance.wallpaperLighting
 appearance.wallpaperTint
+browser.addressBarLayout
 browser.agentMouse.maxMoveMs
 browser.agentMouse.motion
 browser.agents.openSignedOut
@@ -372,6 +375,7 @@ browser.import.cookieBanner
 browser.import.cookieSync
 browser.import.enabled
 browser.keepNeighborTabsAwake
+browser.learnedWebKitSites
 browser.links.cmdClick
 browser.links.cmdShiftClick
 browser.links.middleClick
@@ -439,8 +443,10 @@ cloud.addFolderLive
 cloud.agentMemory.follow
 cloud.agentsStartWithoutAsking
 cloud.autoCloud
+cloud.backend
 cloud.defaultImage
 cloud.defaultMachineSize
+cloud.githubAuthMode
 cloud.newWorkspaceFolder
 cloud.newWorkspacesInCloud
 cloud.turnCheckpoints
@@ -468,6 +474,7 @@ customize.doctorNotice
 customize.fromTheApp
 developerTools.appPages
 developerTools.overloadNotice
+developerTools.pointAtElement
 deviceHub.url
 diagnostics.hangReports
 diagnostics.shareInstallCounts
@@ -617,13 +624,13 @@ imessage.automationSkipped
 imessage.enabled
 labs.agentCustomization
 labs.appStore
+labs.autoCloud
 labs.automations
 labs.bundledCodexAppServer
 labs.chatMultiplayer
 labs.classicHome
 labs.commentThreads
 labs.connectionsUpcoming
-labs.hostsSidebar
 labs.liveCode
 labs.liveTree
 labs.machineJoin
@@ -683,7 +690,9 @@ markdown.theme
 media.pictureInPicture.enabled
 mobile.allowIPhoneConnections
 mobile.autoApprovePhones
+mobile.phoneFolderAccess
 mobile.siteDataHandoff
+mobile.startFromPhone
 mobile.terminalSizing
 mobile.terminalSizingOrder
 models.spreadUsage
@@ -748,6 +757,7 @@ phone.allowConnections
 phone.cloudDesktop
 phone.cloudReplica
 phone.keepAwake
+phone.keepAwakeWhileConnected
 phone.startSessions
 picker.pinned
 presence.live
@@ -763,7 +773,9 @@ remoteDesktop.quality
 remoteDesktop.sharpLinuxText
 screenshots.findTools
 screenshots.folders
+sessions.agentResumeNeverAsk
 sessions.allowFullAccess
+sessions.askAgentResume
 sessions.keepAwake
 sessions.keepAwakeForCommands
 sessions.keepAwakeWhenLocked
@@ -1017,6 +1029,7 @@ ui.animations.sidebar
 ui.animations.tabs
 ui.animations.web
 ui.calm
+ui.haptics.dragReorder
 ui.paneAnimations
 ui.reducedBackgrounds
 updates.automatic

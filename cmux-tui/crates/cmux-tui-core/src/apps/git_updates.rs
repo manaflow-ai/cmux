@@ -53,6 +53,10 @@ pub(crate) struct Updates {
     checking: bool,
     checked_at: Option<Instant>,
     checked_unix: Option<u64>,
+    /// The installed git apps the last check covered: one installed since was never checked, so
+    /// a check is due for it whatever `checked_at` says (an asked-for check with no git app
+    /// covers none).
+    checked_apps: BTreeSet<String>,
     offers: BTreeMap<String, Offer>,
     errors: BTreeMap<String, String>,
 }
@@ -73,19 +77,22 @@ pub(super) fn new_scopes(before: &Facts, after: &Facts) -> Vec<String> {
 }
 
 impl Supervisor {
-    /// Starts a background update check when one is due (or `force`d and
-    /// the last one is over a minute old) and none is running. Answers
+    /// Starts a background update check when one is due (the last one is
+    /// older than [`CHECK_EVERY`], or did not cover an installed git app, or
+    /// it is `force`d and the last one is over a minute old) and none is running. Answers
     /// whether it started one. With no git app installed there is nothing
     /// to fetch: a listing starts nothing, and an asked-for check (`force`)
     /// is recorded as done at once, with no offers, so `checked_at` answers
     /// that it ran.
     pub(crate) fn check_updates_if_due(&self, force: bool) -> bool {
-        if self.inner.lock().recover_poison().catalog.git.is_empty() {
+        let installed = self.installed_git_apps();
+        if installed.is_empty() {
             if force {
                 let mut updates = self.git.updates.lock().recover_poison();
                 if !updates.checking {
                     updates.offers.clear();
                     updates.errors.clear();
+                    updates.checked_apps.clear();
                     updates.checked_at = Some(Instant::now());
                     updates.checked_unix =
                         SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
@@ -96,7 +103,8 @@ impl Supervisor {
         {
             let mut updates = self.git.updates.lock().recover_poison();
             let every = if force { FORCED_AT_MOST_EVERY } else { CHECK_EVERY };
-            let due = updates.checked_at.is_none_or(|at| at.elapsed() >= every);
+            let unchecked = installed.keys().any(|id| !updates.checked_apps.contains(id));
+            let due = unchecked || updates.checked_at.is_none_or(|at| at.elapsed() >= every);
             if updates.checking || !due {
                 return false;
             }
@@ -119,16 +127,7 @@ impl Supervisor {
     /// Checks every installed git app for a new commit now, on this thread,
     /// and records the offers.
     pub(crate) fn check_updates_now(&self) {
-        let apps: Vec<(String, GitSource)> = {
-            let inner = self.inner.lock().recover_poison();
-            inner
-                .catalog
-                .git
-                .iter()
-                .filter(|(id, _)| inner.mirror.apps.get(*id).is_some_and(|r| r.installed))
-                .map(|(id, source)| (id.clone(), source.clone()))
-                .collect()
-        };
+        let apps = self.installed_git_apps();
         let mut offers = BTreeMap::new();
         let mut errors = BTreeMap::new();
         for (id, current) in &apps {
@@ -153,6 +152,7 @@ impl Supervisor {
                 .collect();
             updates.offers = offers;
             updates.errors = errors;
+            updates.checked_apps = apps.keys().cloned().collect();
             updates.checked_at = Some(Instant::now());
             updates.checked_unix =
                 SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
@@ -163,6 +163,18 @@ impl Supervisor {
         if changed {
             self.updates_changed();
         }
+    }
+
+    /// The installed apps that came from git, with their source.
+    fn installed_git_apps(&self) -> BTreeMap<String, GitSource> {
+        let inner = self.inner.lock().recover_poison();
+        inner
+            .catalog
+            .git
+            .iter()
+            .filter(|(id, _)| inner.mirror.apps.get(*id).is_some_and(|r| r.installed))
+            .map(|(id, source)| (id.clone(), source.clone()))
+            .collect()
     }
 
     /// The offer for `id` installed at `current`, if its update reference

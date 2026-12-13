@@ -582,13 +582,8 @@ public final class AgentTurnStateStore {
     /// a walk of every record, and a reader of it hears only a change of the count. A peer's row never counts
     /// (``AgentPeerRow``).
     public internal(set) var workingSessions = 0
-    /// `install:<id>` of this Mac; a chat tab of another host has no state
-    /// here (its acpmux runs elsewhere).
-    public var localHost: String?
-    /// The hosts of other acpmux daemons on this Mac whose watch also feeds this store (the
-    /// Chief home's `chief:<id>`, where the Chief runs its subagents): their chat tabs read
-    /// their titles and states here as this Mac's do.
-    public var mirroredHosts: Set<String> = []
+    /// ``localHost`` and ``mirroredHosts``, with one observed cell per host (a chat reads its own host's).
+    @ObservationIgnored let hosts = AgentTurnHosts()
     /// The watch is up and the states are acpmux's: false before its first page and after it
     /// closes, when a chat with no state may still be working.
     public var watching = false
@@ -627,7 +622,7 @@ public final class AgentTurnStateStore {
     /// A push of acpmux peer `peerName`'s row (`peer`: that row, nil when the peer purged it) writes that row,
     /// never this Mac's state or timeline of the session id: session ids are each daemon's own, and another
     /// machine's turn is not this Mac's (design audit 2026-11-18 finding 7). Its chat facts (title, last message)
-    /// stay as before: the Chief pet reads a peer's chat's last message by session id.
+    /// stay as before, by session id.
     public func apply(session: String, sessionName: String? = nil, state: AgentTurnState?, lastMessage: String?, muted: Bool, title: String?,
                       generatedTitle: String? = nil, identity: AgentSessionIdentity? = nil, detail: AgentChatDetail?, recordsTimeline: Bool = true,
                       source: String = AgentTurnStateStore.localSource, peer: AgentPeerRow? = nil, peerName: String? = nil) {

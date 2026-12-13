@@ -60,7 +60,7 @@ fn link_serving(same_key: bool, linked: bool) -> LinkServing {
     use cmux_link::key_holder::{KeyFile, KeyHolder};
     let home = tempfile::tempdir().unwrap();
     let link_dir = tempfile::tempdir().unwrap();
-    crate::cli::mesh_node_key::load_or_create_at(home.path()).unwrap();
+    crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
     let node = std::fs::read(KeyFile::Node.path_in(home.path())).unwrap();
     let link_key = if same_key { node } else { vec![9; 32] };
     let b64 = base64::engine::general_purpose::STANDARD;

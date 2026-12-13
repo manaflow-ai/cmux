@@ -943,5 +943,25 @@ class CiWebWorkflowTest(unittest.TestCase):
             self.assertFalse(narrows(gate, "true", "full"))
             self.assertFalse(narrows(gate, "true", ""))
 
+    def test_ci_web_passes_affected_files_via_file_not_inline_env(self) -> None:
+        """A wide webviews closure (>128 KiB, e.g. 3,665 affected files) exceeds Linux MAX_ARG_STRLEN when
+        exported inline in CMUX_WEB_TEST_FILES and makes later commands (`mkdir -p`) fail with E2BIG (exit 126).
+        ci-web.yml and its runner scripts must pass file lists through CMUX_WEB_TEST_FILES_FROM."""
+        try:
+            import yaml  # noqa: PLC0415
+        except ImportError:
+            self.skipTest("PyYAML is not installed")
+        ci_web = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        jobs = yaml.safe_load(ci_web)["jobs"]
+        test_run = next(s for s in jobs["react-apps-check-shard"]["steps"] if s.get("id") == "webview-tests")["run"]
+        self.assertIn("export CMUX_WEB_TEST_FILES_FROM=", test_run)
+        self.assertNotIn("export CMUX_WEB_TEST_FILES\n", test_run)
+        self.assertNotIn('CMUX_WEB_TEST_FILES="$(cat ', ci_web)
+        for rel in ("scripts/ci/webviews-tests-new-reds.sh", "scripts/ci/react-apps-check-fleet.sh",
+                    "scripts/ci/web-bisect-probe.sh"):
+            text = (ROOT / rel).read_text()
+            self.assertNotIn('CMUX_WEB_TEST_FILES="$(cat ', text, msg=rel)
+            self.assertIn("CMUX_WEB_TEST_FILES_FROM=", text, msg=rel)
+
 if __name__ == "__main__":
     unittest.main()

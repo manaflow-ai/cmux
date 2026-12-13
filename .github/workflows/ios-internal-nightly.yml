@@ -32,7 +32,7 @@ on:
         type: string
       # Off for every nightly (ios-internal-nightly-trigger.yml never sets it):
       # their builds stay internal-only. A person sets it to build cmux INTERNAL
-      # for App Review (Leo, 2026-11-22: "esp cuz i NEED this shit on THE FUCKING
+      # for App Review (Leo, 2026-11-22: "esp cuz i NEED this stuff on THE
       # APP STORE"): the upload leaves out --internal-only, the version must be
       # above the record's last approved App Store version, the build is attached
       # to that App Store version, and the App Review gate judges the exact IPA as
@@ -58,75 +58,59 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  # The archive prefers the dedicated minis (vars.CI_IOS_INTERNAL_RUNNER: one or
-  # more glaeda-runner-<runner name> labels, preferred first, each a machine that
-  # runs no PR code, warm caches) but never waits on them: this job hands on the
-  # first one online and idle (up to 5 min while one is busy), else the archive
-  # takes a fleet Mac with Xcode 27. Before, runs-on read the variable
-  # directly, and a set variable never falls through, so every archive waited
-  # on one mini (scripts/ci/ios_internal_runner.py). No PR pool: the archive is
-  # what ships to TestFlight. Reads the runner list only; no feat-cmux-next code.
-  pick-archive-runner:
-    name: Pick the archive runner
-    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 10
-    # The routing App key, as every other runner picker reads it.
+  cmux-testflight:
+    name: Start the cmux (com.cmux.app) TestFlight build of this commit
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' && inputs.submittable != true && format('{0}', vars.IOS_CMUX_TESTFLIGHT) != '0'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    timeout-minutes: 25
+    continue-on-error: true
+    # The bot App key, as the trigger's dispatch reads it; the workflow token is the fallback.
     environment:
       name: ci-routing-agent
       deployment: false
     permissions:
+      actions: write
       contents: read
-    outputs:
-      dedicated: ${{ steps.pick.outputs.dedicated }}
-      attempt: ${{ steps.pick.outputs.attempt }}
-      fallback: ${{ steps.pick.outputs.fallback }}
     steps:
-      - name: Checkout the picker at the workflow commit
+      - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        continue-on-error: true
-        timeout-minutes: 2
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      - name: Mint the runner-list token
-        id: route-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && vars.CI_IOS_INTERNAL_RUNNER != ''
+      - name: Mint the dispatch token
+        id: app-token
+        if: vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-
-      - name: Pick the dedicated mini while it can take the job, else an Xcode 27 fleet Mac
-        id: pick
-        continue-on-error: true
-        timeout-minutes: 8
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+      - name: Start the cmux TestFlight build
         env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
-          DEDICATED_LABEL: ${{ vars.CI_IOS_INTERNAL_RUNNER }}
-          # Where the archive goes when no online runner carries xcode-27.2 (the signer's Mac: its image has Xcode 27).
-          FALLBACK_MAC: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
-        run: python3 scripts/ci/ios_internal_runner.py
+          GH_TOKEN: ${{ github.token }}
+          GH_FALLBACK_TOKEN: ${{ steps.app-token.outputs.token }}
+          SHA: ${{ inputs.sha }}
+          BASE: ${{ inputs.base }}
+        run: python3 scripts/ci/ios_internal_builder.py twin --sha "$SHA" --base "$BASE"
 
   archive:
     name: Archive (unsigned, no secrets)
-    needs: pick-archive-runner
     # !cancelled(): a failed picker leaves its outputs empty and the archive takes the fallback.
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
-    # The pick counts only on the attempt it was made for, so a re-run of failed
-    # jobs that keeps the picker's outputs takes the fallback. The fallback asks for
-    # cmux-mac AND xcode-27.2: the fleet scheduler places an xcode-X label only on a
-    # Mac that has that Xcode (build-fleet sched grant.go, Mac.canRun). Plain
-    # cmux-mac (#49326) also took 26.6-only Macs (cmux8s, cmux10s), where
-    # "Pin Xcode 27" fails: no INTERNAL build shipped after 08:16Z 11-25. The picker's `fallback` (a
-    # Blacksmith Mac) replaces that label set when the runner census shows no online runner carrying
-    # xcode-27.0: run 45717448413 waited 2 h 23 min on it with no Mac offering Xcode 27.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '' && needs.pick-archive-runner.outputs.dedicated || vars.CI_OVERFLOW_MAC || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback || '["cmux-mac","xcode-27.2"]') }}
+    # It holds no secret (the signer stamps the Sentry DSN and uploads the dSYMs), so it names no environment.
+    # The archive states what it needs, cmux-mac and xcode-27.2, and the fleet scheduler (cmuxterm-hq build-fleet
+    # internal/sched grant.go: GrantMac, Mac.canRun) places it on a Mac that has that Xcode, at the job's own size.
+    # It asks for xcode-27.2, not plain cmux-mac: plain cmux-mac (#49326) also took 26.6-only Macs (cmux8s, cmux10s),
+    # where "Pin Xcode 27" fails (no INTERNAL build shipped after 08:16Z 11-25).
+    # A picker job used to read the runner list first (scripts/ci/ios_internal_runner.py) to prefer the dedicated
+    # minis, else a Blacksmith Mac when no runner carried Xcode 27; every archive on 2026-12-05 ran on this label
+    # set anyway (runs 47540729803, 47538464473, 47536600225), so the pick cost a Linux job and its queue for no
+    # change (CI v2 R2, RFD 0106 steps 8-9).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90
     outputs:
       marketing: ${{ steps.stamp.outputs.marketing }}
@@ -143,6 +127,7 @@ jobs:
         /.xcode-version
         /scripts/select-ci-xcode.sh
         /scripts/ci/xcode-pins.txt
+        /scripts/ci/fetch-xcodegen.sh
         /scripts/ci/ios_internal_builder.py
         /scripts/ci/fleet-compilation-cache.sh
         /scripts/ci/lib/fleet-cache-fallback.sh
@@ -164,9 +149,9 @@ jobs:
         /samples/
         /scripts/cmux-next/gen-device-glyph-swift.py
         /webviews/src/ui/deviceGlyphKinds.json
-      # The dedicated mini keeps ~/cmux-mobile-builds/.cache (xcframework, cargo,
-      # SwiftPM) warm between builds; a fallback Mac builds under its temp.
-      HOSTED_FALLBACK: ${{ !(needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '') }}
+      # The archive builds under the runner's temp, with Swift package clones and the compilation cache under
+      # the runner's home (the fleet Mac the scheduler placed it on; no dedicated mini is picked any more).
+      HOSTED_FALLBACK: 'true'
     steps:
       - name: Check the commit
         id: source
@@ -198,7 +183,7 @@ jobs:
           set -euo pipefail
           # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
           # command not found", so every fetch failed at once); perl's alarm bounds it.
-          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          command -v timeout >/dev/null || timeout() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
           mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [[ -L "$mirror" || -L "$mirror/objects" || ! -d "$mirror/objects" ||
                 ! -f "$mirror/HEAD" || ! -f "$mirror/glaeda-verified" ||
@@ -230,7 +215,7 @@ jobs:
             fetched=""
             for wait in 0 5; do
               sleep "$wait"
-              if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 45 "${gh[@]}" fetch --no-tags --no-recurse-submodules \
+              if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 45 "${gh[@]}" fetch --no-tags --no-recurse-submodules \
                    --depth=1 --filter=blob:none origin "$SHA"; then
                 fetched=1
                 break
@@ -241,7 +226,7 @@ jobs:
             trap 'rm -f "$alternates"' EXIT
             printf '%s\n' "$(cd "$mirror/objects" && pwd -P)" > "$alternates"
             # Blobs in the mirror resolve locally; GitHub sends only the rest.
-            perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 100 "${gh[@]}" checkout -q --detach "$SHA"
+            perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 100 "${gh[@]}" checkout -q --detach "$SHA"
             needed=$(git ls-files -s -t | awk '$1 == "H" && $2 != "160000" { print $3 }' | sort -u)
             rm -f "$alternates"
             # Copy the checked-out blobs the mirror holds into this job's pack.
@@ -278,7 +263,7 @@ jobs:
           set -euo pipefail
           # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
           # command not found", so every fetch failed at once); perl's alarm bounds it.
-          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          command -v timeout >/dev/null || timeout() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
           src="$GITHUB_WORKSPACE/${{ steps.source.outputs.remote }}"
           cd "$src"
           git init -q .
@@ -291,7 +276,7 @@ jobs:
               echo "::warning::fetch of $SHA stalled or failed; asking again in $wait s"
               sleep "$wait"
             fi
-            if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
                  -c "http.https://github.com/.extraheader=$auth" \
                  fetch --no-tags --prune --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"; then
               fetched=1
@@ -345,11 +330,20 @@ jobs:
           print(f"App Store Connect Xcode: {pick}")
           subprocess.run([sys.argv[1]], env=dict(os.environ, CMUX_CI_XCODE_APP=pick), check=True)
 
+      # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
+      # /opt/homebrew. scripts/ci/fetch-xcodegen.sh (in ARCHIVE_PATHS) takes the fleet tools copy or this user's cached, sha256-checked
+      # download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's.
       - name: Tools (xcodegen, Rust)
+        working-directory: ${{ steps.kept.outputs.directory || steps.source.outputs.remote }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         run: |
           set -euo pipefail
           export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
-          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen="$(bash scripts/ci/fetch-xcodegen.sh "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+          dirname "$xcodegen" >> "$GITHUB_PATH"
           if ! command -v rustup >/dev/null; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           fi
@@ -360,7 +354,9 @@ jobs:
         id: stamp
         run: python3 scripts/ci/ios_internal_builder.py stamp --project-yml cmux-next-ios/project.yml
 
-      - name: Archive
+      # The name carries the receipt CI timing reads (warm, seeded or cold):
+      # seeded when Xcode's compilation cache is on (CMUX_MOBILE_COMPILATION_CACHE below), cold when it is off.
+      - name: Archive (${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && 'cold, no compilation cache' || 'seeded from the Xcode compilation cache' }})
         working-directory: ${{ steps.kept.outputs.directory || steps.source.outputs.remote }}
         # 6-8 min on Blacksmith (runs 45871646299, 45866160671); fleet Macs sat 66-70+ min here and held every
         # later dispatch. testflight-build.sh bounds its xcframework build at 20 min; this bounds the rest
@@ -372,6 +368,8 @@ jobs:
           CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
+          # No Sentry secret here: this job builds a dispatched sha's code on a shared Mac with no environment. The
+          # signer (upload, the release environment) stamps the DSN into the bundle and uploads the dSYMs.
         run: |
           set -euo pipefail
           root="$HOME/cmux-mobile-builds"
@@ -447,7 +445,7 @@ jobs:
   previous-build:
     name: Last build in App Store Connect (read only)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' && inputs.base == ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 10
     # Never fails the run: the trigger reads run conclusions as "uploaded or not".
     continue-on-error: true
@@ -462,9 +460,6 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
-
-      # A failure here only widens the note's range lookup to the run history;
-      # it must not fail the run (the trigger reads run conclusions).
       - name: Read the commit the newest processed build records
         id: asc
         continue-on-error: true
@@ -487,7 +482,7 @@ jobs:
     name: What to Test (no secrets)
     needs: previous-build
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Every step below has its own bound, together under this one. A job
     # timeout reads as `cancelled`, which continue-on-error does not cover: it
     # turned runs whose upload succeeded into cancelled runs (45580371273 and
@@ -513,8 +508,6 @@ jobs:
           # The work tree is the script only; the next step fetches the
           # history git log reads over base..sha.
           sparse-checkout: scripts/ci
-
-      # A failed note never stops the upload: the signer then sends the first line only.
       - name: Write the note
         timeout-minutes: 10
         continue-on-error: true
@@ -555,16 +548,17 @@ jobs:
           path: ${{ runner.temp }}/note-failed.txt
           retention-days: 3  # retention-class: report
 
-  # The signer starts with the run, not after the archive: its Blacksmith queue (0.4-2 min) and
-  # setup (checkout, Xcode, asc, key, certificate, profiles: ~35 s) overlap the archive build, and
-  # "Wait for the archive" returns once the archive job's hand-off step has uploaded it (runs
-  # 46232340084, 46233472511, 2026-11-29). Signing still happens only here, on the ephemeral
-  # signer with the release environment; the archive job still holds no secret.
+  # The signer starts once the archive job has handed off (needs: archive), not with the run. Started with the
+  # run, it held a paid Mac idle through the whole archive build: "Wait for the archive" took 528 s and 656 s
+  # (jobs 146323554333, 146342343518, 2026-12-07) against ~35 s of setup and a 0.4-2 min queue it overlapped.
+  # The wait step stays for the What to Test note's grace and returns at once on the archive. Signing still
+  # happens only here, on the ephemeral signer with the release environment; the archive job holds no secret.
   upload:
     name: Sign, validate, upload to cmux INTERNAL
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
+    needs: [archive]
+    if: ${{ !cancelled() && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
-    timeout-minutes: 120  # waits out the archive job (90) before its own 30
+    timeout-minutes: 35  # its own 30; it starts after the archive job
     environment: release
     permissions:
       contents: read
@@ -625,22 +619,35 @@ jobs:
         shell: python3 -I {0} ./scripts/select-ci-xcode.sh
         run: *store-xcode
 
+      # The pinned asc CLI for this runner user, never `brew install`: fleet Macs run CI as separate users, and a
+      # job's user may not own /opt/homebrew. The sha256-checked release binary, cached in the user's own Library.
       - name: Install asc
-        run: brew list asc >/dev/null 2>&1 || brew install asc
-
-      # Reads this run's artifact list every 5 s; returns when the archive artifact is finalized, fails on
-      # the archive job's failure marker. The note then gets 90 s. Before the key and the certificate, so
-      # the keychain's idle lock starts after the wait. A JavaScript step, so the wait has the job's
-      # runtime token (the artifact service download-artifact uses, outside the repository's shared REST
-      # budget; run 46284261962 lost 20 min to HTTP 403 job-list reads), and no REST read at all.
-      # github-script hands its environment to the child process only, never to $GITHUB_ENV, and no
-      # signing material exists yet.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_VERSION: 7.16.1
+          ASC_SHA256_ARM64: 2092ec94b3cd36fd9ac08713f8495be6ba8a5654b5308997767bb917d8537574
+          ASC_SHA256_AMD64: 4d8b7a60e028e7dce6b3ac35eecfb6e9650d3f813567613218ef035435853fb6
+        run: |
+          set -euo pipefail
+          arch=arm64; want="$ASC_SHA256_ARM64"
+          [[ "$(uname -m)" == arm64 ]] || { arch=amd64; want="$ASC_SHA256_AMD64"; }
+          dir="$HOME/Library/Caches/cmux-ci/asc/$ASC_VERSION-$arch"; bin="$dir/asc"
+          if [[ ! -x "$bin" || "$(shasum -a 256 "$bin" | awk '{ print $1 }')" != "$want" ]]; then
+            mkdir -p "$dir"; tmp="$(mktemp "$dir/asc.XXXXXX")"
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$tmp" \
+              "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/$ASC_VERSION/asc_${ASC_VERSION}_macOS_$arch"
+            got="$(shasum -a 256 "$tmp" | awk '{ print $1 }')"
+            [[ "$got" == "$want" ]] || { rm -f "$tmp"; echo "::error::asc $ASC_VERSION $arch has sha256 $got, expected $want"; exit 1; }
+            chmod 755 "$tmp"; mv -f "$tmp" "$bin"
+          fi
+          echo "$dir" >> "$GITHUB_PATH"
+          "$bin" --version
       - name: Wait for the archive
-        timeout-minutes: 90
+        timeout-minutes: 5  # the archive is already handed off: the note's 90 s grace and the list's lag
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '88'], {stdio: 'inherit'})
+            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '4'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`ios_internal_wait_handoff.py exited ${run.status ?? run.signal}`)
 
       - name: Download the archive
@@ -677,7 +684,7 @@ jobs:
           security create-keychain -p "$password" "$keychain"
           # Idle lock within the job timeout (75 min); signing ends long before it
           # (tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py).
-          security set-keychain-settings -lut 3600 "$keychain"
+          security set-keychain-settings -lut 2100 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           security import "$cert" -k "$keychain" -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
           rm -f "$cert"
@@ -723,6 +730,13 @@ jobs:
         id: upload
         env:
           CMUX_MOBILE_CI_ASC: "1"
+          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): testflight-build.sh --from-archive stamps the
+          # iPhone project's DSN into the unsigned bundle before it signs, and uploads the archive's dSYMs. Unset
+          # secrets are empty: the app then ships with Sentry off and no dSYMs are uploaded.
+          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
           # The profiles that list CI's certificate (paths from the step above;
           # the names are for the script's messages; verify/rich-push.md).
           CMUX_MOBILE_PROFILE_NAME: cmux Internal Distribution CI
@@ -810,6 +824,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
     uses: ./.github/workflows/ios-review-gate.yml
     with:
       ref: ${{ inputs.sha }}
@@ -834,7 +849,7 @@ jobs:
     name: Submission receipt (gate said YES)
     needs: [upload, review-gate]
     if: ${{ !cancelled() && needs.review-gate.result == 'success' && needs.review-gate.outputs.blocking == '0' && needs.review-gate.outputs.sha == inputs.sha }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read

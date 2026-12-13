@@ -42,7 +42,7 @@
   "appearance.glassTransparency": 0,
 
   // Bare chrome, one rail of icons, hairlines between sections.
-  "appearance.chromeStyle": "bare",
+  "appearance.chromeStyle": "flat",
   "appearance.sidebarSurface": "same",
   "appearance.surfaces.sidebar.color": "#131313",
   "appearance.surfaces.sidebar.opacity": 1,

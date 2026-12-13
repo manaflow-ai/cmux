@@ -884,6 +884,47 @@ pub(super) struct Server<B> {
     decks: std::cell::RefCell<Option<pptx_view::Decks>>,
 }
 
+/// Reads and answers newline-delimited JSON-RPC until either stream closes.
+fn run_stdio<S>(
+    mut input: impl BufRead,
+    output: &watch::Output,
+    mut state: S,
+    mut handle: impl FnMut(&mut S, &Value) -> Option<Value>,
+    mut after_message: impl FnMut(&mut S),
+) -> i32 {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match input.by_ref().take(MAX_MESSAGE_BYTES as u64 + 1).read_until(b'\n', &mut line) {
+            Ok(0) => return 0,
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("cmux mcp: cannot read stdin: {error}");
+                return 1;
+            }
+        }
+        if line.len() > MAX_MESSAGE_BYTES {
+            let response = error_response(Value::Null, -32600, "message exceeds 8 MiB");
+            let _ = output.send(&response);
+            return 1;
+        }
+        let text = line.trim_ascii();
+        if text.is_empty() {
+            continue;
+        }
+        let response = match serde_json::from_slice::<Value>(text) {
+            Ok(message) => handle(&mut state, &message),
+            Err(error) => Some(error_response(Value::Null, -32700, &format!("{error}"))),
+        };
+        if let Some(response) = response
+            && output.send(&response).is_err()
+        {
+            return 0;
+        }
+        after_message(&mut state);
+    }
+}
+
 impl<B: Backend> Server<B> {
     pub(super) fn new(backend: B, config: Option<PathBuf>) -> Self {
         Self {
@@ -917,45 +958,23 @@ impl<B: Backend> Server<B> {
         }
     }
 
-    /// Answers each line of `input` on `output` until stdin closes.
-    pub(super) fn run(&mut self, mut input: impl BufRead, output: &watch::Output) -> i32 {
+    /// Answers each line of input until stdin closes.
+    pub(super) fn run(&mut self, input: impl BufRead, output: &watch::Output) -> i32 {
         self.notes = Some(output.clone());
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            match input.by_ref().take(MAX_MESSAGE_BYTES as u64 + 1).read_until(b'\n', &mut line) {
-                Ok(0) => return 0,
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!("cmux mcp: cannot read stdin: {error}");
-                    return 1;
+        run_stdio(
+            input,
+            output,
+            self,
+            |server, message| server.handle(message),
+            |server| {
+                if server.initialized {
+                    output.set_ready();
                 }
-            }
-            if line.len() > MAX_MESSAGE_BYTES {
-                let response = error_response(Value::Null, -32600, "message exceeds 8 MiB");
-                let _ = output.send(&response);
-                return 1;
-            }
-            let text = line.trim_ascii();
-            if text.is_empty() {
-                continue;
-            }
-            let response = match serde_json::from_slice::<Value>(text) {
-                Ok(message) => self.handle(&message),
-                Err(error) => Some(error_response(Value::Null, -32700, &format!("{error}"))),
-            };
-            if let Some(response) = response
-                && output.send(&response).is_err()
-            {
-                return 0;
-            }
-            if self.initialized {
-                output.set_ready();
-            }
-            if self.exec_stale.is_some() {
-                self.check_exec_listing(output);
-            }
-        }
+                if server.exec_stale.is_some() {
+                    server.check_exec_listing(output);
+                }
+            },
+        )
     }
 
     /// One JSON-RPC message; `None` for a notification or a client response.
@@ -1781,6 +1800,10 @@ impl<B: Backend> Server<B> {
                     let rows =
                         self.cloud_machines().map(|machines| cloud_workspaces::rows(&machines));
                     let value = cloud_workspaces::append(value, rows.unwrap_or_default());
+                    let value = cloud_workspaces::filter_pinned(
+                        value,
+                        arguments.get("pinned").and_then(Value::as_bool),
+                    );
                     match page {
                         Some(page) => v2_tools::paginate(value, page),
                         None => value,
@@ -1925,10 +1948,13 @@ impl<B: Backend> Server<B> {
             ));
         }
         match found {
-            Ok(Some(machine)) => success(
-                v2_tools::paginate(Value::Array(cloud_workspaces::machine_rows(machine)), page),
-                false,
-            ),
+            Ok(Some(machine)) => {
+                let rows = cloud_workspaces::filter_pinned(
+                    Value::Array(cloud_workspaces::machine_rows(machine)),
+                    arguments.get("pinned").and_then(Value::as_bool),
+                );
+                success(v2_tools::paginate(rows, page), false)
+            }
             Ok(None) => tool_error(envelope(
                 json!({
                     "code": "selector.not_found",

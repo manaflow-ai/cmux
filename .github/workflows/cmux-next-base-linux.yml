@@ -37,31 +37,96 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: cmux-next-base-linux-${{ github.ref_name }}
-  cancel-in-progress: false
-
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
+# One push run at a time per branch; a newer push replaces the pending one, a started run always finishes
+# (cancel-in-progress false). Each run covers every commit since the last one it verified, and base-red-watch bisects
+# a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
+# the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
+# tests/test_ci_push_runs_coalesce.py.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-base-linux-run-push-{0}', github.ref) || format('cmux-next-base-linux-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-base-linux
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+  # One base-linux run per 30-minute feat-cmux-next window (base-coalesce.yml): the first push checks every
+  # landing since the last recorded green tip, while later pushes report skipped without taking a runner. A red
+  # window is retried by base-coalesce on a later push; vars.CMUX_NEXT_BASE_LINUX_COALESCE = '0' restores one run
+  # per push for a drill or recovery.
+  coalesce:
+    # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-next-base-linux
+      hold_minutes: 30
+      no_coalesce: ${{ format('{0}', vars.CMUX_NEXT_BASE_LINUX_COALESCE) == '0' }}
+
   linux:
-    # One leg per step-table job; each routes, retries and records its own tip, so a red leg never widens the other's
-    # route. The check names are what base_red_excuse.py's BASE_CHECK_FOR reads.
+    # One leg per step-table job, the linux job as four (`shard`, CI_RUN_SHARD: ci_steps.shard_of's split, alone
+    # steps balanced on their own); each routes, retries and records its own tip (`key`), so a red leg never widens
+    # another's route. The check names are what base_red_excuse.py's BASE_CHECK_FOR reads: 'base linux' is matched
+    # by its legs 'base linux (I/N)' (joined_legs).
+    # Why four (2026-12-06): the one linux leg ran its 23 `alone` steps one after another. Run 47712777649 (4e7b83a4)
+    # took 97 min: 7.4 min queued, then 15 min of parallel steps, 40 min of alone steps and 15 min re-running its
+    # reds; 5 runs took 1 to 3.5 h, so most merge-bases had no base run of their own. Leo: "the highest priority is
+    # just finishing up ci". Four legs split the alone steps' bounds 167/161/164/161 min (653 in one leg).
+    # Detector: tests/test_ci_step_table.py BaseLinuxShards.
     strategy:
       fail-fast: false
       matrix:
         include:
           - job: linux
-            name: base linux
+            shard: "1/4"
+            key: linux-1of4
+            name: base linux (1/4)
+            minutes: 330
+          - job: linux
+            shard: "2/4"
+            key: linux-2of4
+            name: base linux (2/4)
+            minutes: 330
+          - job: linux
+            shard: "3/4"
+            key: linux-3of4
+            name: base linux (3/4)
+            minutes: 330
+          - job: linux
+            shard: "4/4"
+            key: linux-4of4
+            name: base linux (4/4)
             minutes: 330
           - job: web-browser
+            shard: ""
+            key: web-browser
             name: base web-browser
             minutes: 85
     name: ${{ matrix.name }}
-    if: github.repository_owner == 'manaflow-ai'
+    needs: [ci-infra-overlay, coalesce]
+    # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them.
+    concurrency:
+      group: cmux-next-base-linux-${{ github.ref_name }}-${{ matrix.key }}
+      cancel-in-progress: false
+    if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && needs.coalesce.outputs.run != 'false' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
+    # The save step's R2 write keys are next-cache-writer's secrets (deployment branches: feat-cmux-next), so only a
+    # feat-cmux-next push enters it; a drill branch enters none and its save finds empty keys and saves nothing
+    # (tests/test_ci_pull_request_caches_are_read_only.py).
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && 'next-cache-writer' || '' }}
+    env:
+      # The bucket the save step below writes, at the job so the writer guard reads it; nothing else saves here.
+      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
     # web-browser: pr-pipeline.yml's bound for its job. linux: its 23 `alone` steps run one at a time and, with
     # CI_RUN_ALONE_ON_RED below, every one of them runs on a red base. At 85 min no linux leg finished after
     # cmux#64297 (11-28 10:05Z): run 46192610419 ended its non-alone steps at 36 min, spent 13 min on
@@ -82,6 +147,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.job == 'linux' && runner.environment == 'self-hosted'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "matrix.job == 'linux' && runner.environment == 'self-hosted'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # The pool admits a job on one job's need (17 GiB). The linux leg is not one job's: every step of the table
       # on a red base, cold cargo `gate` builds among them, for up to 80 minutes. Run 46206931100 (job
       # 141171770222, cmux-runner-pool-c1f-0313-2, 11-29 00:58Z) ran the VM's disk to zero: "No space left on
@@ -99,11 +178,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
           TABLE_JOB: ${{ matrix.job }}
+          TIP_KEY: ${{ matrix.key }}
         run: |
           recorded=""
-          if timeout 60 git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/cmux-ci/base-$TABLE_JOB-tip/$GITHUB_REF_NAME" 2>/dev/null; then
-            recorded="$(git show FETCH_HEAD:tip 2>/dev/null | head -c 40 || true)"
-          fi
+          # A shard leg's own tip first; before its first green run, the tip the whole job last passed at (every step
+          # of the job, so every step of the shard).
+          for ref in "base-$TIP_KEY-tip" "base-$TABLE_JOB-tip"; do
+            if timeout 60 git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/cmux-ci/$ref/$GITHUB_REF_NAME" 2>/dev/null; then
+              recorded="$(git show FETCH_HEAD:tip 2>/dev/null | head -c 40 || true)"
+              [[ "$recorded" =~ ^[0-9a-f]{40}$ ]] && break
+            fi
+          done
           if [[ "$recorded" =~ ^[0-9a-f]{40}$ ]]; then
             echo "The last green run recorded its tip: $recorded"
           else
@@ -150,6 +235,8 @@ jobs:
       - name: Run the routed ${{ matrix.job }} steps (ci/steps.toml)
         env:
           TABLE_JOB: ${{ matrix.job }}
+          # This leg's share of the job's steps (empty: all of them).
+          CI_RUN_SHARD: ${{ matrix.shard }}
           # The base has no re-run that fixes a red, so an `alone` step (ios-matrix-protocol and the other long
           # ones) runs here even after a blocking step failed. Without it, a base red since 11-26 14:51Z on
           # unrelated steps (vendored-agent-cursor first) skipped ios-matrix-protocol on every run, and the
@@ -160,6 +247,8 @@ jobs:
           # until a deadline: 55 minutes into this step for the first pass, 78 for the re-run (CI_ALONE_DEADLINE,
           # scripts/ci/ci_steps.py), which leaves the job's last minutes to the steps after it.
           CI_ALONE_TURN: ${{ github.run_number }}
+          # Set when the cmux-next-daemon-tests step built in this leg: the save step below reads it.
+          CMUX_TUI_TEST_TARGET_MARK: ${{ runner.temp }}/cmux-tui-test-target.mark
         run: |
           start="$(date +%s)"
           set +e
@@ -217,16 +306,16 @@ jobs:
         # path (run 46291399110, 11-29 18:57Z: "Starting download of artifact to: .../green", no base-green-JOB/
         # directory), so a name held only by the artifact's directory was lost and the green web-browser tip
         # went unrecorded as "No leg passed on this tip".
-        run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/green-tip-$TABLE_JOB"
+        run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/green-tip-$TIP_KEY"
         env:
-          TABLE_JOB: ${{ matrix.job }}
+          TIP_KEY: ${{ matrix.key }}
       - name: Upload the green marker
         if: success()
         timeout-minutes: 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: base-green-${{ matrix.job }}
-          path: ${{ runner.temp }}/green-tip-${{ matrix.job }}
+          name: base-green-${{ matrix.key }}
+          path: ${{ runner.temp }}/green-tip-${{ matrix.key }}
           retention-days: 1  # retention-class: handoff
           if-no-files-found: error
       - name: Name the merges since the last green tip
@@ -258,6 +347,32 @@ jobs:
               summary.write(text)
           print(text)
           PY
+      # The cmux_next_ daemon tests' cargo build, for the next base run (RFD 0208: wall time on the critical path).
+      # cmux-tui-test-target.sh keys a save by its build environment (host, C compiler, workspace path), and the
+      # bucket's only saver was cmux-tui-artifacts.yml's daemon job on another runner family, which skips most pushes.
+      # So no base leg ever hit: run 48256074300 (job 148138072070, 2026-12-09) logged "miss
+      # (cmux-next-daemon-tests-cargo-v1-0b00cb53d9b7b601-*): cold build" at "1 of 4 cores", compiled 767 crates for
+      # 50 min and was cut at the leg's deadline with no verdict, the longest stretch of a 72-minute run. This leg's
+      # save puts its own environment's build in the bucket (one save an hour), so the next run restores it and
+      # rebuilds only the changed crates; agent-pane-real-acpmux and the other steps that restore it hit too.
+      # Only this step holds the cache writer's keys, after the routed steps ended; a failed save never fails the leg.
+      - name: Save the cmux_next_ daemon tests' cargo build for the next base run
+        if: ${{ !cancelled() && matrix.job == 'linux' }}
+        continue-on-error: true
+        # The acpmux build cmux-tui-test-target.sh adds (9 min bound) and the upload (15 min bound).
+        timeout-minutes: 26
+        env:
+          CMUX_TUI_TEST_TARGET_MARK: ${{ runner.temp }}/cmux-tui-test-target.mark
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        run: |
+          if [[ ! -f "$CMUX_TUI_TEST_TARGET_MARK" ]]; then
+            echo "cmux-next-daemon-tests did not build in this leg; nothing to save"
+            exit 0
+          fi
+          scripts/ci/cmux-tui-test-target.sh save
 
   record:
     name: record the green tips
@@ -266,10 +381,17 @@ jobs:
     # verdicts and the next run routes as it did before this job existed. It reads which legs passed from the
     # base-green-JOB markers they upload (a matrix leg has no output of its own); a leg that failed or was cut
     # uploads none.
-    needs: linux
-    if: ${{ always() && github.repository_owner == 'manaflow-ai' }}
+    needs: [coalesce, linux]
+    if: ${{ always() && github.repository_owner == 'manaflow-ai' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false' }}
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Its own group, not the workflow's: a queued bookkeeping job on a starved label held the ref's group and every
+    # newer run waited behind it (2026-12-10: Cloud image roll, same shape). Same sha still records once at a time.
+    concurrency:
+      group: ${{ github.workflow }}-record-${{ github.sha }}
+      cancel-in-progress: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     # The markers' download takes seconds, its pushes up to 120 s each.
     timeout-minutes: 10
     permissions:

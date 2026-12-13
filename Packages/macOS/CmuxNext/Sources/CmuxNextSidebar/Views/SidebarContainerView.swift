@@ -454,12 +454,11 @@ public final class SidebarContainerView: NSView {
         guard targetWidth != target || targetCollapseMotion != collapseMotion else { return }
         targetWidth = target
         targetCollapseMotion = collapseMotion
+        let wasHidden = panel.isHidden
         if !hidden { SidebarHiddenState.apply(false, to: panel) }
-        // The slide-and-fade prototype starts an expansion transparent and
-        // lets the same timed transition reveal it. Slide keeps the current
-        // opaque panel behavior, including when a user switches variants
-        // while the sidebar is already visible.
-        if !hidden { panel.alphaValue = collapseMotion.fadesPanel ? 0 : 1 }
+        // Start transparent only when expanding from hidden; interrupting a collapse or resizing
+        // while visible keeps the panel's current alpha. Slide keeps the opaque panel behavior.
+        if !hidden, !collapseMotion.fadesPanel || wasHidden { panel.alphaValue = collapseMotion.fadesPanel ? 0 : 1 }
         animationGeneration += 1
         let generation = animationGeneration
         // With no animation at all (Reduce Motion, the gate off) the width lands

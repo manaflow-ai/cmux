@@ -30,6 +30,7 @@ env:
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
   CI_CACHE_R2_NAMESPACE: any
+  SEED_INTERVAL_MINUTES: "240"  # the fast verdict seed: one warm build at most this often
 
 # No workflow-wide concurrency group. One group per ref let a newer push replace a pending seed of a different key:
 # 44 of 100 seed runs were cancelled and only 84 of 658 FFI keys (13%) reached R2 over 7 days of feat-cmux-next
@@ -37,18 +38,27 @@ env:
 # the build jobs below take a group per FFI key, so only a duplicate of the same key waits (and then finds it saved).
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-link-ffi-cache-seed
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # Cheap on every push: a blobless sparse checkout, the key (git objects only) and a lookup. The FFI inputs changed
   # 5 times over 150 feat-cmux-next commits (2026-11-24), so almost every run ends here.
   key:
     name: CmuxMobileLinkFFI.xcframework key
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
-    runs-on: cmux-linux
+    # No secret, no write permission, no environment: a small key job: it reads Namespace first, then Blacksmith.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
       inputs: ${{ steps.key.outputs.inputs }}
       key: ${{ steps.key.outputs.key }}
       hit: ${{ steps.lookup.outputs.cache-hit }}
       r2_hit: ${{ steps.r2-lookup.outputs.hit }}
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -56,6 +66,12 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Key
         id: key
         run: |
@@ -101,7 +117,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-fleet-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: cmux-linux
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40  # the reader waits up to 600 s queued plus 1500 s running
     permissions:
       contents: read
@@ -126,6 +142,13 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.recheck.outputs.cache-hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build CmuxMobileLinkFFI.xcframework on the build fleet
         id: build
         if: steps.recheck.outputs.cache-hit != 'true'
@@ -162,7 +185,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-mac-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: ${{ vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-size-6c","cmux-mem-16g","cmux-warm-ios-ffi"]', github.run_id, github.run_attempt)) }}
     # 60: a Mac with no warm cargo target compiles all three targets cold, about 16 min each (job
     # 141272505230 was cancelled at 45 min mid host build). The build below keeps a warm target on the
     # host, so only the first seed on a host pays that.
@@ -175,6 +198,12 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Key
         id: key
         env:
@@ -242,6 +271,22 @@ jobs:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.key.outputs.key }}
 
+      # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
+      # controller prefers the Mac whose kept ios-ffi tree is nearest the next job's commit (12 s at most).
+      - name: Mark the warm ios-ffi tree
+        if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        env:
+          WARM_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          dir="${CMUX_CI_WARM_DIR:-/Users/Shared/cmux-ci/warm}"
+          mkdir -p "$dir"
+          tmp="$(mktemp "$dir/.ios-ffi.XXXXXX")"
+          printf '{"commit": "%s", "at": %s}\n' "$WARM_COMMIT" "$(date +%s)" > "$tmp"
+          chmod 644 "$tmp"
+          mv -f "$tmp" "$dir/ios-ffi.json"
+
   # The same entry in R2, for the Blacksmith Macs. Their actions/cache reads a store of its own, not the one this
   # workflow's cmux-linux jobs write: the key job above hit e141ff51 at 21:21Z (run 46069736597) while every hosted
   # ios fast verdict missed it (jobs 140732828652 at 20:52Z, 140739674555 at 21:13Z) and built the FFI itself, 381 s
@@ -255,7 +300,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-r2-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: cmux-linux
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     steps:
@@ -273,6 +318,13 @@ jobs:
           enableCrossOsArchive: true
           key: ${{ needs.key.outputs.key }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.restore.outputs.cache-hit == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Save CmuxMobileLinkFFI.xcframework to R2
         if: steps.restore.outputs.cache-hit == 'true'
         # A failed copy is only a miss for the readers, which build as before.
@@ -283,3 +335,239 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
           KEY: ${{ needs.key.outputs.key }}
         run: bash scripts/ci/r2-cache.sh save cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework "$KEY"
+
+  # The iOS fast verdict's warm DerivedData seed, folded in from ios-fast-verdict-seed.yml (ci-v2 row 3: one
+  # workflow per job family). It waits for the copy job so the Mac takes the exact FFI it prepared; a dispatch
+  # of this workflow also seeds when one is due.
+  # Seeds the R2 entry pr-pipeline.yml's `ios fast verdict` restores when it lands on a hosted Mac (the picker's
+  # fallback when every owned simulator Mac is busy). Owned Macs keep their DerivedData in their own slot
+  # (CMUX_DERIVED_DATA_SLOT) and never read it.
+  #
+  # Why: with the FFI cached (ios-link-ffi-cache-seed.yml), a hosted verdict still built the kit (144 s) and the app
+  # (215 s) from empty DerivedData (cmux#61812, 2026-11-27, blacksmith-6vcpu-macos-26). A seed is one run of exactly
+  # that build (scripts/ci/ios_fast_verdict.sh, kit build-for-testing plus the app), on the pool the verdict overflows
+  # to, at its workspace path (DerivedData records absolute paths), plus the input-time manifest the verdict replays
+  # (scripts/ci/e2e_warm_derived_data.py), so a pull request rebuilds only the files that differ from the seed.
+  #
+  # Same rules as cmux-next-fast-tier-seed.yml: NEXT's bucket and writer environment (next-cache-writer, feat-cmux-next
+  # only), pull requests read the public URL and hold no credential (tests/test_ci_pull_request_caches_are_read_only.py),
+  # a seed is due when the newest is older than SEED_INTERVAL_MINUTES or the package graph changed
+  # (scripts/ci/ios_fast_dd_key.py due), and a failed seed is only a miss for the reader.
+  seed-due:
+    needs: [key, r2]
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'workflow_dispatch' || needs.key.outputs.key != '') }}
+    name: Is an iOS fast verdict seed due
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 35 || 5 }}
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.due.outputs.due == 'true' && steps.ffi.outputs.ready == 'true' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci/ios_fast_dd_key.py
+            scripts/ci/ios_link_ffi_key.py
+            .gitmodules
+          sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # The newest seed of any Xcode or path, from its public pointer; no credential.
+      - name: Check the newest seed's age and package graph
+        id: due
+        run: |
+          set -euo pipefail
+          newest="$(curl -fsS --max-time 30 "$CI_CACHE_R2_PUBLIC_URL/v1/macOS-ARM64/latest/ios-fast-verdict-" 2>/dev/null | head -c 512 | tr -d '[:space:]')" || newest=""
+          echo "newest seed: ${newest:-none}"
+          python3 -I scripts/ci/ios_fast_dd_key.py due --newest "$newest" --minutes "$SEED_INTERVAL_MINUTES" | tee -a "$GITHUB_OUTPUT"
+
+      # On a push, the FFI workflow calls this after its R2 copy job finishes. Check the exact object because a
+      # failed copy can leave it absent. A manual dispatch can still wait for a copy running in another workflow.
+      - name: Check for this commit's CmuxMobileLinkFFI.xcframework in R2
+        id: ffi
+        if: ${{ steps.due.outputs.due == 'true' }}
+        env:
+          FFI_WAIT_MINUTES: ${{ github.event_name == 'workflow_dispatch' && (vars.IOS_FAST_SEED_FFI_WAIT_MINUTES || '25') || '0' }}
+        run: |
+          set -uo pipefail
+          if ! inputs="$(python3 scripts/ci/ios_link_ffi_key.py)" || [[ -z "$inputs" ]]; then
+            echo "::notice title=iOS fast verdict seed::FFI key unreadable; no seed this run"
+            exit 0
+          fi
+          key="cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"
+          wait="$FFI_WAIT_MINUTES"
+          [[ "$wait" =~ ^[0-9]+$ ]] || wait=25
+          deadline=$(( $(date -u +%s) + wait * 60 ))
+          while :; do
+            for ext in tar.zst tar.gz; do
+              if curl --fail --silent --head --max-time 20 -o /dev/null "${CI_CACHE_R2_PUBLIC_URL%/}/v1/any/objects/${key}.${ext}"; then
+                echo "R2 has ${key}.${ext}"
+                echo "ready=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+            if (( wait == 0 || $(date -u +%s) >= deadline )); then
+              echo "::notice title=iOS fast verdict seed::no ${key} in R2; no seed this run"
+              exit 0
+            fi
+            sleep 20
+          done
+
+  seed:
+    needs: [key, seed-due]
+    if: ${{ !cancelled() && needs.seed-due.result == 'success' && needs.seed-due.outputs.due == 'true' }}
+    name: Seed the iOS fast verdict's DerivedData
+    # One seed at a time; a running seed finishes, a newer push replaces only the pending one.
+    concurrency:
+      group: ios-fast-verdict-seed-${{ github.ref }}
+      cancel-in-progress: false
+    # The pool pr-pipeline.yml's ios-fast-runner falls back to, so the workspace path matches.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    timeout-minutes: 40
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      # The same checkout as pr-pipeline.yml's ios-fast job on this pool: without cmux-next-ios/verify/ media, so the
+      # directory listings the seed records (e2e_warm_derived_data.py) match the verdict's. Same flag.
+      - name: Checkout (hosted Mac, without verify/ media)
+        if: ${{ format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted') }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
+            /cmux-next-ios/verify/agent-cli-hybrid/
+          sparse-checkout-cone-mode: false
+      - name: Checkout
+        if: ${{ !(format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted')) }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Key
+        id: key
+        run: |
+          set -euo pipefail
+          echo "DD_ROOT=$RUNNER_TEMP/ios-fast-dd" >> "$GITHUB_ENV"
+          python3 -I scripts/ci/ios_fast_dd_key.py --workspace "$GITHUB_WORKSPACE" | tee -a "$GITHUB_OUTPUT"
+          inputs="$(python3 scripts/ci/ios_link_ffi_key.py)"
+          echo "ffi=${inputs}" >> "$GITHUB_OUTPUT"
+          echo "fleet_key=cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}" >> "$GITHUB_OUTPUT"
+
+      # The verdict's FFI is the fleet entry; the seed builds against the same one, so a reader's restored copy is
+      # the seed's byte for byte. It is restored the way the verdict restores it (pr-pipeline.yml's
+      # xcf-fleet-restore, then xcf-r2-restore): this job runs on a Blacksmith Mac, whose actions/cache reads a
+      # store of its own that the FFI seed's cmux-linux save never reaches, so the GitHub-store restore alone
+      # missed on every seed (21 of 21 failed at it, 2026-11-28; run 46139239654). A miss in both is no seed: it
+      # would link a framework no reader has.
+      - name: Restore the fleet-built CmuxMobileLinkFFI.xcframework
+        id: xcf-fleet-restore
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
+          enableCrossOsArchive: true
+          key: ${{ steps.key.outputs.fleet_key }}
+
+      - name: Restore the fleet-built CmuxMobileLinkFFI.xcframework from R2
+        id: xcf-r2-restore
+        if: ${{ steps.xcf-fleet-restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_NAMESPACE: any
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
+          key: ${{ steps.key.outputs.fleet_key }}
+
+      - name: Require the verdict's CmuxMobileLinkFFI.xcframework
+        env:
+          FLEET_HIT: ${{ steps.xcf-fleet-restore.outputs.cache-hit }}
+          R2_HIT: ${{ steps.xcf-r2-restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [[ "$FLEET_HIT" != true && "$R2_HIT" != true ]]; then
+            echo "::error::no fleet-built CmuxMobileLinkFFI.xcframework for ${{ steps.key.outputs.fleet_key }} in the GitHub store or R2; a seed built without it would link a framework no reader has"
+            exit 1
+          fi
+          echo "CmuxMobileLinkFFI.xcframework: fleet=${FLEET_HIT:-false} r2=${R2_HIT:-false}"
+
+      # The reader's "Mark the restored CmuxMobileLinkFFI.xcframework as this job's copy", at the time it sets.
+      - name: Mark the restored CmuxMobileLinkFFI.xcframework as this job's copy
+        env:
+          FFI_KEY: ${{ steps.key.outputs.ffi }}
+        run: |
+          set -euo pipefail
+          frameworks=cmux-next-ios/CmuxMobileKit/Frameworks
+          find "$frameworks/CmuxMobileLinkFFI.xcframework" -exec touch -h -t 202601010000 {} +
+          mtime="$(python3 -I -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$frameworks/CmuxMobileLinkFFI.xcframework/Info.plist")"
+          printf '%s %s\n' "$FFI_KEY" "$mtime" > "$frameworks/.ios-fast-verdict-ffi"
+
+      # Before the build: the times the products are built from. The reader replays them onto every file whose
+      # content is unchanged.
+      - name: Record the build's input times
+        run: |
+          set -euo pipefail
+          mkdir -p "$DD_ROOT"
+          python3 -I scripts/ci/e2e_warm_derived_data.py record "$PWD" "$DD_ROOT/input-mtimes.json"
+
+      - name: Build the kit and the app as the verdict does
+        id: built
+        env:
+          PLAN: '{"tests":[],"build":true,"app":true}'
+          FFI_KEY: ${{ steps.key.outputs.ffi }}
+        run: |
+          set -euo pipefail
+          CMUX_IOS_FAST_DD_ROOT="$DD_ROOT" bash scripts/ci/ios_fast_verdict.sh
+          printf '%s\n' "$FFI_KEY" > "$DD_ROOT/link-ffi.key"
+          du -sh "$DD_ROOT/kit" "$DD_ROOT/app" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the seed
+        if: ${{ steps.built.outcome == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' }}
+        uses: ./.github/actions/cache-save
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        with:
+          backend: r2
+          path: ${{ env.DD_ROOT }}
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Prune seeds older than a day
+        if: ${{ success() }}
+        continue-on-error: true
+        # Bounded: the prune is best effort (storage-maintenance.yml prunes the bucket daily too), and unbounded it
+        # ran 7.5 min without a line until the job's 30 min limit cancelled seed run 46139555693 after its saves.
+        timeout-minutes: 4
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: python3 -I scripts/ci/r2_cache_prune.py --endpoint-url "$CI_CACHE_R2_ENDPOINT" --bucket "$CI_CACHE_R2_BUCKET" --delete

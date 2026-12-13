@@ -1,40 +1,14 @@
-/// The Cloud toggle (#26062) in cmux.json: where a person's new workspace runs, and what it starts with.
-///
-/// ```jsonc
-/// "cloud": { "newWorkspacesInCloud": true, "newWorkspaceFolder": "inherit" }
-/// ```
-///
-/// `newWorkspacesInCloud` (off by default): on, a person's New Workspace (Cmd-N, the sidebar's +)
-/// gets its own new Cloud machine instead of a workspace on this Mac. `newWorkspaceFolder`:
-/// `inherit` (default) copies the folder the person works in (its git working copy) to that machine
-/// and opens the workspace there; `empty` starts in the machine's empty work folder. Both are
-/// listed in Settings > Machines and in the palette's Toggle Setting.
+/// Cloud settings in cmux.json: GitHub auth mode and default machine size.
 public nonisolated struct CloudNewWorkspaceSetting: Sendable {
     public init() {}
 
-    /// Whether a person's new workspace goes to a new Cloud machine; a missing or non-boolean value is off.
-    public func inCloud(in root: JSONValue) -> Bool {
-        root.value(at: Self.inCloudPath)?.boolValue ?? Self.inCloudDefault
-    }
-
-    /// Whether AutoCloud is on (`cloud.autoCloud`, Settings > Machines); a missing or non-boolean value is off.
-    public func autoCloud(in root: JSONValue) -> Bool {
-        root.value(at: Self.autoCloudPath)?.boolValue ?? Self.autoCloudDefault
-    }
-
-    /// Whether a Cloud chat saves a whole-machine checkpoint between turns (`cloud.turnCheckpoints`);
-    /// a missing or non-boolean value is off.
-    public func turnCheckpoints(in root: JSONValue) -> Bool {
-        root.value(at: Self.turnCheckpointsPath)?.boolValue ?? Self.turnCheckpointsDefault
-    }
-
-    /// Whether a Cloud start carries this Mac's GitHub CLI login to the person's own machine: on unless the person's
-    /// file turns it off, or an administrator's policy does (cmux#66109: the person's own login is how a Cloud machine's
-    /// git pushes and gh opens pull requests; the cmux GitHub App stays the fallback). Only the person's file can turn
-    /// it on: a policy's `true` never reaches `effective` (cmux-config `limit_github_login_policy`).
+    /// Whether a Cloud start carries this Mac's GitHub CLI (`gh`) login to the person's own machine: off by default
+    /// (opt-in), so only an explicit `true` in the person's own settings file (not overridden to `false` by an
+    /// administrator's policy) enables it. The cmux GitHub App is always tried first, and a policy's `true` never
+    /// reaches `effective` (cmux-config `limit_github_login_policy`).
     public func useMyGitHubLogin(personal: JSONValue, effective: JSONValue) -> Bool {
-        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
-            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue == true
+            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue == true
     }
 
     @MainActor public static func useMyGitHubLogin(_ settings: SettingsController?) -> Bool {
@@ -42,9 +16,9 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return Self().useMyGitHubLogin(personal: settings.fileRoot, effective: settings.snapshot.root)
     }
 
-    /// Whether an administrator's policy, not the person, turned Use my GitHub login off: the person's file leaves it
-    /// on and `effective` says off. RFD 0241 tells the two apart (`policy_off` versus `off`): both remove a carried
-    /// login, and Settings names which one did.
+    /// Whether an administrator's policy, not the person, turned Use my GitHub login off: the person's file did not
+    /// explicitly set it to `false` and `effective` says `false`. RFD 0241 tells the two apart (`policy_off` versus
+    /// `off`): both remove a carried login, and Settings names which one did.
     public func useMyGitHubLoginPolicyOff(personal: JSONValue, effective: JSONValue) -> Bool {
         personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
             && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue == false
@@ -55,21 +29,13 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return Self().useMyGitHubLoginPolicyOff(personal: settings.fileRoot, effective: settings.snapshot.root)
     }
 
-    /// Whether a running Cloud chat takes Mac folders live (`cloud.addFolderLive`): Sources' Add
-    /// Folder and an agent's access-request cards in every Cloud chat. A missing or non-boolean
-    /// value is on (Leo, 2026-11-25: "it doesnt work if it's not \"on by default\"").
-    public func addFolderLive(in root: JSONValue) -> Bool {
-        root.value(at: Self.addFolderLivePath)?.boolValue ?? Self.addFolderLiveDefault
+    /// How the person chose to authenticate GitHub on Cloud machines (`cloud.githubAuthMode`);
+    /// a missing or unknown value is `.unset`.
+    public func githubAuthMode(in root: JSONValue) -> CloudGitHubAuthMode {
+        root.value(at: Self.githubAuthModePath)?.stringValue.flatMap(CloudGitHubAuthMode.init(rawValue:)) ?? Self.githubAuthModeDefault
     }
 
-    /// The Cloud environment a new Cloud chat starts from (`cloud.defaultImage`, Settings > Cloud >
-    /// Default Image): `auto` or an environment id; a missing, empty or non-string value is `auto`.
-    public func defaultImage(in root: JSONValue) -> String {
-        guard let image = root.value(at: Self.defaultImagePath)?.stringValue, !image.isEmpty else { return Self.defaultImageDefault }
-        return image
-    }
-
-    /// The default size for new Cloud machines and pre-warmed spares (`cloud.defaultMachineSize`,
+    /// The default size for new Cloud machines (`cloud.defaultMachineSize`,
     /// Settings > Cloud > Default Machine Size); a missing or unknown value is `auto`.
     public func defaultMachineSize(in root: JSONValue) -> CloudDefaultMachineSize {
         root.value(at: Self.defaultMachineSizePath)?.stringValue.flatMap(CloudDefaultMachineSize.init(rawValue:)) ?? Self.defaultMachineSizeDefault
@@ -95,10 +61,5 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
     /// The concrete shape for a raw size string (`sm`, `md`, `lg`, `xl`, `2xl`), or nil for `auto` or unknown.
     public static func machineShape(rawSize: String) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
         CloudDefaultMachineSize(rawValue: rawSize).flatMap(machineShape(for:))
-    }
-
-    /// What a new Cloud workspace starts with; a missing or unknown value inherits.
-    public func folder(in root: JSONValue) -> CloudWorkspaceFolder {
-        root.value(at: Self.folderPath)?.stringValue.flatMap(CloudWorkspaceFolder.init(rawValue:)) ?? Self.folderDefault
     }
 }
