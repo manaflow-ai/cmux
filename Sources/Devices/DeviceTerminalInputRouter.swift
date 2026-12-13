@@ -29,10 +29,12 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
     private var pending = Data()
     private var draining = false
     private var drainTask: Task<Void, Never>?
+    private var drainGeneration: UInt64 = 0
     private var invalidated = false
     private var enabled = true
     private var replyFilter = TerminalMirrorReplyFilter()
     private var replyFlushTask: Task<Void, Never>?
+    private var replyFlushGeneration: UInt64 = 0
     private let pendingByteLimit = 256 * 1024
     private static let replyFlushDelay: Duration = .milliseconds(25)
     private let send: @Sendable (Data) async throws -> Void
@@ -67,9 +69,13 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
             if !enabled {
                 pending.removeAll()
                 replyFilter.discard()
+                replyFlushGeneration &+= 1
                 replyFlushTask?.cancel()
                 replyFlushTask = nil
+                drainGeneration &+= 1
                 drainTask?.cancel()
+                drainTask = nil
+                draining = false
             }
         }
     }
@@ -79,10 +85,13 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
             invalidated = true
             pending.removeAll()
             replyFilter.discard()
+            replyFlushGeneration &+= 1
             replyFlushTask?.cancel()
             replyFlushTask = nil
+            drainGeneration &+= 1
             drainTask?.cancel()
             drainTask = nil
+            draining = false
         }
     }
 
@@ -95,12 +104,15 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
         pending.append(data)
         guard !draining else { return }
         draining = true
-        drainTask = Task { await self.drain() }
+        let generation = drainGeneration
+        drainTask = Task { await self.drain(generation: generation) }
     }
 
     private func scheduleReplyFilterFlush() {
         replyFlushTask?.cancel()
-        guard replyFilter.hasPendingInput else {
+        replyFlushGeneration &+= 1
+        let generation = replyFlushGeneration
+        guard replyFilter.hasStandaloneEscape else {
             replyFlushTask = nil
             return
         }
@@ -111,15 +123,16 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
                 return
             }
             queue.async { [self] in
-                guard !invalidated, enabled else { return }
+                guard generation == replyFlushGeneration, !invalidated, enabled else { return }
                 replyFlushTask = nil
                 enqueuePending(replyFilter.flush())
             }
         }
     }
 
-    private func takePending() -> Data? {
+    private func takePending(generation: UInt64) -> Data? {
         queue.sync {
+            guard generation == drainGeneration else { return nil }
             guard !invalidated, enabled, !pending.isEmpty else {
                 draining = false
                 drainTask = nil
@@ -131,14 +144,15 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
         }
     }
 
-    private func drain() async {
-        while let batch = takePending() {
+    private func drain(generation: UInt64) async {
+        while let batch = takePending(generation: generation) {
             do {
                 try Task.checkCancellation()
                 try await send(batch)
             } catch {
                 if !Task.isCancelled { onFailure(error) }
                 queue.sync {
+                    guard generation == drainGeneration else { return }
                     pending.removeAll()
                     draining = false
                     drainTask = nil

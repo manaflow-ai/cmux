@@ -530,6 +530,53 @@ struct DeviceTerminalMirrorTests {
         #expect(try await received.next() == Data([0x1B]))
     }
 
+    @Test("Input router does not flush split mirror replies as typed input")
+    func inputRouterPreservesSplitMirrorRepliesAcrossCallbackGaps() async throws {
+        let recorder = DeviceInputBatchRecorder()
+        let router = DeviceTerminalInputRouter(send: { data in
+            await recorder.append(data)
+        }, onFailure: { error in
+            Issue.record("Split mirror reply failed to filter: \(error)")
+        })
+        defer { router.invalidate() }
+
+        router.enqueue(.bytes(Data("\u{1B}]10;rgb:ffff/ffff".utf8)))
+        try await Task.sleep(for: .milliseconds(60))
+        router.enqueue(.bytes(Data("/ffff\u{07}".utf8)))
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await recorder.batches.isEmpty)
+    }
+
+    @Test("Re-enabling an input router starts a fresh drain")
+    func reenableStartsFreshDrainAfterCancellation() async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let recorder = DeviceInputBatchRecorder()
+        let router = DeviceTerminalInputRouter(send: { data in
+            await recorder.append(data)
+            if data == Data("first".utf8) {
+                started.continuation.yield(())
+                try await Task.sleep(for: .seconds(300))
+            }
+        }, onFailure: { error in
+            Issue.record("Cancelled reconnect send failed: \(error)")
+        })
+        defer {
+            router.invalidate()
+            started.continuation.finish()
+        }
+
+        router.enqueue(.bytes(Data("first".utf8)))
+        var startedIterator = started.stream.makeAsyncIterator()
+        try #require(await startedIterator.next() != nil)
+        router.enqueue(.bytes(Data("stale".utf8)))
+        router.setEnabled(false)
+        router.setEnabled(true)
+        router.enqueue(.bytes(Data("new".utf8)))
+
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await recorder.batches == [Data("first".utf8), Data("new".utf8)])
+    }
+
     @Test("Host diagnostics never appear in a device error's user-facing description")
     func hostDiagnosticsStayPrivate() {
         let diagnostic = "mobile.terminal.create secret-account@internal.invalid"
@@ -583,4 +630,12 @@ struct DeviceTerminalMirrorTests {
         }
     }
 
+}
+
+private actor DeviceInputBatchRecorder {
+    private(set) var batches: [Data] = []
+
+    func append(_ data: Data) {
+        batches.append(data)
+    }
 }
