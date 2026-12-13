@@ -1216,10 +1216,12 @@ fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
     rows
 }
 
-/// The CLIs' own sign-ins Models lists (Antigravity, Gemini CLI, Grok Build, Cursor), for the route
-/// list's `builtins`, so the model picker names each as Settings does: its family, then its email.
+/// The CLIs' own sign-ins (Antigravity, Gemini CLI, Grok Build, Cursor), for the route list's
+/// `builtins`, so the model picker names each by its family, then its email. Every one of them:
+/// the picker lists each CLI by itself, so Gemini CLI keeps its email beside Antigravity's
+/// (Models shows the two as one Google sign-in, [`superseded_gemini`]; the picker does not).
 pub(super) fn native_builtins(config: &config::Config) -> Vec<(String, Option<String>)> {
-    superseded_gemini(
+    builtin_logins(
         NATIVE_SIGN_INS
             .into_iter()
             .filter_map(|(agent, id, label)| {
@@ -1228,9 +1230,11 @@ pub(super) fn native_builtins(config: &config::Config) -> Vec<(String, Option<St
             })
             .collect(),
     )
-    .into_iter()
-    .filter_map(|row| Some((row.families.into_iter().next()?, row.email)))
-    .collect()
+}
+
+/// Each native row's family and email, for [`native_builtins`].
+fn builtin_logins(rows: Vec<Connection>) -> Vec<(String, Option<String>)> {
+    rows.into_iter().filter_map(|row| Some((row.families.into_iter().next()?, row.email))).collect()
 }
 
 async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {

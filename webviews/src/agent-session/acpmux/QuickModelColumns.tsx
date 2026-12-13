@@ -22,7 +22,7 @@ import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
 import { AddAccountPanel } from "./AddAccountDialog";
-import { signsInInPlace } from "./localAccountSignIn";
+import { signsInInPlace, signsInOwnLogin } from "./localAccountSignIn";
 import {
   builtinConnectionIdForFamily,
   defaultAccountLabel,
@@ -1934,9 +1934,14 @@ function Columns({
         : !notConnected && shortAccountBrand
           ? `Add another ${shortAccountBrand} account`
           : t("picker.addAccount");
-  // Claude and Codex support in-place sign-in right inside the model picker: never steal focus
+  // Claude, Codex and Antigravity sign in in place right inside the model picker: never steal focus
   // to a terminal tab when in-place accountSignIn is available and no session auth banner owns recovery.
-  const inPlaceAdd = canAdd && !!accountSignIn && !!addFamily && signsInInPlace(addFamily) && !ownerAuthNote;
+  const inPlaceAdd =
+    canAdd &&
+    !!accountSignIn &&
+    !!addFamily &&
+    (signsInInPlace(addFamily) || signsInOwnLogin(addFamily)) &&
+    !ownerAuthNote;
   const canSignIn = signedOut && !inPlaceAdd && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
   const offerSettingsSignIn = notConnected && !canSignIn && !hasAuthLogin && !ownerAuthNote && canAdd;

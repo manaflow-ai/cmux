@@ -25,10 +25,22 @@ export function signsInInPlace(family: string): family is InPlaceFamily {
   return (IN_PLACE_FAMILIES as readonly string[]).includes(family);
 }
 
+/// The families with one login of their own that the daemon signs in too (account_sign_in.rs
+/// `one_login`): the provider's page in the default browser and its code in the card, no new
+/// account and no name. The dialog offers this way for exactly these families, so the transport
+/// and the dialog read one list: a family here that the start refused failed at once, with no
+/// daemon call ("The sign-in didn't finish.").
+export const OWN_LOGIN_FAMILIES = ["antigravity"] as const;
+export type OwnLoginFamily = (typeof OWN_LOGIN_FAMILIES)[number];
+
+export function signsInOwnLogin(family: string): family is OwnLoginFamily {
+  return (OWN_LOGIN_FAMILIES as readonly string[]).includes(family);
+}
+
 /// The acpmux calls the transport makes (AcpmuxDirectClient's, with no chat named: an account here is
 /// this Mac's, whatever chat the menu opened from).
 export type LocalSignInClient = {
-  accountSignInStart(family: InPlaceFamily, sessionId?: string, name?: string): Promise<unknown>;
+  accountSignInStart(family: InPlaceFamily | OwnLoginFamily, sessionId?: string, name?: string): Promise<unknown>;
   accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown>;
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown>;
 };
@@ -71,9 +83,11 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
       switch (params.action) {
         case ACCOUNT_ACTIONS.start: {
           const family = params.family;
-          if (!family || !signsInInPlace(family) || params.account)
-            return { ok: false, error: { reason: "unsupported" } };
-          const step = await call((live) => live.accountSignInStart(family, undefined, params.name));
+          if (!family || params.account) return { ok: false, error: { reason: "unsupported" } };
+          // A one-login family adds no account, so its start carries no name.
+          const own = signsInOwnLogin(family);
+          if (!own && !signsInInPlace(family)) return { ok: false, error: { reason: "unsupported" } };
+          const step = await call((live) => live.accountSignInStart(family, undefined, own ? undefined : params.name));
           if (step.ok === false) return step;
           // An older daemon: no sign-in, so the dialog adds the route as it did before.
           if (step.ok === "missing") return { ok: true, value: {} };

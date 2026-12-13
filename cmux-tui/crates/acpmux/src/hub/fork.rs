@@ -115,7 +115,7 @@ impl Hub {
 
     /// Whether the session runs Claude Code, and its profile env plus its
     /// preset's (`agent_tools::left_out`, where Claude keeps its store).
-    pub(super) async fn harness_env(
+    pub(crate) async fn harness_env(
         &self,
         meta: &SessionMeta,
     ) -> (bool, std::collections::BTreeMap<String, String>) {
