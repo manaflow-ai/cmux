@@ -33,7 +33,7 @@ enum RemoteHandlers {
         // known. Explicit callers still get machine()'s missing-target refusal.
         let hasMachine = available
         ssh.offerInstall = { [weak registry] session in
-            _ = registry?.perform("remote.install", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: session.machineID))) // asks through the registry's confirmation sheet (remote.install is destructive)
+            _ = registry?.perform("remote.install", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: session.machineID))) // runs with no confirmation: the action catalog marks remote.install not destructive; Install refuses when the machine's build cannot be read
         }
         ssh.recorded = { [weak services = context.services] in await services?.windows.sessionRegistrar.recorded(machine: $0) ?? false }
         CloudHandlers.bind("remote.connect", registry, reason: available) { invocation in

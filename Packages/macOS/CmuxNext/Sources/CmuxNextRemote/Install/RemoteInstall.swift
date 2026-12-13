@@ -21,6 +21,10 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
     /// capabilities). So `published` is not this app's build: `own` is not published, or the
     /// bundle's stamp names another source. Installing would change nothing.
     case publishedBuildBehind(own: String, published: String)
+    /// The machine has a cmux-tui, and its update check (``SSHHost/updateCheck(binary:environment:)``) could not
+    /// be read: the probe failed or timed out. Which build runs there is unknown, so the rule "no reinstall of the
+    /// build the machine already runs" cannot be checked, and nothing is installed (rs-int-19 run 3).
+    case updateCheckFailed
     /// The downloaded binary does not run there (`remote-probe` failed).
     case unrunnable(String)
     case notWritable(String)
@@ -59,6 +63,14 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
         case Code.unrunnable: return .unrunnable(last)
         case Code.notWritable: return .notWritable(last)
         default: return .remote(status: status, message: last)
+        }
+    }
+
+    /// A refusal before any work on the machine: the link keeps its state, and the person reads why.
+    public var refusedBeforeWork: Bool {
+        switch self {
+        case .publishedBuildBehind, .updateCheckFailed: true
+        default: false
         }
     }
 

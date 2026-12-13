@@ -97,7 +97,7 @@ enum RemoteStrings {
             return String(format: String(localized: "remote.install.publishedBuildBehind",
                                          defaultValue: "The machine already runs cmux-tui %1$@, the published build this app installs, and it lacks features this app needs. This app's own cmux-tui (commit %2$@) is not published, so nothing was installed. Use a build whose cmux-tui is published.",
                                          table: "Remote", bundle: .module.inAppLanguage), String(published.prefix(12)), String(own.prefix(12)))
-        case .unrunnable(let detail):
+        case .updateCheckFailed: return String(localized: "remote.install.updateCheckFailed", defaultValue: "cmux could not read which cmux-tui build the machine runs, so nothing was installed. Check the connection, then try Install again.", table: "Remote", bundle: .module.inAppLanguage); case .unrunnable(let detail):
             return String(format: String(localized: "remote.install.unrunnable", defaultValue: "The downloaded cmux-tui does not run on this machine: %@", table: "Remote", bundle: .module.inAppLanguage), detail)
         case .notWritable(let detail):
             return String(format: String(localized: "remote.install.notWritable", defaultValue: "cmux-tui cannot be written there: %@", table: "Remote", bundle: .module.inAppLanguage), detail)

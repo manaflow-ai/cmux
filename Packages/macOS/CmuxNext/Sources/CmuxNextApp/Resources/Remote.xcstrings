@@ -5377,6 +5377,138 @@
         }
       }
     },
+    "remote.install.updateCheckFailed": {
+      "comment": "An Install refused because the machine's cmux-tui build could not be read (the probe failed or timed out).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux could not read which cmux-tui build the machine runs, so nothing was installed. Check the connection, then try Install again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تعذّر على cmux معرفة إصدار cmux-tui الذي يعمل على الجهاز، لذلك لم يُثبَّت شيء. تحقّق من الاتصال، ثم جرّب التثبيت مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nije mogao pročitati koju verziju cmux-tui mašina pokreće, pa ništa nije instalirano. Provjerite vezu, pa ponovo pokušajte Instaliraj."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke læse, hvilken cmux-tui-build maskinen kører, så intet blev installeret. Tjek forbindelsen, og prøv Installer igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux konnte nicht lesen, welchen cmux-tui-Build der Rechner ausführt, daher wurde nichts installiert. Prüfe die Verbindung und versuche Installieren erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no pudo leer qué compilación de cmux-tui ejecuta la máquina, así que no se instaló nada. Comprueba la conexión y vuelve a probar Instalar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux n’a pas pu lire quelle version de cmux-tui la machine exécute, donc rien n’a été installé. Vérifiez la connexion, puis réessayez Installer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non è riuscito a leggere quale build di cmux-tui esegue la macchina, quindi non è stato installato nulla. Controlla la connessione, poi riprova Installa."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このマシンで動いている cmux-tui のビルドを cmux が読み取れなかったため、何もインストールしていません。接続を確認してから、もう一度「インストール」を試してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនអាចអានថាម៉ាស៊ីនកំពុងដំណើរការ cmux-tui កំណែណាទេ ដូច្នេះគ្មានអ្វីត្រូវបានដំឡើងទេ។ ពិនិត្យការតភ្ជាប់ រួចសាកល្បងដំឡើងម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 이 머신에서 실행 중인 cmux-tui 빌드를 읽지 못해 아무것도 설치하지 않았습니다. 연결을 확인한 다음 설치를 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke lese hvilket cmux-tui-bygg maskinen kjører, så ingenting ble installert. Sjekk tilkoblingen, og prøv Installer igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie mógł odczytać, którą kompilację cmux-tui uruchamia maszyna, więc nic nie zostało zainstalowane. Sprawdź połączenie, a potem ponów Instaluj."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não conseguiu ler qual build do cmux-tui a máquina executa, então nada foi instalado. Verifique a conexão e tente Instalar de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не смог прочитать, какая сборка cmux-tui работает на машине, поэтому ничего не установлено. Проверьте подключение и снова попробуйте «Установить»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux อ่านไม่ได้ว่าเครื่องนี้รัน cmux-tui บิลด์ใด จึงไม่ได้ติดตั้งอะไร ตรวจสอบการเชื่อมต่อ แล้วลองติดตั้งอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux makinenin hangi cmux-tui derlemesini çalıştırdığını okuyamadı, bu yüzden hiçbir şey kurulmadı. Bağlantıyı denetleyin, sonra Kur'u yeniden deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не зміг прочитати, яка збірка cmux-tui працює на машині, тому нічого не встановлено. Перевірте з’єднання й знову спробуйте «Установити»."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không đọc được máy đang chạy bản dựng cmux-tui nào, nên không cài gì cả. Kiểm tra kết nối, rồi thử Cài đặt lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 无法读取这台机器运行的 cmux-tui 版本，因此没有安装任何内容。请检查连接，然后再次尝试安装。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 無法讀取這台機器執行的 cmux-tui 版本，因此沒有安裝任何內容。請檢查連線，然後再次嘗試安裝。"
+          }
+        }
+      }
+    },
     "remote.install.unrunnable": {
       "extractionState": "manual",
       "localizations": {

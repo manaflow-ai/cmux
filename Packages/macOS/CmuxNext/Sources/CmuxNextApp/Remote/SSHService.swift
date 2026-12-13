@@ -338,7 +338,7 @@ final class SSHService {
                 guard let level else { continue }
                 if level != .current {
                     session.offersInstall = false
-                    self?.offerInstall?(session)
+                    self?.logger.info("install offered for \(session.host.destination.description, privacy: .public): its daemon reads \(String(describing: level), privacy: .public)"); self?.offerInstall?(session)
                 }
                 return
             }
@@ -421,8 +421,8 @@ final class SSHService {
             session.installPhase = .manifest
             var plan = try await installer.plan(commit: commit, treeKey: BundledCmuxTUI.treeKey(binary: binary), platform: platform,
                                                 remoteBinary: host.remoteBinary)
-            var check = check
-            if check == nil, case .installed? = report?.binary { check = await host.updateCheck(binary: binary, environment: environment) }
+            var installed = false; if case .installed? = report?.binary { installed = true }
+            let check = try await host.installCheck(installed: installed, given: check, binary: binary, environment: environment)
             if let check, let refusal = plan.refusal(on: check.probe, need: check.need, own: commit) { throw refusal }
             if automatic == nil { await link.handle(.installStarted) } // after the refusal: a refused Install keeps the link's state
             if let automatic {
@@ -452,10 +452,10 @@ final class SSHService {
         } catch {
             if let lockedPlan { await installer.releaseLock(lockedPlan, on: host, environment: environment) }
             session.installPhase = nil
-            if case .publishedBuildBehind? = error as? RemoteInstallError {
-                // Nothing ran on the machine: say why it stays behind (the status detail), keep the link; a person's Install is refused.
+            if let refused = error as? RemoteInstallError, refused.refusedBeforeWork {
+                // Nothing ran on the machine (the build it runs, or an update check that could not be read): say why, keep the link; a person's Install is refused.
                 let message = RemoteStrings.installFailure(error)
-                session.lastError = message
+                session.lastError = message; logger.error("install on \(host.destination.description, privacy: .public) refused before any work: \(String(describing: error), privacy: .public)")
                 if automatic == nil { throw ActionFailure(message: message) }
                 throw error
             }
