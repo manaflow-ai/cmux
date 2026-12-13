@@ -89,7 +89,7 @@ fn a_mac_applied_field_reads_the_backends_create_block() {
 
 #[test]
 fn a_named_size_sent_as_its_size_object_needs_no_capability_of_its_own() {
-    // 2026-11-25 on air-blue: `cmux vm new --size small` (vm --help's Quick Start) refused
+    // 2026-11-25 on a developer Mac: `cmux vm new --size small` (vm --help's Quick Start) refused
     // "backend capability refused: machine_create.size_name". The Mac sends the size as the `size`
     // object the op always takes, so the name alone is no reason to refuse it.
     let home = Home::new();
@@ -373,7 +373,7 @@ fn a_tailnet_stack_may_name_its_own_host_only_and_no_one_else_may_name_a_tailnet
     own.configuration.platform_origin = "https://example-stack.tail000000.ts.net:3851".into();
     validate(&own, stack).unwrap();
     let mut other = config(stack);
-    other.configuration.platform_origin = "https://other-host.tail137216.ts.net".into();
+    other.configuration.platform_origin = "https://other-host.tail000000.ts.net".into();
     assert!(validate(&other, stack).is_err());
     let mut from_dev = config(crate::DEVELOPMENT_API);
     from_dev.configuration.platform_origin = "https://example-stack.tail000000.ts.net:3851".into();
