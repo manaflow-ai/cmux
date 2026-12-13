@@ -27,9 +27,7 @@ extension SidebarPriorityFeed {
     /// Opens a row's chat on the machine that supplied the retained row, else a new tab here (the
     /// `cmux://session/<id>` path).
     static func open(_ lane: AgentActivityLane, services: AppServices) {
-        if let target = AgentPriorityChats.app.openTarget(for: lane.id),
-           target.machine.map({ services.revealTab(target.tab, onMachine: $0) }) ?? services.revealTab(target.tab) { return }
-        services.agentActivityPage.jump(to: lane)
+        services.agentActivityPage.jump(to: lane, target: AgentPriorityChats.app.openTarget(for: lane.id))
     }
 
     /// Opens an archived chat no lane lists (a closed one): the tab that shows it, else the
@@ -52,10 +50,22 @@ extension SidebarPriorityFeed {
         }
         let machines = context.services.machines, services = context.services
         // The Priority view's open sessions, by session (one observation per tab, never a walk of every tab): a tab's page's session, else its record's.
-        AgentPriorityChats.app.openedSessions.follow(tabs: { [weak machines] in machines?.daemons.flatMap(\.store.liveTabs) ?? [] }, opened: { [weak services] tab in guard let record = tab.agentSession else { return .init() }; let machine = services?.machines.daemon(forTab: tab).machineID; let session = services.flatMap { $0.agentTabs.sessions[$0.agentTabs.tabKey(tab.id, machine: machine ?? MachineRegistry.localID)] } ?? record.session; return .init(machine: machine, session: session) })
-        AgentPriorityChats.app.machines = .init(remote: { [weak machines] in machines?.priorityMachines ?? [] },
-                                                peer: { [weak machines] in machines?.machineName(peer: $0) },
-                                                local: { nil }, localID: { MachineRegistry.localID }, localTab: { [weak services] id, machine in services?.agentTabs.tab(showing: id, where: { _, candidate in machine == nil || candidate == machine }) }) // This Mac's rows gain its name with `sidebar.showLocalMachine` (#22763).
+        AgentPriorityChats.app.openedSessions.follow(tabs: { [weak machines] in
+            machines?.daemons.flatMap(\.store.liveTabs) ?? []
+        }, opened: { [weak services] tab in
+            guard let services, let record = tab.agentSession else { return .init() }
+            let machine = services.machines.daemon(forTab: tab).machineID
+            let key = services.agentTabs.tabKey(tab.id, machine: machine)
+            return .init(machine: machine, session: services.agentTabs.sessions[key] ?? record.session)
+        })
+        AgentPriorityChats.app.machines = .init(
+            remote: { [weak machines] in machines?.priorityMachines ?? [] },
+            peer: { [weak machines] in machines?.machineName(peer: $0) },
+            local: { nil }, localID: { MachineRegistry.localID },
+            peerID: { [weak machines] in machines?.machineID(peer: $0) },
+            localTab: { [weak services] id, machine in
+                services?.agentTabs.tab(showing: id, where: { _, candidate in machine == nil || candidate == machine })
+            })
         SidebarPriorityRowActions(chats: .app, unavailable: { preferences().priorityViewEnabled ? nil : SidebarPriorityPanel.unavailableReason }).bind(into: registry)
         AgentNeedsInputJump(chats: .app, tabs: { AgentNeedsInputJump.tabs(of: context.services.daemon.store) })
             .bind(into: registry, open: { Self.open($0, services: context.services) }, reveal: { _ = context.services.revealTab($0) })

@@ -25,6 +25,7 @@ public final class AgentPriorityChats {
         /// The display name of the machine an acpmux peer is; nil when none matches (the row
         /// then shows the peer's name).
         public var peer: @MainActor (String) -> String?
+        public var peerID: @MainActor (String) -> String?
         /// This Mac's tag: its name while `sidebar.showLocalMachine` is on, else nil.
         public var local: @MainActor () -> String?
         /// This Mac's stable machine identity, used to keep duplicate session ids separate.
@@ -34,9 +35,11 @@ public final class AgentPriorityChats {
 
         public init(remote: @escaping @MainActor () -> [SidebarPriorityMachine], peer: @escaping @MainActor (String) -> String?,
                     local: @escaping @MainActor () -> String?, localID: @escaping @MainActor () -> String? = { nil },
+                    peerID: @escaping @MainActor (String) -> String? = { _ in nil },
                     localTab: @escaping @MainActor (String, String?) -> String? = { _, _ in nil }) {
             self.remote = remote
             self.peer = peer
+            self.peerID = peerID
             self.local = local
             self.localID = localID
             self.localTab = localTab
@@ -95,16 +98,22 @@ public final class AgentPriorityChats {
         var seen = Set<String>()
         var tags: [String: String] = [:]
         var origins: [String: String] = [:]
+        var peers: [String: String] = [:]
         let localTag = machines.local()
         let localID = machines.localID()
         var lanes = stores.flatMap { $0.lanes.values.sorted { $0.id < $1.id } }.filter { seen.insert($0.id).inserted }
         for lane in lanes {
             tags[lane.id] = lane.peer.map { machines.peer($0) ?? $0 } ?? localTag
+            if let peer = lane.peer { peers[lane.id] = machines.peerID(peer) }
             if let localID { origins[lane.id] = localID }
         }
         let remote = machines.remote()
         for machine in remote {
-            for lane in machine.lanes() where seen.insert(lane.id).inserted {
+            for lane in machine.lanes() {
+                if !seen.insert(lane.id).inserted {
+                    if let owner = peers[lane.id], owner == machine.machineID { origins[lane.id] = owner }
+                    continue
+                }
                 lanes.append(lane)
                 tags[lane.id] = machine.name ?? localTag
                 if let machineID = machine.machineID { origins[lane.id] = machineID }
@@ -137,21 +146,15 @@ public final class AgentPriorityChats {
         machines.remote().lazy.compactMap { $0.tab(showing: id) }.first
     }
 
-    /// The id of a tab on the named remote machine that shows `id`.
-    public func remoteTab(showing id: String, onMachine machineID: String) -> String? {
-        machines.remote().first { $0.machineID == machineID }?.tab(showing: id)
-    }
-
-    /// The stable machine that supplied the retained row for `id`.
-    public func sourceMachine(for id: String) -> String? { snapshot().origins[id] }
-
     /// The tab to reveal for a retained row, restricted to that row's machine when known.
     public func openTarget(for id: String) -> (tab: String, machine: String?)? {
-        let machine = sourceMachine(for: id)
+        let built = snapshot()
+        let machine = built.origins[id]
         if let tab = machines.localTab(id, machine) { return (tab, machine) }
-        if let machine, let tab = remoteTab(showing: id, onMachine: machine) { return (tab, machine) }
-        guard machine == nil, let tab = remoteTab(showing: id) else { return nil }
-        return (tab, nil)
+        for source in built.machines where machine == nil || source.machineID == machine {
+            if let tab = source.tab(showing: id) { return (tab, source.machineID) }
+        }
+        return nil
     }
 
     /// The chats with a pull request whose checks fail (Red CI). Only this Mac's and the Chief

@@ -2,10 +2,10 @@ import CmuxNextAgentActivity
 
 /// Where picking a lane in the sidebar's Priority view puts its chat. It is a
 /// value so the choice can be read without the app's services, which
-/// ``AgentActivityPageService/jump(to:)`` then carries out.
+/// ``AgentActivityPageService/jump(to:target:)`` then carries out.
 enum AgentChatJump: Equatable {
     /// A tab of this app already shows the chat: reveal it where it lives.
-    case revealTab(String)
+    case revealTab(String, machine: String? = nil)
     /// No tab shows it and the lane names a workspace this app has: show that
     /// workspace, then open the chat in a pane of its own.
     case openInWorkspace(workspaceID: String, session: String)
@@ -19,9 +19,9 @@ enum AgentChatJump: Equatable {
     ///   - tab: The tab already showing the lane's session, if any
     ///     (``AgentTabStore/tab(showing:host:)``).
     ///   - hasWorkspace: Whether this app has the workspace with that id.
-    static func decide(lane: AgentActivityLane, shownIn tab: String?,
+    static func decide(lane: AgentActivityLane, shownIn tab: String?, machine: String? = nil,
                        hasWorkspace: (String) -> Bool) -> AgentChatJump {
-        if let tab { return .revealTab(tab) }
+        if let tab { return .revealTab(tab, machine: machine) }
         if let workspaceID = lane.workspaceID, hasWorkspace(workspaceID) {
             return .openInWorkspace(workspaceID: workspaceID, session: lane.id)
         }

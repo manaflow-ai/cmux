@@ -32,6 +32,12 @@ import Testing
                                      hasWorkspace: { _ in false }) == .openInFocusedPane(session: "s1"))
     }
 
+    @Test func aQualifiedTabKeepsItsMachineEvenWhenTheLaneHasAWorkspace() {
+        let jump = AgentChatJump.decide(lane: Self.lane("s1", workspace: "ws-1"), shownIn: "tab-9", machine: "vm-id",
+                                        hasWorkspace: { _ in true })
+        #expect(jump == .revealTab("tab-9", machine: "vm-id"))
+    }
+
     /// The window can show the workspace before its panes mount. The jump used to give up there
     /// ("no pane") and the chat never opened.
     @Test func aWorkspaceWithNoPaneYetWaitsForOne() {

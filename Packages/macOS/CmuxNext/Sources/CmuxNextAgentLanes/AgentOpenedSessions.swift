@@ -98,7 +98,7 @@ public final class AgentOpenedSessions {
     private func itemChanged(_ change: ObservedItems<TabModel, Opened>.Change) {
         ObservationWork.visited([change.old.session, change.new.session].compactMap(\.self).count, "AgentOpenedSessions.join")
         guard change.old.session != nil || change.new.session != nil else { return }
-        if let session = change.old.session, let count = holders[change.old] {
+        if change.old.session != nil, let count = holders[change.old] {
             holders[change.old] = count > 1 ? count - 1 : nil
             if count == 1 { opened.removeValue(forKey: change.old) }
         }
