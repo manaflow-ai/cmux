@@ -56,9 +56,7 @@ use serde_json::{Value, json};
 pub use crate::agent_transfer_state::AcpmuxHandoff;
 use crate::mux::Mux;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
-use crate::server::agent_session_attach::agent_session_link::{
-    AcpmuxLink, LinkError, NotMac, mac_rules, phone_on_in_the_store,
-};
+use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
 use crate::server::agent_session_attach::agent_session_start;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::responses::send_response;
@@ -84,9 +82,7 @@ const UPDATE_CAP: Duration = Duration::from_secs(2 * 60 * 60);
 const RESTART_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Programs that raise rights (acpmux `harness_health/auto.rs` ELEVATING).
 const ELEVATING: [&str; 4] = ["sudo", "doas", "su", "pkexec"];
-/// The verb's worker reads the v2 list, whose tokio frames ran past 256 KiB on the attach worker
-/// (cmux#74023); it lives for one request, so the size costs address space, not memory.
-const THREAD_STACK_BYTES: usize = 1024 * 1024;
+const THREAD_STACK_BYTES: usize = 256 * 1024;
 
 /// Holds the one apply slot until dropped (also on a panic).
 struct ApplySlot(Arc<Mux>);
@@ -125,9 +121,6 @@ enum Verb {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Failure {
     NotTrusted,
-    /// acpmux does not serve the phone's lane as the Mac app ([`update_rules`]): `not_trusted`
-    /// while it is held to the Web's rules or removed, else `unavailable` with its reason.
-    Lane(NotMac),
     OwnerMismatch,
     Unavailable,
     BadRequest,
@@ -142,8 +135,6 @@ impl Failure {
     fn code(self) -> &'static str {
         match self {
             Self::NotTrusted => "agent_update.not_trusted",
-            Self::Lane(lane) if lane.refused() => "agent_update.not_trusted",
-            Self::Lane(_) => "agent_update.unavailable",
             Self::OwnerMismatch => "agent_update.owner_mismatch",
             Self::Unavailable => "agent_update.unavailable",
             Self::BadRequest => "agent_update.bad_request",
@@ -158,8 +149,6 @@ impl Failure {
     fn message(self) -> &'static str {
         match self {
             Self::NotTrusted => "agent updates need a trusted local connection",
-            Self::Lane(lane) if lane.refused() => Self::NotTrusted.message(),
-            Self::Lane(lane) => lane.message(),
             Self::OwnerMismatch => self.code(),
             Self::Unavailable => "this daemon has no acpmux",
             Self::BadRequest => "bad request",
@@ -202,13 +191,9 @@ pub(in crate::server) fn try_handle(
         _ => return None,
     };
     let id = object.remove("id");
-    // Trust first: an untrusted client, or a phone's lane acpmux does not serve as the Mac app (an
-    // update restarts chats on the unix socket's own link), gets one answer whatever it sent.
+    // Trust first: an untrusted client gets one answer whatever it sent.
     if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Failure::NotTrusted)));
-    }
-    if let Err(lane) = update_rules(mux, client) {
-        return Some(reply(writer, id, Err(Failure::Lane(lane))));
     }
     let expected_machine = object.remove("expected_machine_id");
     let expects_owner = expected_machine.is_some();
@@ -257,7 +242,7 @@ pub(in crate::server) fn try_handle(
         .spawn(move || {
             let result = match verb {
                 Verb::Plan => plan(&socket),
-                Verb::Apply(params) => apply(&worker_mux, client, &socket, params),
+                Verb::Apply(params) => apply(&worker_mux, &socket, params),
             }
             .map(|mut value| {
                 if expects_owner {
@@ -275,16 +260,6 @@ pub(in crate::server) fn try_handle(
     Some(true)
 }
 
-/// [`mac_rules`] for an update: a phone's lane is also let through while this Mac's acpmux is too
-/// old to serve it (`acpmux.outdated`) and the pairing store says its Full access is on
-/// ([`phone_on_in_the_store`]), since an update is what brings acpmux up to date.
-fn update_rules(mux: &Mux, client: u64) -> Result<(), NotMac> {
-    match mac_rules(mux, client) {
-        Err(NotMac::Outdated) if phone_on_in_the_store(mux, client) => Ok(()),
-        ruled => ruled,
-    }
-}
-
 fn reply(writer: &MessageWriter, id: Option<Value>, result: Result<Value, Failure>) -> bool {
     let response = match result {
         Ok(data) => Response {
@@ -298,7 +273,7 @@ fn reply(writer: &MessageWriter, id: Option<Value>, result: Result<Value, Failur
         Err(failure) => Response {
             id,
             ok: false,
-            data: if let Failure::Lane(lane) = failure { lane.data() } else { None },
+            data: None,
             error: Some(failure.message().to_string()),
             error_code: Some(failure.code().to_string()),
             error_delivery: None,
@@ -517,20 +492,9 @@ fn is_chief(summary: &Value) -> bool {
 
 // MARK: Apply
 
-fn apply(
-    mux: &Arc<Mux>,
-    client: u64,
-    socket: &Path,
-    params: ApplyParams,
-) -> Result<Value, Failure> {
-    let own = crate::server::agent_session_attach::agent_session_link::AcpmuxSocket::local(
-        socket.to_path_buf(),
-    );
+fn apply(mux: &Arc<Mux>, socket: &Path, params: ApplyParams) -> Result<Value, Failure> {
     let mut link =
-        agent_session_start::connect(mux, &own).map_err(|_| Failure::AcpmuxUnavailable)?;
-    // The phone's Full access can change while acpmux starts and while the agents update: asked
-    // again before each long step (the update, the chats' restart).
-    update_rules(mux, client).map_err(Failure::Lane)?;
+        agent_session_start::connect(mux, socket).map_err(|_| Failure::AcpmuxUnavailable)?;
     let timeout = update_timeout(params.ids.len());
     let ids = json!({"ids": params.ids});
     let mut answer = link.call("_acpmux/harness/update", ids.clone(), timeout);
@@ -575,12 +539,7 @@ fn apply(
     let mut out = json!({"results": results, "threads_restarted": 0, "threads_after_turn": 0,
                          "threads_failed": 0});
     if params.continue_threads && !current.is_empty() {
-        // The updates happened: a restart that fails, or that the lane no longer gets, is
-        // reported beside them.
-        if let Err(lane) = update_rules(mux, client) {
-            out.insert("threads_error", json!(Failure::Lane(lane).message()));
-            return Ok(out);
-        }
+        // The updates happened: a restart that fails is reported beside them.
         match link.call(
             "_acpmux/sessions/restart_harness",
             json!({"harnesses": current}),

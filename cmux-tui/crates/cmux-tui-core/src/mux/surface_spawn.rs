@@ -158,13 +158,12 @@ impl Mux {
             {
                 return self.create_lazy_terminal(id, opts, tab_id, &terminal_hex, workspace_key);
             }
-            let had_prelaunched = prelaunched.is_some();
             let spawned = match prelaunched {
                 Some(prelaunched) => Surface::spawn_prelaunched(
-                    prelaunched.into_host().with_tab_id(tab_id.clone()),
+                    prelaunched.into_host().with_tab_id(tab_id),
                     Arc::downgrade(self),
                 ),
-                None => self.spawn_identity(tab_id.clone(), incognito).and_then(|identity| {
+                None => self.spawn_identity(tab_id, incognito).and_then(|identity| {
                     // Reopen Closed of an archived terminal (ARCHIVE-1).
                     let seed = self.terminal_respawns.take_seed(&terminal_hex).unwrap_or_default();
                     let launch = |standby| {
@@ -205,25 +204,8 @@ impl Mux {
             let surface = match spawned {
                 Ok(surface) => surface,
                 Err(error) => {
-                    let no_pty = pty_reclaim::is_pty_exhaustion(&error);
-                    if no_pty {
+                    if pty_reclaim::is_pty_exhaustion(&error) {
                         self.note_pty_exhausted();
-                    }
-                    #[cfg(unix)]
-                    if !had_prelaunched
-                        && !incognito
-                        && self.keep_failed_terminal_allowed(workspace_key, &opts, no_pty)
-                        && let Ok(failed_surface) = self.create_failed_terminal(
-                            id,
-                            opts,
-                            tab_id,
-                            &terminal_hex,
-                            workspace_key,
-                            &error,
-                            no_pty,
-                        )
-                    {
-                        return Ok(failed_surface);
                     }
                     let _ = self.persist_terminal_exit(
                         &terminal_hex,

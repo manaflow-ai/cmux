@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "decide",
-  "step": "Read the Node pins",
-  "plumbing": true
-}

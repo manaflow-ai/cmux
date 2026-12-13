@@ -70,7 +70,7 @@ struct WorkspaceIconPicker: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
         } else {
-            CmuxSpinner(role: .page)
+            CmuxSpinner()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.colors.bg.color.ignoresSafeArea())
         }

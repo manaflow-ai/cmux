@@ -31,8 +31,7 @@ public final class TerminalLastFrame {
         self.showsOutput = showsOutput
         pointSize = session.surfaceView.bounds.size
         appearance = session.view.effectiveAppearance.name.rawValue
-        // Never mark the IOSurface volatile while an off-main pause snapshot is still reading it.
-        if session.surfaceView.picturing !== surface { surface.makeVolatile() }
+        surface.makeVolatile()
     }
 
     /// The frame for a new surface that shows it from now on (non-volatile for good); nil when the

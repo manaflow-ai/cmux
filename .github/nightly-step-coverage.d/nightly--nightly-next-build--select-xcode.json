@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-build",
-  "step": "Select Xcode",
-  "plumbing": true
-}

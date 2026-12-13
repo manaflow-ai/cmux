@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "نسخ رابط طلب الدمج"
+            "value" : "نسخ الرابط"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopiraj link PR-a"
+            "value" : "Kopiraj vezu"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopiér PR-link"
+            "value" : "Kopiér link"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PR-Link kopieren"
+            "value" : "Link kopieren"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copy PR Link"
+            "value" : "Copy Link"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copiar enlace del PR"
+            "value" : "Copiar enlace"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copier le lien de la PR"
+            "value" : "Copier le lien"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copia link PR"
+            "value" : "Copia link"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PRのリンクをコピー"
+            "value" : "リンクをコピー"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ចម្លងតំណភ្ជាប់ PR"
+            "value" : "ចម្លងតំណ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PR 링크 복사"
+            "value" : "링크 복사"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopier PR-lenke"
+            "value" : "Kopier lenke"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kopiuj link PR"
+            "value" : "Kopiuj link"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copiar link do PR"
+            "value" : "Copiar link"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Копировать ссылку на PR"
+            "value" : "Скопировать ссылку"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "คัดลอกลิงก์ PR"
+            "value" : "คัดลอกลิงก์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PR bağlantısını kopyala"
+            "value" : "Bağlantıyı kopyala"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Копіювати посилання на PR"
+            "value" : "Скопіювати посилання"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sao chép liên kết PR"
+            "value" : "Sao chép liên kết"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "复制 PR 链接"
+            "value" : "拷贝链接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "複製 PR 連結"
+            "value" : "拷貝連結"
           }
         }
       }

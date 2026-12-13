@@ -1,5 +1,4 @@
 import SwiftUI
-import CmuxNextCompat
 
 /// The face of a ``CmuxDialogButtonStyle`` button: the button's focus and enabled state, passed to the
 /// ``CmuxDialogButtonView`` that draws it.
@@ -11,7 +10,6 @@ struct CmuxDialogButtonFace: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         CmuxDialogButtonFaceView(button: button, hint: hint, isPressed: isPressed, isFocused: isFocused, isEnabled: isEnabled)
             // A role or key change is another button: AppKit's view keeps both from its init.
             .id("\(button.role.rawValue) \(hint?.glyph ?? "")")

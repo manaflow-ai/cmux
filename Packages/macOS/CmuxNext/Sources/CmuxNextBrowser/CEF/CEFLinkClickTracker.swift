@@ -13,14 +13,12 @@ nonisolated struct CEFLinkClickRecord: Equatable, Sendable {
 /// screen, in the cmux window that holds it.
 nonisolated struct CEFClickTarget: Equatable, Sendable {
     var browser: Int32
-    /// The cmux window of the host view (the page window's parent, or the window itself when in-tree).
+    /// The cmux window of the host view (the page window's parent).
     var hostWindow: ObjectIdentifier
     /// The host view's frame, screen coordinates.
     var frame: CGRect
     /// Native UI over the page (find bar, dividers), screen coordinates.
     var occlusions: [CGRect] = []
-    /// Whether the page draws as a subview inside `hostWindow` (`CEFInTreeHosting/isInTree`) rather than a child window.
-    var inTree: Bool = false
 }
 
 /// The runtime's link click state: the user's mapping and the last mouse-up
@@ -121,15 +119,6 @@ final class CEFLinkClickTracker {
         return top === NSApp?.mainMenu
     }
 
-    /// Whether `locationInWindow` in `window` hits an in-tree Chromium page container rather than native chrome or an
-    /// in-window overlay sitting over it.
-    static func isInTreePageHit(in window: NSWindow, at locationInWindow: NSPoint) -> Bool {
-        guard window.parent == nil,
-              let root = window.contentView?.superview ?? window.contentView,
-              let hit = root.hitTest(locationInWindow) else { return false }
-        return sequence(first: hit, next: \.superview).contains { $0 is CEFInTreePageView }
-    }
-
     func record(_ event: NSEvent) {
         // A key down's page is the one Chromium routes it to, told by the runtime as the key
         // reaches it (``recordKey(on:delivered:byPerson:)``, after this monitor). The key window's
@@ -138,9 +127,8 @@ final class CEFLinkClickTracker {
         // (#66860). Until the runtime tells a page, the key is outside every page.
         guard event.type != .keyDown, let window = event.window else { return recordInputOutsidePages() }
         let point = window.convertPoint(toScreen: event.locationInWindow)
-        let inTreePageHit = Self.isInTreePageHit(in: window, at: event.locationInWindow)
         guard let browser = CEFLinkClicks.browser(clickedIn: ObjectIdentifier(window), parent: window.parent.map(ObjectIdentifier.init),
-                                                  at: point, targets: targets(), inTreePageHit: inTreePageHit) else { return recordInputOutsidePages() }
+                                                  at: point, targets: targets()) else { return recordInputOutsidePages() }
         record(event.type, on: browser, button: event.buttonNumber, flags: event.modifierFlags, timestamp: event.timestamp,
                byPerson: isPerson(event))
     }
@@ -160,7 +148,7 @@ final class CEFLinkClickTracker {
         let page = window.parent == nil ? window.childWindows?.first { child in point.map(child.frame.contains) ?? false } ?? window : window
         let center = point ?? CGPoint(x: page.frame.midX, y: page.frame.midY)
         guard let browser = CEFLinkClicks.browser(clickedIn: ObjectIdentifier(page), parent: page.parent.map(ObjectIdentifier.init),
-                                                  at: center, targets: targets(), inTreePageHit: page.parent == nil) else { return }
+                                                  at: center, targets: targets()) else { return }
         onGesture(browser, false)
     }
 

@@ -91,8 +91,6 @@ public final class ScreenModel: Identifiable {
     /// The panes shown above the tiled layout, back to front (`floating-panes-v1`), as the daemon sent it; not
     /// checked against the layout, the range or repeats. The daemon keeps each one a leaf of ``layout``.
     public internal(set) var floating: [FloatingPaneSnapshot]
-    /// Monotonic daemon layout revision (`layout-revision-fence-v1`), read at gesture send time.
-    @ObservationIgnored public internal(set) var layoutRevision: UInt64?
 
     /// Shows or hides `split`'s divider line here (a Hide / Show Divider intent, until the daemon's layout says it).
     func setDivider(_ split: SplitID, visible: Bool) {
@@ -120,7 +118,6 @@ public final class ScreenModel: Identifiable {
         group = s.group
         hiddenDividers = s.hiddenDividers
         floating = s.floating
-        layoutRevision = s.layoutRevision
         adoptUnread()
     }
 
@@ -159,7 +156,6 @@ public final class ScreenModel: Identifiable {
         if defaultPane != s.activePane { defaultPane = s.activePane }
         if hiddenDividers != s.hiddenDividers { hiddenDividers = s.hiddenDividers }
         if floating != s.floating { floating = s.floating }
-        if let revision = s.layoutRevision { layoutRevision = revision }
         if isActive != s.active { isActive = s.active }
         if !metadataFromState {
             if color != s.color { color = s.color }
@@ -182,7 +178,6 @@ public final class ScreenModel: Identifiable {
         if defaultPane != d.activePane { defaultPane = d.activePane }
         if hiddenDividers != d.hiddenDividers { hiddenDividers = d.hiddenDividers }
         if floating != d.floating { floating = d.floating }
-        if let revision = d.layoutRevision { layoutRevision = revision }
     }
 
     /// Lays the daemon's screen state over the record.

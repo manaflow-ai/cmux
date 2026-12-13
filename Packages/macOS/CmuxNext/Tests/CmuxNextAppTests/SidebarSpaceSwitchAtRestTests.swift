@@ -76,8 +76,7 @@ struct SidebarSpaceSwitchAtRestTests {
         let (model, sidebar) = Self.sidebar()
         sidebar.spacePaging.scroll(.began, deltaX: -180, time: 0)
         #expect(Self.pages(in: sidebar).count == 1, "the swipe shows no page beside the list")
-        // The pages follow on the next display frame (`follow`); the space beside is there at once.
-        #expect(sidebar.spacePaging.neighbor?.index == 1, "the space beside does not come in with the fingers")
+        #expect(!Self.listIsAtRest(sidebar), "the list does not follow the fingers")
         sidebar.spacePaging.scroll(.ended, deltaX: 0, time: 0.1)
         #expect(sidebar.spacePaging.pendingTarget == ProfileKey("space1"))
         Self.show("space1", model, sidebar)

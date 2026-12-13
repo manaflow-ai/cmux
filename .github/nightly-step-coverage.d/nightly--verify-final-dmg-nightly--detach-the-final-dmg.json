@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "verify-final-dmg-nightly",
-  "step": "Detach the final DMG",
-  "nightly_only": "unmounts the notarized final DMG that only a release run mounts"
-}

@@ -96,8 +96,11 @@ fn cancelling_rpc_terminates_its_process_group_and_removes_partial_patch() {
 
     let sidecar_pid =
         rustix::process::Pid::from_raw(child.id().cast_signed()).expect("sidecar pid");
-    // The patch's git runs in the sidecar's group; `wait_for_git_in_group` checks that.
-    let git_pid = wait_for_git_in_group(child.id(), sidecar_pid);
+    let git_pid = wait_for_direct_child(child.id());
+    assert_eq!(
+        rustix::process::getpgid(Some(git_pid)).expect("git process group"),
+        sidecar_pid
+    );
 
     rustix::process::kill_process_group(sidecar_pid, rustix::process::Signal::TERM)
         .expect("terminate process group");
@@ -180,15 +183,11 @@ fn write_cancellation_test_authorization(root: &Path, repo: &Path, token: &str) 
 }
 
 #[cfg(unix)]
-fn wait_for_git_in_group(parent_pid: u32, group: rustix::process::Pid) -> rustix::process::Pid {
+fn wait_for_direct_child(parent_pid: u32) -> rustix::process::Pid {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         // Only the long-running git: the sidecar's short-lived cmux host call is a child too, and
-        // `pgrep -P` alone could hand back that one, which is in a group of its own. A short git
-        // the sidecar runs first through cmux-git is in a group of its own too (cmux-git's
-        // `process_group(0)`) and may be gone before `getpgid` reads it: the base red of
-        // 2026-12-09 read one as `Pid(37360) != Pid(37295)`, then as ESRCH. Wait for a git in
-        // `group`; a git that never joins it fails at the deadline as before.
+        // `pgrep -P` alone could hand back that one, which is in a group of its own.
         let output = Command::new("/usr/bin/pgrep")
             .arg("-x")
             .arg("git")
@@ -198,15 +197,14 @@ fn wait_for_git_in_group(parent_pid: u32, group: rustix::process::Pid) -> rustix
             .expect("inspect sidecar children");
         if let Some(pid) = String::from_utf8_lossy(&output.stdout)
             .lines()
-            .filter_map(|line| line.trim().parse::<i32>().ok())
-            .filter_map(rustix::process::Pid::from_raw)
-            .find(|pid| rustix::process::getpgid(Some(*pid)).ok() == Some(group))
+            .find_map(|line| line.trim().parse::<i32>().ok())
+            .and_then(rustix::process::Pid::from_raw)
         {
             return pid;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "no git child in the sidecar's process group started"
+            "git child did not start"
         );
         std::thread::yield_now();
     }

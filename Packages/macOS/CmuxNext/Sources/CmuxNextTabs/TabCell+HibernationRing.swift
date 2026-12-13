@@ -37,7 +37,6 @@ extension TabCell {
             hibernationRingLayer = nil
             return
         }
-        let isNew = hibernationRingLayer == nil
         let ring = hibernationRingLayer ?? {
             let ring = CAShapeLayer()
             ring.actions = Self.noActions
@@ -50,10 +49,9 @@ extension TabCell {
         }()
         ring.lineWidth = Self.hibernationRingStroke
         themeScope.perform { ring.strokeColor = Self.hibernationRingColor.cgColor }
-        if animated, let fade = Motion.indicators.set(ring, "opacity", to: Float(1), fade: .hibernateRing, from: isNew ? Float(0) : nil) {
+        if animated, let fade = Motion.indicators.set(ring, "opacity", to: Float(1), fade: .hibernateRing, from: Float(0)) {
             Self.easeIn(fade, on: ring, key: "opacity")
         } else {
-            ring.removeAnimation(forKey: "opacity")
             ring.opacity = 1
         }
     }

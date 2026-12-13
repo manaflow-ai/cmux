@@ -14,8 +14,6 @@ import { pullRequestStatus, usePullRequestOps, type PullRequestOps } from "./pul
 import { FinishBurst } from "../finish/FinishBurst";
 import { usePullRequestFinish } from "../finish/finishMoments";
 import { PullRequestActions } from "./PullRequestActions";
-import { nativeRowPopupAnchor, useNativeRowPopupClose } from "./useNativeRowPopup";
-import type { NativeRowPopupRequest } from "./nativeRowPopup";
 
 const BADGES: Record<string, StringKey> = {
   open: "header.prBadge.open",
@@ -33,11 +31,8 @@ export function PullRequestChip({
   pullRequest: initialPullRequest,
   onMerge,
   ops,
-  anchored,
 }: {
   pullRequest: HeaderPullRequest;
-  /// Opened by the native row's pull request button (nativeRowPopup.ts): the same popover at its frame, no chip.
-  anchored?: NativeRowPopupRequest;
   /// Merge (PullRequestMerge.tsx); absent where the chat can't merge from here.
   onMerge?: (pullRequest: { number: number; url: string }) => Promise<MergeResult>;
   ops?: PullRequestOps;
@@ -55,44 +50,37 @@ export function PullRequestChip({
   const review = REVIEWS[pullRequest.review];
   // Green checks or a merge that just happened (finish/finishMoments.ts).
   const finish = usePullRequestFinish(pullRequest.url);
-  const closeAnchored = useNativeRowPopupClose(anchored);
-  const popoverOpen = anchored ? true : open;
   return (
     <>
-      {!anchored && (
-        <button
-          ref={(element) => {
-            buttonRef.current = element;
-            setButton(element);
-          }}
-          type="button"
-          className="acpmux-header-tool acpmux-header-pr"
-          data-state={pullRequest.state}
-          data-checks={checks.state}
-          data-finish={finish}
-          aria-label={label}
-          {...trigger}
-        >
-          <Icon name="git.pullrequest" size={14} />#{number}
-          {finish === "merged" && <FinishBurst />}
-        </button>
-      )}
+      <button
+        ref={(element) => {
+          buttonRef.current = element;
+          setButton(element);
+        }}
+        type="button"
+        className="acpmux-header-tool acpmux-header-pr"
+        data-state={pullRequest.state}
+        data-checks={checks.state}
+        data-finish={finish}
+        aria-label={label}
+        {...trigger}
+      >
+        <Icon name="git.pullrequest" size={14} />#{number}
+        {finish === "merged" && <FinishBurst />}
+      </button>
       <Popover
-        key={anchored?.seq}
         id={trigger["aria-controls"]}
         fade
-        open={popoverOpen}
+        open={open}
         // The chip owns opening; Base UI only reports dismissals (Escape and outside press).
         onOpenChange={(next) => {
-          if (next) return;
-          setOpen(false);
-          if (anchored) closeAnchored();
+          if (!next) setOpen(false);
         }}
-        anchor={anchored ? nativeRowPopupAnchor(anchored.rect) : button}
+        anchor={button}
         label={label}
         className="acpmux-pr-status"
         side="bottom"
-        finalFocus={anchored ? false : buttonRef}
+        finalFocus={buttonRef}
       >
         <a className="acpmux-pr-title" href={pullRequest.url}>
           {pullRequest.title || `#${number}`}

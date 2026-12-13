@@ -27,8 +27,6 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
     public var idleSuggestions: () -> [HomeContact] = { [] }
     /// The idle list's New Chief row runs this (`home.newChief`); nil leaves the row out.
     public var onNewChief: (() -> Void)?
-    /// Dynamic gate for whether the New Chief idle row is shown (checked on each suggestion refresh).
-    public var allowsNewChief: () -> Bool = { true }
     /// The idle list's Invite row, shown when the Team section has nobody, runs this (`home.invite`); nil leaves it out.
     public var onInvite: (() -> Void)?
     /// The active team's name: a typed email address gets an "Invite … to <team>" row under it
@@ -195,11 +193,10 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
         let chiefs = offered.filter { $0.source == .agent }
         let team = offered.filter { $0.source != .agent }
         var rows: [HomeRecipientSuggestion] = []
-        let showNewChief = onNewChief != nil && allowsNewChief()
-        if !chiefs.isEmpty || showNewChief {
+        if !chiefs.isEmpty || onNewChief != nil {
             rows.append(.header(HomeConversationStrings.chiefsSection))
             rows += chiefs.map { .recipient(.contact($0)) }
-            if showNewChief { rows.append(.newChief) }
+            if onNewChief != nil { rows.append(.newChief) }
         }
         if !team.isEmpty || onInvite != nil {
             rows.append(.header(HomeConversationStrings.teamSection))

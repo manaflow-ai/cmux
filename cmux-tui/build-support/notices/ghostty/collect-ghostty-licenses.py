@@ -114,9 +114,9 @@ def license_files(root: Path) -> list[Path]:
     result: list[Path] = []
     for path in root.rglob("*"):
         if (
-            LICENSE_NAME.match(path.name)
+            path.is_file()
             and ".git" not in path.parts
-            and path.is_file()
+            and LICENSE_NAME.match(path.name)
             and path.stat().st_size <= MAX_LICENSE_BYTES
         ):
             result.append(path)

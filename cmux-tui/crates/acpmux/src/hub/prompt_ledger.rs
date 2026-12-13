@@ -2,7 +2,6 @@
 
 use super::{Hub, PromptOutcome, Session};
 use crate::rpc::RpcError;
-use crate::store::EventRecord;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use sha2::Digest;
@@ -491,8 +490,8 @@ impl Hub {
         // Only this prompt's records, as the arms below join them, are read whole: those naming
         // it, those of a turn or digest one of them names, every Stop (`stopped_turns`), and
         // those whose list (a digest's `took`) names one of its prompts.
-        let kinds = PROMPT_STATE_KINDS;
-        let mut visit = |rec: EventRecord| {
+        let (kinds, mut keep) = (PROMPT_STATE_KINDS, keep_prompt(prompt_id));
+        let _ = self.store.scan_kinds_keyed(&session.id, kinds, &mut keep, &mut |rec| {
             let field = |k: &str| rec.msg.get(k).and_then(Value::as_str);
             // Admission installs the live turn before user_message is durable. Stop can
             // therefore be journaled before we learn which turn owns this prompt.
@@ -630,7 +629,7 @@ impl Hub {
                 {
                     digest = field("digestPromptId").map(str::to_owned);
                 }
-                ("queued", _)
+                ("queued", Some(_))
                     if digest.is_none()
                         && super::digest::inbox_digest::took(&rec.msg)
                             .iter()
@@ -639,7 +638,7 @@ impl Hub {
                     digest = field("promptId").map(str::to_owned);
                 }
                 // The digest it went into was withdrawn before its turn: so was it.
-                ("queue_removed", _)
+                ("queue_removed", Some(_))
                     if digest.is_some() && field("promptId") == digest.as_deref() =>
                 {
                     ended = Some(json!({"stopReason": "cancelled", "status": "withdrawn"}));
@@ -648,14 +647,14 @@ impl Hub {
                 // The digest's turn started, as the queue's restore reads it (`queue_waiting.rs`
                 // `Digests`): its `turn_started`, or its steer's `user_message` (a steer goes into
                 // the turn that ran then). That turn is this prompt's.
-                ("turn_started", _)
+                ("turn_started", Some(_))
                     if digest.is_some() && field("promptId") == digest.as_deref() =>
                 {
                     turn_id = field("turnId").map(str::to_owned);
                     started = true;
                     ended = None;
                 }
-                ("user_message", _)
+                ("user_message", Some(_))
                     if digest.is_some()
                         && field("promptId") == digest.as_deref()
                         && rec.msg.get("steer") == Some(&Value::Bool(true)) =>
@@ -670,17 +669,7 @@ impl Hub {
                 ended = Some(json!({"stopReason": "cancelled", "status": "cancelled"}));
             }
             true
-        };
-        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds, false) {
-            for record in records {
-                if !visit(record) {
-                    break;
-                }
-            }
-        } else {
-            let mut keep = keep_prompt(prompt_id);
-            let _ = self.store.scan_kinds_keyed(&session.id, kinds, &mut keep, &mut visit);
-        }
+        });
         let Some(turn_id) = turn_id else {
             return if outcome { self.last_turn_outcome(session, prompt_id) } else { None };
         };
@@ -722,24 +711,13 @@ impl Hub {
         });
         let mut settled = Some(last.clone());
         if last.get("status").and_then(Value::as_str) == Some("failed") {
-            let indexed = last
-                .get("turnId")
-                .and_then(Value::as_str)
-                .map(|turn_id| self.prompt_dedupe_stored_turn_result(session, turn_id));
-            settled = match indexed {
-                Some(Some(stored)) => stored,
-                Some(None) => None,
-                None => {
-                    let mut stored = None;
-                    let _ = self.store.scan_kinds(&session.id, &["turn_result"], &mut |record| {
-                        if record.msg.get("turnId") == last.get("turnId") {
-                            stored = Some(record.msg);
-                        }
-                        true
-                    });
-                    stored
+            settled = None;
+            let _ = self.store.scan_kinds(&session.id, &["turn_result"], &mut |record| {
+                if record.msg.get("turnId") == last.get("turnId") {
+                    settled = Some(record.msg);
                 }
-            };
+                true
+            });
         }
         Some((Ok(result), settled))
     }

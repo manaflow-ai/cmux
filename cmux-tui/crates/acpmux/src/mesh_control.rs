@@ -15,7 +15,6 @@ use std::future::Future;
 use std::sync::Arc;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
-pub(crate) const DEFAULT_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// What an authenticated driver asks the holder to move. The local RPC names a source in
 /// `moveOut`; on the mesh the envelope carries the protocol `version` instead.
@@ -33,7 +32,7 @@ pub(crate) struct MoveOutParams {
 }
 
 fn move_timeout_secs() -> u64 {
-    DEFAULT_TURN_TIMEOUT.as_secs()
+    crate::cli::run::session_move::DEFAULT_TURN_TIMEOUT.as_secs()
 }
 
 impl MoveOutParams {

@@ -139,8 +139,6 @@ final class CEFRuntime {
     private(set) lazy var extensionStores = CEFExtensionStores(runtime: self)
     /// Extension prompts on screen (fork API 12).
     private(set) lazy var extensionPrompts = CEFExtensionPrompts(runtime: self)
-    /// Closes an open extension action popup on a press outside it (CMUX-1271).
-    lazy var extensionPopupDismissal = CEFExtensionPopupDismissal()
     /// chrome.omnibox keyword sessions (fork API 12).
     let omniboxKeywords = CEFOmniboxKeywords()
     /// Holds a cmux page's Cmd-V while a TIFF-only picture on the pasteboard gets its PNG (#41016).
@@ -205,7 +203,10 @@ final class CEFRuntime {
     /// `ChromiumWindowGuard`).
     private(set) lazy var windowGuard: ChromiumWindowGuard = {
         let guard_ = ChromiumWindowGuard(logger: logger) { [weak self] window in self?.isPlacedDevToolsWindow(window) ?? false }
-        guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window); self?.windowBecameKey(window) }
+        guard_.onBecameKey = { [weak self] window in
+            self?.keyReturn.windowBecameKey(window)
+            self?.windowBecameKey(window)
+        }
         guard_.onOcclusionChanged = { [weak self] window in
             ChromiumPageWindowVisibility.parentOcclusionChanged(window)
             self?.windowOcclusionChanged(window)
@@ -311,17 +312,17 @@ final class CEFRuntime {
         self.earlyLoad = earlyLoad
     }
 
-    /// Prepares cmux's own Safe Storage item, and moves its data to the key this Chromium will use, before
-    /// `CefInitialize` (``CEFKeyTagMigration``): never a prompt, nothing in a build on the mock keychain or memory-only stores.
+    /// Prepares cmux's own Safe Storage item before `CefInitialize` (``CEFKeychainMigration``): never a prompt, and
+    /// nothing at all in a build on the mock keychain or with memory-only stores.
     private func beginKeychainStep(environment: [String: String]) -> Task<CEFKeychainMigration.Outcome?, Never> {
         let bundle = Bundle.main.bundleIdentifier
         let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
-        let switches = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment)
-        let (root, loginKeychain) = (storage.root, stores.loginKeychain)
+        let mock = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment).useMockKeychain
+        let root = storage.root
+        let loginKeychain = stores.loginKeychain
         let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
-            guard !switches.useMockKeychain, let loginKeychain else { return nil }
-            return CEFKeyTagMigration.prepareKeychain(item: item, root: root, switches: switches.arguments,
-                                                      keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
+            guard !mock, let loginKeychain else { return nil }
+            return CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
         }
         keychainTask = task
         return task
@@ -680,7 +681,7 @@ final class CEFRuntime {
             forkAPIVersion: shim.forkAPIVersion(), rendererPaths: CEFForkFeatures(shim).rendererPaths,
             bundleIdentifier: Bundle.main.bundleIdentifier,
             environment: environment,
-            builtInExtensions: builtInPlan.folders,
+            builtInExtensions: builtInPlan.folders, keepsUnpackedEnabled: builtInPlan.keepsUnpackedEnabled,
             // Debug Settings (DEV and NIGHTLY), read when Chromium starts: on the first page, well after
             // the override file loaded; Release keeps the default.
             asyncLiveResize: true,
@@ -696,7 +697,7 @@ final class CEFRuntime {
         if !Self.applyKeychainItem(keychainItem, to: &switchSet, set: shim.setKeychainItem), !switchSet.useMockKeychain {
             logger.error("keychain item refused")
         }
-        chromiumUsesMockKeychain = switchSet.useMockKeychain; _ = CEFUnexportableKeyGroup.configureIfSupported(useMockKeychain: switchSet.useMockKeychain, forkAPIVersion: forkAPIVersion, set: shim.dbsc.setUnexportableKeyAccessGroup)
+        chromiumUsesMockKeychain = switchSet.useMockKeychain
         // What this launch actually used, for `debug.cef` (a bench arm reads it to prove its switch landed).
         launchSwitches = (switchSet.noFrameRateLimit ? CEFFramePacing.switches.sorted() : [])
             + (switchSet.forcesRendererAccessibility ? [CEFSwitches.forceRendererAccessibility] : [])

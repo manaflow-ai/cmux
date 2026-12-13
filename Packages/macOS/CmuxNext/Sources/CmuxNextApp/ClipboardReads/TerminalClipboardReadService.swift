@@ -26,7 +26,7 @@ final class TerminalClipboardReadService {
     /// Each workspace's terminals, one observation per workspace: a new tab used to cancel and re-arm one tracking
     /// of every tab of the session in the key's turn (CMD-T BUDGET 2026-11-10).
     private var terminals: ObservedItemsFeed<WorkspaceModel, [String]>?
-    /// Follows the connection; ends with the service.
+    /// Follows the connection and the feed's items (three cells); ends with the service.
     private var observation: Task<Void, Never>?
 
     init(services: AppServices) {
@@ -54,17 +54,20 @@ final class TerminalClipboardReadService {
             }))
         sideEvents = daemon.store.sideEvents.subscribe { [weak self] event in self?.broker?.handle(event) }
         let store = daemon.store
-        // Each workspace's terminals go to the broker as they change, one workspace at a time.
-        terminals = broker?.terminals(of: store)
-        terminals?.start()
+        let terminals = ObservedItemsFeed<WorkspaceModel, [String]>(
+            list: { [weak store] in store?.workspaces },
+            // By object: a workspace the store replaced is a new model.
+            id: { "\(ObjectIdentifier($0))" }, item: { $0.terminalResourceIDs })
+        self.terminals = terminals
+        terminals.start()
         observation = Task { [weak self] in
-            // A trigger: every change of the connection is told, also back to the same answer (a reconnect).
-            for await connected in ObservationStream({
-                ObservationTrigger(TerminalClipboardReadService.isConnected(store.connectionState) && store.supports(capability))
+            for await (connected, ids) in ObservationStream({
+                (TerminalClipboardReadService.isConnected(store.connectionState) && store.supports(capability), terminals.observedItems)
             }) {
                 guard let broker = self?.broker else { return }
                 // The epoch changes on every reconnect, which resubscribes.
-                broker.setConnection(connected.value ? store.connectionEpoch : nil)
+                broker.setConnection(connected ? store.connectionEpoch : nil)
+                if let ids { broker.setTerminals(ids.joined()) } // nil: the workspaces are not read yet
             }
         }
     }

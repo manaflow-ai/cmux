@@ -34,7 +34,7 @@ inline std::vector<std::string> ApplySwitches(CefRefPtr<CefCommandLine> command_
     for (const Switch& p : planned) kept = kept || p.name == s.name;
     removes = removes || !kept;
   }
-  if (removes || !dropped.empty()) {
+  if (removes) {
     CefCommandLine::ArgumentList arguments;
     command_line->GetArguments(arguments);
     command_line->Reset();

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-deltas",
-  "step": "Remove this job's checkout, DMG and deltas",
-  "plumbing": true
-}

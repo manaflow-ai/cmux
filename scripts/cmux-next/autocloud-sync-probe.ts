@@ -48,7 +48,6 @@ import { fileURLToPath } from "node:url";
 import { mintInstallToken, Socket, type InstallState } from "./auto-journey.ts";
 import { STEPS, verdict, gated, clockOffset, crossClockMs, parseWatch, TREE_HASH_SH, type StepName, type StepResult } from "./autocloud-sync-verdict.ts";
 import { Api, CHAT_START_SIZE, STACK, directExec, http, listAllMachines, passwordSignIn, resolveBackend, scrub, sleep, waitRunning, type Exec } from "./cloud-journey.ts";
-import { guestScript, writeGuestHarnessProfile } from "./guest-harness-profile";
 
 export const PROBE = "autocloud-storage-sync-production";
 export const MACHINE_NAME = "autocloud sync probe";
@@ -233,10 +232,9 @@ async function main(): Promise<number> {
 
     const exec: Exec = directExec(api, machine, { secrets });
     await setup("vm_harness", async () => {
-      const scriptRel = ".cmux/autocloud-sync-agent.sh";
-      const script = guestScript(scriptRel);
-      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.cmux"; cat > "${script}" <<'AS_AGENT'\n${agentScript}AS_AGENT\nchmod 755 "${script}"; ` +
-        writeGuestHarnessProfile(HARNESS, scriptRel) +
+      const script = "$HOME/.cmux/autocloud-sync-agent.sh";
+      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.config/cmux/harnesses" "$HOME/.cmux"; cat > "${script}" <<'AS_AGENT'\n${agentScript}AS_AGENT\nchmod 755 "${script}"; ` +
+        `printf '%s\\n' 'schema = 1' 'id = "${HARNESS}"' 'protocol = "acp"' "command = \\"$c\\"" "args = [\\"acp\\", \\"cli-agent\\", \\"--\\", \\"${script.replace("$HOME", "'\"$HOME\"'")}\\"]" > "$HOME/.config/cmux/harnesses/${HARNESS}.toml"; ` +
         // Folders this probe's earlier chats left (their tree/ is this probe's): the disk stays the size of one run.
         `for d in "$HOME"/Projects/auto/*; do [ -f "$d/tree/.autocloud-sync-probe" ] && rm -rf "$d"; done; ` +
         `"$c" acp daemon reload >/dev/null 2>&1 || true; "$c" --version 2>/dev/null | head -1; echo "@@ok"`;
@@ -269,8 +267,7 @@ async function main(): Promise<number> {
       const harnesses = path.join(home, ".config", "cmux", "harnesses");
       mkdirSync(harnesses, { recursive: true });
       const settings = path.join(home, ".config", "cmux", "cmux-next.json");
-      // AutoCloud is behind the labs.autoCloud flag (#74266, off by default): this run's daemon opts in.
-      writeFileSync(settings, JSON.stringify({ labs: { autoCloud: true }, cloud: { autoCloud: true } }, null, 2));
+      writeFileSync(settings, JSON.stringify({ cloud: { autoCloud: true } }, null, 2));
       const script = path.join(home, "agent.sh");
       writeFileSync(script, agentScript);
       chmodSync(script, 0o755);

@@ -22,16 +22,6 @@ const allowedImageTypes = new Set([
   "image/tiff",
   "image/webp",
 ]);
-const allowedVideoTypes = new Set([
-  "video/mp4",
-  "video/quicktime",
-  "video/webm",
-  "video/x-m4v",
-]);
-const allowedAttachmentTypes = new Set([
-  ...allowedImageTypes,
-  ...allowedVideoTypes,
-]);
 
 const feedbackSchema = z.object({
   email: z.string().trim().email().max(320),
@@ -248,7 +238,7 @@ async function prepareAttachments(values: FormDataEntryValue[]): Promise<Prepare
 
   if (files.length > maxAttachmentCount) {
     return {
-      errorResponse: jsonError("Too many files attached", 400),
+      errorResponse: jsonError("Too many images attached", 400),
     };
   }
 
@@ -256,36 +246,29 @@ async function prepareAttachments(values: FormDataEntryValue[]): Promise<Prepare
   const attachments: PreparedAttachment[] = [];
 
   for (const file of files) {
-    const contentType = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!allowedAttachmentTypes.has(contentType)) {
+    if (!allowedImageTypes.has(file.type)) {
       return {
-        errorResponse: jsonError("Unsupported attachment type", 415),
-      };
-    }
-
-    if (file.size === 0) {
-      return {
-        errorResponse: jsonError("Attachment is empty", 400),
+        errorResponse: jsonError("Unsupported image attachment type", 415),
       };
     }
 
     if (file.size > maxAttachmentBytes) {
       return {
-        errorResponse: jsonError("Attachment is too large", 413),
+        errorResponse: jsonError("Image attachment is too large", 413),
       };
     }
 
     totalSize += file.size;
     if (totalSize > maxTotalAttachmentBytes) {
       return {
-        errorResponse: jsonError("Total attachment size is too large", 413),
+        errorResponse: jsonError("Total image attachment size is too large", 413),
       };
     }
 
     attachments.push({
       content: Buffer.from(await file.arrayBuffer()),
-      contentType,
-      filename: sanitizeFilename(file.name, contentType),
+      contentType: file.type,
+      filename: sanitizeFilename(file.name),
       size: file.size,
     });
   }
@@ -424,41 +407,9 @@ function buildHtmlBody(input: {
   `.trim();
 }
 
-const attachmentExtensionsByType: Record<string, readonly string[]> = {
-  "image/gif": [".gif"],
-  "image/heic": [".heic"],
-  "image/heif": [".heif"],
-  "image/jpeg": [".jpg", ".jpeg"],
-  "image/png": [".png"],
-  "image/tiff": [".tif", ".tiff"],
-  "image/webp": [".webp"],
-  "video/mp4": [".mp4"],
-  "video/quicktime": [".mov"],
-  "video/webm": [".webm"],
-  "video/x-m4v": [".m4v"],
-};
-
-function sanitizeFilename(fileName: string, contentType: string) {
-  const baseName = fileName.split(/[\\/]/).pop() ?? "";
-  const cleaned = baseName
-    .replace(/[\x00-\x1f\x7f"';\u202a-\u202e\u2066-\u2069]/g, "")
-    .replace(/^\.+/, "")
-    .trim();
-  const allowedExts = attachmentExtensionsByType[contentType];
-  const fallbackExt = allowedExts?.[0] ?? "";
-  const rawName = cleaned.length > 0 ? cleaned : `attachment${fallbackExt}`;
-  if (!allowedExts || allowedExts.length === 0) {
-    return rawName.slice(0, 120);
-  }
-  const lower = rawName.toLowerCase();
-  const matchedExt = allowedExts.find((ext) => lower.endsWith(ext));
-  if (matchedExt) {
-    const stem = rawName.slice(0, rawName.length - matchedExt.length) || "attachment";
-    return `${stem.slice(0, 120 - matchedExt.length)}${matchedExt}`;
-  }
-  const dotIndex = rawName.lastIndexOf(".");
-  const stem = (dotIndex > 0 ? rawName.slice(0, dotIndex) : rawName) || "attachment";
-  return `${stem.slice(0, 120 - fallbackExt.length)}${fallbackExt}`;
+function sanitizeFilename(fileName: string) {
+  const cleaned = fileName.replace(/[\r\n"]/g, "").trim();
+  return cleaned.length > 0 ? cleaned : "attachment";
 }
 
 function escapeHtml(value: string) {

@@ -9,7 +9,6 @@ for flag in ("--out", "--log", "--trace"):
     arm = re.search(rf"^\s*(?:[-\w|]*\|)?{re.escape(flag)}(?:\|[-\w|]*)?\)(.*)$", src, re.M)
     if not arm or "realpath" not in arm.group(1):
         bad.append(flag)
-if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
-    if bad:
-        sys.exit(f"replay-under-load.sh: {', '.join(bad)} not resolved with realpath before the cd into webviews/")
-    print("ok")
+if bad:
+    sys.exit(f"replay-under-load.sh: {', '.join(bad)} not resolved with realpath before the cd into webviews/")
+print("ok")

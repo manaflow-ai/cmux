@@ -1,7 +1,6 @@
 import Combine
 import CmuxNextDesign
 import SwiftUI
-import CmuxNextCompat
 
 /// The compact update sheet body. Hosted in a glass panel by
 /// ``UpdateSheetController``; gray chrome only (no accent color).
@@ -10,7 +9,6 @@ struct UpdateSheetView: View {
     let dismiss: () -> Void
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         if let content = source.content {
             layout(content)
                 .padding(Metrics.space6)

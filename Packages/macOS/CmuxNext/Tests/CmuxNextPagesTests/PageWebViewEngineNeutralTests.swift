@@ -95,8 +95,7 @@ struct PageWebViewEngineNeutralTests {
         let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
         page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png.base64EncodedString())"}"# : nil }
         let snapshot = await view.snapshot()
-        // Its web contents' size: a Chromium page window lays them one point under the view's top edge.
-        #expect(snapshot?.size == NSSize(width: 4, height: 2))
+        #expect(snapshot?.size == NSSize(width: 4, height: 3))
         view.close()
     }
 

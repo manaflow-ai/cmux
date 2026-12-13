@@ -679,11 +679,7 @@ fn a_session_changed_receipt_notice_finishes_without_relocking_peers() {
             hub.apply_peer_notice(
                 "builder",
                 generation,
-                PeerNotice::SessionChanged {
-                    session: std::sync::Arc::new(session),
-                    kind: "status".into(),
-                    seq: 1,
-                },
+                PeerNotice::SessionChanged { session, kind: "status".into(), seq: 1 },
             );
             done_tx.send(()).unwrap();
         })
@@ -702,11 +698,7 @@ fn held_ask_release_after_sessions_does_not_reenter_a_notice_lock() {
         "builder",
         peer.generation,
         "m1",
-        PeerNotice::SessionChanged {
-            session: std::sync::Arc::new(remote("m1", "lane")),
-            kind: "status".into(),
-            seq: 1,
-        },
+        PeerNotice::SessionChanged { session: remote("m1", "lane"), kind: "status".into(), seq: 1 },
     );
     hub.apply_peer_notice(
         "builder",
@@ -719,7 +711,7 @@ fn held_ask_release_after_sessions_does_not_reenter_a_notice_lock() {
         peer.generation,
         "m2",
         PeerNotice::SessionChanged {
-            session: std::sync::Arc::new(remote("m2", "lane-2")),
+            session: remote("m2", "lane-2"),
             kind: "status".into(),
             seq: 2,
         },
@@ -728,7 +720,7 @@ fn held_ask_release_after_sessions_does_not_reenter_a_notice_lock() {
         "builder",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: std::sync::Arc::new(remote("m2", "lane-2")),
+            session: remote("m2", "lane-2"),
             kind: "status".into(),
             seq: 3,
         },

@@ -15,10 +15,10 @@
 //!   daemon's bundle directory first, then its login PATH.
 //!
 //! Names (the home id is 8 lowercase hex, the slot 0 to 63):
-//! `optchat-chief-<id>`, `optchat-chief-codex-<id>`, `optchat-chief-other-<id>`,
-//! `optchat-chief-<brain>-<id>` for each open-source brain in [`BRAINS`] (turns),
+//! `optchat-chief-<id>`, `optchat-chief-codex-<id>`, `optchat-chief-<brain>-<id>` for each
+//! open-source brain in [`BRAINS`] (turns),
 //! `optchat-compact-<id>-slot-<k>` (compactor slots), `optchat-sub-<id>`,
-//! `optchat-sub-<id>-claude`, `optchat-sub-<id>-codex`, `optchat-sub-<id>-other` (subagents).
+//! `optchat-sub-<id>-claude`, `optchat-sub-<id>-codex` (subagents).
 //! Any env a client sends (a built-in name included) stays the person's to
 //! set (`hub/person.rs`). Always the isolated layout: optchat-chief's
 //! `OPTCHAT_CHIEF_ISOLATE=0` variant is not built in.
@@ -45,18 +45,10 @@ pub const SUBAGENT_PINNED_KEYS: [&str; 6] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TurnKind {
-    Default,
-    Codex,
-    Other,
-    Brain,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
-    Turn(TurnKind),
+    Turn,
     Compact(u8),
-    Sub { other: bool },
+    Sub,
 }
 
 /// The open-source brains a Chief turn can run on (chief-cohesion OSS-LOCAL-BRAINS.md): the
@@ -166,33 +158,28 @@ fn home_id(text: &str) -> Option<String> {
 }
 
 impl Builtin {
-    /// A subagent preset (`optchat-sub-<id>`, `-claude`, `-codex`, `-other`): its chats start at
-    /// the person's start level, as a plain chat does (`hub/start_mode.rs`, cmux#27847).
+    /// A subagent preset (`optchat-sub-<id>`, `-claude`, `-codex`): its chats start at the
+    /// person's start level, as a plain chat does (`hub/start_mode.rs`, cmux#27847).
     pub fn is_subagent(&self) -> bool {
-        matches!(self.role, Role::Sub { .. })
+        self.role == Role::Sub
     }
 }
 
 /// The built-in preset `name` names, if any.
 pub fn parse(name: &str) -> Option<Builtin> {
     if let Some(rest) = name.strip_prefix("optchat-chief-codex-") {
-        return home_id(rest).map(|home_id| Builtin { role: Role::Turn(TurnKind::Codex), home_id });
-    }
-    if let Some(rest) = name.strip_prefix("optchat-chief-other-") {
-        return home_id(rest).map(|home_id| Builtin { role: Role::Turn(TurnKind::Other), home_id });
+        return home_id(rest).map(|home_id| Builtin { role: Role::Turn, home_id });
     }
     for (brain, _) in BRAINS {
         if let Some(rest) = name
             .strip_prefix("optchat-chief-")
             .and_then(|r| r.strip_prefix(brain)?.strip_prefix('-'))
         {
-            return home_id(rest)
-                .map(|home_id| Builtin { role: Role::Turn(TurnKind::Brain), home_id });
+            return home_id(rest).map(|home_id| Builtin { role: Role::Turn, home_id });
         }
     }
     if let Some(rest) = name.strip_prefix("optchat-chief-") {
-        return home_id(rest)
-            .map(|home_id| Builtin { role: Role::Turn(TurnKind::Default), home_id });
+        return home_id(rest).map(|home_id| Builtin { role: Role::Turn, home_id });
     }
     if let Some(rest) = name.strip_prefix("optchat-compact-") {
         let (id, slot) = rest.split_once("-slot-")?;
@@ -204,16 +191,9 @@ pub fn parse(name: &str) -> Option<Builtin> {
         return home_id(id).map(|home_id| Builtin { role: Role::Compact(k), home_id });
     }
     if let Some(rest) = name.strip_prefix("optchat-sub-") {
-        let (id, other) = if let Some(id) = rest.strip_suffix("-other") {
-            (id, true)
-        } else {
-            let id = rest
-                .strip_suffix("-claude")
-                .or_else(|| rest.strip_suffix("-codex"))
-                .unwrap_or(rest);
-            (id, false)
-        };
-        return home_id(id).map(|home_id| Builtin { role: Role::Sub { other }, home_id });
+        let id =
+            rest.strip_suffix("-claude").or_else(|| rest.strip_suffix("-codex")).unwrap_or(rest);
+        return home_id(id).map(|home_id| Builtin { role: Role::Sub, home_id });
     }
     None
 }
@@ -328,16 +308,12 @@ fn flags(env: &mut BTreeMap<String, String>, keys: &[&str], value: &str) {
     }
 }
 
-/// The env of built-in `b` for a harness of `family` (`codex`, `claude`, `gemini`, ...).
+/// The env of built-in `b` for a harness of `family` (`codex`, `claude`, ...).
 pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, String>, String> {
-    let other_preset = matches!(b.role, Role::Turn(TurnKind::Other) | Role::Sub { other: true });
-    let codex =
-        !other_preset && (matches!(b.role, Role::Turn(TurnKind::Codex)) || family == "codex");
+    let codex = family == "codex";
     // An open-source brain takes neither Claude Code's nor codex's settings: its home (below)
-    // holds its own. A generic non-Claude/non-Codex Chief preset (`optchat-chief-other-<id>`,
-    // `optchat-sub-<id>-other`) never takes a brain home or blanks provider keys.
-    let brain = !other_preset && BRAINS.iter().any(|(f, _)| *f == family);
-    let claude = !other_preset && !codex && !brain && family == "claude";
+    // holds its own.
+    let brain = BRAINS.iter().any(|(f, _)| *f == family);
     let key = |role: &str| format!("optchat-{}-{role}", b.home_id);
     let mut env = BTreeMap::new();
     // The Chief the name's home id names: an id of no Chief of this
@@ -348,7 +324,7 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
     if brain && matches!(b.role, Role::Compact(_)) {
         return Err(format!("an open-source brain ({family}) does not run the Chief's compactor"));
     }
-    if brain && matches!(b.role, Role::Turn(_) | Role::Sub { .. }) && home.is_none() {
+    if brain && matches!(b.role, Role::Turn | Role::Sub) && home.is_none() {
         return Err(format!(
             "a built-in {family} preset needs {CHIEF_MUX_HOME_ENV} in this daemon's own environment"
         ));
@@ -356,11 +332,11 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
     // A turn or subagent of a Chief on the Chief home's shared acpmux gets
     // its own Chief's MUX_HOME (`chief agents`, the `chief` tools), never
     // that of whoever started this daemon.
-    if matches!(b.role, Role::Turn(_) | Role::Sub { .. })
+    if matches!(b.role, Role::Turn | Role::Sub)
         && let Some(home) = &home
     {
         env.insert("MUX_HOME".into(), home.display().to_string());
-        if brain && let Some((k, v)) = brain_home_env(family, home) {
+        if let Some((k, v)) = brain_home_env(family, home) {
             env.extend(brain_side_env(family, &v));
             env.insert(k, v);
             // A brain's models go through the gateway its home names, never a key of the
@@ -372,7 +348,8 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
         }
     }
     match b.role {
-        Role::Turn(_) => {
+        Role::Turn => {
+            flags(&mut env, &["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
             // Keep cmux and the folded acpmux coordinator tools: computer
             // use, secrets and session offers are subagent work, and their
             // tool names and instructions came after the turn's cache mark.
@@ -384,7 +361,6 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
                 crate::agent_tools::CHIEF_TURN_TOOLS.into(),
             );
             if codex {
-                flags(&mut env, &["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
                 env.insert("CODEX_PROMPT_CACHE_KEY".into(), key("turn"));
                 let chief = ctx.chief(&b.home_id)?;
                 env.insert(
@@ -394,16 +370,8 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
                 if let Some(path) = ctx.codex(&chief) {
                     env.insert("CODEX_PATH".into(), path);
                 }
-            } else if claude {
-                flags(
-                    &mut env,
-                    &[
-                        "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-                        "DISABLE_AUTOUPDATER",
-                        "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
-                    ],
-                    "1",
-                );
+            } else if !brain {
+                flags(&mut env, &["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"], "1");
                 env.insert(AUTO_MODE_SERVER_ENV.into(), "0".into());
                 env.insert("SUBROUTER_SESSION_KEY".into(), key("turn"));
                 env.insert("SUBROUTER_SESSION_HEADER".into(), "1".into());
@@ -423,7 +391,7 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
                 if let Some(path) = ctx.codex(&chief) {
                     env.insert("CODEX_PATH".into(), path);
                 }
-            } else if claude {
+            } else {
                 flags(
                     &mut env,
                     &[
@@ -440,13 +408,12 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
                 env.insert("SUBROUTER_SESSION_HEADER".into(), "1".into());
             }
         }
-        Role::Sub { .. } => {
-            env.insert("OPTCHAT_SUBAGENT".into(), "1".into());
+        Role::Sub => {
+            flags(&mut env, &["CLAUDE_CODE_DISABLE_AUTO_MEMORY", "OPTCHAT_SUBAGENT"], "1");
             if codex {
-                env.insert("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into());
                 env.insert("CODEX_PROMPT_CACHE_KEY".into(), key("sub"));
-            } else if claude {
-                flags(&mut env, &["CLAUDE_CODE_DISABLE_AUTO_MEMORY", "DISABLE_AUTOUPDATER"], "1");
+            } else if !brain {
+                env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
                 env.insert(AUTO_MODE_SERVER_ENV.into(), "0".into());
                 env.insert("SUBROUTER_SESSION_KEY".into(), key("sub"));
             }

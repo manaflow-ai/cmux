@@ -6,7 +6,6 @@
 //! environment-specific Keychain namespace owned by the app.
 
 mod client_config;
-pub mod launch;
 mod state_root;
 
 pub use client_config::{
@@ -482,16 +481,10 @@ impl Resolver {
         &self,
         selection: Selection,
     ) -> Result<Selection, String> {
-        match self.client_config_local(selection.clone()) {
+        match client_config::without_fetch(self, selection.clone()) {
             Some(selection) => Ok(selection),
             None => client_config::resolve(self, selection).await,
         }
-    }
-
-    /// The cache-first launch answer, or None when the existing HTTP path must run.
-    /// This performs only local I/O; callers must run it off their UI thread.
-    pub fn client_config_local(&self, selection: Selection) -> Option<Selection> {
-        client_config::without_fetch(self, selection)
     }
 
     /// The macOS app's launch read in its own process (cmux-daemon-launch-core's

@@ -1,6 +1,5 @@
 import CmuxNextDesign
 import SwiftUI
-import CmuxNextCompat
 
 /// The pieces every card style is made of: the facts, the risk lines, the scope menu, the buttons,
 /// the private key field and the phase line. Each style arranges them; none adds a fact of its own.
@@ -9,7 +8,6 @@ struct McpConnectFacts: View {
     let colors: McpConnectCardColors
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {
             switch card.transport {
             case .remote(let url):
@@ -65,7 +63,6 @@ struct McpConnectRiskLines: View {
     }
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 2) {
             ForEach(lines, id: \.self) { line in
                 Label(line, systemImage: "exclamationmark.triangle").font(colors.caption).foregroundStyle(colors.attention)
@@ -80,7 +77,6 @@ struct McpConnectBadge: View {
     let colors: McpConnectCardColors
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         let ok = card.verified && !card.idn
         Label(ok ? McpConnectStrings.verified : McpConnectStrings.unverified,
               systemImage: ok ? "checkmark.seal" : "questionmark.diamond")
@@ -96,7 +92,6 @@ struct McpConnectScopeMenu: View {
     let actions: McpConnectCardActions
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         Menu {
             ForEach(McpConnectCard.Scope.allCases, id: \.self) { scope in
                 Button(McpConnectStrings.scope(scope)) { actions.choose(scope) }
@@ -117,7 +112,6 @@ struct McpConnectControls: View {
     @State private var key = ""
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         switch flow.phase {
         case .ask:
             HStack(spacing: 8) {
@@ -175,7 +169,6 @@ struct McpConnectPhaseLine: View {
     let cancel: () -> Void
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         HStack(spacing: 8) {
             if busy { ThemedSpinner(size: 12).frame(width: 12, height: 12) }
             Text(text).font(colors.body).foregroundStyle(colors.secondary)
@@ -193,7 +186,6 @@ struct McpConnectToolList: View {
     @State private var open = false
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         let writes = tools.filter { $0.kind != .read }.count
         DisclosureGroup(isExpanded: $open) {
             VStack(alignment: .leading, spacing: 2) {
@@ -231,7 +223,6 @@ struct McpConnectMark: View {
     let colors: McpConnectCardColors
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         Text(String(title.prefix(1)).uppercased())
             .font(Font(Typography.system(.default, size: size * 0.5, weight: .semibold)))
             .foregroundStyle(colors.text)

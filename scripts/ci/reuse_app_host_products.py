@@ -29,8 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-import app_host_test_products as products  # noqa: E402
+import app_host_test_products as products
 import parallel_artifact_download as parallel
 import product_input_identity as product_inputs
 

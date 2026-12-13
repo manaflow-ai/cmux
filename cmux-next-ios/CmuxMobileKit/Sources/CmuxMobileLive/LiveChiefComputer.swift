@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileBrowserStream
 import CmuxMobileChief
-import CmuxMobileModel
 import Foundation
 
 /// Chief info's Computer card reads the account's Cloud machines from a
@@ -11,8 +10,6 @@ extension LiveCoordinator: ChiefComputerSource {
     static let cloudDirectoryCapability = "cloud-directory-v1"
 
     public func computerMac(preferring preferred: String?) -> ChiefComputerMac? {
-        // The Computer card lists Cloud machines: none on the iPhone for now (CloudGate).
-        guard CloudGate.enabled else { return nil }
         let candidates = [preferred, focusedMacID].compactMap { $0 } + linkedMacIDs.sorted()
         for macID in candidates {
             guard let session = sessions[macID], session.currentLink != nil,

@@ -69,37 +69,36 @@ import Testing
     }
 
     @Test(.enabled("needs an awake display that can advance animations") { await GUIAnimationTestSupport.animatesHere() })
-    func aPopupCloseFadesWithoutScalingDuringAndOutsideLiveResize() throws {
+    func aPopupCloseDoesNotShrinkWhileItsWindowIsInALiveResize() throws {
         try Self.animating {
             let parent = Self.appWindow()
             let (panel, layer) = try Self.popup(of: parent)
             defer { parent.removeChildWindow(panel); panel.closeAfterTest(); parent.closeAfterTest() }
-            Self.tracked { center in
+            try Self.tracked { center in
+                // Control: with no resize the close shrinks toward its control.
                 panel.openPopup(pivot: Self.pivot)
                 panel.closePopup(pivot: Self.pivot) {}
-                #expect(layer.animation(forKey: "sublayerTransform") == nil, "a popup close must fade only, never scale")
-                #expect(layer.animation(forKey: "opacity") != nil, "the close fades out")
+                try #require(layer.animation(forKey: "sublayerTransform") != nil, "the close does not shrink on this host; the test proves nothing")
                 panel.resetPopupScale()
 
                 center.post(name: NSWindow.willStartLiveResizeNotification, object: parent)
                 panel.openPopup(pivot: Self.pivot)
                 panel.closePopup(pivot: Self.pivot) {}
-                #expect(layer.animation(forKey: "sublayerTransform") == nil, "the popup must not scale while its window is resized")
+                #expect(layer.animation(forKey: "sublayerTransform") == nil, "the popup shrinks on a curve while its window is resized")
                 #expect(layer.animation(forKey: "opacity") != nil, "a live resize stops no fade: the close still fades")
                 panel.resetPopupScale()
                 center.post(name: NSWindow.didEndLiveResizeNotification, object: parent)
 
                 panel.openPopup(pivot: Self.pivot)
                 panel.closePopup(pivot: Self.pivot) {}
-                #expect(layer.animation(forKey: "sublayerTransform") == nil, "after the resize the close still fades without scaling")
-                #expect(layer.animation(forKey: "opacity") != nil)
+                #expect(layer.animation(forKey: "sublayerTransform") != nil, "after the resize the close shrinks again")
                 panel.resetPopupScale()
             }
         }
     }
 
     @Test(.enabled("needs an awake display that can advance animations") { await GUIAnimationTestSupport.animatesHere() })
-    func aResizeOfAnotherWindowDoesNotStopAPopupsFade() throws {
+    func aResizeOfAnotherWindowDoesNotStopAPopupsShrink() throws {
         try Self.animating {
             let parent = Self.appWindow()
             let other = Self.appWindow()
@@ -109,8 +108,7 @@ import Testing
                 center.post(name: NSWindow.willStartLiveResizeNotification, object: other)
                 panel.openPopup(pivot: Self.pivot)
                 panel.closePopup(pivot: Self.pivot) {}
-                #expect(layer.animation(forKey: "sublayerTransform") == nil, "a popup close must fade only, never scale")
-                #expect(layer.animation(forKey: "opacity") != nil, "a resize of another window stops this popup's fade")
+                #expect(layer.animation(forKey: "sublayerTransform") != nil, "a resize of another window stops this popup's shrink")
                 panel.resetPopupScale()
                 center.post(name: NSWindow.didEndLiveResizeNotification, object: other)
             }

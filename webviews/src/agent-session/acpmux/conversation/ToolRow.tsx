@@ -1,5 +1,6 @@
 import { ToolVisualRow } from "./ToolVisualPreview";
 import { useToolRowCount } from "./toolRowCount";
+import { WrittenArtifactButtons } from "./writtenArtifacts";
 // One tool call drawn on its own row: its glyph, its title, and, when it has any, its
 // output (under its input's labeled fields, ToolDetail.tsx), Shell block, diff, or the card of what a
 // read or file search found (FileResultCard.tsx) below once opened.
@@ -307,6 +308,7 @@ export const ToolRow = memo(function ToolRow({
           </div>
         )}
       </ToolVisualRow>
+      <WrittenArtifactButtons tools={[tool]} />
       <WebSources sources={sources} fetched={fetched} />
       {recovery && <RepoRecoveryCard recovery={recovery} />}
       <ToolFailureCause failure={failure} />

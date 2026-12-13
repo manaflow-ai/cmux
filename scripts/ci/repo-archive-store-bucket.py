@@ -3,8 +3,7 @@
 
 Leo, on d-d301c6c7ba: "cant you guys alr do this? i think another lane is workin on this"
 
-`check` reads what the token can do and whether the bucket exists and is private, and sets the expiry rule to
-EXPIRE_DAYS when the bucket's differs (config only: no bucket, token or domain change).
+`check` reads only: what the token can do, and whether the bucket exists, is private and has its expiry rule.
 `create` creates cmux-repo-archive when missing, keeps it private (no r2.dev, no custom domain), sets one lifecycle
 rule (objects under repo-archive/ expire after EXPIRE_DAYS; the publisher rewrites a live archive every 24 h, so
 only superseded objects age out), and mints two account-owned tokens scoped to that bucket: Object Read and Write
@@ -31,8 +30,6 @@ BUCKET = "cmux-repo-archive"
 PREFIX = "repo-archive/"
 EXPIRE_DAYS = 7
 RULE_ID = "repo-archive-expire-superseded"
-SEALED = "repo-archive"  # sealed file names: SEALED-write.sealed, SEALED-read.sealed
-NOTE = "d-d301c6c7ba"  # (kache-store-bucket.py sets its own bucket, rule, tokens, SEALED and NOTE)
 TOKENS = {
     # sealed file suffix: (token name, permission group)
     "write": (f"{BUCKET}-publisher", "Workers R2 Storage Bucket Item Write"),
@@ -101,12 +98,7 @@ RULE = {
 }
 
 
-def assert_private(fix, fix_rule=None):
-    """fix: turn r2.dev off and set the expiry rule. fix_rule (default: fix): set only the expiry rule, so the
-    bucket's rule follows EXPIRE_DAYS as configured here (kache: 30 -> 1 day, cmux-infra#3914) on a plain check,
-    with no token minted; a public bucket still fails the check."""
-    if fix_rule is None:
-        fix_rule = fix
+def assert_private(fix):
     managed = api(f"r2/buckets/{BUCKET}/domains/managed")
     if managed.get("enabled"):
         if not fix:
@@ -115,7 +107,7 @@ def assert_private(fix, fix_rule=None):
         print("r2.dev was on; turned it off")
     custom = api(f"r2/buckets/{BUCKET}/domains/custom").get("domains", [])
     if custom:
-        raise RuntimeError(f"{BUCKET} has {len(custom)} custom domain(s); this store must have none")
+        raise RuntimeError(f"{BUCKET} has {len(custom)} custom domain(s); the repo store must have none")
     rules = (api(f"r2/buckets/{BUCKET}/lifecycle") or {}).get("rules", [])
     others = [r for r in rules if r.get("id") != RULE_ID]
     ours = [r for r in rules if r.get("id") == RULE_ID]
@@ -123,46 +115,19 @@ def assert_private(fix, fix_rule=None):
         and (ours[0].get("conditions") or {}).get("prefix") == PREFIX \
         and ((ours[0].get("deleteObjectsTransition") or {}).get("condition") or {}).get("maxAge") == EXPIRE_DAYS * 86400
     if not good:
-        if not fix_rule:
+        if not fix:
             raise RuntimeError(f"{BUCKET} lacks its expiry rule {RULE_ID}")
         api(f"r2/buckets/{BUCKET}/lifecycle", "PUT", {"rules": others + [RULE]})
         print(f"set lifecycle rule {RULE_ID}: {PREFIX} expires after {EXPIRE_DAYS} days")
     print(f"{BUCKET}: r2.dev off, no custom domain, {RULE_ID} set ({len(others)} other rule(s))")
 
 
-MINT_PERMISSION = "Account API Tokens Write (Account > API Tokens > Edit)"
-
-
-def can_mint():
-    """create mints two account tokens, so the token it runs with must read permission groups and create tokens.
-
-    Asked before create changes anything: a token without that right used to create the bucket and set its rule, then
-    stop at the mint (HTTP 403 [9109]), a half-done store and a red run whose cause read as Cloudflare's, not ours.
-    """
-    try:
-        return api("tokens/permission_groups")
-    except CloudflareError as error:
-        if error.status not in (401, 403):
-            raise
-        raise SystemExit(
-            f"::error title=cannot mint {BUCKET} credentials::CLOUDFLARE_API_TOKEN cannot mint account tokens "
-            f"(tokens/permission_groups: HTTP {error.status}); it needs {MINT_PERMISSION}. Nothing was changed. "
-            "Give the secret that permission (or mint the two bucket tokens in the dashboard), then dispatch again.")
-
-
 def check():
     print(f"bucket list: {can('r2/buckets?per_page=1')}")
-    groups = can('tokens/permission_groups')
-    print(f"token permission groups: {groups}")
+    print(f"token permission groups: {can('tokens/permission_groups')}")
     print(f"account tokens: {can('tokens?per_page=1')}")
-    if groups != "yes":
-        print(f"::warning title=create cannot mint::a dispatch of create would stop before changing anything: "
-              f"CLOUDFLARE_API_TOKEN lacks {MINT_PERMISSION}")
     if bucket_exists():
-        # The rule is config, not a secret: a check sets it to EXPIRE_DAYS when it differs, so a changed expiry takes
-        # effect on the next check run instead of failing every check until someone dispatches create (which mints
-        # fresh tokens). r2.dev and custom domains are still only reported here.
-        assert_private(fix=False, fix_rule=True)
+        assert_private(fix=False)
     else:
         print(f"{BUCKET}: absent (a dispatch creates it)")
 
@@ -184,13 +149,13 @@ def create(out_dir):
     if not pubkey:
         raise RuntimeError("SEAL_PUBKEY (base64 DER RSA public key) is required to mint the credentials")
     acct = account()
-    groups = can_mint()  # before any change: no half-created store when the token cannot mint
     if bucket_exists():
         print(f"{BUCKET}: exists")
     else:
         api("r2/buckets", "POST", {"name": BUCKET})
         print(f"{BUCKET}: created")
     assert_private(fix=True)
+    groups = api("tokens/permission_groups")
     os.makedirs(out_dir, exist_ok=True)
     for kind, (name, permission) in TOKENS.items():
         group = next((g for g in groups if g.get("name") == permission), None)
@@ -204,9 +169,9 @@ def create(out_dir):
             "store": f"https://{acct}.r2.cloudflarestorage.com/{BUCKET}",
             "access_key_id": token["id"],
             "secret_access_key": hashlib.sha256(token["value"].encode()).hexdigest(),
-            "note": f"{NOTE}: {permission} on {BUCKET} only ({name})",
+            "note": f"d-d301c6c7ba: {permission} on {BUCKET} only ({name})",
         }).encode()
-        path = os.path.join(out_dir, f"{SEALED}-{kind}.sealed")
+        path = os.path.join(out_dir, f"repo-archive-{kind}.sealed")
         with open(path, "wb") as f:
             f.write(seal(credential, pubkey))
         print(f"minted token id {token['id']} ({permission} on {BUCKET}); sealed: {path}")

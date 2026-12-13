@@ -59,12 +59,9 @@ public final class ParkedTyping<Router: ParkedTypingRouter> {
     /// The park's clock (tests pass their own).
     public var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
 
-    /// - Parameters:
-    ///   - router: The key router that owns the park. The park keeps it weakly.
-    ///   - limit: How long a text waits for its page (``TypingPark/limit``).
-    public init(router: Router, limit: Duration = .seconds(2)) {
+    /// - Parameter router: The key router that owns the park. The park keeps it weakly.
+    public init(router: Router) {
         self.router = router
-        park = TypingPark(limit: limit)
     }
 
     nonisolated deinit {} // a main-actor class with a type parameter: its implicit deinit crashes the optimizer of the Release build

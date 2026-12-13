@@ -109,8 +109,17 @@ fn a_restart_keeps_the_terminal_of_a_stopped_holder_and_reattaches_it_when_the_h
     let shell = shell_pid(&daemon.socket, surface);
 
     // Only this test's own holder gets a signal: the parent of the shell this test's daemon
-    // started, which that daemon spawned.
-    let holder = holder_of(&daemon, shell);
+    // started, which carries the owner mark of that daemon.
+    let holder = parent_of(shell);
+    let daemon_pid = daemon.child.as_ref().map(Child::id).unwrap();
+    let holder_args = command_line(holder);
+    assert!(
+        holder > 1
+            && holder != std::process::id() as i32
+            && holder_args.contains(" --owner ")
+            && holder_args.contains(&format!("@{daemon_pid}")),
+        "process {holder} is not the holder of this test's daemon {daemon_pid}: {holder_args}"
+    );
 
     daemon.sigkill();
     let stopped = Stopped::stop(holder);
@@ -162,7 +171,16 @@ fn a_second_restart_while_the_holder_is_stopped_reattaches_the_terminal() {
     let shell = shell_pid(&daemon.socket, surface);
 
     // Only this test's own holder gets a signal (see the test above).
-    let holder = holder_of(&daemon, shell);
+    let holder = parent_of(shell);
+    let daemon_pid = daemon.child.as_ref().map(Child::id).unwrap();
+    let holder_args = command_line(holder);
+    assert!(
+        holder > 1
+            && holder != std::process::id() as i32
+            && holder_args.contains(" --owner ")
+            && holder_args.contains(&format!("@{daemon_pid}")),
+        "process {holder} is not the holder of this test's daemon {daemon_pid}: {holder_args}"
+    );
 
     daemon.sigkill();
     let stopped = Stopped::stop(holder);

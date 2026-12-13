@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Generate Sparkle appcasts (nightly)",
-  "nightly_only": "signs appcast with Sparkle key"
-}

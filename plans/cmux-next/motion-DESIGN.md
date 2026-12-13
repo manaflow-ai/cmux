@@ -103,7 +103,7 @@ older speed and kind toggles. Strings: English plus 20 translations in
 
 ## Inventory
 
-254 gated call sites in 111 source files (outside
+255 gated call sites in 112 source files (outside
 `CmuxNextDesign/Motion`), plus 15 test files moved to gates and 24 reviewed
 `motion: allow` escapes in 10 files (each says how it still obeys its gate).
 Rules used to assign a category: by module and file (sidebar, tabs, layout,
@@ -207,9 +207,10 @@ except in Home, the cursor and indicators.
 - `CmuxNextDesign/Tooltip/TooltipPanel.swift` (4)
 - `CmuxNextTabs/TabHoverCardView.swift` (1)
 
-### `home`: 2 call sites in 2 files
+### `home`: 3 call sites in 3 files
 
 - `CmuxNextAgentPane/AgentPaneView+Loading.swift` (1)
+- `CmuxNextFloating/ChiefPet/ChiefPetController.swift` (1)
 - `CmuxNextHome/NativeTranscript/HomeNativeTranscriptView.swift` (1)
 
 ### `cursor`: 4 call sites in 1 files

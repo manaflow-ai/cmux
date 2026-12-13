@@ -97,8 +97,8 @@ test("a peer's card keeps Always allow, disabled and saying why, and its key sen
     always.click();
     await card.shortcut("permissionAllowChat");
     expect(card.sent).toEqual([]);
-    // Allow still answers from this Mac.
-    await act(async () => card.button(translate("permission.allow"))!.click());
+    // Allow once still answers from this Mac.
+    await act(async () => card.button(translate("permission.allowOnce"))!.click());
     expect(card.sent).toEqual(["once"]);
   } finally {
     await card.unmount();

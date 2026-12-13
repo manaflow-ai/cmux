@@ -1,5 +1,4 @@
 public import SwiftUI
-import CmuxNextCompat
 
 /// A SwiftUI dialog or sheet button that shows the key pressing it and binds that key
 /// (u2647): the SwiftUI twin of ``CmuxDialogButtonView``, drawn in its look (``CmuxDialogButtonStyle``), so it reads
@@ -33,7 +32,6 @@ public struct CmuxDialogActionButton: View {
     }
 
     public var body: some View {
-        let _ = LiveCodeTick.observe()
         Button(role: role, action: action) { Text(title) }
             .buttonStyle(CmuxDialogButtonStyle(CmuxDialogButton(id: title, title: title, role: dialogRole), hint: hint))
             // The look draws its own ring in the theme (3:1 on the card), never the system accent's.

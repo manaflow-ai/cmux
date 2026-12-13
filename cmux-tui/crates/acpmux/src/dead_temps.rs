@@ -130,7 +130,12 @@ fn pid_after(name: &str, prefix: &str) -> Option<u32> {
 fn running(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        !cmux_process::pid::gone(pid)
+        let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
+        // SAFETY: signal 0 sends nothing; it only checks that the pid exists.
+        if unsafe { libc::kill(pid, 0) } == 0 {
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
     }
     #[cfg(not(unix))]
     {

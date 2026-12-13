@@ -237,9 +237,7 @@ impl Client {
             Control::State { state } => self.session(state),
             Control::Closed { .. } => self.session(SessionState::Closed),
             Control::Cursor { cursor } => effects_only(vec![ClientEffect::SetCursor { cursor }]),
-            // The page's background (`background`) is for viewers that draw around the page
-            // (the iPhone's streamed tab); the App's pane draws nothing there.
-            Control::Page { url, title, loading, can_go_back, can_go_forward, background: _ } => {
+            Control::Page { url, title, loading, can_go_back, can_go_forward } => {
                 effects_only(vec![ClientEffect::Page {
                     url,
                     title,

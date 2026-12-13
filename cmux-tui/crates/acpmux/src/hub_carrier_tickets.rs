@@ -60,7 +60,7 @@ impl Kept {
     }
 
     fn due(&self) -> bool {
-        Instant::now() >= cmux_deadline::renew_point(self.since, self.life)
+        self.since.elapsed() >= self.life * 2 / 3
     }
 }
 
@@ -298,15 +298,10 @@ impl TicketCache {
     /// after [`PREMINT_UNSUPPORTED_WAIT`].
     pub async fn premint_until(self: Arc<Self>, alive: std::sync::Weak<()>) {
         loop {
-            crate::pause_quiet::awake().await;
             if alive.upgrade().is_none() {
                 return;
             }
-            let got = tokio::select! {
-                res = self.inner.connects() => res,
-                () = crate::pause_quiet::entered() => continue,
-            };
-            let wait = match got {
+            let wait = match self.inner.connects().await {
                 Ok(Some(answers)) => {
                     let life = answers
                         .iter()
@@ -316,15 +311,12 @@ impl TicketCache {
                         .unwrap_or(PREMINT_RETRY);
                     self.name_peers(&answers);
                     self.seed(answers).await;
-                    cmux_deadline::renew_after(life).max(PREMINT_MIN_WAIT)
+                    (life * 2 / 3).max(PREMINT_MIN_WAIT)
                 }
                 Ok(None) => PREMINT_UNSUPPORTED_WAIT,
                 Err(_) => PREMINT_RETRY,
             };
-            tokio::select! {
-                () = tokio::time::sleep(wait) => {}
-                () = crate::pause_quiet::entered() => continue,
-            }
+            tokio::time::sleep(wait).await;
         }
     }
 }

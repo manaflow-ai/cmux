@@ -1,5 +1,4 @@
 public import SwiftUI
-import CmuxNextCompat
 
 /// A cmux icon drawn from the pack in the view's foreground style, or its SF
 /// Symbol fallback. Style and accent come from the environment
@@ -30,7 +29,6 @@ public struct Icon: View {
     }
 
     public var body: some View {
-        let _ = LiveCodeTick.observe()
         let drawn = IconCatalog.bundled.style(style, for: name, size: size)
         Group {
             switch symbol.map(IconResolution.system) ?? IconPack.bundled.resolve(name, style: drawn, accent: accent) {

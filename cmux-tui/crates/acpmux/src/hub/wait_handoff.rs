@@ -327,7 +327,6 @@ impl Hub {
                     None,
                     None,
                     crate::session_budget::TaskClass::Task,
-                    None,
                 )
                 .await
             {

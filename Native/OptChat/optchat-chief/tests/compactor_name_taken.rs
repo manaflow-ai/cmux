@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use common::*;
 use optchat_chief::acpmux::Family;
-use optchat_chief::compactor::{AcpmuxCompactor, CompactorSpec, compactor_spec};
+use optchat_chief::compactor::{
+    AcpmuxCompactor, COMPACTOR_SESSIONS, CompactorSpec, Slots, compactor_spec,
+};
 use serde_json::json;
 
 fn request(node: optchat_host::NodeId) -> optchat_host::CompactRequest {
@@ -33,7 +35,10 @@ fn compactor(dir: &std::path::Path, agents: &Arc<FakeAgents>) -> (AcpmuxCompacto
         ..compactor_spec(&paths, &home, "claude-sr", Family::Claude, None)
     };
     let name = spec.name.clone();
-    (AcpmuxCompactor::new(agents.clone(), spec, slots()), name)
+    (
+        AcpmuxCompactor::new(agents.clone(), spec, Slots::new(COMPACTOR_SESSIONS)),
+        name,
+    )
 }
 
 fn answers() -> Script {

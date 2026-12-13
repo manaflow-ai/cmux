@@ -1,8 +1,6 @@
-import AppKit
 import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextTerminal
-import CmuxNextTerminalSharing
 import CmuxNextWindowRules
 
 /// `tab.restart` (ownership.md 3.2, cx-7e7b): an ended shell restarts under its terminal id (`restart-tab`);
@@ -59,14 +57,9 @@ enum TerminalTabContent {
         // A stand-in's surface follows its key's frame, then this pane shows it again while it still shows it (one surface per frame).
         guard !ProvisionalTab.isProvisional(surface: tab.surface) || !services.cache.standInTerminals.waits(tab.id, standIn: true, exists: services.cache.existingTerminal(tab.id) != nil,
                                                                                                             showAgain: { [weak pane] in pane?.showsAgain(tab.id) ?? false }) else { return nil }
-        let targetFrame = paneTargetTerminalContentSize(pane, addingTab: false).map { NSRect(origin: .zero, size: $0) }
-        let entry = BenchSpans.measure("terminal.surface") {
-            services.cache.terminal(for: tab, daemon: daemon, targetSize: pane.existingTerminalSize,
-                                    initialFrame: targetFrame, initialScale: pane.view.targetBackingScale)
-        }
+        let entry = BenchSpans.measure("terminal.surface") { services.cache.terminal(for: tab, daemon: daemon) }
         services.themes.catchUp(entry, fresh: true)
         TabRestart.offer(on: entry, tab: tab, daemon: daemon, registry: services.registry)
-        ConnectedDevicesAction.offer(on: entry.session.view, tab: tab.id, registry: services.registry)
         // The Fix chip on a failed command runs `terminal.fixLastCommand` on this tab (TerminalToChatActions).
         let fix: ActionID = "terminal.fixLastCommand", on = ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab.id)), registry = services.registry
         let run: (@MainActor () -> Void) = { [weak registry] in _ = registry?.perform(fix, invocation: on) }

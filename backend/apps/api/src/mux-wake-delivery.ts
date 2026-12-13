@@ -1,5 +1,5 @@
 import type { Env } from "./env.ts"
-import { brainName } from "./chief-brain/brain-name.ts"
+import { brainName } from "./chief-brain/brain-do.ts"
 
 /**
  * At-least-once delivery of a cloud-brain Chief's committed wakes from MuxDO to its brain object

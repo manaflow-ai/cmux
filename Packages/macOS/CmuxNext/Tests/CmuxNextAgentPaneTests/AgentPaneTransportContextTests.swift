@@ -66,24 +66,13 @@ struct AgentPaneTransportContextTests {
     }
 
     @Test(arguments: ["_acpmux/context", "_acpmux/context_override"])
-    func forgedParamsAreDroppedAndForgedMetadataIsRefused(method: String) throws {
-        // The relay drops a key the method does not take instead of refusing the chat (#49717,
-        // cc99177d8ed): the forged folder never reaches the daemon.
-        for key in ["cwd", "host", "unknown"] {
+    func forgedParamsAndMetadataAreRefused(method: String) throws {
+        for key in ["cwd", "host", "unknown", "_meta"] {
             let frame = try Self.text(method, ["sessionId": "own", key: "/other/project"])
-            guard case .frame(_, let box) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
-                Issue.record("Context request with a forged \(key) was refused, not stripped")
+            guard case .refuse(.refuse(.intentInvalid, _, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
+                Issue.record("Context request accepted \(key)")
                 continue
             }
-            let encoded = try #require(box.encoded(id: nil))
-            let object = try #require(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: Any])
-            let sent = try #require(object["params"] as? [String: Any])
-            #expect(NSDictionary(dictionary: sent).isEqual(to: ["sessionId": "own"]), "\(key) reached the wire")
-        }
-        let frame = try Self.text(method, ["sessionId": "own", "_meta": "/other/project"])
-        guard case .refuse(.refuse(.intentInvalid, _, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
-            Issue.record("Context request accepted a forged _meta")
-            return
         }
     }
 

@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { useT } from "./i18n";
 import { peerCloudMachine } from "./peerCloudMachine";
-import { cloudMachinesHost, runCloudMachine, useCloudMachines, type CloudMachine } from "./cloudMachines";
+import { runCloudMachine, useCloudMachines, type CloudMachine } from "./cloudMachines";
+import { postNative } from "./native";
 import type { MachineResources } from "./machineResources";
 import { machineCard, machineCardDot, type MachineCardModel, type PickerCard } from "./machineCardModel";
 import { MachineCard, WakeIcon } from "./MachineCard";
@@ -15,9 +16,6 @@ export type MachineCardComputer = {
   connected?: boolean;
   resources?: MachineResources;
   cloudMachine?: CloudMachine;
-  /// The machine never has a usage reading (a Cloud v2 machine is no acpmux peer): the card says its size and
-  /// state and never "No usage reading from this machine yet".
-  noReadings?: boolean;
 };
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -31,7 +29,7 @@ type Call = (method: string, params?: Record<string, unknown>) => Promise<unknow
 export function useMachineCard(
   computer: MachineCardComputer | undefined,
   enabled: boolean,
-  call: Call = cloudMachinesHost,
+  call: Call = postNative,
 ): {
   card?: PickerCard;
   dot?: { live: boolean; sleep?: "paused" | "resuming"; words: string };
@@ -44,16 +42,18 @@ export function useMachineCard(
   const machine = cloud
     ? (cloud.cloudMachine ?? peerCloudMachine(machines, cloud.id) ?? peerCloudMachine(machines, cloud.label))
     : undefined;
-  const model = useMemo(() => {
-    if (!cloud) return undefined;
-    const card = machineCard({
-      name: cloud.label,
-      ...(machine ? { machine } : {}),
-      ...(cloud.connected !== undefined ? { connected: cloud.connected } : {}),
-      ...(cloud.resources ? { resources: cloud.resources } : {}),
-    });
-    return cloud.noReadings && card.usage.kind === "unread" ? { ...card, usage: { kind: "asleep" as const } } : card;
-  }, [cloud, machine]);
+  const model = useMemo(
+    () =>
+      cloud
+        ? machineCard({
+            name: cloud.label,
+            ...(machine ? { machine } : {}),
+            ...(cloud.connected !== undefined ? { connected: cloud.connected } : {}),
+            ...(cloud.resources ? { resources: cloud.resources } : {}),
+          })
+        : undefined,
+    [cloud, machine],
+  );
   if (!model) return {};
   const dot = machineCardDot(model.status);
   const wake =

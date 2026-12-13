@@ -1,5 +1,5 @@
 import AppKit
-import UiAccountsScenes
+import CmuxNextAccounts
 import Foundation
 import UiShellShootKit
 
@@ -17,5 +17,11 @@ struct UiAccountsHostMain {
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] { UiAccountsScenes.all() }
+    static func scenes() -> [UiShellScene] {
+        #if DEBUG
+        [UiShellScene(name: "accounts-section", module: "CmuxNextAccounts", keeping: AccountsUiScene.show)]
+        #else
+        []
+        #endif
+    }
 }

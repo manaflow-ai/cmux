@@ -29,8 +29,9 @@ _fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT /
 git_fixture_env = importlib.util.module_from_spec(_fixture_spec)
 _fixture_spec.loader.exec_module(git_fixture_env)
 
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/compile_rust_inputs_key.py")))
-import compile_rust_inputs_key as inputs_key  # by name: one module object per file (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location("compile_rust_inputs_key", ROOT / "scripts/ci/compile_rust_inputs_key.py")
+inputs_key = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inputs_key)
 git_tree = inputs_key.git_tree
 
 WORKFLOW = ROOT / ".github/workflows/cmux-next-fast-gates.yml"

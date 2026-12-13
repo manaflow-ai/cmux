@@ -62,9 +62,7 @@ fn a_peers_refresh_costs_the_rows_writer_lock_no_walk_of_its_rows() {
         NAME,
         peer.generation,
         PeerNotice::SessionChanged {
-            session: std::sync::Arc::new(
-                json!({"sessionId": "s7", "status": "closed", "updatedAt": 50_000}),
-            ),
+            session: json!({"sessionId": "s7", "status": "closed", "updatedAt": 50_000}),
             kind: "status".into(),
             seq: 1,
         },

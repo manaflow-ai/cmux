@@ -76,6 +76,8 @@ const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     "recap",
     "memory_offer",
     "memory_resolved",
+    "coach_offer",
+    "coach",
     "policy_unenforced",
     "host_notice",
     "forked",

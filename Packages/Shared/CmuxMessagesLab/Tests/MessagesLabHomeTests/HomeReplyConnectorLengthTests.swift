@@ -71,17 +71,14 @@ import Testing
         #expect(c.length <= c.nearest + 0.5, "at \(width) pt the line is \(c.length) pt, the reply is \(c.nearest) pt under the bubble above it")
     }
 
-    /// macOS Messages (2026-12-08 reference): the Chief's reply right under my root bubble draws the
-    /// top-left elbow connector in the leading column, anchored at my root's last bubble.
+    /// User 2026-11-05 (msg 23140): my root ends at the right edge, far from the arc's arm in the leading column, so the
+    /// Chief's reply under it draws no arc (it hung over nothing).
     @Test(arguments: [CGFloat(320), 520, 760, 1100])
-    func theChiefsReplyToMyRootDrawsTheLeadingConnector(width: CGFloat) throws {
+    func theChiefsReplyToMyRootDrawsNoStrayArc(width: CGFloat) {
         var core = ProjectionCore(me: Self.me)
         let (conv, _) = core.install(Self.id, items: Self.items(replyPart: nil, rootAuthor: Self.me), summary: Self.summary)
         let rows = RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: width)
-        let reply = try #require(rows.first { if case let .part(p) = $0.kind { p.connectorRoot != nil } else { false } })
-        guard case let .part(p) = reply.kind else { throw CancellationError() }
-        #expect(p.connectorRoot?.hasSuffix(":2") == true, "at \(width) pt the connector anchors at \(String(describing: p.connectorRoot))")
-        #expect(p.connectorStyle == .topLeft)
+        #expect(!rows.contains { if case let .part(p) = $0.kind { p.connectorRoot != nil } else { false } })
     }
 
     /// A reply that names a later part of the root (a quote of that bubble) keeps that part.

@@ -40,7 +40,7 @@
       "source": "local",
       "class": "mutation",
       "risk": "execute",
-      "digest": "f2ca8c7fc80f23d9"
+      "digest": "7cf5abd5cba7b095"
     },
     "git.diff": {
       "source": "local",
@@ -66,12 +66,12 @@
       "source": "local",
       "class": "mutation",
       "risk": "send-external",
-      "digest": "79b80fdaabd34aa6"
+      "digest": "67b1e8892e209f60"
     },
     "git.review.comment": {
       "source": "local",
       "class": "mutation",
-      "digest": "a0c376b916156bfb"
+      "digest": "35e158777c161289"
     },
     "git.review.post": {
       "source": "local",
@@ -83,7 +83,7 @@
       "source": "local",
       "class": "mutation",
       "risk": "execute",
-      "digest": "99b7a186775a7423"
+      "digest": "92dd8d03092b54fb"
     },
     "git.status": {
       "source": "local",
@@ -94,19 +94,19 @@
       "source": "local",
       "class": "mutation",
       "risk": "execute",
-      "digest": "df92ba466af45d6d"
+      "digest": "40d4753f7e55c364"
     },
     "git.worktree.create": {
       "source": "local",
       "class": "mutation",
       "risk": "execute",
-      "digest": "cee602a02f53c25c"
+      "digest": "bd308dc3ba20440a"
     },
     "git.worktree.remove": {
       "source": "local",
       "class": "mutation",
       "risk": "execute",
-      "digest": "338d2fea17515cff"
+      "digest": "ebb9646c6556a677"
     },
     "git.worktree.setup": {
       "source": "local",

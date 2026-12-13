@@ -282,8 +282,6 @@ pub struct Candidate {
     pub pull_requests: Vec<String>,
     pub updated_at: u64,
     pub files: Vec<TouchedFile>,
-    /// The session that answers for this one (its `session.reply_to` tag), when it is not itself.
-    pub reply_to: Option<String>,
 }
 
 /// Words that say nothing about a topic.
@@ -366,7 +364,6 @@ pub fn row(q: &Query, c: &Candidate, now: u64) -> Option<Value> {
         "name": c.name,
         "title": c.title,
         "harness": c.harness,
-        "replyTo": c.reply_to,
         "status": c.status,
         "live": live,
         "cwd": c.cwd,
@@ -463,11 +460,7 @@ pub fn row_line(r: &Value) -> String {
         });
     }
     let ago = r.get("agoMs").and_then(Value::as_u64).unwrap_or(0);
-    let name = match s("replyTo") {
-        "" => s("name").to_owned(),
-        answerer => format!("{} → {answerer}", s("name")),
-    };
-    format!("{name} ({}): {}; {}", about.join(", "), what.join("; "), ago_text(ago))
+    format!("{} ({}): {}; {}", s("name"), about.join(", "), what.join("; "), ago_text(ago))
 }
 
 /// `now`, `12m ago`, `3h ago`, `2d ago`.

@@ -18,8 +18,10 @@ import Testing
     private func rig(_ daemon: FakeTerminalDaemon) -> (DaemonTerminalSession, ChannelLog) {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession.patient(surface: 7) {
-            DaemonClient(channel: try await channels.open(on: link))
+        let session = DaemonTerminalSession(surface: 7) {
+            let channel = try await link.openChannel(service: "daemon", args: [:])
+            channels.append(channel)
+            return DaemonClient(channel: channel)
         }
         // A fixed clock keeps detached-input expiration out of these tests.
         session.now = { 1000 }
@@ -48,9 +50,9 @@ import Testing
         let first = try #require(sends(daemon).first)
         let key = try #require(first["key"] as? String, "a Mac with send-key-v1 gets a key")
         // The reply never comes: the link drops after the write.
-        try await linkDrops(channels, under: session, reason: "link dropped")
+        await channels.last?.close(code: "link_closed", reason: "link dropped")
+        try await waitUntil { !session.isAttached }
         daemon.unansweredSends = false
-        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         try await waitUntil { sends(daemon).count == 2 }
@@ -78,14 +80,13 @@ import Testing
         try await waitUntil { session.isAttached }
         session.send(Data("ls\r".utf8))
         try await waitUntil { sends(daemon).count == 1 }
-        try await linkDrops(channels, under: session, reason: "link dropped")
-        channels.restoreLink()
+        await channels.last?.close(code: "link_closed", reason: "link dropped")
+        try await waitUntil { !session.isAttached }
         session.reconnect()
         try await waitUntil { sends(daemon).count == 2 }
-        try await linkDrops(channels, under: session, reason: "link dropped again")
+        await channels.last?.close(code: "link_closed", reason: "link dropped again")
         try await waitUntil { events.contains(.inputNotSent(bytes: 3)) }
         daemon.unansweredSends = false
-        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         try await sendMarker("m", session, daemon)
@@ -104,10 +105,9 @@ import Testing
         session.send(Data("ls\r".utf8))
         try await waitUntil { sends(daemon).count == 1 }
         #expect(sends(daemon).first?["key"] == nil, "an older Mac gets no key")
-        try await linkDrops(channels, under: session, reason: "link dropped")
+        await channels.last?.close(code: "link_closed", reason: "link dropped")
         try await waitUntil { events.contains(.inputNotSent(bytes: 3)) }
         daemon.unansweredSends = false
-        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         try await sendMarker("m", session, daemon)
@@ -120,5 +120,12 @@ import Testing
         let bytes = Data(text.utf8).base64EncodedString()
         session.send(Data(text.utf8))
         try await waitUntil { sends(daemon).contains { $0["bytes"] as? String == bytes } }
+    }
+
+    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<attempts where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(condition())
     }
 }

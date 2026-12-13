@@ -90,7 +90,7 @@ struct SubagentStateGlyph: View {
     var body: some View {
         Group {
             switch state {
-            case .running: CmuxSpinner(role: .thinking).controlSize(.small)
+            case .running: CmuxSpinner().controlSize(.small)
             case .completed: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cmuxMobileSuccess)
             case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.cmuxMobileDanger)
             case .cancelled: Image(systemName: "stop.circle").foregroundStyle(.secondary)
@@ -156,28 +156,46 @@ struct SubagentGroupCard: View {
     }
 }
 
-/// Every subagent of the session, nested ones indented under their parent.
+/// One row of the Subagents list: what the row draws, so a running subagent's streamed items
+/// don't make the list compare or redraw its rows.
+struct SubagentsListItem: Identifiable, Hashable, Codable, Sendable {
+    let id: String
+    let name: String
+    let subtitle: String
+    let state: AgentSubagent.State
+    /// Whole seconds it ran (formatted as the row draws, so a page of rows costs no formatting).
+    let seconds: Int
+    let depth: Int
+    /// The list's first row, which keeps the old list's 8 pt top margin.
+    let first: Bool
+
+    var duration: String { Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)) }
+}
+
+/// Every subagent of the session, nested ones indented under their parent, on the shared
+/// ``PagedList`` (SH-11b): a subagent that starts under a parent above the reader lands out of
+/// view and moves nothing they read, where the old SwiftUI `List` pushed every row down by one.
+/// Its rows come from a windowed ``PagedListModel`` (``SubagentsList``): at most
+/// ``SubagentsList/window`` rows in memory (MEM-CAP), each change of the store diffed once into
+/// the rows it touched, not every row rebuilt on each body pass.
 struct SubagentsScreen: View {
     let store: AgentChatStore
     let surface: AgentChatSurface
     @State private var selected: String?
-    @State private var order = SubagentOrderMemo()
+    @State private var made = SubagentsListOnce()
 
     var body: some View {
-        List {
-            ForEach(order.ordered(store.subagents), id: \.agent.id) { entry in
-                SubagentListRow(agent: entry.agent, depth: entry.depth) { selected = $0 }
-                    .equatable()
-            }
+        let list = made.list(store)
+        PagedList(list.model) { item in
+            row(item)
+        } empty: {
+            ContentUnavailableView("No subagents", systemImage: "person.2.wave.2",
+                                   description: Text("Each subagent has its own transcript."))
         }
-        .listStyle(.plain)
-        .contentMargins(.top, 8, for: .scrollContent)
-        .overlay {
-            if store.subagents.isEmpty {
-                ContentUnavailableView("No subagents", systemImage: "person.2.wave.2",
-                                       description: Text("Each subagent has its own transcript."))
-            }
-        }
+        // A new subagent lands in place (it nests under its parent, not at a newest end).
+        .pagedAnimatesNewest(false)
+        .pagedIdentifier("subagents.list")
+        .task { await list.run() }
         .chatDemoReceiver(store: store, surface: surface)
         .navigationTitle("Subagents")
         .navigationBarTitleDisplayMode(.inline)
@@ -185,27 +203,17 @@ struct SubagentsScreen: View {
             SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
         }
     }
-}
 
-/// A Subagents row. Equatable on what it draws, so a change to one subagent redraws its row only
-/// (the list follows a live chat's subagents several times a second).
-struct SubagentListRow: View, Equatable {
-    let agent: AgentSubagent
-    let depth: Int
-    let select: (String) -> Void
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.agent == rhs.agent && lhs.depth == rhs.depth }
-
-    var body: some View {
-        Button { select(agent.id) } label: {
+    private func row(_ item: SubagentsListItem) -> some View {
+        Button { selected = item.id } label: {
             HStack(spacing: 12) {
-                SubagentStateGlyph(state: agent.state)
+                SubagentStateGlyph(state: item.state)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(agent.name).font(.body).lineLimit(1)
-                    Text(subtitle(agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    Text(item.name).font(.body).lineLimit(1)
+                    Text(item.subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 4)
-                Text(Duration.seconds(agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
+                Text(item.duration)
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.tertiary)
                 // Drill-down affordance, as on every pushed row.
@@ -213,17 +221,36 @@ struct SubagentListRow: View, Equatable {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.leading, CGFloat(depth) * 24)
+            .padding(.leading, CGFloat(item.depth) * 24)
             .frame(minHeight: 52)
+            // The old plain List's row: 82 pt for a one-line subtitle (its insets around the 52 pt
+            // content), so the rows keep their height on the shared list.
+            .padding(.vertical, 15)
+            .padding(.horizontal, 16)
             .contentShape(.rect)
         }
         .buttonStyle(.cmuxPressFill)
+        // The plain list's separator, from the name's leading edge to the row's end.
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / 3)
+                .padding(.leading, 16 + CGFloat(item.depth) * 24 + 20 + 12)
+        }
+        .padding(.top, item.first ? 8 : 0)
     }
 
-    private func subtitle(_ agent: AgentSubagent) -> String {
-        let status = agent.state == .running ? (agent.action ?? "Working") : agent.state.label
-        guard let task = agent.task, task != agent.name else { return status }
-        return "\(status) · \(task)"
+}
+
+/// The Subagents list's model, made in the screen's first body pass and kept for its life (a
+/// `@State` initial value is made again on each redraw of the parent).
+@MainActor
+final class SubagentsListOnce {
+    private var made: SubagentsList?
+
+    func list(_ store: AgentChatStore) -> SubagentsList {
+        if let made { return made }
+        let list = SubagentsList(store: store)
+        made = list
+        return list
     }
 }
 
@@ -388,7 +415,7 @@ struct CheckpointsScreen: View {
         Group {
             switch load {
             case .loading:
-                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
                     Label("Checkpoints unavailable", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
@@ -503,7 +530,7 @@ struct CheckpointsScreen: View {
                 restoredTrigger += 1
                 await reload()
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint. Try again."))
+                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint. Try again."))
             }
             restoring = nil
         }
@@ -526,7 +553,7 @@ struct HandoffScreen: View {
         Group {
             switch load {
             case .loading:
-                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
                     Label("Can't continue elsewhere", systemImage: "arrow.triangle.branch")
@@ -597,11 +624,28 @@ struct HandoffScreen: View {
     }
 }
 
-/// A round agent mark, as the Feed's avatars (`AgentAvatarMark`): the agent's own mark on its tinted circle.
+/// A round agent mark: the harness glyph on a raised circle (as Feed avatars).
 struct AgentGlyph: View {
     let harness: String
 
-    var body: some View { AgentAvatar(harness: harness, side: 32) }
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .frame(width: 32, height: 32)
+            .background(Color.cmuxMobileSurfaceRaised, in: .circle)
+            .accessibilityHidden(true)
+    }
+
+    private var symbol: String {
+        switch harness {
+        case "claude": "asterisk"
+        case "codex": "chevron.left.forwardslash.chevron.right"
+        case "cursor": "cursorarrow.rays"
+        case "gemini": "sparkles"
+        case "opencode": "curlybraces"
+        default: "sparkle"
+        }
+    }
 }
 
 /// Review of one continuation: what it carries, the capsule text, the checkpoint attestation.
@@ -625,7 +669,7 @@ struct HandoffReviewScreen: View {
             switch load {
             case .loading:
                 VStack(spacing: 12) {
-                    CmuxSpinner(role: .page)
+                    CmuxSpinner()
                     Text("Preparing the summary…").font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -735,7 +779,7 @@ struct HandoffReviewScreen: View {
                 start(draft)
             } label: {
                 HStack(spacing: 8) {
-                    if starting { CmuxSpinner(tint: Color.cmuxMobileOnAccent, role: .button) }
+                    if starting { CmuxSpinner(tint: Color.cmuxMobileOnAccent) }
                     Text(starting ? "Starting…" : "Continue in \(target.name)")
                 }
                 .frame(maxWidth: .infinity)
@@ -793,9 +837,7 @@ struct SessionArtifactsSheet: View {
     let surface: AgentChatSurface
 
     var body: some View {
-        // MEM-CAP: the browser lists at most `TerminalArtifact.heldLimit`; the composer's `@` picker searches the whole chat.
-        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
-                                                 limit: TerminalArtifact.heldLimit)
+        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd)
         ArtifactsBrowser(
             title: "Files and Artifacts",
             artifacts: collected.artifacts,

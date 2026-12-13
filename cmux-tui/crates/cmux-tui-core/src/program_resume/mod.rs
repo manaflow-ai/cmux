@@ -29,10 +29,6 @@ pub(crate) struct PendingReports {
     /// A prompt started after a command started, both in this take: the
     /// command ended within it (a resume that ended at once).
     pub(crate) prompt_after_command: bool,
-    /// The program word of the newest command that started in this take,
-    /// read only while the daemon offers agent hooks
-    /// (mux/agent_resume_offer.rs); memory only.
-    pub(crate) started_program: Option<String>,
 }
 
 impl PendingReports {
@@ -44,10 +40,7 @@ impl PendingReports {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.bodies.is_empty()
-            && !self.command_started
-            && !self.prompt_started
-            && self.started_program.is_none()
+        self.bodies.is_empty() && !self.command_started && !self.prompt_started
     }
 }
 

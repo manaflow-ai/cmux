@@ -20,16 +20,14 @@ import {
   parseChosenPath,
   parseRecents,
   tildePath,
-  type DiffLostTab,
   type EmptySourceKind,
   type RecentItem,
 } from "./ops";
 import { parentPath } from "./pickerModel";
 import { E } from "./strings";
-import { lostCopy } from "./diffLostCopy";
 
 /** The sources the empty state offers, in order; ids of the source menu (toolbar-model.ts). */
-const EMPTY_SOURCE_KINDS: readonly EmptySourceKind[] = ["branch", "uncommitted", "staged", "unstaged"];
+export const EMPTY_SOURCE_KINDS: readonly EmptySourceKind[] = ["branch", "uncommitted", "staged", "unstaged"];
 
 const SOURCE_HELP: Record<EmptySourceKind, string> = {
   branch: E.sourceBranchHelp,
@@ -45,7 +43,7 @@ export interface EmptySourceOption {
 }
 
 /** The source choices for `repoRoot`, built by the toolbar's source menu model. */
-function emptySourceOptions(repoRoot: string): EmptySourceOption[] {
+export function emptySourceOptions(repoRoot: string): EmptySourceOption[] {
   const model = sourceMenuModel({
     sourceOptions: [],
     repoRoot,
@@ -67,14 +65,12 @@ export interface DiffEmptyStateProps {
   label: DiffViewerLabelResolver;
   /** The page config `cmux.diff.open` answered. */
   onOpened(config: unknown): void;
-  /** Why the tab lost what it showed (#76283): the title and one line say so. */
-  lost?: DiffLostTab | null;
   now?: number;
 }
 
 type Step = { kind: "list" } | { kind: "source"; path: string; source: EmptySourceKind };
 
-export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: DiffEmptyStateProps) {
+export function DiffEmptyState({ client, strings, label, onOpened, now }: DiffEmptyStateProps) {
   const { t } = strings;
   const [recents, setRecents] = useState<RecentItem[] | null>(null);
   const [home, setHome] = useState<string | null>(null);
@@ -137,17 +133,9 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
     else setError(strings.format(E.errorOpen, item.name));
   };
 
-  const copy = lostCopy(lost, strings, home);
   return (
     <div ref={mountRef} className="ve-root">
-      <EmptyState
-        kind="diff"
-        title={copy?.title ?? t(E.diffTitle)}
-        detail={copy?.detail}
-        dropText={t(E.dropFolder)}
-        onDrop={onDrop}
-        error={error}
-      >
+      <EmptyState kind="diff" title={t(E.diffTitle)} dropText={t(E.dropFolder)} onDrop={onDrop} error={error}>
         {step.kind === "list" ? (
           <>
             <div className="ve-actions">

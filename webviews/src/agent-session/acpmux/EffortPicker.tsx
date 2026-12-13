@@ -206,8 +206,7 @@ function EffortLabel({ label, short }: { label: string; short?: string | undefin
       <span data-fit-part="effort" data-fit-forms="full">
         {label}
       </span>
-      {/* A chip of its own keeps "Med" at the row's last step (`hidden`, composerRowFit.ts): it never draws a bare chevron. */}
-      <span className="acpmux-fit-label" data-fit-part="effort" data-fit-forms="short hidden" data-label={short} />
+      <span className="acpmux-fit-label" data-fit-part="effort" data-fit-forms="short" data-label={short} />
     </>
   );
 }

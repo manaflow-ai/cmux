@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly",
-  "step": "Record nightly publication marker outcome",
-  "plumbing": true
-}

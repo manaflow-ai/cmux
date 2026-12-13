@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly-compilation-cache.yml",
-  "job": "refresh-test-compilation-cache",
-  "step": "Build the app-host test product",
-  "plumbing": true
-}

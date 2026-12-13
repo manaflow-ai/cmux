@@ -53,7 +53,7 @@ afterEach(async () => {
     else scope[key] = value;
   }
   saved.clear();
-  setComposerSettings({ attachmentView: "inline" });
+  setComposerSettings({ attachmentView: "strip" });
 });
 
 async function render(row: AcpmuxRow, view: AttachmentView): Promise<HTMLElement> {

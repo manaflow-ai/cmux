@@ -25,8 +25,6 @@ export interface SheetsSnapshot {
   /** The host relays the person's click to the same registry (create, delete, instructions,
    * personality, the grant). */
   chiefGrants: boolean;
-  /** Whether creating additional Chiefs is allowed under the active single-Chief policy. */
-  canCreateChief: boolean;
   /** The Chief records, by id. */
   chiefs: ReadonlyMap<string, HomeChief>;
   /** Chief pictures as data URLs, by Chief id. */
@@ -51,7 +49,6 @@ export class HomeSheets {
     ready: false,
     capabilities: NONE,
     chiefGrants: false,
-    canCreateChief: false,
     chiefs: new Map(),
     pictures: new Map(),
   };
@@ -136,14 +133,8 @@ export class HomeSheets {
   async loadChiefs(): Promise<void> {
     if (!this.client) return;
     try {
-      const { chiefs, can_create: canCreate } = await this.client.call<{
-        chiefs: HomeChief[];
-        can_create?: boolean;
-      }>(HomeOps.chiefs, {});
-      this.set({
-        chiefs: new Map(chiefs.map((chief) => [chief.id, chief])),
-        canCreateChief: canCreate !== false,
-      });
+      const { chiefs } = await this.client.call<{ chiefs: HomeChief[] }>(HomeOps.chiefs, {});
+      this.set({ chiefs: new Map(chiefs.map((chief) => [chief.id, chief])) });
       void this.probeHost(chiefs);
       for (const chief of chiefs) void this.loadPicture(chief);
     } catch (error) {
@@ -166,10 +157,7 @@ export class HomeSheets {
         rev: Number(raw.rev) || 0,
         createdAt: String(raw.created_at ?? ""),
       }));
-      this.set({
-        chiefGrants: theirs.length > 0 && mark(theirs) === mark(chiefs),
-        canCreateChief: listed.can_create !== false,
-      });
+      this.set({ chiefGrants: theirs.length > 0 && mark(theirs) === mark(chiefs) });
     } catch {
       this.set({ chiefGrants: false });
     }

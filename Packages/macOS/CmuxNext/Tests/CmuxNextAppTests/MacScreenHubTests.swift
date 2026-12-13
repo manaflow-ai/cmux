@@ -619,8 +619,7 @@ struct MacScreenHubViewerTests {
         #expect(viewer.phase == .waitingForApproval(sessionID: "s1", scope: .view))
         try await clock.waitForSleeper()
         clock.advance(by: viewer.approvalTimeout)
-        // The /end goes out in its own task, after the phase moved: wait for both.
-        for _ in 0..<500 where viewer.phase != .ended(reason: "expired") || ends.items.isEmpty { await Task.yield() }
+        for _ in 0..<500 where viewer.phase != .ended(reason: "expired") { await Task.yield() }
         #expect(viewer.phase == .ended(reason: "expired"))
         #expect(ends.items == ["s1 expired"])
     }
@@ -664,8 +663,7 @@ struct MacScreenHubViewerTests {
         viewer.requestAnswered(.success(HubSession(id: "s1", state: .approved, scope: .view)), scope: .view, hub: hub)
         try await clock.waitForSleeper()
         clock.advance(by: viewer.ticketWait)
-        // The /end goes out in its own task, after the phase moved: wait for both.
-        for _ in 0..<500 where viewer.phase.isPending || ends.items.isEmpty { await Task.yield() }
+        for _ in 0..<500 where viewer.phase.isPending { await Task.yield() }
         #expect(viewer.phase == .refused(.hostOffline, requested: .view))
         #expect(ends.items == ["s1 failed"])
     }

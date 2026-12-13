@@ -17,17 +17,13 @@ public struct LayoutSizeCommands: Sendable, Equatable {
 
     public let commands: [Command]
     public let transaction: UInt64
-    /// Screen `layout_revision` fence (`layout-revision-fence-v1`), sent on single-commit writes when supported.
-    public let expectedLayoutRevision: UInt64?
 
     /// - Parameters:
     ///   - values: The gesture's ended values, in the order they apply.
     ///   - transaction: The gesture's resize transaction on the connection.
     ///   - batch: The daemon serves `layout-sizes-batch-v1`.
-    ///   - expectedLayoutRevision: Monotonic screen `layout_revision` to fence the write against concurrent layout edits.
-    public init(_ values: [SetLayoutSizesRequest.Value], transaction: UInt64, batch: Bool, expectedLayoutRevision: UInt64? = nil) {
+    public init(_ values: [SetLayoutSizesRequest.Value], transaction: UInt64, batch: Bool) {
         self.transaction = transaction
-        self.expectedLayoutRevision = expectedLayoutRevision
         commands = batch && (2...SetLayoutSizesRequest.limit).contains(values.count) ? [.batch(values)] : values.map(Command.single)
     }
 
@@ -42,24 +38,14 @@ public struct LayoutSizeCommands: Sendable, Equatable {
 
     /// Sends the commands in order. The first one the daemon refuses throws, and nothing after it goes.
     public func send(on connection: DaemonConnection) async throws {
-        // Only fence single-commit writes (1 single command or 1 atomic batch); a multi-command legacy sequence
-        // advances `layout_revision` after each step, so reusing the initial revision on step 2+ would self-reject.
-        let fence: UInt64?
-        if commands.count == 1, let expected = expectedLayoutRevision,
-           await ExtraWire.supports(.layoutRevisionFence, on: connection) {
-            fence = expected
-        } else {
-            fence = nil
-        }
         for command in commands {
             switch command {
             case let .batch(values):
-                _ = try await connection.request(SetLayoutSizesRequest(values: values, transaction: transaction,
-                                                                       expectedLayoutRevision: fence))
+                _ = try await connection.request(SetLayoutSizesRequest(values: values, transaction: transaction))
             case let .single(.ratio(split, ratio)):
-                try await connection.setSplitRatio(split, ratio: ratio, transaction: transaction, expectedLayoutRevision: fence)
+                try await connection.setSplitRatio(split, ratio: ratio, transaction: transaction)
             case let .single(.width(pane, width)):
-                try await connection.setColumnWidth(of: pane, width: width, transaction: transaction, expectedLayoutRevision: fence)
+                try await connection.setColumnWidth(of: pane, width: width, transaction: transaction)
             }
         }
     }

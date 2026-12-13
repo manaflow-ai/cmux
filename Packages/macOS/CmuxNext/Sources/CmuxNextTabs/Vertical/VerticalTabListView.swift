@@ -57,10 +57,6 @@ public final class VerticalTabListView: NSView {
     var hoveredAudio: TabID?
     var press: VerticalTabPress?
     var drag: VerticalTabDrag?
-    /// Plays the trackpad tick when a vertical-tab drag snaps to a new drop position.
-    var performReorderHaptic: @MainActor (NSHapticFeedbackManager.FeedbackPattern) -> Void = {
-        $0.playForDragReorder()
-    }
     private var observation: Task<Void, Never>?
     private var tokenObservation: Task<Void, Never>?
     let hoverTimer = DemandTimer(owner: "VerticalTabList.hoverExpand")
@@ -70,7 +66,6 @@ public final class VerticalTabListView: NSView {
     var accessibilityRows: [TabID: TabAccessibilityElement] = [:]
     /// Set while a menu from the list is open (`trackMenu`): its end-of-tracking notice (``MenuTracking``).
     var menuEnd: MenuTracking?
-    let groupEditor = TabGroupEditorController()
 
     public init(model: TabStripModel) {
         self.model = model
@@ -105,17 +100,11 @@ public final class VerticalTabListView: NSView {
             observation = nil
             tokenObservation = nil
             selectionEscape.remove()
-            groupEditor.hide()
             endHoverExpansion()
             return
         }
         startObserving()
         relayout()
-    }
-
-    public override func viewDidHide() {
-        super.viewDidHide()
-        groupEditor.hide()
     }
 
     private func startObserving() {
@@ -150,7 +139,6 @@ public final class VerticalTabListView: NSView {
             lastSelectedID = model.selectedID
             if let id = model.selectedID { reveal(id) }
         }
-        groupEditor.sync(in: self)
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -228,8 +216,8 @@ public final class VerticalTabListView: NSView {
 
     func pointerExited() {
         hoverTimer.cancel()
-        // A menu, editor bubble, or drag from the list keeps it open; their end checks the pointer again.
-        guard press == nil, drag == nil, !groupEditor.isVisible else { return }
+        // A menu or drag from the list keeps it open; their end checks the pointer again.
+        guard press == nil, drag == nil else { return }
         endHoverExpansion()
     }
 

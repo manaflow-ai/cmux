@@ -40,7 +40,6 @@ fn peer(
 ) -> (Peer, mpsc::Receiver<Outbound>, watch::Receiver<Option<super::CloseNotice>>) {
     let (sender, receiver) = mpsc::channel(frames.max(1));
     let (shutdown, shutdown_receiver) = watch::channel(None);
-    let (silent_expiry, _) = watch::channel(false);
     let peer = Peer {
         id,
         outbound: OutboundSender {
@@ -49,7 +48,6 @@ fn peer(
             maximum_queue_bytes: usize::MAX / 2,
         },
         shutdown,
-        silent_expiry,
     };
     (peer, receiver, shutdown_receiver)
 }

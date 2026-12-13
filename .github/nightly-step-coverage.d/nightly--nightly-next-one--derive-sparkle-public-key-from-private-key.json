@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Derive Sparkle public key from private key",
-  "nightly_only": "derives key from Sparkle private key"
-}

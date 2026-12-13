@@ -5,16 +5,18 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// A hibernated tab displays its cached snapshot in-pane inside `HibernatedBrowserTab.contentView` while async
-/// restore runs instead of flashing a blank pane, and once the live `WebKitTab` replaces it, the loading page itself
-/// has no picture overlay covering it.
+/// cmux#57419: a woken tab showed its last snapshot over the pane while its page loaded, then the live page at its
+/// first paint. The snapshot was taken at another pane size, display or pixel budget (a hidden Chromium page's was the
+/// 640 px hover thumbnail), so the loading page looked blurry and at the wrong size until it painted. A woken tab now
+/// does what Chrome does with a discarded tab it reloads: the pane shows the page itself, its background until it
+/// paints, never a picture over it. The snapshot stays for previews. Real WebKit pages, under critical memory pressure.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)), .closesItsWindows) struct HibernationWakeCoverTests {
     /// A page whose first paint comes 1.5 s after it loads, as a heavy page's does: it is still loading at the swap.
     private static let slowPaint = """
         <script>const until = Date.now() + 1500; while (Date.now() < until) {}</script><p>painted</p>
         """
 
-    @Test func aSleepingTabShowsItsSnapshotAndItsLoadingWokenPageShowsNoCoverOverThePage() async throws {
+    @Test func aSleepingTabAndItsLoadingWokenPageShowNoPictureOverThePage() async throws {
         let rig = try HiddenPageHibernationTests.Rig()
         defer { rig.close() }
         let picture = try #require(Self.picture())
@@ -23,8 +25,8 @@ import Testing
         try await rig.until("the page hibernated") { rig.isHibernated(key) || rig.exemption(key) != nil }
         let asleep = try #require(rig.services.cache.browsers[key]?.tab as? HibernatedBrowserTab)
         rig.window.contentView = asleep.contentView
-        #expect(asleep.snapshotImage != nil, "the snapshot is kept for previews and sleeping display")
-        #expect(!Self.pictures(in: asleep.contentView).isEmpty, "the sleeping tab's pane shows its cached snapshot while waiting to wake")
+        #expect(asleep.snapshotImage != nil, "the snapshot is kept for previews")
+        #expect(Self.pictures(in: asleep.contentView).isEmpty, "the sleeping tab's pane shows its snapshot")
 
         var atSwap: [NSView]?
         let previous = rig.services.cache.onBrowserReady

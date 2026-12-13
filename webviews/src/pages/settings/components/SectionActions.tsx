@@ -14,13 +14,8 @@ export function SectionActions({ section }: { section: string }) {
   const store = useStore();
   const all = useQuery(sectionActionsQuery(store, section)).data ?? NONE;
   // With one space no button names spaces (New Space, Set Space Theme…); the palette still has them.
-  // Settings > Keyboard keeps only Open Keyboard Shortcuts (Search Keyboard Shortcuts stays in the palette/Help menu).
   const severalSpaces = useSeveralSpaces();
-  const actions = all.filter(
-    (action) =>
-      (severalSpaces || !action.id.startsWith("space.")) &&
-      !(section === "keyboard" && action.id === "palette.searchShortcuts"),
-  );
+  const actions = severalSpaces ? all : all.filter((action) => !action.id.startsWith("space."));
   return (
     <div data-section-actions={section}>
       {actions.length > 0 && (

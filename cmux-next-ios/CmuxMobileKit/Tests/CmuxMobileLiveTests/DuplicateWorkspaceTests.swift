@@ -45,9 +45,7 @@ import Testing
         #expect(blueprint.screens == [
             Blueprint.Screen(name: "main", columns: [Blueprint.Column(width: nil, root: .split(
                 axis: .horizontal, ratio: 0.3, first: .pane([.terminal(folder: "/Users/x/p")]),
-                second: .split(axis: .vertical, ratio: 0.6,
-                               // T45: the file page is copied too, as the Mac's Duplicate Workspace does.
-                               first: .pane([.browser(url: "https://example.com/a"), .browser(url: "file:///etc/hosts")]),
+                second: .split(axis: .vertical, ratio: 0.6, first: .pane([.browser(url: "https://example.com/a")]),
                                second: .pane([.terminal(folder: nil)]))))]),
             // The dock's chat is not copied (the Mac copies no conversation).
             Blueprint.Screen(name: "logs", columns: [Blueprint.Column(width: 0.5, root: .pane([.terminal(folder: "/var/log")]))]),
@@ -65,8 +63,7 @@ import Testing
     @Test func noLayoutIsOnePaneAndNothingLeftIsOneTerminal() {
         let flat = LiveWorkspaceCreationBackend.duplicateBlueprint(Self.workspace(layout: nil), directories: [:], browsers: true)
         #expect(flat.screens.map(\.columns.first?.root) == [.pane([
-            .terminal(folder: "~/p"), .browser(url: "https://example.com/a"), .browser(url: "file:///etc/hosts"),
-            .terminal(folder: nil), .terminal(folder: "/var/log"),
+            .terminal(folder: "~/p"), .browser(url: "https://example.com/a"), .terminal(folder: nil), .terminal(folder: "/var/log"),
         ])])
         var pages = Self.workspace(layout: nil)
         pages.tabs = pages.tabs.filter { $0.kind == .browser }

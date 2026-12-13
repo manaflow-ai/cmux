@@ -13,10 +13,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 /// The section sources with a row that has `aliases`.
-pub(crate) const SOURCES: [&str; 2] = [
-    include_str!("../../../../../schemas/settings/source/updates.json"),
-    include_str!("../../../../../schemas/settings/source/agent-pane-display.json"),
-];
+pub(crate) const SOURCES: [&str; 1] =
+    [include_str!("../../../../../schemas/settings/source/updates.json")];
 
 #[derive(Deserialize)]
 struct Source {

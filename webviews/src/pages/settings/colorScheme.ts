@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { useSettingsSelector } from "./context";
-import type { SettingsState } from "./store";
+import { useSettingsState } from "./context";
 
 const darkQuery = "(prefers-color-scheme: dark)";
 function subscribeScheme(onChange: () => void): () => void {
@@ -10,15 +9,12 @@ function subscribeScheme(onChange: () => void): () => void {
 }
 const readScheme = (): "dark" | "light" => (window.matchMedia?.(darkQuery).matches ? "dark" : "light");
 
-/** The host's light or dark alone: a row that reads it renders when it changes, not on every store change. */
-const hostScheme = (state: SettingsState) => state.host?.theme?.system_scheme;
-
 /** The Mac's light or dark, live: the side of a light/dark theme pair in effect. The host sends it
  * (`theme.system_scheme`); the page's own prefers-color-scheme is its window's, which a light or
  * dark App Theme sets, so it is only the fallback before the host answers. */
 export function useColorScheme(): "dark" | "light" {
   const page = useSyncExternalStore(subscribeScheme, readScheme, (): "dark" | "light" => "dark");
-  return useSettingsSelector(hostScheme) ?? page;
+  return useSettingsState().host?.theme?.system_scheme ?? page;
 }
 
 /** This page's window's light or dark (its prefers-color-scheme), the side a window's Light & Dark

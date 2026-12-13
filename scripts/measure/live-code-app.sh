@@ -11,8 +11,7 @@
 # code build's cost (binary size, launch to a socket answer) lands in OUT/compare.json.
 #   scripts/measure/live-code-app.sh OUT [--compare]   (OUT: the logs, the snapshots and result.json)
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
-out="$(measure_out_dir live-code-app.sh "${1:-}")" || exit 2
+out="$(mkdir -p "${1:?usage: live-code-app.sh OUT}" && cd "$1" && pwd)"
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 tag="live-code"
 for sub in ghostty ghostty-next; do

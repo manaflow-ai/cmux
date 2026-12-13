@@ -4,7 +4,7 @@
     "closed.delete": {
       "source": "local",
       "class": "mutation",
-      "digest": "6d4f5fdc9d8adb54"
+      "digest": "a2a2c686355e5f48"
     },
     "closed.list": {
       "source": "local",

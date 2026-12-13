@@ -1,6 +1,5 @@
 import CmuxNextDesign
 import SwiftUI
-import CmuxNextCompat
 
 /// A slider for quick moves plus an exact field (type any value, Return
 /// applies it; the store clamps it to the range).
@@ -14,7 +13,6 @@ struct DebugNumberField: View {
     @FocusState private var editing: Bool
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         HStack(spacing: Metrics.space4) {
             if let title {
                 Text(title).font(SettingsStyle.caption).foregroundStyle(SettingsStyle.secondary)
@@ -75,7 +73,6 @@ struct DebugColorPicker: View {
     @Binding var selection: TunableColor
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         let tokens = SettingsTheme.shared.tokens
         Menu {
             ForEach(TunableColor.allCases, id: \.self) { color in

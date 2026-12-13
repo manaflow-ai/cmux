@@ -58,8 +58,7 @@ struct WebInspectorTargets {
                 guard let tab = (page.chromiumPage as? CEFPageChromiumPage)?.tab else { return .some(nil) }
                 return .chromiumPage(tab)
             }
-            guard let wk = page.webKitViewIfLoaded else { return .some(nil) }
-            return .webView(wk)
+            return .webView(page.webKitView)
         }
         if let webView = view as? WKWebView { return .webView(webView) }
         return nil

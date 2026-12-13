@@ -199,7 +199,6 @@ from .options import (
 
 
 SnapshotT = TypeVar("SnapshotT", bound=Snapshot[Any])
-HandleT = TypeVar("HandleT", bound="_Handle[Any, Any]")
 ValueT = TypeVar("ValueT")
 StreamValueT = TypeVar("StreamValueT")
 LocalExecutor = Callable[[str, Mapping[str, Any]], Any]
@@ -870,23 +869,12 @@ def _workspace_snapshot(value: Any) -> WorkspaceSnapshot:
         **_snapshot_fields(
             payload,
             WorkspaceId,
-            (
-                "session_id", "name", "index", "focused",
-                "pinned", "group_id", "group_name", "sidebar_position",
-            ),
+            ("session_id", "name", "index", "focused"),
         ),
         session_id=_required_id(payload, ("session_id",), SessionId),
         name=_required_string(payload, "name"),
         index=_required_int(payload, "index"),
         focused=_required_bool(payload, "focused"),
-        pinned=_required_bool(payload, "pinned") if "pinned" in payload else None,
-        group_id=_optional_string(payload, "group_id"),
-        group_name=_optional_string(payload, "group_name"),
-        sidebar_position=(
-            _required_int(payload, "sidebar_position")
-            if payload.get("sidebar_position") is not None
-            else None
-        ),
     )
 
 
@@ -2773,19 +2761,6 @@ class _Handle(Generic[IdT, SnapshotT]):
     def _params(self) -> Dict[str, Any]:
         return {**self._scope, self._selector_key: self.selector.encode()}
 
-    @classmethod
-    def _from_list(
-        cls: Type[HandleT],
-        client: "Client",
-        values: List[Any],
-        scope: Optional[Mapping[str, str]] = None,
-    ) -> List[HandleT]:
-        handles: List[HandleT] = []
-        for value in values:
-            snapshot = cls._decode_snapshot(value)
-            handles.append(cls(client, Selector.by_id(snapshot.id), scope, snapshot))
-        return handles
-
     def refresh(self) -> SnapshotT:
         return self._refresh_params(self._params())
 
@@ -2796,8 +2771,6 @@ class _Handle(Generic[IdT, SnapshotT]):
         self._snapshot = snapshot
         return snapshot
 
-
-HandleT = TypeVar("HandleT", bound=_Handle[Any, Any])
 
 @dataclass(frozen=True)
 class CreatedPath:
@@ -2894,7 +2867,14 @@ class Client:
             self._read(Operations.MACHINE_LIST, catalog_params(catalog)),
             "machines",
         )
-        return Machine._from_list(self, values)
+        return [
+            Machine(
+                self,
+                Selector.by_id(snapshot.id),
+                snapshot=snapshot,
+            )
+            for snapshot in map(_machine_snapshot, values)
+        ]
 
     def find_machines_by_name(self, name: str, *, catalog: bool = False) -> List["Machine"]:
         return [
@@ -3038,15 +3018,14 @@ class Client:
         idempotency_key: Optional[str],
         expected_revision: Optional[str],
         decode_snapshot: Callable[[Any], SnapshotT],
-        handle_type: Type[HandleT],
-        scope: Callable[[], Mapping[str, str]],
-    ) -> MutationResult[HandleT]:
-        def decode_handle(value: Any) -> HandleT:
-            snapshot = decode_snapshot(value)
-            return handle_type(self, Selector.by_id(snapshot.id), scope(), snapshot)
-
+        make_handle: Callable[[SnapshotT], ValueT],
+    ) -> MutationResult[ValueT]:
         return self._mutation(
-            operation, params, idempotency_key, expected_revision, decode_handle
+            operation,
+            params,
+            idempotency_key,
+            expected_revision,
+            lambda value: make_handle(decode_snapshot(value)),
         )
 
     def _created(
@@ -3370,8 +3349,12 @@ class Machine(_Handle[MachineId, MachineSnapshot]):
             idempotency_key,
             expected_revision,
             _session_snapshot,
-            Session,
-            lambda: {"machine": self.selector.encode()},
+            lambda snapshot: Session(
+                self._client,
+                Selector.by_id(snapshot.id),
+                {"machine": self.selector.encode()},
+                snapshot,
+            ),
         )
 
 class SessionCreation:
@@ -3648,7 +3631,18 @@ class Session(_Handle[SessionId, SessionSnapshot]):
             "workspaces",
         )
         scope = {**self._scope, "session": self.selector.encode()}
-        return Workspace._from_list(self._client, values, scope)
+        result: List[Workspace] = []
+        for value in values:
+            snapshot = _workspace_snapshot(value)
+            result.append(
+                Workspace(
+                    self._client,
+                    Selector.by_id(snapshot.id),
+                    scope,
+                    snapshot,
+                )
+            )
+        return result
 
     def find_workspaces_by_name(self, name: str) -> List["Workspace"]:
         return [
@@ -3688,7 +3682,18 @@ class Session(_Handle[SessionId, SessionSnapshot]):
             "clients",
         )
         scope = {**self._scope, "session": self.selector.encode()}
-        return ConnectedClient._from_list(self._client, values, scope)
+        result: List[ConnectedClient] = []
+        for value in values:
+            snapshot = _connected_client_snapshot(value)
+            result.append(
+                ConnectedClient(
+                    self._client,
+                    Selector.by_id(snapshot.id),
+                    scope,
+                    snapshot,
+                )
+            )
+        return result
 
     def list_terminals(self) -> List["Terminal"]:
         values = _list_payload(
@@ -3699,7 +3704,18 @@ class Session(_Handle[SessionId, SessionSnapshot]):
             "terminals",
         )
         scope = {**self._scope, "session": self.selector.encode()}
-        return Terminal._from_list(self._client, values, scope)
+        result: List[Terminal] = []
+        for value in values:
+            snapshot = _terminal_snapshot(value)
+            result.append(
+                Terminal(
+                    self._client,
+                    Selector.by_id(snapshot.id),
+                    scope,
+                    snapshot,
+                )
+            )
+        return result
 
     def list_browsers(self) -> List["Browser"]:
         values = _list_payload(
@@ -3710,7 +3726,18 @@ class Session(_Handle[SessionId, SessionSnapshot]):
             "browsers",
         )
         scope = {**self._scope, "session": self.selector.encode()}
-        return Browser._from_list(self._client, values, scope)
+        result: List[Browser] = []
+        for value in values:
+            snapshot = _browser_snapshot(value)
+            result.append(
+                Browser(
+                    self._client,
+                    Selector.by_id(snapshot.id),
+                    scope,
+                    snapshot,
+                )
+            )
+        return result
 
     def list_pairing_requests(self) -> List["PairingRequest"]:
         values = _list_payload(
@@ -3819,8 +3846,12 @@ class Session(_Handle[SessionId, SessionSnapshot]):
                 parent_key="session",
                 parent_type=SessionId,
             ),
-            Notification,
-            lambda: scope,
+            lambda snapshot: Notification(
+                self._client,
+                Selector.by_id(snapshot.id),
+                scope,
+                snapshot,
+            ),
         )
 
     def list_agents(
@@ -3885,8 +3916,12 @@ class Session(_Handle[SessionId, SessionSnapshot]):
                 parent_key="session",
                 parent_type=SessionId,
             ),
-            Agent,
-            lambda: scope,
+            lambda snapshot: Agent(
+                self._client,
+                Selector.by_id(snapshot.id),
+                scope,
+                snapshot,
+            ),
         )
 
 
@@ -3909,7 +3944,18 @@ class Workspace(_Handle[WorkspaceId, WorkspaceSnapshot]):
             self._client._read(Operations.SCREEN_LIST, scope),
             "screens",
         )
-        return Screen._from_list(self._client, values, scope)
+        result: List[Screen] = []
+        for value in values:
+            snapshot = _screen_snapshot(value)
+            result.append(
+                Screen(
+                    self._client,
+                    Selector.by_id(snapshot.id),
+                    scope,
+                    snapshot,
+                )
+            )
+        return result
 
     def find_screens_by_name(self, name: str) -> List["Screen"]:
         return [
@@ -3941,8 +3987,12 @@ class Workspace(_Handle[WorkspaceId, WorkspaceSnapshot]):
             idempotency_key,
             expected_revision,
             _workspace_snapshot,
-            Workspace,
-            lambda: self._scope,
+            lambda snapshot: Workspace(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def move(
@@ -3959,8 +4009,12 @@ class Workspace(_Handle[WorkspaceId, WorkspaceSnapshot]):
             idempotency_key,
             expected_revision,
             _workspace_snapshot,
-            Workspace,
-            lambda: self._scope,
+            lambda snapshot: Workspace(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def focus(self, *, idempotency_key: Optional[str] = None, expected_revision: Optional[str] = None) -> MutationResult["Workspace"]:
@@ -3970,8 +4024,12 @@ class Workspace(_Handle[WorkspaceId, WorkspaceSnapshot]):
             idempotency_key,
             expected_revision,
             _workspace_snapshot,
-            Workspace,
-            lambda: self._scope,
+            lambda snapshot: Workspace(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def close(self, *, idempotency_key: Optional[str] = None, expected_revision: Optional[str] = None) -> MutationReceipt:
@@ -4008,8 +4066,12 @@ class Workspace(_Handle[WorkspaceId, WorkspaceSnapshot]):
             idempotency_key,
             expected_revision,
             _workspace_snapshot,
-            Workspace,
-            lambda: self._scope,
+            lambda snapshot: Workspace(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
 
@@ -4032,7 +4094,18 @@ class Screen(_Handle[ScreenId, ScreenSnapshot]):
             self._client._read(Operations.PANE_LIST, scope),
             "panes",
         )
-        return Pane._from_list(self._client, values, scope)
+        result: List[Pane] = []
+        for value in values:
+            snapshot = _pane_snapshot(value)
+            result.append(
+                Pane(
+                    self._client,
+                    Selector.by_id(snapshot.id),
+                    scope,
+                    snapshot,
+                )
+            )
+        return result
 
     def find_panes_by_name(self, name: str) -> List["Pane"]:
         return [
@@ -4064,8 +4137,12 @@ class Screen(_Handle[ScreenId, ScreenSnapshot]):
             idempotency_key,
             expected_revision,
             _screen_snapshot,
-            Screen,
-            lambda: self._scope,
+            lambda snapshot: Screen(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def clear_name(
@@ -4104,8 +4181,12 @@ class Screen(_Handle[ScreenId, ScreenSnapshot]):
             idempotency_key,
             expected_revision,
             _screen_snapshot,
-            Screen,
-            lambda: self._scope,
+            lambda snapshot: Screen(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def focus(self, *, idempotency_key: Optional[str] = None, expected_revision: Optional[str] = None) -> MutationResult["Screen"]:
@@ -4115,8 +4196,12 @@ class Screen(_Handle[ScreenId, ScreenSnapshot]):
             idempotency_key,
             expected_revision,
             _screen_snapshot,
-            Screen,
-            lambda: self._scope,
+            lambda snapshot: Screen(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def close(self, *, idempotency_key: Optional[str] = None, expected_revision: Optional[str] = None) -> MutationReceipt:
@@ -4169,8 +4254,12 @@ class Screen(_Handle[ScreenId, ScreenSnapshot]):
             idempotency_key,
             expected_revision,
             _screen_snapshot,
-            Screen,
-            lambda: self._scope,
+            lambda snapshot: Screen(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
 
@@ -4193,7 +4282,18 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             self._client._read(Operations.TAB_LIST, scope),
             "tabs",
         )
-        return Tab._from_list(self._client, values, scope)
+        result: List[Tab] = []
+        for value in values:
+            snapshot = _tab_snapshot(value)
+            result.append(
+                Tab(
+                    self._client,
+                    Selector.by_id(snapshot.id),
+                    scope,
+                    snapshot,
+                )
+            )
+        return result
 
     def find_tabs_by_name(self, name: str) -> List["Tab"]:
         return [
@@ -4250,8 +4350,12 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             idempotency_key,
             expected_revision,
             _pane_snapshot,
-            Pane,
-            lambda: self._scope,
+            lambda snapshot: Pane(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def clear_name(
@@ -4270,8 +4374,12 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             idempotency_key,
             expected_revision,
             _pane_snapshot,
-            Pane,
-            lambda: self._scope,
+            lambda snapshot: Pane(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def focus_direction(
@@ -4283,8 +4391,12 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             idempotency_key,
             expected_revision,
             _pane_snapshot,
-            Pane,
-            lambda: self._scope,
+            lambda snapshot: Pane(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def neighbor(self, direction: Direction) -> Optional["Pane"]:
@@ -4328,8 +4440,12 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             idempotency_key,
             expected_revision,
             _pane_snapshot,
-            Pane,
-            lambda: self._scope,
+            lambda snapshot: Pane(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def zoom(
@@ -4344,8 +4460,12 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             idempotency_key,
             expected_revision,
             _pane_snapshot,
-            Pane,
-            lambda: self._scope,
+            lambda snapshot: Pane(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def set_split_ratio(
@@ -4365,8 +4485,12 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             idempotency_key,
             expected_revision,
             _pane_snapshot,
-            Pane,
-            lambda: self._scope,
+            lambda snapshot: Pane(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def set_viewport_width(
@@ -4378,8 +4502,12 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             idempotency_key,
             expected_revision,
             _pane_snapshot,
-            Pane,
-            lambda: self._scope,
+            lambda snapshot: Pane(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def run(
@@ -4431,8 +4559,12 @@ class Tab(_Handle[TabId, TabSnapshot]):
             idempotency_key,
             expected_revision,
             _tab_snapshot,
-            Tab,
-            lambda: self._scope,
+            lambda snapshot: Tab(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def clear_name(
@@ -4472,8 +4604,12 @@ class Tab(_Handle[TabId, TabSnapshot]):
             idempotency_key,
             expected_revision,
             _tab_snapshot,
-            Tab,
-            lambda: self._scope,
+            lambda snapshot: Tab(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def focus(self, *, idempotency_key: Optional[str] = None, expected_revision: Optional[str] = None) -> MutationResult["Tab"]:
@@ -4483,8 +4619,12 @@ class Tab(_Handle[TabId, TabSnapshot]):
             idempotency_key,
             expected_revision,
             _tab_snapshot,
-            Tab,
-            lambda: self._scope,
+            lambda snapshot: Tab(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def close(self, *, idempotency_key: Optional[str] = None, expected_revision: Optional[str] = None) -> MutationReceipt:
@@ -4725,8 +4865,12 @@ class Terminal(_Handle[TerminalId, TerminalSnapshot]):
             idempotency_key,
             expected_revision,
             _terminal_snapshot,
-            Terminal,
-            lambda: self._scope,
+            lambda snapshot: Terminal(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def project(
@@ -4768,8 +4912,12 @@ class Terminal(_Handle[TerminalId, TerminalSnapshot]):
             idempotency_key,
             expected_revision,
             _tab_snapshot,
-            Tab,
-            lambda: tab_scope,
+            lambda snapshot: Tab(
+                self._client,
+                Selector.by_id(snapshot.id),
+                tab_scope,
+                snapshot,
+            ),
         )
 
     def attach(
@@ -4960,8 +5108,12 @@ class Browser(_Handle[BrowserId, BrowserSnapshot]):
             idempotency_key,
             expected_revision,
             _browser_snapshot,
-            Browser,
-            lambda: self._scope,
+            lambda snapshot: Browser(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
 
@@ -5117,8 +5269,12 @@ class FrontendProjection(
                 parent_key="session",
                 parent_type=SessionId,
             ),
-            FrontendProjection,
-            lambda: self._scope,
+            lambda snapshot: FrontendProjection(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
 
@@ -5159,8 +5315,12 @@ class SidebarView(_Handle[SidebarViewId, SidebarViewSnapshot]):
             idempotency_key,
             expected_revision,
             self._decode_snapshot,
-            SidebarView,
-            lambda: self._scope,
+            lambda snapshot: SidebarView(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
     def attach(self) -> ResourceStream[SidebarAttachItem]:
@@ -5219,8 +5379,12 @@ class SidebarView(_Handle[SidebarViewId, SidebarViewSnapshot]):
             idempotency_key,
             expected_revision,
             self._decode_snapshot,
-            SidebarView,
-            lambda: self._scope,
+            lambda snapshot: SidebarView(
+                self._client,
+                Selector.by_id(snapshot.id),
+                self._scope,
+                snapshot,
+            ),
         )
 
 

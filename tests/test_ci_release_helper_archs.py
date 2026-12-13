@@ -132,8 +132,7 @@ for alias in cmux-tui acpmux; do
   ln -s cmux "$app/Contents/Resources/bin/$alias"
 done
 ''')
-        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'],
-                        RUNNER_TEMP=str(self.root), CMUX_CI_REQUIRED_MACOS_SDK_MAJOR='26')
+        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'], RUNNER_TEMP=str(self.root))
         self.context = {'inputs': {'release_archs': 'default'}, 'vars': {'CI_RELEASE_BUILD_ARCHS': ''},
                         'steps': {}, 'needs': {}, 'github': {'token': 'fixture-no-token'}}
 
@@ -155,7 +154,7 @@ done
         env = dict(self.env, GITHUB_OUTPUT=str(output))
         env.update({k: render(v, self.context) for k, v in step.get('env', {}).items()})
         result = subprocess.run(['/bin/bash', '-e', '-c', step['run']], cwd=self.root,
-                                env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                                env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(result.returncode, 0, result.stdout)
         if step.get('id'):
             self.context['steps'][step['id']] = {'outputs': dict(line.split('=', 1)
@@ -215,7 +214,7 @@ done
         for archs, success in [('arm64 x86_64', True), ('arm64', False)]:
             helper.write_text(archs + '\n')
             result = subprocess.run(['/bin/bash', str(self.root / 'scripts/install-prebuilt-ghostty-cli-helper.sh'),
-                str(helper), str(self.app)], env=self.env, capture_output=True, stdin=subprocess.DEVNULL)
+                str(helper), str(self.app)], env=self.env, capture_output=True)
             self.assertEqual(result.returncode == 0, success)
 
 

@@ -382,15 +382,11 @@ func mutationValue(
 		return nil, errors.New("workspace mutation result handle omitted its snapshot")
 	}
 	return map[string]any{
-		"workspace_id":     snapshot.ID,
-		"name":             snapshot.Name,
-		"pinned":           snapshot.Pinned,
-		"group_id":         snapshot.GroupID,
-		"group_name":       snapshot.GroupName,
-		"sidebar_position": snapshot.SidebarPosition,
-		"generation":       result.Generation,
-		"revision":         result.Revision.String(),
-		"replayed":         result.Replayed,
+		"workspace_id": snapshot.ID,
+		"name":         snapshot.Name,
+		"generation":   result.Generation,
+		"revision":     result.Revision.String(),
+		"replayed":     result.Replayed,
 	}, nil
 }
 

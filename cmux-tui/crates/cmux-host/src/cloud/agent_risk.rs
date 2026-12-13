@@ -68,13 +68,6 @@ pub const ACTIONS: &[Action] = &[
         class: Class::Free,
         what: "Open a preview link for you",
     },
-    // The machine's own headless browser (the browser host the image bakes): contained there.
-    Action {
-        id: "browser",
-        verb: Some("browser"),
-        class: Class::Free,
-        what: "Browse in this machine's browser",
-    },
     Action {
         id: "message-own-agents",
         verb: Some("message-agent"),

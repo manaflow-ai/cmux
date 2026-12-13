@@ -114,7 +114,7 @@ public final class GalleryStageView: NSView, WKNavigationDelegate {
         webView.autoresizingMask = [.width, .height]
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
-        webView.clearPageBackground()
+        PageWebView.clearBackground(of: webView)
         webView.isInspectable = true
         webView.pageZoom = DesignSettings.shared.uiScale
         addSubview(webView)

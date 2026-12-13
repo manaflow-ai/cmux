@@ -152,9 +152,6 @@ pub enum CloseBody {
     /// No window stays open to undo it; an incognito workspace cannot be
     /// reopened at all.
     NoUndo { incognito: bool },
-    /// Pinned workspaces close (their names, in close order), with the
-    /// foreground programs still running, unique and sorted (may be empty).
-    Pinned { names: Vec<String>, programs: Vec<String> },
 }
 
 /// A workspace close's question.
@@ -164,8 +161,7 @@ pub struct ClosePrompt {
     pub title: CloseTitle,
     pub body: CloseBody,
     /// "Don't ask again" turns `app.warnBeforeClosingTab` off (only for the
-    /// running programs' question; never for pinned workspaces, which ask
-    /// whatever that setting says).
+    /// running programs' question).
     pub suppresses_warning: bool,
 }
 
@@ -183,20 +179,16 @@ pub struct CloseFacts {
     pub incognito: bool,
     /// The caller gives its own title.
     pub titled: bool,
-    /// The names of the closing workspaces that are pinned.
-    pub pinned: Vec<String>,
 }
 
 /// The question before a workspace close, or None to close at once: a
-/// pinned workspace asks (whatever `app.warnBeforeClosingTab` says, as cmux
-/// classic did), a terminal running a program asks, and so do two or more incognito
+/// terminal running a program asks, and so do two or more incognito
 /// workspaces closing with no window left to undo them (nothing reopens
 /// them). Other workspaces closing with no window left run at once: Reopen
 /// Closed Workspace and History bring them back.
 pub fn close_prompt(facts: &CloseFacts) -> Option<ClosePrompt> {
     let unrecoverable = facts.ask_without_undo && facts.incognito && facts.count > 1;
-    let pinned = !facts.pinned.is_empty();
-    if facts.count == 0 || (facts.programs.is_empty() && !unrecoverable && !pinned) {
+    if facts.count == 0 || (facts.programs.is_empty() && !unrecoverable) {
         return None;
     }
     let title = if facts.titled {
@@ -209,10 +201,8 @@ pub fn close_prompt(facts: &CloseFacts) -> Option<ClosePrompt> {
     let mut programs = facts.programs.clone();
     programs.sort();
     programs.dedup();
-    let suppresses_warning = !programs.is_empty() && !pinned;
-    let body = if pinned {
-        CloseBody::Pinned { names: facts.pinned.clone(), programs }
-    } else if programs.is_empty() {
+    let suppresses_warning = !programs.is_empty();
+    let body = if programs.is_empty() {
         CloseBody::NoUndo { incognito: facts.incognito }
     } else {
         CloseBody::Running { programs }

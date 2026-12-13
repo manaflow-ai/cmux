@@ -1,4 +1,3 @@
-import { installedHere, type HarnessHealth } from "./harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "./model";
 import { picksOwnModel } from "./agents";
 import type { PickerCatalog } from "./modelCatalogData";
@@ -22,8 +21,6 @@ export function composerPickerEntries(
   snapshot: AcpmuxSnapshot,
   pickerCatalog?: PickerCatalog,
   listed = true,
-  /** acpmux's health rows: their one verdict says which harness is missing (harness_health/verdict.rs). */
-  health?: Readonly<Record<string, HarnessHealth | undefined>>,
 ): ModelPickerProps["catalog"] {
   const summary = snapshot.summary;
   const authByHarness = new Map(
@@ -57,9 +54,7 @@ export function composerPickerEntries(
               ...(entry.unavailable ? { unavailable: entry.unavailable } : {}),
               pickable: entry.pickable && (entry.acpmuxHarness !== null || !listed),
               // The picker lists it anyway, with its Install… row (Leo 2026-10-26: "show all harnesses").
-              ...(listed && !installedHere(entry.installed, health?.[id]) && entry.pickable
-                ? { notInstalled: true as const }
-                : {}),
+              ...(listed && !entry.installed && entry.pickable ? { notInstalled: true as const } : {}),
               ...(entry.topModels ? { top: entry.topModels } : {}),
             };
           }),

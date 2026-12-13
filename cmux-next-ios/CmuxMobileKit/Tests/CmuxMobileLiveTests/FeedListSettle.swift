@@ -10,11 +10,11 @@ import UIKit
 enum FeedListSettle {
     static func settle(_ window: UIWindow, _ list: FeedListController, rows: Int,
                        sourceLocation: SourceLocation = #_sourceLocation) async {
-        var deadline = AwakeDeadline(.seconds(120))
+        let deadline = Date().addingTimeInterval(120)
         var quiet = 0, idleWrong = 0, shown = 0
-        while quiet < 4, idleWrong < 120, deadline.hasTimeLeft() {
+        while Date() < deadline, quiet < 4, idleWrong < 120 {
             window.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the list to lay out
+            try? await Task.sleep(for: .milliseconds(16))
             let table = list.collectionView
             shown = (table?.numberOfSections ?? 0) > 1 ? table?.numberOfRows(inSection: 1) ?? 0 : 0
             let idle = !list.hasPendingWork

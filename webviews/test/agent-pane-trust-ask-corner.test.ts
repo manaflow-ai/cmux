@@ -32,7 +32,7 @@ await requireBrowserLane("agent-pane-trust-ask-corner.test.ts", async () => {
     await vite?.close();
   });
 
-  test("the trust ask card matches the ask surface corner radius", async () => {
+  test("the trust bar's corner is the composer card's", async () => {
     const port = (vite!.httpServer!.address() as { port: number }).port;
     const found: string[] = [];
     for (const width of [1100, 420]) {
@@ -46,12 +46,13 @@ await requireBrowserLane("agent-pane-trust-ask-corner.test.ts", async () => {
         timeout: 30_000,
       });
       const corners = await page.evaluate(() => ({
-        trust: getComputedStyle(document.querySelector(".acpmux-trust-ask")!).borderTopLeftRadius,
-        permission: getComputedStyle(document.querySelector(".acpmux-permission-ask")!).borderTopLeftRadius,
+        bar: getComputedStyle(document.querySelector(".acpmux-trust-ask")!).borderTopLeftRadius,
+        // The card's own corner: its top corners square off under a queue or strip standing on it
+        // (composerLocation.css), so read a bottom one.
+        card: getComputedStyle(document.querySelector(".acpmux-composer-box")!).borderBottomLeftRadius,
       }));
       await page.close();
-      if (corners.trust !== corners.permission)
-        found.push(`@${width}: trust ${corners.trust}, permission ${corners.permission}`);
+      if (corners.bar !== corners.card) found.push(`@${width}: bar ${corners.bar}, card ${corners.card}`);
     }
     expect(found).toEqual([]);
   });

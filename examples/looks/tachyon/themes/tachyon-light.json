@@ -45,7 +45,7 @@
   "appearance.backgroundBlur": "none",
   "appearance.fontSmoothing": "antialiased",
 
-  "appearance.chromeStyle": "shell",
+  "appearance.chromeStyle": "two-tone",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.titleAreaContrast": 1,

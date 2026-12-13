@@ -1,7 +1,8 @@
-// SearchResults draws a switch or menu row's control as its face (editors/EditorFace.tsx) until
-// the person reaches for the row. The pointer entering the row, or the keyboard's focus going into
-// it, draws the real editor (which then takes that focus); a press or any other activation of a
-// face acts as the control.
+// Settings search results draw a switch or menu row's control as its face (editors/EditorFace.tsx)
+// until the person reaches for the row: Base UI's switch and menu were a third of a one-letter
+// key's work (Lawrence 2026-12-02, "search in settings feels laggy"). The pointer entering the row,
+// or the keyboard's focus going into it, draws the real editor (which then takes that focus); a
+// press or any other activation of a face acts as the control.
 import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
@@ -9,8 +10,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { click, ops, renderCard, settle } = await import("./testing");
-const { SearchResults } = await import("./components/SearchResults");
+const { changeValue, click, ops, renderPage, settle } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -18,6 +18,7 @@ afterEach(() => {
   page = null;
 });
 
+const field = () => page!.container.querySelector<HTMLInputElement>("[data-settings-search]")!;
 const result = (key: string) =>
   page!.container.querySelector<HTMLElement>(`[data-search-results] [data-row-key="${key}"]`)!;
 const enter = async (row: Element) => {
@@ -29,10 +30,11 @@ const enter = async (row: Element) => {
 };
 
 const TOGGLE = "browser.showAgentCursor";
-const MENU = "terminal.cursorStyle";
+const MENU = "editor.cursorStyle";
 
 test("a search result's switch and menu are faces until the pointer enters the row", async () => {
-  page = await renderCard(<SearchResults query="cursor" />);
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(field(), "cursor");
   const toggle = result(TOGGLE);
   const menu = result(MENU);
   expect(toggle).not.toBeNull();
@@ -44,7 +46,7 @@ test("a search result's switch and menu are faces until the pointer enters the r
   expect(face.getAttribute("aria-labelledby")).toBe(toggle.querySelector(".row-title")!.id);
   const button = menu.querySelector<HTMLElement>("[data-face] .ui-select-button")!;
   expect(button.querySelector(".ui-select-value")?.textContent).not.toBe("");
-  expect(menu.querySelector<HTMLSelectElement>("select.ui-select-native")).not.toBeNull();
+  expect(menu.querySelector<HTMLSelectElement>("select.ui-select-native")?.value).toBe("line");
   // The pointer entering a row draws its real editor; the other row keeps its face.
   await enter(toggle);
   expect(toggle.querySelector("[data-face]")).toBeNull();
@@ -53,7 +55,8 @@ test("a search result's switch and menu are faces until the pointer enters the r
 });
 
 test("a focused search result draws its real editor", async () => {
-  page = await renderCard(<SearchResults query="cursor" />);
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(field(), "cursor");
   const menu = result(MENU);
   await act(async () => menu.focus());
   await settle();
@@ -62,7 +65,9 @@ test("a focused search result draws its real editor", async () => {
 });
 
 test("a face the keyboard focuses hands the focus to its real control", async () => {
-  page = await renderCard(<SearchResults query="cursor" />);
+  // Review, 2026-12-03: the face left as the focus reached it, and the focus fell to the page.
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(field(), "cursor");
   await act(async () => result(TOGGLE).querySelector<HTMLElement>('[role="switch"][data-face]')!.focus());
   await settle();
   const control = result(TOGGLE).querySelector<HTMLElement>('[role="switch"]')!;
@@ -71,7 +76,9 @@ test("a face the keyboard focuses hands the focus to its real control", async ()
 });
 
 test("a press on a face keeps the face until its click lands", async () => {
-  page = await renderCard(<SearchResults query="cursor" />);
+  // A press focuses the face before its click: drawing the real switch then would take the click.
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(field(), "cursor");
   const face = result(TOGGLE).querySelector<HTMLElement>('[role="switch"][data-face]')!;
   await act(async () => {
     face.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }));
@@ -87,7 +94,8 @@ test("a press on a face keeps the face until its click lands", async () => {
 });
 
 test("a switch face activated without the pointer turns the setting over", async () => {
-  page = await renderCard(<SearchResults query="cursor" />);
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(field(), "cursor");
   await click(result(TOGGLE).querySelector('[role="switch"][data-face]')!);
   await settle();
   expect(ops(page.provider, "cmux.settings.set")).toContainEqual(
@@ -96,10 +104,12 @@ test("a switch face activated without the pointer turns the setting over", async
 });
 
 test("a menu face activated without the pointer opens the real menu", async () => {
-  page = await renderCard(<SearchResults query="cursor" />);
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(field(), "cursor");
   await click(result(MENU).querySelector("[data-face] .ui-select-button")!);
   await settle();
   const button = result(MENU).querySelector<HTMLElement>(".ui-select-button")!;
   expect(result(MENU).querySelector("[data-face]")).toBeNull();
+  // The real menu button opened its menu (the menu takes the focus, as a click on the button gives it).
   expect(button.hasAttribute("data-popup-open")).toBe(true);
 });

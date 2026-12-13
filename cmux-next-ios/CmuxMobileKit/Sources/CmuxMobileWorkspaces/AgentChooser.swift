@@ -7,13 +7,9 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// New Agent Chat With…: the Mac's agents and their models, as the Mac's model
-/// picker lists them (sections "Harness" and "Model"; an agent the Mac can't run now
+/// picker lists them (sections "Harness" and "Model"; an agent a phone can't start
 /// is "Unavailable" with the Mac's reason). Start Chat opens the chat on the Mac.
 struct AgentChooser: View {
-    /// The one symbol an agent picker error shows ("Couldn't load the agents"; Aziz, I37: "keep one
-    /// icon for all picker errors"). It was New Task's too, until New Task left (2026-12-07).
-    static let errorSymbol = "exclamationmark.triangle"
-
     let load: @MainActor () async throws -> AgentCatalog
     let start: @MainActor (AgentChatStart) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -51,16 +47,11 @@ struct AgentChooser: View {
     private var content: some View {
         switch phase {
         case .loading:
-            // The plain spinner at the system's full-page size, no words beside it (Aziz, I37:
-            // "the spinner is too close to the text, just use a normal native spinner"). The shared
-            // spinner turns at every cmux spinner's speed (NoSystemSpinnerTests); VoiceOver says what loads.
-            // placeholder-ok: the chooser reads this Mac's agents as it opens; nothing kept can stand in.
-            CmuxSpinner().controlSize(.large).accessibilityLabel(Text("Loading agents"))
+            CmuxSpinner(label: Text("Loading agents…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("agentChooser.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load the agents", systemImage: AgentChooser.errorSymbol)
+                Label("Couldn't load the agents", systemImage: "exclamationmark.circle")
             } description: {
                 Text(message)
             } actions: {

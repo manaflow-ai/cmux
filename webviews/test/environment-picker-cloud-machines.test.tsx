@@ -149,20 +149,20 @@ const pickerRows = () =>
     row.querySelector(".acpmux-env-row:not(.acpmux-env-new)"),
   );
 
-test("neither account verdicts nor machines are persisted across pages", async () => {
+test("only the signed-in answer is kept across pages, never the account's machines", async () => {
   const cloud = await import("../src/agent-session/acpmux/cloudMachines");
   const storage = dom.window.localStorage;
   scope.localStorage = storage;
   try {
     await cloud.refreshCloudMachines(async () => ({ signedIn: true, loaded: true, machines: account }));
-    expect(storage.getItem("cmux.acpmux.cloud.signedIn")).toBeNull();
+    expect(storage.getItem("cmux.acpmux.cloud.signedIn")).toBe("true");
     const kept = JSON.stringify(Object.fromEntries(Object.entries(storage)));
     for (const machine of account) {
       expect(kept).not.toContain(machine.id);
       expect(kept).not.toContain(machine.name);
     }
-    // A later page starts with neither an account verdict nor machines until its own reply.
-    cloud.reloadCloudAccountForTest();
+    // A later page (another account, maybe) starts with no machines until its own reply.
+    cloud.reloadKeptCloudAccountForTest();
     const { createRoot } = await import("react-dom/client");
     let seen: readonly unknown[] = ["unset"];
     function Probe() {
@@ -219,15 +219,15 @@ test("a sign-in answer that lands while the menu is open moves none of its rows"
   expect(rows().map(label)).toEqual(before.map(label));
 });
 
-test("a stale persisted sign-in verdict never decides the menu before this page's account reply", async () => {
+test("with the account state kept from an earlier page, the menu's first rows are its settled rows", async () => {
   const cloud = await import("../src/agent-session/acpmux/cloudMachines");
   const storage = dom.window.localStorage;
   scope.localStorage = storage;
   try {
     for (const signedIn of [true, false]) {
-      // The last page answered before sign-in or sign-out; it is now wrong.
-      storage.setItem("cmux.acpmux.cloud.signedIn", String(!signedIn));
-      cloud.reloadCloudAccountForTest();
+      // An earlier page's answer, kept; this page loads from it before any reply of its own.
+      storage.setItem("cmux.acpmux.cloud.signedIn", String(signedIn));
+      cloud.reloadKeptCloudAccountForTest();
       let answer: (value: unknown) => void = () => undefined;
       const replied = new Promise((resolve) => (answer = resolve));
       (dom.window as unknown as { webkit?: unknown }).webkit = {
@@ -252,13 +252,13 @@ test("a stale persisted sign-in verdict never decides the menu before this page'
         answer(undefined);
         await cloud.refreshCloudMachines();
       });
-      expect(first).not.toContain("Sign in for Cloud");
+      expect(first).toEqual(labels());
       // Signed out it is Sign in for Cloud; signed in, with no new chat to point at Cloud, no Cloud row
       // (cmux#47677, #47734).
-      expect(labels().filter((name) => name === "Sign in for Cloud" || name === t("composer.cloud")).length).toBe(
+      expect(first.filter((name) => name === "Sign in for Cloud" || name === t("composer.cloud")).length).toBe(
         signedIn ? 0 : 1,
       );
-      if (!signedIn) expect(labels()).toContain("Sign in for Cloud");
+      if (!signedIn) expect(first).toContain("Sign in for Cloud");
       act(() => root?.unmount());
       root = undefined;
       host.replaceChildren();

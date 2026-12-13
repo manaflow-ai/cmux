@@ -89,7 +89,7 @@ def titles(sock: str) -> list[str]:
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     result: dict = {"tries": TRIES}
-    work = crash.short_dir("ntcc-")
+    work = Path(tempfile.mkdtemp(prefix="ntcc-"))
     launch = None
     try:
         app, selected = crash.fetch(work)

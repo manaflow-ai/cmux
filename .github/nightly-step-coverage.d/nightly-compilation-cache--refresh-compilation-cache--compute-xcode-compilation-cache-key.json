@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly-compilation-cache.yml",
-  "job": "refresh-compilation-cache",
-  "step": "Compute Xcode compilation cache key",
-  "plumbing": true
-}

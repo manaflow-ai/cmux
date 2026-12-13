@@ -399,10 +399,7 @@ public final class WebBundleServedViews {
         var rest: [WKWebView] = []
         for webView in views {
             if let cover = covers.object(forKey: webView) as? any WebReloadCovering, cover.coversNextReload {
-                // The picture goes up first, then the page hands its state over and reloads (CoveredReloadHandOff).
-                cover.reloadUnderCover(cause: .webUpdate) { [weak webView] in
-                    if let webView { CoveredReloadHandOff.reload(webView) }
-                }
+                cover.reloadUnderCover(cause: .webUpdate) { [weak webView] in webView?.reload() }
             } else {
                 rest.append(webView)
             }
@@ -416,7 +413,7 @@ public final class WebBundleServedViews {
         guard !views.isEmpty else { return }
         let pages = PageRegistry.pages()
         for webView in views {
-            guard let page = pages.first(where: { $0.webKitViewIfLoaded === webView }) else {
+            guard let page = pages.first(where: { $0.webKitView === webView }) else {
                 // An agent chat's pane (not a page view): the same hand-off and still (WebViewSwap.swift).
                 // task-owner: one swap per view; it ends with the view's restored frame or its cover limit
                 Task { await WebViewSwap.reload(webView) }

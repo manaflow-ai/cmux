@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 
 /// A tile lifted in edit mode: the order the area shows while it moves, and where the pointer
 /// holds it.

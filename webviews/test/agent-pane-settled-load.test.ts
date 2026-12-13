@@ -905,7 +905,7 @@ await requireBrowserLane("agent-pane-settled-load.test.ts", async () => {
     },
   );
 
-  // Leo, 2026-11-11 (a recording of his chat right after an app restart): "this is so wack idk
+  // Leo, 2026-11-11 (a recording of his chat right after an app restart): "this is so wack idk wtf
   // happened after restarting the loading is so wack". The first page reads the chat and leaves
   // what the app host keeps of it (its tail, its reading place), as the app does on quit; a second
   // page then opens it cold, as after the restart, from that and the daemon. From its first frame
@@ -1155,14 +1155,7 @@ await requireBrowserLane("agent-pane-settled-load.test.ts", async () => {
               remounts: { text: 0, tool: 0 },
               settled_drawn_marker: "true",
             });
-          } else {
-            // The first attach may optimistically ask for a settled view before initialize
-            // answers. An older daemon ignores that key and returns a normal page; verify
-            // that page draws and its restored queue arrives without claiming a settled view.
-            expect(report.settled_drawn_marker).toBe("");
-            expect(queuedSeq.at(-1)).toBe(RESTORED_QUEUE.length);
-            expect(report.states).toBe("blank>rows");
-          }
+          } else expect(report.settled_asked).toBe(0);
         } finally {
           settledServed = false;
           forkServed = false;

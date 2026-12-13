@@ -60,8 +60,7 @@ import Testing
 /// The browser host's end: a listening socket the provider dials, then the accepted link. Reads and
 /// accepts block on the actor's executor (off the main actor, where the provider runs); each is
 /// bounded by the socket's receive timeout, so a missing reply fails the test instead of hanging it.
-/// Shared with `BrowserHostProviderDialIsolationTests`.
-actor StandInHost {
+private actor StandInHost {
     private let path: String
     private let listener: Int32
     private var fd: Int32 = -1
@@ -140,7 +139,7 @@ actor StandInHost {
     }
 }
 
-enum StandInHostError: Error {
+private enum StandInHostError: Error {
     /// Creating, binding, listening on or accepting from the socket failed.
     case socket(errno: Int32)
     /// The app closed the link, or no frame came within the receive timeout (`EAGAIN`).

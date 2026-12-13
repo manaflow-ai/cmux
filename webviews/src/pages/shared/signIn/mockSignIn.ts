@@ -57,9 +57,7 @@ export class MockAccountSignIn {
           return { error: "The sign-in did not start.", reason };
         }
         const existing = rows.find((row) => row.id === run.account);
-        // Google's CLIs list no account of cmux's: the mock adds them as a Codex row's stand-in.
-        const asked = run.family === "gemini" || run.family === "antigravity" ? undefined : run.family;
-        const family = existing?.family ?? asked ?? "codex";
+        const family = existing?.family ?? run.family ?? "codex";
         const added = !existing;
         const account = existing?.id ?? `${family}-${rows.filter((row) => row.family === family).length + 1}`;
         if (added) {

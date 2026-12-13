@@ -2,7 +2,6 @@
 import CmuxMobileBilling
 import CmuxMobileBillingUI
 import CmuxMobileDesign
-import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -193,7 +192,7 @@ struct OnboardingPlansPage: View {
 
     private var loadingRow: some View {
         HStack(spacing: 10) {
-            CmuxSpinner(.inline)
+            ProgressView()
             Text("Loading plans")
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)

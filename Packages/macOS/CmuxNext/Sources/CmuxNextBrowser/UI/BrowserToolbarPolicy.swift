@@ -52,9 +52,10 @@ public nonisolated struct BrowserToolbarPolicy {
             if facts.downloads.inProgress { state.progress = facts.downloads.progress ?? -1 }
             return state
         case .designMode:
-            // chrome-icons: allow Chrome has no Annotate Page button; the omnibar's pointer (`AnnotatePageButton`)
-            return BrowserToolbarButtonState(icon: .computeruseClick,
+            // chrome-icons: allow Chrome has no Design mode button
+            return BrowserToolbarButtonState(icon: .theme,
                                              label: hinted(Strings.toolbarDesignMode),
+                                             isEnabled: BrowserPageTunables.uiPointer.value || facts.designMode,
                                              isActive: facts.designMode)
         case .profile:
             let label = facts.profileName.map(Strings.toolbarProfile) ?? Strings.toolbarProfileUnknown

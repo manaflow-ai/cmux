@@ -13,12 +13,12 @@ import CmuxNextDesign
 extension WindowController {
     func windowWillEnterFullScreen(_ notification: Notification) {
         services.hoverCards.dismiss(.action)
-        isEnteringFullScreen = true; if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
+        isEnteringFullScreen = true
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
         fullScreenTransitionDidEnd()
-        pageFullScreenEnterDidEnd(); if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
+        pageFullScreenEnterDidEnd()
     }
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {

@@ -212,16 +212,6 @@ cmux config validate ~/dotfiles/cmux/cmux-next.json
 
 - `set` parses the value as JSON when it can and otherwise uses it as a
   string, so `0.4`, `true` and `["a","b"]` keep their types.
-- `appearance.theme` is one light and one dark color scheme. The Interface
-  theme (`appearance.mode`: `system` follows macOS live, or `light`, `dark`)
-  picks which one shows. `set appearance.theme "Nord"` puts a scheme cmux
-  ships into the slot its background says (Nord is dark) and keeps the other;
-  a theme of your own, which cmux cannot classify, fills both until you name
-  the pair. Settings > Appearance > Color scheme lists only the schemes of the
-  appearance in effect and edits that slot. A single scheme saved by an older
-  cmux moves once into its slot, with Apple System Colors Light or Apple
-  System Colors on the other side. Which shipped scheme is light or dark:
-  `schemas/theme/theme-sides.json`.
 - `set` and `reset` go through the running app, which checks the value against
   the schema and edits the file in place. A refused value changes nothing and
   exits 1 with the accepted values.

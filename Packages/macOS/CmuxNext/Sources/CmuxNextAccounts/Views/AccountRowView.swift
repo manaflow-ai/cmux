@@ -3,7 +3,6 @@ import CmuxNextCodeRouter
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
-import CmuxNextCompat
 
 /// One provider: name, status, redacted account label and source, the
 /// buttons its state allows, and the inline paste field when it is the
@@ -24,7 +23,6 @@ struct AccountRowView: View {
     }
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space2) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.space4) {
                 providerIcon

@@ -1,7 +1,7 @@
 import type { Env } from "./env.ts"
 import { callerOf, type Fail } from "./home-attachments.ts"
 import { chiefOwnedBy, chiefPrincipal, readConversation } from "./chief-brain/brain-io.ts"
-import { brainName } from "./chief-brain/brain-name.ts"
+import { brainName } from "./chief-brain/brain-do.ts"
 
 /**
  * Test-only fault hooks for the Chief conformance harness (crash in the middle of a turn):

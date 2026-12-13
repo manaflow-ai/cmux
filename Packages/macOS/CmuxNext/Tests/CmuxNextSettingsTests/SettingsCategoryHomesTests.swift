@@ -16,8 +16,7 @@ struct SettingsCategoryHomesTests {
     }
 
     @Test func sidebarRowsLiveOnTheSidebarPage() {
-        // The sidebar's keys stay in Keyboard; Show All Chats on New Tab is a New Tab row. Archived
-        // workspaces left the sidebar for a Sidebar card (cmux#51734).
+        // The sidebar's keys stay in Keyboard; Show All Chats on New Tab is a New Tab row.
         let elsewhere: Set = [
             "sidebar.numbering", "sidebar.cmd9", "sidebar.stepping", "sidebar.steppingWraps", "sidebar.showChats",
         ]
@@ -27,7 +26,7 @@ struct SettingsCategoryHomesTests {
                 .map { "\(category.spec.id): \($0)" }
         }
         #expect(misplaced.isEmpty, "sidebar rows outside Sidebar: \(misplaced)")
-        #expect(Self.categories.first { $0.spec.id == "sidebar" }?.spec.trail == [.spaces, .archivedWorkspaces])
+        #expect(Self.categories.first { $0.spec.id == "sidebar" }?.spec.trail == [.spaces])
     }
 
     @Test func generalHoldsNoTabPaneOrViewerRows() {

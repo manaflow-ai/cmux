@@ -11,9 +11,8 @@ import Testing
         let other = LayoutSection(id: LayoutSectionID("sec_other"), region: .top, room: "space-b",
                                   items: [LayoutItem(id: LayoutItemID("itm_pin"), ref: ref)])
         let layout = SidebarLayoutDocument(sections: [other])
-        let machines = try #require(refs.machines as? MachineRegistry)
-        #expect(NewWorkspacePlacements.shownInBand(id, layout: layout, room: "space-b", legacy: false, machines: machines))
-        #expect(!NewWorkspacePlacements.shownInBand(id, layout: layout, room: "space-a", legacy: false, machines: machines))
+        #expect(NewWorkspacePlacements.shownInBand(id, layout: layout, room: "space-b", legacy: false, machines: refs.machines))
+        #expect(!NewWorkspacePlacements.shownInBand(id, layout: layout, room: "space-a", legacy: false, machines: refs.machines))
     }
 }
 
@@ -26,9 +25,8 @@ extension NewWorkspaceBandRoomTests {
         let other = LayoutSection(id: LayoutSectionID("sec_other"), region: .top, room: "space-b",
                                   items: [LayoutItem(id: LayoutItemID("itm_pin"), ref: ref)])
         let layout = SidebarLayoutDocument(sections: [other])
-        let machines = try #require(refs.machines as? MachineRegistry)
-        #expect(!NewWorkspacePlacements.shownInBand(id, layout: layout, room: "space-a", legacy: false, machines: machines))
-        #expect(NewWorkspacePlacements.shownInBand(id, layout: layout, room: "space-b", legacy: false, machines: machines))
-        #expect(NewWorkspacePlacements.shownInBand(id, layout: SidebarLayoutDocument(sections: []), room: "space-a", legacy: true, machines: machines))
+        #expect(!NewWorkspacePlacements.shownInBand(id, layout: layout, room: "space-a", legacy: false, machines: refs.machines))
+        #expect(NewWorkspacePlacements.shownInBand(id, layout: layout, room: "space-b", legacy: false, machines: refs.machines))
+        #expect(NewWorkspacePlacements.shownInBand(id, layout: SidebarLayoutDocument(sections: []), room: "space-a", legacy: true, machines: refs.machines))
     }
 }

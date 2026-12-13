@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextBridge
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextSidebar
@@ -70,10 +69,10 @@ extension TabDragSession {
         case .strip(let stripID, let index, let groupID):
             guard let pane = paneController(stripID: stripID) else { return gone(settle) }
             let paneIndex = StripOrder.paneIndex(forDisplayIndex: index, moving: StripTabID(tab.id), in: pane)
-            let groupIndex = groupID.map { StripOrder.groupIndex(index, moving: StripTabID(tab.id), group: CmuxNextTabs.TabGroupID($0), in: pane) }
             TabMoves.move(tab, to: pane.pane, index: paneIndex, services: services, transaction: transaction) { [weak pane] ok in
                 if ok {
-                    if pane?.syncGroupMembership(of: tab, to: groupID, index: groupIndex) != true { StripOrder.settle([pane]) }
+                    pane?.syncGroupMembership(of: tab, to: groupID)
+                    StripOrder.settle([pane])
                 } else {
                     pane?.syncStripFromStore()
                 }

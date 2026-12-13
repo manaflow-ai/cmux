@@ -14,7 +14,6 @@ import {
   isCollapsed,
   menuItems,
   Meter,
-  MeterOverview,
   meteredPaces,
   NoticeLine,
   ProblemView,
@@ -108,13 +107,12 @@ function providerCard(p: () => Provider) {
 }
 
 export function metersPane() {
-  return VStack({ spacing: 6 }, [NoticeLine("caption"), () => MeterOverview(), () => ProblemView(), ForEach({ items: providerList, key: (p) => p.id }, (p) => providerCard(p))])
+  return VStack({ spacing: 6 }, [NoticeLine("caption"), () => ProblemView(), ForEach({ items: providerList, key: (p) => p.id }, (p) => providerCard(p))])
 }
 
 export function metersSection(actions: Actions) {
   return VStack({ spacing: 6 }, [
     NoticeLine("caption2"),
-    () => MeterOverview(),
     () => ProblemView(),
     ForEach({ items: providerList, key: (p) => p.id }, (p) => {
       const pace = () => paceOf(p().id)

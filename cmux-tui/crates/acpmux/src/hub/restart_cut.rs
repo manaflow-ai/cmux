@@ -17,6 +17,9 @@ pub(in crate::hub) enum Cut {
     /// from its own transcript does, and the text is never written
     /// (`claude_stdio/resume_cut.rs`). Any other harness gets the text as after `Cut::Move`.
     MoveAtBoundary,
+    /// Auto mode: the machine the turn ran on went away, and this one took the chat over from
+    /// its Cloud copy (`auto_import.rs`).
+    Takeover,
 }
 
 impl Cut {
@@ -25,12 +28,12 @@ impl Cut {
         match self {
             Cut::Restart => "daemon_restart",
             Cut::Move | Cut::MoveAtBoundary => "moved",
+            Cut::Takeover => "machine_takeover",
         }
     }
 
     /// Whether `reason` is a queued continuation's, which goes ahead of what waited behind the
-    /// cut turn and is no waiting retry (`queue.rs`, `auto_resume/restore.rs`). `machine_takeover`
-    /// is a Cloud v1 takeover's, which only a queue saved before its removal still holds.
+    /// cut turn and is no waiting retry (`queue.rs`, `auto_resume/restore.rs`).
     pub(in crate::hub) fn queued(reason: Option<&str>) -> bool {
         matches!(reason, Some("daemon_restart" | "moved" | "machine_takeover"))
     }
@@ -53,6 +56,14 @@ impl Cut {
                  turn was cut off. The files and git state came with it, but processes you \
                  started (dev servers, watchers, background shells) did not: start again any \
                  that you still need."
+            }
+            Cut::Takeover => {
+                "The machine this chat ran on went away while your previous turn was running, \
+                 and the turn was cut off. The chat now runs on another machine, from its last \
+                 saved copy: the files and git state are as of that copy, so the turn's last \
+                 seconds of work may be missing, and processes you started (dev servers, \
+                 watchers, background shells) did not come along: start again any that you \
+                 still need."
             }
         }
     }

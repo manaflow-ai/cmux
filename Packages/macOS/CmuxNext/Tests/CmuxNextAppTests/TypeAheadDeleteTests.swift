@@ -63,8 +63,6 @@ struct TypeAheadDeleteTests {
 
     @Test func readinessScriptExposesAResendHookForChromiumCommitGaps() {
         #expect(PageInputReadiness.script.contains("__cmuxInputReadyResend"))
-        // The resend posts the page's whole state, read from its focus (`state()`, #48136).
-        #expect(PageInputReadiness.script.contains("window.__cmuxInputReadyResend = () => post(state());"))
-        #expect(PageInputReadiness.script.contains("return { ready: sent, epoch, commandFocus: command, list, editing };"))
+        #expect(PageInputReadiness.script.contains("post({ ready: sent, epoch, commandFocus: command, list, editing })"))
     }
 }

@@ -5,9 +5,8 @@ import AppKit
 extension SidebarViewComponents {
     /// One window's sidebar: rows, selection, drag and drop state, paging,
     /// section headers and arrangements, status glyphs, layout items, + button.
-    /// `realizedOnly`: `rows` holds only the rows that have a view now (`debugRows(realizedOnly:)`).
-    public func debugReport(realizedOnly: Bool = false) -> [String: Any] {
-        let (rows, selection, dragging) = debugRows(realizedOnly: realizedOnly)
+    public func debugReport() -> [String: Any] {
+        let (rows, selection, dragging) = debugRows()
         return [
             "selection": selection, "dragging": dragging, "drag_active": debugDragActive(),
             "drop": debugDropProbe().map(Self.probe) ?? NSNull(), "paging": debugPaging(), "items": debugLayoutItemsReport(),

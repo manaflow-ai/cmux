@@ -7,8 +7,6 @@
     "git-lfs",
     "imagemagick",
     "poppler-utils",
-    "ruby",
-    "shellcheck",
     "sqlite3",
     "tree",
     "unzip",

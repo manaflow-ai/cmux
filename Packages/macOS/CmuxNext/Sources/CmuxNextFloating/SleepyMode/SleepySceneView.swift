@@ -1,7 +1,6 @@
 public import AppKit
 import CmuxNextDesign
 public import SwiftUI
-import CmuxNextCompat
 
 /// Sleepy Mode's scene: a night sky with twinkling stars, a moon, drifting Zs,
 /// the clock and how many of this Mac's agents run a turn. A click anywhere
@@ -14,7 +13,6 @@ public struct SleepySceneView: View {
     let lockMac: @MainActor () -> Void
 
     public var body: some View {
-        let _ = LiveCodeTick.observe()
         ZStack {
             // The sky's loops run in the render server (NightSkyView): no frame runs app code.
             NightSky(loops: Motion.panes.animatesLoops)

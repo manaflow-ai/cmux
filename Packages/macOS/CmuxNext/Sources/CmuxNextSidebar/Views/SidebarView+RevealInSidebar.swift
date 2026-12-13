@@ -20,7 +20,10 @@ extension SidebarViewComponents {
         if model.isHidden { model.toggle() }
         if model.style == .rail, !model.isRailOpen { model.isRailOpen = true }
         model.expandSections(hiding: id)
-        model.openCollapsedGroups(holding: id)
+        let groups = model.collapsedGroups(holding: id)
+        if !groups.isEmpty { model.noteUserIntent() }
+        // Outermost first, so each group opens into a list that already shows it.
+        for group in groups.reversed() { model.send(.toggleCollapse(.group(group))) }
         renderNow()
         layoutSubtreeIfNeeded()
         return list.revealRow(id, centre: centre)

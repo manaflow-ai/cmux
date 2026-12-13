@@ -8,9 +8,7 @@ use crate::config::{Config, StoreMode};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-fn fake() -> &'static str {
-    crate::manifest_path("/tests/fake_agent.py")
-}
+const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
 /// The owner at this machine: approves under no rule stricter than the prompt's own.
 const OWNER: Approver<'static> =
@@ -40,7 +38,7 @@ fn user_messages(hub: &Hub, session: &str, prompt_id: &str) -> Vec<Value> {
 #[tokio::test]
 async fn concurrent_enqueues_reserve_only_one_last_held_slot() {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake()]}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
         "defaultHarness": "fake"
     }))
     .unwrap();
@@ -134,7 +132,7 @@ fn insert(hub: &Hub, session: &Arc<Session>, id: &str, provenance: Option<&Value
 #[tokio::test]
 async fn a_held_prompt_with_a_steer_flag_never_reaches_the_agent() {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake()], "env": {"FAKE_CLAUDE_STEER": "1"}}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE], "env": {"FAKE_CLAUDE_STEER": "1"}}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all"
     }))
@@ -312,7 +310,7 @@ async fn a_decline_racing_the_queued_record_stays_declined_after_a_restart() {
     let dir = std::env::temp_dir().join(format!("acpmux-decline-race-{}", uuid::Uuid::now_v7()));
     let durable = || {
         let mut cfg: Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake()]}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE]}},
             "defaultHarness": "fake"
         }))
         .unwrap();
@@ -376,7 +374,7 @@ async fn an_approval_keeps_the_approvers_rules_across_a_restart() {
     let dir = std::env::temp_dir().join(format!("acpmux-approver-{}", uuid::Uuid::now_v7()));
     let durable = || {
         let mut cfg: Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake()]}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE]}},
             "defaultHarness": "fake"
         }))
         .unwrap();
@@ -438,7 +436,7 @@ async fn wedge_a_restored_prompt_taken_without_its_turn_leaves_the_queue_for_goo
     let dir = std::env::temp_dir().join(format!("acpmux-restore-taken-{}", uuid::Uuid::now_v7()));
     let durable = || {
         let mut cfg: Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake()]}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE]}},
             "defaultHarness": "fake"
         }))
         .unwrap();
@@ -620,7 +618,7 @@ async fn wedge_restored_taken_after_claim_clears_the_restore_marker() {
 /// A hub whose session store is memory, for tests that queue prompts directly.
 fn memory_hub() -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake()]}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
         "defaultHarness": "fake"
     }))
     .unwrap();
@@ -687,7 +685,7 @@ async fn an_owner_held_prompt_does_not_hold_back_a_notice() {
 #[tokio::test]
 async fn a_capable_host_name_fronting_an_older_receiver_does_not_move_an_approved_prompt() {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake()]}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all"
     }))
@@ -776,7 +774,7 @@ async fn a_restart_keeps_a_continuations_goal_mark_and_an_edit_drops_it() {
     let dir = std::env::temp_dir().join(format!("acpmux-goal-mark-{}", uuid::Uuid::now_v7()));
     let durable = || {
         let mut cfg: Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake()]}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE]}},
             "defaultHarness": "fake"
         }))
         .unwrap();
@@ -834,7 +832,7 @@ async fn a_restart_keeps_control_prompts_the_person_rewrote() {
     let dir = std::env::temp_dir().join(format!("acpmux-edited-control-{}", uuid::Uuid::now_v7()));
     let durable = || {
         let mut cfg: Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake()]}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE]}},
             "defaultHarness": "fake"
         }))
         .unwrap();
@@ -908,7 +906,7 @@ async fn a_restart_keeps_control_prompts_the_person_rewrote() {
 #[tokio::test]
 async fn a_team_members_steer_goes_in_and_a_guests_waits_for_the_owner() {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake()], "env": {"FAKE_CLAUDE_STEER": "1"}}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE], "env": {"FAKE_CLAUDE_STEER": "1"}}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all"
     }))

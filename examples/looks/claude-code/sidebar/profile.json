@@ -16,7 +16,7 @@
     "sidebar.cards.tips": false,
     "sidebar.showProjects": true,
     "sidebar.showChats": true,
-    "sidebar.controlsOnHover": false,
+    "sidebar.controlsOnHover": true,
     "appearance.metrics.sidebarWidth": 284
   },
   "files": {}

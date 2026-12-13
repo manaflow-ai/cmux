@@ -32,9 +32,8 @@
 //! app-server holds the locks of every thread it runs (the pid alone names no thread), and no
 //! lock holder can be read on macOS.
 //!
-//! Listed unless `agents.desktopSessions.enabled` is false (`claude_peers.rs`); with that off,
-//! only while `agents.desktopBridge.enabled` is true and `agents.desktopBridge.entrypoints` lists
-//! `codex_desktop`.
+//! Off unless `agents.desktopBridge.enabled` is true and `agents.desktopBridge.entrypoints` lists
+//! `codex_desktop` (`claude_peers.rs`).
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -92,16 +91,7 @@ fn held(home: &Path) -> Vec<String> {
 
 /// The threads of `ids` whose row names an originator of `listed`, not archived.
 fn rows(home: &Path, ids: &[String], listed: &[String]) -> Vec<Thread> {
-    let (rows, _) = scan_rows(home, ids, listed);
-    rows
-}
-
-/// Missing records of held threads are retried: the app can acquire its lock before committing
-/// the database row. Excluded or archived records are complete and must not keep idle polling.
-fn scan_rows(home: &Path, ids: &[String], listed: &[String]) -> (Vec<Thread>, bool) {
-    let records = cmux_chat_index::codex_thread_rows(home, ids);
-    let pending = ids.iter().any(|id| !records.iter().any(|r| &r.id == id));
-    let rows = records
+    cmux_chat_index::codex_thread_rows(home, ids)
         .into_iter()
         .filter(|r| !r.archived)
         .filter_map(|r| {
@@ -115,26 +105,21 @@ fn scan_rows(home: &Path, ids: &[String], listed: &[String]) -> (Vec<Thread>, bo
                 version: r.cli_version,
             })
         })
-        .collect();
-    (rows, pending)
+        .collect()
 }
 
-/// Every live thread of the home that a listed client started.
+/// Every live thread of the home at `home` that a client of `listed` started. Only the threads
+/// whose lock is held are looked up, so the cost follows the open threads, not the thousands a
+/// home keeps.
 pub fn live(home: &Path, listed: &[String]) -> Vec<Thread> {
-    scan(home, listed).0
-}
-
-/// Live threads and whether a held lock still lacks its database row. Work follows open threads,
-/// not the thousands of historical threads a home keeps.
-pub(crate) fn scan(home: &Path, listed: &[String]) -> (Vec<Thread>, bool) {
     if !listed.iter().any(|l| l == DESKTOP_ORIGINATOR) {
-        return (Vec::new(), false);
+        return Vec::new();
     }
     let ids = held(home);
     if ids.is_empty() {
-        return (Vec::new(), false);
+        return Vec::new();
     }
-    scan_rows(home, &ids, listed)
+    rows(home, &ids, listed)
 }
 
 /// Thread `id`, while a running Codex holds it and a client of `listed` started it.

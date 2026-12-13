@@ -150,13 +150,12 @@ await requireBrowserLane("agent-pane-adopted-edited-files.test.ts", async () => 
     await page.close();
   });
 
-  test("the header shows the Changes button without duplicating it in the chat menu", async () => {
+  test("the chat menu lists Changes", async () => {
     const page = await open();
-    await page.getByRole("button", { name: "Changes" }).waitFor();
     await page.getByRole("button", { name: "Chat actions" }).click();
     const items = page.locator(".acpmux-chat-menu-item .acpmux-chat-menu-label");
     await items.first().waitFor();
-    expect(await items.allTextContents()).not.toContain("Changes");
+    expect(await items.allTextContents()).toContain("Changes");
     await page.close();
   });
 

@@ -70,6 +70,7 @@ class TableTests(unittest.TestCase):
             "cmux-tui/scripts/test_check_resource_api_boundary.py",
             "cmux-tui/bindings/codegen/generate.py --check",
             "-m unittest discover -s cmux-tui/bindings/codegen/tests",
+            "scripts/cmux-next/gen-phone-lane-fields.py --check",
             "scripts/cmux-next/check-daemon-capabilities-fresh.py",
             "scripts/cmux-next/check-app-capability-references.py",
         ):

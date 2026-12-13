@@ -260,9 +260,12 @@ pub(super) enum Unanswered {
 impl Unanswered {
     /// Reads `opts` before the prompt's setup takes them. `opts.on_accepted` is routed through
     /// the deferral, so only one of the two ever answers. None when nobody waits on its
-    /// acceptance (the daemon's own prompts).
+    /// acceptance (the daemon's own prompts), or for a Cloud turn whose fence must see it run in
+    /// place: it waits on.
     pub(super) fn of(blocks: &[Value], client: &str, opts: &mut PromptOptions) -> Option<Self> {
-        opts.on_accepted.as_ref()?;
+        if opts.on_accepted.is_none() || opts.cloud_turn.is_some() {
+            return None;
+        }
         if opts.steer_only {
             return Some(Self::SteerUnavailable);
         }

@@ -73,12 +73,7 @@ fn cmux_next_tab_groups_keep_members_contiguous_through_edits() {
     let moved = mux
         .move_tab_group(
             "g1",
-            TabGroupDestination::Split {
-                pane,
-                edge: TabDropEdge::Right,
-                ratio: None,
-                sizing: None,
-            },
+            TabGroupDestination::Split { pane, edge: TabDropEdge::Right, ratio: None },
             None,
         )
         .unwrap();

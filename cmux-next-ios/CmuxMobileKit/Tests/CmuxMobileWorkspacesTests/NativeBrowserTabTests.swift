@@ -100,10 +100,11 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 @MainActor @Suite(.serialized) struct NativeBrowserTabTests {
     let tab = "t-docs"
 
-    /// A database of its own, as the app's is, each change written at once.
-    func file() -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "native-browser-\(UUID().uuidString)", directoryHint: .isDirectory)
-            .appending(path: "tabs.sqlite")
+    func defaults() -> UserDefaults {
+        let name = "native-browser-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
     }
 
     func until(_ check: () -> Bool) async {
@@ -140,7 +141,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     }
 
     @Test func openOnIPhoneLoadsTheMacsPageAndMirroringCarriesWhereThePersonWent() async throws {
-        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
         #expect(try menuIDs(source).contains("browser.openOnPhone"))
 
         source.openOnPhone(tab)
@@ -148,7 +149,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(phone.url?.absoluteString == "https://example.com/mac", "the phone opens at the Mac's current page")
         #expect(try menuIDs(source).contains("browser.mirrorFromMac"))
         #expect(!(try menuIDs(source).contains("browser.openOnPhone")))
-        #expect(source.toastText == nil, "no toast: the Mac's sign-in comes over only after the person allows it (MacSignInConsentTests)")
+        #expect(source.toastText?.contains("Sign-ins on") == true, "the person learns the Mac's sign-ins stay there")
         // The toolbar follows the phone's page.
         #expect(source.tabs.first { $0.id == tab }?.subtitle == "example.com")
 
@@ -165,7 +166,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     }
 
     @Test func mirroringWithoutBrowsingLeavesTheMacsPageAlone() async throws {
-        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
         source.openOnPhone(tab)
         source.mirrorFromMac(tab)
         #expect(!mac.sent(tab).contains { $0["t"] as? String == "rb.navigate" })
@@ -174,7 +175,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// A page that moves by itself on the phone (a mobile site, a sign-in page for a phone
     /// with no session) never moves the Mac's page.
     @Test func aRedirectThePhoneTookByItselfIsNotCarried() async throws {
-        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
         source.openOnPhone(tab)
         let phone = try #require(try page(source) as? BrowserTabModel)
         phone.load(try #require(URL(string: "https://accounts.example.com/signin?continue=mac")))
@@ -185,7 +186,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 
     /// Back from the "is on <Mac>" card shows the page under it, on the phone.
     @Test func backFromARefusedAddressShowsThePageUnderIt() async throws {
-        let (source, _, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
+        let (source, _, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
         var left = false
         source.exit = { left = true }
         source.openOnPhone(tab)
@@ -201,7 +202,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 
     /// Unlinked, there is no mirror to go back to: the page stays on the phone.
     @Test func withoutALinkThePageStaysOnThePhone() async throws {
-        let native = NativeBrowserTabs.unsaved()
+        let native = NativeBrowserTabs(defaults: defaults())
         let (source, _, _) = try await linked(at: "https://example.com/mac", native: native)
         source.openOnPhone(tab)
         source.streamed.opener = nil
@@ -212,7 +213,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 
     /// Tabs closed on the Mac lose their phone page; a placeholder tab that became real keeps it.
     @Test func phonePagesFollowTheMacsTabList() {
-        let native = NativeBrowserTabs.unsaved()
+        let native = NativeBrowserTabs(defaults: defaults())
         native.open(tab: "pending-1", macID: "mac-studio", at: URL(string: "https://example.com"))
         native.open(tab: "s9", macID: "mac-studio", at: URL(string: "https://example.org"))
         native.rename(tab: "pending-1", to: "s12")
@@ -222,13 +223,11 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(!native.isNative(tab: "s9", macID: "mac-studio"))
     }
 
-    /// A Mac page only the mirror can show has no Open on iPhone row to refuse with a toast.
     @Test func theMacsLocalhostStaysMirrored() async throws {
-        let (source, _, _) = try await linked(at: "http://localhost:3000/", native: NativeBrowserTabs.unsaved())
-        #expect(!(try menuIDs(source).contains("browser.openOnPhone")), "only the mirror can show the Mac's localhost")
+        let (source, _, _) = try await linked(at: "http://localhost:3000/", native: NativeBrowserTabs(defaults: defaults()))
         source.openOnPhone(tab)
         #expect(try page(source) is StreamedBrowserModel, "the phone's own localhost is not the Mac's")
-        #expect(source.toastText == nil)
+        #expect(source.toastText == "localhost:3000 is on Aziz's Mac Studio. It can only be mirrored.")
     }
 
     /// A Mac that serves `localhost`: its dev server's page loads in the phone's own
@@ -236,7 +235,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// stops the listener.
     @Test func aMacThatForwardsOpensItsLocalhostPageOnThePhone() async throws {
         let served = ServedRequests()
-        let native = NativeBrowserTabs.unsaved()
+        let native = NativeBrowserTabs(defaults: defaults())
         native.forwarder = LocalhostForwarder { _, _ in
             served.note()
             return DevServerChannel(page: "<!doctype html><title>Forwarded from the Mac</title><p>dev server")
@@ -276,7 +275,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// One port, one Mac: while one Mac's tab on this iPhone shows localhost:<port>,
     /// another Mac's tab can't take that port (its page would reach the wrong Mac).
     @Test func aPortShownForOneMacIsNotTakenByAnother() async throws {
-        let native = NativeBrowserTabs.unsaved()
+        let native = NativeBrowserTabs(defaults: defaults())
         native.forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "x") }
         native.macForwardsLocalhost = { _ in true }
         let port = try freePort()
@@ -328,18 +327,17 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 
     /// A Mac from before `localhost-forward-v1`: its localhost stays mirrored.
     @Test func anOlderMacsLocalhostStaysMirrored() async throws {
-        let native = NativeBrowserTabs.unsaved()
+        let native = NativeBrowserTabs(defaults: defaults())
         native.forwarder = LocalhostForwarder { _, _ in throw CancellationError() }
         native.macForwardsLocalhost = { _ in false }
         let (source, _, _) = try await linked(at: "http://localhost:3000/", native: native)
-        #expect(!(try menuIDs(source).contains("browser.openOnPhone")))
         source.openOnPhone(tab)
         #expect(try page(source) is StreamedBrowserModel)
-        #expect(source.toastText == nil)
+        #expect(source.toastText == "localhost:3000 is on Aziz's Mac Studio. It can only be mirrored.")
     }
 
     @Test func aLocalhostLinkOnThePhoneAsksToMirror() async throws {
-        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
         source.openOnPhone(tab)
         let phone = try #require(try page(source) as? BrowserTabModel)
         source.navigate(tab, to: "localhost:5173")
@@ -351,20 +349,20 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     }
 
     @Test func theChoiceStaysWithTheTabAcrossLaunchesUntilItCloses() async throws {
-        let saved = file()
-        let first = NativeBrowserTabs(disk: .database(saved))
+        let saved = defaults()
+        let first = NativeBrowserTabs(defaults: saved)
         let (source, _, _) = try await linked(at: "https://example.com/mac", native: first)
         source.openOnPhone(tab)
         source.navigate(tab, to: "https://example.org/later")
 
         // The next launch: the tab opens on the iPhone where it was.
-        let relaunched = NativeBrowserTabs(disk: .database(saved))
+        let relaunched = NativeBrowserTabs(defaults: saved)
         #expect(relaunched.isNative(tab: tab, macID: "mac-studio"))
         #expect(relaunched.model(tab: tab, macID: "mac-studio")?.url?.absoluteString == "https://example.org/later")
         #expect(!relaunched.isNative(tab: "t-other", macID: "mac-studio"), "per tab, not every tab")
 
         relaunched.drop(tab: tab, macID: "mac-studio")
-        #expect(!NativeBrowserTabs(disk: .database(saved)).isNative(tab: tab, macID: "mac-studio"))
+        #expect(!NativeBrowserTabs(defaults: saved).isNative(tab: tab, macID: "mac-studio"))
     }
 
     @Test(arguments: [

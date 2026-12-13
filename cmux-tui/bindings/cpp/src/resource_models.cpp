@@ -103,17 +103,6 @@ bool bool_value(const Json& value, std::string_view context) {
     return boolean.value();
 }
 
-std::optional<bool> optional_bool(
-    const Json::Object& object,
-    std::string_view name,
-    std::string_view context) {
-    const auto found = object.find(name);
-    if (found == object.end()) {
-        return std::nullopt;
-    }
-    return bool_value(found->second, context);
-}
-
 std::uint64_t uint_value(
     const Json& value,
     std::uint64_t maximum,
@@ -257,20 +246,6 @@ std::optional<std::uint64_t> optional_nullable_decimal(
         return std::nullopt;
     }
     return decimal_value(found->second, context);
-}
-
-std::optional<std::uint32_t> optional_nullable_uint32(
-    const Json::Object& object,
-    std::string_view name,
-    std::string_view context) {
-    const auto found = object.find(name);
-    if (found == object.end() || found->second.is_null()) {
-        return std::nullopt;
-    }
-    return static_cast<std::uint32_t>(uint_value(
-        found->second,
-        std::numeric_limits<std::uint32_t>::max(),
-        context));
 }
 
 template <typename Id>
@@ -923,18 +898,7 @@ SessionSnapshot parse_session(const Json& value) {
 WorkspaceSnapshot parse_workspace(const Json& value) {
     const auto& object = exact_object(
         value,
-        {
-            "id",
-            "session_id",
-            "name",
-            "index",
-            "focused",
-            "pinned",
-            "group_id",
-            "group_name",
-            "sidebar_position",
-            "extra",
-        },
+        {"id", "session_id", "name", "index", "focused", "extra"},
         {"id", "session_id", "name", "index", "focused"},
         "workspace snapshot");
     return {
@@ -952,12 +916,6 @@ WorkspaceSnapshot parse_workspace(const Json& value) {
         bool_value(
             field(object, "focused", "workspace"), "workspace focused"),
         extra_value(object, "workspace snapshot"),
-        optional_bool(object, "pinned", "workspace pinned"),
-        optional_nullable_string(object, "group_id", "workspace group_id"),
-        optional_nullable_string(
-            object, "group_name", "workspace group_name"),
-        optional_nullable_uint32(
-            object, "sidebar_position", "workspace sidebar_position"),
     };
 }
 

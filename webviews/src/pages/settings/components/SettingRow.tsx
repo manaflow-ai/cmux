@@ -1,12 +1,8 @@
-import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
+import { memo, useId, useRef, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
-import { labsGateOf, releaseGateOf } from "../labsGates";
-import { useReleaseFlag } from "../../../experiments/releaseFlags";
-import { Editor } from "../editors/Editor";
-import { editorFace } from "../editors/editorFaceKind";
-import { MenuFace, SwitchFace } from "../editors/EditorFace";
-import { useFaceWake, type WakeHandlers } from "../editors/useFaceWake";
+import { Editor, editorFace } from "../editors/Editor";
+import { MenuFace, SwitchFace, useFaceWake, type WakeHandlers } from "../editors/EditorFace";
 import { Switch } from "../editors/ToggleEditor";
 import { FONT_PREVIEWS } from "../fontPreviewModel";
 import { Icon } from "../icons";
@@ -17,8 +13,6 @@ import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
 import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
-import { CloudGitHubLoginRowBody } from "./CloudGitHubRows";
-import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, useLocalGitHubAccountName } from "./cloudGitHubSync";
 import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
@@ -56,7 +50,7 @@ const TEXT_FIELDS =
 
 /** One setting: title and its one short summary line on the left, its editor on the right. It
  * renders when its props or its own key's state change, never for another key's change. */
-const SettingRowBody = memo(function SettingRowBody({
+export const SettingRow = memo(function SettingRow({
   row,
   focused = false,
   filtered = false,
@@ -89,14 +83,8 @@ const SettingRowBody = memo(function SettingRowBody({
   const consent = asksConsent(row);
   const [asking, setAsking] = useState(false);
   const isEnglish = locale() === "en";
-  const localGitHubAccount = useLocalGitHubAccountName();
   const titleText = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
-  const baseSummaryText =
-    (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
-  const summaryText =
-    row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && isEnglish && localGitHubAccount
-      ? `Use @${localGitHubAccount} via this Mac while cmux is open.`
-      : baseSummaryText;
+  const summaryText = (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
   const frame = useRef<HTMLDivElement | null>(null);
   const lazy = useFaceWake(lazyEditor, frame);
   const face = lazy.live || consent ? null : editorFace(row);
@@ -148,7 +136,7 @@ const SettingRowBody = memo(function SettingRowBody({
             ) : face === "menu" ? (
               <MenuFace row={row} value={state.value} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
             ) : (
-              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} syncAppTheme={!searching} />
+              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
             )}
           </div>
         </ContextMenu>
@@ -164,24 +152,9 @@ const SettingRowBody = memo(function SettingRowBody({
           onCancel={() => setAsking(false)}
         />
       )}
-      {row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && <CloudGitHubLoginRowBody />}
       {FONT_PREVIEWS[row.key] && <FontPreview row={row} value={state.value} disabled={disabled} />}
     </RowFrame>
   );
-});
-
-/**
- * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts).
- */
-export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
-  const gate = labsGateOf(props.row.key);
-  const flag = useRowState(gate ?? props.row.key);
-  // A row behind a release flag (cmux Cloud's) is hidden the same way while the flag is off.
-  const release = releaseGateOf(props.row.key);
-  const released = useReleaseFlag(release ?? "cloudRelease");
-  if (gate && flag.value !== true) return null;
-  if (release && !released) return null;
-  return <SettingRowBody {...props} />;
 });
 
 /**
@@ -206,7 +179,7 @@ export function RowFrame({
   /** Outside the search filter: collapsed in place, inert and hidden from assistive technology. */
   filtered?: boolean;
   rowRef?: Ref<HTMLDivElement>;
-  /** A lazy editor's wake (editors/useFaceWake.ts): the row's events that draw its editor. */
+  /** A lazy editor's wake (EditorFace.tsx `useFaceWake`): the row's events that draw its editor. */
   wakeOn?: WakeHandlers;
   children: ReactNode;
   [data: `data-${string}`]: string | undefined;

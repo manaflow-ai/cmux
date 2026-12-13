@@ -15,9 +15,7 @@ export type RunMode = "persistent" | "sandboxed" | "cloud";
 /// The picker's Run as rows (EnvironmentPicker `runMode`).
 export type RunModeRows = {
   mode: RunMode;
-  /// `remember` false: a split's start from the chat it left (chatStartPick.ts), not the person's pick, so
-  /// the next new chat's place (lastNewChatPlace.ts) stays.
-  onMode(mode: RunMode, options?: { remember?: boolean }): void;
+  onMode(mode: RunMode): void;
   /// The new chat's Cloud environment (chatCloudEnvironment.ts), held per chat with its mode.
   environment?: CloudEnvironmentPick;
   /// The new chat's Cloud options (cloudOptions/chatCloudOptions.ts): team, size, snapshot, variables, MCP servers.

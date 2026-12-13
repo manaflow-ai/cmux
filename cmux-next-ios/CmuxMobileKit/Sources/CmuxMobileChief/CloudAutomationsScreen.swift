@@ -1,6 +1,5 @@
 #if os(iOS)
 import CmuxMobileDesign
-import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -21,7 +20,7 @@ public struct CloudAutomationsScreen: View {
         content
             .navigationTitle("Automations")
             .navigationBarTitleDisplayMode(.inline)
-            .cmuxRefreshable { await model.load() }
+            .refreshable { await model.load() }
             .task { await model.load() }
             .modifier(CloudAutomationAlerts(model: model, deleting: $deleting, showsFailure: !model.showsDetail))
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())

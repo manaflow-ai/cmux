@@ -365,8 +365,7 @@ export const gridScenes: GridScene[] = [
     ".acpmux-permission-card",
     ".acpmux-permission-request-icon",
     ".acpmux-permission-request-label",
-    // Unified C2: no scope line; the body is the ask's well.
-    ".acpmux-ask-well",
+    ".acpmux-permission-scope",
     ".acpmux-permission-buttons button:last-child",
   ),
   card(

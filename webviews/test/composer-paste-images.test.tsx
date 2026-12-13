@@ -50,14 +50,6 @@ beforeAll(() => {
     url: "https://cmux.test/",
   });
   const { window } = dom;
-  // jsdom lays nothing out and has no Range.getClientRects, which the composer's caret plugin
-  // (composer/inlineCaret.ts) reads on each editor update: `getClientRects is not a function` failed
-  // the paste and drop tests here. A range jsdom lays out has no boxes, so it gets none.
-  if (typeof window.Range.prototype.getClientRects !== "function") {
-    window.Range.prototype.getClientRects = function getClientRects() {
-      return Object.assign([], { item: () => null }) as unknown as DOMRectList;
-    };
-  }
   Object.assign(scope, {
     ResizeObserver: class {
       observe() {}
@@ -88,8 +80,8 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  const { DEFAULT_COMPOSER, setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
-  setComposerSettings(DEFAULT_COMPOSER);
+  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  setComposerSettings({ attachmentView: "strip" });
   await teardownDom(saved, { window: dom.window, scope });
 });
 

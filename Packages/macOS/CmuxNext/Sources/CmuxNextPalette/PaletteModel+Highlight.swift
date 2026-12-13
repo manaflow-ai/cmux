@@ -45,7 +45,6 @@ extension PaletteModel {
     /// The palette shows again on the page it hid on (a refused command's notice): a page whose
     /// reads the hide ended reads again. Its rows stay until the new ones come.
     public func didShowAgain() {
-        for state in stack { state.left = false }
         if current?.needsLoad == true { reload() }
     }
 
@@ -62,8 +61,7 @@ extension PaletteModel {
             state.answeredQuery = nil
             for contribution in page.contributedAnswers { contribution.close?() }
         }
-        guard page.onLeave != nil || page.onCancel != nil, !state.left else { return }
-        state.left = true
+        guard page.onLeave != nil || page.onCancel != nil else { return }
         if state.committed {
             state.committed = false
             return

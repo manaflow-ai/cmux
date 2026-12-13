@@ -28,12 +28,12 @@ extension DaemonConnection {
     /// `tab-split-keep-focus-v1` gets the plain move (the new pane takes focus).
     @discardableResult
     public func moveTabToSplit(_ surface: SurfaceID, pane: PaneID, edge: PaneEdge, ratio: Double? = nil, keepFocus: Bool = false,
-                               sizing: SplitSizingPolicy? = nil, transaction: ClientTransactionID? = nil) async throws -> TabMoveResult {
+                               transaction: ClientTransactionID? = nil) async throws -> TabMoveResult {
         if keepFocus, identity?.supports(DaemonCapability.tabSplitKeepFocus.rawValue) == true {
             return try await request(MoveTabToSplitKeepingFocusRequest(surface: surface, pane: pane, edge: edge, ratio: ratio,
-                                                                        sizing: identity?.supports(DaemonCapability.splitSizingPolicy.rawValue) == true ? sizing : nil, transaction: transaction))
+                                                                        transaction: transaction))
         }
-        return try await ExtraWire.sendNew(MoveTabToSplitRequest(surface: surface, pane: pane, edge: edge, ratio: ratio, transaction: transaction), sizing: sizing, on: self)
+        return try await requestNew(MoveTabToSplitRequest(surface: surface, pane: pane, edge: edge, ratio: ratio, transaction: transaction))
     }
 
     /// `keepFocus`: as for ``moveTabToSplit``; ignored by a daemon without `tab-split-keep-focus-v1`.

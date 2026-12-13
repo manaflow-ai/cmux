@@ -85,8 +85,7 @@ struct SpareSessionAdoptionTests {
         }
         var scripts: [String] = []
         spare.evaluateScript = { scripts.append($0) }
-        // A subagent's pane: the parent chat's tab, scrolled to the subagent's turn, carrying its pinned tone.
-        SubagentTabTitles.shared.name("sa-1", of: "s-chat", title: "Reviewer", tone: 3)
+        // A subagent's pane: the parent chat's tab, scrolled to the subagent's turn.
         tabs.revealTurn("subagent:sa-1", in: "tab_chat")
 
         let view = try #require(tabs.view(for: "tab_chat"))
@@ -100,7 +99,6 @@ struct SpareSessionAdoptionTests {
         let adopt = try #require(scripts.first { $0.contains("acpmux-session-adopt") }, "\(scripts)")
         #expect(adopt.contains("\"sessionId\":\"s-chat\""))
         #expect(adopt.contains("\"revealTurn\":\"subagent:sa-1\""))
-        #expect(adopt.contains("\"subagentTone\":3"))
         // Until it draws the chat: the pane's cover, and the page outside the window.
         #expect(!view.model.hasPainted, "the New Tab page's paint counted as the chat's")
         #expect(view.awaitsFirstPaint)

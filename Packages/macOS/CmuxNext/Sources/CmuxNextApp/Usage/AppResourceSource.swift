@@ -30,12 +30,12 @@ final class AppResourceSource: ResourceSampleSource {
     }
 
     /// A terminal whose numbers come from its daemon.
-    struct TerminalQuery {
+    private struct TerminalQuery {
         var tabID: String
         var surface: SurfaceID
     }
 
-    struct DaemonQuery {
+    private struct DaemonQuery {
         var host: String
         var connection: DaemonConnection?
         var supported: Bool
@@ -45,7 +45,8 @@ final class AppResourceSource: ResourceSampleSource {
     func sample(_ target: ResourceTarget) async -> ResourceSampleSet {
         let resolved = resolve(target)
         var tabs = resolved.tabs
-        var tabIndex: [String: Int] = [:]; tabIndex.reserveCapacity(tabs.count)
+        var tabIndex: [String: Int] = [:]
+        tabIndex.reserveCapacity(tabs.count)
         for (index, tab) in tabs.enumerated() { tabIndex[tab.tabID] = index }
         var localPIDs = Set<Int32>([getpid()])
         var shared: [SharedProcess] = []
@@ -73,7 +74,8 @@ final class AppResourceSource: ResourceSampleSource {
             }
             if !resolved.includesAppShare { shared.removeAll() }
         }
-        for tab in tabs where tab.kind != .terminal { localPIDs.formUnion(tab.processes.map(\.pid)) }; localPIDs.formUnion(shared.map(\.key.pid))
+        for tab in tabs where tab.kind != .terminal { localPIDs.formUnion(tab.processes.map(\.pid)) }
+        localPIDs.formUnion(shared.map(\.key.pid))
 
         var samples = await ProcessSample.sampleLocal(Array(localPIDs))
 
@@ -108,7 +110,7 @@ final class AppResourceSource: ResourceSampleSource {
 
     // MARK: Resolution (main actor)
 
-    struct Resolved {
+    private struct Resolved {
         var tabs: [TabResourceSources] = []
         var daemons: [DaemonQuery] = []
         var rendererClients: [String: [Int32]] = [:]
@@ -118,7 +120,7 @@ final class AppResourceSource: ResourceSampleSource {
         var includesAppShare = false
     }
 
-    func resolve(_ target: ResourceTarget) -> Resolved {
+    private func resolve(_ target: ResourceTarget) -> Resolved {
         var resolved = Resolved()
         let entries: [(TabModel, DaemonService)]
         switch target {
@@ -128,7 +130,6 @@ final class AppResourceSource: ResourceSampleSource {
             resolved.foreignRendererClients = services.cache.browsers.filter { $0.key != tab.id }.flatMap { _, entry -> [Int32] in
                 if case .chromiumRendererClients(let clients) = (entry.tab as? any BrowserProcessReporting)?.contentProcesses { clients } else { [] }
             }
-        case .pages(let keys): entries = keys.compactMap { key in services.locateTabOnAnyMachine(key).map { ($0.0, services.daemon(for: $0.1)) } }.filter { $0.0.kind != .pty }
         case .workspace(let id):
             guard let (workspace, daemon) = services.machines.workspace(id: id) else { return resolved }
             var seen = Set<String>()
@@ -180,10 +181,10 @@ final class AppResourceSource: ResourceSampleSource {
             case .conversation where tab.agentSession != nil:
                 // An agent chat's page (its acpmux agent runs apart); none while it hibernates.
                 let view = services.madeAgentTabs.flatMap { $0.views[$0.tabKey(of: tab)] }
-                let pid = view.flatMap { $0.webKitViewIfLoaded.flatMap(WebContentProcess.identifier(of:)) }
+                let pid = view.flatMap { WebContentProcess.identifier(of: $0.webView) }
                 resolved.tabs.append(TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: .webkit,
                                                         processes: pid.map { [ProcessKey(pid: $0)] } ?? [], available: pid != nil))
-                if let ref = tab.agentSession, let session = ref.session, target.measuresAgents { resolved.agents.append(.init(tabID: tab.id, session: session, host: ref.host)) }
+                if let ref = tab.agentSession, let session = ref.session { resolved.agents.append(.init(tabID: tab.id, session: session, host: ref.host)) }
             case .remoteTerminal, .conversation, .other:
                 // A remote reference or a conversation's processes run on its own session.
                 resolved.tabs.append(TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: .other,

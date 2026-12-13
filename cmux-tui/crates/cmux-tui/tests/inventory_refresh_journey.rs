@@ -176,9 +176,6 @@ impl AcpmuxOwner {
             sources: Some(Sources {
                 npm: format!("{}/npm", registry.url),
                 brew: format!("{}/brew", registry.url),
-                antigravity: format!("{}/antigravity", registry.url),
-                claude: format!("{}/claude", registry.url),
-                codex: format!("{}/codex", registry.url),
             }),
             ..Settings::default()
         });
@@ -255,7 +252,10 @@ async fn cmux_next_inventory_refresh_journey_registry_and_watch_stay_on_selected
     assert_eq!(after["data"]["harnesses"], refreshed["data"]["harnesses"]);
     assert_eq!(
         registry.asked.lock().unwrap().as_slice(),
-        ["GET /claude/latest HTTP/1.1", "GET /claude/latest HTTP/1.1",]
+        [
+            "GET /npm/@anthropic-ai%2Fclaude-code/latest HTTP/1.1",
+            "GET /npm/@anthropic-ai%2Fclaude-code/latest HTTP/1.1",
+        ]
     );
     for secret in ["private@example.test", "secret-token", "program", "path"] {
         assert!(!refreshed.to_string().contains(secret), "{refreshed}");

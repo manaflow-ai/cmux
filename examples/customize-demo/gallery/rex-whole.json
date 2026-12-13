@@ -5,7 +5,7 @@
   "created_ms": 0,
   "settings": {
     "appearance.themeFile": "rex-graphite",
-    "appearance.chromeStyle": "flat",
+    "appearance.chromeStyle": "panes",
     "appearance.borders": "default",
     "layout.paneSeparation": "borders",
     "layout.panePadding": 4,

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-sign-notarize-nightly",
-  "step": "Refuse a resumed build superseded by a published feed",
-  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly version numbers per track"
-}

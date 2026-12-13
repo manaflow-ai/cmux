@@ -1,8 +1,6 @@
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
-import { gatedPlaceModes } from "../autoCloudLab";
-import { useAutoCloudLab } from "../chatDisplay";
 import { useT, type Translate } from "../i18n";
 import type { PlaceMode, PlaceState } from "./placeModel";
 import { faceText, placeName } from "./placeText";
@@ -54,8 +52,7 @@ export function PlaceControl({
   onMode(mode: PlaceMode): void;
 }) {
   const t = useT();
-  // Keep the app's offered list as the source of truth. The legacy Labs argument is ignored by gatedPlaceModes.
-  const modes = gatedPlaceModes(place.modes?.length ? place.modes : MODES, useAutoCloudLab());
+  const modes = place.modes?.length ? place.modes : MODES;
   const moving = place.move?.state === "moving";
   const rule = t("placeAuto.rule");
   const here = t("place.runsAt", { place: placeName(place, t) });

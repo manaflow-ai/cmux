@@ -16,14 +16,6 @@
 //! time breakdown and the tools, on every record of a running turn: 142 KiB a turn on a desktop
 //! pair, idle or under duress (transport pair matrix, long cell, 2026-11-24).
 //!
-//! Shared, not copied: the held row is an `Arc`, and the row a patch makes whole goes to the hub
-//! as that `Arc` ([`HeldRows::session`]). Each patch was a deep copy of the 37-77 KB row on the
-//! link's read loop (`held.row.clone()`), whether or not the hub kept it (it folds a session's
-//! changes in a run to the last, `peers/changes.rs`, and the outbox supersedes queued ones); on
-//! On a loaded host that read loop was about a core of acpmux (2026-12-10). Now a patch
-//! copies the row only when the hub still holds the one before (`Arc::make_mut`), and the hub
-//! copies only a row it keeps.
-//!
 //! Bounded: at most [`MAX_ROWS`] chats' rows and [`MAX_BYTES`] of them (each counted as the
 //! frame that made it, and each patch's frame added), past which the ones heard longest ago are
 //! let go, as the peer lets go the ones it sent longest ago.
@@ -31,7 +23,6 @@
 use crate::rpc::method;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
 
 /// What the link asks for in `initialize` `_meta.acpmux.sessionChangedDelta`.
 pub(crate) const VERSION: u64 = crate::server::session_patch::VERSION;
@@ -47,7 +38,7 @@ struct Held {
     /// When it was last held whole or patched, in [`HeldRows::order`].
     stamp: u64,
     row_seq: u64,
-    row: Arc<Value>,
+    row: Value,
     bytes: usize,
 }
 
@@ -62,8 +53,6 @@ pub(crate) struct HeldRows {
     bytes: usize,
     /// The chats the link asked the peer to resend whole: asked once until it comes.
     resyncing: HashSet<String>,
-    /// The row the last notice read stands for, when it is held: [`HeldRows::session`] hands it on.
-    out: Option<Arc<Value>>,
 }
 
 /// What one notice is once read.
@@ -81,7 +70,6 @@ impl HeldRows {
     /// Reads one notice `m` with `p` (its params), `bytes` its frame's length. A patch that
     /// applies becomes the `session_changed` it stands for, in `p`.
     pub(crate) fn read(&mut self, m: &str, p: &mut Value, bytes: usize) -> Read {
-        self.out = None;
         if m == method::MUX_SESSION_CHANGED {
             self.whole(p, bytes);
             return Read::Pass;
@@ -98,17 +86,14 @@ impl HeldRows {
         let stamp = self.stamps + 1;
         let applied = match (self.rows.get_mut(&id), base, row_seq, patch) {
             (Some(held), Some(base), Some(row_seq), Some(patch)) if held.row_seq == base => {
-                // A copy only when the hub still holds the row before this one.
-                crate::server::session_patch::apply(Arc::make_mut(&mut held.row), &patch).then(
-                    || {
-                        held.row_seq = row_seq;
-                        held.bytes += bytes;
-                        // Patched is used: the peer lets the row it sent longest ago go
-                        // (`session_patch.rs` `SentRows`), so this side does too.
-                        held.stamp = stamp;
-                        Arc::clone(&held.row)
-                    },
-                )
+                crate::server::session_patch::apply(&mut held.row, &patch).then(|| {
+                    held.row_seq = row_seq;
+                    held.bytes += bytes;
+                    // Patched is used: the peer lets the row it sent longest ago go
+                    // (`session_patch.rs` `SentRows`), so this side does too.
+                    held.stamp = stamp;
+                    held.row.clone()
+                })
             }
             _ => None,
         };
@@ -122,42 +107,30 @@ impl HeldRows {
         self.bytes += bytes;
         if let Some(o) = p.as_object_mut() {
             o.remove("baseRowSeq");
+            o.insert("session".into(), row);
         }
-        self.out = Some(row);
         self.trim(&id);
         Read::Changed
     }
 
-    /// The row of the `session_changed` just read in `p`: the held one, shared, else `p`'s own
-    /// `session`, taken. Call it once per notice read, before the next.
-    pub(crate) fn session(&mut self, p: &mut Value) -> Arc<Value> {
-        self.out.take().unwrap_or_else(|| {
-            Arc::new(p.get_mut("session").map(Value::take).unwrap_or(Value::Null))
-        })
-    }
-
     /// A whole row: held when it has a `rowSeq` (the peer sends patches of it next).
-    fn whole(&mut self, p: &mut Value, bytes: usize) {
-        let Some(id) = p.get("sessionId").and_then(Value::as_str).map(str::to_owned) else {
-            return;
-        };
-        let id = id.as_str();
+    fn whole(&mut self, p: &Value, bytes: usize) {
+        let Some(id) = p.get("sessionId").and_then(Value::as_str) else { return };
         if p.get("kind").and_then(Value::as_str) == Some("purged") {
             self.let_go(id);
             self.resyncing.remove(id);
             return;
         }
-        let Some(row_seq) = p.get("rowSeq").and_then(Value::as_u64) else { return };
-        let Some(row) = p.get_mut("session").filter(|s| s.is_object()).map(Value::take) else {
+        let (Some(row_seq), Some(row)) =
+            (p.get("rowSeq").and_then(Value::as_u64), p.get("session").filter(|s| s.is_object()))
+        else {
             return;
         };
-        let row = Arc::new(row);
         self.let_go(id);
         self.resyncing.remove(id);
         self.stamps += 1;
         let stamp = self.stamps;
-        self.rows.insert(id.to_owned(), Held { stamp, row_seq, row: Arc::clone(&row), bytes });
-        self.out = Some(row);
+        self.rows.insert(id.to_owned(), Held { stamp, row_seq, row: row.clone(), bytes });
         self.order.push_back((id.to_owned(), stamp));
         self.bytes += bytes;
         self.trim(id);
@@ -191,7 +164,7 @@ impl HeldRows {
 
     #[cfg(test)]
     pub(crate) fn held(&self, id: &str) -> Option<(u64, &Value)> {
-        self.rows.get(id).map(|h| (h.row_seq, &*h.row))
+        self.rows.get(id).map(|h| (h.row_seq, &h.row))
     }
 
     #[cfg(test)]

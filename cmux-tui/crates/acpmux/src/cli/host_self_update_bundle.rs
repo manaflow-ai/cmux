@@ -106,8 +106,7 @@ pub(super) async fn tick(
         Ok(body) => body,
         Err(why) => return BundleOutcome::NotRead(why),
     };
-    let ratchet = home.join("pq-ratchet.json");
-    let bundle = match patch_bundle::verify_at(&body, keys, target, base, now, Some(&ratchet)) {
+    let bundle = match patch_bundle::verify(&body, keys, target, base, now) {
         Ok(bundle) => bundle,
         Err(why) => return BundleOutcome::Refused(why),
     };

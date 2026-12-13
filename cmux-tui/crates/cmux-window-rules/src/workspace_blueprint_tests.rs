@@ -74,6 +74,7 @@ fn without_browser_tabs_collapses_empty_panes_columns_and_screens() {
                 )),
                 column(Node::pane(vec![Tab::browser("https://c")])),
             ],
+            ..Default::default()
         },
         screen(vec![column(Node::pane(vec![Tab::browser("https://d")]))]),
     ]);
@@ -85,6 +86,7 @@ fn without_browser_tabs_collapses_empty_panes_columns_and_screens() {
         vec![Screen {
             name: Some("main".into()),
             columns: vec![column(Node::pane(vec![Tab::terminal(Some("/b"))]))],
+            ..Default::default()
         }]
     );
 
@@ -187,13 +189,13 @@ fn capture_screen_keeps_terminals_and_pages_but_not_remote_or_chat_tabs() {
     // Scrolling columns win over the screen's layout and keep their widths.
     let scrolling = SourceScreen {
         columns: vec![
-            SourceColumn { width: Some(0.5), layout: leaf("p") },
-            SourceColumn { width: Some(0.5), layout: Layout::Unknown },
+            SourceColumn { width: Some(0.5), layout: leaf("p"), ..Default::default() },
+            SourceColumn { width: Some(0.5), layout: Layout::Unknown, ..Default::default() },
         ],
         ..Default::default()
     };
     let mut scrolling = SourceScreen { panes: source.panes.clone(), ..scrolling };
-    scrolling.name = source.name;
+    scrolling.name = source.name.clone();
     let got = capture_screen(&scrolling).unwrap();
     assert_eq!(got.columns.len(), 1);
     assert_eq!(got.columns[0].width, Some(0.5));
@@ -240,6 +242,7 @@ fn plan_columns_screens_and_tabs_in_daemon_order() {
                     Node::pane(vec![Tab::terminal(Some("/b"))]),
                     Node::pane(vec![Tab::terminal(Some("/c"))]),
                 ),
+                ..Default::default()
             },
         ]),
         screen(vec![column(Node::pane(vec![Tab::terminal(Some("/d"))]))]),
@@ -362,7 +365,7 @@ fn built_split(id: Option<&str>, ratio: f64, a: Layout, b: Layout) -> Layout {
 }
 
 fn update(split: &str, ratio: f64) -> RatioUpdate {
-    RatioUpdate { split: split.into(), ratio }
+    RatioUpdate { split: split.into(), ratio, ..Default::default() }
 }
 
 #[test]

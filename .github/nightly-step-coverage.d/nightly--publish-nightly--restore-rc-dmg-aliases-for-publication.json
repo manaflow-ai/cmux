@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly",
-  "step": "Restore RC DMG aliases for publication",
-  "plumbing": true
-}

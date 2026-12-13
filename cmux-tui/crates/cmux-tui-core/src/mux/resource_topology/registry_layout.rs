@@ -256,9 +256,7 @@ pub(super) fn swap_layout_panes(
 pub(super) fn apply_layout_snapshot(screen: &mut Screen, layout: ScreenLayoutSnapshot) {
     let before = screen.layout_snapshot();
     overwrite_layout_snapshot(screen, layout);
-    if screen.layout_snapshot() != before {
-        screen.record_layout_change(before, Vec::new(), None);
-    }
+    screen.record_layout_change(before, Vec::new(), None);
 }
 
 pub(super) fn overwrite_layout_snapshot(screen: &mut Screen, layout: ScreenLayoutSnapshot) {

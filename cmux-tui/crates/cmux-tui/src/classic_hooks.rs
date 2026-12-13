@@ -19,26 +19,26 @@ use std::io::{IsTerminal, Read};
 /// picks between them (`resolve`).
 fn native_events(agent: &str, subcommand: &str) -> &'static [&'static str] {
     match (agent, subcommand) {
-        ("codex" | "grok" | "kimi" | "muse" | "kiro", "prompt-submit") => &["UserPromptSubmit"],
+        ("codex" | "grok" | "kimi" | "muse", "prompt-submit") => &["UserPromptSubmit"],
         ("gemini", "prompt-submit") => &["BeforeAgent"],
         ("antigravity", "prompt-submit") => &["PreInvocation"],
+        ("kiro", "prompt-submit") => &["userPromptSubmit"],
         ("cursor", "prompt-submit") => &["beforeSubmitPrompt"],
+        ("kiro", "session-start") => &["agentSpawn"],
         (
             "codex" | "grok" | "gemini" | "antigravity" | "copilot" | "codebuddy" | "factory"
-            | "qoder" | "kimi" | "muse" | "kiro",
+            | "qoder" | "kimi" | "muse",
             "session-start",
         ) => &["SessionStart"],
         ("gemini", "stop") => &["AfterAgent"],
-        ("cursor", "stop") => &["stop"],
+        ("kiro" | "cursor", "stop") => &["stop"],
         ("copilot" | "codebuddy" | "factory", "stop") => &["Stop", "Notification"],
-        ("codex" | "grok" | "antigravity" | "qoder" | "kimi" | "muse" | "kiro", "stop") => {
-            &["Stop"]
-        }
+        ("codex" | "grok" | "antigravity" | "qoder" | "kimi" | "muse", "stop") => &["Stop"],
         ("kimi" | "muse", "notification") => &["Notification", "StopFailure"],
         ("grok" | "antigravity", "notification") => &["Notification"],
         (
             "grok" | "gemini" | "antigravity" | "copilot" | "codebuddy" | "factory" | "qoder"
-            | "kimi" | "muse" | "kiro",
+            | "kimi" | "muse",
             "session-end",
         ) => &["SessionEnd"],
         ("cursor", "agent-response") => &["afterAgentResponse"],

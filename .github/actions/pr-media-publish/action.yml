@@ -42,7 +42,8 @@ runs:
       run: |
         set -euo pipefail
         if ! command -v tesseract >/dev/null || ! command -v ffmpeg >/dev/null; then
-          bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng ffmpeg >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng ffmpeg >/dev/null
         fi
         echo "ocr=$GITHUB_WORKSPACE/scripts/ci/pr_media_ocr_tesseract.py" >> "$GITHUB_OUTPUT"
 

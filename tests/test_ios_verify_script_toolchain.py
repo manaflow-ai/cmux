@@ -60,7 +60,8 @@ class ScriptToolchain(unittest.TestCase):
 
     def test_every_flows_cargo_script_resolves_a_pin(self):
         """Detector: each cargo --manifest-path script flows.json lists finds its crate's pin in this repo."""
-        flows = ios_verify.select_flows.load_manifest()
+        import json
+        flows = json.loads((REPO / "cmux-next-ios" / "FlowSuite" / "flows.json").read_text())
         scripts = []
 
         def walk(o):

@@ -105,7 +105,7 @@ pub(super) async fn send_to_tag(
                     println!(
                         "{}\tqueued ({} send --status {})",
                         g("name"),
-                        crate::program_name::program(),
+                        crate::cli::entry::program(),
                         g("deliveryId")
                     )
                 }

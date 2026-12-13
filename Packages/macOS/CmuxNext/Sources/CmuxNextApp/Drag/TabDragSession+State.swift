@@ -67,8 +67,6 @@ extension TabDragSession {
         var presentation: Presentation = .none
         var monitor: Any?
         var link: FrameClient?
-        /// The trackpad tick each time the drop moves to a new slot (`TabDragHapticSlot`).
-        var haptics = DragReorderHaptics<TabDragHapticSlot>(pattern: TabDragHapticSlot.pattern)
         /// Every surface that answered during this drag, told once at the end.
         var touched: [ObjectIdentifier: any TabDropTargetProviding] = [:]
         var adapters: [ObjectIdentifier: (sidebar: SidebarTabDropTarget, layout: LayoutTabDropTarget)] = [:]

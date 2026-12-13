@@ -100,10 +100,8 @@ import UIKit
         }
         rig.list.scrollToTop(animated: false)
         // Each landing that does not hold tries again on a later pass of the run loop.
-        var deadline = AwakeDeadline(.seconds(60))
-        while control.jumpingToTop, deadline.hasTimeLeft() {
-            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the landing's next pass
-        }
+        let deadline = Date().addingTimeInterval(5)
+        while control.jumpingToTop, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
         let stillJumping = control.jumpingToTop
         push.invalidate()
         #expect(!stillJumping, "the jump still tried to land after \(pushes) pushes off the top")
@@ -128,10 +126,8 @@ import UIKit
             }
         }
         rig.list.scrollToTop(animated: false)
-        var deadline = AwakeDeadline(.seconds(60))
-        while control.jumpingToTop, deadline.hasTimeLeft() {
-            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the landing's next check
-        }
+        let deadline = Date().addingTimeInterval(2)
+        while control.jumpingToTop, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
         let stillJumping = control.jumpingToTop
         push.invalidate()
         #expect(!stillJumping, "the jump stayed armed under the resting finger")
@@ -159,10 +155,8 @@ import UIKit
         rig.list.scrollToTop(animated: true)
         rig.items = (3..<5).map { FeedJumpLandingTests.item("new\($0)", ago: -Double($0 + 1)) } + rig.items
         await rig.show()
-        var deadline = AwakeDeadline(.seconds(60))
-        while rig.list.control.jumpingToTop, deadline.hasTimeLeft() {
-            try? await Task.sleep(for: .milliseconds(16)) // test: one display frame for the jump to move on
-        }
+        let deadline = Date().addingTimeInterval(10)
+        while rig.list.control.jumpingToTop, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
         await rig.show()
         #expect(!rig.list.control.jumpingToTop, "the jump never landed")
         #expect(abs(rig.below) <= 0.5, "the jump ended \(Int(rig.below)) pt below the top")

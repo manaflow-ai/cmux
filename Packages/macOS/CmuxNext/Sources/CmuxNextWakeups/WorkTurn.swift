@@ -77,12 +77,12 @@ public final class WorkLine<Result: Sendable> {
     /// the end of `mayReturn`, or the limit.
     public func waitForTarget(after earlier: Task<Result, Never>?, listed: @escaping @MainActor @Sendable () -> Bool, mayReturn: @escaping @MainActor @Sendable () -> Bool, limit: Duration, owner: String) async -> Bool {
         let end = ContinuousClock.now + limit
-        if !listed() { await ObservationDeadline(owner: owner).until(listed, limit: limit, honorsTaskCancellation: false) }
+        if !listed() { await ObservationDeadline(owner: owner).until(listed, limit: limit) }
         let found = listed()
         _ = await earlier?.value // its own wait, then its work
         while found, !listed(), mayReturn(), ContinuousClock.now < end {
             targetsHiddenAtTheirTurn += 1
-            await ObservationDeadline(owner: owner).until({ listed() || !mayReturn() }, limit: end - .now, honorsTaskCancellation: false)
+            await ObservationDeadline(owner: owner).until({ listed() || !mayReturn() }, limit: end - .now)
         }
         return found
     }

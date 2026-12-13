@@ -1,5 +1,7 @@
 // l10n-allow-file: test fixtures.
-// Attachment View (`agentPane.attachmentView`) lives in Settings > Chats, not in sent-prompt right-click.
+// A sent prompt's right-click offers Attachments Inline / Attachments at Top over
+// `agentPane.attachmentView` (Leo, 2026-11-27: "it should be toggleable one or the other"): the
+// report says which one is in use, only for a prompt that carries attachments.
 import { afterEach, expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "../model";
 import { setComposerSettings } from "../composerSettings";
@@ -23,14 +25,14 @@ const rows = [
 ];
 const snapshot = { canFork: false, isWorking: false, connection: "connected", rows } as unknown as AcpmuxSnapshot;
 
-afterEach(() => setComposerSettings({ attachmentView: "inline" }));
+afterEach(() => setComposerSettings({ attachmentView: "strip" }));
 
-test("sent prompts do not report attachmentView for right-click menus", () => {
+test("a prompt with attachments reports the view in use", () => {
   setComposerSettings({ attachmentView: "strip" });
-  expect(messageMenuTarget(snapshot, "u1")?.attachmentView).toBeUndefined();
-  expect(messageMenuTarget(snapshot, "u3")?.attachmentView).toBeUndefined();
+  expect(messageMenuTarget(snapshot, "u1")?.attachmentView).toBe("strip");
+  expect(messageMenuTarget(snapshot, "u3")?.attachmentView).toBe("strip");
   setComposerSettings({ attachmentView: "inline" });
-  expect(messageMenuTarget(snapshot, "u1")?.attachmentView).toBeUndefined();
+  expect(messageMenuTarget(snapshot, "u1")?.attachmentView).toBe("inline");
 });
 
 test("a prompt without attachments and a reply report no view", () => {

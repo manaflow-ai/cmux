@@ -16,6 +16,5 @@ NEEDLES = (
 
 text = (Path(sys.argv[1]) / HOOK).read_text(encoding="utf-8")
 missing = [why for needle, why in NEEDLES if needle not in text]
-if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
-    if missing:
-        sys.exit("FAIL: " + "; ".join(missing))
+if missing:
+    sys.exit("FAIL: " + "; ".join(missing))

@@ -21,7 +21,7 @@ struct PanesScreen: View {
         content
             .navigationTitle("Panes")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationBarOwned(.visible)
+            .toolbar(.visible, for: .navigationBar)
             .toolbar { toolbar }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .overlay(alignment: .bottom) { toast }
@@ -326,7 +326,7 @@ struct PanesScreen: View {
                 }
             } else if let text = source.toastText {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    ToastSymbolImage(source.toastSymbol)
+                    Image(systemName: "exclamationmark.circle")
                     Text(text).fixedSize(horizontal: false, vertical: true)
                 }
                 .onTapGesture { source.clearNotice() }

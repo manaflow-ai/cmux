@@ -28,6 +28,8 @@ MAP = ROOT / "docs/benches/coverage-map.md"
 # workspaces) went through the first three. Adding a risky area means adding it here and in the map.
 REQUIRED_RISKY = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeRules.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefMascotPicks.swift",
     "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar",
     "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/SidebarMapping+Face.swift",
     "cmux-tui/crates/cmux-home-rules",

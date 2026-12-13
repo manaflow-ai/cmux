@@ -1,4 +1,0 @@
-title: Queued messages appear in the chat transcript
-category: fixed
-
-Read pending prompts and their annotations in send order. Edit, delete, or send a queued prompt from its transcript entry.

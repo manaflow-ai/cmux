@@ -125,12 +125,7 @@ impl AgentEnv {
 fn protected(name: &str) -> bool {
     name.starts_with("ACPMUX_")
         || crate::person_tokens::CALLER_ENV_KEYS.contains(&name)
-        || matches!(
-            name,
-            crate::agent_tools::AGENT_SESSION_ENV
-                | crate::agent_tools::AGENT_SESSION_ID_ENV
-                | crate::agent_tools::AGENT_HARNESS_ENV
-        )
+        || name == crate::agent_tools::AGENT_SESSION_ENV
 }
 
 /// The exclude entries a marker value holds.

@@ -1,6 +1,4 @@
-#if os(iOS)
 import CmuxMobileFeed
-#endif
 import CmuxMobileModel
 import Foundation
 import Testing

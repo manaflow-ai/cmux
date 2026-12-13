@@ -587,11 +587,7 @@ impl Hub {
             })?;
             // A stale or contested registration this one replaces no longer holds
             // (`bridge.rs` `note_unreached`).
-            // Nor is it view only any more (`desktop_bridge.rs`): its own token reaches it.
-            let unreachable = [
-                super::bridge::UNREACHABLE_TAG.to_owned(),
-                crate::claude_peers::SEND_TAG.to_owned(),
-            ];
+            let unreachable = [super::bridge::UNREACHABLE_TAG.to_owned()];
             self.set_tags(&session, tags.as_object(), &unreachable, None);
             // Its row reads disconnected once this process exits (`app_exit.rs`).
             self.follow_app(&session, pid);

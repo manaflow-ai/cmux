@@ -30,11 +30,6 @@ public final class RegistryControlBridge: ControlActionExecutor {
     /// two chains republishing every change.
     private var epoch = 0
     private var isObserving = false
-    /// The armed trackings: the catalog's structure, the context mask, each action's reason (by index). Each ends when
-    /// replaced or on ``detach()``.
-    private var structureTracking: CancellableTracking.Held?
-    private var contextTracking: CancellableTracking.Held?
-    private var reasonTrackings: [Int: CancellableTracking.Held] = [:]
     /// The last built catalog; nil until the first attach.
     private var built: BuiltCatalog?
     private var structureIsStale = true
@@ -80,9 +75,6 @@ public final class RegistryControlBridge: ControlActionExecutor {
         router = nil
         isObserving = false
         epoch += 1
-        // Nothing is observed while detached: end the armed trackings (left armed, each stayed in the registry's
-        // registrars and the app state the reasons read, and an attach armed another set beside them).
-        (structureTracking, contextTracking, reasonTrackings) = (nil, nil, [:])
     }
 
     /// Brings the cache up to date and publishes it when it changed (or
@@ -115,7 +107,6 @@ public final class RegistryControlBridge: ControlActionExecutor {
             reasonsGeneration &+= 1
             _ = firedReasons.take(generation: reasonsGeneration)
             reasonReads += 1
-            reasonTrackings = [:]
             let reasons = ids.enumerated().map { readObservingReason(at: $0.offset, id: $0.element) }
             if built?.apply(reasons: reasons) == true { changed = true }
         } else if let ids = built?.ids {
@@ -146,7 +137,7 @@ public final class RegistryControlBridge: ControlActionExecutor {
         structureArming += 1
         structureBuilds += 1
         let (epoch, arming) = (epoch, structureArming)
-        let (catalog, tracking) = CancellableTracking.track {
+        return withObservationTracking {
             BuiltCatalog(registry: registry)
         } onChange: { [weak self] in
             // onChange runs before the new value is stored; refresh after.
@@ -157,8 +148,6 @@ public final class RegistryControlBridge: ControlActionExecutor {
                 self.scheduleRefresh()
             }
         }
-        structureTracking = tracking.held
-        return catalog
     }
 
     /// Reads one action's unavailable reason under its own observation.
@@ -170,7 +159,7 @@ public final class RegistryControlBridge: ControlActionExecutor {
     private func readObservingReason(at index: Int, id: ActionID) -> String? {
         reasonEntryReads += 1
         let (fired, generation) = (firedReasons, reasonsGeneration)
-        let (reason, tracking) = CancellableTracking.track {
+        return withObservationTracking {
             _ = registry.descriptors
             _ = registry.actions
             return registry.unavailableReason(for: id)
@@ -180,14 +169,11 @@ public final class RegistryControlBridge: ControlActionExecutor {
             // task-owner: one coalesced reason refresh; does nothing once detached or after a newer full read (state-audit R1)
             Task { @MainActor in self?.scheduleRefresh() }
         }
-        // The index's previous tracking (fired, or left by a full read) ends here.
-        reasonTrackings[index] = tracking.held
-        return reason
     }
 
     private func observeContext(epoch: Int) {
         guard isObserving, epoch == self.epoch else { return }
-        contextTracking = CancellableTracking.track {
+        withObservationTracking {
             _ = registry.context
         } onChange: { [weak self] in
             // task-owner: observation re-arm; ends when its epoch is not current (state-audit R1)
@@ -196,7 +182,7 @@ public final class RegistryControlBridge: ControlActionExecutor {
                 self.router?.updateContextMask(self.registry.context.rawValue)
                 self.observeContext(epoch: epoch)
             }
-        }.registration.held
+        }
     }
 
     // MARK: - Executor

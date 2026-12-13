@@ -20,8 +20,9 @@ extension InputJournal {
                 record.event = "opened"
                 record.link = Self.linkID(ref.link)
                 record.attempt = attempt
-            case .openFailed, .openRefused:
-                (record.event, record.attempt) = (event.openEnd?.name ?? "", event.openEnd?.attempt)
+            case .openFailed(let attempt):
+                record.event = "openFailed"
+                record.attempt = attempt
             case .replayDelivered(let ref):
                 record.event = "replay"
                 record.link = Self.linkID(ref.link)

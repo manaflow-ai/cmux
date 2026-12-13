@@ -157,9 +157,12 @@ pub(super) fn start(
                 }
                 note = harnesses.recv() => {
                     match note {
-                        // A hidden page hears it when it shows (`hidden_list.rs`).
                         Ok(note) if conn.watch_all.load(Ordering::SeqCst) => {
-                            conn.watch_note_or_owe(note);
+                            if conn.is_list_hidden() {
+                                conn.rows_left_out.fetch_add(1, Ordering::SeqCst);
+                            } else {
+                                harness_admin::watch_note(&conn, note);
+                            }
                         }
                         // Lagged: a newer change follows with the full list.
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}

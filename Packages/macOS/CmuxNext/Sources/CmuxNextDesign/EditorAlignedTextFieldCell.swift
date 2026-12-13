@@ -60,10 +60,6 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
     /// at every width change of its bar, each divider or window resize step.
     private var laidOut: (text: NSAttributedString, padding: CGFloat, mode: NSLineBreakMode, width: CGFloat)?
 
-    static func shouldDrawPlaceholder(for editor: NSTextView) -> Bool {
-        editor.string.isEmpty && !editor.hasMarkedText()
-    }
-
     public override init(textCell string: String) {
         super.init(textCell: string)
         configureRestLayout()
@@ -84,10 +80,9 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
     open override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         let editor = (controlView as? NSTextField)?.currentEditor() as? NSTextView
         if let editor {
-            // The editor draws typed or marked text; the cell draws the placeholder only when
-            // the editor has neither.
+            // The editor draws typed text; the cell draws the placeholder under an empty editor.
             super.drawInterior(withFrame: cellFrame, in: controlView)
-            if Self.shouldDrawPlaceholder(for: editor), let drawnPlaceholder, drawnPlaceholder.length > 0 {
+            if editor.string.isEmpty, let drawnPlaceholder, drawnPlaceholder.length > 0 {
                 drawLine(drawnPlaceholder, at: editor.convert(editor.textContainerOrigin, to: controlView),
                          in: textBox(cellFrame, of: controlView), padding: editor.textContainer?.lineFragmentPadding)
             }

@@ -1,4 +1,3 @@
-#if os(iOS)
 import CmuxConversationCore
 import Foundation
 import Testing
@@ -131,4 +130,3 @@ import Testing
         #expect(!open.canRetryConnecting)
     }
 }
-#endif

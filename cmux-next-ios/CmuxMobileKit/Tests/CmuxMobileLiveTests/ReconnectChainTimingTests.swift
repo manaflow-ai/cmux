@@ -530,9 +530,7 @@ private final class ChainDialer: MacLinkDialer, @unchecked Sendable {
                 mac.lockstep.hold()
                 live.background()
                 marks.mark("resume")
-                // An unknown time away: the redial path this bench measures (a known short one
-                // keeps the link, LinkMachine.shortSuspend).
-                live.foreground(after: nil)
+                live.foreground()
                 // Main-actor marks: each counts once its old state was seen gone.
                 var sawUnpaired = false
                 var sawNotReady = false

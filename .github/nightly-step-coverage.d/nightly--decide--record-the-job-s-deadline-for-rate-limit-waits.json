@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "decide",
-  "step": "Record the job's deadline for rate-limit waits",
-  "plumbing": true
-}

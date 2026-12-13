@@ -4,7 +4,6 @@
 //
 //   CMUX_REACT_COMPILER=babel  babel-plugin-react-compiler (default; the committed bundles)
 //   CMUX_REACT_COMPILER=oxc    Oxc's native port (oxc-transform-react), experimental upstream
-//   CMUX_REACT_COMPILER=off    dev-only: native Oxc JSX + React Fast Refresh without React Compiler
 //
 // Both target React 19 (react/compiler-runtime).
 import crypto from "node:crypto";
@@ -30,16 +29,15 @@ export function viteCacheExclude(cacheDir = viteCacheDir) {
   return [new RegExp(`^${escapeRegExp(root)}[/\\\\]`)];
 }
 
-/** @returns {"babel" | "oxc" | "off"} */
+/** @returns {"babel" | "oxc"} */
 export function reactCompilerMode(value = process.env.CMUX_REACT_COMPILER) {
   if (value === undefined || value === "" || value === "babel") return "babel";
-  if (value === "oxc" || value === "off") return value;
-  throw new Error(`CMUX_REACT_COMPILER must be "babel", "oxc", or "off", got ${JSON.stringify(value)}`);
+  if (value === "oxc") return "oxc";
+  throw new Error(`CMUX_REACT_COMPILER must be "babel" or "oxc", got ${JSON.stringify(value)}`);
 }
 
 /** `@vitejs/plugin-react` with the React Compiler from `reactCompilerMode()`. */
 export function reactWithCompiler(mode = reactCompilerMode()) {
-  if (mode === "off") return [react()];
   if (mode === "oxc") return [react({ compiler: { target: REACT_COMPILER_TARGET } })];
   return [
     react(),

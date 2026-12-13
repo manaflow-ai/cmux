@@ -215,23 +215,12 @@ final class ConversationDetailsViewController: UIViewController, UIScrollViewDel
         pages.contentSize = CGSize(width: bounds.width * CGFloat(count), height: bounds.height)
         infoPage.table.frame = bounds
         backgroundsPage?.scroll.frame = bounds.offsetBy(dx: bounds.width, dy: 0)
-        // Each side its own margin: a Duo's vertical system bar is a safe-area
-        // inset on one side, which that side's layout margin includes.
-        let margins = ConversationSideInsets(
-            left: ConversationHeaderGeometry.sideMargin(layoutMargin: view.layoutMargins.left),
-            right: ConversationHeaderGeometry.sideMargin(layoutMargin: view.layoutMargins.right)
-        )
+        let margin = ConversationHeaderGeometry.sideMargin(layoutMargin: view.layoutMargins.left)
         let rest = headerLayout(offset: 0)
-        infoPage.setSideMargins(margins)
+        infoPage.setSideMargin(margin)
         infoPage.setHeaderHeight(rest.height, bottomInset: view.safeAreaInsets.bottom)
-        backgroundsPage?.setHeaderHeight(rest.height, bottomInset: view.safeAreaInsets.bottom, sides: sideSafeInsets)
+        backgroundsPage?.setHeaderHeight(rest.height, bottomInset: view.safeAreaInsets.bottom)
         layoutHeader()
-    }
-
-    /// The view's own side safe-area insets, read at layout (0 on a regular
-    /// iPhone in portrait).
-    private var sideSafeInsets: ConversationSideInsets {
-        ConversationSideInsets(left: view.safeAreaInsets.left, right: view.safeAreaInsets.right)
     }
 
     private var safeTop: CGFloat { navigationController?.view.safeAreaInsets.top ?? view.safeAreaInsets.top }
@@ -254,13 +243,11 @@ final class ConversationDetailsViewController: UIViewController, UIScrollViewDel
     /// wraps and the quick actions grow with Dynamic Type.
     private func headerLayout(offset: CGFloat) -> ConversationDetailsHeaderLayout {
         let width = view.bounds.width
-        let sides = sideSafeInsets
         return ConversationDetailsHeaderGeometry.layout(
             width: width, safeTop: safeTop, offset: offset, showsTabs: tabBar != nil, isGroup: isGroup,
-            titleHeight: header.titleHeight(width: width - sides.left - sides.right),
+            titleHeight: header.titleHeight(width: width),
             quickActionSize: ConversationDetailsHeaderView.quickActionSize(for: traitCollection),
-            tabBarHeight: tabBar?.barHeight ?? ConversationDetailsHeaderGeometry.tabBarHeight,
-            sides: sides
+            tabBarHeight: tabBar?.barHeight ?? ConversationDetailsHeaderGeometry.tabBarHeight
         )
     }
 
@@ -269,10 +256,8 @@ final class ConversationDetailsViewController: UIViewController, UIScrollViewDel
         guard bounds.width > 0 else { return }
         let layout = headerLayout(offset: currentOffset)
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: tabBar == nil ? layout.height : layout.tabBar.maxY)
-        header.sides = sideSafeInsets
         header.apply(layout)
         if let tabBar {
-            tabBar.sides = sideSafeInsets
             // The bar reaches down to where the content starts: the scroll
             // edge pocket ends there, as Messages' header container does.
             tabBar.frame = CGRect(x: layout.tabBar.minX, y: layout.tabBar.minY, width: layout.tabBar.width, height: layout.tabBar.height + ConversationDetailsHeaderGeometry.sectionGap)
@@ -452,9 +437,6 @@ final class ConversationDetailsHeaderView: UIView {
     }
 
     private var lastLayout: ConversationDetailsHeaderLayout?
-    /// The details view's side safe-area insets, set at each layout pass: the
-    /// title centres on (and wraps within) the safe band, as the rest does.
-    var sides: ConversationSideInsets = .zero
 
     func apply(_ layout: ConversationDetailsHeaderLayout) {
         lastLayout = layout
@@ -468,9 +450,8 @@ final class ConversationDetailsHeaderView: UIView {
             for (avatar, slot) in zip(avatars, ConversationHeaderGeometry.groupClusterSlots(in: square)) { avatar.frame = slot }
         }
         titleLabel.transform = .identity
-        let band = bounds.width - sides.left - sides.right
-        titleLabel.bounds = CGRect(x: 0, y: 0, width: Self.titleWidth(in: band), height: titleHeight(width: band))
-        titleLabel.center = CGPoint(x: bounds.minX + sides.midX(width: bounds.width), y: layout.titleTop)
+        titleLabel.bounds = CGRect(x: 0, y: 0, width: Self.titleWidth(in: bounds.width), height: titleHeight(width: bounds.width))
+        titleLabel.center = CGPoint(x: bounds.midX, y: layout.titleTop)
         titleLabel.transform = CGAffineTransform(scaleX: layout.titleScale, y: layout.titleScale)
         actions.frame = layout.quickActions
         for button in actionButtons { button.layer.cornerRadius = layout.quickActions.height / 2 }
@@ -490,9 +471,6 @@ final class ConversationDetailsHeaderView: UIView {
 /// shows each title half in each style.
 final class ConversationDetailsTabBar: UIView {
     private let titles: [String]
-    /// The details view's side safe-area insets: the bar spans the full width
-    /// (its scroll edge pocket too), the tabs centre on the safe band.
-    var sides: ConversationSideInsets = .zero { didSet { if sides != oldValue { setNeedsLayout() } } }
     private var plainLabels: [UILabel] = []
     private var boldLabels: [UILabel] = []
     private let plainLayer = UIView()
@@ -581,7 +559,7 @@ final class ConversationDetailsTabBar: UIView {
         let widths = titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width + 2 * Self.padding }
         // Centered; at the largest sizes the two tabs fill the width and
         // start at its edge rather than past it.
-        var x = sides.left + max(0, (bounds.width - sides.left - sides.right - widths.reduce(0, +)) / 2)
+        var x = max(0, (bounds.width - widths.reduce(0, +)) / 2)
         let y: CGFloat = 0
         return widths.map { width in
             defer { x += width }

@@ -13,7 +13,6 @@ export default componentEntry<OnboardingGalleryProps>({
     "pages/onboarding/Onboarding.tsx",
     "pages/onboarding/AgentsStep.tsx",
     "pages/onboarding/ImportStep.tsx",
-    "pages/onboarding/BrowserImportView.tsx",
     "pages/onboarding/ComputerUseStep.tsx",
     "pages/onboarding/MakeItYoursStep.tsx",
     "pages/onboarding/galleryFixture.tsx",
@@ -31,7 +30,6 @@ export default componentEntry<OnboardingGalleryProps>({
     await import("../../ui/ui.css");
     await import("../shared/pageBase.css");
     await import("./styles.css");
-    await import("./browserImport.css");
     // The intro walk's arms only: the shipped page never loads this sheet.
     await import("./walkArms.css");
   },

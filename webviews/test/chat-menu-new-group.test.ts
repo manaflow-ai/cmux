@@ -64,13 +64,19 @@ test("Fork's earlier turns leave out only the latest turn, even when it began wi
   expect(earlier[0]).toEqual({ seq: 21, text: "Prompt 10" });
 });
 
-test("Copy omits Copy Session ID from the pointer menu (it stays in ⌘K)", () => {
+test("Copy lists the session id last, and only for a chat that has one", () => {
   const rows = [{ kind: "assistant", text: "Done." }] as unknown as AcpmuxRow[];
-  const row = copyRow({ link: undefined, rows, sessionId: "sess-1" }, () => {});
-  const keys = (row && "children" in row ? (row.children ?? []) : []).map((child) =>
+  const copied: string[] = [];
+  const row = copyRow({ link: undefined, rows, sessionId: "sess-1" }, (text) => copied.push(text));
+  const children = row && "children" in row ? (row.children ?? []) : [];
+  const last = children.at(-1);
+  expect(last && "key" in last ? last.key : undefined).toBe("copySessionId");
+  if (last && "onSelect" in last) last.onSelect?.();
+  expect(copied).toEqual(["sess-1"]);
+  const without = copyRow({ link: undefined, rows }, () => {});
+  const keys = (without && "children" in without ? (without.children ?? []) : []).map((child) =>
     "key" in child ? child.key : undefined,
   );
-  expect(keys).toEqual(["copyResponse", "copyMarkdown"]);
   expect(keys).not.toContain("copySessionId");
 });
 

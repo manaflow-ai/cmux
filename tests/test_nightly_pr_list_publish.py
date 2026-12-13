@@ -21,13 +21,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
-from nightly_workflow_text import nightly_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-# Read with its moved step scripts put back inline: "Fetch the published span" runs
-# scripts/ci/nightly-steps/inline-33-fetch-the-published-span.sh.
-JOBS = workflow_jobs.jobs(nightly_text())
+JOBS = workflow_jobs.jobs(WORKFLOW)
 
 
 def step(job: str, name: str) -> dict:
@@ -89,7 +86,7 @@ exit 2
                 path.chmod(path.stat().st_mode | stat.S_IEXEC)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp),
                    "GITHUB_REPOSITORY": "o/r", "GITHUB_REF_NAME": "nightly-next"}
-            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             calls = log.read_text().splitlines() if log.exists() else []
             return result.returncode, calls
 

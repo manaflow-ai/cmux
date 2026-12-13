@@ -21,8 +21,6 @@ export type FrameGuardOptions = {
   /// The scroller, or null once it is gone.
   node: () => Element | null;
   idleMs: number;
-  /// Whether the guard reads on though the offset stood still `idleMs` (asked at each of its frames).
-  keep?: () => boolean;
   now?: () => number;
   requestFrame?: (callback: () => void) => number;
   cancelFrame?: (handle: number) => void;
@@ -97,8 +95,7 @@ export class FrameGuard {
     if (this.stopped || !this.options.node()) return;
     this.options.frame?.();
     this.watch();
-    if (this.now() - this.movedAt < this.options.idleMs || this.options.keep?.())
-      this.handle = this.requestFrame(this.tick);
+    if (this.now() - this.movedAt < this.options.idleMs) this.handle = this.requestFrame(this.tick);
   };
 
   private watch() {

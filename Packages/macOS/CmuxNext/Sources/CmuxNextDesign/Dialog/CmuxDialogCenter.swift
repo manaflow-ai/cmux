@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextCompat
 public import CmuxNextDesignTokens
 import os
 
@@ -83,7 +82,7 @@ public final class CmuxDialogCenter {
             }
         }
         entries[id] = entry
-        note(entry.spec, "\(id) opened in \(Self.kindName(entry.scope.kind)) window=\(scope.window?.windowNumber ?? -1) frame=\(scope.window?.frame ?? .zero)")
+        Self.note(entry.spec, "\(id) opened in \(Self.kindName(entry.scope.kind)) window=\(scope.window?.windowNumber ?? -1) frame=\(scope.window?.frame ?? .zero)")
         if queue.enqueue(id, in: key) { show(id) }
         if let record = record(id) { emit(.opened(record)) }
         return id
@@ -150,7 +149,7 @@ public final class CmuxDialogCenter {
               let id = dialogBlockingKeys(in: host, focusedArea: focusedArea), let dialog = entries[id]?.dialog else { return false }
         if let view = dialog.view, let responder = keyWindow.firstResponder as? NSView,
            responder === view || responder.isDescendant(of: view) { return false }
-        dialog.handle(event)
+        if let key = CmuxDialogPresentation.key(event) { dialog.handle(key, modifiers: CmuxDialogPresentation.modifiers(event)) }
         return true
     }
 
@@ -159,7 +158,7 @@ public final class CmuxDialogCenter {
     @discardableResult
     public func dismiss(_ id: Int, file: StaticString = #fileID, line: UInt = #line) -> Bool {
         guard let entry = entries[id] else { return false }
-        note(entry.spec, "\(id) dismissed at \(file):\(line)")
+        Self.note(entry.spec, "\(id) dismissed at \(file):\(line)")
         finish(id, .dismissed(entry.spec, values: values(of: entry)))
         return true
     }
@@ -268,12 +267,9 @@ public final class CmuxDialogCenter {
 
     /// One app.log line per confirmation opened, dismissed (with the dismissing call site) or answered: the quit gamut's
     /// cmdq rows (startup matrix 2026-11-30) could not tell a "Quit cmux?" shown with no AX buttons from one cancelled.
-    private func note(_ spec: CmuxDialogSpec, _ line: String) {
-        if spec.identifier == "cmux.dialog.confirmation" { output?.write("dialog confirmation \(line)") }
+    private static func note(_ spec: CmuxDialogSpec, _ line: String) {
+        if spec.identifier == "cmux.dialog.confirmation" { FileHandle.standardError.write(Data("dialog confirmation \(line)\n".utf8)) }
     }
-    /// Where those lines go: the app gives the shared center its writer for standard error (``OutputLines``), so
-    /// a confirmation never waits for the file or pipe behind the app's output. Nil writes none.
-    public var output: OutputLines?
 
     private func finish(_ id: Int, _ answer: CmuxDialogAnswer) {
         guard let entry = entries.removeValue(forKey: id) else { return }
@@ -288,7 +284,7 @@ public final class CmuxDialogCenter {
             }
         }
         let next = queue.remove(id)
-        note(entry.spec, "\(id) answered \(answer.button)\(answer.isDismissal ? " (dismissed)" : "")")
+        Self.note(entry.spec, "\(id) answered \(answer.button)\(answer.isDismissal ? " (dismissed)" : "")")
         entry.completion(answer)
         emit(.answered(id: id, answer: answer))
         if let next { show(next) }

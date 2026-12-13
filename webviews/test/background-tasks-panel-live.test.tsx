@@ -211,7 +211,7 @@ test("a finished command with no known end shows no time that keeps counting", a
   expect(times.every((text) => text === "")).toBe(true);
 });
 
-test("a workflow agent opened from the panel mounts its transcript at once and draws it, with no loading words", async () => {
+test("a workflow agent opened from the panel draws its transcript, loading first, never a blank pane", async () => {
   const container = installDom();
   const workflow = {
     id: "wf-node",
@@ -258,9 +258,8 @@ test("a workflow agent opened from the panel mounts its transcript at once and d
   await act(async () => task!.click());
   const transcript = container.querySelector(".acpmux-bg__transcript")!;
   expect(transcript).not.toBeNull();
-  // The click's own frame mounts the transcript; while the first page is read it says nothing
-  // (#62227, Leo 2026-11-27: "unnecesssary message").
-  expect(transcript.textContent).not.toContain("Loading");
+  // The click's own frame shows the loading state, not an empty pane.
+  expect(transcript.textContent).toContain("Loading");
   expect(reads).toEqual([{ sessionId: "chat", runId: "wf_demo", agentId: "review" }]);
   await act(async () =>
     resolve({
@@ -515,8 +514,7 @@ test("a workflow agent's long first page mounts one window, not every row", asyn
       />,
     ),
   );
-  // Mounted at once, with no loading words while the first page is read (#62227).
-  expect(container.querySelector(".acpmux-bg__transcript")!.textContent).not.toContain("Loading");
+  expect(container.querySelector(".acpmux-bg__transcript")!.textContent).toContain("Loading");
   // Every row ever mounted, those a commit trimmed right after included.
   let most = 0;
   const watch = new window.MutationObserver((records) => {

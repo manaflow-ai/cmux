@@ -20,13 +20,10 @@ use std::path::Path;
 
 use cmux_projection::manifest::{Item, Kind};
 
-use super::local;
-#[cfg(test)]
-use super::local::LocalSet;
+use super::local::{self, LocalSet};
 use super::skips::{self, Why};
 
 /// One tracked file kept here: its manifest item (this Mac's stat) and why it stays.
-#[cfg(test)]
 pub(super) struct Kept {
     pub item: Item,
     pub why: Why,
@@ -34,7 +31,6 @@ pub(super) struct Kept {
 
 /// Every file a repository below `folder` tracks that the plain walk `set` left out by a skip rule,
 /// with its stat. None for a repository folder (`set.git`): its listing holds every tracked file.
-#[cfg(test)]
 pub(super) fn tracked_kept(folder: &Path, set: &LocalSet) -> Vec<Kept> {
     if set.git {
         return Vec::new();
@@ -67,7 +63,6 @@ pub(super) fn tracked_kept(folder: &Path, set: &LocalSet) -> Vec<Kept> {
 }
 
 /// The repositories the walk sent, by their folder in `set` (its `.git` folder or file listed).
-#[cfg(test)]
 fn repositories(set: &LocalSet) -> Vec<String> {
     let mut repos: Vec<String> = set
         .files
@@ -89,7 +84,7 @@ fn repositories(set: &LocalSet) -> Vec<String> {
 /// Which skip rule of the plain walk keeps `relative` here, in the walk's own order: a credential
 /// or heavy folder on its way, then the file's own name. None when no rule does (gone, or left out
 /// for another reason): such a file is not listed.
-pub(super) fn why_kept(folder: &Path, relative: &str) -> Option<Why> {
+fn why_kept(folder: &Path, relative: &str) -> Option<Why> {
     let names: Vec<&str> = relative.split('/').collect();
     // Every folder on the way: each name but the last, with the path above it.
     let mut parent = String::new();
@@ -109,11 +104,7 @@ pub(super) fn why_kept(folder: &Path, relative: &str) -> Option<Why> {
 /// `relative`'s stat as a manifest file, when it is a regular file reached through real folders
 /// only (no symlink on its way, so no stat from outside `folder`). `dirs` caches the folders
 /// already checked.
-pub(super) fn stat_beneath(
-    folder: &Path,
-    relative: &str,
-    dirs: &mut HashSet<String>,
-) -> Option<Item> {
+fn stat_beneath(folder: &Path, relative: &str, dirs: &mut HashSet<String>) -> Option<Item> {
     let mut at = String::new();
     let mut parts = relative.split('/').peekable();
     while let Some(name) = parts.next() {

@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextCompat
-import CmuxNextWakeups
 import GhosttyNextKit
 
 // Surface-targeted Ghostty actions (`action_cb`) applied to the session
@@ -26,7 +25,7 @@ extension TerminalSurfaceView {
             if let delegate = session.delegate {
                 delegate.terminalSessionDidRingBell(session)
             } else {
-                GhosttyRuntime.shared.bellSettings.ring(on: GhosttyRuntime.shared.bellSounds)
+                GhosttyRuntime.shared.bellSettings.ring()
             }
         case .openURL(let text):
             if let delegate = session.delegate {
@@ -71,13 +70,8 @@ extension TerminalSurfaceView {
             model.scrollbar = scrollbar
             // Output or a mouse scroll moved the viewport under the cursor box.
             copyMode.syncCursor()
-            // ...and under a wrapped link's underlines. Output actions can arrive while the
-            // output lane still holds the surface lock, so resolve after that output is parsed.
-            lane?.perform { [weak self] _ in
-                MainDelivery().run { [weak self] in
-                    self?.linkPointer.viewportMoved()
-                }
-            }
+            // ...and under a wrapped link's underlines.
+            linkPointer.viewportMoved()
         case .startSearch(let needle):
             session.find.searchStarted(needle: needle)
         case .endSearch:

@@ -34,10 +34,6 @@ extension SidebarDocWire {
         var like: Section?
         var section: Section?
         var items: [BandItem]?
-        /// A band section's top-level items and groups together, in document order (the ids of `items` and of its
-        /// groups in `Projection.bandGroups`); nil from a reducer made before the field, and for a section that
-        /// holds none. It may name an item `keep` left out: `SidebarBandRuns` reads only the ids that draw.
-        var order: [String]?
     }
 
     nonisolated struct BandItem: Decodable {
@@ -96,7 +92,7 @@ extension SidebarDocWire {
     }
 }
 
-nonisolated extension SidebarDocWire.Projection {
+extension SidebarDocWire.Projection {
     /// Leaves out the items `draws` refuses, with a left-out group's members. The mirror's shown document holds every
     /// pending add, but the sidebar draws only a workspace, the Chief (with the groups its pending add puts back) and an
     /// item whose record the pending writes hold (`SidebarDocStore.shownRecords`); another added item (Settings, a
@@ -117,7 +113,7 @@ nonisolated extension SidebarDocWire.Projection {
     }
 }
 
-nonisolated extension SidebarDocWire.Group {
+extension SidebarDocWire.Group {
     func keeping(_ keeps: (SidebarDocWire.Item) -> Bool) -> Self {
         var group = self
         group.listed.removeAll { !keeps($0.item) }

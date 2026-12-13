@@ -39,7 +39,7 @@ def _wait_for_exit(pid: int, seconds: float = 5.0) -> bool:
 
 def test_startup_deadline() -> None:
     """A runner that never connects ends at the startup deadline, not xcodebuild's ~700s."""
-    env = dict(os.environ, CMUX_XCODEBUILD_NONINTERACTIVE_STARTUP_TIMEOUT_SECONDS="0.5")  # short knob: the startup deadline under test: the fake runner never connects, so its firing is the behaviour
+    env = dict(os.environ, CMUX_XCODEBUILD_NONINTERACTIVE_STARTUP_TIMEOUT_SECONDS="0.5")
     # App-host log noise after "Testing started" must not count as a connected runner.
     hung = (
         "import time;print('Testing started',flush=True);"
@@ -87,7 +87,7 @@ def test_sigterm_cleans_up_detached_test_descendant() -> None:
         wrapper = subprocess.Popen(
             [sys.executable, str(HELPER), sys.executable, str(child)],
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL
+            stderr=subprocess.DEVNULL,
         )
         helper = None
         try:
@@ -129,7 +129,7 @@ def test_compiler_timeout_evidence() -> None:
         child = "import os,time,pathlib;pathlib.Path(os.environ['TEST_CHILD_PID_FILE']).write_text(str(os.getpid()));print('SwiftCompile ContentView.swift',flush=True);time.sleep(60)"
         env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
                    TEST_CHILD_PID_FILE=str(child_pid), TEST_SAMPLE_CALLS=str(calls),
-                   CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS="0.15",  # short knob: the idle deadline under test: the child sleeps 60 s after one line, so its firing is the behaviour
+                   CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS="0.15",
                    CMUX_XCODEBUILD_NONINTERACTIVE_LOG_PATH=str(root / "timeout.log"))
         result = subprocess.run([sys.executable, str(HELPER), sys.executable, "-c", child],
                                 env=env, capture_output=True, text=True, timeout=12)
@@ -149,6 +149,9 @@ def test_compiler_timeout_evidence() -> None:
 
 
 def main() -> int:
+    test_sigterm_cleans_up_detached_test_descendant()
+    test_compiler_timeout_evidence()
+    test_startup_deadline()
     child = textwrap.dedent(
         f"""
         import sys
@@ -175,7 +178,7 @@ def main() -> int:
         cwd=ROOT,
         text=True,
         capture_output=True,
-        check=False, stdin=subprocess.DEVNULL
+        check=False,
     )
 
     if result.returncode != 7:
@@ -198,7 +201,7 @@ def main() -> int:
     )
     timeout_env = {
         **os.environ,
-        "CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS": "0.2",  # short knob: the idle deadline under test against a fake child that goes quiet; the test wants exit 124
+        "CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS": "0.2",
     }
     timeout_result = subprocess.run(
         [sys.executable, str(HELPER), sys.executable, "-c", timeout_child],
@@ -234,7 +237,7 @@ def main() -> int:
     )
     noisy_idle_env = {
         **os.environ,
-        "CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS": "0.5",  # short knob: the idle deadline under test: noise without test progress must still end at it (exit 124)
+        "CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS": "0.5",
     }
     noisy_idle_result = subprocess.run(
         [sys.executable, str(HELPER), sys.executable, "-c", noisy_idle_child],
@@ -428,7 +431,7 @@ def main() -> int:
             cwd=ROOT,
             text=True,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, stdin=subprocess.DEVNULL
+            stderr=subprocess.PIPE,
         )
         deadline = time.monotonic() + 10
         while not pid_file.exists() and time.monotonic() < deadline:
@@ -479,7 +482,7 @@ def main() -> int:
 
     post_test_env = {
         **os.environ,
-        "CMUX_XCODEBUILD_NONINTERACTIVE_POST_TEST_TIMEOUT_SECONDS": "0.2",  # short knob: the post-test deadline under test against a fake child; no real xcodebuild runs
+        "CMUX_XCODEBUILD_NONINTERACTIVE_POST_TEST_TIMEOUT_SECONDS": "0.2",
     }
     passing_post_test_child = textwrap.dedent(
         """
@@ -716,7 +719,7 @@ def main() -> int:
             env={
                 **os.environ,
                 "CMUX_XCODEBUILD_NONINTERACTIVE_LOG_PATH": str(log_path),
-            }, stdin=subprocess.DEVNULL
+            },
         )
         if log_result.returncode != 0:
             print(log_result.stdout, end="")
@@ -737,17 +740,5 @@ def main() -> int:
     return 0
 
 
-def load_tests(loader, tests, pattern):
-    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
-    import unittest
-    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
-                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
-    return tests
-
-
 if __name__ == "__main__":
-    import unittest
-
-    if not unittest.main(argv=sys.argv[:1], exit=False).result.wasSuccessful():
-        sys.exit(1)
-    sys.exit(main())
+    raise SystemExit(main())

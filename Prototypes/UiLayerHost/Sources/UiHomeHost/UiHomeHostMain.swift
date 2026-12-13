@@ -1,5 +1,5 @@
 import AppKit
-import UiHomeScenes
+import CmuxNextHomeEngine
 import Foundation
 import UiShellShootKit
 
@@ -17,5 +17,11 @@ struct UiHomeHostMain {
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] { UiHomeScenes.all() }
+    static func scenes() -> [UiShellScene] {
+        #if DEBUG
+        [UiShellScene(name: "chief-teleport", module: "CmuxNextHomeEngine") { ChiefTeleportPlayground.show() }]
+        #else
+        []
+        #endif
+    }
 }

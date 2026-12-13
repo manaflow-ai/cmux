@@ -298,9 +298,9 @@ pub fn sidebar_row_flows(current: CornerFlush, tab_shape_runs_into_card: bool) -
     current == CornerFlush::Goo && tab_shape_runs_into_card
 }
 
-/// `CornerFlush.defaultFits`: the rounded shell draws under `shell` and `connected-tab-sheet`.
+/// `CornerFlush.defaultFits`: the default draws only over the stock chrome.
 pub fn default_fits(inputs: &DefaultFitsInputs) -> bool {
-    if !matches!(inputs.chrome_style.as_str(), "shell" | "connected-tab-sheet")
+    if !matches!(inputs.chrome_style.as_str(), "flat" | "default")
         || inputs.tab_bar_position != "top"
         || inputs.tab_bar_order != "aboveToolbar"
         || inputs.vertical_tabs

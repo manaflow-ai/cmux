@@ -11,9 +11,17 @@ import CmuxNextWindowRules
 /// whole column (every pane in it) in one daemon commit.
 enum ColumnHandlers {
     static func bind(into registry: ActionRegistry, context ctx: AppActionContext) {
-        registry.bind("newColumn", invoke: { _ = openColumn($0, left: false, ctx: ctx) })
+        registry.bind("newColumn", invoke: { invocation in
+            guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return }
+            content.layoutModel.newColumn(after: pane.layoutPaneID)
+        })
         // New Column Left: disabled, with the reason, on a daemon without `column-left-v1`.
-        registry.bindEffect("newColumnLeft", unavailable: { newColumnLeftUnavailableReason(ctx) }, effect: { openColumn($0, left: true, ctx: ctx) })
+        // The column shows in the key's turn (an optimistic intent, WorkspaceContentController.newColumn).
+        registry.bindEffect("newColumnLeft", unavailable: { newColumnLeftUnavailableReason(ctx) }, effect: { invocation in
+            guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return .done }
+            content.layoutModel.newColumn(before: pane.layoutPaneID)
+            return .done
+        })
         // New Row (plans/cmux-next/rows.md): disabled while rows are off (O2)
         // or the daemon lacks rows-v1; the layout model checks both again.
         registry.bind("newRow", unavailable: { newRowUnavailableReason(ctx) }, invoke: { invocation in
@@ -29,23 +37,17 @@ enum ColumnHandlers {
         }
     }
 
-    @MainActor private static func openColumn(_ invocation: ActionInvocation, left: Bool, ctx: AppActionContext) -> ActionEffect {
-        guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return .done }
-        if !invocation.opensTerminal, pane.services.agentTabs.canHost(on: pane.daemon), NewTabPage.opensPage(for: pane, byPerson: invocation.origin == .user) { return NewAtPlacement.open("newTabPage", at: left ? "columnLeft" : "columnRight", invocation, ctx) }
-        if left { content.layoutModel.newColumn(before: pane.layoutPaneID) } else { content.layoutModel.newColumn(after: pane.layoutPaneID) }; return .done
-    }
-
     /// Why New Row cannot run now: rows off, or a daemon without rows-v1.
     @MainActor static func newRowUnavailableReason(_ ctx: AppActionContext) -> String? {
         guard ctx.design.layoutRows else { return RefusalStrings.rowsTurnedOff }
-        let daemon = ctx.focusedContent?.daemon ?? ctx.services.activeDaemon
+        let daemon = ctx.services.activeDaemon
         guard !daemon.supports(DaemonCapability.rows.rawValue) else { return nil }
         return daemon.missingCapabilityMessage(DaemonCapability.rows.rawValue)
     }
 
     /// Why New Column Left cannot run now: a daemon without `column-left-v1`.
     @MainActor static func newColumnLeftUnavailableReason(_ ctx: AppActionContext) -> String? {
-        let daemon = ctx.focusedContent?.daemon ?? ctx.services.activeDaemon
+        let daemon = ctx.services.activeDaemon
         guard !daemon.supports(DaemonCapability.columnLeft.rawValue) else { return nil }
         return daemon.missingCapabilityMessage(DaemonCapability.columnLeft.rawValue)
     }
@@ -92,7 +94,7 @@ enum ColumnHandlers {
         let adjacent = { (forward: Bool) in
             anchor.flatMap { PaneResize.adjacentColumn(of: $0, forward: forward, in: screen.layout) }?.root.panes.map(\.rawValue)
         }
-        let daemon = content.daemon
+        let daemon = ctx.services.activeDaemon
         let known = WindowRules.ColumnFacts(
             column: Self.facts(column, of: screen), left: adjacent(false), right: adjacent(true),
             recent: content.recentPanes.map(\.rawValue), focused: content.layoutModel.focusedPane?.rawValue,
@@ -103,10 +105,10 @@ enum ColumnHandlers {
             content.layoutModel.setColumnWidth(column.id, width: width, transaction: .make(), phase: .ended)
         case .moveColumn(let right, let pane):
             guard let handle = content.handles.panes[LayoutPaneID(rawValue: pane)] else { return }
-            daemon.send("move-column") { try await $0.moveColumn(of: handle, direction: right ? ColumnMoveDirection.right : .left) }
+            ctx.send("move-column") { try await $0.moveColumn(of: handle, direction: right ? ColumnMoveDirection.right : .left) }
         case .swapPane(let right, let pane):
             guard let handle = content.handles.panes[LayoutPaneID(rawValue: pane)] else { return }
-            daemon.send("swap-pane") { try await $0.swapPane(handle, with: .direction(right ? PaneDirection.right : .left)) }
+            ctx.send("swap-pane") { try await $0.swapPane(handle, with: .direction(right ? PaneDirection.right : .left)) }
         case .focus(let pane):
             PaneHandlers.focusByKey(LayoutPaneID(rawValue: pane), in: content, invocation)
         case .center(let pane):

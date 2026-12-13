@@ -35,8 +35,7 @@ describe("push targets (UserDO)", () => {
   })
 
   it("accepts the App Store app's topic com.cmux.app and refuses look-alikes of the cmux prefixes", () => {
-    // com.cmux.app.beta is cmux β, the public TestFlight beta: the `com.cmux.` prefix covers it.
-    for (const topic of ["com.cmux.app", "dev.cmux.app.internal", "com.cmux.app.beta", "com.cmuxterm.app"]) {
+    for (const topic of ["com.cmux.app", "dev.cmux.app.internal", "com.cmuxterm.app"]) {
       expect(reg(seed(), phone, tok("e"), topic), topic).toMatchObject({ ok: true, value: { topic } })
     }
     for (const topic of ["com.cmuxapp.evil", "com.cmux", "com.example.com.cmux.app", "dev.cmuxx.app"]) {

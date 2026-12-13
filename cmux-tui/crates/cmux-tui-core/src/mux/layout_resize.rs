@@ -2,32 +2,6 @@
 
 use super::*;
 
-pub(super) fn split_ratio_changes(
-    root: &Node,
-    columns: &[LayoutColumn],
-    split: SplitId,
-    ratio: f32,
-) -> Result<bool, LayoutRatioError> {
-    if let Some((index, column)) = columns
-        .iter()
-        .enumerate()
-        .find(|(_, column)| column.id == split)
-        .filter(|(index, _)| *index > 0)
-    {
-        let width_before = columns.iter().take(index).map(|column| column.width).sum::<f32>();
-        let width = width_before * (1.0 - ratio) / ratio;
-        if !width.is_finite()
-            || !(MIN_VIEWPORT_PANE_WIDTH..=MAX_VIEWPORT_PANE_WIDTH).contains(&width)
-        {
-            return Err(LayoutRatioError::UnrepresentableViewportWidth { split, ratio, width });
-        }
-        return Ok(column.width != width);
-    }
-
-    let current = root.split_ratio(split).ok_or(LayoutRatioError::UnknownSplit { split })?;
-    Ok(current != ratio)
-}
-
 impl Mux {
     /// Set the deepest split ratio in `dir` on the path to `pane`.
     pub fn set_ratio_as(
@@ -58,13 +32,9 @@ impl Mux {
                     .and_then(|screen| screen.root.deepest_split_for_pane(pane, dir))
             })
             .ok_or(LayoutRatioError::UnknownPaneSplit { pane })?;
-        self.set_split_ratio_inner(actor, split, ratio, None, None, true).map_err(|error| {
-            match error {
-                LayoutRatioError::UnknownSplit { .. } => {
-                    LayoutRatioError::UnknownPaneSplit { pane }
-                }
-                error => error,
-            }
+        self.set_split_ratio_inner(actor, split, ratio, None, true).map_err(|error| match error {
+            LayoutRatioError::UnknownSplit { .. } => LayoutRatioError::UnknownPaneSplit { pane },
+            error => error,
         })
     }
 
@@ -80,18 +50,7 @@ impl Mux {
         split: SplitId,
         ratio: f32,
     ) -> Result<(), LayoutRatioError> {
-        self.set_split_ratio_checked_fenced_as(actor, split, ratio, None)
-    }
-
-    /// Set one split ratio with an optional `expected_layout_revision` fence.
-    pub fn set_split_ratio_checked_fenced_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        split: SplitId,
-        ratio: f32,
-        expected_layout_revision: Option<u64>,
-    ) -> Result<(), LayoutRatioError> {
-        self.set_split_ratio_inner(actor, split, ratio, None, expected_layout_revision, false)
+        self.set_split_ratio_inner(actor, split, ratio, None, false)
     }
 
     /// Set one split ratio as part of a client-scoped resize transaction.
@@ -116,33 +75,11 @@ impl Mux {
         client: u64,
         transaction: u64,
     ) -> Result<(), LayoutRatioError> {
-        self.set_split_ratio_in_transaction_checked_fenced_as(
-            actor,
-            split,
-            ratio,
-            client,
-            transaction,
-            None,
-        )
-    }
-
-    /// Set one transactional split ratio with an optional
-    /// `expected_layout_revision` fence.
-    pub fn set_split_ratio_in_transaction_checked_fenced_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        split: SplitId,
-        ratio: f32,
-        client: u64,
-        transaction: u64,
-        expected_layout_revision: Option<u64>,
-    ) -> Result<(), LayoutRatioError> {
         self.set_split_ratio_inner(
             actor,
             split,
             ratio,
             Some((LayoutResizeOwner::ControlClient(client), transaction)),
-            expected_layout_revision,
             false,
         )
     }
@@ -162,7 +99,6 @@ impl Mux {
             split,
             ratio,
             Some((LayoutResizeOwner::InProcess(owner), transaction)),
-            None,
             false,
         )
     }
@@ -173,12 +109,11 @@ impl Mux {
         split: SplitId,
         ratio: f32,
         transaction: Option<(LayoutResizeOwner, u64)>,
-        expected_layout_revision: Option<u64>,
         tree_changed: bool,
     ) -> Result<(), LayoutRatioError> {
         let ratio = clamp_split_ratio(ratio);
         let target = {
-            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = self.state.lock().unwrap();
             let Some((workspace_index, screen_index, owner)) =
                 state.split_screens.get(&split).copied()
             else {
@@ -193,22 +128,40 @@ impl Mux {
                 return Err(LayoutRatioError::UnknownSplit { split });
             }
             let screen = &state.workspaces[workspace_index].screens[screen_index];
-            if let Some(expected) = expected_layout_revision
-                && screen.layout_revision != expected
-            {
-                return Err(LayoutRatioError::StaleLayoutRevision {
-                    expected,
-                    current: screen.layout_revision,
-                });
-            }
             if screen.layout_columns.iter().any(|column| column.is_row_split(split)) {
                 return Err(LayoutRatioError::RowSplitCompatReadonly { split });
             }
-            if !split_ratio_changes(&screen.root, &screen.layout_columns, split, ratio)? {
-                return Ok(());
+            if let Some(index) = screen
+                .layout_columns
+                .iter()
+                .position(|column| column.id == split)
+                .filter(|index| *index > 0)
+            {
+                let width_before =
+                    screen.layout_columns[..index].iter().map(|column| column.width).sum::<f32>();
+                let width = width_before * (1.0 - ratio) / ratio;
+                if !width.is_finite()
+                    || !(MIN_VIEWPORT_PANE_WIDTH..=MAX_VIEWPORT_PANE_WIDTH).contains(&width)
+                {
+                    return Err(LayoutRatioError::UnrepresentableViewportWidth {
+                        split,
+                        ratio,
+                        width,
+                    });
+                }
+                if screen.layout_columns[index].width == width {
+                    return Ok(());
+                }
+            } else {
+                let Some(current) = screen.root.split_ratio(split) else {
+                    return Err(LayoutRatioError::UnknownSplit { split });
+                };
+                if current == ratio {
+                    return Ok(());
+                }
             }
             (
-                owner,
+                screen.active_pane,
                 state
                     .resource_indexes
                     .split_ids
@@ -218,18 +171,12 @@ impl Mux {
             )
         };
         let selectors = self
-            .ordinary_screen_selectors(target.0)
+            .ordinary_pane_selectors(target.0)
             .ok_or(LayoutRatioError::UnknownSplit { split })?;
         let mut fields = Map::from_iter([
             ("split_id".into(), Value::String(target.1.to_string())),
             ("ratio".into(), Value::from(ratio)),
         ]);
-        if let Some(expected) = expected_layout_revision {
-            fields.insert(
-                crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD.into(),
-                Value::from(expected),
-            );
-        }
         // The echo names the request's transaction as its decimal form.
         let echo = transaction.map(|(_, transaction)| Arc::<str>::from(transaction.to_string()));
         if let Some((owner, transaction)) = transaction {
@@ -249,16 +196,23 @@ impl Mux {
                 fields,
             )
             .map_err(|error| {
-                if let Some(typed) = error.downcast_ref::<LayoutRatioError>() {
-                    return typed.clone();
-                }
                 self.emit(MuxEvent::Status(format!("could not persist split ratio: {error:#}")));
                 LayoutRatioError::UnknownSplit { split }
             })?;
         if tree_changed {
             self.emit(MuxEvent::TreeChanged);
         }
-        self.emit_committed_layout_change(&commit.result, echo);
+        if let Some(screen) = commit
+            .result
+            .get("screen")
+            .and_then(Value::as_str)
+            .and_then(|id| ScreenPublicId::parse(id.to_string()).ok())
+            .and_then(|id| {
+                self.with_state(|state| state.resource_indexes.screens.get(&id).copied())
+            })
+        {
+            self.emit_layout_changed(screen, echo);
+        }
         Ok(())
     }
 
@@ -279,19 +233,7 @@ impl Mux {
         pane: PaneId,
         width: f32,
     ) -> Result<(), ViewportWidthError> {
-        self.set_viewport_pane_width_checked_fenced_as(actor, pane, width, None)
-    }
-
-    /// Set a viewport column width with an optional `expected_layout_revision`
-    /// fence.
-    pub fn set_viewport_pane_width_checked_fenced_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        pane: PaneId,
-        width: f32,
-        expected_layout_revision: Option<u64>,
-    ) -> Result<(), ViewportWidthError> {
-        self.set_viewport_pane_width_inner(actor, pane, width, None, expected_layout_revision)
+        self.set_viewport_pane_width_inner(actor, pane, width, None)
     }
 
     /// Set a viewport column width as part of a client-scoped resize transaction.
@@ -322,33 +264,11 @@ impl Mux {
         client: u64,
         transaction: u64,
     ) -> Result<(), ViewportWidthError> {
-        self.set_viewport_pane_width_in_transaction_checked_fenced_as(
-            actor,
-            pane,
-            width,
-            client,
-            transaction,
-            None,
-        )
-    }
-
-    /// Set a transactional viewport width with an optional
-    /// `expected_layout_revision` fence.
-    pub fn set_viewport_pane_width_in_transaction_checked_fenced_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        pane: PaneId,
-        width: f32,
-        client: u64,
-        transaction: u64,
-        expected_layout_revision: Option<u64>,
-    ) -> Result<(), ViewportWidthError> {
         self.set_viewport_pane_width_inner(
             actor,
             pane,
             width,
             Some((LayoutResizeOwner::ControlClient(client), transaction)),
-            expected_layout_revision,
         )
     }
 
@@ -367,7 +287,6 @@ impl Mux {
             pane,
             width,
             Some((LayoutResizeOwner::InProcess(owner), transaction)),
-            None,
         )
     }
 
@@ -377,7 +296,6 @@ impl Mux {
         pane: PaneId,
         width: f32,
         transaction: Option<(LayoutResizeOwner, u64)>,
-        expected_layout_revision: Option<u64>,
     ) -> Result<(), ViewportWidthError> {
         if !width.is_finite()
             || !(MIN_VIEWPORT_PANE_WIDTH..=MAX_VIEWPORT_PANE_WIDTH).contains(&width)
@@ -385,19 +303,11 @@ impl Mux {
             return Err(ViewportWidthError::OutOfRange { width });
         }
         {
-            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = self.state.lock().unwrap();
             let Some((workspace_index, screen_index)) = state.screen_of(pane) else {
                 return Err(ViewportWidthError::PaneNotResizable { pane });
             };
             let screen = &state.workspaces[workspace_index].screens[screen_index];
-            if let Some(expected) = expected_layout_revision
-                && screen.layout_revision != expected
-            {
-                return Err(ViewportWidthError::StaleLayoutRevision {
-                    expected,
-                    current: screen.layout_revision,
-                });
-            }
             if !screen.layout_columns_active() {
                 return Err(ViewportWidthError::PaneNotResizable { pane });
             }
@@ -414,12 +324,6 @@ impl Mux {
             .ordinary_pane_selectors(pane)
             .ok_or(ViewportWidthError::PaneNotResizable { pane })?;
         let mut fields = Map::from_iter([("width".into(), Value::from(width))]);
-        if let Some(expected) = expected_layout_revision {
-            fields.insert(
-                crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD.into(),
-                Value::from(expected),
-            );
-        }
         // The echo names the request's transaction as its decimal form.
         let echo = transaction.map(|(_, transaction)| Arc::<str>::from(transaction.to_string()));
         if let Some((owner, transaction)) = transaction {
@@ -439,15 +343,22 @@ impl Mux {
                 fields,
             )
             .map_err(|error| {
-                if let Some(typed) = error.downcast_ref::<ViewportWidthError>() {
-                    return typed.clone();
-                }
                 self.emit(MuxEvent::Status(format!(
                     "could not persist viewport pane width: {error:#}"
                 )));
                 ViewportWidthError::PaneNotResizable { pane }
             })?;
-        self.emit_committed_layout_change(&commit.result, echo);
+        if let Some(screen) = commit
+            .result
+            .get("screen")
+            .and_then(Value::as_str)
+            .and_then(|id| ScreenPublicId::parse(id.to_string()).ok())
+            .and_then(|id| {
+                self.with_state(|state| state.resource_indexes.screens.get(&id).copied())
+            })
+        {
+            self.emit_layout_changed(screen, echo);
+        }
         Ok(())
     }
 }

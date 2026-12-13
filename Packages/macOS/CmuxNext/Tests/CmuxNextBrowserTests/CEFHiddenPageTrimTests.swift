@@ -13,9 +13,8 @@ import Testing
         #expect(CEFHiddenPageTrim.nextDelay(since: start, now: start + .seconds(600)) == CEFHiddenPageTrim.delay)
     }
 
-    @Test func theNoticeIsModerateAndNoTrimRunsWithoutAHiddenPage() async {
-        // Downgraded from "critical" so explicit trims never wipe cached browser tab tiles/frames across the process.
-        #expect(CEFHiddenPageTrim.level == "moderate")
+    @Test func theNoticeIsCriticalAndNoTrimRunsWithoutAHiddenPage() async {
+        #expect(CEFHiddenPageTrim.level == "critical")
         var sent = 0
         let trim = CEFHiddenPageTrim(hostPressure: { .normal }, hiddenPages: { [] }) { _ in
             sent += 1

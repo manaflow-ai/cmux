@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-prebuild",
-  "step": "Checkout build ref (compile guest)",
-  "plumbing": true
-}

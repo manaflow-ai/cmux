@@ -83,7 +83,6 @@ extension ChiefViewsPageProvider.Host {
             agents: {
                 ChiefViewsAgent.current(lanes: .shared, workspaces: app.workspaces(), machineName: app.machineName)
             },
-            agentsFeed: { ChiefViewsAgentsFeed(lanes: .shared, workspaces: app.workspaces, machineName: app.machineName) },
             fetch: ChiefViewsPageProvider.liveFetch,
             defaults: .standard,
             environment: ProcessInfo.processInfo.environment,

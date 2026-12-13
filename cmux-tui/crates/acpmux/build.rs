@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 mod app_asset_paths;
 
 /// What every production pane holds; a build missing one embeds nothing broken.
-const REQUIRED: [&str; 9] = [
+const REQUIRED: [&str; 8] = [
     "index.html",
     "pane.js",
     "pane.css",
@@ -18,7 +18,6 @@ const REQUIRED: [&str; 9] = [
     "highlight-worker.js",
     "image-worker.js",
     "chat-snapshot.js",
-    "nt-boot.js",
     "locales/loader.js",
 ];
 
@@ -122,15 +121,14 @@ fn test_shards() {
     }
 }
 
-/// Writes `$OUT_DIR/server_methods.rs` (`src/server/methods/mod.rs`): `dispatch`, which runs the
-/// method module (each `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by
-/// name, declared in `mod.rs`) whose `METHOD` is the request's method.
+/// Writes `$OUT_DIR/server_methods.rs` (`src/server/methods/mod.rs`): a module for each
+/// `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by name, and `dispatch`,
+/// which runs the one whose `METHOD` is the request's method.
 fn methods_dispatch() -> Result<()> {
-    let folder = Path::new("src/server/methods");
-    // Package-relative, sorted paths so warm targets reused across worktrees/slots stay fresh.
-    println!("cargo:rerun-if-changed=src/server/methods");
+    let folder = std::fs::canonicalize("src/server/methods")?;
+    println!("cargo:rerun-if-changed={}", folder.display());
     let mut names = Vec::new();
-    for entry in std::fs::read_dir(folder)? {
+    for entry in std::fs::read_dir(&folder)? {
         let path = entry?.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             return Err(Error::other(format!("non-UTF-8 name in {}", folder.display())));
@@ -140,30 +138,18 @@ fn methods_dispatch() -> Result<()> {
             && stem != "mod"
             && !stem.ends_with("_tests")
         {
+            println!("cargo:rerun-if-changed={}", path.display());
             names.push((stem.to_owned(), path));
         }
     }
     names.sort();
-    for (stem, _) in &names {
-        println!("cargo:rerun-if-changed=src/server/methods/{stem}.rs");
-    }
-    // `mod.rs` declares each method module itself: a `mod` here would resolve under OUT_DIR, and
-    // an absolute `#[path]` put the checkout's path in the generated source, so the compile cache
-    // keyed acpmux per checkout and a new worktree rebuilt it whole. A method file missing there
-    // fails the build here, so adding a file still registers it.
-    let declared = std::fs::read_to_string(folder.join("mod.rs"))?;
-    let missing: Vec<_> = names
-        .iter()
-        .filter(|(name, _)| !declared.contains(&format!("pub(crate) mod {name};")))
-        .map(|(name, _)| format!("pub(crate) mod {name};"))
-        .collect();
-    if !missing.is_empty() {
-        return Err(Error::other(format!(
-            "src/server/methods/mod.rs lacks {}: add it beside the other method modules",
-            missing.join(" ")
-        )));
-    }
     let mut generated = String::new();
+    for (name, path) in &names {
+        let path = path
+            .to_str()
+            .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", path.display())))?;
+        let _ = writeln!(generated, "#[path = {path:?}]\npub(crate) mod {name};");
+    }
     generated.push_str(concat!(
         "\n/// The reply of the method file whose `METHOD` is `m`; `None` when no file has it.\n",
         "pub(super) async fn dispatch(\n",

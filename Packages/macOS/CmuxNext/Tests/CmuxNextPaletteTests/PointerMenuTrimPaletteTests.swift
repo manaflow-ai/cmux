@@ -31,7 +31,7 @@ struct PointerMenuTrimPaletteTests {
 
     @Test func everyTrimmedCommandResolvesFromItsPaletteTitle() throws {
         let ids: [ActionID] = [
-            "terminal.keep", "palette.toggleTabUnread",
+            "terminal.keep", "terminal.setTheme", "terminal.clearTheme", "palette.toggleTabUnread",
             "palette.toggleFullWidthTab", "tab.muteOtherAudio", "agentChat.toggleNotificationMute", "tab.showResources",
             "hibernateTab", "wakeTab", "neverHibernateSite", "cloudMove", "cloudBringBack",
             "palette.copyIdentifiers", "browser.resetPinnedTab", "tab.screenshot",

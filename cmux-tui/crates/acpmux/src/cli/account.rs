@@ -5,8 +5,7 @@
 //! - `sign-in --account ID`: sign that account in again; `--family codex|claude|github`: add
 //!   one (`--name` names it). Prints the link and code, then waits for the browser; Ctrl-C
 //!   cancels, and a cancelled add leaves nothing behind. Claude asks for the code it shows on
-//!   its page: paste it here (an empty line cancels; Ctrl-C there leaves the add until it
-//!   expires).
+//!   its page: paste it here.
 //! - `sign-out ID`: the CLI's own logout in the account's home; the account stays listed.
 //! - `switch ID`: make it its family's default (GitHub: gh's active account).
 //! - `remove ID`: drop its route (its login folder stays), or sign it out of gh.
@@ -19,7 +18,7 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::output::print_json;
+use crate::cli::output::print_json;
 use crate::rpc::method;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
@@ -68,30 +67,7 @@ pub async fn run(cmd: AccountCmd, json_out: bool) -> Result<()> {
                 bail!("the daemon started no sign-in");
             };
             show_start(&started, json_out);
-            // No code (an empty line, a closed stdin) cancels the sign-in, so the daemon drops the
-            // account folder it made now, not when it expires. Ctrl-C at the prompt keeps its usual
-            // exit: the stdin read cannot be cancelled, and a runtime with a blocked read in its
-            // pool would hang on drop until Enter. The daemon drops that folder at expiry.
-            let code = if flag(&started, "needsCode") {
-                let read = tokio::task::spawn_blocking(move || read_code(json_out))
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|code| code);
-                match read {
-                    Ok(code) => Some(code),
-                    Err(e) => {
-                        let _ = client
-                            .request(
-                                method::MUX_ACCOUNT_SIGN_IN_CANCEL,
-                                json!({"loginId": login_id}),
-                            )
-                            .await;
-                        return Err(e);
-                    }
-                }
-            } else {
-                None
-            };
+            let code = if flag(&started, "needsCode") { Some(read_code(json_out)?) } else { None };
             let finish = json!({"loginId": login_id, "code": code});
             let done = tokio::select! {
                 done = client.request(method::MUX_ACCOUNT_SIGN_IN_FINISH, finish) => done?,

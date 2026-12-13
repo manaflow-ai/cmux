@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextBridge
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextTabs
 import QuartzCore

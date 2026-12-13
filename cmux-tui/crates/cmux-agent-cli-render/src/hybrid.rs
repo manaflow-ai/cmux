@@ -11,11 +11,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use crate::wire::{Reader, put, put_shift, put_style, put_text};
-use crate::{Cell, Grid, INVERSE, Style};
-
-// The v1 empty cell marker is the v2 run marker.
-const EMPTY: u8 = 2;
+use crate::{Cell, Color, Grid, INVERSE, Style};
 
 /// One change to an [`Overlay`] row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,6 +428,104 @@ pub fn grid_row_hashes(grid: &Grid, cols: u16, rows: u16, out: &mut Vec<u64>) {
     );
 }
 
+fn put(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let low = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(low);
+            return;
+        }
+        out.push(low | 0x80);
+    }
+}
+
+fn put_color(out: &mut Vec<u8>, color: Color) {
+    match color {
+        Color::Default => out.push(0),
+        Color::Palette(index) => out.extend([1, index]),
+        Color::Rgb(r, g, b) => out.extend([2, r, g, b]),
+    }
+}
+
+/// A cell's text: a printable ASCII byte as itself, an empty cell as 2, anything else as 1,
+/// its length and its UTF-8 bytes.
+fn put_text(out: &mut Vec<u8>, text: &str) {
+    match text.as_bytes() {
+        [byte @ 0x20..=0x7e] => out.push(*byte),
+        [] => out.push(2),
+        bytes => {
+            out.push(1);
+            put(out, bytes.len() as u64);
+            out.extend_from_slice(bytes);
+        }
+    }
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn byte(&mut self) -> Option<u8> {
+        let byte = *self.bytes.get(self.pos)?;
+        self.pos += 1;
+        Some(byte)
+    }
+
+    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+        let end = self.pos.checked_add(len)?;
+        let bytes = self.bytes.get(self.pos..end)?;
+        self.pos = end;
+        Some(bytes)
+    }
+
+    /// An unsigned LEB128 value; `None` when the bytes end first or it does not fit 64 bits.
+    /// The tenth byte holds bit 63 alone: anything more (a higher bit, or an eleventh byte) is a
+    /// value past 64 bits, which the shift would drop and read as a smaller one.
+    fn varint(&mut self) -> Option<u64> {
+        let mut value = 0u64;
+        let mut shift = 0;
+        loop {
+            let byte = self.byte()?;
+            if shift == 63 && byte > 1 {
+                return None;
+            }
+            value |= u64::from(byte & 0x7f).checked_shl(shift)?;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+            shift += 7;
+        }
+    }
+
+    fn u16(&mut self) -> Option<u16> {
+        u16::try_from(self.varint()?).ok()
+    }
+
+    fn color(&mut self) -> Option<Color> {
+        Some(match self.byte()? {
+            0 => Color::Default,
+            1 => Color::Palette(self.byte()?),
+            2 => Color::Rgb(self.byte()?, self.byte()?, self.byte()?),
+            _ => return None,
+        })
+    }
+
+    fn text(&mut self) -> Option<String> {
+        Some(match self.byte()? {
+            byte @ 0x20..=0x7e => char::from(byte).to_string(),
+            2 => String::new(),
+            1 => {
+                let len = usize::try_from(self.varint()?).ok()?;
+                String::from_utf8(self.take(len)?.to_vec()).ok()?
+            }
+            _ => return None,
+        })
+    }
+}
+
 impl Delta {
     /// The delta on the wire: varints for numbers, a span's style once, then its cells' text.
     pub fn encode(&self) -> Vec<u8> {
@@ -444,7 +538,9 @@ impl Delta {
     pub fn encode_into(&self, out: &mut Vec<u8>) {
         put(out, self.seq);
         put(out, self.at_ms);
-        put_shift(out, self.shift);
+        // Zigzag, so a small scroll either way is one byte.
+        let shift = i32::from(self.shift);
+        put(out, ((shift << 1) ^ (shift >> 31)) as u64);
         put(out, self.spans.len() as u64);
         for span in &self.spans {
             match span {
@@ -453,9 +549,11 @@ impl Delta {
                     put(out, u64::from(*col));
                     put(out, ((cells.len() as u64) << 1) | 1);
                     let style = cells.first().map(|cell| cell.style).unwrap_or_default();
-                    put_style(out, style);
+                    put_color(out, style.fg);
+                    put_color(out, style.bg);
+                    put(out, u64::from(style.attrs));
                     for cell in cells {
-                        put_text(out, &cell.text, EMPTY);
+                        put_text(out, &cell.text);
                     }
                 }
                 Span::Clear { row, col, len } => {
@@ -469,10 +567,11 @@ impl Delta {
 
     /// A delta [`Delta::encode`] wrote, or `None` when the bytes aren't one.
     pub fn decode(bytes: &[u8]) -> Option<Delta> {
-        let mut r = Reader::new(bytes);
+        let mut r = Reader { bytes, pos: 0 };
         let seq = r.varint()?;
         let at_ms = r.varint()?;
-        let shift = r.shift()?;
+        let zigzag = r.u16()?;
+        let shift = ((zigzag >> 1) as i16) ^ -((zigzag & 1) as i16);
         let count = r.varint()?;
         let mut spans = Vec::new();
         for _ in 0..count {
@@ -484,13 +583,12 @@ impl Delta {
                 spans.push(Span::Clear { row, col, len: n });
                 continue;
             }
-            let style = r.style()?;
-            let cells = (0..n)
-                .map(|_| Some(Cell { text: r.text(EMPTY)?, style }))
-                .collect::<Option<_>>()?;
+            let style = Style { fg: r.color()?, bg: r.color()?, attrs: r.u16()? };
+            let cells =
+                (0..n).map(|_| Some(Cell { text: r.text()?, style })).collect::<Option<_>>()?;
             spans.push(Span::Set { row, col, cells });
         }
-        r.is_at_end().then_some(Delta { seq, at_ms, shift, spans })
+        (r.pos == bytes.len()).then_some(Delta { seq, at_ms, shift, spans })
     }
 }
 

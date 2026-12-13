@@ -55,9 +55,7 @@ class GitHub:
 
     def job_log(self, job_id: int):
         """The job's log lines (gh follows the redirect to the signed blob URL)."""
-        # A job log holds the colors of its steps: gh refuses to print them without --allow-escape-sequences, so
-        # the comment lost its error line (retry-nightly-next 148746414135, 2026-12-09).
-        return self._gh(["--allow-escape-sequences", f"repos/{self.repo}/actions/jobs/{job_id}/logs"]).splitlines(keepends=True)
+        return self._gh([f"repos/{self.repo}/actions/jobs/{job_id}/logs"]).splitlines(keepends=True)
 
 
 def first_failed(jobs: list[dict]) -> tuple[dict | None, str]:

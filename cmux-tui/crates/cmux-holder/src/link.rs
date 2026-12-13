@@ -85,14 +85,11 @@ struct State {
 /// A SPAWN that started no terminal: the holder refused it (its ERROR
 /// answer), or the link was already lost before it went out.
 #[derive(Debug)]
-struct NotStarted {
-    message: String,
-    pty_exhausted: bool,
-}
+struct NotStarted(String);
 
 impl std::fmt::Display for NotStarted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+        f.write_str(&self.0)
     }
 }
 
@@ -105,31 +102,6 @@ impl std::error::Error for NotStarted {}
 /// to the same holder.
 pub fn spawn_may_have_started(error: &io::Error) -> bool {
     !error.get_ref().is_some_and(|inner| inner.is::<NotStarted>())
-}
-
-/// Whether a [`HolderLink::spawn`] failure reported that the system had no free PTY.
-pub fn spawn_found_no_free_pty(error: &io::Error) -> bool {
-    error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<NotStarted>())
-        .is_some_and(|e| e.pty_exhausted)
-}
-
-/// Fallback classification for an older holder that outlived an upgrade and sent
-/// `SPAWN_FAILED` with an `open a PTY:` message instead of `PTY_EXHAUSTED`.
-fn legacy_pty_exhausted_message(message: &str) -> bool {
-    if !message.starts_with("open a PTY:") {
-        return false;
-    }
-    const MARKERS: [&str; 6] = [
-        "Device not configured",
-        "No such device or address",
-        "No space left on device",
-        "Too many open files",
-        "Resource temporarily unavailable",
-        "(os error 6)",
-    ];
-    MARKERS.iter().any(|marker| message.contains(marker))
 }
 
 /// A holder's answer to an ADOPT, still on its way ([`HolderLink::adopt`]):
@@ -282,7 +254,7 @@ impl HolderLink {
             if !state.open {
                 return Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
-                    NotStarted { message: "holder link lost".to_string(), pty_exhausted: false },
+                    NotStarted("holder link lost".to_string()),
                 ));
             }
             state.sinks.insert(chan, sink);
@@ -593,13 +565,7 @@ fn read_loop(
                             acked.remove(&chan);
                         }
                         if let Some(waiter) = waiter {
-                            let pty_exhausted = code == crate::error_code::PTY_EXHAUSTED
-                                || (code == crate::error_code::SPAWN_FAILED
-                                    && legacy_pty_exhausted_message(&message));
-                            let _ = waiter.try_send(Err(io::Error::other(NotStarted {
-                                message,
-                                pty_exhausted,
-                            })));
+                            let _ = waiter.try_send(Err(io::Error::other(NotStarted(message))));
                         } else {
                             if let Some(adoption) = adoption {
                                 let _ = adoption.try_send(Err(io::Error::other(message.clone())));

@@ -241,7 +241,7 @@ fn work_place_of(s: &Scenario, share: Option<u8>) -> Reason {
     });
     let host = work_place::Host {
         ncpu: CORES,
-        busy_cores: s.load,
+        load1: s.load,
         psi_cpu_some10: None,
         mem_available_gib: s.ram_free_gb,
         sleeping: false,

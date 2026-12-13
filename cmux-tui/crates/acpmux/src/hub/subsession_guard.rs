@@ -135,12 +135,6 @@ pub(super) fn is_family(provenance: Option<&Value>) -> bool {
     is_family_prompt(provenance) || is_family_retry(provenance) || continuation
 }
 
-/// The family sender a prompt of `provenance` speaks for ([`is_family`]), whose continuation
-/// speaks for it too (`auto_resume.rs` `CutTurn::from`).
-pub(super) fn family_from(provenance: Option<&Value>) -> Option<&str> {
-    provenance.filter(|p| is_family(Some(p))).and_then(|p| p["from"].as_str())
-}
-
 /// The refusal of a child that would ask less than its caller.
 pub(super) fn asks_less(why: &str) -> RpcError {
     refusal(
@@ -150,23 +144,6 @@ pub(super) fn asks_less(why: &str) -> RpcError {
         ),
         json!({"why": why}),
     )
-}
-
-/// [`asks_less`] for a harness that cannot ask: it offers no mode that asks as much, or its
-/// command pins full access. Not a mode that failed to set.
-fn cannot_ask(why: &str) -> RpcError {
-    let mut e = asks_less(why);
-    if let Some(data) = e.data.as_mut() {
-        data.set("cannotAsk", json!(true));
-    }
-    e
-}
-
-/// Whether `e` is a [`cannot_ask`] refusal.
-pub(super) fn is_cannot_ask(e: &RpcError) -> bool {
-    e.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str)
-        == Some("subsessions.asks_less")
-        && e.data.as_ref().and_then(|d| d.get("cannotAsk")) == Some(&json!(true))
 }
 
 /// Which trust walk [`folder_allowed`] makes.
@@ -512,10 +489,6 @@ impl Hub {
                 )
             }
         };
-        let (_, home) = crate::routes::places(&*self.config.read().await);
-        if let Err(binding) = crate::routes::remove_chat_binding(&home, &probe.id) {
-            tracing::warn!(session = %probe.id, "could not remove refused fork route binding: {binding}");
-        }
         let message = format!("{}; {closed}", e.message);
         RpcError { message, ..e }
     }
@@ -736,7 +709,7 @@ impl Hub {
         else {
             return Ok(false);
         };
-        let rules = !self.held_web_turn(parent);
+        let rules = !Self::web_turn(parent);
         // The parent as it is after the card: one that left full access meanwhile walks as it is now.
         self.subsession_folder_check(&parent.meta(), folder, Walk::Answered { rules }).await?;
         Ok(decided)
@@ -861,7 +834,7 @@ impl Hub {
             ));
         }
         if let Some(why) = argv_full_access(&cm.harness_argv) {
-            return Err(cannot_ask(&format!("harness {}: {why}", cm.harness)));
+            return Err(asks_less(&format!("harness {}: {why}", cm.harness)));
         }
         let family = crate::web_modes::family_of(&cm);
         let offered: Vec<String> = cm
@@ -885,13 +858,9 @@ impl Hub {
         };
         let mut candidates: Vec<String> = Vec::new();
         let table = self.web_modes();
-        // The family's local asking mode too (Antigravity's `default`, `start_mode.rs`), so a harness
-        // that can ask is moved there, never let through as one that cannot.
-        let local = super::start_mode::asking_mode(&family, &offered);
         let asking = own
             .into_iter()
             .chain(bridge.iter().map(|m| (*m).to_owned()))
-            .chain(local)
             .chain(table.modes(&family).iter().cloned())
             .chain(std::iter::once("ask".to_owned()));
         for mode in asking {
@@ -899,7 +868,6 @@ impl Hub {
                 candidates.push(mode);
             }
         }
-        let none_offered = candidates.is_empty();
         for mode in candidates {
             if self.set_mode(child, &mode).await.is_ok()
                 && self.receiver_access(&child.meta(), pm).await <= mine
@@ -914,7 +882,7 @@ impl Hub {
                 crate::web_modes::mode_of(&cm).as_deref().unwrap_or("(none)")
             )
         });
-        Err(if none_offered { cannot_ask(&why) } else { asks_less(&why) })
+        Err(asks_less(&why))
     }
 }
 

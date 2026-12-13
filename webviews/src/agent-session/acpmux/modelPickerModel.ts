@@ -1,5 +1,4 @@
 import { knownMark } from "../shared/AgentMark";
-import { agentKey } from "../shared/agentKey";
 import { agentName } from "./agents";
 import { type ModelPickerProps } from "./modelPickerLayout";
 
@@ -25,10 +24,6 @@ export type HarnessChoice = {
     fast?: boolean;
     inlineFast?: boolean;
     release?: string;
-    /** The Cloud plan's included model: its note, and its row leads (cloudV2Inference.ts). */
-    included?: string;
-    /** That note in full, its tooltip. */
-    includedTitle?: string;
   }[];
   unavailable?: string;
   acpmuxHarness?: string;
@@ -43,8 +38,6 @@ export type HarnessChoice = {
   folder?: ModelPickerProps["catalog"][number]["folder"];
   /** The brand the row's mark draws (a folder profile's icon or family, else its id). */
   mark?: string;
-  /** What its models run on when that is no login of the harness's ("Included with your plan"). */
-  accountName?: string;
   /** The curated models listed first (topModels/); the rest fold under More models. */
   top?: readonly string[];
 };
@@ -86,12 +79,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
   for (const entry of ordered) {
     if (entry.folder || (entry.pickable === false && !entry.notInstalled)) continue;
     const name = agentName(entry.id, entry.name);
-    // Distinct agent families that share a display name (e.g. legacy `gemini` and `antigravity`,
-    // both named "Antigravity") must stay separate routes for `familyTabs` / `leadRoute`, never
-    // collapse into one entry where Gemini CLI's effort-less catalog models or failed probe poison
-    // Antigravity's probed list.
-    const family = entry.family ?? agentKey(entry.id) ?? entry.id;
-    const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}\u0000${family}`;
+    const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}`;
     const existing = byName.get(key);
     // An installed harness of the same name already stands for it.
     if (existing && entry.notInstalled) continue;
@@ -107,21 +95,8 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
           if (!models) {
             models = [...sources[0]!.models];
             for (const source of sources.slice(1)) {
-              const byId = new Map(models.map((model, index) => [model.id, index] as const));
-              for (const model of source.models) {
-                const index = byId.get(model.id);
-                if (index === undefined) {
-                  byId.set(model.id, models.length);
-                  models.push(model);
-                } else if (!models[index]!.efforts?.length && model.efforts?.length) {
-                  models[index] = {
-                    ...models[index]!,
-                    efforts: model.efforts,
-                    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-                    ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
-                  };
-                }
-              }
+              const known = new Set(models.map((model) => model.id));
+              for (const model of source.models) if (!known.has(model.id)) models.push(model);
             }
           }
           return models;
@@ -133,8 +108,6 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
         ...(entry.top ? { top: entry.top } : {}),
-        ...(entry.mark ? { mark: entry.mark } : {}),
-        ...(entry.accountName ? { accountName: entry.accountName } : {}),
       };
       result.push(next);
       byName.set(key, { choice: next, sources });
@@ -143,8 +116,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
     existing.sources.push(entry);
     existing.choice.ids.push(entry.id);
     existing.choice.family ??= entry.family;
-    // A healthy source keeps the merged entry available; a secondary stale source never poisons it.
-    if (!entry.unavailable) existing.choice.unavailable = undefined;
+    existing.choice.unavailable ??= entry.unavailable;
     existing.choice.top ??= entry.top;
   }
   return [...result, ...profiles];

@@ -244,14 +244,6 @@ impl Session {
         self.liveness.stalled
     }
 
-    /// Whether this host sends heartbeats (a cursor position or a clock pong
-    /// was heard): only then does silence mean anything, and only then can
-    /// [`Session::is_stalled`] turn true. A viewer that knows the host is
-    /// talking need not ask a still page for a keyframe to learn it is alive.
-    pub fn hears_heartbeats(&self) -> bool {
-        self.liveness.heartbeats
-    }
-
     /// The oldest ready frame of any stream, with its stream.
     pub fn pop_frame(&mut self) -> Option<(u16, CompleteFrame)> {
         while let Some(stream) = self.ready.pop_front() {

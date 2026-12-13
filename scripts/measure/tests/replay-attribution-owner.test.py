@@ -22,5 +22,4 @@ cases = [  # innermost first
 bad = [(f, want, own(f)) for f, want in cases if own(f) != want]
 for f, want, got in bad:
     print(f"FAIL {f}: want {want!r}, got {got!r}")
-if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
-    sys.exit(1 if bad else 0)
+sys.exit(1 if bad else 0)

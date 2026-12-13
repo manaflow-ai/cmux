@@ -49,8 +49,16 @@ pub fn reply_result(content_type: &str, body: &str, id: u64) -> Result<Value, Re
     if body.len() > MAX_REPLY_BYTES {
         return Err(Refusal::new("the server's reply is too large"));
     }
-    let messages = response_messages(content_type, body)
-        .map_err(|_| Refusal::new("the server's reply is not JSON"))?;
+    let messages: Vec<Value> = if content_type.to_ascii_lowercase().starts_with("text/event-stream")
+    {
+        sse_messages(body)
+    } else {
+        match serde_json::from_str::<Value>(body) {
+            Ok(Value::Array(items)) => items,
+            Ok(one) => vec![one],
+            Err(_) => return Err(Refusal::new("the server's reply is not JSON")),
+        }
+    };
     let reply = messages
         .into_iter()
         .find(|m| m.get("id").and_then(Value::as_u64) == Some(id))
@@ -63,52 +71,27 @@ pub fn reply_result(content_type: &str, body: &str, id: u64) -> Result<Value, Re
     reply.get("result").cloned().ok_or_else(|| Refusal::new("the server's reply has no result"))
 }
 
-/// The JSON messages from a complete response body, including any final SSE event.
-pub fn response_messages(content_type: &str, body: &str) -> serde_json::Result<Vec<Value>> {
-    if !content_type.to_ascii_lowercase().starts_with("text/event-stream") {
-        return Ok(match serde_json::from_str(body)? {
-            Value::Array(items) => items,
-            one => vec![one],
-        });
-    }
-
-    let mut messages = Vec::new();
-    let mut event = SseEvent::default();
+/// The JSON messages of an event stream: each event's `data:` lines joined.
+fn sse_messages(body: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut data = String::new();
     for line in body.lines().chain(std::iter::once("")) {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() {
-            messages.extend(event.take_message());
-        } else {
-            event.push_line(line);
-        }
-    }
-    Ok(messages)
-}
-
-/// Data lines for a single server-sent event. Callers choose when to flush.
-#[derive(Default)]
-pub struct SseEvent(String);
-
-impl SseEvent {
-    /// Appends a `data:` field and ignores all other fields.
-    pub fn push_line(&mut self, line: &str) {
-        if let Some(data) = line.strip_prefix("data:") {
-            if !self.0.is_empty() {
-                self.0.push('\n');
+            if !data.is_empty() {
+                if let Ok(v) = serde_json::from_str::<Value>(&data) {
+                    out.push(v);
+                }
+                data.clear();
             }
-            self.0.push_str(data.strip_prefix(' ').unwrap_or(data));
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
         }
     }
-
-    /// Clears the event and returns its message if it contains valid JSON.
-    pub fn take_message(&mut self) -> Option<Value> {
-        if self.0.is_empty() {
-            return None;
-        }
-        let message = serde_json::from_str(&self.0).ok();
-        self.0.clear();
-        message
-    }
+    out
 }
 
 /// The tools of one `tools/list` result and its next cursor.

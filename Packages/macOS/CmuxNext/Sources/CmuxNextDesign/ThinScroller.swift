@@ -50,34 +50,6 @@ public final class ThinScroller: NSScroller {
     static let knobAlpha: CGFloat = 0.32
     static let expandedKnobAlpha: CGFloat = 0.5
 
-    /// The knob's widths and opacities over the label color, at rest and wide.
-    public struct KnobLook: Equatable, Sendable {
-        public var thickness: CGFloat
-        public var expandedThickness: CGFloat
-        public var alpha: CGFloat
-        public var expandedAlpha: CGFloat
-
-        public init(thickness: CGFloat, expandedThickness: CGFloat, alpha: CGFloat, expandedAlpha: CGFloat) {
-            self.thickness = thickness
-            self.expandedThickness = expandedThickness
-            self.alpha = alpha
-            self.expandedAlpha = expandedAlpha
-        }
-
-        /// Every thin scroller's knob: ``knobThickness`` and ``expandedKnobThickness``.
-        public static let standard = KnobLook(thickness: knobThickness, expandedThickness: expandedKnobThickness,
-                                              alpha: knobAlpha, expandedAlpha: expandedKnobAlpha)
-    }
-
-    /// This scroller's knob. A surface with its own look (the command palette's Raycast knob) sets it once.
-    public var knobLook: KnobLook = .standard {
-        didSet {
-            guard knobLook != oldValue else { return }
-            restingKnob.look = knobLook
-            placeKnob(animated: false)
-        }
-    }
-
     /// True fades the knob out at rest; false keeps it shown while the content overflows.
     public var autoHides: Bool {
         get { presence.autoHides }
@@ -154,7 +126,7 @@ public final class ThinScroller: NSScroller {
     /// ``expandedKnobThickness`` when `expanded`), 2 pt in from the scroller's trailing edge (a
     /// sideways scroller's bottom edge).
     public func knobRect(for rect: CGRect, expanded: Bool = false) -> CGRect {
-        let thickness = expanded ? knobLook.expandedThickness : knobLook.thickness
+        let thickness = expanded ? Self.expandedKnobThickness : Self.knobThickness
         guard isHorizontal else {
             return CGRect(x: bounds.maxX - thickness - 2, y: rect.minY + 2,
                           width: thickness, height: max(0, rect.height - 4))
@@ -324,10 +296,6 @@ public final class ThinScroller: NSScroller {
 final class ThinScrollerKnobView: NSView {
     private let bar = CALayer()
     private(set) var expanded = false
-    /// The bar's widths and opacities (its scroller's ``ThinScroller/knobLook``).
-    var look = ThinScroller.KnobLook.standard {
-        didSet { if look != oldValue { updateBar(animated: false) } }
-    }
     /// A sideways scroller's knob: the bar runs along the view's bottom side.
     var horizontal = false {
         didSet { if horizontal != oldValue { updateBar(animated: false) } }
@@ -368,8 +336,8 @@ final class ThinScrollerKnobView: NSView {
     }
 
     private func updateBar(animated: Bool) {
-        let thickness = expanded ? look.expandedThickness : look.thickness
-        let alpha = expanded ? look.expandedAlpha : look.alpha
+        let thickness = expanded ? ThinScroller.expandedKnobThickness : ThinScroller.knobThickness
+        let alpha = expanded ? ThinScroller.expandedKnobAlpha : ThinScroller.knobAlpha
         var color = CGColor(gray: 0.5, alpha: alpha)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             color = NSColor.labelColor.withAlphaComponent(alpha).cgColor

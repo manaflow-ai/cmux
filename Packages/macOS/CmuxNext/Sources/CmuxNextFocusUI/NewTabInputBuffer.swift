@@ -15,7 +15,6 @@ public final class NewTabInputBuffer {
     public let began: ContinuousClock.Instant
     private var events: [NSEvent] = []
     private var acknowledged = false
-    public private(set) var draining = false
     public private(set) var replaying = false
     private let focusField: () -> Bool
     private let deliver: (NSEvent) -> Void
@@ -43,11 +42,7 @@ public final class NewTabInputBuffer {
 
     /// Called by the acknowledgement and content/focus events; no elapsed-time readiness guess.
     public func drain() -> Bool {
-        guard acknowledged, !replaying, !draining else { return false }
-        draining = true
-        let focused = focusField()
-        draining = false
-        guard focused else { return false }
+        guard acknowledged, !replaying, focusField() else { return false }
         release()
         return true
     }

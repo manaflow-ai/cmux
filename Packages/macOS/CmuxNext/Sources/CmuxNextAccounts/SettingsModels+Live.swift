@@ -88,27 +88,12 @@ extension SettingsModels {
     /// opens in cmux's own browser (the person's when there is none), and acpmux's answer is awaited off the main thread
     /// (`chatgpt.wait`, a long poll the loop calls again while pending). `id`: an existing
     /// chatgpt-plan connection to sign in again.
-    func connectChatGPT(id: String?, servesCloud: Bool? = nil) async throws -> JSONValue {
+    func connectChatGPT(id: String?) async throws -> JSONValue {
         let environment = try await requireDaemonEnvironment()
         if let attempt = chatgptAttempt { await endAttempt(attempt, environment) }
-        let target = id.flatMap { $0.isEmpty ? nil : $0 }
-        if servesCloud == true, let target,
-           let plan = connections.first(where: {
-               $0["id"]?.stringValue == target && $0["kind"]?.stringValue == "chatgpt-plan"
-           }), plan["enabled"] == .bool(false), plan["signedIn"] == .bool(false) {
-            var enable: [String: any Sendable] = ["id": target, "enabled": true]
-            if let instance = plan["credentialInstance"]?.stringValue { enable["instance"] = instance }
-            _ = try await daemon(environment, .accountSet, enable)
-        }
         var params: [String: any Sendable] = [:]
-        if let target { params["id"] = target }
-        let reply: JSONValue
-        do {
-            reply = try JSONValue.parse(try await daemon(environment, .chatgptBegin, params))
-        } catch {
-            setChatGPT(attempt: nil, error: Self.daemonRefusal(error) ?? "unreachable", target: target)
-            throw error
-        }
+        if let id, !id.isEmpty { params["id"] = id }
+        let reply = try JSONValue.parse(try await daemon(environment, .chatgptBegin, params))
         // Only OpenAI's own sign-in page: the daemon's answer never opens anything else.
         guard let attempt = reply["attempt"]?.stringValue, !attempt.isEmpty,
               let url = reply["url"]?.stringValue.flatMap(URL.init(string:)), url.scheme == "https", url.host == "auth.openai.com",
@@ -117,7 +102,7 @@ extension SettingsModels {
             if let attempt = reply["attempt"]?.stringValue, !attempt.isEmpty { await endAttempt(attempt, environment) }
             throw PageError(code: "cmux.models.chatgpt_bad_reply", message: "acpmux did not start a ChatGPT sign-in")
         }
-        setChatGPT(attempt: attempt, error: nil, target: target)
+        setChatGPT(attempt: attempt, error: nil)
         do {
             try await openSignIn(url, owner: "chatgpt:\(attempt)")
         } catch {
@@ -157,20 +142,13 @@ extension SettingsModels {
             case "pending":
                 continue
             case "done":
-                await refresh()
                 finish(attempt, error: nil)
+                await refresh()
                 return
             case "cancelled":
                 return finish(attempt, error: nil)
             default:
-                let code = reply["error"]?.stringValue ?? "failed"
-                var wrong: (actual: String, expected: String)?
-                if code == "different_account",
-                   let actual = reply["actual"]?.stringValue,
-                   let expected = reply["expected"]?.stringValue {
-                    wrong = (actual: actual, expected: expected)
-                }
-                return finish(attempt, error: code, wrongAccount: wrong)
+                return finish(attempt, error: reply["error"]?.stringValue ?? "failed")
             }
         }
         await endAttempt(attempt, environment)
@@ -195,14 +173,9 @@ extension SettingsModels {
         _ = try? await daemon(environment, .chatgptCancel, ["attempt": attempt])
     }
 
-    private func finish(
-        _ attempt: String,
-        error: String?,
-        wrongAccount: (actual: String, expected: String)? = nil
-    ) {
+    private func finish(_ attempt: String, error: String?) {
         guard chatgptAttempt == attempt else { return }
-        let target = error != nil ? chatgptTarget : nil
-        setChatGPT(attempt: nil, error: error, target: target, wrongAccount: wrongAccount)
+        setChatGPT(attempt: nil, error: error)
         dismissSignInPage?("chatgpt:\(attempt)")
         if let error { onSignInFailed?("codex", error) }
     }

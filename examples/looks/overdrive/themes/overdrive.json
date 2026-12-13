@@ -39,7 +39,7 @@
   "appearance.fontSmoothing": "antialiased",
 
   // Round panes floating over the window with a gap: chunky, separate pieces.
-  "appearance.chromeStyle": "shell",
+  "appearance.chromeStyle": "floating",
   "appearance.borders": "default",
   "appearance.focusIndicator": "both",
   "appearance.density": "comfortable",

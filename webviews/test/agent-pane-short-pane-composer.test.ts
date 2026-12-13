@@ -24,15 +24,7 @@ await requireBrowserLane("agent-pane-short-pane-composer.test.ts", async () => {
   setDefaultTimeout(300_000);
   const browsers = new Map<string, Browser>();
   for (const [name, launch] of [
-    [
-      "chromium",
-      () =>
-        chromium.launch({
-          headless: true,
-          timeout: 30_000,
-          ignoreDefaultArgs: ["--hide-scrollbars"],
-        }),
-    ],
+    ["chromium", () => chromium.launch({ headless: true, timeout: 30_000, ignoreDefaultArgs: ["--hide-scrollbars"] })],
     ["webkit", () => webkit.launch({ headless: true, timeout: 30_000 })],
   ] as const) {
     try {
@@ -57,7 +49,7 @@ await requireBrowserLane("agent-pane-short-pane-composer.test.ts", async () => {
       turns: 30,
       running: true,
       session: { queued: queue.length, queue, steering: true, queuePaused: false },
-      ready: ".acpmux-transcript-queue",
+      ready: ".acpmux-composer-queue",
     });
     // The first load can run Vite's dependency optimizer and reload mid-compile.
     current = browsers.values().next().value;

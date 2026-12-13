@@ -129,23 +129,22 @@ test("on: letting go early answers nothing and empties the ring", async () => {
   await act(async () => card.root.unmount());
 });
 
-// Unified C2: no letter keys; the card's 1 held allows, 3 denies (Return held on the composer is below).
-test("on: the card's 1 key held answers; released early it does not; 3 still denies at once", async () => {
+test("on: the card's y key held answers; released early it does not; n still denies at once", async () => {
   const card = await mountCard(ask("keys", "npm test"), { scope: "all", durationMs: HOLD_MS });
-  await fire(doc.body, "keydown", { key: "1", code: "Digit1" });
+  await fire(doc.body, "keydown", { key: "y", code: "KeyY" });
   await wait(HOLD_MS / 3);
-  await fire(doc.body, "keyup", { key: "1", code: "Digit1" });
+  await fire(doc.body, "keyup", { key: "y", code: "KeyY" });
   await wait(HOLD_MS + 40);
   expect(card.answers).toEqual([]);
-  await fire(doc.body, "keydown", { key: "1", code: "Digit1" });
+  await fire(doc.body, "keydown", { key: "y", code: "KeyY" });
   // A held key repeats: the repeats neither restart nor answer.
-  await fire(doc.body, "keydown", { key: "1", code: "Digit1", repeat: true });
+  await fire(doc.body, "keydown", { key: "y", code: "KeyY", repeat: true });
   await wait(HOLD_MS + 40);
   expect(card.answers).toEqual(["allow"]);
   await act(async () => card.root.unmount());
   const second = await mountCard(ask("deny", "npm test"), { scope: "all", durationMs: HOLD_MS });
   expect(second.deny.hasAttribute("data-hold")).toBe(false);
-  await fire(doc.body, "keydown", { key: "3", code: "Digit3" });
+  await fire(doc.body, "keydown", { key: "n", code: "KeyN" });
   expect(second.answers).toEqual(["reject"]);
   await act(async () => second.root.unmount());
 });
@@ -216,20 +215,20 @@ test("the grouped panel: under hold its Allow answers only after the hold, Deny 
       ),
     );
   await render("destructive");
-  const allow = host.querySelector<HTMLButtonElement>('button[data-decision="allow_once"]')!;
+  const allow = host.querySelector<HTMLButtonElement>(".acpmux-ask-action.is-primary")!;
   expect(allow.getAttribute("data-hold")).toBe("idle");
   await fire(allow, "click", { detail: 1 });
   expect(sent).toEqual([]);
   await fire(allow, "pointerdown");
   await wait(HOLD_MS + 40);
   expect(sent).toEqual(["allow_once"]);
-  const deny = host.querySelector<HTMLButtonElement>('button[data-decision="deny"]')!;
+  const deny = [...host.querySelectorAll<HTMLButtonElement>(".acpmux-ask-action")].at(-1)!;
   expect(deny.hasAttribute("data-hold")).toBe(false);
   await fire(deny, "click", { detail: 1 });
   expect(sent).toEqual(["allow_once", "deny"]);
   // Off: the same Allow answers on its click.
   await render("off");
-  const plain = host.querySelector<HTMLButtonElement>('button[data-decision="allow_once"]')!;
+  const plain = host.querySelector<HTMLButtonElement>(".acpmux-ask-action.is-primary")!;
   expect(plain.hasAttribute("data-hold")).toBe(false);
   await fire(plain, "click", { detail: 1 });
   expect(sent).toEqual(["allow_once", "deny", "allow_once"]);
@@ -258,14 +257,14 @@ async function liveCard(first: AcpmuxPermission, hold: Hold) {
 
 test("F1: a hold started on ask A never approves the ask B that replaces it; B needs its own press", async () => {
   const card = await liveCard(ask("ask-a", "npm test"), { scope: "all", durationMs: HOLD_MS });
-  // 1 goes down on A and stays down while A is replaced by B.
-  await fire(doc.body, "keydown", { key: "1", code: "Digit1" });
+  // y goes down on A and stays down while A is replaced by B.
+  await fire(doc.body, "keydown", { key: "y", code: "KeyY" });
   expect(card.allow().getAttribute("data-hold")).toBe("holding");
   await card.show(ask("ask-b", "npm run build"));
   expect(card.allow().getAttribute("data-hold")).toBe("idle");
   await wait(HOLD_MS * 2);
   expect(card.answers).toEqual([]);
-  await fire(doc.body, "keyup", { key: "1", code: "Digit1" });
+  await fire(doc.body, "keyup", { key: "y", code: "KeyY" });
   // A pointer hold on A, then B: the same.
   await card.show(ask("ask-c", "npm test"));
   await fire(card.allow(), "pointerdown");
@@ -274,9 +273,9 @@ test("F1: a hold started on ask A never approves the ask B that replaces it; B n
   expect(card.answers).toEqual([]);
   await fire(card.allow(), "pointerup");
   // A fresh press on the ask shown answers that ask only.
-  await fire(doc.body, "keydown", { key: "1", code: "Digit1" });
+  await fire(doc.body, "keydown", { key: "y", code: "KeyY" });
   await wait(HOLD_MS + 40);
-  await fire(doc.body, "keyup", { key: "1", code: "Digit1" });
+  await fire(doc.body, "keyup", { key: "y", code: "KeyY" });
   expect(card.answers).toEqual(["ask-d:allow"]);
   await act(async () => card.root.unmount());
 });
@@ -300,11 +299,11 @@ test("F1: the panel's hold ends when its group's revision changes", async () => 
       );
     });
   await render(1);
-  await fire(host.querySelector('button[data-decision="allow_once"]')!, "pointerdown");
+  await fire(host.querySelector(".acpmux-ask-action.is-primary")!, "pointerdown");
   await render(2);
   await wait(HOLD_MS * 2);
   expect(sent).toEqual([]);
-  const allow = host.querySelector('button[data-decision="allow_once"]')!;
+  const allow = host.querySelector(".acpmux-ask-action.is-primary")!;
   await fire(allow, "pointerup");
   await fire(allow, "pointerdown");
   await wait(HOLD_MS + 40);
@@ -334,7 +333,7 @@ test("F3: the window losing focus ends a pointer hold and a key hold", async () 
   await fire(card.allow, "pointerdown");
   await act(async () => void dom.window.dispatchEvent(new dom.window.Event("blur")));
   expect(card.allow.getAttribute("data-hold")).toBe("idle");
-  await fire(doc.body, "keydown", { key: "1", code: "Digit1" });
+  await fire(doc.body, "keydown", { key: "y", code: "KeyY" });
   expect(card.allow.getAttribute("data-hold")).toBe("holding");
   await act(async () => void dom.window.dispatchEvent(new dom.window.Event("blur")));
   await wait(HOLD_MS * 2);
@@ -345,7 +344,7 @@ test("F3: the window losing focus ends a pointer hold and a key hold", async () 
 test("F3: a key hold from the composer ends when the composer loses focus", async () => {
   const card = await mountCard(ask("origin", "npm test"), { scope: "all", durationMs: HOLD_MS });
   editor.focus();
-  await fire(editor, "keydown", { key: "Enter", code: "Enter" });
+  await fire(editor, "keydown", { key: "y", code: "KeyY" });
   expect(card.allow.getAttribute("data-hold")).toBe("holding");
   await act(async () => editor.blur());
   expect(card.allow.getAttribute("data-hold")).toBe("idle");
@@ -357,17 +356,17 @@ test("F3: a key hold from the composer ends when the composer loses focus", asyn
 test("F4: the held key's repeats are the hold's and type nothing", async () => {
   const card = await mountCard(ask("repeat", "npm test"), { scope: "all", durationMs: HOLD_MS * 4 });
   editor.focus();
-  await fire(editor, "keydown", { key: "Enter", code: "Enter" });
+  await fire(editor, "keydown", { key: "y", code: "KeyY" });
   const repeat = new dom.window.KeyboardEvent("keydown", {
-    key: "Enter",
-    code: "Enter",
+    key: "y",
+    code: "KeyY",
     repeat: true,
     bubbles: true,
     cancelable: true,
   });
   await act(async () => void editor.dispatchEvent(repeat));
   expect(repeat.defaultPrevented).toBe(true);
-  await fire(editor, "keyup", { key: "Enter", code: "Enter" });
+  await fire(editor, "keyup", { key: "y", code: "KeyY" });
   editor.blur();
   await act(async () => card.root.unmount());
 });

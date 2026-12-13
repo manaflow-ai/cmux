@@ -1,5 +1,3 @@
-import os
-import sys
 import copy
 import json
 from pathlib import Path
@@ -18,8 +16,9 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, os.path.dirname(str(REPO / "scripts/verification_receipt.py")))
-import verification_receipt as a  # by name: one module object per file (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location("verification_receipt", REPO / "scripts/verification_receipt.py")
+a = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(a)
 ROOT = REPO / "tests/fixtures/verification_receipt"
 
 

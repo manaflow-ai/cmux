@@ -6,10 +6,7 @@ use serde_json::{Value, json};
 
 use super::{CloudConversations, CloudError, HttpReply};
 
-#[path = "environments_v2.rs"]
-mod v2;
-
-pub(super) fn invalid() -> CloudError {
+fn invalid() -> CloudError {
     CloudError::BadRequest("Invalid cloud environment request. Check the fields.".into())
 }
 
@@ -51,7 +48,7 @@ fn repository(value: Option<&Value>) -> Result<&str, CloudError> {
         .ok_or_else(invalid)
 }
 
-pub(super) fn identifier(value: Option<&Value>) -> Result<&str, CloudError> {
+fn identifier(value: Option<&Value>) -> Result<&str, CloudError> {
     value
         .and_then(Value::as_str)
         .filter(|id| {
@@ -101,10 +98,6 @@ impl CloudConversations {
         origin: &str,
         access_token: &str,
     ) -> Result<Value, CloudError> {
-        let params = parameters.as_object().ok_or_else(invalid)?;
-        if let Some(target) = v2::active_target(access_token) {
-            return v2::dispatch(self, action, params, &target);
-        }
         // The verified native app supplies the existing platform resolver's origin and a
         // freshly minted cmux install token. Neither is a page parameter or a Home lease.
         let base = url::Url::parse(origin).map_err(|_| invalid())?;
@@ -126,6 +119,7 @@ impl CloudConversations {
                     CloudError::Unavailable("The cloud environment could not be reached.".into())
                 })
         };
+        let params = parameters.as_object().ok_or_else(invalid)?;
         let reply = match action {
             "list" if params.is_empty() => send("GET", "/v1/cloud-environments", &Value::Null)?,
             "get" if params.len() == 1 => {

@@ -36,17 +36,8 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing, PageOverlayPrese
     private(set) var toastView: CmuxToastView?
     private let styles: CmuxToastStyleStore
     private let timer: DemandTimer
-    /// The pointer is on the notice, as last reported: its time still runs, and when it is up the pointer is found
-    /// again (`timeUp(start:)`); still on it, the notice gets its full time again.
+    /// The pointer is on the notice: its time waits.
     private(set) var isHeld = false
-    /// Counts the timer's starts: a time-up from a replaced start does nothing.
-    private var timerStart = 0
-    /// Whether the pointer is on the notice now, computed again from where it is (not the last report); tests
-    /// answer for a pointer they cannot move.
-    var pointerIsOn: (BrowserNoticeView) -> Bool = { notice in
-        PointerHover.refresh(in: notice.window)
-        return notice.toastView?.isHovered == true
-    }
     /// Its page is off screen (another tab shows, the pane hid): its time waits, and starts over in full when
     /// it shows again (``PageFloatingOverlays`` reports it).
     private(set) var isParked = false
@@ -76,28 +67,13 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing, PageOverlayPrese
     /// It stays until it is closed or its condition ends (a tab that waits for Chromium): no time of its own.
     var stays = false
 
-    /// Starts the notice's full time over (shown, replaced, or the pointer left it). It runs while the pointer is
-    /// on it too: when it ends, the pointer is found again (`timeUp(start:)`), since an exit during a drag never comes.
+    /// Starts the notice's full time over (shown, replaced, or the pointer left it); while the pointer is
+    /// on it, the time waits instead.
     func restartTimer() {
-        guard !isParked, !stays else { return timer.cancel() }
-        timerStart += 1
-        let start = timerStart
+        guard !isHeld, !isParked, !stays else { return timer.cancel() }
         timer.schedule(after: shownDuration, reason: "browser notice timeout") { @MainActor [weak self] in
-            self?.timeUp(start: start)
+            self?.onTimeout?()
         }
-    }
-
-    /// Its time ended: it goes, unless the pointer is on it now (computed again, not the last report); then it
-    /// gets its full time again.
-    private func timeUp(start: Int) {
-        // A start since replaced this one (an exit restarted the full time while this fire hopped here) decides.
-        guard start == timerStart else { return }
-        if isHeld {
-            if pointerIsOn(self) { return restartTimer() }
-            isHeld = false
-        }
-        timer.cancel()
-        onTimeout?()
     }
 
     /// Stops the notice's time (it is closing, or parked while its tab is hidden).
@@ -112,7 +88,7 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing, PageOverlayPrese
     func pointerChanged(_ hovering: Bool) {
         guard hovering != isHeld else { return }
         isHeld = hovering
-        if !hovering, !isDismissing { restartTimer() }
+        if hovering { timer.cancel() } else if !isDismissing { restartTimer() }
     }
 
     private func rebuild() {

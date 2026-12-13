@@ -1,5 +1,4 @@
-// DEBUG only: Release builds link no microphone or speech API (I56, ``VoiceBuild``).
-#if os(iOS) && DEBUG
+#if os(iOS)
 import AVFoundation
 import Foundation
 public import Observation

@@ -109,18 +109,6 @@ class Workflow(unittest.TestCase):
         self.assertIn("$GITHUB_SHA", fetch)
         self.assertIn("--max-time", fetch)
 
-    def test_a_failed_fetch_leaves_the_job_green_and_skips_the_cancel(self):
-        # cmux#81134 at 9e4c8b02 (2026-12-13, run 49092692798): a 429 from raw.githubusercontent.com past curl's
-        # retries turned this housekeeping job red, and land-judge refused the PR on it.
-        doc = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
-        steps = doc["jobs"]["cancel"]["steps"]
-        fetch, cancel = steps[0], steps[-1]
-        self.assertEqual(fetch["id"], "fetch")
-        self.assertIn("if ! curl", fetch["run"])
-        self.assertIn("exit 0", fetch["run"])
-        self.assertIn('echo "ok=1" >> "$GITHUB_OUTPUT"', fetch["run"])
-        self.assertEqual(cancel["if"], "steps.fetch.outputs.ok == '1'")
-
 
 class TokenPools(unittest.TestCase):
     """The pass spends the CI pool Apps' hours first and stops at each token's floor, so the repository's

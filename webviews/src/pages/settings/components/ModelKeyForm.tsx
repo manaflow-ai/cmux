@@ -1,6 +1,5 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import { Button } from "../../../ui/Button";
-import { Input } from "../../../ui/Input";
 import type { ModelConnection } from "../ops";
 import { providerCredentials, type KeyProvider } from "../providerCatalog";
 import { t } from "../strings";
@@ -13,8 +12,6 @@ export function ModelKeyForm({
   cloud,
   busy,
   edit,
-  initialLabel,
-  hideLabelField,
   onKeyReplaced,
   error,
   run,
@@ -26,16 +23,12 @@ export function ModelKeyForm({
   cloud: boolean;
   busy: boolean;
   edit?: ModelConnection;
-  initialLabel?: string;
-  hideLabelField?: boolean;
   onKeyReplaced?(): void;
   error: string | null;
   run: Run;
   onClose(): void;
   onCancel(): void;
 }) {
-  const labelId = useId();
-  const [label, setLabel] = useState(initialLabel ?? "");
   const [key, setKey] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [verificationFailed, setVerificationFailed] = useState(false);
@@ -45,7 +38,6 @@ export function ModelKeyForm({
   const mayUseVertex = !edit && provider.id === "google" && apiKey.startsWith("AQ.");
   const vertex = provider.id === "vertex-express" || (mayUseVertex && useVertex);
   const valid = validKey(apiKey) || (!!edit && !apiKey);
-  const resolvedLabel = (hideLabelField ? initialLabel : label)?.trim() || "";
   const submit = async () => {
     if (busy || !valid) return;
     setSubmitted(true);
@@ -59,14 +51,13 @@ export function ModelKeyForm({
           verifyAccess: canCheck && !vertex && !verificationFailed,
           ...(edit
             ? { replace: edit.id, replaceInstance: edit.credentialInstance ?? undefined }
-            : { servesCloud: cloud, ...(resolvedLabel ? { label: resolvedLabel } : {}) }),
+            : { servesCloud: cloud }),
         },
         () => setVerificationFailed(true),
       ))
     ) {
       if (edit && apiKey) onKeyReplaced?.();
       setKey("");
-      setLabel("");
       onClose();
     }
   };
@@ -80,21 +71,6 @@ export function ModelKeyForm({
         void submit();
       }}
     >
-      {!edit && !hideLabelField && (
-        <div className="models-field">
-          <label htmlFor={labelId}>{t("settingsWindow.models.key.label")}</label>
-          <Input
-            id={labelId}
-            className="field"
-            autoComplete="off"
-            maxLength={128}
-            placeholder={provider.name}
-            value={label}
-            disabled={busy}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-        </div>
-      )}
       <SecretField
         label={t("settingsWindow.models.key.field")}
         placeholder={edit ? undefined : providerCredentials(provider).placeholder}

@@ -27,11 +27,7 @@ import Testing
         let scoped = nightly(legacy: false).credentialsDirectory(homeDirectory: home)
         #expect(previous.credentialsDirectory == scoped)
         #expect(scoped.pathComponents.suffix(2) == ["com.cmuxterm.app.nightly", "origin-0"])
-        // The adoption is this build's own store; a team-signed build wraps it with the shared sign-in session
-        // (#46910), so the own store is the one that adopts.
-        #expect(CloudAuth.ownTokenStore(configuration: nightly(legacy: true)) is ImportingTokenStore)
-        let store = CloudAuth.tokenStore(configuration: nightly(legacy: true))
-        #expect(store is ImportingTokenStore || store is SharedSessionTokenStore)
+        #expect(CloudAuth.tokenStore(configuration: nightly(legacy: true)) is ImportingTokenStore)
     }
 
     @Test func anyOtherSelectionHasNoStoreToAdopt() {

@@ -7,28 +7,13 @@ use super::*;
 impl Mux {
     /// Close a pane and every tab in it.
     pub fn close_pane_as(self: &Arc<Self>, actor: &Actor, target: PaneId) -> anyhow::Result<bool> {
-        self.close_pane_with_sizing_as(actor, target, None)
-    }
-
-    /// Close a pane and every tab in it, applying optional atomic
-    /// [`CloseSizingPolicy`] equalization in the same commit.
-    pub fn close_pane_with_sizing_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        target: PaneId,
-        close_sizing: Option<crate::CloseSizingPolicy>,
-    ) -> anyhow::Result<bool> {
         let Some(selectors) = self.ordinary_pane_selectors(target) else { return Ok(false) };
-        let mut fields = Map::new();
-        if let Some(policy) = close_sizing {
-            policy.insert_field(&mut fields);
-        }
         let commit = self
             .commit_ordinary_topology_operation_by(
                 actor,
                 ResourceOperation::PaneClose,
                 selectors,
-                fields,
+                Map::new(),
             )
             .with_context(|| format!("close pane {target}"))?;
         self.emit_resource_topology_legacy_events(ResourceOperation::PaneClose, &commit);
@@ -62,28 +47,13 @@ impl Mux {
         actor: &Actor,
         target: SurfaceId,
     ) -> anyhow::Result<bool> {
-        self.close_surface_with_sizing_as(actor, target, None)
-    }
-
-    /// [`Self::close_surface_as`] with optional atomic [`CloseSizingPolicy`]
-    /// equalization in the same commit.
-    pub fn close_surface_with_sizing_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        target: SurfaceId,
-        close_sizing: Option<crate::CloseSizingPolicy>,
-    ) -> anyhow::Result<bool> {
         let Some(selectors) = self.ordinary_tab_selectors(target) else { return Ok(false) };
-        let mut fields = Map::new();
-        if let Some(policy) = close_sizing {
-            policy.insert_field(&mut fields);
-        }
         let commit = self
             .commit_ordinary_topology_operation_by(
                 actor,
                 ResourceOperation::TabClose,
                 selectors,
-                fields,
+                Map::new(),
             )
             .with_context(|| format!("close surface {target}"))?;
         self.emit_resource_topology_legacy_events(ResourceOperation::TabClose, &commit);
@@ -124,7 +94,7 @@ impl Mux {
         let next = self
             .with_state(|state| state.resource_indexes.panes.get(&public_id).copied())
             .context("focused pane disappeared")?;
-        self.emit_selection_changed_for_pane(next);
+        self.emit(MuxEvent::TreeChanged);
         Ok(next)
     }
 
@@ -154,12 +124,11 @@ impl Mux {
         {
             return false;
         }
-        // The selection first: a client that holds the screen's panes applies the layout that
-        // follows with the active pane it names already set, and reads no tree for it.
-        self.emit_selection_changed_for_pane(pane);
         if let Some(screen) = layout_changed {
             self.emit_layout_changed(screen, None);
-        }
+        } else {
+            self.emit(MuxEvent::TreeChanged);
+        };
         true
     }
 
@@ -417,14 +386,7 @@ impl Mux {
         {
             return;
         }
-        let workspace = self.with_state(|state| {
-            state
-                .workspaces
-                .iter()
-                .find(|ws| ws.screens.iter().any(|candidate| candidate.id == screen))
-                .map(|ws| ws.id)
-        });
-        self.emit_selection_changed_in(workspace);
+        self.emit(MuxEvent::TreeChanged);
     }
 
     /// Select a workspace by index or relative delta.
@@ -461,9 +423,7 @@ impl Mux {
         {
             return;
         }
-        // The delta names the focused workspace (`active_workspace`), so the one that lost
-        // the focus needs none of its own.
-        self.emit_selection_changed_in(Some(workspace));
+        self.emit(MuxEvent::TreeChanged);
     }
 
     pub fn swap_panes_as(self: &Arc<Self>, actor: &Actor, pane: PaneId, target: PaneId) -> bool {

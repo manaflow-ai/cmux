@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-sign-notarize-nightly",
-  "step": "Cleanup keychain",
-  "nightly_only": "deletes the signing keychain"
-}

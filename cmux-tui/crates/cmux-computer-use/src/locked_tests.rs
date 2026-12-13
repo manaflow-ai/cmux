@@ -86,7 +86,6 @@ fn ctx() -> CallContext {
         call_id: None,
         origin: Origin::Local,
         tag: None,
-        scope: None,
     }
 }
 

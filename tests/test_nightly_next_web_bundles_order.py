@@ -67,8 +67,7 @@ if writes != [LAUNCH + ' "$(out "$INSPECTOR")"'] \
         or f'if [ -n "$OUT_ROOT" ]; then\n  {LAUNCH}' not in script:
     failures.append("build-web-bundles.sh may write the committed inspector page in-tree; the Chief would then read it")
 
-if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
-    if failures:
-        print("FAIL: nightly web bundles order\n  " + "\n  ".join(failures))
-        sys.exit(1)
-    print("PASS: nightly web bundles order")
+if failures:
+    print("FAIL: nightly web bundles order\n  " + "\n  ".join(failures))
+    sys.exit(1)
+print("PASS: nightly web bundles order")

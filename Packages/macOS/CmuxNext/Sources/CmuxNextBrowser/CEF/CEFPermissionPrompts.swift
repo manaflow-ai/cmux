@@ -17,11 +17,6 @@ struct CEFPermissionPrompts {
     /// `CEF_PERMISSION_TYPE_NOTIFICATIONS`: asked alone; an allowed site's notifications show as
     /// cmux banners (`BrowserWebNotificationScript`).
     static let notifications: Int64 = 1 << 15
-    /// Chromium Local Network Access (`CEF_PERMISSION_TYPE_LOCAL_NETWORK_ACCESS[_DEPRECATED]`,
-    /// `_LOCAL_NETWORK`, `_LOOPBACK_NETWORK`).
-    static let localNetworkAccess: Int64 = 1 << 25
-    static let localNetwork: Int64 = 1 << 26
-    static let loopbackNetwork: Int64 = 1 << 27
 
     /// Not a CEF bit: the shim sends it for getDisplayMedia() (`kPermissionDisplayCapture`).
     static let displayCapture: Int64 = 1 << 30
@@ -35,8 +30,6 @@ struct CEFPermissionPrompts {
         if permissions == geolocation { return .location }
         if permissions == displayCapture { return .screenShare }
         if permissions == notifications { return .notifications }
-        if permissions == localNetworkAccess || permissions == localNetwork { return .localNetwork }
-        if permissions == loopbackNetwork { return .loopbackNetwork }
         guard permissions != 0, permissions & ~(camera | cameraPanTiltZoom | microphone) == 0 else { return nil }
         let wantsCamera = permissions & (camera | cameraPanTiltZoom) != 0
         let wantsMicrophone = permissions & microphone != 0
@@ -142,8 +135,7 @@ private extension BrowserPromptKind {
     var isChromiumPermission: Bool {
         switch self {
         case .permission(.location), .permission(.camera), .permission(.microphone), .permission(.cameraAndMicrophone), .permission(.screenShare),
-             .permission(.clipboard), .permission(.notifications), .permission(.localNetwork), .permission(.loopbackNetwork),
-             .screenShareSources, .helperCaptureOff(_, .ask), .helperCaptureOff(_, .needed),
+             .permission(.clipboard), .permission(.notifications), .screenShareSources, .helperCaptureOff(_, .ask), .helperCaptureOff(_, .needed),
              .helperCaptureOff(_, .stillOff): true
         default: false
         }

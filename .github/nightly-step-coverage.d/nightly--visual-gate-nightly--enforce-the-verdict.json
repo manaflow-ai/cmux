@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "visual-gate-nightly",
-  "step": "Enforce the verdict",
-  "plumbing": true
-}

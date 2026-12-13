@@ -68,7 +68,7 @@ extension PageWebView {
     /// no server (the launch variable's, web-dev.json's or a projection window's) wins over it.
     var overlayInstallServingDocument: WebDevOverride.OverlayInstall? {
         guard PageDevServer.current == nil else { return nil }
-        let live = webViewIfLoaded.map { WebProjection.shared.override(for: $0) } ?? WebDevOverride.current
+        let live = WebProjection.shared.override(for: webView)
         guard let install = live.servedInstall, let root = Self.servedRoot(for: descriptor),
               live.overlayRoot(for: descriptor, bundledRoot: root) != nil
         else { return nil }

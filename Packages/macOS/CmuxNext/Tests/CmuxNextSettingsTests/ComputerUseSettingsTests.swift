@@ -175,7 +175,7 @@ import Testing
         #expect(Set(keys.map(\.id)) == ["computerUse.mode", "computerUse.deniedApps", "computerUse.allowOwnMachines",
                                          "computerUse.pauseOnTakeover", "computerUse.allowForeground", "computerUse.showCursor",
                                          "computerUse.cursorTag", "computerUse.settle", "computerUse.livePreview",
-                                         "computerUse.floatingPreview", "computerUse.menus", "computerUse.whileLocked"])
+                                         "computerUse.floatingPreview", "computerUse.menus"])
         let (settings, home) = try controller("{}")
         defer { try? FileManager.default.removeItem(at: home) }
         await settings.reload()

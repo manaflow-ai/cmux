@@ -364,7 +364,6 @@ pub fn run(argv: &mut [*mut c_char], out: PathBuf) -> i32 {
         on_text_input: None,
         on_dialog_dropped: None,
         on_find_result: None,
-        on_page_colors: None,
     };
     // SAFETY: argv, the strings and the callbacks outlive the call.
     unsafe {

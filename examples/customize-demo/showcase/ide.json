@@ -12,9 +12,9 @@
     "sidebar.groupBy": "folder",
     "sidebar.density": "compact",
     "agentPane.display.transcriptView": "verbose",
-    "agentPane.display.minimap": "compact",
+    "agentPane.display.minimap": "full",
     "agentPane.display.sessionInfo.placement": "push",
-    "appearance.chromeStyle": "flat",
+    "appearance.chromeStyle": "panes",
     "appearance.density": "compact"
   },
   "files": {

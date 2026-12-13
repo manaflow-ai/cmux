@@ -33,9 +33,7 @@ import Testing
         #expect(source.pendingTabTitle == nil)
         backend.failNext = "pane is gone"
         await source.newTab(besides: terminal.id, at: .end)
-        // A refused new tab adds nothing and shows no toast (I37); the reason goes to the log.
-        #expect(source.tabs.count == count + 1)
-        #expect(source.toastText == nil)
+        #expect(source.toastText?.hasPrefix("Couldn't") == true)
     }
 
     @Test func clearTabNameOnlyOnANamedTab() async throws {

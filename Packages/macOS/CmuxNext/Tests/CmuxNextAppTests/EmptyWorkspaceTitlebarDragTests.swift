@@ -1,7 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextDesign
-import CmuxNextLayout
 import CmuxNextSidebar
 import CmuxNextTabs
 import CmuxNextTestSupport

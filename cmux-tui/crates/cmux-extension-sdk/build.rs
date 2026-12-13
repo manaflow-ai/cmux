@@ -16,14 +16,8 @@ fn main() -> Result<()> {
     let scopes = host.join("generated/scopes.json");
     let signals = host.join("generated/signals.json");
     let runtime = host.join("js/src/index.ts");
-    // Package-relative paths so warm targets reused across worktrees/slots stay fresh.
-    for rel in [
-        "../cmux-app-host/schema/v2/events.json",
-        "../cmux-app-host/generated/scopes.json",
-        "../cmux-app-host/generated/signals.json",
-        "../cmux-app-host/js/src/index.ts",
-    ] {
-        println!("cargo::rerun-if-changed={rel}");
+    for path in [&events, &scopes, &signals, &runtime] {
+        println!("cargo::rerun-if-changed={}", path.display());
     }
     let out = std::env::var("OUT_DIR").map_err(|e| e.to_string())?;
     let source = api(&json(&events)?, &json(&scopes)?, &json(&signals)?, &text(&runtime)?)?;

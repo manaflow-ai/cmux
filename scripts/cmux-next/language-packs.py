@@ -52,7 +52,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import time
 
 BUNDLE_GLOB = "CmuxNext_*.bundle"
 # Web page string tables split one file per language (webviews/scripts/pages/split-strings.mjs):
@@ -288,10 +287,7 @@ def split(args) -> None:
         die(f"{app_pin} exists: this app was split already")
     if out.exists() and any(out.iterdir()):
         die(f"{out} is not empty")
-    selection_started = time.monotonic()
     chosen, chromium, left = selection(app, args.keep)
-    print(f"==> language pack selection: {len(chosen)} languages in {time.monotonic() - selection_started:.3f}s",
-          flush=True)
     stage = out / "stage"
     stage.mkdir(parents=True)
     packs = {}
@@ -299,16 +295,10 @@ def split(args) -> None:
     for lang, items in chosen.items():
         pak = chromium.get(lang)
         if not items and pak is None:
-            print(f"==> {lang}: no {lang}.lproj or {WEB_LOCALES_DIR}/{lang}.js in any {BUNDLE_GLOB} and no Chromium pak; no pack",
-                  flush=True)
+            print(f"==> {lang}: no {lang}.lproj or {WEB_LOCALES_DIR}/{lang}.js in any {BUNDLE_GLOB} and no Chromium pak; no pack")
             continue
         # Packed from the app (the same entries measure reads), then moved out of it.
-        pack_started = time.monotonic()
-        archive = tar_bytes(pack_entries(items, pak))
-        tar_ready = time.monotonic()
-        data = zstd_compress(archive)
-        del archive
-        compressed = time.monotonic()
+        data = zstd_compress(tar_bytes(pack_entries(items, pak)))
         stage_lang = stage / lang
         moved = 0
         if pak is not None:
@@ -332,9 +322,7 @@ def split(args) -> None:
             packs[lang]["chromium"] = pak.name[: -len(".lproj")]
         total_bytes += moved
         print(f"==> {lang}: {len(items)} bundles, Chromium {packs[lang].get('chromium', '-')}, "
-              f"{moved} bytes moved, pack {len(data)} bytes ({sha[:12]}); "
-              f"tar {tar_ready - pack_started:.3f}s, zstd {compressed - tar_ready:.3f}s, "
-              f"staging {time.monotonic() - compressed:.3f}s", flush=True)
+              f"{moved} bytes moved, pack {len(data)} bytes ({sha[:12]})")
     chromium_dir = app / "Contents" / "Resources" / CHROMIUM_DIR
     if chromium_dir.is_dir() and not any(chromium_dir.iterdir()):
         chromium_dir.rmdir()

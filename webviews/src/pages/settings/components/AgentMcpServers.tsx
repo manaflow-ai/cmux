@@ -10,7 +10,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Switch } from "../../../ui/Switch";
-import { useCardMemory, useStore } from "../context";
+import { useStore } from "../context";
 import { Select } from "../editors/Select";
 import type { AgentMcpRun, AgentMcpServer, AgentMcpState } from "../ops";
 import { t } from "../strings";
@@ -330,7 +330,7 @@ function Group({
 /** The Claude Code and Codex groups; nothing at all while the Labs switch is off. */
 export function AgentMcpServers() {
   const store = useStore();
-  const [state, setState] = useCardMemory<AgentMcpState>("agentMcp");
+  const [state, setState] = useState<AgentMcpState | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void store.runAgentMcp({ action: "refresh" }).then(setState);

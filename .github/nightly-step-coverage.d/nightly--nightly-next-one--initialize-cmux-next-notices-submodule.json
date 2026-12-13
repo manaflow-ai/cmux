@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Initialize cmux-next notices submodule",
-  "plumbing": true
-}

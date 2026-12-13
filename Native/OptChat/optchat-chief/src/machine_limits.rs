@@ -14,8 +14,8 @@
 //!   8 GB, 8-core Mac: 4. A helper's session (agent CLI, MCP servers, tool
 //!   processes) holds about 1-2 GB while it works, so 2 GB each leaves the
 //!   rest of RAM to the app and builds.
-//! - the hold, while the machine is over budget (CPUs at least
-//!   [`CPU_BUSY_PCT`]% busy, or macOS memory pressure warn/critical, or Linux memory PSI
+//! - the hold, while the machine is over budget (1-minute load at least
+//!   2 x cores, or macOS memory pressure warn/critical, or Linux memory PSI
 //!   `some avg10` >= 10): no new helper starts while [`FLOOR`] or more work, so
 //!   a swapping Mac drains instead of growing. Queued helpers start on the next
 //!   tick (60 s) that finds it within budget again.
@@ -32,9 +32,8 @@ pub const ENV: &str = "OPTCHAT_MACHINE_HELPERS";
 /// is never stopped from making progress.
 pub const FLOOR: usize = 2;
 
-/// The percent of all CPUs busy (user plus system) at which no new helper
-/// starts: cmux-host-budget's default `cpu_busy_pct`.
-pub const CPU_BUSY_PCT: f64 = 90.0;
+/// The load per core over which no new helper starts.
+pub const LOAD_PER_CORE: f64 = 2.0;
 
 /// What the machine is: its cores and its memory.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,8 +65,7 @@ pub fn ceiling_with(env: Option<&str>, machine: Option<Machine>) -> Option<usize
 /// One reading of the machine's load.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Load {
-    /// The percent of all CPUs busy since the previous reading; none on the first.
-    pub cpu_busy_pct: Option<f64>,
+    pub load1: Option<f64>,
     /// macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical.
     pub vm_pressure_level: Option<u32>,
     /// Linux `/proc/pressure/memory` `some avg10`.
@@ -76,9 +74,10 @@ pub struct Load {
 
 /// Why the machine is over budget for new helpers, or None when it has room.
 pub fn over_budget(machine: Machine, load: Load) -> Option<String> {
-    if let Some(busy) = load.cpu_busy_pct.filter(|b| *b >= CPU_BUSY_PCT) {
+    let limit = f64::from(machine.cores.max(1)) * LOAD_PER_CORE;
+    if let Some(l) = load.load1.filter(|l| *l >= limit) {
         return Some(format!(
-            "CPU {busy:.0}% busy on {} cores (limit {CPU_BUSY_PCT:.0}%)",
+            "load {l:.0} on {} cores (limit {limit:.0})",
             machine.cores
         ));
     }
@@ -122,7 +121,7 @@ pub fn this_machine() -> Option<Machine> {
 pub fn load_now() -> Load {
     let s = cmux_host_budget::Probe::sample(&cmux_host_budget::HostProbe);
     Load {
-        cpu_busy_pct: s.cpu_busy.map(|b| b * 100.0),
+        load1: s.load1,
         vm_pressure_level: s.vm_pressure_level,
         psi_some_avg10: s.psi_some_avg10,
     }
@@ -229,18 +228,18 @@ mod tests {
     #[test]
     fn the_overloaded_mac_is_over_budget() {
         let load = Load {
-            cpu_busy_pct: Some(100.0),
+            load1: Some(300.0),
             ..Load::default()
         };
-        assert!(over_budget(LUCAS, load).unwrap().contains("CPU 100% busy"));
+        assert!(over_budget(LUCAS, load).unwrap().contains("load 300"));
         let busy = Load {
-            cpu_busy_pct: Some(89.0),
+            load1: Some(29.0),
             vm_pressure_level: Some(1),
             ..Load::default()
         };
-        assert_eq!(over_budget(LUCAS, busy), None, "89% < 90%");
+        assert_eq!(over_budget(LUCAS, busy), None, "29 < 2 x 15");
         let swapping = Load {
-            cpu_busy_pct: Some(3.0),
+            load1: Some(3.0),
             vm_pressure_level: Some(4),
             ..Load::default()
         };

@@ -13,26 +13,14 @@ final class HomeChiefFormGroup: NSStackView {
     static let padding: CGFloat = 10
     /// The space between two rows; the hairline runs through its middle.
     static let rowGap: CGFloat = 12
-    /// The popover's cards (Messages' info panel): rows edge to edge with no gap, each row keeping its
-    /// own padding, and the hairline starting at the rows' label column.
-    static let listInset: CGFloat = 4
-    static let listHairlineInset: CGFloat = listInset + HomeChiefQuietRowView.horizontalPadding
     private var hairlines: [CALayer] = []
-    /// The rows' inset from the fill's sides.
-    let rowInset: CGFloat
-    /// The hairlines' inset from the fill's sides.
-    let hairlineInset: CGFloat
 
-    /// A form group; `list` is the popover's card: rows with no gap, hairlines at the label column.
-    init(list: Bool = false) {
-        rowInset = list ? Self.listInset : Self.padding
-        hairlineInset = list ? Self.listHairlineInset : Self.padding
+    init() {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
-        spacing = list ? 0 : Self.rowGap
-        let vertical: CGFloat = list ? 0 : 8
-        edgeInsets = NSEdgeInsets(top: vertical, left: rowInset, bottom: vertical, right: rowInset)
+        spacing = Self.rowGap
+        edgeInsets = NSEdgeInsets(top: 8, left: Self.padding, bottom: 8, right: Self.padding)
         wantsLayer = true
         layer?.cornerRadius = Self.corner
         layer?.cornerCurve = .continuous
@@ -45,22 +33,9 @@ final class HomeChiefFormGroup: NSStackView {
 
     /// Adds `row` across the group, inside its padding.
     func add(_ row: NSView) {
-        insert(row, at: arrangedSubviews.count)
-    }
-
-    /// Inserts `row` across the group at `index`, inside its padding.
-    func insert(_ row: NSView, at index: Int) {
         row.translatesAutoresizingMaskIntoConstraints = false
-        insertArrangedSubview(row, at: index)
-        row.widthAnchor.constraint(equalTo: widthAnchor, constant: -2 * rowInset).isActive = true
-    }
-
-    /// Hides the group when it shows no row; true when one shows.
-    @discardableResult
-    func hideWhenEmpty() -> Bool {
-        let shows = arrangedSubviews.contains { !$0.isHidden }
-        isHidden = !shows
-        return shows
+        addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: widthAnchor, constant: -2 * Self.padding).isActive = true
     }
 
     override func layout() {
@@ -97,8 +72,7 @@ final class HomeChiefFormGroup: NSStackView {
             line.isHidden = index >= gaps.count
             guard index < gaps.count else { continue }
             line.backgroundColor = color
-            line.frame = CGRect(x: hairlineInset, y: (gaps[index] - thickness / 2).rounded(.down), width: bounds.width - 2 * hairlineInset,
-                                height: thickness)
+            line.frame = CGRect(x: Self.padding, y: (gaps[index] - thickness / 2).rounded(.down), width: bounds.width - 2 * Self.padding, height: thickness)
         }
         CATransaction.commit()
     }

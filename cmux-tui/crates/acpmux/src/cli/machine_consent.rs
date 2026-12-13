@@ -16,12 +16,8 @@ pub(crate) struct Authority {
 
 impl Authority {
     pub(super) fn current(legacy: PathBuf) -> Result<Self> {
-        #[cfg(test)]
-        let account = crate::config::test_home().to_path_buf();
-        #[cfg(not(test))]
-        let account = account_home()?;
         Ok(Self {
-            root: crate::config::resolve_supervised_home(&account).join("machine-consent"),
+            root: crate::config::resolve_supervised_home(&account_home()?).join("machine-consent"),
             legacy,
         })
     }
@@ -256,10 +252,10 @@ impl Authority {
         }
         // Control and Screen keep what they were, now with their sources, so the file never reads
         // as an older build's (whose values were the person's own).
-        consent.control_local = crate::consent_grant::local_of(&consent, "control");
-        consent.screen_local = crate::consent_grant::local_of(&consent, "screen");
+        consent.control_local = crate::cli::consent_grant::local_of(&consent, "control");
+        consent.screen_local = crate::cli::consent_grant::local_of(&consent, "screen");
         let account = crate::machine_record::machine_user_id();
-        crate::consent_grant::recompute(&self.root, &mut consent, account.as_deref());
+        crate::cli::consent_grant::recompute(&self.root, &mut consent, account.as_deref());
         if granted {
             consent.granted_at = Some(crate::store::now_ms().to_string());
         }
@@ -268,7 +264,7 @@ impl Authority {
             &serde_json::to_vec(&consent)?,
         )?;
         // The change is made; a log that cannot be written does not undo it.
-        let _ = crate::consent_grant::log_local(self, surface, Some(granted));
+        let _ = crate::cli::consent_grant::log_local(self, surface, Some(granted));
         Ok(consent)
     }
 
@@ -284,12 +280,12 @@ impl Authority {
     ) -> Result<Consent> {
         self.prepare()?;
         // Waits a moment for a grant being applied, as `consent_grant::apply` does.
-        let _lock = crate::consent_grant::lock_waiting(self)?;
+        let _lock = crate::cli::consent_grant::lock_waiting(self)?;
         let mut consent = self.consent();
         // Read before the change: a file an older build wrote holds its local setting as the value.
         let (control, screen) = (
-            crate::consent_grant::local_of(&consent, "control"),
-            crate::consent_grant::local_of(&consent, "screen"),
+            crate::cli::consent_grant::local_of(&consent, "control"),
+            crate::cli::consent_grant::local_of(&consent, "screen"),
         );
         consent.control_local = control;
         consent.screen_local = screen;
@@ -298,7 +294,7 @@ impl Authority {
             "control" => consent.control_local = local,
             _ => anyhow::bail!("unknown consent surface"),
         }
-        crate::consent_grant::recompute(&self.root, &mut consent, account);
+        crate::cli::consent_grant::recompute(&self.root, &mut consent, account);
         if local == Some(true) {
             consent.granted_at = Some(crate::store::now_ms().to_string());
         }
@@ -306,7 +302,7 @@ impl Authority {
             &self.root.join("consent.json"),
             &serde_json::to_vec(&consent)?,
         )?;
-        let _ = crate::consent_grant::log_local(self, surface, local);
+        let _ = crate::cli::consent_grant::log_local(self, surface, local);
         Ok(consent)
     }
 

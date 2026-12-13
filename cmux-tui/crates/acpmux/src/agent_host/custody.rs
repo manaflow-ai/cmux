@@ -495,7 +495,8 @@ impl Custody {
         if let Some(fd) = &self.pidfd {
             return !pidfd_exited(fd);
         }
-        let exists = cmux_process::pid::running(pid);
+        // SAFETY: signal 0 only checks existence.
+        let exists = unsafe { libc::kill(pid as i32, 0) } == 0;
         exists && (self.harness_start.is_none() || start_time(pid) == self.harness_start)
     }
 }

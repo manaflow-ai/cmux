@@ -95,7 +95,7 @@ export default componentEntry<Props>({
   widths: { narrow: 360, normal: 520, wide: 720 },
   anchors: [{ selector: "[data-trust-fixture]" }],
   covers: ["agent-session/acpmux/TrustAsk.tsx#TrustAsk"],
-  styles: () => Promise.all([import("./styles.css"), import("../../theme/askCards.css")]),
+  styles: () => import("./styles.css"),
   load: async () => GalleryTrustAsk,
   variants: {
     "grid-ask": {

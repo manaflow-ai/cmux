@@ -76,9 +76,8 @@ enum RoomMoveHandlers {
             do {
                 let id = try await windows.createWorkspace(spawn, on: daemon, into: target)
                 guard let connection = daemon.connection, directories.count > 1 else { return nil }
-                let targetSize = (windows.controller(for: target) ?? windows.active).flatMap { windowSinglePaneTerminalSize($0) }
                 for cwd in directories.dropFirst() {
-                    _ = try await connection.createTerminal(in: WorkspaceKey(rawValue: id), cwd: cwd ?? nil, size: targetSize)
+                    _ = try await connection.createTerminal(in: WorkspaceKey(rawValue: id), cwd: cwd ?? nil)
                 }
                 return nil
             } catch {

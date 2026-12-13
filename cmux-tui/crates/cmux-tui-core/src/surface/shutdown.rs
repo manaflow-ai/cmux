@@ -227,13 +227,7 @@ impl Surface {
         }
     }
 
-    /// `for_successor`: a new owner took the session's listener and adopts
-    /// the hosts, so each host holds its output for it.
-    pub(crate) fn shutdown_for_daemon(
-        &self,
-        deadline: Instant,
-        for_successor: bool,
-    ) -> Option<TerminalJournalGap> {
+    pub(crate) fn shutdown_for_daemon(&self, deadline: Instant) -> Option<TerminalJournalGap> {
         if self.as_pty().is_some_and(|pty| pty.lifetime == PtyLifetime::DaemonOwned) {
             self.kill();
             return None;
@@ -249,8 +243,7 @@ impl Surface {
                 pty.cancel_host_fence_wait();
                 let mut gap = None;
                 if host.supports_journal_detach_fence()
-                    && let Err(error) =
-                        host.detach_for_daemon_shutdown_until(deadline, for_successor)
+                    && let Err(error) = host.detach_for_daemon_shutdown_until(deadline)
                 {
                     eprintln!(
                         "cmux-tui: terminal host {} detach fence failed: {error:#}",

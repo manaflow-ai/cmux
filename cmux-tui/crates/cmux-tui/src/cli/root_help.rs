@@ -18,7 +18,6 @@ pub(super) const APP_ONLY_SCOPES: &[&str] = &[
     "chat",
     "avatar",
     "billing",
-    "feedback",
     "auth",
     "env",
     "accounts",

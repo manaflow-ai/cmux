@@ -52,8 +52,6 @@ extension UpdaterService {
     /// The install ended with this app running: its relaunch record goes (``UpdateInstallCheck``), the windows come back.
     func abandonInstall() {
         UpdateInstallCheck.write(nil, defaults: defaults)
-        UpdateRelaunchFront.write(nil, defaults: defaults)
-        installingBuild = nil
         relaunchingForUpdate = false
         installAbandoned?()
     }

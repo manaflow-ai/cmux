@@ -48,7 +48,7 @@ public final class HomeChiefComputerControlBar: NSStackView {
     }
 
     let status = ThemedLabel(wrappingLabelWithString: "")
-    let button = HomeChiefActionButton(title: "", primary: false, height: 26)
+    let button = NSButton(title: "", target: nil, action: nil)
     /// The Chief's name, for the status and Give Back to <name>.
     var chief: () -> String = { "" }
     /// The lease's owner; nil hides the bar. Setting it starts following the lease.
@@ -74,20 +74,25 @@ public final class HomeChiefComputerControlBar: NSStackView {
         alignment = .centerY
         // The status takes the free width, so the button sits at the trailing edge (gravity areas would pack both leading).
         distribution = .fill
-        spacing = Metrics.space2
-        edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+        spacing = Metrics.space3
+        edgeInsets = NSEdgeInsets(top: Metrics.space3, left: Metrics.space5, bottom: Metrics.space3, right: Metrics.space3)
         wantsLayer = true
-        layer?.cornerRadius = HomeChiefComputerSection.screenCorner
+        layer?.cornerRadius = Metrics.surfaceCornerRadius
         layer?.cornerCurve = .continuous
         setAccessibilityIdentifier("cmux.home.chief.computer.control")
         status.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
-        status.ink = .primary
+        status.ink = .secondary
         status.maximumNumberOfLines = 2
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
         status.setAccessibilityIdentifier("cmux.home.chief.computer.control.status")
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         button.target = self
         button.action = #selector(clicked)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .horizontal)
         button.setAccessibilityIdentifier("cmux.home.chief.computer.control.button")
         addArrangedSubview(status)
         addArrangedSubview(button)
@@ -107,14 +112,9 @@ public final class HomeChiefComputerControlBar: NSStackView {
         applyFill()
     }
 
-    /// The bar's V3 surface (`Palette.groupFill` + hairline border), in its view's theme.
+    /// The bar's surface, the gate note's fill, in its view's theme.
     private func applyFill() {
-        let scale = window?.backingScaleFactor ?? 2
-        performWithTheme {
-            layer?.backgroundColor = Palette.groupFill.cgColor
-            layer?.borderColor = Palette.paneBorder.cgColor
-            layer?.borderWidth = Metrics.lineWidth(1 / scale)
-        }
+        performWithTheme { layer?.backgroundColor = Palette.hoverFill.cgColor }
     }
 
     /// Who holds the lease now, as the source last said.
@@ -148,8 +148,7 @@ public final class HomeChiefComputerControlBar: NSStackView {
         isHidden = line == nil
         guard let line else { return }
         status.stringValue = failed ? HomeEngineStrings.computerControlFailed(chief()) : line.status
-        status.ink = failed ? .danger : .primary
-        button.isPrimary = line.action == .giveBack
+        status.ink = failed ? .danger : .secondary
         button.title = line.action == .takeOver ? HomeEngineStrings.computerTakeOver : HomeEngineStrings.computerGiveBack(chief())
         button.isEnabled = busy == nil
     }

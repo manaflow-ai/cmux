@@ -1,6 +1,6 @@
 title: Agents show the name and icon they were given
 category: improved
-docs: https://cmux.com/next/docs/agents
+docs: https://cmux.com/docs/next/agents
 gallery: agent-pane.agent-identity/inline
 before: agent-pane.agent-identity/before
 

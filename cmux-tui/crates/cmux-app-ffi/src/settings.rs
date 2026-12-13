@@ -9,8 +9,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use cmux_config::app_ops::{self, OpError};
 
-use crate::dev_build_mark;
-
 /// Bumped on any change to a type, a function or an op.
 pub const CMUX_SETTINGS_ABI_VERSION: u32 = 1;
 /// The op ran; `*out` holds its reply.
@@ -71,9 +69,7 @@ pub unsafe extern "C" fn cmux_settings_call(
             Ok(value @ Value::Object(_)) => value,
             _ => return Err(CMUX_SETTINGS_ERR_INVALID),
         };
-        let result =
-            dev_build_mark::call(op, &request).unwrap_or_else(|| app_ops::call(op, &request));
-        match result {
+        match app_ops::call(op, &request) {
             Ok(reply) => Ok(serde_json::to_vec(&reply).unwrap_or_default()),
             Err(OpError::Unknown) => Err(CMUX_SETTINGS_ERR_UNKNOWN_OP),
             Err(OpError::Invalid(_)) => Err(CMUX_SETTINGS_ERR_INVALID),

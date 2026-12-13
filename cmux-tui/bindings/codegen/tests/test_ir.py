@@ -350,16 +350,6 @@ class IrTests(unittest.TestCase):
                         9,
                         "layout-undo-v1",
                     ),
-                    "expected_layout_revision": (
-                        "scalar",
-                        "uint64",
-                        "optional",
-                        True,
-                        True,
-                        None,
-                        None,
-                        "layout-revision-fence-v1",
-                    ),
                 },
             },
             "undo-layout": {

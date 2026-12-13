@@ -27,7 +27,7 @@
   "appearance.backgroundBlur": "glass",
   "appearance.glassTransparency": 0.35,
 
-  "appearance.chromeStyle": "shell",
+  "appearance.chromeStyle": "floating",
   "appearance.borders": "none",
   "appearance.titleAreaTone": "subtleTone",
 

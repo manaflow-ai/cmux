@@ -137,13 +137,9 @@ impl Manifest {
     }
 
     /// Puts it in place in `store`.
-    /// Returns the size it wrote, so a pack that reports it does not serialize it twice (a long
-    /// chat's manifest is a megabyte of JSON).
-    pub fn save(&self, store: &Store) -> Result<u64> {
+    pub fn save(&self, store: &Store) -> Result<()> {
         check_name(&self.name)?;
-        let json = self.to_json()?;
-        write_atomic(&store.manifest_path(&self.name), &json)?;
-        Ok(json.len() as u64)
+        write_atomic(&store.manifest_path(&self.name), &self.to_json()?)
     }
 
     /// Every chunk it names, in order, each once.

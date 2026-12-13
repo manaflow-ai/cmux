@@ -7,7 +7,7 @@
 //! [`gauges`] reads them from a verdict's JSON (acpmux's `daemon status` `host_pressure`, or the
 //! app's own [`crate::json::local_verdict`]), each only where its reading is there:
 //!
-//! - `cpu`: the percent of CPUs busy against the budget's limit (`cpu_busy_pct / cpu_limit_pct`).
+//! - `cpu`: the 1-minute load against the budget's limit (`load1 / load_limit`).
 //! - `memory`: `mem_stall` (B1's PSI-shaped estimate) `some.avg10` where the daemon keeps one,
 //!   else the share of RAM in use (`1 - available_ram_fraction`). The verdict's memory pressure
 //!   word raises its level (macOS's `warn` or `critical` is the system's own judgment).
@@ -102,14 +102,19 @@ fn stall(kind: &'static str, v: &Value) -> Option<Gauge> {
 }
 
 fn cpu(v: &Value) -> Option<Gauge> {
-    let busy = num(v, "cpu_busy_pct")?;
-    let limit = num(v, "cpu_limit_pct").filter(|l| *l > 0.0)?;
-    let percent = round1((busy / limit * 100.0).max(0.0));
+    let load = num(v, "load1")?;
+    let limit = num(v, "load_limit").filter(|l| *l > 0.0)?;
+    let percent = round1((load / limit * 100.0).max(0.0));
+    let cores = if v.get("cores_kind").and_then(Value::as_str) == Some("performance") {
+        "P-cores"
+    } else {
+        "cores"
+    };
     Some(Gauge {
         kind: "cpu",
         percent,
         level: share_level(percent, SHARE_WARN, 100.0),
-        detail: format!("CPU {}% busy (limit {}%)", round1(busy), round1(limit)),
+        detail: format!("load {} / {} {cores}", round1(load), round1(limit)),
     })
 }
 

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "route-visual-gate-nightly",
-  "step": "Pick an idle owned session runner",
-  "pr": "ci-guards.yml:workflow-guard-tests:Test the cmux NEXT nightly visual gate"
-}

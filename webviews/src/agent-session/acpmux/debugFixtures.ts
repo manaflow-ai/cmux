@@ -14,4 +14,3 @@ export { WAITING_STEERS_SNAPSHOT, waitingSteersRows } from "./waitingSteersFixtu
 export { CAPPED_ID, subagentReportLog, subagentReportRows } from "./subagentReportFixture";
 export { goalSnapshot } from "./goalFixture";
 export { imageRows } from "./imagesFixture";
-export { videoRows } from "./videoFixture";

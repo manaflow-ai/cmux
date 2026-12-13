@@ -211,9 +211,7 @@ pub(crate) fn read_array_head(
 
 /// True when `haystack` contains `needle` (byte search, no JSON parse).
 pub(crate) fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    // One SIMD scan. The old `windows(n).any(==)` ran a memcmp at every byte offset: a whole core
-    // on a startup rescan of big transcript lines (a coordinator Mac, 2026-12-07).
-    memchr::memmem::find(haystack, needle).is_some()
+    haystack.windows(needle.len()).any(|window| window == needle)
 }
 
 #[cfg(test)]

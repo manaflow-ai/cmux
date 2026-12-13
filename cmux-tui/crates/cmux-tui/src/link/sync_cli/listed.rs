@@ -126,7 +126,7 @@ pub(super) fn walk_in(
         let Some(name) = name.to_str() else { continue };
         let relative =
             if prefix.is_empty() { name.to_string() } else { format!("{prefix}/{name}") };
-        if crate::link::sync_cli::names::local_only(&relative) {
+        if relative == ".DS_Store" {
             continue;
         }
         match dir.entry(name)? {

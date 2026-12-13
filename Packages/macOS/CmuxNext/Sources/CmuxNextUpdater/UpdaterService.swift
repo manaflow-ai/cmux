@@ -388,8 +388,7 @@ public final class UpdaterService {
                 pausesAutomaticUpdates: Bool = false,
                 now: @escaping () -> Date = Date.init,
                 clock: any Clock<Duration> = ContinuousClock(),
-                work: BackgroundWork = BackgroundWork(label: "com.cmuxterm.next.work.updater"),
-                lastUpdateStore: WhatsNewLastUpdateStore? = nil) {
+                work: BackgroundWork = BackgroundWork(label: "com.cmuxterm.next.work.updater")) {
         self.now = now
         self.work = work
         self.pausesAutomaticUpdates = pausesAutomaticUpdates
@@ -406,7 +405,7 @@ public final class UpdaterService {
         self.prober = prober
         self.defaults = defaults
         self.switcher = switcher
-        let lastUpdates = recordsUpdates ? (lastUpdateStore ?? WhatsNewLastUpdateStore.app(bundleIdentifier: identity.bundleIdentifier)) : nil
+        let lastUpdates = recordsUpdates ? WhatsNewLastUpdateStore.app(bundleIdentifier: identity.bundleIdentifier) : nil
         self.lastUpdates = lastUpdates
         starPrompt = StarPromptCenter(defaults: defaults, now: now)
         whatsNew = WhatsNewCenter(currentVersion: identity.shortVersion, currentBuild: identity.build, defaults: defaults,
@@ -500,6 +499,7 @@ public final class UpdaterService {
         killSwitchReader = reader
         reader.follow()
     }
+
     /// Why Sparkle does not run right now, or nil.
     public var disabledReason: UpdateDisabledReason? {
         if controller == nil, let reason = identity.sparkleDisabledReason(managedPolicyDisablesUpdates: policy.disablesUpdates) {
@@ -530,7 +530,12 @@ public final class UpdaterService {
             return
         }
         controller.actionDelegate = self
-        wireSparkleUpdateGates(on: controller)
+        // A found build known pulled never downloads, even when downloads are automatic.
+        controller.refusesUpdate = { [weak self] in self?.isKnownPulled($0) ?? false }
+        controller.prepareUpdate = { [weak self] in
+            guard let self else { return }
+            await self.pulledWatch.refresh().value
+        }
         let pulledListReady = pulledWatch.start(controller: controller)
         // Do not let Sparkle's launch/background check race the pulled-build list. Until that
         // read completes, a pulled appcast item is not yet known to ``refusesUpdate`` and could

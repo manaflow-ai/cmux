@@ -24,9 +24,3 @@ struct TabStripDrag {
     /// Escape ended a multi-tab drag: the selection stays where it was.
     var cancelled = false
 }
-
-/// Where a dragged vertical tab would drop, as the trackpad tick reads it (`VerticalTabDrag.haptics`).
-struct TabDragSlot: Hashable {
-    var index: Int
-    var group: TabGroupID?
-}

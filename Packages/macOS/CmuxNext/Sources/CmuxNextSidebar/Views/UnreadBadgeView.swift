@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 import QuartzCore
@@ -63,19 +62,20 @@ final class UnreadBadgeView: NSView {
 
     /// Reads the look and repaints once when Debug Settings changes it (no polling).
     private func observedLook() -> NotificationBadgeLook {
-        if let lookTracking, !lookTracking.registration.isEnded { return NotificationBadgeLook.tunable.value }
-        let (look, registration) = CancellableTracking.track {
+        guard !observesLook else { return NotificationBadgeLook.tunable.value }
+        observesLook = true
+        return withObservationTracking {
             NotificationBadgeLook.tunable.value
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.needsDisplay = true }
+            Task { @MainActor [weak self] in
+                self?.observesLook = false
+                self?.needsDisplay = true
+            }
         }
-        lookTracking = registration.held
-        return look
     }
 
-    /// The one registration of the look: armed again by the paint after it fired, cancelled when the badge is released
-    /// (a released badge's registration stayed on the tunable until its next change).
-    private var lookTracking: CancellableTracking.Held?
+    /// One observation of the look is registered at a time.
+    private var observesLook = false
 
     override func updateLayer() {
         guard let layer else { return }

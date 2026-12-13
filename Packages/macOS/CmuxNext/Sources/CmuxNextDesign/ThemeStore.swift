@@ -275,7 +275,6 @@ public final class ThemeStore {
     public func repaintAll(crossfade: Bool = false) {
         ThemeRepaint.batch {
             for window in NSApp?.windows ?? [] { refresh(window, crossfade: crossfade) }
-            root?.notifyResponders()
         }
         for responder in responders.allObjects {
             (responder as? any ThemeResponsive)?.themeDidChange()

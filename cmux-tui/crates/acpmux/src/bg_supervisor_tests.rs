@@ -13,7 +13,6 @@ fn spec(dir: &Path, id: &str, command: &str, gate: bool) -> Spec {
         env,
         segment: bg_run::SEGMENT,
         retain_all: false,
-        timeout_seconds: None,
         generation: "g1".to_owned(),
         description: None,
         notify: false,

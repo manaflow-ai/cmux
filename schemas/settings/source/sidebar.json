@@ -1095,7 +1095,7 @@
           },
           "help": {
             "key": "settings.sidebar.profileMenu.style.help",
-            "text": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out."
+            "text": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out."
           },
           "kind": "choice",
           "choices": [
@@ -1123,6 +1123,7 @@
             "switching",
             "sign out",
             "log out",
+            "usage",
             "menu",
             "claude",
             "codex"
@@ -1326,13 +1327,6 @@
           "kind": "choice",
           "choices": [
             {
-              "value": "glass",
-              "title": {
-                "key": "settings.choice.workspaceColorGlass",
-                "text": "Glass Tint"
-              }
-            },
-            {
               "value": "dot",
               "title": {
                 "key": "settings.choice.workspaceColorDot",
@@ -1354,7 +1348,7 @@
               }
             }
           ],
-          "default": "glass",
+          "default": "leftRail",
           "keywords": [
             "sidebar",
             "workspace",
@@ -1365,7 +1359,6 @@
             "row",
             "background",
             "rail",
-            "glass",
             "bar",
             "dot",
             "highlight",

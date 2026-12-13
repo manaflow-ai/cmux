@@ -13,21 +13,14 @@ struct AgentPaneTerminalSwitchActionTests {
 
     static let toggle = "palette.toggleTerminalChat"
 
-    @Test func theChatsMenuRunsToggleTerminalAndChatWithoutConsumingGesture() async {
+    @Test func theChatsMenuRunsToggleTerminalAndChatOnAGesture() async {
         let model = AgentPaneModel(host: NoHost())
         var ran: [String] = []
         model.onRunAction = { id, _ in ran.append(id); return .ran }
+        #expect(await model.respond(to: .runAction(Self.toggle))["ok"] as? Bool != true)
+        #expect(ran.isEmpty, "no gesture, no switch: page script cannot move the person's view")
+        model.transport.gestures.record()
         #expect(await model.respond(to: .runAction(Self.toggle))["ok"] as? Bool == true)
         #expect(ran == [Self.toggle])
-    }
-
-    @Test func askingForTheConversationBackLeavesTheGestureForTheReply() async {
-        let model = AgentPaneModel(host: NoHost())
-        var modes: [String?] = []
-        model.onRunAction = { _, arguments in modes.append(arguments["mode"]); return .ran }
-        model.transport.gestures.record()
-        #expect(await model.respond(to: .runAction(Self.toggle, mode: "chat"))["ok"] as? Bool == true)
-        #expect(modes == ["chat"])
-        #expect(model.transport.gestures.consumeForSend(), "the reply's prompt still has its grant")
     }
 }

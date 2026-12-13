@@ -36,17 +36,14 @@ public final class ControlWorkspaceInfoCache {
         let info: ControlWorkspaceInfo
         let slots: [[ControlPaneSlot]]
         let generation: UInt64
-        /// The build's tracking, cancelled when the entry goes (a closed workspace's reads never change again).
-        let registration: CancellableTracking
         /// The last `retain` pass that looked this entry up.
         var pass: UInt64 = 0
 
-        init(model: WorkspaceModel, info: ControlWorkspaceInfo, slots: [[ControlPaneSlot]], generation: UInt64, registration: CancellableTracking) {
+        init(model: WorkspaceModel, info: ControlWorkspaceInfo, slots: [[ControlPaneSlot]], generation: UInt64) {
             self.model = model
             self.info = info
             self.slots = slots
             self.generation = generation
-            self.registration = registration
         }
     }
 
@@ -61,19 +58,8 @@ public final class ControlWorkspaceInfoCache {
     /// Runs after an entry went stale: cached entries are not re-read by the
     /// publisher's own tracking, so their changes must schedule the publish.
     public var onStale: @MainActor () -> Void = {}
-    /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish
-    /// through the same coalesced hop (``scheduleStaleHop()``).
-    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.titlesWentStale() }
-    /// Runs inside the mutation that made a workspace's chat titles stale (any thread), before the hop is queued: the
-    /// publisher marks its snapshot stale there, so a read before the hop builds the new title, not the old answer.
-    private nonisolated let titlesStaleMark = Mutex<(@Sendable () -> Void)?>(nil)
-    /// A stale hop is queued and has not run yet: every entry, memo and chat title that goes stale
-    /// before it runs rides on it. One hop per stale mark queued K hops for one batch touching K
-    /// workspaces, and with a CLI read waiting each ran a whole publish (field hang d29608eff0: 2.1 to
-    /// 2.3 s of main thread, cmuxterm-hq#47571).
-    private nonisolated let hopPending = Mutex<Bool>(false)
-    /// Stale hops that ran (``onStale`` calls) since the cache was made (tests read the per-batch delta).
-    private(set) var staleHops = 0
+    /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish.
+    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.onStale() }
     /// Workspaces a topology pass looked up, rebuilt or applied app facts
     /// to, since the cache was made (tests read the per-publish delta).
     private(set) var workspaceVisits = 0
@@ -104,10 +90,10 @@ public final class ControlWorkspaceInfoCache {
         }
         if let old = entries[key] { forgetEntry(old) }
         let generation = track()
-        let (built, registration) = CancellableTracking.track { build(model) } onChange: { [weak self] in
+        let (info, slots) = withObservationTracking { build(model) } onChange: { [weak self] in
             self?.fired(generation)
         }
-        let entry = Entry(model: model, info: built.0, slots: built.1, generation: generation, registration: registration)
+        let entry = Entry(model: model, info: info, slots: slots, generation: generation)
         entries[key] = entry
         owners[generation] = key
         return entry
@@ -124,39 +110,11 @@ public final class ControlWorkspaceInfoCache {
     private nonisolated func fired(_ generation: UInt64) {
         stale.withLock { _ = $0.insert(generation) }
         // Runs synchronously inside the mutation; publish after it lands.
-        scheduleStaleHop()
-    }
-
-    /// Sets what runs inside the mutation that made a workspace's chat titles stale (see `titlesStaleMark`).
-    public func onTitlesStale(_ mark: @escaping @Sendable () -> Void) { titlesStaleMark.store(mark) }
-
-    private nonisolated func titlesWentStale() {
-        titlesStaleMark.load()?()
-        scheduleStaleHop()
-    }
-
-    /// Queues one main-actor hop that runs ``onStale``, unless one is queued and has not run: any
-    /// number of stale marks before it runs share it. Callable from any thread (tracking callbacks
-    /// run inside the mutation). The flag clears before `onStale` runs, so a mark made during or
-    /// after that publish queues the next hop.
-    nonisolated func scheduleStaleHop() {
-        let first = hopPending.withLock { pending in
-            defer { pending = true }
-            return !pending
-        }
-        guard first else { return }
         // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-        Task { @MainActor [weak self] in self?.runStaleHop() }
-    }
-
-    private func runStaleHop() {
-        hopPending.withLock { $0 = false }
-        staleHops += 1
-        onStale()
+        Task { @MainActor [weak self] in self?.onStale() }
     }
 
     private func forgetEntry(_ entry: Entry) {
-        entry.registration.cancel()
         stale.withLock { _ = $0.remove(entry.generation) }
         owners[entry.generation] = nil
     }
@@ -190,8 +148,8 @@ public final class ControlWorkspaceInfoCache {
         let listChanged = list.generation.map { generation in stale.withLock { $0.remove(generation) != nil } } ?? true
         if listChanged {
             let generation = track()
-            let (models, registration) = CancellableTracking.track(read) { [weak self] in self?.fired(generation) }
-            (list.generation, list.registration) = (generation, registration)
+            let models = withObservationTracking(read, onChange: { [weak self] in self?.fired(generation) })
+            list.generation = generation
             if !models.elementsEqual(list.models, by: ===) { remap(list, to: models, build: build) }
         }
         patchStale(list, build: build)
@@ -288,7 +246,6 @@ public final class ControlWorkspaceInfoCache {
                 if let entry = entries.removeValue(forKey: key) { forgetEntry(entry) }
             }
             if let generation = list.generation { stale.withLock { _ = $0.remove(generation) } }
-            list.registration?.cancel()
             lists[slot] = nil
         }
     }
@@ -325,8 +282,6 @@ public final class ControlWorkspaceInfoCache {
         let key: Any
         let value: Any
         let generation: UInt64
-        /// The build's tracking, cancelled when re-keyed (each group fold) or dropped, never left beside the new one.
-        let registration: CancellableTracking
     }
 
     /// Generations of the memos in `memos` (live) and the live ones whose
@@ -357,21 +312,22 @@ public final class ControlWorkspaceInfoCache {
            !memoGenerations.withLock({ $0.stale.contains(memo.generation) }) {
             return value
         }
-        if let old = memos[slot] { forget(old) }
+        if let old = memos[slot] { forget(old.generation) }
         memoBuilds += 1
         nextGeneration += 1
         let generation = nextGeneration
         memoGenerations.withLock { _ = $0.live.insert(generation) }
-        let (value, registration) = CancellableTracking.track { build() } onChange: { [weak self] in
+        let value = withObservationTracking { build() } onChange: { [weak self] in
             guard let self else { return }
             let live = self.memoGenerations.withLock { state in
                 guard state.live.contains(generation) else { return false }
                 state.stale.insert(generation)
                 return true
             }
-            if live { self.scheduleStaleHop() }
+            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
+            if live { Task { @MainActor [weak self] in self?.onStale() } }
         }
-        memos[slot] = Memo(key: key, value: value, generation: generation, registration: registration)
+        memos[slot] = Memo(key: key, value: value, generation: generation)
         return value
     }
 
@@ -393,19 +349,15 @@ public final class ControlWorkspaceInfoCache {
         let slots = slots.union([Self.closedTabsSlot])
         guard memos.keys.contains(where: { !slots.contains($0) }) else { return }
         for (slot, memo) in memos where !slots.contains(slot) {
-            forget(memo)
+            forget(memo.generation)
             memos[slot] = nil
         }
     }
 
-    private func forget(_ memo: Memo) {
-        memo.registration.cancel()
+    private func forget(_ generation: UInt64) {
         memoGenerations.withLock { state in
-            state.live.remove(memo.generation)
-            state.stale.remove(memo.generation)
+            state.live.remove(generation)
+            state.stale.remove(generation)
         }
     }
-
-    /// Entry and memo registrations that have not fired or been cancelled (tests).
-    var armedRegistrations: Int { entries.values.count { !$0.registration.isEnded } + memos.values.count { !$0.registration.isEnded } }
 }

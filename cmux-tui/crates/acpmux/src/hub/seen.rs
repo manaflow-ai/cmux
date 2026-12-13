@@ -308,7 +308,7 @@ impl Hub {
             return;
         }
         self.save_meta(session);
-        let rec = self.append(
+        self.append(
             session,
             "mux",
             "status",
@@ -319,7 +319,6 @@ impl Hub {
                 "turns": turns,
             }),
         );
-        super::settled_view::note_seen_status(session, rec.seq);
     }
 }
 

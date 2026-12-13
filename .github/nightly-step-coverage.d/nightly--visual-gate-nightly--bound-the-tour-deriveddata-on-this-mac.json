@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "visual-gate-nightly",
-  "step": "Bound the tour DerivedData on this Mac",
-  "plumbing": true
-}

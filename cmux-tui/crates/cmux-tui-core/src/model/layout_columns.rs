@@ -18,7 +18,7 @@ pub enum ViewportColumn {
 /// `Screen::root` remains the compatibility projection consumed by existing
 /// split-tree clients. While columns are active, these records own the real
 /// per-column trees and Zellij auto-layout order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct LayoutColumn {
     pub(crate) id: SplitId,
     pub(crate) width: f32,

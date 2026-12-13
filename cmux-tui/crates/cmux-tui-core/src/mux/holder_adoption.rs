@@ -368,9 +368,6 @@ impl Mux {
         let Some(surface) = surface else { return Ok(false) };
         self.finish_terminal_adoption(&terminal.terminal_id, &incarnation, surface.clone())?;
         self.reap_if_dead(&surface);
-        // The shell outlived the previous owner; its agent may not have (the
-        // app's quit SIGTERMs it): resume that agent as a respawn would.
-        self.resume_agent_lost_while_away(&terminal.terminal_id, &surface);
         Ok(true)
     }
 }

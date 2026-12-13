@@ -69,18 +69,7 @@ async fn the_turns_result_carries_its_hook_bytes_and_the_next_starts_at_zero() {
     let shown = t
         .inbound(&response("UserPromptSubmit", &context("UserPromptSubmit", "0123456789"), 0))
         .await;
-    // The raw line is never shown; a run that added context is one bounded `hook_run` row
-    // (hook_runs.rs), for the Verbose view.
-    let updates: Vec<_> = shown
-        .iter()
-        .filter_map(|m| match m {
-            Message::Notification { params: Some(p), .. } => p.get("update").cloned(),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(updates.len(), 1, "{shown:?}");
-    assert_eq!(updates[0]["sessionUpdate"], "hook_run");
-    assert_eq!(updates[0]["context"]["text"], "0123456789");
+    assert!(shown.is_empty(), "a hook line is never shown: {shown:?}");
     t.inbound(&response("PreToolUse", &context("PreToolUse", "abcde"), 0)).await;
     t.inbound(
         &json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "yo"}]}}),

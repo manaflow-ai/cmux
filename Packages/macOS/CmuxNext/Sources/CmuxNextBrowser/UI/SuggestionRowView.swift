@@ -3,12 +3,11 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// One suggestion: 16 pt icon, then "title – host" on one line with the
-/// host dimmed (``shownDetail(_:)``), the typed words or what the row adds to
-/// them in the match weight (`OmniboxEmphasis`, Chrome's bolding). The one highlighted row
+/// host dimmed (``shownDetail(_:)``). The one highlighted row
 /// (keyboard or mouse, the state machine decides) gets a rounded gray fill
 /// concentric with the card (`OmnibarStyle.rowCornerRadius`). The row itself only reports the pointer and clicks.
 final class SuggestionRowView: NSView {
-    var onClick: ((OmnibarInput.Disposition) -> Void)?
+    var onClick: ((NSEvent.ModifierFlags) -> Void)?
     /// Pointer inside (true) or leaving (false), at a screen point.
     var onPointer: ((Bool, CGPoint) -> Void)?
     var isHighlighted = false {
@@ -26,21 +25,19 @@ final class SuggestionRowView: NSView {
     private var tracking: NSTrackingArea?
     private var title = ""
     private var detail = ""
-    /// The parts of ``title`` and ``detail`` drawn in the match weight.
-    private var emphasis: (title: [NSRange], detail: [NSRange]) = ([], [])
     private var iconKind: IconName?
     /// The match shown now.
     private(set) var suggestion: BrowserSuggestion
-    /// The site icon of a row that names a site (Chrome draws each match's favicon), from
+    /// The site icon of a page row (Chrome draws each match's favicon), from
     /// the address bar (`AddressBarView.rowFavicon`). Nil: kind glyphs only.
-    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?
+    var faviconSource: ((URL) async -> NSImage?)?
     /// The page whose icon shows (or loads) now, and the load.
     private var faviconURL: URL?
     private(set) var faviconTask: Task<Void, Never>?
     /// True while the row draws a site icon instead of its kind glyph.
     private(set) var showsFavicon = false
 
-    init(suggestion: BrowserSuggestion, faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? = nil) {
+    init(suggestion: BrowserSuggestion, faviconSource: ((URL) async -> NSImage?)? = nil) {
         self.suggestion = suggestion
         self.faviconSource = faviconSource
         super.init(frame: .zero)
@@ -98,11 +95,9 @@ final class SuggestionRowView: NSView {
             showsFavicon = false
             iconKind = nil
             if let page, let source = faviconSource {
-                // The typed address shows only an icon its site already has: its host may be half typed (never fetched).
-                let fetching = suggestion.kind != .navigate
                 // task-owner: this row; cancelled when the row shows another page.
                 faviconTask = Task { [weak self] in
-                    let image = await source(page, fetching)
+                    let image = await source(page)
                     guard !Task.isCancelled, let self, self.faviconURL == page, let image else { return }
                     self.showFavicon(image)
                 }
@@ -113,11 +108,9 @@ final class SuggestionRowView: NSView {
             icon.image = NSImage.icon(kind, size: OmnibarStyle.iconSide)
         }
         setAccessibilityLabel([suggestion.title, shown].filter { !$0.isEmpty }.joined(separator: ", "))
-        let marked = (OmniboxEmphasis.ranges(in: suggestion.title, for: suggestion), OmniboxEmphasis.ranges(in: shown, for: suggestion))
-        guard force || suggestion.title != title || shown != detail || marked != emphasis else { return }
+        guard force || suggestion.title != title || shown != detail else { return }
         title = suggestion.title
         detail = shown
-        emphasis = marked
         applyColors()
         needsLayout = true
     }
@@ -125,17 +118,13 @@ final class SuggestionRowView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The dimmed text after a row's title: a page's host alone, nothing for a suggested search or the typed address
-    /// (the glyph and the title say what they are), and
+    /// The dimmed text after a row's title: a page's host alone, nothing for a search or the typed address (the glyph
+    /// and the title say what they are), and
     /// an answer's or an extension's own text. A row names what it opens in as few words as it can (Lawrence
     /// 2026-11-21, "drastically simplify all parts of the UI"): no "Google Search" beside every query, no path.
-    /// The search for the typed text itself names its engine, as Chrome's what-you-typed row does
-    /// ("meaning – Google Search"): without it the card's first row read as a copy of the field (Lawrence 2026-12-07,
-    /// "weird stuff in omnibar").
     static func shownDetail(_ suggestion: BrowserSuggestion) -> String {
         switch suggestion.kind {
-        case .search: return suggestion.isWhatYouTyped ? suggestion.detail : ""
-        case .navigate: return ""
+        case .search, .navigate: return ""
         case .history, .bookmark, .switchToTab:
             // A page with no title shows its address as the title, the host first: no second host after it.
             let host = BrowserURLDisplay.restingText(for: suggestion.url)
@@ -161,11 +150,12 @@ final class SuggestionRowView: NSView {
         }
     }
 
-    /// Rows that name a web site show its site icon: history, bookmarks, open tabs and the typed address
-    /// (Leo 2026-12-12: "we need to probably be having more favicons in our browser search results").
-    /// Searches, answers and extension rows keep their glyph.
+    /// Rows that name a known web page show its site icon: history,
+    /// bookmarks and open tabs. The typed address keeps its globe (Chrome
+    /// too), so a half-typed host is never fetched; searches, answers and
+    /// extension rows keep their glyph.
     static func showsSiteIcon(_ suggestion: BrowserSuggestion) -> Bool {
-        guard [.history, .bookmark, .switchToTab, .navigate].contains(suggestion.kind),
+        guard [.history, .bookmark, .switchToTab].contains(suggestion.kind),
               let scheme = suggestion.url.scheme?.lowercased() else { return false }
         return scheme == "http" || scheme == "https"
     }
@@ -205,23 +195,9 @@ final class SuggestionRowView: NSView {
     override func mouseEntered(with event: NSEvent) { onPointer?(true, screenPoint(event)) }
     override func mouseMoved(with event: NSEvent) { onPointer?(true, screenPoint(event)) }
     override func mouseExited(with event: NSEvent) { onPointer?(false, screenPoint(event)) }
-    override func mouseUp(with event: NSEvent) {
-        if let disposition = clickDisposition(atWindowPoint: event.locationInWindow, flags: event.modifierFlags, button: 0) { onClick?(disposition) }
-    }
+    override func mouseUp(with event: NSEvent) { onClick?(event.modifierFlags) }
     override func mouseDown(with event: NSEvent) {}
-    override func otherMouseDown(with event: NSEvent) {
-        guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
-    }
-    override func otherMouseUp(with event: NSEvent) {
-        guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
-        if let disposition = clickDisposition(atWindowPoint: event.locationInWindow, flags: event.modifierFlags, button: event.buttonNumber) { onClick?(disposition) }
-    }
-    func clickDisposition(atWindowPoint point: NSPoint, flags: NSEvent.ModifierFlags, button: Int) -> OmnibarInput.Disposition? {
-        guard bounds.contains(convert(point, from: nil)) else { return nil }
-        if button == 2 { return flags.contains(.shift) ? .newForegroundTab : .newBackgroundTab }
-        return button == 0 ? OmnibarInput.Disposition(flags) : nil
-    }
-    override func accessibilityPerformPress() -> Bool { onClick?(.currentTab); return true }
+    override func accessibilityPerformPress() -> Bool { onClick?([]); return true }
 
     /// The event's location on screen. A tracking event is delivered to this
     /// row's window, so convert through it; `event.window` is nil when the
@@ -247,18 +223,11 @@ final class SuggestionRowView: NSView {
                 .font: OmnibarStyle.font,
                 .foregroundColor: Palette.textPrimary,
             ])
-            let match = OmnibarStyle.rowMatchFont
-            for range in emphasis.title { text.addAttribute(.font, value: match, range: range) }
             if !detail.isEmpty {
-                let separator = " – " as NSString
-                let start = text.length + separator.length
-                text.append(NSAttributedString(string: (separator as String) + detail, attributes: [
+                text.append(NSAttributedString(string: " – " + detail, attributes: [
                     .font: OmnibarStyle.rowDetailFont,
                     .foregroundColor: Palette.textSecondary,
                 ]))
-                for range in emphasis.detail {
-                    text.addAttribute(.font, value: match, range: NSRange(location: start + range.location, length: range.length))
-                }
             }
             label.attributedStringValue = text
         }

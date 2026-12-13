@@ -332,13 +332,7 @@ function sessionSummary(s: Session) {
     parentConversationId: s.parentConversationId,
     startRequestId: s.startRequestId,
     capabilities: s.transcript ? s.adapter.capabilities : capabilitiesFor(s.provider),
-    ...(s.transcript ? {
-      mode: "transcript" as const,
-      historyLoading: s.internal.transcriptHistoryLoading === true,
-      historyRevision: Number(s.internal.historyRevision ?? 0),
-      attention: s.transcript.attention ?? null,
-      queuedMessages: s.transcript.queuedMessages ?? [],
-    } : {}),
+    ...(s.transcript ? { mode: "transcript" as const, attention: s.transcript.attention ?? null, queuedMessages: s.transcript.queuedMessages ?? [] } : {}),
   };
 }
 
@@ -522,28 +516,13 @@ function emitRouting(
 }
 
 function emitSessionEvent(sess: Session, evt: AgentEvent) {
-  const storedEvent = withSessionEventId(sess, evt);
   const generation = currentAttributionGeneration(sess);
   const generations = eventGenerations(sess);
-  recordSessionEventSideEffects(sess, storedEvent);
-  sess.events.push(storedEvent);
+  recordSessionEventSideEffects(sess, evt);
+  sess.events.push(evt);
   generations.push(generation);
   capSessionEvents(sess);
-  // The first transcript tail is parsed in chunks. Keep those chunks in the
-  // server-side history, but send one snapshot after the initial read so an
-  // opening chat does not re-render once per megabyte.
-  if (sess.internal.transcriptHistoryLoading === true) return;
-  broadcastSessionEvent(sess, storedEvent);
-}
-
-function withSessionEventId(sess: Session, evt: AgentEvent): AgentEvent {
-  return evt.eventId ? evt : { ...evt, eventId: nextSessionEventId(sess) };
-}
-
-function nextSessionEventId(sess: Session): string {
-  const next = Number(sess.internal.nextEventId ?? 0) + 1;
-  sess.internal.nextEventId = next;
-  return `${sess.id}:${next}`;
+  broadcastSessionEvent(sess, evt);
 }
 
 function recordSessionEventSideEffects(sess: Session, evt: AgentEvent) {
@@ -573,7 +552,7 @@ function capSessionEvents(sess: Session) {
     sess.events.unshift(...kept.map((i) => dropped[i]));
     generations.unshift(...kept.map((i) => droppedGenerations[i]));
     if (sess.events[0]?.kind !== "status" || !sess.events[0].text.startsWith("(transcript truncated")) {
-      sess.events.unshift({ kind: "status", text: "(transcript truncated: older events dropped)", eventId: nextSessionEventId(sess) });
+      sess.events.unshift({ kind: "status", text: "(transcript truncated: older events dropped)" });
       generations.unshift(generations[0] ?? 0);
     }
   }
@@ -610,7 +589,6 @@ function broadcastSessionHistory(sess: Session) {
 export function resetSessionHistory(sess: Session) {
   sess.events.length = 0;
   delete sess.internal.eventGenerations;
-  sess.internal.historyRevision = Number(sess.internal.historyRevision ?? 0) + 1;
   broadcastSessionHistory(sess);
 }
 
@@ -694,14 +672,13 @@ function emitDoneAfterFiles(sess: Session, evt: InternalDoneEvent) {
     });
     finalEvents.push(...fileEvents);
     finalEvents.push(publicEvt);
-    const storedFinalEvents = finalEvents.map((finalEvt) => withSessionEventId(sess, finalEvt));
     const oldLength = sess.events.length;
-    const result = insertDeferredTurnEvents(sess.events, eventGenerations(sess), generation, storedFinalEvents);
+    const result = insertDeferredTurnEvents(sess.events, eventGenerations(sess), generation, finalEvents);
     if (result.dropped) return;
-    for (const finalEvt of storedFinalEvents) recordSessionEventSideEffects(sess, finalEvt);
+    for (const finalEvt of finalEvents) recordSessionEventSideEffects(sess, finalEvt);
     capSessionEvents(sess);
     if (result.insertedAt >= oldLength) {
-      for (const finalEvt of storedFinalEvents) broadcastSessionEvent(sess, finalEvt);
+      for (const finalEvt of finalEvents) broadcastSessionEvent(sess, finalEvt);
     } else {
       broadcastSessionHistory(sess);
     }
@@ -796,7 +773,6 @@ function ensureTranscriptSession(source: TranscriptSource): Session {
     // re-point the same session so open pages stay subscribed.
     existing.adapter.dispose(existing);
     existing.transcript.path = source.path;
-    existing.internal.transcriptHistoryLoading = true;
     existing.internal.transcriptTarget = { agentSessionId: source.sessionId, surfaceId: source.surfaceId };
     startTranscriptTail(existing, source);
     resetSessionHistory(existing);
@@ -807,7 +783,6 @@ function ensureTranscriptSession(source: TranscriptSource): Session {
     adapter: transcriptAdapter,
   });
   sess.transcript = { agent: source.agent, path: source.path };
-  sess.internal.transcriptHistoryLoading = true;
   sess.internal.transcriptTarget = { agentSessionId: source.sessionId, surfaceId: source.surfaceId };
   startTranscriptTail(sess, source);
   return sess;
@@ -820,14 +795,7 @@ function startTranscriptTail(sess: Session, source: TranscriptSource) {
     broadcastSessions();
     const payload = JSON.stringify({ kind: "session-title", sessionId: sess.id, title });
     for (const ws of sess.sockets) ws.send(payload);
-  }, {
-    onTick: () => refreshTranscriptAttention(sess, source),
-    onInitialLoad: () => {
-      if (!sess.transcript) return;
-      sess.internal.transcriptHistoryLoading = false;
-      broadcastSessionHistory(sess);
-    },
-  });
+  }, { onTick: () => refreshTranscriptAttention(sess, source) });
   // Seed attention before the first history replay. Hook state is independent
   // of the JSONL transcript, so a reload while a terminal is waiting can have
   // no file tick to trigger the callback.

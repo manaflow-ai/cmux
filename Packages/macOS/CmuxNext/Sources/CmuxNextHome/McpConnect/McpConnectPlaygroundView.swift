@@ -1,7 +1,6 @@
 #if DEBUG
 import CmuxNextDesign
 import SwiftUI
-import CmuxNextCompat
 
 /// DEBUG ONLY: the MCP Connect Card Playground's content: pickers on top, then the same card in a
 /// light and a dark theme side by side. The cards are live: Connect, Cancel, the scope menu and the
@@ -10,7 +9,6 @@ struct McpConnectPlaygroundView: View {
     @Bindable var model: McpConnectPlaygroundModel
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Picker("Style", selection: $model.style) {

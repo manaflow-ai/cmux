@@ -27,14 +27,25 @@ extension MacScreenHomeView {
 
     /// The one word an online device whose screen this Mac cannot open yet (a Windows PC) shows, no buttons.
     func notViewableWord(_ device: MacScreenHomeSnapshot.Device) -> NSView {
-        let word = MacScreenText(L.t("macScreen.home.notViewable", "Can’t view yet"), font: MacScreenType.detail, ink: \.tertiary)
+        let word = MacScreenText(L.t("macScreen.home.notViewable", "Can’t view yet"), font: MacScreenType.caption, ink: \.secondary)
         word.setContentCompressionResistancePriority(.required, for: .horizontal)
         word.setAccessibilityIdentifier("macScreen.home.notViewable.\(device.name)")
         return word
     }
 
-    /// Edge-to-edge hairline divider between Your Devices rows (Settings Phase 1 parity).
+    /// The hairline between two Your Devices rows, inset to the names.
     func rowSeparator() -> NSView {
-        MacScreenFill.divider()
+        let line = MacScreenFill(\.separator)
+        line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        let inset = NSView()
+        inset.translatesAutoresizingMaskIntoConstraints = false
+        inset.addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: inset.leadingAnchor, constant: 50),
+            line.trailingAnchor.constraint(equalTo: inset.trailingAnchor),
+            line.topAnchor.constraint(equalTo: inset.topAnchor),
+            line.bottomAnchor.constraint(equalTo: inset.bottomAnchor),
+        ])
+        return inset
     }
 }

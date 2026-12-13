@@ -28,18 +28,13 @@ export interface GithubUserGrant {
 }
 
 const PROVIDER = "github_user"
-/** An access token is reused while at least this much of it remains (refreshes proactively with <10 min left). */
-const ACCESS_MARGIN_MS = 10 * 60_000
+/** An access token is reused while at least this much of it remains. */
+const ACCESS_MARGIN_MS = 5 * 60_000
 /** GitHub's documented lifetimes, used when the exchange omits them. */
 const [ACCESS_DEFAULT_MS, REFRESH_DEFAULT_MS] = [8 * 3600_000, 184 * 24 * 3600_000]
 
-export interface UserAccessTokenResult {
-  readonly token: string
-  readonly expires_at: number
-}
-
-const access = new Map<string, UserAccessTokenResult>()
-const refreshing = new Map<string, Promise<UserAccessTokenResult | undefined>>()
+const access = new Map<string, { token: string; expires_at: number }>()
+const refreshing = new Map<string, Promise<string | undefined>>()
 const keyOf = (connection: string, user: string) => `${connection}\u0000${user}`
 
 export const createGithubUserTokenTable = (sql: SqlStorage) =>
@@ -88,26 +83,13 @@ export const dropAccessToken = (connection: string, user: string, token: string)
 }
 
 /**
- * The person's access token and expiry on this connection, refreshed when `< ACCESS_MARGIN_MS` remains or when
- * `forceRefresh` is requested (e.g. after an upstream 401 on PlatformEdge). Returns undefined when they never
- * authorized, this deployment may not store one, or GitHub refused (the caller then uses the installation token).
+ * The person's access token on this connection, refreshed when needed; undefined when they never authorized,
+ * this deployment may not store one, or GitHub refused (the caller then uses the installation token).
  */
-export const userAccessTokenWithExpiry = async (
-  sql: SqlStorage,
-  env: Env,
-  http: Http,
-  connection: string,
-  user: string,
-  now: number,
-  opts?: { readonly forceRefresh?: boolean },
-): Promise<UserAccessTokenResult | undefined> => {
+export const userAccessToken = async (sql: SqlStorage, env: Env, http: Http, connection: string, user: string, now: number): Promise<string | undefined> => {
   const key = keyOf(connection, user)
-  if (opts?.forceRefresh) {
-    access.delete(key)
-  } else {
-    const cached = access.get(key)
-    if (cached && cached.expires_at - ACCESS_MARGIN_MS > now) return cached
-  }
+  const cached = access.get(key)
+  if (cached && cached.expires_at - ACCESS_MARGIN_MS > now) return cached.token
   // One refresh at a time per person: a refresh token is single use.
   const running = refreshing.get(key)
   if (running) return running
@@ -116,14 +98,7 @@ export const userAccessTokenWithExpiry = async (
   return job
 }
 
-/**
- * The person's access token on this connection, refreshed when needed; undefined when they never authorized,
- * this deployment may not store one, or GitHub refused (the caller then uses the installation token).
- */
-export const userAccessToken = async (sql: SqlStorage, env: Env, http: Http, connection: string, user: string, now: number): Promise<string | undefined> =>
-  (await userAccessTokenWithExpiry(sql, env, http, connection, user, now))?.token
-
-const refresh = async (sql: SqlStorage, env: Env, http: Http, connection: string, user: string, now: number): Promise<UserAccessTokenResult | undefined> => {
+const refresh = async (sql: SqlStorage, env: Env, http: Http, connection: string, user: string, now: number): Promise<string | undefined> => {
   const row = sql.exec<{ generation: number; sealed: string; refresh_expires_at: number; github_id: number | null }>(
     `SELECT generation, sealed, refresh_expires_at, github_id FROM github_user_tokens WHERE connection = ? AND user = ?`, connection, user
   ).toArray()[0]
@@ -152,7 +127,7 @@ const refresh = async (sql: SqlStorage, env: Env, http: Http, connection: string
       return undefined
     }
     await storeUserGrant(sql, env, http, connection, user, { ...grant, ...(row.github_id ? { github_id: Number(row.github_id) } : {}) }, now)
-    return { token: grant.access_token, expires_at: grant.expires_at }
+    return grant.access_token
   } catch (e) {
     console.log(JSON.stringify({ msg: "github.user_token.refresh_failed", connection, error: e instanceof Error ? e.name : "unknown" }))
     return undefined

@@ -76,7 +76,8 @@ enum RoomConfirmation {
         }
         guard let room, ask(nil) == .readPrograms else { return nil }
         let closing = closing(room.id, context)
-        let programs = await context.services.machines.local.runningPrograms(of: closing.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)).programNames
+        let programs = await DestructiveConfirmation.runningPrograms(
+            of: closing.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs), on: context.services.machines.local)
         guard case .prompt(let running) = ask(programs) else { return nil }
         let body = [RoomStrings.deleteClosesBody(closing.count), ConfirmationStrings.stillRunning(running.joined(separator: ", "))]
         return DestructiveConfirmation.Prompt(title: RoomStrings.deleteTitle(room.name), body: body.joined(separator: "\n"),

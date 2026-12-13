@@ -2,42 +2,37 @@ import Foundation
 
 /// What's New after an update (cx-ncc.45, decision D1): the staged update
 /// is recorded for the next build (``WhatsNewLastUpdate``) when it stages,
-/// and again at the click only when its changelog changed since (its signed
-/// notes load after staging). Writes run on the blocking file lane and drain
-/// before shutdown so an automatic-install relaunch keeps the record durable.
+/// off the main thread, and again at the click only when its changelog
+/// changed since (its signed notes load after staging), so the click does
+/// no file work in the usual case.
 extension UpdaterService {
-    /// Saves a record on the blocking file lane. The shutdown behavior keeps a started save alive
-    /// through the relaunch that follows an install.
-    private func writeLastUpdate(_ record: WhatsNewLastUpdate) {
-        guard let lastUpdates else { return }
-        work.post(.userVisible, mayBlock: .files, shutdown: .blockShutdown) {
-            lastUpdates.write(record)
-        }
-    }
-
     /// The update staged: record it for the build it installs.
     func recordStagedUpdate() {
-        guard lastUpdates != nil, let build = stagedBuild(), let record = updateRecord(toBuild: build),
+        guard let lastUpdates, let build = stagedBuild(), let record = updateRecord(toBuild: build),
               record.changelog != recordedUpdate?.changelog || record.highlights != recordedUpdate?.highlights
                 || build != recordedUpdate?.toBuild else { return }
         recordedUpdate = record
-        writeLastUpdate(record)
+        // task-owner: one small file write that ends by itself; a newer record replaces it.
+        Task.detached { lastUpdates.write(record) }
     }
 
     /// The click installs: rewrite the record only when the changelog
-    /// changed after staging.
+    /// changed after staging. Synchronous: the process ends soon after.
     func recordBeforeInstall() {
-        guard lastUpdates != nil, let recorded = recordedUpdate, let record = updateRecord(toBuild: recorded.toBuild),
+        guard let lastUpdates, let recorded = recordedUpdate, let record = updateRecord(toBuild: recorded.toBuild),
               record.changelog != recorded.changelog || record.highlights != recorded.highlights else { return }
         recordedUpdate = record
-        writeLastUpdate(record)
+        // concurrency-allow: at most one ~1 KB atomic write per update, at the click, only when the notes changed after staging.
+        lastUpdates.write(record)
     }
 
-    /// An automatic install starts: queue the record before the relaunch may follow at once.
+    /// An automatic install starts: record the update now, synchronously, since the relaunch
+    /// may follow at once and this install never staged as ready.
     func recordForAutomaticInstall() {
-        guard lastUpdates != nil, let build = stagedBuild(), let record = updateRecord(toBuild: build) else { return }
+        guard let lastUpdates, let build = stagedBuild(), let record = updateRecord(toBuild: build) else { return }
         recordedUpdate = record
-        writeLastUpdate(record)
+        // concurrency-allow: one ~1 KB atomic write per update, when a nightly installs by itself.
+        lastUpdates.write(record)
     }
 
     private func updateRecord(toBuild: String) -> WhatsNewLastUpdate? {

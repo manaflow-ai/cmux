@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { forkMenuRows } from "./forkMenu";
 
-test("header Fork is immediate on click, and Option-click opens destination selection", () => {
+test("header Fork is immediate, with destination selection in its own row", () => {
   let forks = 0;
   const destinations: number[] = [];
   const rows = forkMenuRows(
@@ -15,10 +15,9 @@ test("header Fork is immediate on click, and Option-click opens destination sele
       return true;
     },
   );
-  expect(rows).toHaveLength(1);
-  const primary = rows[0];
-  if (!primary || primary === "separator") throw new Error("missing row");
-  expect(primary.key).toBe("fork");
+  const primary = rows[0],
+    secondary = rows[1];
+  if (!primary || primary === "separator" || !secondary || secondary === "separator") throw new Error("missing rows");
   expect(primary.children).toBeUndefined();
   // The ··· menu's Fork takes no letter: typing "fo" there is its typeahead, never a fork. The title
   // menu adds its own F (App.tsx), as #25661 settled.
@@ -26,7 +25,7 @@ test("header Fork is immediate on click, and Option-click opens destination sele
   primary.onSelect?.();
   expect(forks).toBe(1);
   expect(destinations).toEqual([]);
-  primary.onSelect?.({ altKey: true } as never);
+  secondary.onSelect?.();
   expect(destinations).toEqual([42]);
   expect(forks).toBe(1);
 });

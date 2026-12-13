@@ -55,8 +55,7 @@ final class ChiefDirectory: ConversationDirectory, @unchecked Sendable {
             ),
             route: .chief(place)
         )]
-        // Only a workspace with an agent tab has its tabs read (the rest may wait on disk).
-        for workspace in store.activeWorkspaces where workspace.tabStubs.contains(where: { $0.kind == .agent }) {
+        for workspace in store.activeWorkspaces {
             for tab in workspace.tabs where tab.kind == .agent {
                 let name = "\(tab.title) · \(workspace.title)"
                 all.append(ChiefRecipient(

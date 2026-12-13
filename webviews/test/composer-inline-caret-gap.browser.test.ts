@@ -14,7 +14,6 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
-import { galleryStageServer, type GalleryStageServer } from "./support/galleryStageServer";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () => {
@@ -23,9 +22,11 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
   const ENTRY = "agent-pane.composer";
   const CARET = { r: 255, g: 0, b: 255 };
   /// The sizes the composer is drawn at: the default, compact density, and the interface sizes.
-  /// This pane fits the chips side by side at normal chat zoom. At 1.5×, the final chip can wrap.
+  /// The pane's width: the composer is Chat Text Width's 800px column (conversation.css --cv-column),
+  /// so at Agent Chat Zoom 1.5 in a 1400px pane WebKit's composer fits the first chip beside the text
+  /// and wraps the second, and the pair no longer sits on one line. At 1280px every size keeps both
+  /// chips on the line after the text, in Chromium and WebKit alike.
   const WIDTH = 1280;
-  const CHIP_ROOM = 4;
   const SIZES: Record<string, Record<string, string | number>> = {
     default: {},
     compact: { density: "compact" },
@@ -98,10 +99,10 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
     throw new Error(last ? `the caret never held still (last at ${last.left})` : "the caret never showed");
   }
 
-  async function open(page: Page, server: GalleryStageServer, variant: string, size: Record<string, string | number>) {
-    const url = new URL(galleryFrame(ENTRY, { variant, width: WIDTH, frame: "component", ...size }), server.origin);
-    url.pathname = server.framePath;
-    await page.goto(url.href);
+  async function open(page: Page, port: number, variant: string, size: Record<string, string | number>) {
+    await page.goto(
+      `http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant, width: WIDTH, frame: "component", ...size })}`,
+    );
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
       timeout: 90_000,
     });
@@ -164,15 +165,19 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
     });
 
   const run = async (engine: "chromium" | "webkit", launch: () => Promise<Browser>) => {
+    const { createServer } = await import("vite");
+    const vite = await createServer({
+      configFile: path.resolve(import.meta.dir, "../vite.config.gallery-dev.ts"),
+      server: { host: "127.0.0.1", port: 0, strictPort: false },
+      logLevel: "error",
+    });
     const browser = await launch();
-    let server: GalleryStageServer | undefined;
     const failures: string[] = [];
     const report: string[] = [];
     try {
-      server = await galleryStageServer({
-        configFile: path.resolve(import.meta.dir, "../vite.config.gallery-dev.ts"),
-        warm: (vite) => warmGalleryFrame(vite, ENTRY, engine === "chromium" ? { browser } : {}),
-      });
+      await vite.listen();
+      await warmGalleryFrame(vite, ENTRY, engine === "chromium" ? { browser } : {});
+      const port = (vite.httpServer!.address() as { port: number }).port;
       for (const [name, size] of Object.entries(SIZES)) {
         const context = await browser.newContext({
           viewport: { width: WIDTH, height: 760 },
@@ -184,8 +189,9 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
         // since #42247) widens the prompt's insets and WebKit wraps the second chip.
         await page.addInitScript(() => localStorage.setItem("cmux.composer.look", "claude"));
         try {
-          // Check the caret after the last screenshot and between the two when they share a line.
-          await open(page, server, "attachment-inline-reorder", size);
+          // Two screenshots at the end of the text, side by side: the caret after the last one, then
+          // between the two.
+          await open(page, port, "attachment-inline-reorder", size);
           await page.waitForFunction(
             () => document.querySelectorAll(".acpmux-md [data-inline-attachment] img").length === 2,
           );
@@ -193,32 +199,31 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
           const text = "Which layout reads better?".length;
           await caretAt(page, text + 2);
           const [first, second] = await chipBoxes(page);
-          const sameLine = Math.abs(first!.top - second!.top) < 1;
-          const zoom = Number(size.scale ?? 1);
-          if (zoom === 1) expect(sameLine).toBe(true);
-          // A wrapped pair has no horizontal gap to use as a reference. The default room on one
-          // side of a chip is 4 CSS px, and the screenshot measures it in zoomed viewport px.
-          const half = sameLine ? (second!.left - first!.right) / 2 : CHIP_ROOM * zoom;
+          expect(Math.abs(first!.top - second!.top)).toBeLessThan(1);
+          const chipGap = second!.left - first!.right;
           const band = { top: second!.top, bottom: second!.bottom };
           const beyond = { ...band, left: second!.left + 8, right: second!.right + 40 };
           const after = await caretColumns(page, beyond);
           await capture(page, `${engine}-${name}-after-chip`, second!);
-          const clear: Record<string, number> = {
+          await caretAt(page, text + 1);
+          const between = await caretColumns(page, {
+            ...band,
+            left: first!.left,
+            right: second!.right,
+          });
+          // The caret beside a chip stands half a chip gap from it, after it and before it alike.
+          const half = chipGap / 2;
+          const clear = {
             "after the last chip": offGap(after, second!.right, half),
+            "between two chips": offGap(between, first!.right, half),
+            // The same caret, measured from the chip after it: as far from that one's leading edge.
+            "before the second chip": offGap(between, second!.left, -half),
           };
-          if (sameLine) {
-            await caretAt(page, text + 1);
-            const between = await caretColumns(page, { ...band, left: first!.left, right: second!.right });
-            clear["between two chips"] = offGap(between, first!.right, half);
-            clear["before the second chip"] = offGap(between, second!.left, -half);
-          }
-          report.push(
-            `${engine} ${name} expected clearance ${half.toFixed(2)}px, caret off it ${JSON.stringify(clear)}`,
-          );
+          report.push(`${engine} ${name} chip gap ${chipGap.toFixed(2)}, caret off it ${JSON.stringify(clear)}`);
           for (const [where, off] of Object.entries(clear))
             if (off > TOLERANCE)
               failures.push(
-                `${engine} ${name}: the caret ${where} is ${off.toFixed(2)}px off the ${half.toFixed(2)}px clearance`,
+                `${engine} ${name}: the caret ${where} is ${off.toFixed(2)}px off half the ${chipGap.toFixed(2)}px chip gap`,
               );
           // A click just right of the last chip puts the caret after it, never selects the chip.
           await page.mouse.click(second!.right + 2, (second!.top + second!.bottom) / 2);
@@ -232,9 +237,9 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
           // A huge paste's text card at the end of the prompt: the same room after it as after a chip.
           // Under the 1.5 zoom the card has a line of its own at the end of the field, where the caret
           // goes down to the next line.
-          const cardGap = half;
+          const cardGap = chipGap / 2;
           if (size.scale) continue;
-          await open(page, server, "text-pasted-inline", size);
+          await open(page, port, "text-pasted-inline", size);
           const sent = await value(page);
           await caretAt(page, "Why does the build fail? ".length + 1);
           const [card] = await chipBoxes(page);
@@ -269,7 +274,7 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
     } finally {
       console.log(report.join("\n"));
       await browser.close();
-      await server?.close();
+      await vite.close();
     }
     expect(failures).toEqual([]);
   };

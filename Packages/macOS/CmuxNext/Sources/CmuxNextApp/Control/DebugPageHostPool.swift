@@ -9,7 +9,7 @@ enum DebugPageHostPool {
     static func handle(_ params: [String: JSONValue], services: AppServices?) -> JSONValue {
         guard let services else { return .null }
         let pool = services.pageHostPool
-        pool.debugAction(params["action"]?.stringValue)
+        if params["action"]?.stringValue == "drop" { pool.dropSpare() }
         let claims: [JSONValue] = pool.claims.map { claim in
             .object(["page": .string(claim.page), "cross_window": .bool(claim.crossWindow),
                      "spare": .bool(claim.spare), "ms": .number(claim.milliseconds)])

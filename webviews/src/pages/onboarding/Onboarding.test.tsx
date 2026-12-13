@@ -24,17 +24,13 @@ const text = (html: string) =>
     .replace(/\s+/g, " ");
 
 describe("agents", () => {
-  // The list look draws a row's name only, no line under it (#78786, Leo: "this is weird"): each sign-in
-  // state is the row's data-auth and its Sign In slot; the compact look's pill still says it in words.
   test("title, line, each agent with its sign-in, and Skip / Continue", () => {
     const html = render(agentsState("mixed"));
     const words = text(html);
     expect(words).toContain("Sign In to Your Agents");
     expect(words).toContain("Sign in to the agent CLIs you use. You can also do this later in Settings.");
-    for (const auth of ["signedIn", "signedOut", "expired", "unknown"]) expect(html).toContain(`data-auth="${auth}"`);
-    const pills = text(render(agentsState("mixed"), "compact"));
     for (const line of ["Signed in", "Not signed in", "Sign-in expired", "Sign-in not checked"])
-      expect(pills).toContain(line);
+      expect(words).toContain(line);
     expect(html).toContain('aria-label="Sign In to Codex"');
     expect(words).toContain("Skip");
     expect(words).toContain("Continue");
@@ -57,15 +53,9 @@ describe("agents", () => {
   });
   test("install offers: Install, the step, the failure and the vendor page", () => {
     const html = render(agentsState("install"));
-    // The list look: the step is the row's spinner, the failure its Try Again and the vendor page.
-    expect(html).toContain('data-install="installing"');
-    expect(html).toContain('data-install="failed"');
-    // The compact look's pill names the step and the failure in words, the reason also its title.
-    const compact = render(agentsState("install"), "compact");
-    const words = text(compact);
+    const words = text(html);
     expect(words).toContain("Installing… download");
     expect(words).toContain("Failed: npm exited with status 1");
-    expect(compact).toContain('title="npm exited with status 1"');
     expect(html).toContain('href="https://example.com/install"');
     expect(html).toContain('data-trailing="install"');
     expect(html).toContain('data-trailing="installing"');
@@ -117,38 +107,32 @@ describe("import", () => {
   });
   test("detecting keeps three icon placeholders and disables the primary", () => {
     const html = render(importState("detecting"));
-    expect(html.match(/class="bi-stack-icon bi-stack-placeholder" data-empty=""/g)?.length).toBe(3);
+    expect(html.match(/class="onb-express-icon" data-empty=""/g)?.length).toBe(3);
     expect(text(html)).toContain("Looking for browsers…");
     expect(html).toMatch(/data-primary="detecting"[^>]*disabled/);
   });
-  test("ready: fanned icon header, interactive browser rows, data kind pills, and grant actions", () => {
+  test("ready: one summary with the checked browser and kinds, the grant asks, and the list one click away", () => {
     const html = render(importState("ready"));
     const words = text(html);
     expect(words).toContain("Bring over your browsing from Northwind.");
-    expect(words).toContain("Northwind");
-    expect(words).toContain("Personal");
-    expect(words).toContain("Meridian");
-    expect(words).toContain("Needs Full Disk Access");
+    expect(words).toContain("Bookmarks · History · Sign-ins");
+    expect(words).toContain("Meridian needs Full Disk Access");
     expect(words).toContain("Open System Settings");
-    expect(words).toContain("Orbit");
+    expect(words).toContain("Orbit needs access to its folder");
     expect(words).toContain("Allow Access…");
-    expect(words).toContain("Bookmarks");
-    expect(words).toContain("History");
-    expect(words).toContain("Sign-ins");
-    expect(words).toContain("Keep history in sync");
+    expect(words).toContain("Choose Browsers and Data…");
     expect(words).toContain("Import from Another Browser…");
-    expect(html).toContain('data-row="northwind/Default"');
+    expect(html).not.toContain("onb-import-row");
   });
-  test("importing names the profile being read and shows counts so far", () => {
+  test("importing names the profile being read and sums the counts so far", () => {
     const words = text(render(importState("importing")));
     expect(words).toContain("Importing Northwind · Work…");
     expect(words).toContain("History 8,311");
   });
-  test("finished with a failed profile sums it up and shows why on the failed row", () => {
+  test("finished with a failed profile sums it up over the list, whose rows say why", () => {
     const html = render(importState("finished"));
-    const words = text(html);
-    expect(words).toContain("The profile’s history database is locked by the browser.");
-    expect(words).toContain(
+    expect(html).toContain('title="The profile’s history database is locked by the browser."');
+    expect(text(html)).toContain(
       "Imported: Bookmarks 204 · History 8,311 · Passwords 41 · Search Engine. Passwords skipped: 9. Already saved with a different password: 2. cmux kept the saved password. Some profiles couldn’t be read; hover one for why.",
     );
   });

@@ -18,8 +18,7 @@ inputs = [
   "scripts/**/*.bats",
   "tests/shell_tree.py",
   "tests/test_shell_no_here_strings.py",
-  "scripts/ci/new_red_only.sh",
 ]
 run = '''
-scripts/ci/new_red_only.sh shell-no-here-strings -- python3 tests/test_shell_no_here_strings.py
+python3 tests/test_shell_no_here_strings.py
 '''

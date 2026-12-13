@@ -66,20 +66,7 @@ export function thoughtHead(text: string): ThoughtHead {
     .trimEnd();
   const parts = thoughtParts(first);
   const head = parts[0];
-  if (head && "title" in head) {
-    const inlineRest = parts
-      .slice(1)
-      .map((part) => ("title" in part ? part.title : part.text))
-      .join("\n")
-      .trim();
-    const combinedRest = inlineRest && rest ? `${inlineRest}\n${gap ? "\n" : ""}${rest}` : inlineRest || rest;
-    return {
-      line: unmeta(head.title),
-      title: true,
-      rest: combinedRest,
-      gap: inlineRest ? false : gap && rest !== "",
-    };
-  }
+  if (head && "title" in head) return { line: unmeta(head.title), title: true, rest, gap };
   return { line: unmeta(first.trim()), title: false, rest, gap: gap && rest !== "" };
 }
 

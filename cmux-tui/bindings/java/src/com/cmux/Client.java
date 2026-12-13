@@ -2156,21 +2156,8 @@ public final class Client implements AutoCloseable {
                 "session_id",
                 Wire.NAME,
                 "index",
-                Wire.FOCUSED,
-                "pinned",
-                "group_id",
-                "group_name",
-                "sidebar_position"
-            ),
-            fields.containsKey("pinned")
-                ? Optional.of(Wire.bool(fields.get("pinned"), "workspace pinned"))
-                : Optional.empty(),
-            Optional.ofNullable(fields.get("group_id"))
-                .map(item -> Wire.string(item, "workspace group id")),
-            Optional.ofNullable(fields.get("group_name"))
-                .map(item -> Wire.string(item, "workspace group name")),
-            Optional.ofNullable(fields.get("sidebar_position"))
-                .map(item -> uint32(item, "workspace sidebar position"))
+                Wire.FOCUSED
+            )
         );
     }
 

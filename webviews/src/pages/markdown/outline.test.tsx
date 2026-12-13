@@ -1,7 +1,6 @@
 // The heading outline rail (OutlineRail.tsx, outline.ts): a dash per heading, none for a file with
 // fewer than two; pointing at it or a click opens the contents, a heading there scrolls through the
-// router's `#heading` path; the current section follows the scroll. The contents stay mounted
-// while closed (inert), so the card can animate out.
+// router's `#heading` path; the current section follows the scroll.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -30,12 +29,6 @@ const replacements = {
     return lastFrame;
   },
   cancelAnimationFrame: (id: number) => frames.delete(id),
-  // jsdom lays nothing out and has no ResizeObserver: the rail's placement never needs a second pass here.
-  ResizeObserver: class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  },
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 const saved = Object.keys(replacements).map((key) => [key, key in globals, globals[key]] as const);
@@ -106,14 +99,6 @@ async function mount(headings: readonly HeadingTarget[]) {
   return { host, outline, scroller, went, unmount };
 }
 
-/** The contents are open when the nav says so and the card takes the pointer and the keyboard. */
-const isOpen = (host: HTMLElement) => {
-  const panel = host.querySelector<HTMLElement>(".md-outline-panel")!;
-  const open = host.querySelector<HTMLElement>(".md-outline")!.dataset.open !== undefined;
-  expect(panel.hasAttribute("inert")).toBe(!open);
-  return open;
-};
-
 test("fewer than two headings: no rail", async () => {
   const { host, unmount } = await mount([heading("Only", 1, 0)]);
   expect(host.querySelector(".md-outline")).toBeNull();
@@ -144,14 +129,14 @@ test("the current section follows the scroll", async () => {
 test("a click opens the contents; a heading there scrolls to it and closes them", async () => {
   const { host, went, unmount } = await mount(HEADINGS);
   const rail = host.querySelector<HTMLButtonElement>(".md-outline-rail")!;
-  expect(isOpen(host)).toBe(false);
+  expect(host.querySelector(".md-outline-panel")).toBeNull();
   await act(async () => rail.click());
   const items = [...host.querySelectorAll<HTMLButtonElement>(".md-outline-item")];
   expect(items.map((item) => item.textContent)).toEqual(["Plan", "Goals", "Staff week", "Risks"]);
   expect(rail.getAttribute("aria-expanded")).toBe("true");
   await act(async () => items[3]!.click());
   expect(went).toEqual(["risks"]);
-  expect(isOpen(host)).toBe(false);
+  expect(host.querySelector(".md-outline-panel")).toBeNull();
   await unmount();
 });
 
@@ -165,13 +150,11 @@ test("pointing opens the contents and leaving closes them; a pinned panel stays"
   const leave = () =>
     nav.dispatchEvent(new dom.window.MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
   await act(async () => enter());
-  expect(isOpen(host)).toBe(true);
-  expect(nav.dataset.open).toBe("hover");
+  expect(host.querySelector(".md-outline-panel")).not.toBeNull();
   await act(async () => leave());
-  expect(isOpen(host)).toBe(false);
+  expect(host.querySelector(".md-outline-panel")).toBeNull();
   await act(async () => rail.click());
   await act(async () => leave());
-  expect(isOpen(host)).toBe(true);
-  expect(nav.dataset.open).toBe("pinned");
+  expect(host.querySelector(".md-outline-panel")).not.toBeNull();
   await unmount();
 });

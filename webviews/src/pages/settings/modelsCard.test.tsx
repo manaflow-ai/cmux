@@ -65,7 +65,7 @@ test("Connect is the last row and opens a focused picker", async () => {
   expect(personal.textContent).toContain("Your connections");
   expect([...personal.querySelectorAll("button")]).toEqual([add()]);
   expect(personal.querySelector(".models-rows")?.lastElementChild).toBe(add());
-  expect(add().textContent).toBe("Connect providers");
+  expect(add().textContent).toBe("Connect");
   expect(add().dataset.variant).toBe("ghost");
   expect(add().getAttribute("aria-expanded")).toBe("false");
   expect(document.querySelector("[data-models-catalog]")).toBeNull();
@@ -90,69 +90,79 @@ test("Claude Connect keeps the paste option when Claude Code is missing", async 
   expect(dialog.dataset.modelsDialog).toBe("claude");
   expect(dialog.textContent).toContain("Needs Claude Code on this Mac");
   expect(action(dialog, "connectClaude")!.disabled).toBe(true);
-  const setupTokenTab = [...dialog.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-    btn.textContent?.includes("Setup token"),
-  )!;
-  await click(setupTokenTab);
   expect(action(dialog, "connectClaudeToken")!.disabled).toBe(true);
   expect(dialog.querySelector("[data-models-claude-paste]")).not.toBeNull();
   expect(rendered.provider.modelRuns).toEqual([]);
 });
 
-test("Local Models groups connections by provider stack and omits Move up / Move down", async () => {
+test("Move Down sends the whole new order, and the rows follow", async () => {
   const rendered = await render(mockModels.macLogins);
-  expect(connectionIds(rendered)).toEqual(["codex-login", "chatgpt", "claude-login", "claude-token", "openrouter-key"]);
-  expect(card(rendered).querySelector(".models-rows")?.lastElementChild).toBe(add());
-  expect(add().textContent).toBe("Connect providers");
+  expect(connectionIds(rendered)).toEqual(["codex-login", "claude-login", "chatgpt", "claude-token", "openrouter-key"]);
+  expect(row(rendered, "openrouter-key").nextElementSibling).toBe(add());
+  expect(add().textContent).toBe("Connect");
   await click(card(rendered).querySelector('[data-menu="connection-codex-login"]')!);
-  expect(document.querySelector('[role="menuitem"][data-value="moveUp"]')).toBeNull();
-  expect(document.querySelector('[role="menuitem"][data-value="moveDown"]')).toBeNull();
+  const down = document.querySelector<HTMLElement>('[role="menuitem"][data-value="moveDown"]')!;
+  await click(down);
+  expect(rendered.provider.modelRuns).toEqual([
+    {
+      action: "order",
+      ids: ["claude-login", "codex-login", "chatgpt", "claude-token", "openrouter-key"],
+    },
+  ]);
+  expect(connectionIds(rendered)).toEqual(["claude-login", "codex-login", "chatgpt", "claude-token", "openrouter-key"]);
 });
 
-test("OpenRouter stack child row omits Move up / Move down across stacks", async () => {
+test("Move Up can cross a saved Claude token", async () => {
   const rendered = await render(mockModels.macLogins);
-  await click(menuButton(rendered, "openrouter-key"));
-  expect(document.querySelector('[role="menuitem"][data-value="moveUp"]')).toBeNull();
-  expect(document.querySelector('[role="menuitem"][data-value="moveDown"]')).toBeNull();
+  await chooseAction(rendered, "openrouter-key", "moveUp");
+  expect(rendered.provider.modelRuns).toEqual([
+    { action: "order", ids: ["codex-login", "claude-login", "chatgpt", "openrouter-key", "claude-token"] },
+  ]);
+  expect(connectionIds(rendered)).toEqual(["codex-login", "claude-login", "chatgpt", "openrouter-key", "claude-token"]);
 });
 
 test.each(["openrouter-key", "chatgpt", "claude-token"])(
-  "%s has no on/off switch; turned off, it offers Turn On",
+  "%s can be turned off and on without removing it",
   async (id) => {
-    const on = structuredClone(mockModels.macLogins);
-    on.personal.connections.find((connection) => connection.id === id)!.enabled = true;
-    const shown = await render(on);
-    expect(row(shown, id).querySelector('[role="switch"]')).toBeNull();
-    expect(row(shown, id).querySelector("[data-turn-on]")).toBeNull();
-    shown.unmount();
-    const off = structuredClone(mockModels.macLogins);
-    off.personal.connections.find((connection) => connection.id === id)!.enabled = false;
-    const rendered = await render(off);
-    await click(row(rendered, id).querySelector<HTMLElement>("[data-turn-on]")!);
-    expect(rendered.provider.modelRuns).toEqual([{ action: "enable", id, on: true }]);
+    const models = structuredClone(mockModels.macLogins);
+    models.personal.connections.find((connection) => connection.id === id)!.enabled = true;
+    const rendered = await render(models);
+    const toggle = () => row(rendered, id).querySelector('[role="switch"]')!;
+    expect(toggle()?.getAttribute("aria-checked")).toBe("true");
+    await click(toggle());
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    await click(toggle());
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(rendered.provider.modelRuns).toEqual([
+      { action: "enable", id, on: false },
+      { action: "enable", id, on: true },
+    ]);
   },
 );
 
-test("subscription rows keep their account details without a kind line or Cloud controls", async () => {
+test("subscription rows keep their type and account details without Cloud controls", async () => {
   const rendered = await render(mockModels.macLogins);
-  for (const stackEl of card(rendered).querySelectorAll("[data-models-stack]")) {
-    expect(stackEl.querySelector(".models-stack-parent .models-provider-mark")).not.toBeNull();
-  }
   for (const connection of card(rendered).querySelectorAll("[data-connection]")) {
-    // The menu, plus Turn On only on the account that is off.
-    const off = connection.getAttribute("data-connection") === "openrouter-key";
-    expect(connection.querySelectorAll("button")).toHaveLength(off ? 2 : 1);
+    expect(connection.querySelectorAll("button")).toHaveLength(2);
+    expect(connection.querySelector(".row-main")?.firstElementChild?.classList.contains("models-provider-mark")).toBe(
+      true,
+    );
+    expect(connection.querySelectorAll(".models-row-detail")).toHaveLength(1);
+    if (connection.getAttribute("data-connection") === "codex-login") {
+      expect(connection.textContent).toContain("alex@example.com");
+    } else if (connection.getAttribute("data-connection") !== "claude-login") {
+      expect(connection.textContent).not.toContain("@example.com");
+    }
     expect(connection.querySelector('[draggable="true"]')).toBeNull();
   }
-  expect(row(rendered, "codex-login").textContent).toContain("alex@example.com");
-  expect(row(rendered, "codex-login").textContent).toContain("ChatGPT Pro");
-  expect(row(rendered, "claude-login").textContent).toContain("Claude Max");
-  expect(row(rendered, "openrouter-key").textContent).toContain("API key");
+  expect(detail(rendered, "codex-login")?.textContent).toBe("Subscription");
+  expect(detail(rendered, "claude-login")?.textContent).toBe("Subscription");
+  expect(detail(rendered, "openrouter-key")?.textContent).toBe("API key");
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
   await click(menuButton(rendered, "codex-login"));
-  expect(document.querySelector(".models-menu-details")?.textContent).toContain("ChatGPT Pro");
+  expect(document.querySelector(".models-menu-details")?.textContent).toContain("alex@example.com");
   const items = [...document.querySelectorAll('[role="menuitem"]')];
-  expect(items.map((item) => item.textContent)).toEqual(["Reauthenticate", "Edit label", "Disconnect"]);
+  expect(items.map((item) => item.textContent)).toEqual(["Reauthenticate", "Rename", "Move up", "Move down"]);
   expect(card(rendered).textContent).not.toMatch(/Cloud|This Mac/i);
   expect(items.every((item) => item.querySelector("svg"))).toBe(true);
 });
@@ -161,7 +171,6 @@ test("Connect requests browser approval, displays the device code and closes on 
   const rendered = await render(mockModels.macOnly, "/settings/cloud?provider=codex&open=1");
   expect(panel()?.dataset.modelsDialog).toBe("chatgpt");
   expect(rendered.provider.modelRuns).toEqual([]);
-  await click(action(panel()!, "chatgptDeviceCode")!);
   await press(panel()!.querySelector(".models-dialog-heading")!, "Enter");
   await settle();
   const waiting = panel()!.querySelector('[data-chatgpt-device="waiting"]')!;
@@ -188,7 +197,7 @@ test("Connect requests browser approval, displays the device code and closes on 
       }),
     );
     expect(panel()?.textContent).toContain("Signed in as other@example.com");
-    expect(detail(rendered, "chatgpt-2")?.textContent).toBeUndefined();
+    expect(detail(rendered, "chatgpt-2")?.textContent).toBe("Subscription");
     await act(async () => jest.advanceTimersByTime(1500));
     expect(panel()).toBeNull();
   } finally {
@@ -211,8 +220,8 @@ test("reconnecting a standalone ChatGPT row uses that account", async () => {
   await click(card(rendered).querySelector('[data-menu="connection-chatgpt-2"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
   expect(panel()?.textContent).toContain("Signed in as other@example.com");
-  await click(action(panel()!, "connectChatGPT")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: second.id, servesCloud: true }]);
+  await click(action(panel()!, "connectChatGPTDevice")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: second.id, openBrowser: true }]);
 });
 
 test.each([false, true])(
@@ -223,9 +232,9 @@ test.each([false, true])(
     plan.enabled = false;
     const rendered = await render(models, cloud ? "/settings/cloud" : "/settings/models");
     await chooseAction(rendered, plan.id, "signInAgain");
-    await click(action(panel()!, "connectChatGPT")!);
+    await click(action(panel()!, "connectChatGPTDevice")!);
     expect(rendered.provider.modelRuns).toEqual([
-      { action: "connectChatGPT", id: plan.id, ...(cloud && { servesCloud: true }) },
+      { action: "connectChatGPTDevice", id: plan.id, openBrowser: true, ...(cloud && { servesCloud: true }) },
     ]);
   },
 );
@@ -236,11 +245,11 @@ test("Cloud reauthentication of a disabled ChatGPT plan does not request turning
   plan.enabled = false;
   const rendered = await render(models, "/settings/cloud");
   await chooseAction(rendered, plan.id, "signInAgain");
-  await click(action(panel()!, "connectChatGPT")!);
+  await click(action(panel()!, "connectChatGPTDevice")!);
   await press(panel()!.querySelector("h2")!, "Escape");
   expect(rendered.provider.modelRuns).toEqual([
-    { action: "connectChatGPT", id: plan.id, servesCloud: true },
-    { action: "cancelChatGPT" },
+    { action: "connectChatGPTDevice", id: plan.id, openBrowser: true },
+    { action: "cancelChatGPTDevice" },
   ]);
 });
 
@@ -260,8 +269,8 @@ test("a sign-in from another build offers to reconnect the same row", async () =
   await click(menuButton(rendered, plan.id));
   expect(menuItem("signInAgain").textContent).toBe("Sign in again");
   await click(menuItem("signInAgain"));
-  await click(action(panel()!, "connectChatGPT")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: plan.id }]);
+  await click(action(panel()!, "connectChatGPTDevice")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: plan.id, openBrowser: true }]);
 });
 
 test("a Kimi Code sign-in from another build directs cleanup to that build", async () => {
@@ -348,12 +357,11 @@ test("the picker groups subscriptions and all key providers, and filters by name
   expect(choice("openrouter").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   expect(choice("opencode-go").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
   expect(choice("chatgpt").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
-  // Related plans and keys occupy the same rows of one scroller.
+  // API keys and gateways are one grid, every key shown, the common ones first.
   const keys = [...catalog().querySelectorAll('[data-models-group="keys"] [data-models-choice]')].map((row) =>
     row.getAttribute("data-models-choice"),
   );
-  expect(keys.filter((_, index) => index % 2 === 0).slice(0, 4)).toEqual(["openai", "anthropic", "google", "xai"]);
-  expect(new Set(keys).size).toBe(keys.length);
+  expect(keys.slice(0, 6)).toEqual(["anthropic", "openai", "google", "xai", "openrouter", "deepseek"]);
   expect(keys).toContain("bedrock");
   expect(choice("bedrock").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   const search = document.activeElement as HTMLInputElement;
@@ -468,13 +476,11 @@ test("Connect enables supported subscriptions and excludes unsupported providers
   expect(choice("copilot")?.getAttribute("aria-disabled")).toBeNull();
   expect(catalog().textContent).not.toContain("Soon");
   for (const id of ["cursor", "perplexity", "vertex"]) expect(Boolean(choice(id))).toBe(false);
-  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity"])
+  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity", "gemini"])
     expect(Boolean(choice(id))).toBe(true);
-  // Antigravity covers the Google models: the picker has no Gemini plan (listedInConnectPicker).
-  expect(Boolean(choice("gemini"))).toBe(false);
 });
 
-test("detected Gemini, Grok Build and Cursor sign-ins render in provider stacks", async () => {
+test("detected Gemini, Grok Build and Cursor sign-ins remain visible after reordering", async () => {
   const detected = [
     ["grok", "Grok Build"],
     ["cursor", "Cursor"],
@@ -501,20 +507,21 @@ test("detected Gemini, Grok Build and Cursor sign-ins render in provider stacks"
   });
   for (const { id, label } of detected) {
     expect(row(rendered, id).textContent).toContain(label);
-    // A Google CLI sign-in names its account; the others, with no known plan, name nothing.
-    expect(row(rendered, id).querySelector(".models-row-plan")?.textContent).toBe(
-      id.startsWith("gemini") ? "Google account" : undefined,
-    );
+    expect(detail(rendered, id)?.textContent).toBe("Subscription");
+    expect(row(rendered, id).querySelector("[data-menu]")).toBeNull();
   }
+  await chooseAction(rendered, "codex-login", "moveDown");
+  expect(rendered.provider.modelRuns.at(-1)).toEqual({
+    action: "order",
+    ids: ["claude-login", "codex-login"],
+  });
   expect(connectionIds(rendered)).toEqual([
-    "codex-login",
     "claude-login",
+    "codex-login",
     "grok-native-login",
     "cursor-native-login",
     "gemini-login",
   ]);
-  // Cursor has no addable method in the catalog, so its stack omits "+ Add another".
-  expect(card(rendered).querySelector('[data-models-stack="provider:cursor"] [data-stack-add]')).toBeNull();
 });
 
 test.each([
@@ -677,35 +684,24 @@ test("Cloud picker routes open the existing connection forms, including a repeat
   await act(async () => rendered.history.push("/settings/models?focus=models.add.claude.third"));
   expect(panel()?.querySelector("[data-models-claude-form]")).not.toBeNull();
   await act(async () => rendered.history.push("/settings/models?focus=models.add.chatgpt.fourth"));
-  const deviceTab = [...panel()!.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-    btn.textContent?.includes("Device code"),
-  )!;
-  await click(deviceTab);
   expect(panel()?.querySelector('[data-models-way="chatgpt"]')).not.toBeNull();
 });
 
-test("a member sees no team connections section or member rules", async () => {
+test("a member sees team keys without admin controls or member rules", async () => {
   const rendered = await render(mockModels.member);
   expect(card(rendered).querySelector('[data-models-section="members"]')).toBeNull();
-  expect(card(rendered).querySelector('[data-models-section="organization"]')).toBeNull();
-  expect(card(rendered).textContent).not.toContain("Team connections");
-  expect(card(rendered).textContent).not.toContain("Owners and admins manage these.");
+  const organization = card(rendered).querySelector<HTMLElement>('[data-models-section="organization"]')!;
+  expect(action(organization, "orgAdd")).toBeNull();
+  expect(action(organization, "orgRemove")).toBeNull();
+  expect(organization.textContent).toContain("Team connections");
+  expect(organization.querySelector('[data-org-key="claude"]')?.textContent).toContain("Shared Claude key");
 });
 
-test("an owner sees no team connections section", async () => {
+test("an owner's members switch sends the policy change", async () => {
   const rendered = await render(mockModels.macLogins);
-  expect(card(rendered).querySelector('[data-models-section="organization"]')).toBeNull();
-  expect(card(rendered).querySelector("[data-org-key]")).toBeNull();
-  expect(card(rendered).textContent).not.toContain("Shared model keys for this team.");
-  expect(card(rendered).textContent).not.toContain("No organization connections yet.");
-});
-
-test("an owner sees no connection policy or member rules on Models", async () => {
-  const rendered = await render(mockModels.macLogins);
-  expect(card(rendered).querySelector('[data-models-section="policy"]')).toBeNull();
-  expect(card(rendered).querySelector('[data-models-section="members"]')).toBeNull();
-  expect(card(rendered).querySelector('[data-models-row="spread"]')).toBeNull();
-  expect(card(rendered).textContent).not.toContain("Spread usage across my subscriptions");
+  const row = card(rendered).querySelector<HTMLElement>('[data-models-row="chooseRunout"]')!;
+  await click(row.querySelector('[role="switch"]')!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "members", chooseRunout: true }]);
 });
 
 test("Escape closes an in-flight device dialog and cancels the attempt", async () => {
@@ -728,38 +724,19 @@ test("Escape closes an in-flight device dialog and cancels the attempt", async (
   expect(document.activeElement).toBe(add());
 });
 
-test("ChatGPT signs in with a device code without browser button, in models", async () => {
-  // The Mac's Codex stack drawer: Device code sends connectChatGPTDevice cleanly, even when an earlier
-  // browser sign-in left an error, and the old standalone browser form never shows beside it.
-  const rendered = await render({ ...mockModels.empty, chatgpt: mockModels.chatgptError.chatgpt }, "/settings/models");
+test.each(["models", "cloud"])("ChatGPT signs in with a device code only, in %s", async (section) => {
+  // One way in: Connect gets a device code. No second "Sign in with ChatGPT" browser button beside it,
+  // even when an earlier browser sign-in left an error.
+  const rendered = await render(
+    { ...mockModels.empty, chatgpt: mockModels.chatgptError.chatgpt },
+    `/settings/${section}`,
+  );
   await pick("chatgpt");
   const dialog = panel()!;
   expect(action(dialog, "connectChatGPT")).toBeNull();
   expect(action(dialog, "retryChatGPT")).toBeNull();
   expect(dialog.querySelector("[data-chatgpt]")).toBeNull();
-  const deviceTab = [...dialog.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-    btn.textContent?.includes("Device code"),
-  );
-  if (deviceTab) await click(deviceTab);
   await click(action(dialog, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
-  await act(async () => rendered.provider.setModels(mockModels.chatgptForCloud));
-  expect(connectionIds(rendered).filter((id) => id === "chatgpt")).toEqual(["chatgpt"]);
-});
-
-test("ChatGPT signs in with the browser first, a code as the fallback, in cloud", async () => {
-  // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
-  const rendered = await render({ ...mockModels.empty, chatgpt: mockModels.chatgptError.chatgpt }, "/settings/cloud");
-  await pick("chatgpt");
-  const dialog = panel()!;
-  const primary = action(dialog, "connectChatGPT")!;
-  expect(primary.textContent).toContain("Sign in with ChatGPT");
-  expect(primary.getAttribute("type")).toBe("submit");
-  expect(action(dialog, "connectChatGPTDevice")).toBeNull();
-  // One primary: the code is a link, never a second button in the footer.
-  expect(dialog.querySelectorAll(".models-footer-buttons button")).toHaveLength(2);
-  await click(action(dialog, "chatgptDeviceCode")!);
-  await click(action(panel()!, "connectChatGPTDevice")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
   await act(async () => rendered.provider.setModels(mockModels.chatgptForCloud));
   expect(connectionIds(rendered).filter((id) => id === "chatgpt")).toEqual(["chatgpt"]);
@@ -821,16 +798,16 @@ test.each([
   expect(row.querySelector("button[aria-keyshortcuts=Escape]")).not.toBeNull();
 });
 
-test("Models shows the key and local subscription rows with their plan/method tags", async () => {
+test("Models shows the key and local subscription rows with the same type line", async () => {
   const state = runMockModels(mockModels.macLogins, {
     action: "addKey",
     provider: "openai",
     key: "fixture",
   });
   const rendered = await render(state);
-  expect(row(rendered, "openai-key").textContent).toContain("API key");
-  expect(row(rendered, "codex-login").textContent).toContain("ChatGPT Pro");
-  expect(row(rendered, "claude-login").textContent).toContain("Claude Max");
+  expect(detail(rendered, "openai-key")?.textContent).toBe("API key");
+  expect(detail(rendered, "codex-login")?.textContent).toBe("Subscription");
+  expect(detail(rendered, "claude-login")?.textContent).toBe("Subscription");
 });
 
 test("Mac Claude sign-in opens in the browser and cancels when the dialog closes", async () => {
@@ -863,8 +840,9 @@ test("Cloud Claude Connect starts setup with no machine and Escape cancels it", 
   expect(cloudModels.textContent).not.toContain("Sign in from your first Cloud chat");
   await pick("claude");
   const dialog = panel()!;
-  // A sign-in dialog is its title and one action: no paragraph.
-  expect(dialog.querySelector(".models-dialog-heading p")).toBeNull();
+  expect(dialog.textContent).toContain(
+    "Your Cloud machine runs Claude Code with your Claude plan. Sign in with Claude to connect it.",
+  );
   expect(action(dialog, "connectClaude")?.disabled).toBe(false);
   await click(action(dialog, "connectClaude")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectClaude", cloud: true }]);
@@ -1000,14 +978,14 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
   models.personal.connections.push({ ...first, id: "chatgpt-2", email: "second@example.com" });
   const rendered = await render(models);
   await chooseAction(rendered, first.id, "signInAgain");
-  await click(action(panel()!, "connectChatGPT")!);
+  await click(action(panel()!, "connectChatGPTDevice")!);
   await act(async () =>
     rendered.provider.setModels({
       ...models,
-      chatgpt: {
-        attempt: null,
+      deviceTarget: first.id,
+      chatgptDevice: {
+        phase: "failed",
         error: "different_account",
-        target: first.id,
         actual: "wrong@example.com",
         expected: "first@example.com",
       },
@@ -1019,9 +997,10 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
   await chooseAction(rendered, target, "signInAgain");
   expect(panel()?.querySelector("[role=alert]")).toBeNull();
   expect(panel()?.textContent).not.toContain("wrong@example.com");
-  await click(action(panel()!, "connectChatGPT")!);
+  await click(action(panel()!, "connectChatGPTDevice")!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
-    action: "connectChatGPT",
+    action: "connectChatGPTDevice",
+    openBrowser: true,
     id: target,
   });
 });
@@ -1073,16 +1052,10 @@ test.each(["claude-login", "codex-login", "gemini-login"])(
 test("ChatGPT in Models opens the device code without starting the Codex CLI", async () => {
   const rendered = await render(mockModels.macOnly);
   await pick("chatgpt");
-  const drawer = card(rendered).querySelector<HTMLElement>('[data-models-inline-add="codex"]')!;
-  expect(drawer).not.toBeNull();
-  const deviceTab = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-    btn.textContent?.includes("Device code"),
-  )!;
-  await click(deviceTab);
-  const connect = action(drawer, "connectChatGPTDevice")!;
+  const connect = action(panel()!, "connectChatGPTDevice")!;
   expect(connect.textContent).toContain("Connect");
   await click(connect);
-  expect(drawer.querySelector("code")?.textContent).toBe("MOCK-1234");
+  expect(panel()?.querySelector("code")?.textContent).toBe("MOCK-1234");
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
   expect(rendered.provider.accountRuns).toEqual([]);
 });
@@ -1107,10 +1080,6 @@ test("resuming a ChatGPT device attempt does not use an existing plan as a repla
 test("Connect Claude is one click: its progress line follows the host, then the sheet closes on the new row", async () => {
   const rendered = await render(mockModels.empty);
   await pick("claude");
-  const tokenTab = [...panel()!.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-    btn.textContent?.includes("Setup token"),
-  )!;
-  await click(tokenTab);
   const form = () => panel()!.querySelector<HTMLElement>("[data-models-claude-token]")!;
   expect(form().querySelector<HTMLDetailsElement>("[data-models-claude-paste]")!.open).toBe(false);
   await click(action(form(), "connectClaudeToken")!);
@@ -1137,12 +1106,7 @@ test("Connect Claude is one click: its progress line follows the host, then the 
 test("Connect Claude's error shows the host's words and Try Again; Cancel withdraws a running one", async () => {
   const rendered = await render(mockModels.claudeError);
   await pick("claude");
-  const drawer = card(rendered).querySelector<HTMLElement>('[data-models-inline-add="claude"]')!;
-  const tokenTab = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-    btn.textContent?.includes("Setup token"),
-  )!;
-  await click(tokenTab);
-  const form = () => drawer.querySelector<HTMLElement>("[data-models-claude-token]")!;
+  const form = () => panel()!.querySelector<HTMLElement>("[data-models-claude-token]")!;
   expect(form().querySelector('[role="alert"]')?.textContent).toContain("closed before you signed in");
   await click(action(form(), "retryClaudeToken")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectClaudeToken" }]);
@@ -1154,13 +1118,7 @@ test("Connect Claude's error shows the host's words and Try Again; Cancel withdr
 test("Paste a token instead stays collapsed and adds the pasted token once", async () => {
   const rendered = await render(mockModels.empty);
   await pick("claude");
-  const tokenTab = [...panel()!.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-    btn.textContent?.includes("Setup token"),
-  )!;
-  await click(tokenTab);
   const form = panel()!.querySelector<HTMLElement>("[data-models-claude-token]")!;
-  // Inline drawer provides the single label field; ClaudeSetupTokenForm hides its duplicate label input.
-  expect(form.querySelectorAll("input")).toHaveLength(1);
   const paste = form.querySelector<HTMLDetailsElement>("[data-models-claude-paste]")!;
   expect(paste.querySelector("summary")?.textContent).toBe("Paste a token instead");
   const field = form.querySelector<HTMLInputElement>('input[type="password"]')!;
@@ -1266,15 +1224,16 @@ test("in the column view the arrows move across Plans and the keys grid and down
   await press(search, "ArrowDown");
   expect(active()).toBe(plans[0]);
   await press(search, "ArrowRight");
+  expect(active()).toBe("anthropic");
+  await press(search, "ArrowRight");
   expect(active()).toBe("openai");
   await press(search, "ArrowRight");
-  expect(active()).toBe("openrouter");
-  await press(search, "ArrowRight");
-  expect(active()).toBe("openrouter");
+  expect(active()).toBe("openai");
+  // Down a grid row: OpenAI's column, one row on (the grid is two wide).
   await press(search, "ArrowDown");
-  expect(active()).toBe("deepseek");
+  expect(active()).toBe("xai");
   await press(search, "ArrowLeft");
-  expect(active()).toBe("anthropic");
+  expect(active()).toBe("google");
   await press(search, "ArrowLeft");
   expect(active()).toBe(plans[1]);
   await press(search, "ArrowUp");
@@ -1349,7 +1308,7 @@ test("Add custom provider checks its URL and saves every model it lists through 
     model: "*",
   });
   expect(panel()).toBeNull();
-  expect(row(rendered, "inference").querySelector(".models-row-plan")?.textContent).toBe("Endpoint");
+  expect(detail(rendered, "inference")?.textContent).toBe("Custom");
   await chooseAction(rendered, "inference", "edit");
   expect(panel()?.querySelector("h2")?.textContent).toBe("Edit Inference");
   const edit = panel()!.querySelector<HTMLFormElement>("[data-models-endpoint-form]")!;
@@ -1436,9 +1395,8 @@ test.each([
     },
   }));
   await chooseAction(rendered, "legacy-endpoint", "rename");
-  const renameForm = card(rendered).querySelector<HTMLFormElement>('[data-connection-rename="legacy-endpoint"]')!;
-  await changeValue(renameForm.querySelector("input")!, "Renamed endpoint");
-  await click(renameForm.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+  await changeValue(panel()!.querySelector("input")!, "Renamed endpoint");
+  await click(action(panel()!, "rename")!);
   expect(rendered.provider.agents.modelEndpoint("legacy-endpoint")).toMatchObject({
     label: "Renamed endpoint",
     endpoint: { baseUrl },
@@ -1487,9 +1445,11 @@ test("Rename changes only a saved connection's name", async () => {
   const menu = card(rendered).querySelector('[data-menu="connection-openrouter-key"]')!;
   await click(menu);
   await click(document.querySelector('[role="menuitem"][data-value="rename"]')!);
-  const renameForm = card(rendered).querySelector<HTMLFormElement>('[data-connection-rename="openrouter-key"]')!;
-  await changeValue(renameForm.querySelector("input")!, "Research");
-  await click(renameForm.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+  const rename = panel()!;
+  expect(rename.querySelector("h2")?.textContent).toBe("Rename OpenRouter API key");
+  await changeValue(rename.querySelector("input")!, "Research");
+  await click(action(rename, "rename")!);
+  expect(document.activeElement).toBe(menu);
   expect(rendered.provider.modelRuns).toEqual([
     { action: "rename", id: "openrouter-key", instance: "fixture-openrouter", name: "Research" },
   ]);
@@ -1497,7 +1457,7 @@ test("Rename changes only a saved connection's name", async () => {
 });
 
 test("a stale Rename keeps the replacement account's label after the original row disappears", async () => {
-  const rendered = await render(mockModels.macLogins, "/settings/cloud");
+  const rendered = await render(mockModels.macLogins);
   await chooseAction(rendered, "chatgpt", "rename");
   const state = rendered.provider.models!;
   const original = state.personal.connections.find((c) => c.id === "chatgpt")!;
@@ -1531,7 +1491,7 @@ test("Disconnect confirms in a dialog and returns focus to Connect when the row 
   expect(rendered.provider.modelRuns).toEqual([]);
   await click(button);
   await settle();
-  expect(connectionIds(rendered)).toEqual(["codex-login", "chatgpt", "claude-login", "claude-token"]);
+  expect(connectionIds(rendered)).toEqual(["codex-login", "claude-login", "chatgpt", "claude-token"]);
   expect(document.activeElement).toBe(add());
 });
 
@@ -1639,8 +1599,8 @@ test("Edit leaves a blank key alone and replaces a filled key on the same connec
       replaceInstance: "fixture-openrouter",
     },
   ]);
-  expect(connectionIds(rendered)).toEqual(["codex-login", "chatgpt", "claude-login", "claude-token", "openrouter-key"]);
-  expect(row(rendered, "openrouter-key").querySelector(".models-row-plan")?.textContent).toBe("API key");
+  expect(connectionIds(rendered)).toEqual(["codex-login", "claude-login", "chatgpt", "claude-token", "openrouter-key"]);
+  expect(detail(rendered, "openrouter-key")?.textContent).toBe("API key");
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
 });
 
@@ -1782,9 +1742,18 @@ test("Morph opens its Ultra endpoint with the two plan models", async () => {
 });
 
 const providerDialogCopy = [
-  // ChatGPT: the browser way first (its own button, below); the device code way's footer is Connect.
-  ["chatgpt", "Connect with ChatGPT", "", "Connect"],
-  ["claude", "Connect with Claude", "", "Connect"],
+  [
+    "chatgpt",
+    "Connect with ChatGPT",
+    "cmux will use your ChatGPT plan to run Codex models. Sign in with ChatGPT and enter the device code to connect.",
+    "Connect",
+  ],
+  [
+    "claude",
+    "Connect with Claude",
+    "cmux runs Claude Code with your Claude plan. Sign in with Claude in your browser to connect.",
+    "Connect",
+  ],
   [
     "kimi-code",
     "Connect with Kimi Code",
@@ -1950,18 +1919,7 @@ test.each(providerDialogCopy)("%s shows its own connection dialog copy", async (
   await render(mockModels.empty, `/settings/models?${focus}`);
   const dialog = panel()!;
   expect(dialog.querySelector("h2")?.textContent).toBe(title);
-  expect(dialog.querySelector(".models-dialog-heading p")?.textContent ?? "").toBe(description);
-  if (id === "chatgpt") {
-    // The first way is Sign in in the browser: one solid primary, before any code.
-    const browser = dialog.querySelector<HTMLElement>('[data-models-inline-add="codex"]')!;
-    const solid = [...browser.querySelectorAll<HTMLButtonElement>('button[data-variant="solid"]')];
-    expect(solid).toHaveLength(1);
-    expect(solid[0]?.textContent).toContain("Sign in with");
-    const deviceTab = [...dialog.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-      btn.textContent?.includes("Device code"),
-    )!;
-    await click(deviceTab);
-  }
+  expect(dialog.querySelector(".models-dialog-heading p")?.textContent).toBe(description);
   const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>(".models-footer-buttons button"));
   expect(buttons).toHaveLength(2);
   expect(buttons[0]?.textContent).toContain("Cancel");
@@ -2029,7 +1987,7 @@ test("older local account links retain their exact Models row", async () => {
   expect(rendered.container.querySelector("[data-link-missing]")).toBeNull();
 });
 
-// Leo, 2026-11-30: "it keeps trying to send me to the gemini cli which has long since been deprecated in
+// Leo, 2026-11-30: "it keeps trying to send me to the fucking gemini cli which has long since been deprecated in
 // favour of antigravity" (paraphrased in the PR). Connect with Antigravity on this Mac runs agy's own sign-in.
 test("Antigravity on this Mac signs in with agy, never Gemini CLI or an Accounts reauth", async () => {
   const rendered = await renderPage({
@@ -2050,9 +2008,7 @@ test("Antigravity on this Mac signs in with agy, never Gemini CLI or an Accounts
   expect(panel()?.textContent).not.toContain("Gemini CLI");
   await click(action(panel()!, "localSignIn")!);
   await settle();
-  expect(rendered.provider.harnessRuns.filter((run) => run.action !== "refresh")).toEqual([
-    { action: "signIn", id: "antigravity" },
-  ]);
+  expect(rendered.provider.harnessRuns).toEqual([{ action: "signIn", id: "antigravity" }]);
   expect(rendered.provider.accountRuns.filter((run) => run.action === "reauth")).toEqual([]);
 });
 
@@ -2069,7 +2025,5 @@ test("Antigravity with no agy on this Mac offers Install and Connect, which inst
   expect(connect.textContent).toContain("Install and Connect");
   await click(connect);
   await settle();
-  expect(rendered.provider.harnessRuns.filter((run) => run.action !== "refresh")).toEqual([
-    { action: "signIn", id: "antigravity" },
-  ]);
+  expect(rendered.provider.harnessRuns).toEqual([{ action: "signIn", id: "antigravity" }]);
 });

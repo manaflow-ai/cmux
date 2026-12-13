@@ -134,8 +134,7 @@ final class WindowShortcutHints {
         }
         for (action, rect) in [(ActionID(rawValue: "toggleSidebar"), root.sidebarToggleFrame),
                                ("focusHistoryBack", root.historyButtonFrame(.back)),
-                               ("focusHistoryForward", root.historyButtonFrame(.forward)),
-                               ("newTab", container.isRailShown ? nil : sidebar.shortcutHintNewButtonFrame.map { sidebar.convert($0, to: nil) })] { // the sidebar's +
+                               ("focusHistoryForward", root.historyButtonFrame(.forward))] {
             if let rect, let text = label(action) { hints.append(.init(text: text, rect: root.convert(rect, from: nil), row: .titlebar)) }
         }
         return hints
@@ -171,9 +170,10 @@ final class WindowShortcutHints {
 
     #if DEBUG || CMUX_BENCH_HOOKS
     var shownHints: [ShortcutHintOverlayView.Hint] { overlay.hints }
-    /// Shows the chips of a hold (nil: hides them) without the 0.3 s intentional-hold wait or key-window checks.
-    @discardableResult func debugShow(_ flags: NSEvent.ModifierFlags?) -> Bool {
-        held = flags; refresh(); return true
+    /// Shows the chips of a hold without the 0.3 s intentional-hold wait or key-window checks.
+    func debugShow(_ flags: NSEvent.ModifierFlags) {
+        held = flags
+        refresh()
     }
     func debugHold(_ flags: NSEvent.ModifierFlags) async -> Bool {
         guard let monitor, let window = controller?.window else { return false }

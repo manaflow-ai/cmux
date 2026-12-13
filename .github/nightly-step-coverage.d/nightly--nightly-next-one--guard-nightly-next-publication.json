@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Guard nightly-next publication",
-  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next guard"
-}

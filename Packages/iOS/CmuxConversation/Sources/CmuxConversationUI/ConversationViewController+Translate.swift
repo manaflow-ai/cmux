@@ -130,12 +130,10 @@ extension ConversationViewController {
         indicator.isHidden = true
         view.insertSubview(indicator, belowSubview: composerContainer)
         NSLayoutConstraint.activate([
-            // Centred on the safe band, clear of an iPhone Duo's vertical
-            // system bar (on one side only; the screen's middle on an iPhone).
-            indicator.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            indicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             indicator.bottomAnchor.constraint(equalTo: composerContainer.topAnchor, constant: -6),
             indicator.heightAnchor.constraint(equalToConstant: ConversationTranslationIndicatorView.height),
-            indicator.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -32),
+            indicator.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
         ])
         store.addObserver { [weak self] _ in self?.updateTranslationIndicator() }
         #if DEBUG

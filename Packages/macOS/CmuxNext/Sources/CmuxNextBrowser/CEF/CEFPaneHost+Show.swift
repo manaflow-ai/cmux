@@ -19,7 +19,6 @@ extension CEFPaneHost {
         hostView.layerHosting.pageShown(browser: browser)
         hostView.inTree.pageShown(browser: browser)
         hostView.postGeometryChange()
-        if activate { runtime.pump?.scheduleRunIfDue() }
         // A window-wide side panel stays open across tabs: no event.
         tab.sidePanel.scheduleRefresh()
     }
@@ -37,7 +36,7 @@ extension CEFPaneHost {
         // page, shown again when its workspace is put in the window, was detached with the keys: AppKit gave them to the
         // cmux window with no responder and the keys typed until the hold's grant were lost ("i did cmd n and started
         // typing and it didnt have focus", cmdn-typing bench, cmux21: 7 of 30 runs).
-        let windowInWindow = tab.pageWindowHasTheKeys || (shownWithWindowOut !== tab && (tab.pageWindow != nil || (sameTurnSwitch === tab && hostView.layerHosting.page != nil && !hostView.layerHosting.isDetached)))
+        let windowInWindow = tab.pageWindowHasTheKeys || (shownWithWindowOut !== tab && tab.pageWindow != nil)
         // The hold's end grants the kept ask of the tab this host shows then (a tab switch in the hold).
         hostView.layerHosting.pageAppeared(windowInWindow: windowInWindow) { [weak self] in self?.visibleTab?.grantPendingFocusIfShown() }
     }

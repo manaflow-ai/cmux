@@ -7,7 +7,7 @@ import type { GitHubConnectionState } from "./ops";
 import { installDom } from "./testDom";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 import type { ActiveSignIn } from "../shared/signIn/AccountSwitcher";
-import { shouldShowGitHubSignIn } from "./components/githubSignInShown";
+import { shouldShowGitHubSignIn } from "./components/GitHubAccountsCard";
 
 const restore = installDom();
 afterAll(() => restore());

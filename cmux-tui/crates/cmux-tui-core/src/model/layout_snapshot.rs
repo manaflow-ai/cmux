@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::{LayoutColumn, Node, Screen};
 use crate::{PaneId, SplitId};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct ScreenLayoutSnapshot {
     pub root: Node,
     pub active_pane: PaneId,

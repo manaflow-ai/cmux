@@ -25,6 +25,7 @@ import {
 import { relativeTime } from "../../agent-session/acpmux/conversation/relativeTime";
 import { Icon } from "../../agent-session/acpmux/icons/Icon";
 // Imported, not `new URL(...)`: the page's CSP allows `img-src data:` only, and bundle.mjs inlines it.
+import mascotMoon from "../../agent-session/acpmux/mascots/ChiefMascotMoon.png";
 import { IllustratedEmpty } from "../../ui/EmptyState/IllustratedEmpty";
 import type { Strings } from "../shared/i18n";
 import { ChecksDashboard } from "./ChecksDashboard";
@@ -187,6 +188,7 @@ export function GitHubPage({
       <main className="gh">
         <IllustratedEmpty
           className="gh-empty"
+          art={mascotMoon}
           line={t("github.noPullRequest")}
           action={{ label: t("github.empty.openPullRequests"), onClick: () => store.openOnGitHub(PULLS_URL) }}
         />

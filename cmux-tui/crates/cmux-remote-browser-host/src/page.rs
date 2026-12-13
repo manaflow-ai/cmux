@@ -8,13 +8,7 @@ use cmux_remote_browser::proto::{Control, CursorShape, Disposition};
 pub enum PageChange {
     Url(String),
     Title(String),
-    Loading {
-        loading: bool,
-        can_go_back: bool,
-        can_go_forward: bool,
-    },
-    /// The page's own background, `#rrggbb` (`page_color::background`).
-    Background(String),
+    Loading { loading: bool, can_go_back: bool, can_go_forward: bool },
 }
 
 /// The facts of `rb.page`, as last sent.
@@ -25,9 +19,6 @@ pub struct PageState {
     loading: bool,
     can_go_back: bool,
     can_go_forward: bool,
-    /// The page's background as last reported; a navigation keeps it until
-    /// the new document reports its own.
-    background: Option<String>,
     /// The shim reported at least one fact.
     known: bool,
 }
@@ -44,7 +35,6 @@ impl PageState {
                 self.can_go_back = can_go_back;
                 self.can_go_forward = can_go_forward;
             }
-            PageChange::Background(color) => self.background = Some(color),
         }
         self.known = true;
         (*self != before).then(|| self.message())
@@ -67,7 +57,6 @@ impl PageState {
             loading: self.loading,
             can_go_back: self.can_go_back,
             can_go_forward: self.can_go_forward,
-            background: self.background.clone(),
         }
     }
 }

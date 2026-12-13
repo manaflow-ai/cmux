@@ -299,10 +299,7 @@ async fn device_connection<S>(
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let _open = hub.pairing.opened(&device.id);
-    // Served as this one reading says; a revocation, or a change of a phone's Full access that
-    // reading came from, ends the connection (`Pairing::ended`).
-    let served = super::pairing::origin_of(&hub.pairing, &device);
-    let revoked = hub.pairing.ended(&device.id, served.0 == super::Origin::LocalApp);
+    let revoked = hub.pairing.revoked(&device.id);
     let (mut sink, mut source) = ws.split();
     let (input, incoming) = mpsc::channel(256);
     let (output, mut outgoing) = mpsc::channel::<String>(4096);
@@ -341,10 +338,7 @@ async fn device_connection<S>(
         super::ws_shutdown::close(&mut sink, restarting).await;
         drop(input);
     };
-    tokio::join!(
-        transport,
-        super::pairing::serve_device_as(hub, incoming, output, device.id, served)
-    );
+    tokio::join!(transport, super::serve_connection_device(hub, incoming, output, device));
 }
 
 #[cfg(all(test, acpmux_tests_server))]

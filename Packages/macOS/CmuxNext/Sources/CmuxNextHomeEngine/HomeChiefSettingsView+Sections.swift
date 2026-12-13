@@ -43,19 +43,17 @@ extension HomeChiefSettingsView {
         harnesses(routeConfigured: routeConfigured, listed: listed).map { ($0, ChiefBackend.title(for: $0)) }
     }
 
-    /// Shows only `tab`'s section of the card (nil: Controls and Computer). The Details tab is
-    /// cut from the V3 popover, so `.details` maps to `.settings` (Controls).
+    /// Shows only `tab`'s section of the card (nil: every section, the whole card). The note line
+    /// shows above any of them.
     public func showSection(_ tab: HomeChiefProfileTab?) {
-        let active: HomeChiefProfileTab? = tab == .details ? .settings : tab
         var changed = false
         for each in HomeChiefProfileTab.allCases {
-            let hidden = each == .details || (active != nil && each != active)
+            let hidden = tab != nil && each != tab
             if sections[each].isHidden != hidden {
                 sections[each].isHidden = hidden
                 changed = true
             }
         }
-        syncDividers()
         if changed { onResize() }
     }
 
@@ -71,6 +69,15 @@ extension HomeChiefSettingsView {
     }
 
     static var sectionGap: CGFloat { Metrics.space5 }
+
+    /// A footer action of a tab (Edit Chief…, All Chief Settings…): a push button at the column's edge, on the
+    /// theme's bezel as the card's pickers are (``ThemedBezelButton``).
+    static func footerButton(_ title: String, target: AnyObject, action: Selector) -> NSButton {
+        let button = ThemedBezelButton(title: title, target: target, action: action)
+        button.bezelStyle = .rounded
+        button.font = Typography.body
+        return button
+    }
 
     @objc func showMemory() {
         onShowMemory()

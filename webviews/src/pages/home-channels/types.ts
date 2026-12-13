@@ -195,8 +195,7 @@ export interface HomeChiefRevision {
 export interface HomeChiefBackend {
   id: string;
   name: string;
-  models: { id: string; name: string; efforts: string[]; defaultEffort?: string }[];
-  defaultModel?: string;
+  models: { id: string; name: string; efforts: string[] }[];
   /** Why acpmux won't run it now (failed launcher check). */
   unavailable?: string;
 }

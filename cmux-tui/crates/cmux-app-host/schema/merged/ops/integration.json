@@ -41,14 +41,14 @@
       "owner": "cloud:ConnectionDO",
       "class": "read",
       "risk": "read",
-      "digest": "74bae828d4beb107"
+      "digest": "e9ab8d4f2c910d28"
     },
     "integration.policy.set": {
       "source": "cloud",
       "owner": "cloud:ConnectionDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "9b0c895b16b274c1"
+      "digest": "75c9bc5042d24b80"
     },
     "integration.revoke": {
       "source": "cloud",

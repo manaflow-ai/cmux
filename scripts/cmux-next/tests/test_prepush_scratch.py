@@ -25,12 +25,10 @@ HAS_PROC = Path("/proc/self/cwd").exists()
 
 
 def load_gate():
-    module = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-    if module is None:
-        spec = importlib.util.spec_from_file_location('prepush_gate', GATE)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules['prepush_gate'] = module
-        spec.loader.exec_module(module)
+    spec = importlib.util.spec_from_file_location("prepush_gate_scratch_under_test", GATE)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up by name
+    spec.loader.exec_module(module)
     return module
 
 

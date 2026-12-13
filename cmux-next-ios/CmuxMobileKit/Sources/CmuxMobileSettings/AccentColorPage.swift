@@ -46,9 +46,10 @@ private struct MatchMacRow: View {
             theme.haptics.selection()
         } label: {
             HStack(spacing: CmuxMobileListColumn.groupedGap) {
-                // The Settings icon: sized to the icon column, so it stays in it at every text size.
-                SettingsIcon("macbook.and.iphone")
+                Image(systemName: "macbook.and.iphone")
+                    .font(.body)
                     .foregroundStyle(theme.colors.label)
+                    .frame(width: CmuxMobileListColumn.grouped(typeSize).mark)
                     .accessibilityHidden(true)
                 Text("Match Mac")
                     .font(theme.type.rowTitle)

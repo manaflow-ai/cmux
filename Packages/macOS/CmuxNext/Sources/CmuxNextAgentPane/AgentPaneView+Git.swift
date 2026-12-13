@@ -13,6 +13,6 @@ extension AgentPaneView {
     /// path as the changes view's Commit and Push buttons; the page refuses
     /// with its own message when the chat has no local repository.
     public func runGitAction(_ action: AgentPaneGitAction) {
-        deliver([.command(action.rawValue)], scripts: ["window.cmuxAcpmuxBridge?.command?.(\"\(action.rawValue)\");"])
+        evaluateScript("window.cmuxAcpmuxBridge?.command?.(\"\(action.rawValue)\");")
     }
 }

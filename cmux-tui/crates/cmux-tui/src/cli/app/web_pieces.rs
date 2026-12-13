@@ -282,8 +282,7 @@ pub(super) fn apply(
     if let (Some(last), Some(input)) = (&state.last, input.as_object_mut()) {
         input.insert("last".to_owned(), last.clone());
     }
-    let ratchet = dir.join("pq-ratchet.json");
-    let mut reply = cmux_web_pieces::evaluate_with_ratchet(&input, keys, Some(&ratchet));
+    let mut reply = cmux_web_pieces::evaluate_with(&input, keys);
     report_only(&command.channel, &mut reply);
     let taken = reply.get("taken").and_then(Value::as_bool).unwrap_or(false);
     if taken {
@@ -509,3 +508,7 @@ pub(super) fn fetch(url: &str, etag: Option<&str>) -> Fetched {
 #[cfg(test)]
 #[path = "web_pieces_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "web_pieces_seeded_tests.rs"]
+mod seeded_tests;

@@ -46,11 +46,7 @@ struct SidebarGroupEditing {
     /// Wires the editor to the model (once, from `init`).
     func wire() {
         let editor = list.groupEditor
-        editor.onRename = { [weak list] id, name in
-            list?.model.noteUserIntent()
-            list?.model.send(.renameGroup(id, name))
-            list?.reload(animated: false)
-        }
+        editor.onRename = { [weak list] id, name in list?.model.send(.renameGroup(id, name)) }
         editor.onColor = { [weak list] id, color in
             list?.model.send(.setGroupColor(id, color))
             list?.reload(animated: true)

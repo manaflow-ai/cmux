@@ -14,7 +14,6 @@ by scripts/ci/lib/fleet-cache-fallback.sh.
 from __future__ import annotations
 
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -53,7 +52,7 @@ def run(body: str, timeout: float = 60) -> tuple[int, str, float]:
         )
         started = time.monotonic()
         proc = subprocess.run(
-            ["bash", str(script)], cwd=tmp, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
+            ["bash", str(script)], cwd=tmp, capture_output=True, text=True, timeout=timeout
         )
         return proc.returncode, proc.stdout + proc.stderr, time.monotonic() - started
 
@@ -109,6 +108,9 @@ cat archive.log.retry
 
 
 def main() -> int:
+    test_hang_is_stopped_with_its_children()
+    test_finished_build_keeps_its_status()
+    test_fleet_cache_hang_retries_on_local_cache()
     if failures:
         print(f"{len(failures)} failure(s)")
         return 1
@@ -116,17 +118,5 @@ def main() -> int:
     return 0
 
 
-def load_tests(loader, tests, pattern):
-    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
-    import unittest
-    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
-                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
-    return tests
-
-
 if __name__ == "__main__":
-    import unittest
-
-    if not unittest.main(argv=sys.argv[:1], exit=False).result.wasSuccessful():
-        sys.exit(1)
-    sys.exit(main())
+    raise SystemExit(main())

@@ -11,19 +11,10 @@ import Testing
 @MainActor
 struct AgentChatDotFollowsRingTests {
     static let session = "s-66105"
-    static let host = "install:66105"
-
-    /// The turn store of this Mac's acpmux, whose host the chat tabs name: a store reads a tab's
-    /// session as this Mac's only when its host is the store's `localHost` (#46657).
-    static func turns() -> AgentTurnStateStore {
-        let turns = Self.turns()
-        turns.localHost = host
-        return turns
-    }
 
     static func chatTab(notification unread: Bool?) -> TabModel {
         var snapshot = TabSnapshot(surface: SurfaceID(rawValue: 1), kind: .conversation, cwd: nil)
-        snapshot.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: host, session: session, harness: "claude"))
+        snapshot.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "install:66105", session: session, harness: "claude"))
         if let unread {
             snapshot.notification = TabNotification(notification: NotificationID(rawValue: 7), unread: unread, level: .info, source: "agent")
         }
@@ -31,7 +22,7 @@ struct AgentChatDotFollowsRingTests {
     }
 
     @Test func aDoneTurnWithoutItsNotificationShowsNoDot() {
-        let turns = Self.turns()
+        let turns = AgentTurnStateStore()
         let mapping = StatusMapping(turns: turns, seen: ProgramStatusSeenStore())
         turns.setState(.done, session: Self.session)
         let tab = Self.chatTab(notification: nil)
@@ -42,7 +33,7 @@ struct AgentChatDotFollowsRingTests {
     }
 
     @Test func theRowDotIsTheTabDotAndClearsWithIt() {
-        let turns = Self.turns()
+        let turns = AgentTurnStateStore()
         let mapping = StatusMapping(turns: turns, seen: ProgramStatusSeenStore())
         turns.setState(.done, session: Self.session)
         let unread = Self.chatTab(notification: true)
@@ -54,7 +45,7 @@ struct AgentChatDotFollowsRingTests {
     }
 
     @Test func aChatWhoseNextTurnRunsShowsWorkingNotFinished() {
-        let turns = Self.turns()
+        let turns = AgentTurnStateStore()
         let mapping = StatusMapping(turns: turns, seen: ProgramStatusSeenStore())
         turns.setState(.working, session: Self.session)
         let tab = Self.chatTab(notification: nil)

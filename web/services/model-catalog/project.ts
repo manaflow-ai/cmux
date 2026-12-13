@@ -1,4 +1,4 @@
-import { HARNESS_OVERRIDES, METADATA_PROVIDERS, SEARCH_WORDS, type HarnessOverride, type HarnessSource } from "./overrides";
+import { HARNESS_OVERRIDES, METADATA_PROVIDERS, type HarnessOverride, type HarnessSource } from "./overrides";
 import type {
   CatalogHarness,
   EffortValue,
@@ -41,15 +41,7 @@ export function projectCatalog(
     names[providerId] = { name: provider.name };
     for (const model of provider.models) models[`${providerId}/${model.id}`] = modelInfo(model);
   }
-  return {
-    schemaVersion: 1,
-    generatedAt: now.toISOString(),
-    source,
-    harnesses,
-    models,
-    providers: names,
-    searchWords: SEARCH_WORDS,
-  };
+  return { schemaVersion: 1, generatedAt: now.toISOString(), source, harnesses, models, providers: names };
 }
 
 function readFeed(feed: unknown): Map<string, FeedProvider> {
@@ -92,8 +84,7 @@ function projectHarness(override: HarnessOverride, providers: Map<string, FeedPr
   };
 }
 
-/** The override's feed rules, for older acpmux builds that still read the feed themselves (types.ts
- *  `HarnessFeed`); current clients read only this catalog. */
+/** The override's feed rules, for clients that read the feed themselves (types.ts `HarnessFeed`). */
 function feedRules(override: HarnessOverride): NonNullable<CatalogHarness["feed"]> {
   const hidden = Object.entries(override.models ?? {})
     .filter(([, model]) => model.hidden)

@@ -15,14 +15,14 @@ test("machine load warnings are on by default and accept an explicit off value",
   expect(readComposerSettings({ showMachineLoadWarnings: "false" }).showMachineLoadWarnings).toBe(true);
 });
 
-test("attachments show inline by default; strip is chosen, both reads as inline", () => {
-  expect(DEFAULT_COMPOSER.attachmentView).toBe("inline");
-  expect(readComposerSettings({}).attachmentView).toBe("inline");
+test("attachments show in the tray by default; inline is chosen, both reads as the tray", () => {
+  expect(DEFAULT_COMPOSER.attachmentView).toBe("strip");
+  expect(readComposerSettings({}).attachmentView).toBe("strip");
   expect(readComposerSettings({ attachmentView: "strip" }).attachmentView).toBe("strip");
   expect(readComposerSettings({ attachmentView: "inline" }).attachmentView).toBe("inline");
-  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("inline");
+  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("strip");
   for (const bad of ["Strip", "Both", "row", 1, true, null]) {
-    expect(readComposerSettings({ attachmentView: bad }).attachmentView).toBe("inline");
+    expect(readComposerSettings({ attachmentView: bad }).attachmentView).toBe("strip");
   }
 });
 
@@ -43,9 +43,9 @@ test("the page's attachment view choice applies at once and asks the host to kee
   const writes: string[] = [];
   settings.registerAttachmentViewHost((view) => writes.push(view));
   try {
-    settings.setAttachmentView("strip");
     settings.setAttachmentView("inline");
-    expect(writes).toEqual(["strip", "inline"]);
+    settings.setAttachmentView("strip");
+    expect(writes).toEqual(["inline", "strip"]);
   } finally {
     settings.registerAttachmentViewHost(undefined);
     settings.setComposerSettings(DEFAULT_COMPOSER);

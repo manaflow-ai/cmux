@@ -17,10 +17,6 @@ public nonisolated enum BrowserPermissionKind: Hashable, Sendable {
     case clipboard
     /// Web notifications (WebKit tabs): Block or Allow, remembered for the site.
     case notifications
-    /// Access to devices on the user's local network (Local Network Access).
-    case localNetwork
-    /// Access to services running on this device (127.0.0.1 / ::1 loopback).
-    case loopbackNetwork
 }
 
 /// A macOS privacy grant cmux itself needs before a page's capture can work: Chromium and WebKit
@@ -53,7 +49,7 @@ public nonisolated enum BrowserSystemCapture: Hashable, Sendable, CaseIterable {
         case .microphone: [.microphone]
         case .cameraAndMicrophone: [.camera, .microphone]
         case .screenShare: [.screenRecording]
-        case .automaticDownloads, .location, .clipboard, .notifications, .localNetwork, .loopbackNetwork: []
+        case .automaticDownloads, .location, .clipboard, .notifications: []
         }
     }
 }

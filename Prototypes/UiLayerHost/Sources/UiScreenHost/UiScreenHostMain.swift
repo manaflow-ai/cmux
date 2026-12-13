@@ -1,5 +1,5 @@
 import AppKit
-import UiScreenScenes
+import CmuxNextMacScreen
 import Foundation
 import UiShellShootKit
 
@@ -12,5 +12,11 @@ import UiShellShootKit
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] { UiScreenScenes.all() }
+    static func scenes() -> [UiShellScene] {
+        #if DEBUG
+        [UiShellScene(name: "mac-screen-home", module: "CmuxNextMacScreen", keeping: MacScreenUiScene.show)]
+        #else
+        []
+        #endif
+    }
 }

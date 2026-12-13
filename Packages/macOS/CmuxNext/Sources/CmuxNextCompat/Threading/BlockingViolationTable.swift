@@ -30,31 +30,7 @@ internal import os
 @usableFromInline
 final class BlockingViolationTable: Sendable {
     /// The process's table.
-    @usableFromInline static let shared = BlockingViolationTable(isEnabled: isEnabledForProcess)
-
-    /// Whether the compiled-in main-thread blocking detector is enabled for this process's bundle.
-    @usableFromInline static let isEnabledForProcess: Bool = isEnabled(for: Bundle.main.bundleIdentifier)
-
-    /// Whether the compiled-in main-thread blocking detector runs in a process with `bundleID`.
-    /// Debug, bench, Nightly, and unbundled test hosts stay active; in Release builds compiled with
-    /// `-DCMUX_BLOCKING_CHECKS` (shared between Nightly and RC so both ship the same arm64 binary),
-    /// RC (`com.cmuxterm.app.rc*`) and Stable stay quiet.
-    static func isEnabled(for bundleID: String?) -> Bool {
-        #if CMUX_BENCH_HOOKS
-        return true
-        #else
-        return isEnabledForReleaseChecks(bundleID: bundleID)
-        #endif
-    }
-
-    /// Bundle-identity rule for Release + `-DCMUX_BLOCKING_CHECKS` (factored out so Debug tests can
-    /// verify the exact RC/Stable/Nightly gate directly).
-    static func isEnabledForReleaseChecks(bundleID: String?) -> Bool {
-        let identity = BuildIdentity(bundleID: bundleID, bundledTag: nil)
-        if identity.kind == .rc || identity.kind == .release { return false }
-        if let bundleID, BuildIdentity.stableBundleIDs.contains(bundleID) { return false }
-        return true
-    }
+    @usableFromInline static let shared = BlockingViolationTable()
 
     /// A test's own table: the checks in its task report there instead of to ``shared``.
     @TaskLocal static var scoped: BlockingViolationTable?
@@ -69,7 +45,6 @@ final class BlockingViolationTable: Sendable {
     /// recorded yet, so its next call, after the drain caught up, records it.
     static let pendingLimit = 64
 
-    let isEnabled: Bool
     let mode: BlockingMode
     /// The slow main-thread bridge calls (``bridgeCall(_:_:)``, RFD 0226), kept with the blocking sites so the
     /// process has one detector table and a test's ``scoped`` table scopes both.
@@ -113,12 +88,10 @@ final class BlockingViolationTable: Sendable {
     ///   - lockWaitLimitNanos: The longest main-thread ``Mutex`` wait that is not a violation.
     ///   - uptimeNanos: The clock a contended ``Mutex`` wait is measured with.
     ///   - startsDrain: False holds the drain until ``startDrain()`` (tests fill the ring).
-    ///   - isEnabled: False disables recording and sink installation (used by ``shared`` on RC/Stable).
     init(environment: [String: String] = ProcessInfo.processInfo.environment, mode: BlockingMode? = nil,
          lockWaitLimitNanos: UInt64 = BlockingKind.lockWaitLimitNanos,
          uptimeNanos: @escaping @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) },
-         startsDrain: Bool = true, isEnabled: Bool = true) {
-        self.isEnabled = isEnabled
+         startsDrain: Bool = true) {
         #if DEBUG
         self.mode = mode ?? (environment["CMUX_BLOCKING_TRAP"] == "1" ? .trap : .record)
         #else
@@ -131,7 +104,7 @@ final class BlockingViolationTable: Sendable {
         ring = BlockingPendingRing(capacity: Self.pendingLimit)
         wake = DispatchSource.makeUserDataAddSource(queue: drainQueue)
         wake.setEventHandler { [weak self] in self?.drain() }
-        if startsDrain && isEnabled { wake.activate() }
+        if startsDrain { wake.activate() }
     }
 
     deinit {
@@ -144,7 +117,6 @@ final class BlockingViolationTable: Sendable {
 
     /// Lets a table made with `startsDrain: false` drain.
     func startDrain() {
-        guard isEnabled else { return }
         wake.activate()
     }
 
@@ -165,7 +137,7 @@ final class BlockingViolationTable: Sendable {
     }
 
     private func blocked(_ kind: BlockingKind, fileID: StaticString, line: UInt) {
-        guard isEnabled, allowance == nil else { return }
+        guard allowance == nil else { return }
         #if DEBUG
         if mode == .trap && kind != .lockWait {
             fatalError("blocking \(kind.rawValue) on the main thread at \(fileID):\(line): move it off the main thread, or "
@@ -251,7 +223,6 @@ final class BlockingViolationTable: Sendable {
     // MARK: readers (any thread)
 
     func install(sink: (any BlockingViolationSink)?) {
-        guard isEnabled else { return }
         self.sink.withLock { $0 = sink }
     }
 

@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextBrowser
 import CmuxNextCompat
-import CmuxNextDesign
 
 /// What the Markdown omnibar asks of its tab's owner (``FilePageService``).
 struct MarkdownOmnibarActions {
@@ -23,10 +22,9 @@ struct MarkdownOmnibarActions {
 
 /// The Markdown tab's top bar (plans/cmux-next/markdown-omnibar-DESIGN.md sections 2 and 2b): the
 /// browser's own omnibar row (``OmnibarToolbarView``, one implementation with the browser tab:
-/// Back, Forward and Reload, field, glass, suggestions, keys) showing the file's path, and the Share
-/// menu on the page-info chip. The bar shows no repo chip at its end (Lucas 2026-12-05: "for files in
-/// the omnibar we should not display this"): the Share menu's first row names the path in its repo.
-/// It only uses the omnibar's public API.
+/// Back, Forward and Reload, field, glass, suggestions, keys) showing the file's path, a repo chip
+/// with the file's git state, and the Share menu on the page-info chip and the repo chip. It only
+/// uses the omnibar's public API.
 final class MarkdownOmnibarBar: NSView {
     let toolbar: OmnibarToolbarView
     private let reader: MarkdownFileLocationReader
@@ -57,14 +55,15 @@ final class MarkdownOmnibarBar: NSView {
         let bar = toolbar.addressBar
         bar.onEvent = { [weak self] event in self?.handle(event) }
         bar.onPageInfo = { [weak self] in self?.popUpShareMenu() }
+        bar.machineBadgeMenu = { [weak self] in self?.shareMenu() }
         bar.setAccessibilityIdentifier("cmux.markdown.omnibar")
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The tab shows `file` (nil: the empty state): the field shows its path; the Share menu's git
-    /// rows follow once git answers.
+    /// The tab shows `file` (nil: the empty state): the field shows its path; the chip follows
+    /// once git answers.
     func show(_ file: URL?) {
         let file = file?.standardizedFileURL
         guard file != self.file else { return }
@@ -72,12 +71,13 @@ final class MarkdownOmnibarBar: NSView {
         location = nil
         updateNavigation()
         toolbar.addressBar.update(url: file, security: .local)
+        toolbar.addressBar.setMachineBadge(nil, help: nil)
         reading?.cancel()
         guard let file else { return }
         reading = Task { [weak self, reader] in
             let location = await reader.read(file)
             guard let self, !Task.isCancelled, self.file == file else { return }
-            self.location = location
+            self.apply(location)
         }
     }
 
@@ -100,6 +100,16 @@ final class MarkdownOmnibarBar: NSView {
         show(file)
     }
 
+    private func apply(_ location: MarkdownFileLocation) {
+        self.location = location
+        if let git = location.git {
+            let help = "\(git.root)\n\(MarkdownShareStrings.state(git.state))"
+            toolbar.addressBar.setMachineBadge(git.chipText, help: help)
+        } else {
+            toolbar.addressBar.setMachineBadge(nil, help: nil)
+        }
+    }
+
     /// Focus Location Bar (Cmd-L) on a Markdown tab: the field takes the keyboard, path selected.
     func focusLocation() {
         toolbar.addressBar.focus()
@@ -112,13 +122,13 @@ final class MarkdownOmnibarBar: NSView {
             actions.returnFocus()
             actions.open(url, nil)
         case .didEndEditing(.open(let url, let disposition)):
-            toolbar.addressBar.showPageURL(); actions.returnFocus()
+            actions.returnFocus()
             actions.open(url, disposition)
-        case .didOpenInBackground(let url): actions.open(url, .newBackgroundTab)
         case .didEndEditing(.cancel), .didEndEditing(.keyword), .didEndEditing(.switchToTab):
             toolbar.addressBar.showPageURL()
             actions.returnFocus()
-        case .didBeginEditing, .didEndEditing(.blur), .didEnterKeywordInBackground: break
+        case .didBeginEditing, .didEndEditing(.blur):
+            break
         }
     }
 
@@ -126,8 +136,7 @@ final class MarkdownOmnibarBar: NSView {
 
     private func popUpShareMenu() {
         let anchor = toolbar.addressBar.pageInfoAnchor
-        let menu = shareMenu()
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: PopupPlacement.defaultGap), in: anchor)
+        shareMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.maxY + 4), in: anchor)
     }
 
     /// The Share menu (design section 4): path, GitHub link, local live link, Finder, and the

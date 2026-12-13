@@ -43,9 +43,6 @@ public final class ScreenSession {
         public var framesReceived: Double = 0
         public var framesDecoded: Double = 0
         public var framesDropped: Double = 0
-        /// WebRTC's own freeze count and total frozen seconds since the stream started.
-        public var freezeCount: Double = 0
-        public var freezeSeconds: Double = 0
     }
 
     public let title: String
@@ -64,9 +61,6 @@ public final class ScreenSession {
     @ObservationIgnored public var reconnectLimit = 5
 
     @ObservationIgnored public var onFrame: ((VNCFrame) -> Void)?
-    /// Hears every stats sample of a screen stream (about once a second, quicker until the first
-    /// frame is decoded). The app's latency surfaces read the start time, drops and freezes here.
-    @ObservationIgnored public var onStreamStats: (@MainActor (LiveStats) -> Void)?
     /// Opt-in timing log (input → frame); nil (off) unless the app sets one.
     @ObservationIgnored public var perf: ScreenPerfLog?
     /// The session's latest counters (for the perf log).
@@ -231,7 +225,7 @@ public final class ScreenSession {
     /// The clock both notice waits run on; tests give it one they control.
     @ObservationIgnored public var noticeClock: any Clock<Duration> = ContinuousClock()
     /// Whether the connecting card says anything yet (Leo, 2026-11-14: "i also want all our
-    /// connectivity stuff to be quiet"): a reconnect only past ``reconnectNoticeDelay``,
+    /// connectivity stuff to shut the f*** up"): a reconnect only past ``reconnectNoticeDelay``,
     /// a first connect only past ``connectNoticeDelay``. Under them the view draws no card, over
     /// the last frame on a reconnect. A failure is its own phase and is never held.
     public var connectingNoticeShown: Bool {
@@ -670,9 +664,7 @@ public final class ScreenSession {
         var lastBytes = 0.0
         var lastTime = CACurrentMediaTime()
         while !Task.isCancelled, stream === viewer {
-            // Quicker until the first frame is decoded, so the stream's start time is read to a
-            // quarter second; then the stats period.
-            try? await Task.sleep(for: stats.framesDecoded > 0 ? .seconds(1) : .milliseconds(250)) // stats sampling period
+            try? await Task.sleep(for: .seconds(1)) // stats sampling period
             let video = await viewer.videoStats()
             let now = CACurrentMediaTime()
             var next = stats
@@ -683,10 +675,7 @@ public final class ScreenSession {
             next.framesReceived = video.framesReceived
             next.framesDecoded = video.framesDecoded
             next.framesDropped = video.framesDropped
-            next.freezeCount = video.freezeCount
-            next.freezeSeconds = video.totalFreezesDuration
             stats = next
-            onStreamStats?(next)
             lastBytes = video.bytesReceived
             lastTime = now
         }

@@ -212,45 +212,17 @@ impl Mux {
         size: Option<(u16, u16)>,
         key: &str,
     ) -> anyhow::Result<FrontendBrowserTabOutcome> {
-        let (pane_id, around_split) = self.with_state(|state| {
-            let pane_id = state
-                .resource_indexes
-                .pane_ids
-                .get(&split.pane)
-                .cloned()
-                .context("unknown pane")?;
-            let around_split = split
-                .around
-                .map(|around| {
-                    state
-                        .resource_indexes
-                        .split_ids
-                        .get(&around)
-                        .map(ToString::to_string)
-                        .context("unknown split")
-                })
-                .transpose()?;
-            Ok::<_, anyhow::Error>((pane_id, around_split))
+        let pane_id = self.with_state(|state| {
+            state.resource_indexes.pane_ids.get(&split.pane).cloned().context("unknown pane")
         })?;
-        let mut split_fp = json!({
-            "direction": split.direction,
-            "pane_id": &split.pane_id,
-            "split_id": &split.split_id,
-        });
-        if let Some(around_split) = around_split
-            && let Some(obj) = split_fp.as_object_mut()
-        {
-            obj.insert("around_split".into(), Value::String(around_split));
-        }
-        if let Some(sizing) = split.sizing
-            && let Some(obj) = split_fp.as_object_mut()
-        {
-            obj.insert("sizing".into(), Value::String(sizing.as_str().to_string()));
-        }
         let fingerprint = json!({
             "pane": pane_id,
             "record": &record,
-            "split": split_fp,
+            "split": {
+                "direction": split.direction,
+                "pane_id": &split.pane_id,
+                "split_id": &split.split_id,
+            },
         });
         let url = record.url.clone();
         self.keyed_frontend_browser_tab_with(key, record, fingerprint, |browser_id| {
@@ -328,7 +300,7 @@ impl Mux {
             let mut registry =
                 self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             registry.put_frontend_browser(id, &record, Some(&write))?;
-            self.patch_frontend_browser_registered(id, &record, None);
+            self.reload_presentation(&registry)?;
         }
         // A failed keyed creation keeps its rows, so a retry resumes it.
         create(&browser_id).map(KeyedFrontendBrowser::Created)

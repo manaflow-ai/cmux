@@ -1,6 +1,5 @@
 import CmuxNextActions
 import CmuxNextCompat
-import CmuxNextControl
 import CmuxNextPalette
 import CoreGraphics
 import Foundation
@@ -15,9 +14,6 @@ import Observation
 /// closed-items log).
 final class AppTabSearchSource: TabSearchSource {
     private unowned let services: AppServices
-    /// Reused while Search Tabs is visible (and across unchanged opens); reset on staleness or
-    /// stream termination while hidden so closed `WorkspaceModel` trees are never retained.
-    private(set) var cache = ControlWorkspaceInfoCache()
 
     private struct Revision: Equatable {
         var tabs: UInt64
@@ -26,22 +22,10 @@ final class AppTabSearchSource: TabSearchSource {
 
     init(services: AppServices) {
         self.services = services
-        cache.onStale = { [weak self] in self?.resetCacheIfHidden() }
-    }
-
-    func resetCache() {
-        cache = ControlWorkspaceInfoCache()
-        cache.onStale = { [weak self] in self?.resetCacheIfHidden() }
-    }
-
-    private func resetCacheIfHidden() {
-        guard !(services.palette.isVisible && services.palette.model.currentPageID == PalettePageSpec.tabSearchID) else { return }
-        resetCache()
     }
 
     func tabSearchEntries() -> [TabSearchEntry] {
-        TabSearchEntries.entries(ControlSnapshotPublisher.topology(services, cache: cache),
-                                 TabSearchFactsBuilder.facts(services, cache: cache))
+        TabSearchEntries.entries(ControlSnapshotPublisher.topology(services), TabSearchFactsBuilder.facts(services))
     }
 
     func focusTab(id: String) {
@@ -86,8 +70,7 @@ final class AppTabSearchSource: TabSearchSource {
         let subscribed = Revision(tabs: changes.revision, favicons: favicons.revision)
         // A change is a signal, not data: the newest one is enough.
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let task = Task { @MainActor [weak self] in // task-owner: cancelled by continuation.onTermination
-                defer { self?.resetCacheIfHidden() }
+            let task = Task { @MainActor in
                 var last = subscribed
                 for await revision in ObservationStream({ Revision(tabs: changes.revision, favicons: favicons.revision) })
                 where revision != last {

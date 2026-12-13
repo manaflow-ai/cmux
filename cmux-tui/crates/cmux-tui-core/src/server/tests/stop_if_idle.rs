@@ -151,7 +151,6 @@ fn an_idle_stop_fences_new_terminals_until_its_handoff_is_cancelled() {
             keep_layout: false,
             restart: Some(false),
             if_idle: true,
-            hand_listener_to: None,
         },
         &writer,
     )
@@ -203,7 +202,6 @@ fn an_idle_stop_fence_ends_when_its_requester_disconnects() {
             keep_layout: false,
             restart: Some(false),
             if_idle: true,
-            hand_listener_to: None,
         },
         &writer,
     )

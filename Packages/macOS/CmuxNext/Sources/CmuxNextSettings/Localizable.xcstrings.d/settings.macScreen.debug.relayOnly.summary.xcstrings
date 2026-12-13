@@ -7,7 +7,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Streams only through the TURN relay, to test it"
+            "value" : "Mac Screen streams use the relay only"
           }
         },
         "ar" : {

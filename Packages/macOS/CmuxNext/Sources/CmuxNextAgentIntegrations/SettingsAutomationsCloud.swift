@@ -1,7 +1,6 @@
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
-import CmuxNextCompat
 public import Observation
 
 /// Settings > Automations: Cloud automations (cmux platform `/v1/automations`), from the bundled
@@ -32,9 +31,6 @@ public final class SettingsAutomationsCloud: PageProvider {
     private(set) var lastError: (action: String, code: String, message: String)?
 
     @ObservationIgnored private let cli: @MainActor () async -> URL?
-    /// Whether AutoCloud is available for this settings page. Callers can still disable the provider when
-    /// the required Cloud integration is unavailable.
-    @ObservationIgnored private let enabled: @MainActor () -> Bool
     @ObservationIgnored private let runCLI: @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
     @ObservationIgnored private var generation = 0
 
@@ -42,10 +38,8 @@ public final class SettingsAutomationsCloud: PageProvider {
     nonisolated static let maxInput = 64 * 1024
 
     public init(cli: @escaping @MainActor () async -> URL?,
-                runCLI: @escaping @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsAutomationsCloud.run,
-                enabled: @escaping @MainActor () -> Bool = { true }) {
+                runCLI: @escaping @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsAutomationsCloud.run) {
         self.cli = cli
-        self.enabled = enabled
         self.runCLI = runCLI
     }
 
@@ -59,9 +53,7 @@ public final class SettingsAutomationsCloud: PageProvider {
 
     /// The page's `cmux.settings.autocloud.state`.
     var state: JSONValue {
-        guard enabled() else { return ["enabled": false, "loading": false, "problem": .null, "overview": .null, "error": .null] }
-        return [
-            "enabled": true,
+        [
             "loading": .bool(loading),
             "problem": problem.map(JSONValue.string) ?? .null,
             "overview": overview,
@@ -73,7 +65,6 @@ public final class SettingsAutomationsCloud: PageProvider {
     /// `id`; and on a click only, `create` with `spec`, `update` with a listed `id` and `spec`,
     /// `toggle` with a listed `id` and `enabled`, `remove` with a listed `id`. Returns the CLI's answer.
     func run(_ params: JSONValue, context: PageCallContext) async throws -> JSONValue {
-        guard enabled() else { throw PageError(code: "cmux.page.unavailable", message: "AutoCloud is unavailable") }
         let action = params["action"]?.stringValue ?? ""
         if action == "refresh" {
             await refresh()
@@ -84,8 +75,7 @@ public final class SettingsAutomationsCloud: PageProvider {
             throw PageError(code: PageNativeOp.userOnlyCode, message: "\(action) needs a click in the page")
         }
         guard let cli = await cli() else { throw PageError(code: "cmux.page.unavailable", message: "no bundled cmux CLI") }
-        let argv = ["autocloud"] + request.words + ["--json"], stdin = request.stdin
-        let reply = try? await awaitConcurrently({ try await runCLI(cli, argv, stdin) })
+        let reply = try? await runCLI(cli, ["autocloud"] + request.words + ["--json"], request.stdin)
         let answer = reply.flatMap { Self.lastLine($0.1) } ?? [
             "ok": .bool(false), "error": ["code": .string("cli.failed"), "message": .string("")],
         ]
@@ -157,8 +147,6 @@ public final class SettingsAutomationsCloud: PageProvider {
 
     /// Reads the overview again; only the newest read writes it.
     public func refresh() async {
-        // Do not invoke the CLI when the caller has disabled this settings provider.
-        guard enabled() else { return }
         guard let cli = await cli() else {
             overview = .null
             problem = "unavailable"
@@ -167,7 +155,7 @@ public final class SettingsAutomationsCloud: PageProvider {
         generation += 1
         let mine = generation
         loading = true
-        let reply = try? await awaitConcurrently({ try await runCLI(cli, ["autocloud", "overview", "--json"], nil) })
+        let reply = try? await runCLI(cli, ["autocloud", "overview", "--json"], nil)
         guard mine == generation else { return }
         loading = false
         guard let reply, let value = Self.lastLine(reply.1) else {

@@ -34,7 +34,6 @@ import { useNextTarget, useOwnedEndpoint } from "../../shared/useOwnedEndpoint";
 import { useStore } from "../context";
 import { Icon } from "../icons";
 import { t } from "../strings";
-import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 const field = "field w-full";
 const label = "mb-0.5 block text-detail text-muted";
@@ -87,9 +86,6 @@ export function EndpointForm({ done }: { done: () => void }) {
   const store = useStore();
   const service: EndpointService = useMemo(() => new ChiefHost(store.chiefCalls), [store]);
   const [presetId, setPresetId] = useState<EndpointPresetId>("local-server");
-  // cmux's own hosted models ride on included inference (Particle): no preset for them while it is off.
-  const particleOn = useReleaseFlag("particleInferenceRelease");
-  const presets = ENDPOINT_PRESETS.filter((entry) => particleOn || entry.id !== "cmux-models");
   const [draft, setDraft] = useState<EndpointDraft>(() => presetDraft("local-server"));
   const [status, setStatus] = useState<EndpointStatus>({ state: "editing" });
   const [fetched, setFetched] = useState<{ count: number } | { error: string } | null>(null);
@@ -186,7 +182,7 @@ export function EndpointForm({ done }: { done: () => void }) {
           disabled={busy}
           onChange={(event) => pick(event.target.value as EndpointPresetId)}
         >
-          {presets.map((entry) => (
+          {ENDPOINT_PRESETS.map((entry) => (
             <option key={entry.id} value={entry.id}>
               {presetLabel(entry.id)}
             </option>

@@ -205,9 +205,6 @@ pub(crate) struct Pool {
 pub(crate) struct Listing {
     pub network: NetworkStatus,
     pub devices: Vec<Device>,
-    /// Settings also reads the device hub directly. Exclude the same screen hosts there.
-    #[serde(rename = "cloudHubDeviceIDs", skip_serializing_if = "Vec::is_empty")]
-    pub cloud_hub_device_ids: Vec<String>,
     pub available: Vec<Available>,
     /// Network computers left out of `available` as members of a short-lived pool.
     pub pools: Vec<Pool>,
@@ -556,20 +553,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             })
         })
         .collect();
-    // Keep Cloud peers through pairing and network deduplication: otherwise their daemon
-    // pairing or network address could put them straight back into Devices.
-    let mut cloud_hub_device_ids = Vec::new();
-    devices.retain(|row| {
-        if row.device != DeviceKind::Cloud {
-            return true;
-        }
-        if let Some(id) = &row.hub_device {
-            cloud_hub_device_ids.push(id.clone());
-        }
-        false
-    });
     Listing {
-        cloud_hub_device_ids,
         network,
         devices,
         available: available.into_iter().map(|(_, a)| a).chain(ssh).collect(),
@@ -642,9 +626,7 @@ fn peer_device(
     node: Option<&NetworkNode>,
     hub: Option<&HubScreen>,
 ) -> DeviceKind {
-    // The mesh book marks Cloud hosts explicitly. They have no URL and may report
-    // a Linux desktop just like a physical computer. Older Cloud peers use WebSockets.
-    if peer["where"] == "cloud" || url.starts_with("ws://") || url.starts_with("wss://") {
+    if url.starts_with("ws://") || url.starts_with("wss://") {
         return DeviceKind::Cloud;
     }
     reported(&peer["health"])

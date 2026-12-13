@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { type AnyRouter, createLink } from "@tanstack/react-router";
-import { useDevBuild, useSettingsSelector } from "../context";
-import { categories, categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
+import { useSettingsState } from "../context";
+import { categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
 import { settingsFileName } from "../format";
 import { Icon } from "../icons";
 import type { SettingsState } from "../store";
@@ -11,45 +11,13 @@ import { isExperimentalCategory, useBetaChips } from "../betaChips";
 import { BetaChip } from "./BetaChip";
 import { followScrollEdges } from "../../../ui/scrollEdges";
 import { followStripWheel, revealInStrip } from "./sectionStrip";
-import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
-type Mark = "warning" | "lock";
-
-/** Each category's row keys, read once: the schema does not change while the page is open. */
-let categoryKeys: ReadonlyArray<readonly [string, readonly string[]]> | null = null;
-
-/** The badges the sidebar shows, by category: a problem (warning) before a managed key (lock).
- * They read only the diagnostics, the rows and the managed keys, so the last answer stands while
- * those stay the same: a store change elsewhere (a host list, Models, Accounts) scans nothing and
- * gives the same object, and the sidebar does not render. */
-let lastMarks: {
-  diagnostics: SettingsState["diagnostics"];
-  rows: SettingsState["rows"];
-  managed: SettingsState["managed"];
-  marks: ReadonlyMap<string, Mark>;
-} | null = null;
-
-function sidebarMarks(state: SettingsState): ReadonlyMap<string, Mark> {
-  const { diagnostics, rows, managed } = state;
-  if (lastMarks && lastMarks.diagnostics === diagnostics && lastMarks.rows === rows && lastMarks.managed === managed)
-    return lastMarks.marks;
-  categoryKeys ??= categories.map((category) => [category.id, categoryRows(category.id).map((row) => row.key)]);
-  const marks = new Map<string, Mark>();
-  for (const [id, keys] of categoryKeys) {
-    if (keys.some((key) => diagnostics.has(key))) marks.set(id, "warning");
-    else if (keys.some((key) => managedOf(state, key) !== null)) marks.set(id, "lock");
-  }
-  lastMarks = { diagnostics, rows, managed, marks };
-  return marks;
+function badge(state: SettingsState, category: string): "warning" | "lock" | null {
+  const keys = categoryRows(category).map((row) => row.key);
+  if (keys.some((key) => state.diagnostics.has(key))) return "warning";
+  if (keys.some((key) => managedOf(state, key) !== null)) return "lock";
+  return null;
 }
-
-function sameMarks(a: ReadonlyMap<string, Mark>, b: ReadonlyMap<string, Mark>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [id, mark] of a) if (b.get(id) !== mark) return false;
-  return true;
-}
-
-const hostFileName = (state: SettingsState) => settingsFileName(state.host);
 
 /** Category-specific icon overrides so every sidebar entry has a distinct, crisp vector glyph. */
 const CATEGORY_ICON_OVERRIDES: Readonly<Record<string, string>> = {
@@ -96,21 +64,11 @@ const SectionLink = createLink(function SectionAnchor({
 export const SectionList = memo(function SectionList({
   current,
   onSelect,
-  hidden = false,
 }: {
   current: string | null;
   onSelect: (section: string) => void;
-  /** Hidden while a search shows its results in its place (SettingsApp): it stays mounted, so the
-   * key that ends the search draws no list (searchKeepsList.test). */
-  hidden?: boolean;
 }) {
-  // The sidebar reads three parts of the page's state, each on its own, so it renders only when one
-  // of them changes, not on every store change.
-  const devBuild = useDevBuild();
-  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
-  useReleaseFlag("cloudRelease");
-  const fileName = useSettingsSelector(hostFileName);
-  const marks = useSettingsSelector(sidebarMarks, sameMarks);
+  const state = useSettingsState();
   const betaChips = useBetaChips();
   // A narrow pane's strip (sectionStrip.ts): its edges fade where categories are past them, a wheel
   // scrolls it sideways, and the shown category scrolls into view.
@@ -131,16 +89,13 @@ export const SectionList = memo(function SectionList({
       stopEdges?.();
     };
   }, []);
-  // Also as the list shows again after a search: a result may have opened another category while
-  // the list was hidden, where the strip has no size to scroll in.
   useEffect(() => {
-    if (hidden) return;
     const node = strip.current;
     const link = node?.querySelector<HTMLElement>(".section-link[aria-current]");
     if (node && link) revealInStrip(node, link);
-  }, [current, hidden]);
+  }, [current]);
   const link = (category: Category) => {
-    const mark = marks.get(category.id) ?? null;
+    const mark = badge(state, category.id);
     return (
       <SectionEntry
         key={category.id}
@@ -148,7 +103,13 @@ export const SectionList = memo(function SectionList({
         currentPage={category.id === current}
         beta={betaChips && isExperimentalCategory(category.id)}
         mark={mark}
-        markLabel={mark === "warning" ? t("settingsPage.problems", fileName) : mark ? t(BADGE_TEXT[mark]) : ""}
+        markLabel={
+          mark === "warning"
+            ? t("settingsPage.problems", settingsFileName(state.host))
+            : mark
+              ? t(BADGE_TEXT[mark])
+              : ""
+        }
         onSelect={onSelect}
       />
     );
@@ -156,14 +117,13 @@ export const SectionList = memo(function SectionList({
   // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
   // Swift `SettingsPageLayout.sidebarSections` exports; the lead run (General, Updates) has none.
   return (
-    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")} hidden={hidden}>
-      {shownSidebarSections(devBuild).map(({ section, categories }) =>
+    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")}>
+      {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
         section.collapsed ? (
           <CollapsedSection
             key={section.id}
             section={section}
             holdsCurrent={categories.some((category) => category.id === current)}
-            listHidden={hidden}
           >
             {categories.map(link)}
           </CollapsedSection>
@@ -243,24 +203,15 @@ const SectionEntry = memo(function SectionEntry({
 function CollapsedSection({
   section,
   holdsCurrent,
-  listHidden,
   children,
 }: {
   section: SidebarSection;
   holdsCurrent: boolean;
-  /** The list is hidden while a search shows; as it shows again the section opens as it would on a
-   * fresh list: open only while it holds the shown category. */
-  listHidden: boolean;
   children: ReactNode;
 }) {
   const id = useId();
   const [open, setOpen] = useState(holdsCurrent);
   const [held, setHeld] = useState(holdsCurrent);
-  const [wasHidden, setWasHidden] = useState(listHidden);
-  if (wasHidden !== listHidden) {
-    setWasHidden(listHidden);
-    if (!listHidden && open !== holdsCurrent) setOpen(holdsCurrent);
-  }
   if (held !== holdsCurrent) {
     setHeld(holdsCurrent);
     if (holdsCurrent && !open) setOpen(true);

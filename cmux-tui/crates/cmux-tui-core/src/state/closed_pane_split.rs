@@ -30,45 +30,16 @@ pub(super) fn pane_placement(
     screen_id: &str,
     pane_id: &str,
 ) -> anyhow::Result<Option<Value>> {
-    let row = connection
+    let layout = connection
         .query_row(
-            "SELECT layout_json, viewport_json FROM resource_screens WHERE public_id = ?1",
+            "SELECT layout_json FROM resource_screens WHERE public_id = ?1",
             [screen_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            |row| row.get::<_, String>(0),
         )
         .optional()?;
-    let Some((layout, viewport_raw)) = row else { return Ok(None) };
+    let Some(layout) = layout else { return Ok(None) };
     let layout: Value = serde_json::from_str(&layout)?;
-    let viewport = serde_json::from_str::<Value>(&viewport_raw).ok();
-    let row_map = super::closed_pane_chain::load_screen_rows(connection, screen_id)?;
-    let scoped = super::closed_pane_chain::scoped_layout_for_pane(
-        &layout,
-        viewport.as_ref(),
-        &row_map,
-        pane_id,
-    );
-    let placement = match scoped {
-        super::closed_pane_chain::ScopedLayout::Tree(root) => {
-            placement_in(root, pane_id).map(|mut p| {
-                if let Some(chain) = super::closed_pane_chain::extract_chain(root, pane_id) {
-                    p.set("chain", chain.to_json());
-                }
-                p
-            })
-        }
-        super::closed_pane_chain::ScopedLayout::IsolatedLeaf => {
-            let compat = super::closed_pane_chain::compat_split_ids(viewport.as_ref(), &row_map);
-            placement_in(&layout, pane_id).map(|mut p| {
-                if p["around"].as_str().is_some_and(|id| compat.contains(id))
-                    && let Some(fields) = p.as_object_mut()
-                {
-                    fields.remove("around");
-                }
-                p
-            })
-        }
-    };
-    Ok(placement.map(|mut placement| {
+    Ok(placement_in(&layout, pane_id).map(|mut placement| {
         placement.set("screen", json!(screen_id));
         placement
     }))
@@ -266,7 +237,6 @@ pub(super) fn retarget_members(members: &mut [Value], panes: &HashMap<String, Sp
     let mut changed = false;
     for member in members {
         let Some(placement) = member.get_mut("split") else { continue };
-        changed |= super::closed_pane_chain::retarget_chain(placement, panes);
         let Some(split) = placement["neighbor"].as_str().and_then(|pane| panes.get(pane)) else {
             continue;
         };
@@ -285,11 +255,7 @@ pub(super) fn retarget_members(members: &mut [Value], panes: &HashMap<String, Sp
 /// off `neighbor` as its closed pane was (`split`, from [`pane_placement`]).
 /// None for a placement beside a whole split (`around`), which only a move
 /// can rebuild.
-fn tab_split_again(
-    neighbor: PaneId,
-    split: &Value,
-    reopen_chain: Option<super::closed_pane_chain::ReopenChainPlan>,
-) -> Option<TabSplit> {
+fn tab_split_again(neighbor: PaneId, split: &Value) -> Option<TabSplit> {
     if split.get("around").is_some_and(|around| !around.is_null()) {
         return None;
     }
@@ -301,16 +267,7 @@ fn tab_split_again(
         _ => return None,
     };
     let ratio = split["ratio"].as_f64().map(|ratio| (ratio as f32).clamp(0.05, 0.95));
-    Some(TabSplit {
-        pane: neighbor,
-        direction,
-        pane_id: None,
-        split_id: None,
-        ratio,
-        around: None,
-        reopen_chain: reopen_chain.map(Box::new),
-        sizing: None,
-    })
+    Some(TabSplit { pane: neighbor, direction, pane_id: None, split_id: None, ratio, around: None })
 }
 
 impl Mux {
@@ -330,9 +287,8 @@ impl Mux {
         neighbor: PaneId,
         record: &Value,
         tab: &Value,
-        plan: Option<super::closed_pane_chain::ReopenChainPlan>,
     ) -> Option<SurfaceId> {
-        let split = tab_split_again(neighbor, &record["split"], plan)?;
+        let split = tab_split_again(neighbor, &record["split"])?;
         let retired = tab["tab_id"].as_str();
         let created = tab_strip::reopen_identity::scoped(retired, || {
             self.create_reopened_tab_in_split(actor, split, tab)
@@ -394,7 +350,6 @@ impl Mux {
         surface: SurfaceId,
         neighbor: PaneId,
         split: &Value,
-        plan: Option<super::closed_pane_chain::ReopenChainPlan>,
     ) -> Option<PaneId> {
         let edge = TabDropEdge::parse(split["direction"].as_str()?).ok()?;
         let ratio = split["ratio"].as_f64().map(|ratio| (ratio as f32).clamp(0.05, 0.95));
@@ -402,12 +357,8 @@ impl Mux {
             let around = crate::resource::SplitPublicId::parse(around.to_string()).ok()?;
             self.with_state(|state| state.resource_indexes.splits.get(&around).copied())
         });
-        match self.move_tab_to_split_around_as(actor, surface, neighbor, edge, ratio, around, plan)
-        {
-            Ok(outcome) => {
-                self.forget_layout_undo(outcome.pane);
-                Some(outcome.pane)
-            }
+        match self.move_tab_to_split_around_as(actor, surface, neighbor, edge, ratio, around) {
+            Ok(outcome) => Some(outcome.pane),
             Err(error) => {
                 eprintln!("cmux-tui: a reopened pane could not split again: {error:#}");
                 None

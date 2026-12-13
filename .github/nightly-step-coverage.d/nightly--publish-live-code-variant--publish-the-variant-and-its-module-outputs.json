@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-live-code-variant",
-  "step": "Publish the variant and its module outputs",
-  "nightly_only": "uploads the notarized variant DMG, the module outputs unless upload-live-code-modules did, and live-code-<commit>.json write-once to the nightly-next files"
-}

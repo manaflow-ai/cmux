@@ -288,7 +288,8 @@ impl Table for SystemTable {
     }
 
     fn alive(&mut self, pid: i32) -> bool {
-        cmux_process::pid::running(pid)
+        // SAFETY: signal 0 only checks the pid.
+        unsafe { libc::kill(pid, 0) == 0 }
     }
 
     fn sleep(&mut self, duration: Duration) {
@@ -346,7 +347,8 @@ fn wait_for_exit(pid: i32) {
 }
 
 fn poll_for_exit(pid: i32) {
-    while cmux_process::pid::running(pid) {
+    // SAFETY: signal 0 only checks the pid.
+    while unsafe { libc::kill(pid, 0) } == 0 {
         std::thread::sleep(Duration::from_millis(500));
     }
 }

@@ -175,17 +175,11 @@ struct OmnibarChromeGapsTests {
 
     // MARK: Site icons
 
-    /// Page rows show the site's icon once it loads; the typed address shows its site's icon only when it is
-    /// already known (asked without fetching); searches keep their glyph.
+    /// Page rows show the site's icon once it loads; searches keep their glyph.
     @Test func pageRowsShowTheSiteIcon() async {
         let image = NSImage(size: NSSize(width: 32, height: 32))
         var asked: [URL] = []
-        var known: [URL] = []
-        let source: (URL, Bool) async -> NSImage? = { url, fetching in
-            guard fetching else {
-                known.append(url)
-                return url.host == "example.com" ? image : nil
-            }
+        let source: (URL) async -> NSImage? = { url in
             asked.append(url)
             return image
         }
@@ -200,13 +194,7 @@ struct OmnibarChromeGapsTests {
         #expect(!search.showsFavicon)
         let typed = SuggestionRowView(suggestion: BrowserSuggestion(kind: .navigate, title: "exam", detail: "", url: URL(string: "https://exam/")!, score: 1),
                                       faviconSource: source)
-        await typed.faviconTask?.value
-        #expect(!typed.showsFavicon)
-        let typedKnown = SuggestionRowView(suggestion: BrowserSuggestion(kind: .navigate, title: "example.com", detail: "", url: URL(string: "https://example.com/")!, score: 1),
-                                           faviconSource: source)
-        await typedKnown.faviconTask?.value
-        #expect(typedKnown.showsFavicon)
-        #expect(known == [URL(string: "https://exam/")!, URL(string: "https://example.com/")!])
+        #expect(typed.faviconTask == nil)
         #expect(asked == [URL(string: "https://example.com/a")!])
     }
 

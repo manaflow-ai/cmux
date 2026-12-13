@@ -4,7 +4,7 @@
   "description": "Sessions, hosts, activity and terminal settings.",
   "settings": {
     "appearance.themeFile": "rex-graphite",
-    "appearance.chromeStyle": "flat",
+    "appearance.chromeStyle": "panes",
     "appearance.borders": "default",
     "layout.paneSeparation": "borders",
     "layout.panePadding": 4,

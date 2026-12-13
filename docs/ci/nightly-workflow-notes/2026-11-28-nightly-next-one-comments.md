@@ -70,9 +70,9 @@ Above `- name: Fetch the published Chromium framework`:
 
     # After the check above: "Codesign apps" joins it (sign-fetch-published-chromium.sh, sign-cef.sh reuse).
 
-Above `CMUX_STAPLE_APP_IN_DMG: "true"`:
+Above `CMUX_STAPLE_APP_IN_DMG: "false"`:
 
-    # As the notarize step: the app carries its own ticket (verify-dmg-artifact.sh --require-stapled-app).
+    # As the notarize step: the app has no ticket of its own (verify-dmg-artifact.sh --app-ticket-online).
 
 Above `ASSETS_OUTCOME: skipped`:
 

@@ -4,10 +4,6 @@
 // only once the chat has a frame, and polls for the newest one only while a turn runs and the
 // window is on screen. Pure CSS and pointer events.
 // Leo, 2026-11-24: "we can also drag and shrink and expand and hide the preview window".
-// Off by default (Settings > Agent Chat > Floating Turn Preview, `agentPane.display.framesPreview`, the
-// person's alone): it used to open by itself over the chat as soon as acpmux kept a frame, a picture
-// of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
-// never asks acpmux for a frame.
 import {
   useCallback,
   useEffect,
@@ -18,7 +14,6 @@ import {
   memo,
 } from "react";
 import { useT } from "../i18n";
-import { useFramesPreviewOn } from "../chatDisplay";
 import {
   dockReducer,
   initialDock,
@@ -35,7 +30,12 @@ import "./liveFrames.css";
 export type LatestFrame = (sinceSeq: number) => Promise<{ frame?: TurnFrame; seq: number }>;
 const POLL_MS = 1500;
 
-type FramesDockProps = {
+function FramesDockView({
+  pane,
+  latest,
+  working,
+  onOpen,
+}: {
   /// Names this pane's saved place.
   pane: string;
   /// The newest frame since a seq; absent where acpmux has no frames (nothing draws).
@@ -43,14 +43,7 @@ type FramesDockProps = {
   /// A turn is running: the only time the window polls.
   working: boolean;
   onOpen?: (src: string, alt: string) => void;
-};
-
-/// The setting's gate: off (the default), no window, no read of acpmux's frames.
-function FramesDockView(props: FramesDockProps) {
-  return useFramesPreviewOn() ? <FramesDockWindow {...props} /> : null;
-}
-
-function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
+}) {
   const t = useT();
   const layer = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<TurnFrame>();

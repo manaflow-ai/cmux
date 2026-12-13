@@ -28,24 +28,11 @@ final class FocusCoordinator {
     weak var applier: (any FocusEffectApplying)?
     /// The window this coordinator focuses in (`debug.pane_focus` times its commit).
     weak var window: NSWindow?
-    /// Drain lifecycle of `send(_:)`: impossible combinations (`isApplying && !isRunning`, `isReturningToOmnibar && !isApplying`) are unrepresentable.
-    nonisolated enum DrainPhase: Equatable, Sendable, CustomStringConvertible {
-        case idle, reducing, applying(returningToOmnibar: Bool)
-        var phaseLabel: String {
-            switch self { case .idle: "idle"; case .reducing: "reducing"; case .applying(let r): r ? "applying.omnibar_return" : "applying" }
-        }
-        var description: String { phaseLabel }
-        func canTransition(to next: Self) -> Bool {
-            switch (self, next) { case (.idle, .reducing), (.reducing, .applying), (.reducing, .idle), (.applying, .reducing): true; default: false }
-        }
-    }
     private var queue: [(event: FocusEvent, menuPick: Bool)] = []  // each with its sender's run mark, not the drain's (#36896)
-    private(set) var drainPhase: DrainPhase = .idle
-    var isRunning: Bool { drainPhase != .idle }
+    private var isRunning = false
     /// The applier runs the address-bar focus of a return to the tab (``FocusMachine/Reduction``).
-    var isReturningToOmnibar: Bool { drainPhase == .applying(returningToOmnibar: true) }
-    var isApplying: Bool { if case .applying = drainPhase { true } else { false } }
-    private func transitionDrain(_ next: DrainPhase) { assert(drainPhase.canTransition(to: next), "invalid focus drain transition \(drainPhase) -> \(next)"); drainPhase = next }
+    private(set) var isReturningToOmnibar = false
+    private(set) var isApplying = false
     /// The last events, newest last (for `debug.focus`).
     private(set) var recent: [String] = []
     /// The pane a Close Tab press is aimed at after a close emptied a pane (``PaneCloseAim``).
@@ -91,8 +78,8 @@ final class FocusCoordinator {
         if case .topology = event {} else { reducePendingTopologies() }
         queue.append((event, ActionRunScope.current?.menuPick == true))
         guard !isRunning else { return }
-        transitionDrain(.reducing)
-        defer { transitionDrain(.idle) }
+        isRunning = true
+        defer { isRunning = false }
         // debug.pane_focus: a drain that lands on another pane is one timed move (a key, a click, pane.focus).
         let paneBefore = reduced.pane
         DebugPaneFocus.began(self)
@@ -132,9 +119,11 @@ final class FocusCoordinator {
                 }
                 observer?(.reduced(event, before: previous, after: reduced, changed: result.changed || !effects.isEmpty))
                 guard !effects.isEmpty, let applier else { continue }
-                transitionDrain(.applying(returningToOmnibar: result.returnsToOmnibar))
+                isApplying = true
+                isReturningToOmnibar = result.returnsToOmnibar
                 applier.apply(effects, state: reduced)
-                transitionDrain(.reducing)
+                isReturningToOmnibar = false
+                isApplying = false
                 DebugPaneFocus.mark(self, "applied")
             }
             settledObserver?(reduced)
@@ -275,10 +264,9 @@ extension FocusEvent.Source {
     /// Mouse or keyboard from the event AppKit is dispatching, else programmatic (`NSApp.currentEvent`
     /// stays the last event after its dispatch, so it counts only inside `sendEvent`; cx-3hw0i.2).
     static var current: FocusEvent.Source {
-        let app = NSApp as? CmuxApplication
-        return switch app?.isHandlingSendEvent() == true ? (app?.inputDispatch?.event?.type ?? NSApp.currentEvent?.type) : nil {
+        switch (NSApp as? CmuxApplication)?.isHandlingSendEvent() == true ? NSApp.currentEvent?.type : nil {
         case .keyDown, .keyUp, .flagsChanged: .keyboard
-        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: .mouse
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged: .mouse
         default: .programmatic
         }
     }

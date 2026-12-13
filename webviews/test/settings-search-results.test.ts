@@ -22,7 +22,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type BrowserType, type Page } from "playwright";
-import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -175,21 +174,16 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
         const browser = await engine.launch({ headless: true });
         try {
           const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-          await installPaintedFrames(page);
           // The results follow the key in a deferred render; then the groups and rows near the
-          // viewport draw (nearViewport.ts, SearchGroup, SearchSlot) within a few frames: six
-          // painted ones go by before a read.
+          // viewport draw (nearViewport.ts, SearchGroup, SearchSlot) within a few frames.
           const settled = async (ready: string) => {
             await page.waitForFunction(ready);
             await page.evaluate(
               () =>
                 new Promise((done) => {
                   let frames = 6;
-                  window.cmuxAfterPaint(() => {
-                    frames -= 1;
-                    if (frames === 0) done(null);
-                    return frames > 0;
-                  });
+                  const tick = () => (--frames === 0 ? done(null) : requestAnimationFrame(tick));
+                  requestAnimationFrame(tick);
                 }),
             );
           };

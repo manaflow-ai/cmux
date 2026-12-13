@@ -56,9 +56,6 @@ pub(super) fn check(
     chief: &str,
     profile: &mut Map<String, Value>,
 ) -> Result<(), ResourceError> {
-    if !crate::chief_policy::multiple_chiefs_enabled() {
-        return Err(crate::chief_policy::disabled_error(operation));
-    }
     let caller = load(store, operation, me)?;
     if !matches!(
         operation,

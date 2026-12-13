@@ -1,7 +1,6 @@
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
-import CmuxNextCompat
 
 /// Search field, All, Changed, then every section with its count and a dot
 /// when it holds changes.
@@ -10,7 +9,6 @@ struct DebugSettingsSidebar: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.space1) {
                 HStack(spacing: Metrics.space3) {
@@ -65,7 +63,6 @@ private struct DebugSidebarRow: View {
     @State private var hovering = false
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         Button(action: action) {
             HStack(spacing: Metrics.space4) {
                 icon.frame(width: Metrics.iconSize + Metrics.space2)

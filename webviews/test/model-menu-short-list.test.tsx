@@ -356,11 +356,7 @@ for (const harnessFixed of [false, true]) {
   test(`relevant models are not truncated in a ${harnessFixed ? "started chat" : "harness rail"}`, async () => {
     const { createRoot } = await import("react-dom/client");
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
-    // Eight lines, one model each: a line's versions would order themselves (relevant-models.test.ts).
-    const choices = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"].map((name, index) => ({
-      id: `choice-${index}`,
-      name,
-    }));
+    const choices = Array.from({ length: 8 }, (_, index) => ({ id: `choice-${index}`, name: `Choice ${index}` }));
     root = createRoot(host);
     await act(async () =>
       root!.render(
@@ -376,7 +372,7 @@ for (const harnessFixed of [false, true]) {
           harness="test-harness"
           harnessFixed={harnessFixed}
           model="choice-7"
-          label="Hotel"
+          label="Choice 7"
           efforts={[]}
           recents={[{ harness: "test-harness", model: "choice-6" }]}
           onLand={() => undefined}
@@ -396,14 +392,14 @@ for (const harnessFixed of [false, true]) {
         .filter((item) => item.getAttribute("role") === "option")
         .map((item) => item.querySelector(".acpmux-cols-name")?.textContent ?? "");
       expect(names.slice(0, top.length)).toEqual(top);
-      expect(names.slice(top.length).sort()).toEqual(["Golf", "Hotel"]);
+      expect(names.slice(top.length).sort()).toEqual(["Choice 6", "Choice 7"]);
       return;
     }
     expect(modelRows().map(label)).toEqual(top);
     // A started chat's More models opens the full picker.
     expect(menu()!.textContent).toContain("More models");
-    expect(modelRows().map(label)).not.toContain("Golf");
-    expect(modelRows().map(label)).not.toContain("Hotel");
+    expect(modelRows().map(label)).not.toContain("Choice 6");
+    expect(modelRows().map(label)).not.toContain("Choice 7");
   });
 }
 

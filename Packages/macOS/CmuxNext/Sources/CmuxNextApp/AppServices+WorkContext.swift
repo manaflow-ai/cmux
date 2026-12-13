@@ -27,9 +27,10 @@ extension AppServices {
     }
 
     /// Whether `workspace` holds a terminal or agent chat of its own (focused or not).
-    /// New Tab pages (live or restored) do not count as work.
     func holdsWork(_ workspace: WorkspaceModel) -> Bool {
-        workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.kind == .pty || (agentTabs.isAgentTab($0.id) && !RestoredNewTabPages.shows($0, in: agentTabs, workspace: workspace.handle)) } } }
+        workspace.screens.contains { screen in
+            screen.panes.contains { pane in pane.tabs.contains { $0.kind == .pty || agentTabs.isAgentTab($0.id) } }
+        }
     }
 
     /// The first live value of the trail for a new terminal or chat beside `tab` in `pane` (the

@@ -1,5 +1,4 @@
 import CmuxNextBridge
-import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextTerminal
 import Observation
@@ -31,7 +30,6 @@ final class TerminalLinkWatch {
     /// a reconnect never repeats an old view's folder onto a reused surface.
     private var directory: String?
     private var stopped = false
-    private var registration: CancellableTracking.Held? // ends with the watch
 
     // cx-qxxu: released with its terminal, which Cmd-T's New Tab page can withdraw while its
     // action runs; a main-actor deinit's hop traps there (cx-t7hu).
@@ -53,12 +51,12 @@ final class TerminalLinkWatch {
         arm()
     }
 
-    func stop() { stopped = true; registration = nil } // a stopped watch leaves no tracking behind
+    func stop() { stopped = true }
 
     private func arm() {
         guard !stopped, let store else { return }
         let surface = surface
-        registration = CancellableTracking.track {
+        withObservationTracking {
             _ = store.connectionState
             _ = store.tab(surface: surface)?.dead
             _ = store.tab(surface: surface)?.end
@@ -67,7 +65,7 @@ final class TerminalLinkWatch {
         } onChange: { [weak self] in
             // task-owner: one hop per observed change, re-arms itself; ends with the watch
             Task { @MainActor [weak self] in self?.changed() }
-        }.registration.held
+        }
     }
 
     private func changed() {
@@ -109,13 +107,13 @@ final class TerminalLinkWatch {
         }
     }
 
-    /// The banner names a lost host only while the tab is dead with a `host_lost` end.
+    /// The banner names a lost host only while the tab is dead with a
+    /// `host_lost` end; a revived or normally ended terminal clears it.
     private func forwardHostLoss() {
         let tab = store?.tab(surface: surface)
         let loss = (tab?.dead ?? false) ? Self.hostLoss(tab?.end) : nil
-        guard let session else { return }
-        TerminalLaunchErrorMessage.applyHostLoss(loss, cause: loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause),
-                                                 detail: loss == nil ? nil : tab?.end?.detail, to: session)
+        session?.hostLossCause = loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause)
+        session?.hostLoss = loss
     }
 
     /// The banner's evidence for a host loss's `end.cause`.

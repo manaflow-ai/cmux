@@ -67,11 +67,8 @@ import Testing
                                                          identityKey: "04" + String(repeating: "aa", count: 64),
                                                          approvalKey: "04" + String(repeating: "bb", count: 64))
 
-    static func until(_ condition: @MainActor () -> Bool) async throws {
-        while !condition() {
-            try Task.checkCancellation()
-            await Task.yield()
-        }
+    static func until(_ condition: @MainActor () -> Bool) async {
+        while !condition() { await Task.yield() }
     }
 
     /// cmux-tui not connected yet: the host waits on the backoff and asks again, and starts once
@@ -90,11 +87,11 @@ import Testing
             #expect(reads.reads == 0)
             let wait = try #require(clock.sleeperDeadlines.first).offset - clock.now.offset
             #expect(wait >= .seconds(base * 0.8) && wait <= .seconds(base * 1.2))
-            try await Self.until { host.phase == .waiting("not connected to cmux-tui") }
+            await Self.until { host.phase == .waiting("not connected to cmux-tui") }
             clock.advance(by: wait)
         }
         // The fourth ask finds the socket: the start goes on to this Mac's identity.
-        try await Self.until { reads.reads == 1 }
+        await Self.until { reads.reads == 1 }
         #expect(socket.asks == 4)
     }
 
@@ -109,7 +106,7 @@ import Testing
         host.accountChanged(Self.account)
         try await clock.waitForSleeper()
         toggle.on = false
-        try await Self.until { host.phase == .off && clock.sleeperCount == 0 }
+        await Self.until { host.phase == .off && clock.sleeperCount == 0 }
         clock.advance(by: .seconds(60))
         for _ in 0..<50 { await Task.yield() }
         #expect(socket.asks == 1)
@@ -127,9 +124,9 @@ import Testing
         defer { host.stop() }
         host.follow(allowed: { toggle.on })
         host.accountChanged(Self.account)
-        try await Self.until { host.phase == .unavailable("turned off by your organization") && host.paired != nil }
+        await Self.until { host.phase == .unavailable("turned off by your organization") && host.paired != nil }
         try await host.pairedStore.change(for: Self.account.userID) { $0.approve(Self.phone, at: Date(timeIntervalSince1970: 5)) }
-        try await Self.until { !(host.paired?.hostdDevices.isEmpty ?? true) }
+        await Self.until { !(host.paired?.hostdDevices.isEmpty ?? true) }
         for _ in 0..<50 { await Task.yield() }
         #expect(holds.last == false, "nothing is served: the Mac must not stay awake")
     }
@@ -144,7 +141,7 @@ import Testing
         defer { host.stop() }
         host.follow(allowed: { toggle.on })
         host.accountChanged(Self.account)
-        try await Self.until { host.phase == .unavailable("turned off by your organization") }
+        await Self.until { host.phase == .unavailable("turned off by your organization") }
         for _ in 0..<50 { await Task.yield() }
         #expect(clock.sleeperCount == 0)
         clock.advance(by: .seconds(60))
@@ -152,10 +149,10 @@ import Testing
         #expect(socket.asks == 1)
         // Turning connections off afterwards still stops the host and shows off (review of #36130).
         toggle.on = false
-        try await Self.until { host.phase == .off }
+        await Self.until { host.phase == .off }
         // And back on asks for the socket again.
         toggle.on = true
-        try await Self.until { socket.asks == 2 }
+        await Self.until { socket.asks == 2 }
     }
 
     /// The first socket ask waits on the clock and then finds the endpoint blocked; later asks find it.
@@ -196,23 +193,23 @@ import Testing
         host.accountChanged(Self.account)
         // Phone access is on by default (cmux#13742): with no phone allowed yet the Mac sleeps as usual;
         // the first phone the person allows starts the hold.
-        try await Self.until { host.paired != nil }
+        await Self.until { host.paired != nil }
         #expect(holds.last != true, "no phone allowed: the Mac must not stay awake")
         try await host.pairedStore.change(for: Self.account.userID) { $0.approve(Self.phone, at: Date(timeIntervalSince1970: 5)) }
-        try await Self.until { holds.last == true }
+        await Self.until { holds.last == true }
         // The first start waits on the socket.
         try await clock.waitForSleeper()
         #expect(socket.asks == 1)
         #expect(holds.last == true)
         // Off, then on again with the same account: the newer reconcile holds the Mac awake.
         toggle.on = false
-        try await Self.until { holds.last == false }
+        await Self.until { holds.last == false }
         toggle.on = true
-        try await Self.until { holds.last == true }
+        await Self.until { holds.last == true }
         let newerHold = holds.count
         // The older start now finds the endpoint blocked; the newer one goes on to the identity read.
         clock.advance(by: .seconds(1))
-        try await Self.until { reads.reads == 1 }
+        await Self.until { reads.reads == 1 }
         for _ in 0..<50 { await Task.yield() }
         #expect(socket.asks == 2)
         #expect(!holds.dropFirst(newerHold).contains(false))

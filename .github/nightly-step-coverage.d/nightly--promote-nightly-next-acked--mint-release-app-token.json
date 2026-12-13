@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "promote-nightly-next-acked",
-  "step": "Mint release App token",
-  "nightly_only": "mints release GitHub App token"
-}

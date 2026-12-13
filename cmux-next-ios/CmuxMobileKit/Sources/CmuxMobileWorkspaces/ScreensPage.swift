@@ -18,7 +18,7 @@ struct ScreensPage: View {
         content
             .navigationTitle("Screens")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationBarOwned(.visible)
+            .toolbar(.visible, for: .navigationBar)
             .toolbar {
                 if source.canEditTabs {
                     ToolbarItem(placement: .primaryAction) {

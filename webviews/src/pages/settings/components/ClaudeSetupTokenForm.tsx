@@ -18,17 +18,7 @@ const CLAUDE_PHASES: Record<ClaudeTokenPhase, string> = {
 
 /** Connect Claude's run, under its button: the phase's line with Cancel, or the last run's error with
  * Try Again. Nothing once it is saved: the new connection's row says so. */
-function ClaudeTokenStatus({
-  claude,
-  busy,
-  run,
-  label,
-}: {
-  claude: ClaudeTokenState;
-  busy: boolean;
-  run: Run;
-  label?: string;
-}) {
+function ClaudeTokenStatus({ claude, busy, run }: { claude: ClaudeTokenState; busy: boolean; run: Run }) {
   if (claude.attempt || claude.phase) {
     const phase = claude.phase ?? "starting";
     return (
@@ -47,7 +37,6 @@ function ClaudeTokenStatus({
     );
   }
   if (claude.error) {
-    const trimmed = label?.trim();
     return (
       <div className="models-chatgpt" data-claude-token="error">
         <span className="row-error" role="alert">
@@ -58,7 +47,7 @@ function ClaudeTokenStatus({
           className="button"
           data-models-action="retryClaudeToken"
           disabled={busy}
-          onClick={() => void run({ action: "connectClaudeToken", ...(trimmed ? { label: trimmed } : {}) })}
+          onClick={() => void run({ action: "connectClaudeToken" })}
         >
           {t("settingsWindow.models.tryAgain")}
         </Button>
@@ -70,25 +59,18 @@ function ClaudeTokenStatus({
 
 export function ClaudeSetupTokenForm({
   state,
-  compact = false,
   unavailable,
   busy,
   run,
   error,
-  label,
-  hideLabelField,
   onDone,
   onCancel,
 }: {
   state: ClaudeTokenState | undefined;
-  /** Beside another form's Connect: only the paste disclosure and a running run's status. */
-  compact?: boolean;
   unavailable?: string;
   busy: boolean;
   run: Run;
   error: string | null;
-  label?: string;
-  hideLabelField?: boolean;
   onDone(): void;
   onCancel(): void;
 }) {
@@ -101,13 +83,12 @@ export function ClaudeSetupTokenForm({
   useEffect(() => {
     if (saved) onDone();
   }, [saved, onDone]);
-  const trimmed = label?.trim();
   return (
     <div className="accounts-form" data-models-claude-token="">
-      {!compact && <p className="row-help">{t("settingsWindow.models.claude.help")}</p>}
+      <p className="row-help">{t("settingsWindow.models.claude.help")}</p>
       {running || claude.error ? (
-        <ClaudeTokenStatus claude={claude} busy={busy || !!unavailable} run={run} label={label} />
-      ) : compact ? null : (
+        <ClaudeTokenStatus claude={claude} busy={busy || !!unavailable} run={run} />
+      ) : (
         <div className="accounts-buttons">
           <Button
             type="button"
@@ -115,7 +96,7 @@ export function ClaudeSetupTokenForm({
             variant="solid"
             data-models-action="connectClaudeToken"
             disabled={busy || !!unavailable}
-            onClick={() => void run({ action: "connectClaudeToken", ...(trimmed ? { label: trimmed } : {}) })}
+            onClick={() => void run({ action: "connectClaudeToken" })}
           >
             {t("connect.claude.button")}
           </Button>
@@ -128,27 +109,7 @@ export function ClaudeSetupTokenForm({
       )}
       <details className="models-claude-paste" data-models-claude-paste="">
         <summary className="row-help">{t("connect.pasteToken")}</summary>
-        {compact && !running && !claude.error && (
-          <div className="accounts-buttons">
-            <Button
-              type="button"
-              className="button"
-              data-models-action="connectClaudeToken"
-              disabled={busy || !!unavailable}
-              onClick={() => void run({ action: "connectClaudeToken", ...(trimmed ? { label: trimmed } : {}) })}
-            >
-              {t("connect.claude.button")}
-            </Button>
-          </div>
-        )}
-        <ClaudeTokenForm
-          busy={busy || running}
-          run={run}
-          initialLabel={label}
-          hideLabelField={hideLabelField}
-          onDone={onDone}
-          onCancel={onCancel}
-        />
+        <ClaudeTokenForm busy={busy || running} run={run} onDone={onDone} onCancel={onCancel} />
       </details>
     </div>
   );
@@ -160,8 +121,6 @@ export function ClaudeTokenForm({
   busy,
   run,
   replacement,
-  initialLabel,
-  hideLabelField,
   error,
   onDone,
   onCancel,
@@ -169,20 +128,18 @@ export function ClaudeTokenForm({
   busy: boolean;
   run: Run;
   replacement?: { id: string; instance: string; label: string };
-  initialLabel?: string;
-  hideLabelField?: boolean;
   error?: string | null;
   onDone(): void;
   onCancel(): void;
 }) {
   const labelId = useId();
   const [token, setToken] = useState("");
-  const [label, setLabel] = useState(replacement?.label ?? initialLabel ?? "");
+  const [label, setLabel] = useState(replacement?.label ?? "");
   const pasted = normalizeClaudeToken(token);
   const valid = isClaudeToken(pasted);
   const send = () => {
     if (!valid || busy) return;
-    const named = (hideLabelField ? initialLabel : label)?.trim() ?? "";
+    const named = label.trim();
     setToken("");
     void run({
       action: "addClaudeToken",
@@ -216,23 +173,19 @@ export function ClaudeTokenForm({
           {t("settingsWindow.models.claude.invalid")}
         </p>
       )}
-      {!hideLabelField && (
-        <>
-          <label className="row-help" id={labelId}>
-            {t("settingsWindow.models.key.label")}
-          </label>
-          <Input
-            className="field"
-            aria-labelledby={labelId}
-            autoComplete="off"
-            maxLength={128}
-            placeholder="Claude Code"
-            value={label}
-            disabled={busy}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-        </>
-      )}
+      <label className="row-help" id={labelId}>
+        {t("settingsWindow.models.key.label")}
+      </label>
+      <Input
+        className="field"
+        aria-labelledby={labelId}
+        autoComplete="off"
+        maxLength={128}
+        placeholder="Claude Code"
+        value={label}
+        disabled={busy}
+        onChange={(event) => setLabel(event.target.value)}
+      />
       {error && <ConnectionError>{error}</ConnectionError>}
       <div className="accounts-buttons">
         <Button type="submit" className="button" data-models-action="addClaudeToken" disabled={busy || !valid}>

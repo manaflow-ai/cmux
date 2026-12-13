@@ -30,9 +30,9 @@ enum WorkspaceHandlers {
         })
         registry.bind("reopenPreviousSession", run: { _ in try PreviousLaunchRestorer(services: context.services).restore() })
         registry.bind("reopenClosedWorkspace", invoke: { _ in
-            DaemonClosedHistory.reopenNext(in: context.services, pick: {
-                DaemonClosedHistory.entries([.workspace], in: context.services, excludingClaimed: true).first { $0.item.group == nil }
-            }, onEmpty: { context.refuse(RefusalStrings.noRecentlyClosedWorkspace); return ActionWorkFailure(refusal: .unavailable, reason: RefusalStrings.noRecentlyClosedWorkspace) })
+            guard let entry = DaemonClosedHistory.entries([.workspace], in: context.services).first(where: { $0.item.group == nil })
+                ?? context.refuse(RefusalStrings.noRecentlyClosedWorkspace) else { return }
+            DaemonClosedHistory.reopen(entry, services: context.services)
         })
         LayoutTemplateHandlers.bind(into: registry, context: context)
     }

@@ -5,7 +5,10 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
 
-// Layout intents -> daemon commands; ended gestures send one command whose daemon transaction settles or rejects it.
+// Layout intents -> daemon commands. A divider or column drag is local until
+// it ends: its one command (the final value, or the final values of a change
+// of several as one `set-layout-sizes`; one daemon `transaction`) settles or
+// rejects the gesture's LayoutTransactionID (no snapshot counting).
 extension WorkspaceContentController {
     func handle(_ intent: LayoutIntent) {
         switch intent {
@@ -15,20 +18,20 @@ extension WorkspaceContentController {
             if isParked, state.isOnScreenBeside(workspace.id) { services.windows.show(workspaceID: workspace.id, in: state) }
             focus.send(.focusPane(pane.rawValue, source: .intent))
         case .setSplitRatio, .setColumnWidth, .setLayoutSizes:
-            // A gesture's ended sizes: one command, or one `set-layout-sizes` batch when supported.
+            // A gesture's ended sizes. One value goes as its own command; more go as one commit on a daemon with
+            // `layout-sizes-batch-v1`, else as each value's own command, in order (`LayoutSizeCommands`).
             guard let sizes = intent.sizes else { return }
-            if handles.sizeValues(sizes.values) == nil { applyLayoutIfChanged() }
             guard let wire = handles.gestureSizeValues(sizes.values, noticeOn: daemon) else { return layoutModel.rejectTransaction(sizes.transaction) }
-            let isAutomatedSizing = LayoutSizingBatch.isEmitting(in: layoutModel)
-            let expectedRevision = isAutomatedSizing ? LayoutSizingCoordinator.layoutRevision(for: sizes.values, in: layoutModel, screens: handles.screens, workspace: workspace) : nil
-            let commands = LayoutSizeCommands(wire, transaction: gestureTransactions.number(for: sizes.transaction), batch: daemon.supports(DaemonCapability.layoutSizesBatch.rawValue), expectedLayoutRevision: expectedRevision)
-            sendGesture(sizes.transaction, label: commands.label, layoutSizing: isAutomatedSizing, sizeWrite: true) { try await commands.send(on: $0) }
+            let commands = LayoutSizeCommands(wire, transaction: gestureTransactions.number(for: sizes.transaction),
+                                              batch: daemon.supports(DaemonCapability.layoutSizesBatch.rawValue))
+            sendGesture(sizes.transaction, label: commands.label) { try await commands.send(on: $0) }
         case .setColumnDock(_, let anyPane, let dock, let transaction):
             // Hidden until the daemon serves it; a stale intent rolls back.
             guard daemon.supports(DaemonCapability.dockColumns.rawValue), let handle = handles.panes[anyPane] else {
                 return layoutModel.rejectTransaction(transaction)
             }
-            // A top or bottom dock needs edge-docks-v1; roll back otherwise.
+            // A top or bottom dock needs edge-docks-v1; a daemon without it
+            // would refuse the edge, so the intent rolls back here.
             if dock?.edge.isBand == true, !daemon.supports(DaemonCapability.edgeDocks.rawValue) {
                 return layoutModel.rejectTransaction(transaction)
             }
@@ -43,11 +46,10 @@ extension WorkspaceContentController {
             guard daemon.supports(DaemonCapability.rows.rawValue), let handle = handles.panes[below] else {
                 return services.registry.refuse(daemon.missingCapabilityMessage(DaemonCapability.rows.rawValue))
             }
-            let options = SpawnOptions(cwd: panes[below]?.selectedTab?.cwd, size: workspaceProjectedNewRowTerminalSize(self, below: below, height: height), workspace: workspace.key)
+            let options = SpawnOptions(cwd: panes[below]?.selectedTab?.cwd, workspace: workspace.key)
             let command = NewRowCommand(pane: handle, height: height, options: options)
             guard command.isOptimistic(on: daemon) else {
-                let store = daemon.store
-                spawnPane("new-row") { try await RowCommands($0).newRow(below: try await store.daemonTarget(handle), height: height, options: options) }
+                spawnPane("new-row") { try await RowCommands($0).newRow(below: handle, height: height, options: options) }
                 return
             }
             let provisional = ProvisionalPane(rowHeight: height)
@@ -69,26 +71,21 @@ extension WorkspaceContentController {
         case .dropTab(let tabID, let target):
             drop(tabID, on: target)
         case .newColumn(let after, _):
-            newColumn(after: after, options: SpawnOptions(cwd: panes[after]?.selectedTab?.cwd, size: workspaceProjectedNewColumnTerminalSize(self, after: after), workspace: workspace.key))
+            newColumn(after: after, options: SpawnOptions(cwd: panes[after]?.selectedTab?.cwd, workspace: workspace.key))
         case .newColumnLeft(let pane, _):
-            newColumn(after: pane, left: true, options: SpawnOptions(cwd: panes[pane]?.selectedTab?.cwd, size: workspaceProjectedNewColumnTerminalSize(self, after: pane, left: true), workspace: workspace.key))
+            newColumn(after: pane, left: true, options: SpawnOptions(cwd: panes[pane]?.selectedTab?.cwd, workspace: workspace.key))
         case .split(let pane, let axis):
             guard let handle = handles.panes[pane], let model = daemon.store.pane(handle) else { return }
             let cwd = panes[pane]?.selectedTab?.cwd
             let direction: SplitDirection = axis == .horizontal ? .right : .down
             let key = workspace.key
-            let splitSize = workspaceProjectedSplitTerminalSize(self, splitting: pane, axis: axis)
             // A split stays in its column: never a new column, never a scroll.
             switch services.splitRoom(for: model, edge: axis == .horizontal ? .right : .bottom) {
             case .split:
-                let (policy, legacy) = LayoutSizingCoordinator.atomicSplitPlan(pane: pane, axis: axis, daemon: daemon, layoutModel: layoutModel)
-                let store = daemon.store, options = SpawnOptions(cwd: cwd, size: splitSize, workspace: key, sizing: policy)
-                let applyLegacy: (@MainActor () -> Void)? = if legacy.isEmpty {
-                    nil
-                } else {
-                    { @MainActor [layoutModel] in layoutModel.applySplitSizing(legacy) }
+                let sizing = layoutModel.splitSizingChanges(splitting: pane, axis: axis)
+                spawnPane("split", then: { [layoutModel] in layoutModel.applySplitSizing(sizing) }) {
+                    try await $0.split(handle, direction: direction, options: SpawnOptions(cwd: cwd, workspace: key))
                 }
-                spawnPane("split", then: applyLegacy) { try await $0.split(try await store.daemonTarget(handle), direction: direction, options: options) }
             case .newColumn:
                 services.registry.refuse(RefusalStrings.columnTooNarrowToSplit)
             case .refused(let reason):
@@ -111,9 +108,8 @@ extension WorkspaceContentController {
         // The action refuses New Column Left first (ColumnHandlers); a script's intent stops here.
         guard command.isSupported(on: daemon) else { return }
         guard command.isOptimistic(on: daemon) else {
-            let store = daemon.store
             spawnPane("new-pane-right") { connection in
-                try await connection.newColumn(beside: try await store.daemonTarget(handle), left: left, width: width, options: options)
+                try await connection.newColumn(beside: handle, left: left, width: width, options: options)
             }
             return
         }
@@ -144,7 +140,7 @@ extension WorkspaceContentController {
         let work: ActionWork = Task { [services, state] in
             var landed = false
             defer { keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) }
-            _ = await previous?.value
+            await previous?.value
             defer { withExtendedLifetime((services, state)) {} }
             do {
                 _ = try await send()
@@ -191,21 +187,22 @@ extension WorkspaceContentController {
             guard let row = handles.rows[height.row] else { return }
             mapped.append(RowHeightValue(row: row, height: height.height))
         }
-        LayoutSizingCoordinator.sendRowHeights(column: column, handle: handle, values: mapped, fit: fit, expectedRevision: nil, daemon: daemon) { [weak self] in
-            if let view = self?.layoutView { RowDragPreviewCleanup.clear(column: column, in: view) }
+        let values = mapped
+        // The daemon echoes the uint64 transaction as a decimal string in
+        // the commit's screen-changed delta, which settles the intent.
+        let wire = RowCommands.makeTransaction()
+        Task {
+            _ = await daemon.intend("set-row-heights", .setRowHeights(column: handle, heights: values),
+                                    transaction: ClientTransactionID(rawValue: String(wire))) { connection in
+                try await RowCommands(connection).setRowHeights(column: handle, heights: values, fit: fit, transaction: wire)
+            }
         }
     }
 
-    private func sendGesture(_ transaction: LayoutTransactionID, label: String, layoutSizing: Bool = false, sizeWrite: Bool = false,
-                             _ body: @escaping DaemonCommandBody) {
-        let coordinator = layoutSizing ? services.machines.reopenCoordinator : nil
-        if coordinator?.isReopeningTabs(machineID: daemon.machineID) == true {
-            gestureTransactions.answered(transaction); return layoutModel.rejectTransaction(transaction)
-        }
-        coordinator?.beginCloseSizing(machineID: daemon.machineID)
+    /// Sends a gesture's one command; its result settles or rolls back the layout's override.
+    private func sendGesture(_ transaction: LayoutTransactionID, label: String, _ body: @escaping DaemonCommandBody) {
         Task { [weak self, daemon, layoutModel] in
-            defer { coordinator?.endCloseSizing(machineID: daemon.machineID) }
-            let ok = sizeWrite ? await LayoutSizeWrite.run(label, on: daemon, body) : await daemon.run(label, body)
+            let ok = await daemon.run(label, body)
             self?.gestureTransactions.answered(transaction)
             ok ? layoutModel.settleTransaction(transaction) : layoutModel.rejectTransaction(transaction)
         }

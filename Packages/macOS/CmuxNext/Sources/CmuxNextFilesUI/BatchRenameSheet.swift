@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextDesign
 import CmuxNextFiles
 
 /// Finder's Rename Items sheet: Replace Text, Add Text or Format, with a live
@@ -7,13 +6,13 @@ import CmuxNextFiles
 @MainActor
 final class BatchRenameSheet: NSObject {
     private let names: [String]
-    private let mode = ThemedPopUpButton(frame: .zero, pullsDown: false)
+    private let mode = NSPopUpButton()
     private let first = NSTextField(string: "")
     private let second = NSTextField(string: "")
     private let firstLabel = NSTextField(labelWithString: "")
     private let secondLabel = NSTextField(labelWithString: "")
-    private let formatStyle = ThemedPopUpButton(frame: .zero, pullsDown: false)
-    private let position = ThemedPopUpButton(frame: .zero, pullsDown: false)
+    private let formatStyle = NSPopUpButton()
+    private let position = NSPopUpButton()
     private let caseSensitive = NSButton(checkboxWithTitle: FilesStrings.renameCaseSensitive, target: nil, action: nil)
     private let example = NSTextField(labelWithString: "")
     let accessory = NSStackView()

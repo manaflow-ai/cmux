@@ -51,9 +51,6 @@ const ERROR_MAX: usize = 1024;
 /// The most hand-overs out at once; more recipients wait for a later pass.
 const IN_FLIGHT_MAX: usize = 16;
 const HANDOVER_THREAD_STACK_BYTES: usize = 256 * 1024;
-/// The member of a queued message's hand-over snapshot that names the paired phone whose daemon
-/// lane sent it (T45, `agent_message_store::phone_lane_of`): never in a snapshot a client reads.
-pub(crate) const PHONE_LANE_FIELD: &str = "_phone_lane";
 
 /// The pump's wake and the delivery lock.
 #[derive(Default)]
@@ -68,34 +65,15 @@ pub(crate) struct AgentMessagePump {
     in_flight: Mutex<HashMap<String, String>>,
 }
 
-/// A removed phone's refused hand-over, as a delivery's error says it: the phone's words, with no
-/// reason code (acpmux's `device.revoked` stays in the reply's `data.reason`).
-pub(crate) const PHONE_REMOVED: &str = "this phone was removed from this Mac";
-
 /// How one hand-over to acpmux went.
 pub(crate) enum Handover {
     Delivered,
     /// acpmux refused the prompt: its error.
     Failed(String),
-    /// acpmux refused the link of the paired phone that sent it: the person removed the phone
-    /// from this Mac (`device.revoked`). It never runs, on that link or any other.
-    PhoneRemoved,
     /// acpmux is down, runs no such session or moves it: nothing went out.
     Unreachable,
-    /// acpmux holds the paired phone's link back for now, why: nothing went out, and it goes
-    /// again later, as when acpmux is unreachable.
-    PhoneWaits(PhoneWait),
     /// The prompt went out and acpmux never accepted it: why.
     Unsettled(String),
-}
-
-/// Why acpmux holds a paired phone's link back for now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PhoneWait {
-    /// The phone has no pairing record on this Mac yet (`device.pending`).
-    Pending,
-    /// The phone's Full access changed after its link opened (`device.full_access_changed`).
-    AccessChanged,
 }
 
 /// What one delivery's turn in a pass left.
@@ -228,8 +206,7 @@ impl Mux {
         Pumped::Waits
     }
 
-    /// `id`'s snapshot if its delivery to `recipient` is still queued; with the paired phone whose
-    /// daemon lane sent it as [`PHONE_LANE_FIELD`], for the hand-over only.
+    /// `id`'s snapshot if its delivery to `recipient` is still queued.
     fn queued_message(
         &self,
         session_id: &str,
@@ -238,13 +215,7 @@ impl Mux {
     ) -> anyhow::Result<Option<Value>> {
         let now = crate::state::agent_message_policy::now_ms();
         let message = self.read_registry_state(|connection| {
-            let mut message = messages::snapshot(connection, session_id, id, now)?;
-            if let Some(message) = message.as_mut()
-                && let Some(phone) = messages::phone_lane_of(connection, id)?
-            {
-                message[PHONE_LANE_FIELD] = Value::String(phone);
-            }
-            Ok(message)
+            messages::snapshot(connection, session_id, id, now)
         })?;
         Ok(message.filter(|message| {
             message["deliveries"]
@@ -272,8 +243,7 @@ impl Mux {
                 }
                 Err(_) => {
                     self.report_internal_diagnostic("agent message pump could not read a delivery");
-                    let went_out =
-                        !matches!(handover, Handover::Unreachable | Handover::PhoneWaits(_));
+                    let went_out = !matches!(handover, Handover::Unreachable);
                     self.remember_unnoted(id, recipient, went_out);
                     Pumped::Waits
                 }
@@ -291,8 +261,7 @@ impl Mux {
         let (state, error) = match handover {
             Handover::Delivered => ("delivered", None),
             Handover::Failed(error) => ("failed", Some(clip(&error, ERROR_MAX))),
-            Handover::PhoneRemoved => ("failed", Some(PHONE_REMOVED.to_owned())),
-            Handover::Unreachable | Handover::PhoneWaits(_) => return Pumped::Unreachable,
+            Handover::Unreachable => return Pumped::Unreachable,
             Handover::Unsettled(error) => {
                 let noted = self.note_agent_message_attempt(id, recipient, &error).is_ok();
                 if !noted {
@@ -434,7 +403,6 @@ impl Mux {
 
     pub(crate) fn acp_prompt_diff_comments(
         &self,
-        _phone: Option<&str>,
         _session: &str,
         _prompt_id: &str,
         _text: String,

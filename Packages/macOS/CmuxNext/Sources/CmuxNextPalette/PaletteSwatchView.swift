@@ -42,8 +42,7 @@ final class PaletteSwatchView: NSView {
         for (index, stripe) in stripes.enumerated() {
             stripe.frame = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
         }
-        layer?.cornerCurve = .continuous
-        layer?.cornerRadius = colors.count == 1 ? min(bounds.width, bounds.height) / 2 : PaletteLayout.tileCornerRadius
+        layer?.cornerRadius = colors.count == 1 ? min(bounds.width, bounds.height) / 2 : Metrics.itemCornerRadius / 2
         applyBorder()
         CATransaction.commit()
     }

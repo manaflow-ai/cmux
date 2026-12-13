@@ -87,8 +87,7 @@ public struct HomeConversationMenu {
             let delete = deletableChief(row).map { item("home.deleteChief", nil, ["chief": .string($0)]) } ?? []
             if let chief = row.summary.participants.lazy.compactMap({ directory.chief(for: $0.id) }).first {
                 // A Cloud Chief's conversation is shared with teammates from its info (Add People…).
-                let info = HomeTunables.peopleMessaging.value ? item("home.conversationInfo", nil, conversation) : []
-                items = info + usage
+                items = item("home.conversationInfo", nil, conversation) + usage
                     + item("home.archiveChief", nil, ["chief": .string(chief.id)]) + delete
             } else {
                 items = usage + delete

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly",
-  "step": "Assemble legacy nightly names",
-  "plumbing": true
-}

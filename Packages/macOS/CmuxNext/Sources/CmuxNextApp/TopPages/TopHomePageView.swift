@@ -137,8 +137,8 @@ final class TopHomePageView: NSView {
         }
         // Search: teammates with no DM yet, under the conversations; choosing one starts the DM.
         list.teammates = { [weak sidebar] query in
-            guard let sidebar, HomeTunables.peopleMessaging.value else { return [] }
-            return HomeSidebarModel(rows: home.visibleHomeRows(home.homeStore.rows), pins: sidebar.pins, me: home.homeStore.me?.id, query: query,
+            guard let sidebar else { return [] }
+            return HomeSidebarModel(rows: home.homeStore.rows, pins: sidebar.pins, me: home.homeStore.me?.id, query: query,
                                     contacts: home.contacts()).people
         }
         list.onStartTeammate = { [weak self] person in
@@ -168,11 +168,14 @@ final class TopHomePageView: NSView {
             // (a picture set by a tool or the CLI) reads the rows again, and the pictures with them.
             var picturedRows: [HomeInboxRequest.Response?]?
             var picturedChiefs: Set<String>?
-            for await (all, _, _, _, _, _, owned, _, _, _, _, _, _) in ObservationStream({
+            // Each Chief's pet character is its avatar when it has none of its own: a new pick redraws the list.
+            for await (all, archived, _, _, _, _, owned, _, _, _, _, _) in ObservationStream({
                 (store.rows, home.directory.archivedChiefs, sidebar.query, sidebar.pins, sidebar.unreadMarks, home.chiefFaces,
-                 sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster,
-                 home.directory.teamMembers, home.chiefNames,
-                 HomeTunables.multipleChiefs.value, HomeTunables.peopleMessaging.value)
+                 sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster, home.services.settings?.snapshot.homeChiefPetMascot,
+                 // The team is read after the page opens: its teammates are rows once it lands.
+                 home.directory.teamMembers,
+                 // A rename of a Chief redraws its tile.
+                 home.chiefNames)
             }) {
                 guard let self else { return }
                 let chiefs = Set(all.flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
@@ -185,8 +188,7 @@ final class TopHomePageView: NSView {
                     picturedChiefs = chiefs
                     home.refreshChiefAvatars()
                 }
-                rows = home.visibleHomeRows(all)
-                if !HomeTunables.peopleMessaging.value, newMessage != nil { endNewMessage() }
+                rows = HomeArchivedChiefs(archived, me: store.me?.id).visible(all)
                 chats.keep { id in rows.contains { $0.id == id } }  // a kept chat that left the list goes
                 // A conversation came or went (a lease arrived, a request was accepted): requests may have changed.
                 if Set(all.map(\.id)) != listed { listed = Set(all.map(\.id)); home.requests.refresh() }
@@ -230,7 +232,7 @@ final class TopHomePageView: NSView {
         }
         // task-owner: lives as long as this view; event-driven (Observation)
         requestsObservation = Task { [weak self] in
-            for await (count, enabled) in ObservationStream({ (home.requests.items.count, HomeTunables.peopleMessaging.value) }) { self?.list.showRequests(enabled ? count : 0) }
+            for await count in ObservationStream({ home.requests.items.count }) { self?.list.showRequests(count) }
         }
         // task-owner: lives as long as this view; event-driven (Observation). The unread dot is
         // the unread rings' color (`notifications.attention.color`, nil: the notification blue).
@@ -241,7 +243,7 @@ final class TopHomePageView: NSView {
         }
         // task-owner: lives as long as this view; event-driven (Observation)
         selectionObservation = Task { [weak self] in
-            for await pending in ObservationStream({ (home.pendingSelection, home.visibleHomeRows(store.rows).map(\.id)) }) {
+            for await pending in ObservationStream({ (home.pendingSelection, store.rows.map(\.id)) }) {
                 guard let self, let id = pending.0, pending.1.contains(id) else { continue }
                 home.pendingSelection = nil
                 show(id)
@@ -415,7 +417,7 @@ final class TopHomePageView: NSView {
     /// transcript column, with the caret in To:. A kept draft comes back as
     /// the person left it.
     func presentNewMessage() {
-        guard let services else { return }; guard HomeTunables.peopleMessaging.value else { return services.registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
+        guard let services else { return }
         let page = newMessage ?? makeNewMessage(services)
         if page.superview == nil {
             page.frame = transcriptColumn.bounds
@@ -492,7 +494,7 @@ final class TopHomePageView: NSView {
     // MARK: Sheets
 
     func presentInvite(prefill: String) {
-        guard let services else { return }; guard HomeTunables.peopleMessaging.value else { return services.registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
+        guard let services else { return }
         let home = services.home
         let pending = home.homeStore.rows.pendingInvites.map(\.contact)
         let sheet = HomeInviteSheet(prefill: prefill, pending: pending)
@@ -502,7 +504,7 @@ final class TopHomePageView: NSView {
 
     /// Message Requests: Accept opens the conversation; Decline and Block stay silent to the sender.
     func presentRequests() {
-        guard let services else { return }; guard HomeTunables.peopleMessaging.value else { return services.registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
+        guard let services else { return }
         let requests = services.home.requests
         let sheet = HomeRequestsSheet(requests: requests.items)
         sheet.onAnswer = { id, answer in await requests.answer(id, answer) }
@@ -515,7 +517,7 @@ final class TopHomePageView: NSView {
     /// focused so the person can ask it something; a refusal says why. New Chief… (the sheet) names
     /// one first.
     func startChiefConversation() {
-        guard !creatingChief, let services else { return }; guard HomeTunables.multipleChiefs.value else { return services.registry.refuse(HomeMessagingPolicy.multipleChiefsDisabledMessage) }
+        guard !creatingChief, let services else { return }
         let home = services.home, registry = services.registry
         // The names the list shows (records and pending renames) and the Chief rows' titles.
         let taken = Set(home.chiefNames.values).union(home.homeStore.rows.filter { $0.kind == .chief }.map(\.title))
@@ -531,10 +533,10 @@ final class TopHomePageView: NSView {
     }
 
     func presentNewChief() {
-        guard let services else { return }; guard HomeTunables.multipleChiefs.value else { return services.registry.refuse(HomeMessagingPolicy.multipleChiefsDisabledMessage) }
+        guard let services else { return }
         let home = services.home, sheet = HomeNewChiefSheet()
         sheet.onCreate = { name, backend in await home.createChief(named: name, backend: backend) }
-        sheet.onCreateOnMachine = HomeMachineChiefStart(cli: services.bundledCLI, auth: services.cloud.auth, socket: { [weak services] in await services?.machines.local.connection?.endpoint?.socketPath }).create(opened: { [weak home] in home?.pendingSelection = $0 })
+        sheet.onCreateOnMachine = HomeMachineChiefStart(cli: services.bundledCLI, auth: services.cloud.auth, socket: { [weak services] in await services?.machines.local.connection?.endpoint?.socketPath }, credentials: services.cloud.agentCredentials).create(opened: { [weak home] in home?.pendingSelection = $0 })
         sheet.onCreateOnThisMac = { name, backend in await home.createChief(named: name, backend: backend, onThisMac: true) }
         present(sheet)
     }
@@ -543,7 +545,7 @@ final class TopHomePageView: NSView {
     /// Leave, each through `HomeService.groupActions` (Leave through its action, which asks first).
     /// It follows the conversation while it shows.
     func presentGroupInfo(_ id: ConversationID) {
-        guard let services, let window else { return }; guard HomeTunables.peopleMessaging.value else { return services.registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
+        guard let services, let window else { return }
         let actions = services.home.groupActions
         guard let info = actions.info(id) else { return services.registry.refuse(HomeGroupOutcome.unknownConversation.message ?? "") }
         let registry = services.registry
@@ -561,7 +563,7 @@ final class TopHomePageView: NSView {
         let sheet = HomeGroupInfoSheet(model: model, colors: performWithTheme { HomeGroupInfoColors.resolve() })
         // task-owner: lives while the sheet shows; event-driven (Observation): members, name and mute as the owner says
         let watch = Task { [weak sheet] in
-            for await info in ObservationStream({ HomeTunables.peopleMessaging.value ? actions.info(id) : nil }) {
+            for await info in ObservationStream({ actions.info(id) }) {
                 guard let info else { sheet?.close(); return }
                 model.update(info: info, addable: actions.addable(to: id))
             }

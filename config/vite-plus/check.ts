@@ -17,8 +17,6 @@ const TRANSCRIPT_SCROLL_FILES = [
   `${TRANSCRIPT}/conversation/scrollAnchor.ts`,
   `${TRANSCRIPT}/conversation/scrollCoordinates.ts`,
   `${TRANSCRIPT}/conversation/olderScrollTarget.ts`,
-  `${TRANSCRIPT}/list/*.ts`,
-  `${TRANSCRIPT}/list/*.tsx`,
   `${TRANSCRIPT}/threadMinimap/*.ts`,
   `${TRANSCRIPT}/threadMinimap/*.tsx`,
   `${TRANSCRIPT}/chatMinimap/*.ts`,

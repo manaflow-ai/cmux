@@ -6,7 +6,6 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
-import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-10-29 (screenshot of a terminal tab over its pane): "i dont think both the tab
@@ -23,7 +22,7 @@ import Testing
 ///
 /// Every pill of the strip uses the same radius (one token, `Metrics.tabCornerRadius`), so the
 /// other tabs and the strip's + button match the first one.
-@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabConcentricCornerTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct TabConcentricCornerTests {
     /// The macOS 26 titled-window corner radius (`NSWindow.frameCornerRadius` when AppKit reports none).
     static let windowCornerRadius: CGFloat = 16
 
@@ -177,7 +176,7 @@ import Testing
         for density in [Density.compact, .comfortable] {
             // No `appearance.chromeStyle` (flat, no rounded card: tabs keep the
             // item radius and the hover card takes it), the curved main pane, and Floating Panes.
-            for style in [ChromeStyle?.none, .shell, .connectedTabSheet] {
+            for style in [ChromeStyle?.none, .card, .floating] {
                 load(style, density: density)
                 let scene = Self.scene(tabs: 2, width: 360)
                 defer { scene.window.close() }

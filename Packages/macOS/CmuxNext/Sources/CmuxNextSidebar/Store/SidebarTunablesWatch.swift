@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 
@@ -12,13 +11,12 @@ import Observation
 final class SidebarTunablesWatch {
     static let shared = SidebarTunablesWatch()
 
-    typealias Values = (agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap, busyUnreadMark: SidebarBusyUnreadMark, workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant,
+    typealias Values = (agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap, workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant,
                          rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool, agentSignature: Bool, agentBadges: AgentBadgesExperiment)
 
     /// Every tunable a listed row draws or lays out from, read together so one pass can tell whether any changed.
     private struct Snapshot: Equatable {
         var agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap
-        var busyUnreadMark: SidebarBusyUnreadMark
         var workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant
         var rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool
         /// `appearance.agentSignature` (DesignSettings): the rows' dot glyphs.
@@ -32,7 +30,6 @@ final class SidebarTunablesWatch {
             Snapshot(agentMark: SidebarTunables.agentMark.value, presenceDots: SidebarTunables.presenceDots.value,
                      driveIndicator: SidebarTunables.driveIndicator.value,
                      rowBadge: SidebarRowBadgeStyle.tunable.value, stackCap: SidebarRowBadgeStackCap.tunable.value,
-                     busyUnreadMark: SidebarBusyUnreadMark.tunable.value,
                      workspaceTitleMotion: SidebarTunables.workspaceTitleMotion.value,
                      rowTitle: SidebarTunables.rowTitle.value, rowTitleSingleChat: SidebarTunables.rowTitleSingleChat.value,
                      agentSignature: DesignSettings.shared.agentSignature,
@@ -41,17 +38,15 @@ final class SidebarTunablesWatch {
         }
 
         var values: Values {
-            (agentMark, presenceDots, driveIndicator, rowBadge, stackCap, busyUnreadMark, workspaceTitleMotion, rowTitle, rowTitleSingleChat, agentSignature, agentBadges)
+            (agentMark, presenceDots, driveIndicator, rowBadge, stackCap, workspaceTitleMotion, rowTitle, rowTitleSingleChat, agentSignature, agentBadges)
         }
     }
 
     private let rows = NSHashTable<WorkspaceRowView>.weakObjects()
     /// The values the live rows drew with; nil until a row first asks.
     private var snapshot: Snapshot?
-    /// The one registration of the values: armed again by the read after it fired. While the hop of a change was a flag
-    /// reset, two hops of one registration (a write can call a plain tracking's `onChange` twice, ``CancellableTracking``)
-    /// each armed one, and each of those two more at the next such write.
-    private var tracking: CancellableTracking.Held?
+    /// An observation is registered and has not fired yet (its hop to `fired()` is not done).
+    private var armed = false
 
     /// The current values; `row` is redrawn when one changes.
     func values(for row: WorkspaceRowView) -> Values {
@@ -83,18 +78,23 @@ final class SidebarTunablesWatch {
     /// Reads the values into `snapshot`, registering the one observation when none is pending.
     private func refresh() -> Snapshot {
         let now: Snapshot
-        if let tracking, !tracking.registration.isEnded {
+        if armed {
             now = Snapshot.read()
         } else {
-            let tracked = CancellableTracking.track {
+            armed = true
+            now = withObservationTracking {
                 Snapshot.read()
             } onChange: {
-                Task { @MainActor in SidebarTunablesWatch.shared.changed() }
+                Task { @MainActor in SidebarTunablesWatch.shared.fired() }
             }
-            now = tracked.value
-            tracking = tracked.registration.held
         }
         snapshot = now
         return now
+    }
+
+    /// The observation's hop: `changed()` reads the values again, which registers the next observation.
+    private func fired() {
+        armed = false
+        changed()
     }
 }

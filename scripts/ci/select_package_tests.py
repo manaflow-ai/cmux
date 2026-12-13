@@ -46,7 +46,6 @@ GLOBAL_INPUTS = (
     "scripts/ci/require_swift_test_execution.py",
     "scripts/ci/run-swift-testing-suites.sh",
     "scripts/ci/swift_package_submodules.py",
-    "scripts/ci/swift_static_suites.py",
     "scripts/ci/swift_suite_names_precheck.py",
     "scripts/ci/swift-test-debug-info.sh",
     "scripts/ci/swiftpm-binary-module-guard.sh",
@@ -115,20 +114,8 @@ def path_dependencies(root: Path, directory: str) -> set[str]:
     return found
 
 
-def dependency_reader(root: Path):
-    """Read each local manifest at most once during a package-selection invocation."""
-    @lru_cache(maxsize=None)
-    def read(directory: str) -> frozenset[str]:
-        if (root / directory / "Package.swift").is_file():
-            return frozenset(path_dependencies(root, directory))
-        return frozenset()
-
-    return read
-
-
-def input_prefixes(root: Path, name: str, dirs: dict[str, str], *, dependencies=None) -> set[str]:
+def input_prefixes(root: Path, name: str, dirs: dict[str, str]) -> set[str]:
     """Every directory prefix whose contents feed `name`'s tests."""
-    dependencies = dependency_reader(root) if dependencies is None else dependencies
     prefixes: set[str] = set()
     pending = [dirs[name]]
     while pending:
@@ -137,7 +124,8 @@ def input_prefixes(root: Path, name: str, dirs: dict[str, str], *, dependencies=
         if prefix in prefixes:
             continue
         prefixes.add(prefix)
-        pending.extend(dependencies(directory))
+        if (root / directory / "Package.swift").is_file():
+            pending.extend(path_dependencies(root, directory))
     return prefixes
 
 
@@ -156,8 +144,7 @@ def select(root: Path, packages: list[str], changed: list[str] | None) -> list[s
     if changed is None:
         return packages
 
-    dependencies = dependency_reader(root)
-    inputs = {name: input_prefixes(root, name, dirs, dependencies=dependencies) for name in packages}
+    inputs = {name: input_prefixes(root, name, dirs) for name in packages}
     known = set().union(*inputs.values()) if inputs else set()
     for path in changed:
         if path in GLOBAL_INPUTS:
@@ -180,9 +167,8 @@ def select(root: Path, packages: list[str], changed: list[str] | None) -> list[s
 def routed_input_prefixes(root: Path) -> frozenset[str]:
     """Known package inputs, including transitive local dependencies outside Packages/."""
     dirs = package_dirs(root)
-    dependencies = dependency_reader(root)
     return frozenset(
-        prefix for name in dirs for prefix in input_prefixes(root, name, dirs, dependencies=dependencies)
+        prefix for name in dirs for prefix in input_prefixes(root, name, dirs)
     )
 
 

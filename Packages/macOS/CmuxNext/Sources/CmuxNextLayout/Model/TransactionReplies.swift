@@ -40,11 +40,6 @@ struct TransactionReplies {
 /// A divider or column value a gesture set locally (`LayoutModel.splitOverrides`, `widthOverrides`), shown over the
 /// daemon's snapshots until the daemon answers its transaction.
 struct GestureOverride {
-    enum Kind {
-        case pointerDrag
-        case pendingSplitSizing
-    }
-
     var value: Double
     var transaction: LayoutTransactionID
     var ended = false
@@ -52,5 +47,4 @@ struct GestureOverride {
     /// is authoritative (it was requested after the command committed on
     /// the same serial connection), so the override yields to it.
     var settled = false
-    var kind: Kind = .pointerDrag
 }

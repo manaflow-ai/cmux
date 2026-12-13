@@ -72,9 +72,8 @@ test("a harness picked without a model keeps its last model, and replaces anothe
   rememberPick({ harness: "claude", model: "claude-opus-5-5" }, FOLDER, post);
   rememberPick({ harness: "claude-sr-internal" }, FOLDER, post);
   expect(nextNewTab()).toBe("claude-sr-internal");
-  // Picking another harness in between does not lose it: each harness keeps the model last picked
-  // on it (#71603, switching back starts on that model, not the catalog default).
-  expect(lastModel("claude-sr-internal", FOLDER)).toBe("claude-opus-5-5");
+  // The pick names no model of its own then: the harness's saved or catalog default starts it.
+  expect(lastModel("claude-sr-internal", FOLDER)).toBeUndefined();
 });
 
 test("a chat started from a New Tab agent row is the next New Tab's harness", () => {

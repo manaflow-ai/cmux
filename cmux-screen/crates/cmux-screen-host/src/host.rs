@@ -4,7 +4,7 @@
 //! peer connection failing or closing, or the input channel closing) ends a
 //! session once its input channel is open.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,7 +55,7 @@ struct Session {
     /// The input channel opened: from here on only WebRTC ends the session.
     opened: AtomicBool,
     quality: Mutex<Quality>,
-    displays: Mutex<(Vec<DisplaySize>, usize)>,
+    displays: Arc<Mutex<(Vec<DisplaySize>, usize)>>,
 }
 
 pub struct Host {
@@ -63,9 +63,11 @@ pub struct Host {
     backend: BackendKind,
     factory: PeerConnectionFactory,
     session: Option<Arc<Session>>,
-    next_id: u64,
+    next_id: AtomicU64,
+    /// The current room connection's outbox (candidates go out on whichever is open).
+    outbox: Arc<Mutex<Option<mpsc::UnboundedSender<SignalMessage>>>>,
     events: mpsc::UnboundedSender<Event>,
-    event_inbox: mpsc::UnboundedReceiver<Event>,
+    event_inbox: Option<mpsc::UnboundedReceiver<Event>>,
 }
 
 impl Host {
@@ -76,18 +78,21 @@ impl Host {
             backend,
             factory: PeerConnectionFactory::default(),
             session: None,
-            next_id: 1,
+            next_id: AtomicU64::new(1),
+            outbox: Arc::new(Mutex::new(None)),
             events,
-            event_inbox,
+            event_inbox: Some(event_inbox),
         }
     }
 
     /// Serves the room until the process ends, reconnecting with backoff.
     pub async fn run(mut self) {
+        let mut events = self.event_inbox.take().expect("run once");
         let mut delay = Duration::from_secs(1);
         loop {
             match signal::connect(&self.pairing, "host").await {
                 Ok(mut room) => {
+                    *self.outbox.lock().unwrap() = Some(room.outbox.clone());
                     delay = Duration::from_secs(1);
                     loop {
                         tokio::select! {
@@ -95,7 +100,7 @@ impl Host {
                                 Some(message) => self.on_signal(message, &room.outbox).await,
                                 None => break,
                             },
-                            Some(event) = self.event_inbox.recv() => self.on_event(event, Some(&room.outbox)),
+                            Some(event) = events.recv() => self.on_event(event),
                         }
                     }
                     log("room connection lost; reconnecting");
@@ -108,7 +113,7 @@ impl Host {
             loop {
                 tokio::select! {
                     _ = &mut sleep => break,
-                    Some(event) = self.event_inbox.recv() => self.on_event(event, None),
+                    Some(event) = events.recv() => self.on_event(event),
                 }
             }
             delay = (delay * 2).min(Duration::from_secs(30));
@@ -168,8 +173,7 @@ impl Host {
             })
             .collect();
         let peer = self.factory.create_peer_connection(configuration).context("peer connection")?;
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1);
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
 
         let events = self.events.clone();
         peer.on_ice_candidate(Some(Box::new(move |candidate: IceCandidate| {
@@ -248,7 +252,7 @@ impl Host {
             channels: Mutex::new(vec![]),
             opened: AtomicBool::new(false),
             quality: Mutex::new(Quality::Auto),
-            displays: Mutex::new((vec![], 0)),
+            displays: Arc::new(Mutex::new((vec![], 0))),
         });
         apply_quality(&session);
         let answer = session.peer.create_answer(AnswerOptions::default()).await.map_err(|e| anyhow::anyhow!("answer: {e:?}"))?;
@@ -261,13 +265,14 @@ impl Host {
         Ok(())
     }
 
-    fn on_event(&mut self, event: Event, outbox: Option<&mpsc::UnboundedSender<SignalMessage>>) {
+    fn on_event(&mut self, event: Event) {
         match event {
             Event::Candidate(id, message) => {
                 // A previous session's late candidates must not reach the next viewer.
-                if self.current(id).is_some()
-                    && let Some(outbox) = outbox
-                {
+                if self.current(id).is_none() {
+                    return;
+                }
+                if let Some(outbox) = self.outbox.lock().unwrap().as_ref() {
                     let _ = outbox.send(message);
                 }
             }
@@ -306,7 +311,7 @@ impl Host {
                         video,
                         Arc::new(move |sizes, current| {
                             let Some(session) = weak.upgrade() else { return };
-                            *session.displays.lock().unwrap() = (sizes, current);
+                            *session.displays.lock().unwrap() = (sizes.clone(), current);
                             send_displays(&session, &name);
                             apply_quality(&session);
                         }),

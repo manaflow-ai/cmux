@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextCompat
 import GhosttyNextKit
 
 /// The bell keys of a Ghostty config (`bell-features`, `bell-audio-path`,
@@ -76,16 +75,15 @@ public nonisolated struct GhosttyBellSettings: Equatable, Sendable {
     }
 
     /// Performs the effects of one BEL.
-    /// - Parameter sounds: Where the audio file loads and plays (``GhosttyRuntime/bellSounds``).
-    @MainActor public func ring(on sounds: SoundLane) {
+    @MainActor public func ring() {
         for effect in effects(appIsActive: NSApp?.isActive ?? true) {
             switch effect {
             case .systemBeep:
                 NSSound.beep()
             case .playSound(let path, let volume):
-                // Read and played on the sound lane, never the main thread (#79960); read again on each
-                // BEL, as before, so a file changed in place plays its new sound.
-                sounds.play("bell." + path, volume: Float(volume), fresh: true) { NSSound(contentsOfFile: path, byReference: false) }
+                guard let sound = NSSound(contentsOfFile: path, byReference: false) else { continue }
+                sound.volume = Float(volume)
+                sound.play()
             }
         }
     }

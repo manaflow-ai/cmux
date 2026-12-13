@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-build",
-  "step": "Clear build outputs a persistent runner kept",
-  "plumbing": true
-}

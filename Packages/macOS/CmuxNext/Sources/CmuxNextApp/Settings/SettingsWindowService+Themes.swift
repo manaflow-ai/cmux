@@ -10,7 +10,7 @@ extension SettingsWindowService {
     var themeLevels: [SettingsThemeLevel] {
         guard services.windows.active != nil else { return [] }
         let personal = services.machines.local.supports(DaemonCapability.profiles.rawValue)
-        return personal ? [.room, .workspace] : []
+        return (personal ? [.room, .workspace] : []) + [.terminal]
     }
 
     func theme(at level: SettingsThemeLevel) -> String? {
@@ -30,6 +30,7 @@ extension SettingsWindowService {
         switch level {
         case .room: reset ? "space.clearTheme" : "space.setTheme"
         case .workspace: reset ? "workspace.clearTheme" : "workspace.setTheme"
+        case .terminal: reset ? "terminal.clearTheme" : "terminal.setTheme"
         }
     }
 }

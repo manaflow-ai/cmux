@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "upload-live-code-modules",
-  "step": "Upload the module outputs beside Apple's wait",
-  "nightly_only": "uploads the module outputs write-once to the nightly-next files from a Linux job while the signer waits on Apple (scripts/ci/publish-nightly-next-r2.py)"
-}

@@ -108,9 +108,6 @@ impl Mux {
         if let Some(around) = spawn.around {
             fields.insert(AROUND_SPLIT_FIELD.into(), Value::from(around));
         }
-        if let Some(sizing) = spawn.sizing {
-            sizing.insert_field(fields);
-        }
         if let Some(argv) = spawn.argv {
             fields
                 .insert("argv".into(), Value::Array(argv.into_iter().map(Value::String).collect()));

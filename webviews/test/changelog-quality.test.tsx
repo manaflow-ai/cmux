@@ -69,8 +69,7 @@ test("a curated release headline titles its Ledger release", async () => {
   expect(releaseTitle([base], "en")).toBeUndefined();
 });
 
-test("a change with a picture in its notes shows no picture in the Ledger", async () => {
-  // Lucas 2026-12-08: the changelog shows no pictures, clips or before/after pairs.
+test("every change with a picture shows it in the Ledger, not only the lead one", async () => {
   const { MockChangelogProvider } = await import("../src/pages/changelog/mockProvider");
   const { mountChangelogPage } = await import("../src/pages/changelog/main");
   const notes = [
@@ -101,9 +100,11 @@ test("a change with a picture in its notes shows no picture in the Ledger", asyn
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
   const release = host.querySelector(".cll .cll-release");
   expect(release?.querySelector(".cll-title")?.textContent).toBe("Computer Use and every chat in one place");
-  expect(release?.textContent).toContain("Every chat on your Mac, in one place");
-  expect(release?.querySelectorAll("img, video, figure").length).toBe(0);
-  expect(release?.querySelector(".cl-has-media")).toBeNull();
+  // The lead picture (hero) and the second change's own picture.
+  expect(release?.querySelectorAll("figure img").length).toBe(2);
+  expect(release?.querySelector(".cl-group .cl-row-media img")?.getAttribute("alt")).toBe(
+    "Every chat on your Mac, in one place",
+  );
 });
 
 test("the popover groups the rest of the update under New, Improved and Fixed", async () => {

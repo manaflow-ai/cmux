@@ -61,12 +61,9 @@ public struct WindowDockActions {
                 if id == frame.frameHome { frame.dockChiefPanel(at: edge) } else { frame.dockWorkspace(id, at: edge) }
                 return .done
             }
-            // cmux#74660: Option-Command-B defaults to Toggle Right Dock immediately (matching the Rust action
-            // catalog so the key and View menu item work before and after the FFI re-pin, while user overrides win).
-            let defaultKey: Shortcut? = edge == .right ? Shortcut("b", modifiers: [.command, .option]) : nil
-            registry.bindEffect(toggle, shortcut: defaultKey) { invocation in
+            registry.bindEffect(toggle) { invocation in
                 guard let frame = host.dockFrame(invocation) else { return .refused(RefusalStrings.noWindowOpen) }
-                if let work = frame.toggleDock(edge, cwd: invocation["cwd"]?.stringValue) { registry.track(work) }
+                frame.toggleDock(edge, cwd: invocation["cwd"]?.stringValue)
                 return .done
             }
             ActionTargetTitles.setPaletteState(toggle, in: registry) {

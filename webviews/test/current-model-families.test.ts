@@ -24,13 +24,8 @@ for (const [harnessId, expected] of Object.entries(requested)) {
   });
 }
 
-// The account's list sets which lines show and in which order; one line's versions order themselves
-// (relevant-models.test.ts), so each model here is its own line.
 test("all model menus preserve the account's explicit list and order without a fixed count", () => {
-  const models = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"].map((name, index) => ({
-    id: `account-model-${index}`,
-    name,
-  }));
+  const models = Array.from({ length: 7 }, (_, index) => ({ id: `account-model-${index}`, name: `Account ${index}` }));
   for (const top of [[models[1]!.id, models[0]!.id], ids(models).reverse()]) {
     const catalog = buildPickerCatalog({
       catalog: BUNDLED_MODEL_CATALOG,

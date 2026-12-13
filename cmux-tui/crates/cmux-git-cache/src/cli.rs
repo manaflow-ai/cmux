@@ -1,6 +1,6 @@
 //! `cmux host git-cache serve|credential` (and the tests' entry).
 //!
-//! `serve [--listen ADDR] [--upstream URL] [--edge URL] [--tenant T] [--cache DIR] [--max-bytes BYTES] [--peer URL]...
+//! `serve [--listen ADDR] [--upstream URL] [--edge URL] [--tenant T] [--cache DIR] [--peer URL]...
 //!        [--include PATH --helper CMD] [--cargo-config PATH] [--stats PATH]`: listens, then writes the include (when given)
 //! and the base file beside it (`gitconfig::base_path`), and removes both on SIGTERM or SIGINT; the same for
 //! `--cargo-config` (`crates`).
@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::gitconfig;
 use crate::server::{Config, State, app};
 
-pub const USAGE: &str = "usage: cmux host git-cache serve [--listen ADDR] [--upstream URL] [--edge URL] [--tenant T] [--cache DIR] [--max-bytes BYTES] [--peer URL]... [--include PATH --helper CMD] [--cargo-config PATH] [--stats PATH] | credential get|store|erase";
+pub const USAGE: &str = "usage: cmux host git-cache serve [--listen ADDR] [--upstream URL] [--edge URL] [--tenant T] [--cache DIR] [--peer URL]... [--include PATH --helper CMD] [--cargo-config PATH] [--stats PATH] | credential get|store|erase";
 
 pub struct Serve {
     pub cfg: Config,
@@ -22,15 +22,7 @@ pub struct Serve {
 }
 
 pub fn parse_serve(args: &[String]) -> Result<Serve, String> {
-    parse_serve_with_env(args, std::env::var(crate::mirror::MAX_BYTES_ENV).ok().as_deref())
-}
-
-fn parse_serve_with_env(args: &[String], max_bytes_env: Option<&str>) -> Result<Serve, String> {
     let mut cfg = Config::new(PathBuf::from("/var/cache/cmux/git-cache"));
-    if let Some(raw) = max_bytes_env.map(str::trim).filter(|v| !v.is_empty()) {
-        cfg.mirror_cap =
-            raw.parse().map_err(|e| format!("{}: {e}", crate::mirror::MAX_BYTES_ENV))?;
-    }
     let (mut include, mut helper, mut cargo_config) = (None, None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -44,9 +36,6 @@ fn parse_serve_with_env(args: &[String], max_bytes_env: Option<&str>) -> Result<
             "--edge" => cfg.edge = Some(value()?),
             "--tenant" => cfg.tenant = value()?,
             "--cache" => cfg.cache_root = PathBuf::from(value()?),
-            "--max-bytes" => {
-                cfg.mirror_cap = value()?.parse().map_err(|e| format!("--max-bytes: {e}"))?;
-            }
             "--peer" => cfg.peers.push(value()?),
             "--crates-index" => cfg.crates_index = value()?,
             "--crates-dl" => cfg.crates_dl = value()?,
@@ -179,30 +168,5 @@ pub fn run(args: &[String]) -> u8 {
             eprintln!("{USAGE}");
             2
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn args(xs: &[&str]) -> Vec<String> {
-        xs.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    #[test]
-    fn parse_serve_reads_max_bytes_from_env_and_flag() {
-        let def = parse_serve_with_env(&args(&[]), None).unwrap();
-        assert_eq!(def.cfg.mirror_cap, crate::mirror::DEFAULT_CAP);
-
-        let from_env = parse_serve_with_env(&args(&[]), Some("1073741824")).unwrap();
-        assert_eq!(from_env.cfg.mirror_cap, 1_073_741_824);
-
-        let flag_wins =
-            parse_serve_with_env(&args(&["--max-bytes", "0"]), Some("1073741824")).unwrap();
-        assert_eq!(flag_wins.cfg.mirror_cap, 0);
-
-        assert!(parse_serve_with_env(&args(&["--max-bytes", "nope"]), None).is_err());
-        assert!(parse_serve_with_env(&args(&[]), Some("nope")).is_err());
     }
 }

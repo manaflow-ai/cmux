@@ -1,5 +1,4 @@
 import CmuxMobileDesign
-import CmuxMobileModel
 import Foundation
 import Observation
 
@@ -238,9 +237,6 @@ public final class CloudMachinesModel {
 
     @ObservationIgnored private let account: @MainActor () -> AccountCloud?
     @ObservationIgnored var newKey: () -> String = { UUID().uuidString.lowercased() }
-    /// Whether the Feed shows (`FeedGate`; tests set it, as `LiveFeed.cardsOverride`): an approval
-    /// waits there, else at the Mac app's.
-    @ObservationIgnored var feedShown: @MainActor () -> Bool = { FeedGate.isEnabled() }
     /// The DEBUG gallery's fixed page: it never reads the service.
     @ObservationIgnored var skipsLoad = false
 
@@ -427,9 +423,7 @@ public final class CloudMachinesModel {
             restore()
         } catch let failure as AccountCloud.Failure where failure.code == "approval.pending" {
             restore()
-            // The request waits in the Feed; while it is hidden (FeedGate), at the Mac app's.
-            notice = feedShown() ? String(localized: "Approve it in your Feed to finish.")
-                : String(localized: "Approve it in cmux on your Mac to finish.")
+            notice = String(localized: "Approve it in your Feed to finish.")
         } catch {
             restore()
             failure = Self.message(error)

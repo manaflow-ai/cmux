@@ -97,11 +97,13 @@ public final class TabCloseSelection {
         (home[item], home[parent]) = (pane, pane)
     }
 
-    /// A link's tab opened in the foreground of `pane` (a web link's tab, a chat's GitHub page). It gets no opener
-    /// (clearing any unconsumed new-tab expectation on `pane` so it cannot inherit one): its close selects by
-    /// position, as every tab's does (Lucas, 2026-11-23). Unrelated prior opener relations in `pane` stay intact.
+    /// A link's tab opened in the foreground of `pane` (a web link's tab, a chat's GitHub page). It gets no opener: its
+    /// close selects by position, as every tab's does (Lucas, 2026-11-23). The pane's older relations end first, as
+    /// Chrome's foreground link tab ends them (`InsertTabAtImpl`). With no relation held it reads nothing.
     public func linkOpened(in pane: String) {
-        if !expected.isEmpty { expected[pane] = nil }
+        guard !home.isEmpty else { return }
+        openers.forgetAll { home[$0] == pane }
+        forgetWhenEmpty()
     }
 
     /// `pane` now selects `new`; it selected `old` before. `standIn`: the tab whose place `new` took.

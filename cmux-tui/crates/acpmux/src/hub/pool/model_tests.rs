@@ -44,7 +44,6 @@ fn key_for(profile: &HarnessProfile, model: Option<&str>) -> PoolKey {
         model,
         effort,
         binding: None,
-        session_rules: None,
     }
 }
 
@@ -57,7 +56,7 @@ fn command_line_model(profile: &HarnessProfile, draft: &SessionMeta) -> Option<S
         false,
         Some("fresh"),
         Some("default"),
-        crate::claude_stdio::unchosen_mode(profile),
+        crate::claude_stdio::OWN_MODE,
         Some(&model),
     );
     let at = plan.args.iter().position(|a| a == "--model")?;

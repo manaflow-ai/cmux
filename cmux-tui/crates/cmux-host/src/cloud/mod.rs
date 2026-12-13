@@ -67,6 +67,11 @@ mod apps_call_tests;
 pub mod apps_spawn;
 #[cfg(all(test, unix))]
 mod apps_spawn_tests;
+pub mod auto_session;
+#[cfg(unix)]
+pub mod auto_session_server;
+#[cfg(all(test, unix))]
+mod auto_session_tests;
 #[cfg(target_os = "linux")]
 mod bootstrap_role;
 #[cfg(unix)]
@@ -83,6 +88,7 @@ pub mod github;
 pub mod github_minter;
 pub mod github_repos;
 pub mod github_status;
+pub mod handoff;
 #[cfg(unix)]
 pub mod hostname;
 pub mod hotplug;
@@ -91,7 +97,6 @@ mod hotplug_tests;
 pub mod keep_warm;
 pub mod machine_preview;
 pub mod machine_request;
-pub mod machine_resize;
 pub mod machine_self;
 pub mod mcp_call;
 #[cfg(all(test, unix))]
@@ -100,9 +105,6 @@ pub mod page_cache;
 pub mod page_in;
 #[cfg(all(test, unix))]
 mod page_in_tests;
-pub mod pausing_mark;
-#[cfg(test)]
-mod pausing_mark_tests;
 #[cfg(target_os = "linux")]
 mod poster_http;
 pub mod pressure;
@@ -113,6 +115,9 @@ pub mod preview;
 pub mod role;
 pub mod sender;
 pub mod session;
+pub mod trajectory;
+#[cfg(unix)]
+pub mod trajectory_thread;
 pub mod vault;
 #[cfg(unix)]
 pub mod vault_file;
@@ -131,8 +136,12 @@ pub mod workload;
 
 #[cfg(all(test, unix))]
 mod github_tests;
+#[cfg(all(test, unix))]
+mod handoff_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trajectory_tests;
 
 #[cfg(test)]
 mod github_repos_tests;

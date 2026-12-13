@@ -12,11 +12,14 @@ struct AgentPaneConnectActionTests {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }
 
-    @Test func openCloudOpensTheCloudStorefront() async {
+    @Test func openCloudOpensTheCloudStorefrontOnAGesture() async {
         let model = AgentPaneModel(host: NoHost())
         var ran: [String] = []
         var arguments: [[String: String]] = []
         model.onRunAction = { id, args in ran.append(id); arguments.append(args); return .ran }
+        #expect(await model.respond(to: .runAction("palette.openCloudPane"))["ok"] as? Bool != true)
+        #expect(ran.isEmpty, "no gesture, no page")
+        model.transport.gestures.record()
         #expect(await model.respond(to: .runAction("palette.openCloudPane"))["ok"] as? Bool == true)
         #expect(ran == ["palette.openCloudPane"])
         #expect(arguments == [["route": "/get"]], "Open Cloud… lands on the storefront, not the machine list")
@@ -66,10 +69,14 @@ struct AgentPaneConnectActionTests {
         #expect(ran == ["palette.auth.signIn"])
     }
 
-    @Test func connectPhoneOpensMobilePairing() async {
+    /// Connect Phone… opens the Mobile Pairing page, on the person's gesture only.
+    @Test func connectPhoneOpensMobilePairingOnAGesture() async {
         let model = AgentPaneModel(host: NoHost())
         var ran: [String] = []
         model.onRunAction = { id, args in ran.append(id); #expect(args.isEmpty); return .ran }
+        #expect(await model.respond(to: .runAction("palette.mobileConnect"))["ok"] as? Bool != true)
+        #expect(ran.isEmpty, "no gesture, no page")
+        model.transport.gestures.record()
         #expect(await model.respond(to: .runAction("palette.mobileConnect"))["ok"] as? Bool == true)
         #expect(ran == ["palette.mobileConnect"])
     }

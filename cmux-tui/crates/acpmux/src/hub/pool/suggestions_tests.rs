@@ -25,7 +25,6 @@ fn key(prompt_suggestions: Option<bool>) -> PoolKey {
         model: None,
         effort: None,
         binding: None,
-        session_rules: None,
     }
 }
 

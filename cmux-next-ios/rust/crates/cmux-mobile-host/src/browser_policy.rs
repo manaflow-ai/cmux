@@ -1,10 +1,5 @@
-//! Which addresses a streamed browser tab may load (PROTOCOL.md `browser`, SECURITY.md
-//! `browser`).
-//!
-//! A phone's tab loads any address (T45, Aziz, 2026-12-06: "remove every single thing that
-//! blocks the phone from doing something on the mac"): [`address`] only checks that it is one.
-//! The rules below are a machine peer's (another of the person's Macs or Linux machines),
-//! which keeps what a phone had before T45:
+//! Which addresses a phone's streamed browser tab may load (PROTOCOL.md
+//! `browser`, SECURITY.md `browser`).
 //!
 //! - **A page the Mac shows.** An address one of the Mac's own browser tabs
 //!   shows (the daemon's `list-workspaces`), or the one the tab was opened
@@ -96,7 +91,7 @@ impl Blocked {
 /// The Mac's state the checks read, from one daemon answer.
 #[derive(Debug, Clone, Default)]
 pub struct MacView {
-    /// The folders a machine peer may read below (`services::shared_file_roots`).
+    /// The folders a phone may read below (`services::shared_file_roots`).
     pub roots: Vec<PathBuf>,
     /// The address of every browser tab the daemon lists.
     pub browser_urls: Vec<String>,
@@ -153,16 +148,6 @@ fn scheme(url: &str) -> Option<String> {
 
 fn is_web(lower: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://")
-}
-
-/// Whether a phone's `url` is an address at all (a scheme, no control characters): any scheme,
-/// any file and any length loads from a phone's tab, as in the Mac's own tabs.
-pub fn address(url: &str) -> Result<(), Blocked> {
-    let url = url.trim();
-    if url.is_empty() || url.chars().any(char::is_control) || scheme(url).is_none() {
-        return Err(Blocked::Malformed);
-    }
-    Ok(())
 }
 
 /// What `url` is (no filesystem or daemon access).
@@ -298,24 +283,6 @@ pub async fn check(url: &str, mac: &dyn MacPages, approved: &[String]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// T45: a phone's address is any scheme, any file, any length; only a non-address is refused.
-    #[test]
-    fn t45_a_phone_loads_any_address() {
-        let long = format!("https://example.com/{}", "a".repeat(MAX_URL_BYTES));
-        for url in
-            ["javascript:alert(1)", "file:///etc/hosts", "chrome://settings", "zoommtg://x", long.as_str()]
-        {
-            assert_eq!(address(url), Ok(()), "{url}");
-            assert!(
-                decide(url, &MacView::default(), &[]).is_err(),
-                "a machine peer still may not load {url}"
-            );
-        }
-        for url in ["", "  ", "no scheme", "https://a\nb", "https://a\u{7}b"] {
-            assert_eq!(address(url), Err(Blocked::Malformed), "{url:?}");
-        }
-    }
 
     struct Mac {
         roots: Vec<PathBuf>,

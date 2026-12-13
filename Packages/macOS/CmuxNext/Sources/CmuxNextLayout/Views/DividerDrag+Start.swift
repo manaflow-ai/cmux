@@ -23,10 +23,9 @@ extension DividerDrag {
                let column = layout.columns.first(where: { $0.trees.contains { $0.node(for: id) != nil } }) {
                 let viewport = screen.geometry.stripWidth
                 drag.push = PushResize(split: id, column: column,
-                                       columnWidth: ColumnStripGeometry.pixelWidth(fraction: column.width, viewportWidth: viewport,
-                                                                                   gap: style.stripGap, outerGap: style.stripOuterGap),
+                                       columnWidth: ColumnStripGeometry.pixelWidth(fraction: column.width, viewportWidth: viewport, gap: style.stripGap),
                                        dividers: screen.geometry.dividers, viewport: viewport, gap: style.stripGap,
-                                       outerGap: style.stripOuterGap, dividerThickness: style.dividerThickness)
+                                       dividerThickness: style.dividerThickness)
             }
             return drag
         case let .columnEdge(id):
@@ -45,7 +44,7 @@ extension DividerDrag {
             if edge == nil {
                 let scrolling = DockStripGeometry.docks(layout.columns).scrolling
                 let strip = StripStart(columns: scrolling.map { .init(id: $0.id, width: $0.width, minimum: $0.minimumSize(style: style).width) },
-                                       viewport: screen.geometry.stripWidth, gap: style.stripGap, outerGap: style.stripOuterGap)
+                                       viewport: screen.geometry.stripWidth, gap: style.stripGap)
                 drag.strip = strip
                 drag.tradesAtStripEnd = strip.next(after: id) != nil
                     && Self.cameraHoldsStripEnd(maxOffset: screen.geometry.maxOffset, camera: screen.scroll.target)

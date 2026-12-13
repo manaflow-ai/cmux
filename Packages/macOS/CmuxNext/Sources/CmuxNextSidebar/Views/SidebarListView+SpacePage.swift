@@ -42,8 +42,7 @@ struct SidebarSpacePage {
 
     /// Whether workspace `id` draws the same rows active or not: the rule of the list's splices
     /// (`SidebarListView.keepsRows(selecting:inserted:_:)`) on the page's rows. An archived or a Done row, a row a
-    /// fold hides, and a row of a group that leaves for the Archive are drawn only while active. A row a collapsed
-    /// group hides is never drawn; the page is laid out again for it all the same.
+    /// collapsed group or a fold hides, and a row of a group that leaves for the Archive are drawn only while active.
     private func keepsRows(selecting id: WorkspaceID?, _ o: SidebarLayoutOptions) -> Bool {
         guard let id, let ws = workspaces[id] else { return true }
         guard !ws.isArchived, !(o.foldsDone && ws.taskStatus == .done), !o.settled.contains(id) else { return false }

@@ -4,7 +4,7 @@
   "description": "Opt-in inset pane chrome with top tabs and native split and zoom controls.",
   "created_ms": 0,
   "settings": {
-    "appearance.chromeStyle": "flat",
+    "appearance.chromeStyle": "panes",
     "appearance.borders": "default",
     "layout.paneSeparation": "borders",
     "layout.panePadding": 4,

@@ -137,8 +137,7 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
             if let mac = macs[workspace.macID] { parts.append("on \(mac)") }
             if !workspace.directory.isEmpty { parts.append("folder \(workspace.directory)") }
             if let branch = workspace.branch, !branch.isEmpty { parts.append("branch \(branch)") }
-            let working = workspace.tabStubs.contains { $0.agentStatus != nil }
-            let agents = (working ? workspace.tabs : []).filter { $0.agentStatus != nil }.map { tab -> String in
+            let agents = workspace.tabs.filter { $0.agentStatus != nil }.map { tab -> String in
                 let who = tab.harness.map { "\(tab.title) (\($0))" } ?? tab.title
                 switch (tab.agentStatus, tab.waitingFor) {
                 case (.waiting, .permission?): return "\(who) waiting for permission"

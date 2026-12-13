@@ -24,22 +24,10 @@ struct WindowKeyEnvironment {
     /// macOS 26.5; nothing where AppKit lacks it): a page window of its own took or gave up the
     /// keys (``PageWindowKeyLook``). Tests record the calls.
     var refresh: @MainActor (NSWindow) -> Void = { window in
-        _ = window.sendForcedWindowChangedKeyState()
+        let selector = NSSelectorFromString("_sendForcedWindowChangedKeyState") // crash-allow: AppKit private method, called only when the window responds to it
+        if window.responds(to: selector) { window.perform(selector) }
     }
 
     /// The running app.
     static var live: WindowKeyEnvironment { WindowKeyEnvironment() }
-}
-
-extension NSWindow {
-    /// Invokes AppKit's `_sendForcedWindowChangedKeyState` pass when available, returning whether
-    /// AppKit handled it. Shared by ``WindowKeyEnvironment`` and ``refreshInheritedActiveLook()``.
-    @discardableResult
-    @MainActor
-    func sendForcedWindowChangedKeyState() -> Bool {
-        let selector = NSSelectorFromString("_sendForcedWindowChangedKeyState") // crash-allow: AppKit private method, called only when the window responds to it
-        guard responds(to: selector) else { return false }
-        _ = perform(selector)
-        return true
-    }
 }

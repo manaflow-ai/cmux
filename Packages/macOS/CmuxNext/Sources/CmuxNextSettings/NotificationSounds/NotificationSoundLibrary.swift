@@ -58,9 +58,7 @@ public nonisolated struct NotificationSoundLibrary: Sendable {
         for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
             where Self.extensions.contains(file.pathExtension.lowercased()) {
             let name = file.deletingPathExtension().lastPathComponent
-            // Under ``userDirectory`` as given: the folder listing may name it by its resolved path
-            // (/private/var for /var), and a caller compares or shows the kept file's URL.
-            if found[name] == nil { found[name] = userDirectory.appending(path: file.lastPathComponent) }
+            if found[name] == nil { found[name] = file }
         }
         return found
     }

@@ -40,9 +40,7 @@ enum HomeFileCard {
     /// "Analytics Report · 127 KB": the system's localized name for the file's type, else
     /// upstream's generic kinds.
     static func detail(_ a: Attachment) -> String {
-        // A web video's card names its site and what a click does (HomeWebVideos): it has no size yet.
-        if let web = HomeWebVideos.detail(a) { return web }
-        return kind(a) + " \u{00B7} " + Format.bytes(a.byteSize)
+        kind(a) + " \u{00B7} " + Format.bytes(a.byteSize)
     }
 
     static func kind(_ a: Attachment) -> String {

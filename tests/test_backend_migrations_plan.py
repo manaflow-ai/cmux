@@ -4,7 +4,6 @@ and failed the plan on cmux-next UI PRs (#17602, #17609) that change no SQL."""
 
 from __future__ import annotations
 
-import sys
 import os
 import subprocess
 import tempfile
@@ -100,8 +99,10 @@ class GateSkipsWithoutMigrationChanges(unittest.TestCase):
         self.assertIn("always()", gate["if"])
 
 
-sys.path.insert(0, os.path.dirname(str(_git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "test_ci_pr_runs_cancel_superseded.py"))))
-import test_ci_pr_runs_cancel_superseded as cancel_superseded  # by name: one module object per file (tests/test_script_module_loads.py)
+_cancel_spec = _git_fixture_importlib.spec_from_file_location(
+    "ci_pr_runs_cancel_superseded", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "test_ci_pr_runs_cancel_superseded.py"))
+cancel_superseded = _git_fixture_importlib.module_from_spec(_cancel_spec)
+_cancel_spec.loader.exec_module(cancel_superseded)
 
 
 class OnlyReadOnlyRunsCancel(unittest.TestCase):

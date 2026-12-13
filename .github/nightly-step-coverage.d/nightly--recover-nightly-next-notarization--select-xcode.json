@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "recover-nightly-next-notarization",
-  "step": "Select Xcode",
-  "plumbing": true
-}

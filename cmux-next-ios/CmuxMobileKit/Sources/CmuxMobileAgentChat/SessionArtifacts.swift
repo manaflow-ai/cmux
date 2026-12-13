@@ -51,10 +51,7 @@ public struct SessionArtifacts: Sendable {
         static func < (lhs: Weight, rhs: Weight) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
-    /// `limit`: the most artifacts kept (the browser passes `TerminalArtifact.heldLimit`, MEM-CAP);
-    /// nil keeps every one (the composer's `@` candidates search the whole chat).
-    public static func collect(turns: [AgentTurn], subagents: [AgentSubagent], cwd: String,
-                               limit: Int? = nil) -> SessionArtifacts {
+    public static func collect(turns: [AgentTurn], subagents: [AgentSubagent], cwd: String) -> SessionArtifacts {
         var collector = Collector(cwd: cwd)
         for turn in turns {
             collector.scanText(turn.prompt, detail: "In your prompt", weight: .mentioned)
@@ -64,7 +61,7 @@ public struct SessionArtifacts: Sendable {
         for agent in subagents {
             collector.scanText(agent.task ?? "", detail: "In \(agent.name)'s task", weight: .mentioned)
         }
-        return collector.result(limit: limit)
+        return collector.result
     }
 
     struct Collector {
@@ -78,43 +75,18 @@ public struct SessionArtifacts: Sendable {
         /// files the agent edited or created and your attachments, then files
         /// it read, then other files it touched or named, then links. Newest
         /// first within each tier.
-        var result: SessionArtifacts { result(limit: nil) }
-
-        func result(limit: Int?) -> SessionArtifacts {
+        var result: SessionArtifacts {
             let ranked = entries.values.sorted { lhs, rhs in
                 let (a, b) = (Self.tier(lhs.artifact, lhs.weight), Self.tier(rhs.artifact, rhs.weight))
                 return a != b ? a < b : lhs.artifact.order > rhs.artifact.order
             }
-            let held = limit.map { Self.capped(ranked, limit: $0) } ?? ranked
-            let artifacts = held.enumerated().map { index, entry in
+            let artifacts = ranked.enumerated().map { index, entry in
                 var artifact = entry.artifact
-                artifact.order = held.count - 1 - index
+                artifact.order = ranked.count - 1 - index
                 return artifact
             }
-            guard held.count < ranked.count else {
-                return SessionArtifacts(artifacts: artifacts, inline: inline, onDisk: onDisk)
-            }
-            let kept = Set(artifacts.map(\.reference))
-            return SessionArtifacts(artifacts: artifacts, inline: inline.filter { kept.contains($0.key) },
-                                    onDisk: onDisk.filter { kept.contains($0.key) })
+            return SessionArtifacts(artifacts: artifacts, inline: inline, onDisk: onDisk)
         }
-
-        /// MEM-CAP: at most `limit` of `ranked` (a chat that listed a whole tree in tool output
-        /// named thousands of paths), in `ranked`'s order. Links rank last, so a plain prefix
-        /// would drop every one (a page the agent fetched) behind a long listing: the newest
-        /// links keep up to ``linkShare`` of the room, files the rest, most relevant first.
-        static func capped(_ ranked: [(artifact: TerminalArtifact, weight: Weight)], limit: Int)
-            -> [(artifact: TerminalArtifact, weight: Weight)] {
-            guard ranked.count > limit else { return ranked }
-            let links = ranked.filter { $0.artifact.kind == .link }
-            let files = ranked.filter { $0.artifact.kind != .link }
-            let linkRoom = min(links.count, max(limit / linkShare, limit - files.count))
-            let kept = Set((files.prefix(limit - linkRoom) + links.prefix(linkRoom)).map(\.artifact.reference))
-            return ranked.filter { kept.contains($0.artifact.reference) }
-        }
-
-        /// Links keep at least one `linkShare`th of a capped list.
-        static let linkShare = 8
 
         static func tier(_ artifact: TerminalArtifact, _ weight: Weight) -> Int {
             if artifact.kind == .link { return 3 }
@@ -218,7 +190,7 @@ public struct SessionArtifacts: Sendable {
                     }
                 case .steer(let message):
                     scanText(message.text, detail: "In a message" + suffix, weight: .mentioned)
-                case .thought, .question, .notice:
+                case .thought, .question:
                     break
                 }
             }

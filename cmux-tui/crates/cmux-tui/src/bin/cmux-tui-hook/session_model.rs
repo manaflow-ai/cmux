@@ -76,11 +76,7 @@ fn flags(cli: &str) -> Flags {
             effort: EffortFlag::Flag("--thinking"),
             permission: &[],
         },
-        "opencode" => Flags {
-            model: Some(("--model", Some("-m"))),
-            effort: EffortFlag::None,
-            permission: &["--auto"],
-        },
+        "opencode" => Flags { model: None, effort: EffortFlag::None, permission: &["--auto"] },
         _ => Flags { model: None, effort: EffortFlag::None, permission: &[] },
     }
 }

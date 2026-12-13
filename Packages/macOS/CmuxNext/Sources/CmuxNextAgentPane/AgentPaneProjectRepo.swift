@@ -22,18 +22,6 @@ nonisolated struct AgentPaneProjectRepo: Equatable, Sendable {
         if let github { value["github"] = github }
         return value
     }
-
-    /// Typed `JSONValue` shape for Settings (`cmux.settings.worktree.list`).
-    var jsonValue: CmuxNextSettings.JSONValue {
-        var value: [String: CmuxNextSettings.JSONValue] = [
-            "root": .string(root),
-            "top": .string(top),
-            "name": .string(name),
-        ]
-        if let branch { value["branch"] = .string(branch) }
-        if let github { value["github"] = .string(github) }
-        return .object(value)
-    }
 }
 
 /// Reads a folder's repository from the few small files Git keeps (`.git`, `commondir`, `HEAD`,
@@ -64,10 +52,10 @@ nonisolated struct AgentPaneProjectRepoReader: Sendable {
     /// The repositories of `folders`, keyed by folder as given; folders in no repository are absent.
     /// One batch: a folder the walks share (`/Users`, the home folder, a projects folder) is checked
     /// once, not once per Git file of every folder.
-    func repos(for folders: [String], limit: Int = AgentPaneOmnibar.maximumEntries) -> [String: AgentPaneProjectRepo] {
+    func repos(for folders: [String]) -> [String: AgentPaneProjectRepo] {
         let reader = batched()
         var found: [String: AgentPaneProjectRepo] = [:]
-        for folder in folders.prefix(limit) {
+        for folder in folders.prefix(AgentPaneOmnibar.maximumEntries) {
             if let repo = reader.repo(for: folder) { found[folder] = repo }
         }
         return found
@@ -89,18 +77,9 @@ nonisolated struct AgentPaneProjectRepoReader: Sendable {
 
     /// The `project.list` reply's `repos`, read off the main actor.
     static func replies(for folders: [String], reader: AgentPaneProjectRepoReader = .shared) async -> [String: Any] {
-        await reposInBackground(for: folders, reader: reader).mapValues(\.reply)
-    }
-
-    /// Repositories of `folders`, read off the main actor.
-    static func reposInBackground(
-        for folders: [String],
-        limit: Int = AgentPaneOmnibar.maximumEntries,
-        reader: AgentPaneProjectRepoReader = .shared
-    ) async -> [String: AgentPaneProjectRepo] {
         await Task.detached(priority: .utility) {
-            reader.repos(for: folders, limit: limit)
-        }.value
+            reader.repos(for: folders)
+        }.value.mapValues(\.reply)
     }
 
     /// The repository holding `folder`: its own `.git`, or the nearest parent's, below the home folder.

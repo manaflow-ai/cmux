@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "فوترة حسب الاستخدام باستخدام مفتاحك الخاص"
+            "state" : "translated",
+            "value" : "تُحتسب التكلفة على حساب المفتاح"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Naplata po potrošnji uz vlastiti ključ"
+            "state" : "translated",
+            "value" : "Naplaćuje se računu ključa"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Forbrugsafregning med din egen nøgle"
+            "state" : "translated",
+            "value" : "Faktureres nøglens egen konto"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nutzungsbasierte Abrechnung mit eigenem Schlüssel"
+            "state" : "translated",
+            "value" : "Wird dem Konto des Schlüssels berechnet"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pay-as-you-go billing with your own key"
+            "value" : "Billed to the key’s own account"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Facturación por uso con tu propia clave"
+            "state" : "translated",
+            "value" : "Se factura a la cuenta de la clave"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Facturation à l’usage avec votre propre clé"
+            "state" : "translated",
+            "value" : "Facturé au compte de la clé"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fatturazione a consumo con la tua chiave"
+            "state" : "translated",
+            "value" : "Addebitato all’account della chiave"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "自分のキーによる従量課金"
+            "state" : "translated",
+            "value" : "キーのアカウントに課金"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "គិតថ្លៃតាមការប្រើប្រាស់ដោយប្រើកូនសោផ្ទាល់ខ្លួន"
+            "state" : "translated",
+            "value" : "គិតថ្លៃទៅគណនីរបស់សោ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "직접 보유한 키로 사용량 기반 결제"
+            "state" : "translated",
+            "value" : "키의 계정으로 청구"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Forbruksbasert fakturering med egen nøkkel"
+            "state" : "translated",
+            "value" : "Faktureres nøkkelens egen konto"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rozliczanie za użycie własnym kluczem"
+            "state" : "translated",
+            "value" : "Rozliczane na koncie klucza"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cobrança conforme o uso com sua própria chave"
+            "state" : "translated",
+            "value" : "Cobrado na conta da chave"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Оплата по факту использования со своим ключом"
+            "state" : "translated",
+            "value" : "Оплата со счёта ключа"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "คิดค่าบริการตามการใช้งานด้วยคีย์ของคุณเอง"
+            "state" : "translated",
+            "value" : "เรียกเก็บเงินจากบัญชีของคีย์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kendi anahtarınızla kullandıkça öde faturalandırma"
+            "state" : "translated",
+            "value" : "Anahtarın kendi hesabına faturalanır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Оплата за використання з власним ключем"
+            "state" : "translated",
+            "value" : "Оплата з облікового запису ключа"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Thanh toán theo mức sử dụng bằng khóa của bạn"
+            "state" : "translated",
+            "value" : "Tính phí vào tài khoản của khóa"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "使用自己的密钥按量计费"
+            "state" : "translated",
+            "value" : "费用记入该密钥的账户"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "使用自己的金鑰按量計費"
+            "state" : "translated",
+            "value" : "費用記入該金鑰的帳號"
           }
         }
       }

@@ -37,11 +37,9 @@ final class LinkDragSession {
         /// The window whose layout shows the preview now, and the plan a release there runs.
         weak var window: WindowController?
         var plan: LinkDropPlan?
-        var onEnd: (@MainActor () -> Void)?
-        init(item: LinkDragItem, ghost: LinkDragGhost, onEnd: (@MainActor () -> Void)? = nil) {
+        init(item: LinkDragItem, ghost: LinkDragGhost) {
             self.item = item
             self.ghost = ghost
-            self.onEnd = onEnd
         }
     }
 
@@ -53,11 +51,11 @@ final class LinkDragSession {
 
     /// Starts dragging `url` from `screenPoint`; false (nothing starts) for a link that does not
     /// drag (``LinkDragItem``) or while another drag runs, so the chat selects text instead.
-    func begin(_ url: URL, screenPoint: CGPoint, onEnd: (@MainActor () -> Void)? = nil) -> Bool {
+    func begin(_ url: URL, screenPoint: CGPoint) -> Bool {
         guard let services, drag == nil, !services.dragSession.isDragging,
               let item = LinkDragItem(url, browserEnabled: LinkRouter.shared.routing().browserEnabled) else { return false }
-        let drag = Drag(item: item, ghost: LinkDragGhost(title: item.title), onEnd: onEnd)
-        drag.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown, .mouseMoved, .mouseEntered, .keyDown]) { [weak self] event in
+        let drag = Drag(item: item, ghost: LinkDragGhost(title: item.title))
+        drag.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown, .keyDown]) { [weak self] event in
             self?.handle(event) ?? event
         }
         drag.resign = MainActorObservation(NSApplication.didResignActiveNotification) { [weak self] in
@@ -82,8 +80,6 @@ final class LinkDragSession {
             // A lost mouse-up (another tracking loop ate it): end with nothing opened.
             finish(commit: false)
             return event
-        case .mouseMoved, .mouseEntered:
-            return nil
         case .keyDown where event.keyCode == 53:
             finish(commit: false)
             return nil
@@ -148,7 +144,6 @@ final class LinkDragSession {
         drag.ghost.close()
         let content = drag.window?.content
         content?.layoutView.cancelTabDrag()
-        drag.onEnd?()
         guard commit, let plan = drag.plan, let content else { return }
         services?.linkOpener.drop(drag.item, plan: plan, in: content)
     }

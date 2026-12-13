@@ -10,11 +10,10 @@ extension HomeChiefSettingsView {
     var showsAutomations: Bool {
         get { !automationRows.isHidden }
         set {
-            let changed = automationRows.isHidden == newValue
-            automationsDivider.isHidden = !newValue
+            guard automationRows.isHidden == newValue else { return }
             automationsHeader.isHidden = !newValue
             automationRows.isHidden = !newValue
-            if changed { onResize() }
+            onResize()
         }
     }
 

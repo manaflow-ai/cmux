@@ -5,7 +5,6 @@ import CmuxNextDesign
 import CmuxNextPages
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
-import CmuxNextUpdatedCard
 import Testing
 
 /// Leo 2026-11-07: "this updated to nightly thing also sometimes flickers ... I assume it's just always sort of
@@ -173,13 +172,14 @@ struct UpdatedCardStreamingSteadyTests {
         #expect(counts == Counts(), "a streaming turn touched the Updated card: \(counts)")
     }
 
-    /// The App's island is native AppKit (no web view to reload across web updates).
-    @Test func theUpdatedCardIsNativeWithNoWebView() {
+    /// The App's island: its page keeps the web it loaded with, so a web update never reloads the card in place.
+    @Test func theUpdatedCardsPageKeepsItsWebThroughAWebUpdate() throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
-        let island = UpdateSurfaceIslands(services: services).island(.updated)
+        let island = UpdateSurfaceIsland(kind: .updated, services: services)
         defer { island.close() }
-        #expect(island is UpdatedCardIsland)
-        #expect(!(island.view is PageWebView))
+        let page = try #require(island.view as? PageWebView, "the card's surface is a page")
+        #expect(WebBundleServedViews.shared.keepsLoadedTree(page.webKitView),
+                "a web update would reload the Updated card's page in place (a blank frame at every merge)")
     }
 }

@@ -23,7 +23,6 @@ if (!pages.length) throw new Error("No built page documents found");
 // This is the production set emitted by build-pages-web.sh. Refusing a partial directory keeps
 // a validation run from looking green while silently skipping a newly shipped page.
 const expectedPages = new Set([
-  "add-device",
   "apps",
   "artifacts",
   "bookmarks",
@@ -33,7 +32,7 @@ const expectedPages = new Set([
   "chief-usage",
   "chief-views",
   "cloud",
-  "cloud-pricing",
+  "cloud-progress",
   "debug-settings",
   "feed",
   "files",

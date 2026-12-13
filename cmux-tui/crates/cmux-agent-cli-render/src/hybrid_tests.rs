@@ -1,5 +1,5 @@
 use super::*;
-use crate::{BOLD, Color, Line};
+use crate::{BOLD, Line};
 
 fn grid(rows: &[&[(&str, Style)]]) -> Grid {
     let mut grid = Grid::blank(20, 4);

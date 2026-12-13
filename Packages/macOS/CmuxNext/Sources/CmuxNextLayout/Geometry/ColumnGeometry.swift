@@ -3,54 +3,49 @@ public import CoreGraphics
 /// Pure math for scrolling columns. Offsets are the content-space
 /// x of the viewport's leading edge.
 public nonisolated enum ColumnStripGeometry {
-    /// Pixel width of a column with width fraction `fraction`. With `outerGap == gap` (default):
-    /// `(viewport - gap) * fraction - gap`, so two half columns and three gaps fill the viewport.
-    /// With `outerGap == 0` (Shell Islands, where the window bezel owns outer margins):
-    /// `(viewport + gap) * fraction - gap`, so two half columns and one inner moat fill the viewport.
-    public static func pixelWidth(fraction: Double, viewportWidth: CGFloat, gap: CGFloat, outerGap: CGFloat? = nil) -> CGFloat {
-        let outer = outerGap ?? gap
-        return max(1, (viewportWidth + gap - 2 * outer) * CGFloat(fraction) - gap)
+    /// Pixel width of a column with width fraction `fraction`. Gaps included:
+    /// `(viewport - gap) * fraction - gap`, so two half columns and three gaps
+    /// exactly fill the viewport.
+    public static func pixelWidth(fraction: Double, viewportWidth: CGFloat, gap: CGFloat) -> CGFloat {
+        max(1, (viewportWidth - gap) * CGFloat(fraction) - gap)
     }
 
     /// Inverse of `pixelWidth`, clamped to the daemon range.
-    public static func fraction(forPixelWidth width: CGFloat, viewportWidth: CGFloat, gap: CGFloat, outerGap: CGFloat? = nil) -> Double {
-        let outer = outerGap ?? gap
-        let denominator = viewportWidth + gap - 2 * outer
+    public static func fraction(forPixelWidth width: CGFloat, viewportWidth: CGFloat, gap: CGFloat) -> Double {
+        let denominator = viewportWidth - gap
         guard denominator > 0 else { return ColumnWidthPreset.defaultWidth }
         let value = Double((width + gap) / denominator)
         return min(max(value, ColumnWidthPreset.widthRange.lowerBound), ColumnWidthPreset.widthRange.upperBound)
     }
 
-    /// Content-space frames for columns laid out left to right with `outerGap` (default `gap`)
-    /// at the outer edges and `gap` between columns. Returns frames and total content width.
+    /// Content-space frames for columns laid out left to right with a gap
+    /// before, between, and after them. Returns frames and total content width.
     /// Columns that fit the viewport end exactly at its trailing edge: each
     /// width is rounded to a pixel on its own, so a rounded-up column is cut
     /// back to the room left, and no strip scrolls by a rounding error.
     /// `minimumWidths` (per column, optional) widen a column whose split tree
     /// needs more room than its fraction gives, up to the viewport minus its
-    /// outer gaps, so side-by-side panes never collapse.
+    /// gaps, so side-by-side panes never collapse.
     public static func frames(
         widths: [Double],
         viewport: CGSize,
         gap: CGFloat,
-        outerGap: CGFloat? = nil,
         scale: CGFloat = 2,
         minimumWidths: [CGFloat] = []
     ) -> (frames: [CGRect], contentWidth: CGFloat) {
-        let outer = outerGap ?? gap
-        var x = outer
+        var x = gap
         // Where the columns end before rounding. Only rounding is cut back: a column that runs
         // past the trailing edge on its own fraction keeps its width, and the strip scrolls.
-        var idealX = outer
+        var idealX = gap
         // A column widened to its minimum moves every later one off its unrounded place; from
         // there on nothing is cut back or snapped, and the strip scrolls.
         var widened = false
-        let trailingEdge = viewport.width - outer
+        let trailingEdge = viewport.width - gap
         var frames: [CGRect] = []
         frames.reserveCapacity(widths.count)
-        let widest = max(1, viewport.width - outer * 2)
+        let widest = max(1, viewport.width - gap * 2)
         for (index, fraction) in widths.enumerated() {
-            let ideal = pixelWidth(fraction: fraction, viewportWidth: viewport.width, gap: gap, outerGap: outer)
+            let ideal = pixelWidth(fraction: fraction, viewportWidth: viewport.width, gap: gap)
             var width = SplitGeometry.roundToPixel(ideal, scale: scale)
             let idealEnd = idealX + ideal
             idealX = idealEnd + gap
@@ -68,10 +63,8 @@ public nonisolated enum ColumnStripGeometry {
             frames.append(CGRect(x: x, y: 0, width: width, height: viewport.height))
             x += width + gap
         }
-        // Replace the trailing inner gap with the outer edge gap; float sums within a hair of
-        // the viewport are not scrollable content.
-        let end = x - gap + outer
-        let contentWidth = frames.isEmpty ? viewport.width : (end - viewport.width < 0.001 ? min(end, viewport.width) : end)
+        // Float sums land within a hair of the viewport; that hair is not scrollable content.
+        let contentWidth = frames.isEmpty ? viewport.width : (x - viewport.width < 0.001 ? min(x, viewport.width) : x)
         return (frames, contentWidth)
     }
 
@@ -87,15 +80,13 @@ public nonisolated enum ColumnStripGeometry {
     }
 
     /// Resting offsets: each column's leading edge at the viewport's leading
-    /// edge, and each trailing edge at the trailing edge (both keep `outerGap`
+    /// edge, and each trailing edge at the trailing edge (both keep the gap
     /// visible), clamped and deduplicated, ascending.
-    public static func snapOffsets(frames: [CGRect], contentWidth: CGFloat, viewportWidth: CGFloat, gap: CGFloat,
-                                   outerGap: CGFloat? = nil) -> [CGFloat] {
-        let outer = outerGap ?? gap
+    public static func snapOffsets(frames: [CGRect], contentWidth: CGFloat, viewportWidth: CGFloat, gap: CGFloat) -> [CGFloat] {
         var values: [CGFloat] = [0, maxOffset(contentWidth: contentWidth, viewportWidth: viewportWidth)]
         for frame in frames {
-            values.append(clamp(frame.minX - outer, contentWidth: contentWidth, viewportWidth: viewportWidth))
-            values.append(clamp(frame.maxX + outer - viewportWidth, contentWidth: contentWidth, viewportWidth: viewportWidth))
+            values.append(clamp(frame.minX - gap, contentWidth: contentWidth, viewportWidth: viewportWidth))
+            values.append(clamp(frame.maxX + gap - viewportWidth, contentWidth: contentWidth, viewportWidth: viewportWidth))
         }
         values.sort()
         var result: [CGFloat] = []
@@ -106,9 +97,8 @@ public nonisolated enum ColumnStripGeometry {
     }
 
     /// The column whose leading edge is nearest the viewport's leading edge.
-    public static func leadingColumnIndex(frames: [CGRect], offset: CGFloat, gap: CGFloat, outerGap: CGFloat? = nil) -> Int? {
-        let outer = outerGap ?? gap
-        return frames.indices.min { abs(frames[$0].minX - outer - offset) < abs(frames[$1].minX - outer - offset) }
+    public static func leadingColumnIndex(frames: [CGRect], offset: CGFloat, gap: CGFloat) -> Int? {
+        frames.indices.min { abs(frames[$0].minX - gap - offset) < abs(frames[$1].minX - gap - offset) }
     }
 }
 

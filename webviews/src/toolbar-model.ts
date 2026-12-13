@@ -251,8 +251,10 @@ export const NO_HOST_CAPABILITIES: OverflowCapabilities = {
 };
 
 /**
- * The "..." menu's top-level rows: actions and diff filters. Display toggles live in `displayMenuItems`
- * under the Display submenu so the top-level menu stays concise and action-oriented.
+ * The "..." menu's rows. Word wrap, Collapse all and Refresh lead it: they left the pill, which
+ * keeps only what a reader reaches for while reading (`toolbarPillButtons`). The viewer refreshes
+ * itself and offers Refresh inline when the diff changes (diff-viewer/freshness.ts), so the menu
+ * row is the manual fallback.
  */
 export function overflowMenuItems(
   options: Pick<
@@ -266,6 +268,7 @@ export function overflowMenuItems(
   return [
     // Find is Cmd-F too; the pill keeps no button for it.
     { id: "find", icon: "fileSearch", labelKey: "findInDiff", available: true },
+    { id: "word-wrap", icon: "wrap", labelKey: "wordWrap", checked: options.wordWrap, available: true },
     {
       id: "collapse-all",
       icon: options.collapsed ? "expand" : "collapse",
@@ -280,6 +283,14 @@ export function overflowMenuItems(
       checked: capabilities.fullFiles && options.loadFullFiles,
       available: capabilities.fullFiles,
     },
+    {
+      id: "rich-preview",
+      icon: "image",
+      labelKey: "richPreview",
+      checked: capabilities.richPreview && options.richPreview,
+      available: capabilities.richPreview,
+    },
+    { id: "word-diffs", icon: "plusMinus", labelKey: "wordDiffs", checked: options.wordDiffs, available: true },
     {
       id: "hide-whitespace",
       icon: "eye",
@@ -305,24 +316,6 @@ export function overflowMenuItems(
           unavailableKey: "copyNeedsWhitespaceShown",
         }
       : { id: "copy-git-apply", icon: "clipboard", labelKey: "copyGitApplyCommand", available: true },
-  ];
-}
-
-/** Display toggles grouped inside the "..." menu's Display submenu. */
-export function displayMenuItems(
-  options: Pick<DiffViewerOptions, "richPreview" | "wordDiffs" | "wordWrap">,
-  capabilities: Pick<OverflowCapabilities, "richPreview">,
-): OverflowMenuItem[] {
-  return [
-    { id: "word-wrap", icon: "wrap", labelKey: "wordWrap", checked: options.wordWrap, available: true },
-    { id: "word-diffs", icon: "plusMinus", labelKey: "wordDiffs", checked: options.wordDiffs, available: true },
-    {
-      id: "rich-preview",
-      icon: "image",
-      labelKey: "richPreview",
-      checked: capabilities.richPreview && options.richPreview,
-      available: capabilities.richPreview,
-    },
   ];
 }
 

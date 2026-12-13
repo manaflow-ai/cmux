@@ -74,6 +74,7 @@ const CURATED: &[Curated] = &[
     choice("backgrounds.desktopWallpaper", "Backgrounds", "appearance.background", "desktop"),
     choice("backgrounds.glass", "Backgrounds", "appearance.backgroundBlur", "glass"),
     choice("backgrounds.perPane", "Backgrounds", "appearance.paneBackgrounds", "perPane"),
+    toggle("chief.pet", "Chief", "home.chiefPetEnabled"),
     toggle("chief.channels", "Chief", "home.channelsEnabled"),
     toggle("chief.suggestedTasks", "Chief", "sessions.promptSuggestions"),
     toggle("chief.githubFeed", "Chief", "feed.github.enabled"),

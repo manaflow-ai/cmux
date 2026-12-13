@@ -12,8 +12,7 @@ struct UpdatesCategoryLayoutTests {
         #expect(updates.groups.flatMap(\.rows).contains("updates.channel"))
         #expect(updates.spec.lead == [.appUpdate])
         #expect(updates.spec.trail == [.webUpdates, .channels])
-        // Updates follows General and Customize (cmux#49739).
-        #expect(Self.categories.map(\.spec.id).prefix(3) == ["general", "customize", "updates"])
+        #expect(Self.categories.map(\.spec.id).prefix(2) == ["general", "updates"])
     }
 
     @Test func generalNoLongerHoldsThem() throws {

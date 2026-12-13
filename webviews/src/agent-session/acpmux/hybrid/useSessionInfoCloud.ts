@@ -1,10 +1,8 @@
 import { useMemo } from "react";
-import { gatedPlaceModes } from "../autoCloudLab";
-import { useAutoCloudLab } from "../chatDisplay";
+import { useExperimentSwitch } from "../../../experiments/switches";
 import { useHeaderState } from "../header/headerState";
-import { useCloudV2Place, type CloudV2Chat } from "../cloudV2Place";
 import { placeActions } from "../place/usePlace";
-import { useCloudToggleOn } from "./useCloudToggleOn";
+import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
 import type { SessionInfoCloudControl } from "./SessionInfoCloud";
 
 /// Session Info's cloud control for the tab's own chat: where it may run, and Keep Running with the plan's slots when the
@@ -17,29 +15,12 @@ import type { SessionInfoCloudControl } from "./SessionInfoCloud";
 export function useSessionInfoCloud(
   session: string | undefined,
   say?: (text: string) => void,
-  own?: CloudV2Chat,
 ): SessionInfoCloudControl | undefined {
-  const toggle = useCloudToggleOn();
-  const header = useHeaderState();
-  const lab = useAutoCloudLab();
-  // Cloud v2 (cloudV2Place.ts): the bridge's word of where the chat runs and the move the page runs for it.
-  // `own`: the chat on screen as its summary says it, so a bridge chat never reads the app's place.
-  const ownBridge = own?.onBridge === true;
-  const ownPlace = own?.moved?.place;
-  const ownPolicy = own?.moved?.policy;
-  const ownChat = useMemo<CloudV2Chat | undefined>(
-    () =>
-      ownBridge
-        ? { onBridge: true, ...(ownPlace && ownPolicy ? { moved: { place: ownPlace, policy: ownPolicy } } : {}) }
-        : undefined,
-    [ownBridge, ownPlace, ownPolicy],
-  );
-  const place = useCloudV2Place(header.place, session, lab, ownChat);
+  const toggle = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
+  const { place } = useHeaderState();
   return useMemo(() => {
     if (!place || !session) return undefined;
-    // The app's offered list is authoritative. The legacy Labs argument remains for older payloads.
-    const offered = place.modes?.length ? gatedPlaceModes(place.modes, lab) : [];
-    const modes = offered.length ? offered : undefined;
+    const modes = place.modes?.length ? place.modes : undefined;
     if (!toggle && !modes) return undefined;
     const actions = placeActions(session, say);
     const keep = toggle ? place.keep : undefined;
@@ -60,5 +41,5 @@ export function useSessionInfoCloud(
       setLit: (on: boolean) => actions.setPriority(on ? "high" : "normal"),
       ...shared,
     };
-  }, [toggle, lab, place, session, say]);
+  }, [toggle, place, session, say]);
 }

@@ -4,7 +4,6 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextTerminal
-import CmuxNextTerminalSharing
 import CmuxNextWakeups
 import Foundation
 import os
@@ -44,11 +43,8 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     struct Target: Sendable {
         var attachment: TerminalAttachment.Target
         var initialSize: CellSize
-        var targetSize: CellSize?
+        /// The user's Ghostty cursor: a replay's cursor restore never overrides it.
         var cursorDefault: TerminalCursorDefault = .ghostty
-        init(attachment: TerminalAttachment.Target, initialSize: CellSize, targetSize: CellSize? = nil, cursorDefault: TerminalCursorDefault = .ghostty) {
-            (self.attachment, self.initialSize, self.targetSize, self.cursorDefault) = (attachment, initialSize, targetSize, cursorDefault)
-        }
     }
 
     let events: AsyncStream<TerminalIOEvent>
@@ -86,26 +82,23 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         probeSurface = target.attachment.surface.rawValue
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.terminal")
         let surface = target.attachment.surface.rawValue
-        let claimsOnAttach = target.targetSize != nil && target.attachment.surface != TerminalAttachment.unresolvedSurface
         let driver = TerminalAttachDriver<TerminalAttachment>(
-            initialSize: target.targetSize ?? target.initialSize,
-            targetSize: target.targetSize,
+            initialSize: target.initialSize,
             visible: visible,
             // A view with no gate attaches to a terminal that already runs: a restore. One with a
             // gate waits for a terminal the daemon has not confirmed: it says `starting` until its first replay.
             restoring: gate == nil,
             creating: gate != nil,
-            claimsOnAttach: claimsOnAttach,
             opener: { size in
                 let attachment = try await fileTransfer.target()
                 #if DEBUG
                 try await DebugSlowAttach.shared.beforeAttach(surface: String(surface))
                 #endif
                 return try await TerminalAttachment.attach(endpoint: try await endpoint(), target: attachment,
-                                                    size: size, claimGeometry: claimsOnAttach && size != nil,
+                                                    size: size, claimGeometry: false,
                                                     snapshotVersion: Self.attachSnapshotVersion,
                                                     localHistory: Self.attachLocalHistory,
-                                                    device: await TerminalSharingMap.sizingDevice.value)
+                                                    device: await Self.sizingDevice.value)
             },
             onFailure: { error in
                 logger.error("attach \(surface) failed: \(String(describing: error), privacy: .public)")
@@ -194,8 +187,11 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         driver.reconnect()
     }
 
-    /// The mirror cannot be trusted: READY + history, `gap` (local history) or `digest_mismatch` (screen digest).
-    func resyncRequested(reason: TerminalResyncReason) async { driver.requestResync(reason: reason == .digestMismatch ? .digestMismatch : .gap) }
+    /// The surface's local history did not match the host's: ask for a
+    /// fresh READY + history.
+    func resyncRequested() async {
+        driver.requestResync()
+    }
 
     func resize(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async {
         guard cols > 0, rows > 0 else { return }
@@ -281,10 +277,19 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .output(let data): .output(data)
         case .exited: .exited
         case .status(let status): .status(Self.connection(status))
-        case .sizing(let notice): .sizedFor(notice.map(TerminalSharingMap.sizedFor))
-        case .sharing(let state, let participant): .sizeSharing(TerminalSharingMap.sharing(state, participant: participant))
-        case .digest(let d): .screenDigest(.init(version: d.version, alternate: d.alternate, columns: d.cols, rows: d.rows, cursorX: d.cursorX, cursorY: d.cursorY, rowHashes: d.rowHashes))
+        case .sizing(let notice): .sizedFor(notice.map(Self.sizedFor))
         }
+    }
+
+    /// This Mac in the terminal's shared sizing: views name it, and their attach joins
+    /// `shared-sizing-v1` (size states for "Sized for", and the Mac's name on other devices).
+    /// Read once, off the main actor (MacName).
+    static let sizingDevice = Task { TerminalSizingDevice(kind: "mac", name: await MacName().computerName()) }
+
+    static func sizedFor(_ notice: TerminalSizeNotice) -> TerminalSizedFor {
+        TerminalSizedFor(deviceName: notice.ownerName, deviceKind: notice.ownerKind, sameDevice: notice.sameDevice,
+                         grid: TerminalGridSize(columns: notice.cols, rows: notice.rows),
+                         fixedSize: notice.fixedSize, takeOverSetsLatest: notice.takeOverSetsLatest)
     }
 
     static func connection(_ status: TerminalLinkStatus) -> TerminalConnectionStatus {
@@ -303,7 +308,6 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .connectionLost: .connectionLost
         case .attachFailed: .attachFailed
         case .fellBehind: .fellBehind
-        case .terminalClosed: .terminalClosed
         }
     }
 

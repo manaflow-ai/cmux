@@ -49,27 +49,7 @@ extension TerminalSurfaceView {
         sticky.remove(.command)
         mods.formUnion(sticky)
         let event = TerminalKeyEvent(keyCode: TerminalHIDUsage.ghosttyKeyCode(usage), mods: mods)
-        perform(input.inOrder([.key(event), .key(event.released)]))
-        sendHeldKeysWhenDue()
-    }
-
-    /// Keys pressed while the text system still held earlier ones wait in the router and go
-    /// out behind that text (`insertText`). This sends them when the text system hands
-    /// nothing more over (``TerminalInputRouter/textSystemWait``): a key it swallowed must
-    /// not keep Return back for good.
-    func sendHeldKeysWhenDue() {
-        guard let deadline = input.heldKeysDeadline else { return }
-        let overdue = input.releaseOverdueKeys()
-        if !overdue.isEmpty { return perform(overdue) }
-        guard !heldKeysTimerArmed else { return }
-        heldKeysTimerArmed = true
-        let wait = max(deadline - ProcessInfo.processInfo.systemUptime, 0.01)
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-            MainActor.assumeIsolated {
-                self?.heldKeysTimerArmed = false
-                self?.sendHeldKeysWhenDue()
-            }
-        }
+        perform([.key(event), .key(event.released)])
     }
 
     /// Sends the presses the router handles; returns the ones for UIKit.
@@ -90,7 +70,6 @@ extension TerminalSurfaceView {
             case .handled(let actions):
                 handledPresses[ObjectIdentifier(press)] = actions
                 perform(actions)
-                sendHeldKeysWhenDue()
             }
         }
         return unhandled

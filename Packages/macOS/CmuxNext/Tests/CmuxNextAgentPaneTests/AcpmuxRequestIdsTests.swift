@@ -12,8 +12,7 @@ struct AcpmuxRequestIdsTests {
         }
         #expect(forwarded == text)
         #expect(object == nil)
-        // The method still goes along, unparsed, for the page-wait check (#49908).
-        #expect(method == "session/update")
+        #expect(method == nil)
     }
 
     @Test func observerNotificationKeepsWireTextButProvidesParsedObject() throws {

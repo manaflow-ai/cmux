@@ -429,11 +429,11 @@ fn step(
 }
 
 /// The machine's own effects.
-pub(super) struct Machine<'a>(pub(super) &'a Paths);
+pub(super) struct Machine;
 
-impl Io for Machine<'_> {
+impl Io for Machine {
     fn read_channel(&mut self) -> Result<Payload, String> {
-        role::read_channel(self.0)
+        role::read_channel()
     }
     fn download(&mut self, bin: &Binary, to: &Path) -> Result<(), String> {
         role::fetch(&bin.url, bin.size, Some(to)).map(drop)
@@ -467,7 +467,7 @@ pub fn run(paths: &Paths) -> bool {
     let Some(target) = channel::local_target() else { return true };
     let started = Instant::now();
     let deadline = started + BOUND;
-    let first = role::within(deadline, || before_ready(paths, target, deadline, &mut Machine(paths)));
+    let first = role::within(deadline, || before_ready(paths, target, deadline, &mut Machine));
     log(&format!("before the first ready: {first:?} in {} ms", started.elapsed().as_millis()));
     if !matches!(first, First::Flipped(_)) {
         return true;

@@ -4,13 +4,11 @@
 /// writes a new chat's log before it is listed; the machine journal is no chat's.
 #[test]
 fn a_chat_journal_is_appended_in_one_place() {
-    let root = crate::manifest_path("/src");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
     // `hub/transfer_precopy.rs` `copy_bundle_events` is the import's, moved out of
     // `hub/transfer.rs` with the staged prefix it writes after.
     let allowed = [
         "hub/mod.rs",
-        // `append_record_locked`, moved out of `hub/mod.rs` with the rest of the append path.
-        "hub/event_append.rs",
         "hub/journal_restore.rs",
         "hub/transfer.rs",
         "hub/transfer_precopy.rs",

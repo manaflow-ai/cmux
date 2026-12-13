@@ -202,7 +202,7 @@ struct MacScreenAppKitViewTests {
         let ask = MacScreenAccess(.ask)
         let connected = MacScreenHomeSnapshot.device(mac, access: ask, hubConnected: true)
         #expect(connected == MacScreenHomeSnapshot.Device(id: "mac", name: "Office", isPhone: false, online: false,
-                                                           macScreenShared: true, access: ask, onlineKnown: true, platform: .macos))
+                                                           macScreenShared: true, access: ask, onlineKnown: true))
         #expect(!MacScreenHomeSnapshot.device(mac, access: ask, hubConnected: false).onlineKnown)
     }
 

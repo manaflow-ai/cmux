@@ -22,13 +22,9 @@ public struct SettingsDevice: Identifiable, Hashable, Sendable {
     public var machineID: String?
     /// The team (or personal space) the device is registered in, when known.
     public var teamID: String?
-    /// Why a Mac is offline, as it said (``MacDevice/offlineReason``); nil for a phone.
-    public var offlineReason: MacOfflineReason?
 
     public init(ids: [String], kind: Kind, name: String, online: Bool?, lastSeenAt: Date?, addedAt: Date? = nil,
-                isThisDevice: Bool, receivesNotifications: Bool, machineID: String? = nil, teamID: String? = nil,
-                offlineReason: MacOfflineReason? = nil) {
-        self.offlineReason = offlineReason
+                isThisDevice: Bool, receivesNotifications: Bool, machineID: String? = nil, teamID: String? = nil) {
         self.machineID = machineID
         self.teamID = teamID
         self.ids = ids
@@ -56,7 +52,7 @@ public enum SettingsDeviceRows {
             return liveMacs.filter { seen.insert($0.id).inserted }.map {
                 SettingsDevice(ids: [$0.id], kind: .mac, name: $0.name, online: $0.isOnline, lastSeenAt: $0.lastSeenAt,
                                isThisDevice: false, receivesNotifications: false, machineID: $0.machineID,
-                               teamID: teamOf?[$0.id], offlineReason: $0.offlineReason)
+                               teamID: teamOf?[$0.id])
             }
         }
         guard let service else { return nil }
@@ -65,8 +61,6 @@ public enum SettingsDeviceRows {
             guard let mac = device.ids.lazy.compactMap({ live[$0] }).first else { return device }
             var next = device
             next.online = mac.isOnline
-            // Live presence is newer than the service's list: its reason too (none once it is back).
-            next.offlineReason = mac.offlineReason
             next.lastSeenAt = mac.lastSeenAt ?? device.lastSeenAt
             next.machineID = device.machineID ?? mac.machineID
             return next

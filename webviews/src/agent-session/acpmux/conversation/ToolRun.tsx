@@ -13,7 +13,6 @@ import {
   callDisclosureKeys,
   FoldPin,
   useFoldPin,
-  useKeepThoughtsContext,
   useTranscriptDisclosure,
   useTranscriptViewContext,
 } from "./transcriptDisclosureModel";
@@ -72,11 +71,9 @@ export function ToolRun({
 }) {
   const t = useT();
   const look = useToolRunLook();
-  // The Verbose transcript view opens the run to its calls; Thinking (and Normal chats that keep
-  // thoughts, such as Gemini / Antigravity) opens a run that holds a thought so it stays on screen.
-  const view = useTranscriptViewContext();
-  const keepThoughts = useKeepThoughtsContext();
-  const thinking = view === "thinking" || keepThoughts;
+  // The Verbose transcript view opens the run to its calls; Thinking opens a run that holds a
+  // thought, so the thought it opens is on screen.
+  const thinking = useTranscriptViewContext() === "thinking";
   const holdsThought = useMemo(() => thinking && items.some(isThought), [thinking, items]);
   // A call in the run the reader opened keeps the run open when it folds (`members`); a choice inside
   // the run pins it (`pin`).

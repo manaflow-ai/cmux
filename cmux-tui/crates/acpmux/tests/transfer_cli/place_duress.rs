@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::process::Command;
 use std::time::Instant;
 
-pub(super) fn git(dir: &Path, args: &[&str]) -> String {
+fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
         .args(args)
@@ -24,7 +24,7 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> String {
 
 /// The chat's folder: a clone of a local bare origin on branch `work`, with three uncommitted
 /// changes (one tracked edit, two untracked files).
-pub(super) fn repo(scratch: &Path, cwd: &Path) {
+fn repo(scratch: &Path, cwd: &Path) {
     let origin = scratch.join("origin.git");
     git(scratch, &["init", "--bare", origin.to_str().unwrap()]);
     git(scratch, &["clone", origin.to_str().unwrap(), cwd.to_str().unwrap()]);
@@ -42,9 +42,9 @@ pub(super) fn repo(scratch: &Path, cwd: &Path) {
     std::fs::write(cwd.join("new-b.txt"), "untracked b\n").unwrap();
 }
 
-pub(super) const GITHUB: &str = "https://github.com/duress/project.git";
+const GITHUB: &str = "https://github.com/duress/project.git";
 
-pub(super) fn dirty(cwd: &Path) -> Vec<String> {
+fn dirty(cwd: &Path) -> Vec<String> {
     git(cwd, &["status", "--porcelain"]).lines().map(str::to_owned).collect()
 }
 
@@ -84,23 +84,11 @@ os.execvp('bash', ['bash', '-c', cmd])
 /// The stand-in `cmux`: `vm new --wait` answers m-fake after `vm_delay` s; `move` by `mode`:
 /// `ok`, `delay:N` (N s, then the move), `netfail:N` (N s, then the error a dropped network
 /// gives); `cloud pause-machine` ok. Each call is a line of calls.log: [unix_ms, args].
-pub(super) fn fake_cmux(
-    dir: &Path,
-    arrive: &Path,
-    shim: &Path,
-    vm_delay: f64,
-    mode: &str,
-) -> PathBuf {
+fn fake_cmux(dir: &Path, arrive: &Path, shim: &Path, vm_delay: f64, mode: &str) -> PathBuf {
     let script = format!(
         r#"#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 args = sys.argv[1:]
-control = os.path.join(os.environ.get('ACPMUX_HOME', ''), 'duress-control.py')
-if args[:1] == ['--duress-owned']:
-    args = args[1:]
-elif os.path.isfile(control):
-    os.execv(sys.executable, [sys.executable, control, 'cmux', sys.executable,
-                            sys.argv[0], '--duress-owned'] + args)
 with open({log}, 'a') as f:
     f.write(json.dumps([int(time.time() * 1000), args]) + '\n')
 mode = {mode}
@@ -120,8 +108,6 @@ if args[:1] == ['move'] and args[2:4] == ['--to', 'vm:m-fake']:
     argv = [{bin}, '--json', 'session', 'move', args[1], '--machine', 'target', '--carry-changes']
     if mode != 'carry':
         argv += ['--cwd', {arrive}]
-    if os.path.isfile(control):
-        argv = [sys.executable, control, 'move-cli'] + argv
     done = subprocess.run(argv, capture_output=True, text=True, env=env)
     with open({log} + '.move', 'a') as f:
         f.write(json.dumps({{"rc": done.returncode, "out": done.stdout[-4000:], "err": done.stderr[-4000:]}}) + '\n')
@@ -149,7 +135,7 @@ sys.exit(2)
 
 /// The fake's calls, the daemon's `--json auth token` reads aside (`hosted_mcp.rs` asks for a
 /// token on its own schedule; it is not a step of the move).
-pub(super) fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
+fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
     std::fs::read_to_string(dir.join("calls.log"))
         .unwrap_or_default()
         .lines()
@@ -158,7 +144,7 @@ pub(super) fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
         .collect()
 }
 
-pub(super) fn verbs(dir: &Path) -> Vec<String> {
+fn verbs(dir: &Path) -> Vec<String> {
     calls(dir).into_iter().map(|(_, a)| a[..2.min(a.len())].join(" ")).collect()
 }
 
@@ -166,14 +152,60 @@ fn move_log(dir: &Path) -> String {
     std::fs::read_to_string(dir.join("calls.log.move")).unwrap_or_default()
 }
 
+/// The daemon's pid and every descendant's (the agent, a running `cmux` step).
+fn tree(root: u32) -> Vec<u32> {
+    let mut parent = BTreeMap::new();
+    for entry in std::fs::read_dir("/proc").unwrap().flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
+        let Some(after) = stat.rfind(')').map(|i| &stat[i + 2..]) else { continue };
+        if let Some(ppid) = after.split(' ').nth(1).and_then(|p| p.parse::<u32>().ok()) {
+            parent.insert(pid, ppid);
+        }
+    }
+    let mut out = vec![root];
+    let mut i = 0;
+    while i < out.len() {
+        let p = out[i];
+        out.extend(parent.iter().filter(|(_, pp)| **pp == p).map(|(c, _)| *c));
+        i += 1;
+    }
+    out
+}
+
+/// `sig` to each of `pids` (a [`tree`] snapshot). A descendant that exited between the snapshot
+/// and the signal (the `cmux vm new` step ending, a short helper the agent ran) is gone, not a
+/// failure: `kill -STOP` of the whole list exited 1 for that one pid and failed the test
+/// (`place_duress.rs:182`, jobs 140712197510 and the `_carrying_changes` runs, 2026-11-27),
+/// though every live process was stopped. The daemon itself, `pids[0]`, must take it.
+fn signal(pids: &[u32], sig: &str) {
+    let number = match sig {
+        "STOP" => libc::SIGSTOP,
+        "CONT" => libc::SIGCONT,
+        "KILL" => libc::SIGKILL,
+        other => panic!("no signal {other}"),
+    };
+    for (i, pid) in pids.iter().enumerate() {
+        let pid = libc::pid_t::try_from(*pid).expect("a pid");
+        // SAFETY: kill(2) with a pid from /proc and a valid signal number reads no memory.
+        if unsafe { libc::kill(pid, number) } == 0 {
+            continue;
+        }
+        let error = std::io::Error::last_os_error();
+        let gone = error.raw_os_error() == Some(libc::ESRCH);
+        assert!(gone && (i > 0 || sig == "KILL"), "kill -{sig} {pid} of {pids:?}: {error}");
+    }
+}
+
 /// The source machine dies: its daemon and everything under it, SIGKILL; then it starts again
 /// on the same home (the machine back, the app relaunched).
-pub(super) async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
-    let pids = super::place_process_control::signal(&d.home, "KILL");
+async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
+    let pids = tree(d.child.id());
+    signal(&pids, "KILL");
     let _ = d.child.wait();
     tokio::time::sleep(Duration::from_millis(500)).await;
     let path = format!("{}:{}", d.home.join("bin").display(), daemon_env::bare_path(&[]));
-    let mut command = super::place_process_control::command(&d.home);
+    let mut command = daemon_env::command(&d.home, daemon_env::Agents::StandIn, &[]);
     command
         .env("PATH", path)
         .args(["daemon", "run", "--log", "warn"])
@@ -195,7 +227,7 @@ pub(super) async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Ve
 }
 
 /// The chat's records by dir/kind, the move lines aside.
-pub(super) async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
+async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for e in super::session_move_live::events(rpc, id).await {
         if e["kind"] == "moved" {
@@ -208,11 +240,11 @@ pub(super) async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
     out
 }
 
-pub(super) fn total(t: &BTreeMap<String, usize>) -> usize {
+fn total(t: &BTreeMap<String, usize>) -> usize {
     t.values().sum()
 }
 
-pub(super) async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
+async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
     super::session_move_live::events(rpc, id)
         .await
         .into_iter()
@@ -221,7 +253,7 @@ pub(super) async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
         .collect()
 }
 
-pub(super) async fn wait_closed(rpc: &mut Rpc, id: &str, limit: Duration) -> Option<Value> {
+async fn wait_closed(rpc: &mut Rpc, id: &str, limit: Duration) -> Option<Value> {
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         let info = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
@@ -348,10 +380,11 @@ async fn sleep_case(n: &str, tag: &str, mode: &str) {
     }
     report(n, "vm_new_started_after_ms", asked.elapsed().as_millis());
 
-    let pids = super::place_process_control::signal(&rig.source.home, "STOP");
+    let pids = tree(rig.source.child.id());
     report(n, "stopped_pids", pids.len());
+    signal(&pids, "STOP");
     tokio::time::sleep(Duration::from_secs(20)).await;
-    super::place_process_control::signal(&rig.source.home, "RUN");
+    signal(&pids, "CONT");
     tokio::time::sleep(Duration::from_secs(1)).await;
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
     report(n, "state_after_wake", &got["state"]);
@@ -477,11 +510,11 @@ async fn duress_b_offline_during_the_move() {
     assert_ne!(info["status"], "closed");
     assert_eq!(dirty_after, dirty_before);
     // A failed move leaves the mode as it was, and its Undo pins nothing.
-    assert_eq!(got["mode"]["mode"], "machine", "{got}");
+    assert_eq!(got["mode"]["mode"], "auto", "{got}");
     assert_eq!(undo["chats"][0]["state"], "refused", "{undo}");
     assert_eq!(undo["chats"][0]["reason"], "this chat has no move to undo", "{undo}");
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
-    assert_eq!(got["mode"]["mode"], "machine", "after undo: {got}");
+    assert_eq!(got["mode"]["mode"], "auto", "after undo: {got}");
 }
 
 /// (b, death) The source dies 2 s into the move (power off, the app killed) and comes back.
@@ -546,7 +579,7 @@ async fn duress_b_source_dies_during_the_move() {
         let failed: Vec<_> = lines.iter().filter(|l| l["failed"] == json!(true)).collect();
         assert_eq!(failed.len(), 1, "{lines:?}");
         assert!(verbs(rig.scratch.path()).iter().any(|v| v == "cloud pause-machine"));
-        assert_eq!(got["mode"]["mode"], "machine", "{got}");
+        assert_eq!(got["mode"]["mode"], "auto", "{got}");
     }
 }
 
@@ -574,17 +607,7 @@ async fn duress_b_source_dies_while_the_move_waits_for_the_turn() {
     while !verbs(rig.scratch.path()).iter().any(|v| v == "vm new") && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    // Killed only once the move is waiting for the turn with its machine made (its kept stage is
-    // `waiting`): a fixed 2 s after `vm new` began left it still `starting` on a loaded runner
-    // (session move tests run 48729612717), which tests a different death.
-    let kept = rig.source.home.join("place-moves").join(format!("{id}.json"));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !std::fs::read_to_string(&kept).is_ok_and(|t| t.contains("\"stage\":\"waiting\""))
-        && Instant::now() < deadline
-    {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    report(n, "kept_stage_at_kill", std::fs::read_to_string(&kept).unwrap_or_default());
+    tokio::time::sleep(Duration::from_secs(2)).await;
     drop(src);
     let vars: Vec<(String, String)> =
         rig.source_vars().iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();

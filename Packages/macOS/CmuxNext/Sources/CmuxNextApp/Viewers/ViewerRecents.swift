@@ -23,10 +23,8 @@ final class ViewerRecents {
         case markdown
         /// Any file the file viewer opened.
         case file
-        /// Folders the Files surface opened.
-        case folder
 
-        var isFolder: Bool { self == .diff || self == .folder }
+        var isFolder: Bool { self == .diff }
     }
 
     struct Entry: Codable, Equatable, Sendable {
@@ -56,9 +54,6 @@ final class ViewerRecents {
 
     /// Paths of `kind`, newest first.
     func paths(_ kind: Kind) -> [String] { (entries[kind] ?? []).map(\.path) }
-
-    /// Full entries of `kind`, newest first.
-    func recentEntries(_ kind: Kind) -> [Entry] { entries[kind] ?? [] }
 
     /// What the picker lists as recent for `kinds`, newest first: folder
     /// paths end in `/`.

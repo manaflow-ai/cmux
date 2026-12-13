@@ -28,7 +28,6 @@ import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import { planName } from "../harnesses";
 import { SETTINGS_SENTENCES, type HarnessesRun, type ProviderAccount, type AccountCacheMiss } from "../ops";
-import { defaultAccountLabel, resolveAccountLabel, useAccountLabels } from "../../shared/accountLabels";
 import { userMessage } from "../../shared/userMessage";
 import { t } from "../strings";
 import type { SettingsSignIn } from "./useSettingsSignIn";
@@ -115,15 +114,8 @@ const AccountRow = memo(function AccountRow({
 }) {
   const nameId = useId();
   const switchId = useId();
-  const accountLabels = useAccountLabels();
   const [renaming, setRenaming] = useState<string | null>(null);
   const folder = accountFolderText(account, shared);
-  const defaultLabel = defaultAccountLabel(account.id, account.name, account.email);
-  const displayName = resolveAccountLabel(account.id, defaultLabel, accountLabels);
-  const authSummary =
-    account.email && account.email.toLowerCase() === displayName.toLowerCase()
-      ? accountAuthText({ ...account, email: null })
-      : accountAuthText(account);
   // acpmux keeps no file for the Claude Code login, so it has no name of its own to change.
   const renamable = account.id !== "claude-login";
   const rename = () => {
@@ -135,11 +127,16 @@ const AccountRow = memo(function AccountRow({
     <div className="harness-account" data-account={account.id}>
       <div className="harness-account-copy">
         <div className="harness-account-name" id={nameId}>
-          {displayName}
+          {account.name}
           {account.builtin && <span className="accounts-badge">{t("settingsWindow.harnesses.accounts.cliLogin")}</span>}
+          {account.default && (
+            <span className="accounts-badge" data-account-default="">
+              {t("settingsWindow.harnesses.accounts.default")}
+            </span>
+          )}
         </div>
         <div className="row-help" data-account-auth={account.signedIn ? "signedIn" : "signedOut"}>
-          {authSummary}
+          {accountAuthText(account)}
         </div>
         {folder && (
           <div className="row-help selectable" data-account-folder="">
@@ -177,6 +174,18 @@ const AccountRow = memo(function AccountRow({
         )}
         <div className="accounts-buttons">
           <BusyControls>
+            {/* A disabled account is no default: new chats would keep running on an account turned off. */}
+            {!account.default && account.enabled && (
+              <Button
+                type="button"
+                className="button"
+                data-account-action="default"
+                aria-describedby={nameId}
+                onClick={() => run({ action: "accountDefault", account: account.id })}
+              >
+                {t("settingsWindow.harnesses.accounts.makeDefault")}
+              </Button>
+            )}
             {renamable && renaming === null && (
               <Button
                 type="button"

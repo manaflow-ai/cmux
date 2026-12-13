@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "sign-live-code-variant",
-  "step": "Initialize cmux-next notices submodule",
-  "plumbing": true
-}

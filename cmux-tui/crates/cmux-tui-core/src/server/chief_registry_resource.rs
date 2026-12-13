@@ -186,14 +186,19 @@ fn answer_locked(
         let caller = caller(mux, client, store)?;
         match operation {
             Op::ChiefProfileList => {
-                let records = store.list().map_err(|e| internal(operation, &e))?;
+                let chiefs: Vec<Value> = store
+                    .list()
+                    .map_err(|e| internal(operation, &e))?
+                    .iter()
+                    .map(chief_registry::wire)
+                    .collect();
                 let deleted = store.deleted().map_err(|e| internal(operation, &e))?;
-                Ok(crate::chief_policy::list_response(&records, deleted))
+                Ok(json!({"chiefs": chiefs, "deleted": deleted}))
             }
             Op::ChiefProfileGet => {
                 let chief = chief_field(fields);
                 match store.get(chief).map_err(|e| internal(operation, &e))? {
-                    Some(record) => Ok(crate::chief_policy::get_response(&record)),
+                    Some(record) => Ok(chief_registry::wire(&record)),
                     None => Err(refused(operation, &Refusal::NotFound)),
                 }
             }
@@ -333,7 +338,6 @@ fn mutate(
     write: RegistryWrite<'_>,
 ) -> Result<Value, ResourceError> {
     let RegistryWrite { operation, fields, key, adoptee } = write;
-    crate::chief_policy::check_write_allowed(operation)?;
     // Owner only, from a terminal, before anything else is checked: no page
     // (a WebSocket or the host's page relay, with or without a page id), no
     // Chief, no paired or remote device (caller() refuses those).
@@ -456,7 +460,6 @@ fn mutate(
         Caller::Chief(me) if manages => super::chief_manage::actor(me),
         _ => audit_actor(mux, client, caller, request_actor, agent_claim),
     };
-    crate::chief_policy::sanitize_update_tools(operation, &mut profile, before.as_ref());
     let body = json!({"operation": operation.wire_name(), "fields": Value::Object(fields.clone())});
     let outcome = store
         .mutate(&actor, &key, operation.wire_name(), &body, |tx| match operation {
@@ -538,10 +541,8 @@ fn mutate(
                 PENDING_BRAIN.with(|slot| *slot.borrow_mut() = Some(pending));
             }
             let (_, generation) = mux.registry_identity();
-            Ok(
-                json!({"value": crate::chief_policy::get_response(&record), "generation": generation,
-                      "revision": record.rev.to_string(), "replayed": replayed}),
-            )
+            Ok(json!({"value": chief_registry::wire(&record), "generation": generation,
+                      "revision": record.rev.to_string(), "replayed": replayed}))
         }
         Err(Refusal::KeyConflict(committed)) => {
             Err(ResourceError::idempotency_conflict(&key, &committed))

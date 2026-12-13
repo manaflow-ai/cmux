@@ -3,7 +3,6 @@
 verdict on a throwaway repository (git only; no cargo, bun or network)."""
 from __future__ import annotations
 
-import os
 import importlib.util
 import json
 import subprocess
@@ -20,20 +19,11 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 
 def load(name: str, rel: str):
-    # By name, never by path: one module object per file, whichever test loads it first
-    # (tests/test_script_module_loads.py).
-    script = os.fspath(ROOT / rel)
-    sys.path.insert(0, os.path.dirname(script))
-    name = os.path.basename(script)[:-3]
-    if "-" not in name:
-        return importlib.import_module(name)
-    canon = name.replace("-", "_")  # a hyphenated script has no import name: one canonical one
-    if canon not in sys.modules:
-        spec = importlib.util.spec_from_file_location(canon, script)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[canon] = module
-        spec.loader.exec_module(module)
-    return sys.modules[canon]
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 w = load("warm_verdict_worker", "scripts/ci/warm-verdict-worker.py")

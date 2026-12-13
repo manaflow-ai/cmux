@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Bundle the cmux-tui client",
-  "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
-}

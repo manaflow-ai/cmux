@@ -52,9 +52,9 @@ extension DaemonConnection {
     }
 
     @discardableResult
-    public func moveTabGroupToSplit(_ group: TabGroupID, pane: PaneID, edge: PaneEdge, ratio: Double? = nil, sizing: SplitSizingPolicy? = nil,
+    public func moveTabGroupToSplit(_ group: TabGroupID, pane: PaneID, edge: PaneEdge, ratio: Double? = nil,
                                     transaction: ClientTransactionID? = nil) async throws -> TabGroupResult {
-        try await ExtraWire.sendNew(MoveTabGroupToSplitRequest(group: group, pane: pane, edge: edge, ratio: ratio, transaction: transaction), sizing: sizing, on: self)
+        try await requestNew(MoveTabGroupToSplitRequest(group: group, pane: pane, edge: edge, ratio: ratio, transaction: transaction))
     }
 
     @discardableResult
@@ -80,9 +80,9 @@ extension DaemonConnection {
     /// `transaction` is accepted for source compatibility and not sent.
     /// `endTerminals` requires `batch-close-v1`.
     @discardableResult
-    public func closeTabGroup(_ group: TabGroupID, endTerminals: Bool = false, closeSizing: CloseSizingPolicy? = nil,
+    public func closeTabGroup(_ group: TabGroupID, endTerminals: Bool = false,
                               transaction: ClientTransactionID? = nil) async throws -> TabGroupResult {
-        try await ExtraWire.sendNew(CloseTabGroupRequest(group: group, endTerminals: endTerminals), closeSizing: closeSizing, on: self)
+        try await requestNew(CloseTabGroupRequest(group: group, endTerminals: endTerminals))
     }
 
     // Saved groups

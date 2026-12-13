@@ -3,7 +3,6 @@
 // not navigate the page), and an image shows its alt text (a preview fetches nothing).
 import { lexer, type Token, type Tokens } from "marked";
 import { Fragment, useMemo, type ReactNode } from "react";
-import { TaskCheckMark } from "../ui/TaskCheckbox";
 
 function inline(tokens: readonly Token[] | undefined): ReactNode {
   return (tokens ?? []).map((token, index) => <Fragment key={index}>{inlineToken(token)}</Fragment>);
@@ -67,7 +66,7 @@ function block(token: Token, index: number): ReactNode {
       const list = token as Tokens.List;
       const items = list.items.map((item, at) => (
         <li key={at} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
-          {item.task ? <TaskCheckMark checked={Boolean(item.checked)} className="md-task" /> : null}
+          {item.task ? <span className="md-task" aria-hidden="true" /> : null}
           {blocks(item.tokens.filter((child) => child.type !== "checkbox"))}
         </li>
       ));

@@ -7,7 +7,7 @@ public nonisolated enum HomeChiefProfileTab: String, CaseIterable, Sendable {
     @MainActor var title: String {
         switch self {
         case .details: HomeEngineStrings.tabDetails
-        case .settings: HomeEngineStrings.tabControls
+        case .settings: HomeEngineStrings.tabSettings
         case .computer: HomeEngineStrings.tabComputer
         }
     }

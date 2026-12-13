@@ -20,8 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComposerAttachment } from "./attachments";
 import type { SendGesture } from "./heldPrompt";
-import { attachedImages, queuedInlineParts } from "./direct";
-import { inlinePlainText, inlinePrompt } from "./inlinePrompt";
+import { attachedImages } from "./direct";
 import type { QueueEdit, QueuedPrompt } from "./model";
 import type { StartingSend } from "./startingSends";
 
@@ -87,14 +86,12 @@ export function heldQueueRows(
     .filter((entry) => sentIn(entry, chat, cwd))
     .map((entry) => {
       const images = attachedImages(entry.attachments);
-      const inlineParts = queuedInlineParts(entry.attachments, inlinePrompt(entry.text, entry.attachments)?.parts);
       return {
         id: entry.id,
-        prompt: inlinePlainText(entry.text, entry.attachments),
+        prompt: entry.text,
         held: true,
         ...(entry.waking ? { waking: true as const } : {}),
         ...(images.length ? { images } : {}),
-        ...(inlineParts?.length ? { inlineParts } : {}),
       };
     });
 }

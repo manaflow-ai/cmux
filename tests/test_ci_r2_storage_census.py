@@ -92,44 +92,5 @@ class Listing(unittest.TestCase):
                          ["cmux-binaries", "cmux-cef"])
 
 
-    def test_a_page_that_breaks_off_is_read_again(self):
-        # 2026-11-30 run 46370356259: one IncompleteRead mid-walk failed Census (binaries).
-        import http.client
-        attempts = []
-        waits = []
-
-        def lister(endpoint, bucket, token):
-            attempts.append(token)
-            if len(attempts) < 3:
-                raise http.client.IncompleteRead(b"partial", 3174)
-            return "page"
-
-        page = census.census.fetch_page(lister, "https://r2.example", "bin", "t1", sleep=waits.append)
-        self.assertEqual(page, "page")
-        self.assertEqual(attempts, ["t1", "t1", "t1"])
-        self.assertEqual(waits, [2.0, 4.0])
-
-    def test_page_retries_end_and_refusals_are_not_retried(self):
-        import http.client
-        attempts = []
-
-        def broken(endpoint, bucket, token):
-            attempts.append(token)
-            raise http.client.IncompleteRead(b"", 1)
-
-        with self.assertRaises(http.client.IncompleteRead):
-            census.census.fetch_page(broken, "https://r2.example", "bin", None, sleep=lambda s: None)
-        self.assertEqual(len(attempts), census.census.PAGE_ATTEMPTS)
-
-        refused_calls = []
-
-        def refused(endpoint, bucket, token):
-            refused_calls.append(token)
-            raise urllib.error.HTTPError("https://r2.example/", 403, "denied", {}, None)
-
-        with self.assertRaises(urllib.error.HTTPError):
-            census.census.fetch_page(refused, "https://r2.example", "bin", None, sleep=lambda s: None)
-        self.assertEqual(len(refused_calls), 1)
-
 if __name__ == "__main__":
     unittest.main()

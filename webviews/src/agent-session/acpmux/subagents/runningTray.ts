@@ -223,7 +223,7 @@ const hasStarted = (agent: Subagent) =>
 
 /// The most subagents a start line names; the rest it counts ("+8 more"), and the count's hover card
 /// lists them. Leo, 2026-11-22, on start lines of six to twelve chips, each cut to an empty pill or a
-/// letter: "Entire thing blanked and shifted".
+/// letter: "ENTIRE THING FUCKING BLANKED AND FUCKING SHIFTED".
 export const STARTED_LINE_NAMES = 3;
 
 /// What a turn's start line says, decided here so the line only draws it: the subagents it names

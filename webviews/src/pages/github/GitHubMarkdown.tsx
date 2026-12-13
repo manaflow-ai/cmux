@@ -8,7 +8,6 @@
 import type { Token, Tokens } from "marked";
 import { Fragment, useMemo, type ReactNode } from "react";
 import { bodyTokens, cachedDrawing } from "./bodyCache";
-import { TaskCheckMark } from "../../ui/TaskCheckbox";
 import { githubHTML } from "./githubHTML";
 import { Link, type Open } from "./githubLink";
 
@@ -93,7 +92,7 @@ function block(token: Token, index: number, open: Open): ReactNode {
       const list = token as Tokens.List;
       const items = list.items.map((item, at) => (
         <li key={at} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
-          {item.task ? <TaskCheckMark checked={Boolean(item.checked)} className="gh-md-task" /> : null}
+          {item.task ? <span className="gh-md-task" aria-hidden="true" /> : null}
           {blocks(
             item.tokens.filter((child) => child.type !== "checkbox"),
             open,

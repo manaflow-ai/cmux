@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-sign-notarize-nightly",
-  "step": "Select the SDK of the selected Xcode",
-  "plumbing": true
-}

@@ -17,10 +17,6 @@ if [[ "$1 $2" == "workflow run" ]]; then
   echo "token=${GH_TOKEN:-}" >> "$STUB/tokens"
   [[ ! -f "$STUB/refuse" ]]; exit
 fi
-if [[ "$1" == api && "$2" == repos/*/compare/* ]]; then
-  [[ -f "$STUB/compare-fails" ]] && { echo "HTTP 403: API rate limit exceeded" >&2; exit 1; }
-  if [[ -f "$STUB/off-branch" ]]; then echo diverged; else echo behind; fi; exit 0
-fi
 echo "unexpected gh $*" >&2; exit 2
 EOF2
 cat > "$TMP/pin.sh" <<'EOF2'
@@ -56,15 +52,6 @@ run_case never-ran
 [[ "$status" == 0 ]] && grep -q "^workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next$" < <(printf '%s\n' "$dispatched") \
   && grep -q "^workflow run cmux-tui-tree-request.yml" < <(printf '%s\n' "$dispatched") \
   || fail "no publisher after the request: one artifacts dispatch on feat-cmux-next"
-# A commit off feat-cmux-next (a proof build's merge commit, run 47108407086) never reaches the tree-request
-# workflow, whose refusal is a red run on the branch: only the branch's artifacts dispatch.
-run_case off-branch off-branch
-[[ "$status" == 0 && "$dispatched" == "workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next" ]] \
-  || fail "a commit off feat-cmux-next dispatches no tree-request, only the artifacts run"
-# An unanswered compare keeps the request (the workflow still checks the commit).
-run_case compare-fails compare-fails request-starts-run
-[[ "$status" == 0 && "$dispatched" == "workflow run cmux-tui-tree-request.yml --repo o/r --ref feat-cmux-next -f commit=$commit" ]] \
-  || fail "an unanswered compare still requests the tree"
 run_case refused refuse
 [[ "$status" == 1 ]] || fail "both dispatches refused: exit 1"
 # A spent GH_TOKEN falls over to the pool's spare and prints gh's real error, not a guess about permissions.

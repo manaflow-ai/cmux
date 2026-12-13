@@ -24,7 +24,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use super::{CommandPlan, Flags, UsageError, flags::missing_value, parse_bool};
+use super::{CommandPlan, Flags, UsageError, flags::missing_value};
 
 /// The filters one list command carries. Empty filters nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,8 +39,6 @@ pub(in crate::cli) struct ListFilter {
     pub ids: Vec<String>,
     /// `--tree`: each workspace with its panes, tabs and creator.
     pub tree: bool,
-    /// `--pinned`: whether the workspace is pinned in the sidebar.
-    pub pinned: Option<bool>,
 }
 
 /// The makers `--created-by` keeps.
@@ -87,7 +85,6 @@ impl ListFilter {
             && self.cwd.is_none()
             && self.created_by.is_none()
             && self.ids.is_empty()
-            && self.pinned.is_none()
             && !self.tree
     }
 
@@ -206,8 +203,6 @@ pub(super) fn take_workspace(flags: &mut Flags) -> Result<ListFilter, UsageError
             return Err(missing_value("id"));
         }
     }
-    filter.pinned =
-        value(flags, "pinned")?.map(|value| parse_bool("--pinned", &value)).transpose()?;
     filter.tree = flags.boolean("tree");
     Ok(filter)
 }

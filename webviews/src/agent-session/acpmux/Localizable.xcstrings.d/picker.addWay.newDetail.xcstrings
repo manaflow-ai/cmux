@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "اربط حسابًا منفصلًا في المتصفح"
+            "state" : "translated",
+            "value" : "حساب آخر، بتسجيل دخول خاص في {folder}"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Poveži zaseban račun u pregledniku"
+            "state" : "translated",
+            "value" : "Drugi račun, sa svojom prijavom u {folder}"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Forbind en separat konto i din browser"
+            "state" : "translated",
+            "value" : "En anden konto med sit eget login i {folder}"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ein separates Konto im Browser verbinden"
+            "state" : "translated",
+            "value" : "Ein weiteres Konto mit eigener Anmeldung in {folder}"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect a separate account in your browser"
+            "value" : "Another account, with its own login in {folder}"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Conecta una cuenta separada en tu navegador"
+            "state" : "translated",
+            "value" : "Otra cuenta, con su propio inicio de sesión en {folder}"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connecter un compte distinct dans votre navigateur"
+            "state" : "translated",
+            "value" : "Un autre compte, avec sa propre connexion dans {folder}"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Collega un account separato nel browser"
+            "state" : "translated",
+            "value" : "Un altro account, con il proprio accesso in {folder}"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ブラウザで別のアカウントを接続"
+            "state" : "translated",
+            "value" : "別のアカウント。サインイン情報は {folder} に保存"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ភ្ជាប់គណនីផ្សេងទៀតក្នុងកម្មវិធីរុករករបស់អ្នក"
+            "state" : "translated",
+            "value" : "គណនីមួយទៀត ដែលមានការចូលផ្ទាល់ខ្លួននៅក្នុង {folder}"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "브라우저에서 별도 계정 연결"
+            "state" : "translated",
+            "value" : "별도 계정, 로그인은 {folder}에 보관"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Koble til en egen konto i nettleseren"
+            "state" : "translated",
+            "value" : "En annen konto, med egen innlogging i {folder}"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Połącz osobne konto w przeglądarce"
+            "state" : "translated",
+            "value" : "Kolejne konto z własnym logowaniem w {folder}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Conecte uma conta separada no navegador"
+            "state" : "translated",
+            "value" : "Outra conta, com login próprio em {folder}"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Подключите отдельный аккаунт в браузере"
+            "state" : "translated",
+            "value" : "Другой аккаунт со своим входом в {folder}"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "เชื่อมต่อบัญชีแยกในเบราว์เซอร์ของคุณ"
+            "state" : "translated",
+            "value" : "บัญชีอื่นที่มีการลงชื่อเข้าใช้ของตัวเองใน {folder}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tarayıcınızda ayrı bir hesap bağlayın"
+            "state" : "translated",
+            "value" : "{folder} içinde kendi oturumu olan başka bir hesap"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Підключіть окремий обліковий запис у браузері"
+            "state" : "translated",
+            "value" : "Інший обліковий запис із власним входом у {folder}"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kết nối tài khoản riêng trong trình duyệt"
+            "state" : "translated",
+            "value" : "Một tài khoản khác, với phiên đăng nhập riêng trong {folder}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "在浏览器中连接独立账号"
+            "state" : "translated",
+            "value" : "另一个账户，登录保存在 {folder}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "在瀏覽器中連接獨立帳號"
+            "state" : "translated",
+            "value" : "另一個帳號，登入保存在 {folder}"
           }
         }
       }

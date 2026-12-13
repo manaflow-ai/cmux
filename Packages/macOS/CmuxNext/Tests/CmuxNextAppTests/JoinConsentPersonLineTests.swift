@@ -173,6 +173,24 @@ import CmuxNextServer
         #expect(daemon.methods.filter { $0 == "_acpmux/person_enroll" }.count == 2, "\(daemon.methods)")
     }
 
+    /// A Cloud chat's credential read (``AcpmuxEnvironment/connectionCredential(id:model:)``) on this app's
+    /// own daemon that does not take its proof enrolls that instance, as the consent line does. With a plain
+    /// open it read `.unavailable` on every start, and no retry passed ("Agent didn't start (The connection is
+    /// temporarily unavailable)").
+    @Test func aCloudCredentialReadEnrollsAnUnkeyedOwnDaemon() async throws {
+        let socket = Self.socketPath()
+        // The first line, the status read, one enroll (closed, no retry here) and the line after it.
+        let daemon = try FakeAcpmux(socket: socket, key: AcpmuxPersonKey.newKey(), connections: 4,
+                                    statusPid: getpid(), enrollCloses: true)
+        defer { daemon.stop() }
+        let environment = try Self.environment(socket)
+        await #expect(throws: (any Error).self) {
+            _ = try await environment.connectionCredential(id: "conn_probe", model: nil, enrollRetryDelays: [])
+        }
+        daemon.waitForConnections()
+        #expect(daemon.methods.filter { $0 == "_acpmux/person_enroll" }.count == 1, "\(daemon.methods)")
+    }
+
     private static func socketPath() -> String {
         "/tmp/jcl-\(UUID().uuidString.prefix(8))/acpmux.sock"
     }

@@ -108,8 +108,7 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
     };
   }
   if (state.accounts) mock.provider.accounts = structuredClone(state.accounts);
-  if (state.environments) mock.provider.cloudEnvironments.environments = structuredClone(state.environments);
-  if (state.legacyEnvironments) mock.provider.environments = structuredClone(state.legacyEnvironments);
+  if (state.environments) mock.provider.environments = structuredClone(state.environments);
   if (state.environmentsLate) mock.provider.environmentsLate = structuredClone(state.environmentsLate);
   if (state.sharedLinks) mock.provider.shares = structuredClone(state.sharedLinks);
   if (state.library) mock.provider.library = structuredClone(state.library);
@@ -157,7 +156,7 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
   if (state.backdropImages) {
     const images = state.backdropImages;
     const replaceImages = () => {
-      for (const img of document.querySelectorAll<HTMLImageElement>("img.backdrop-thumb, img.bg-shelf-img")) {
+      for (const img of document.querySelectorAll<HTMLImageElement>("img.backdrop-thumb")) {
         const src = img.getAttribute("src") ?? "";
         const id = src.startsWith("museum/")
           ? decodeURIComponent(src)

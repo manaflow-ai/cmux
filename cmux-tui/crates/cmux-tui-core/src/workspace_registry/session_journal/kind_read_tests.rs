@@ -166,7 +166,7 @@ pub(super) fn sealed_history(puts: usize) -> Vec<TestJournalRecord> {
 }
 
 /// Every record of the folded kinds in `(0, head]`, a page of 512 at a time.
-pub(super) fn read_agent_records(registry: &WorkspaceRegistry) -> Vec<SessionJournalRecord> {
+fn read_agent_records(registry: &WorkspaceRegistry) -> Vec<SessionJournalRecord> {
     let head = registry.session_journal_head().unwrap();
     let (mut cursor, mut records) = (0, Vec::new());
     while cursor < head {
@@ -270,11 +270,7 @@ pub(super) fn kept_reducer_records(registry: &WorkspaceRegistry) -> i64 {
     registry
         .connection
         .get()
-        .query_row(
-            "SELECT COALESCE(SUM(record_count), 0) FROM journal_segment_reducer_packs",
-            [],
-            |row| row.get(0),
-        )
+        .query_row("SELECT COUNT(*) FROM journal_segment_reducer_records", [], |row| row.get(0))
         .unwrap()
 }
 
@@ -298,13 +294,15 @@ fn reducer_record_backfill_fills_older_segments_and_resumes() {
     let with_agents = registry
         .connection
         .get()
-        .query_row("SELECT COUNT(*) FROM journal_segment_reducer_packs", [], |row| {
-            row.get::<_, i64>(0)
-        })
+        .query_row(
+            "SELECT COUNT(DISTINCT segment_id) FROM journal_segment_reducer_records",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
         .unwrap();
     let segments = registry.journal_segments().unwrap().len();
     assert!(segments as i64 > with_agents, "some segments hold no agent record");
-    registry.connection.get().execute("DELETE FROM journal_segment_reducer_packs", []).unwrap();
+    registry.connection.get().execute("DELETE FROM journal_segment_reducer_records", []).unwrap();
 
     // Without kept records the read decodes the segments, and still reads
     // every agent record.
@@ -334,7 +332,7 @@ fn reducer_record_backfill_starts_over_when_its_segment_is_gone() {
     let mut registry = WorkspaceRegistry::open(&root, "reducer-record-restart").unwrap();
     registry.append_journal_records_for_test(&sealed_history(3_000));
     registry.seal_journal_for_test("restart");
-    registry.connection.get().execute("DELETE FROM journal_segment_reducer_packs", []).unwrap();
+    registry.connection.get().execute("DELETE FROM journal_segment_reducer_records", []).unwrap();
     let first = run_reducer_record_backfill(&registry, usize::MAX);
     assert!(first > 0);
     // A cursor naming a segment id that no longer exists.
@@ -343,11 +341,11 @@ fn reducer_record_backfill_starts_over_when_its_segment_is_gone() {
         .get()
         .execute(
             "UPDATE meta SET value = json_set(value, '$.segment_id', 'segment_gone')
-             WHERE key = 'journal_segment_reducer_packs_backfill'",
+             WHERE key = 'journal_segment_reducer_records_backfill'",
             [],
         )
         .unwrap();
-    registry.connection.get().execute("DELETE FROM journal_segment_reducer_packs", []).unwrap();
+    registry.connection.get().execute("DELETE FROM journal_segment_reducer_records", []).unwrap();
     assert_eq!(run_reducer_record_backfill(&registry, usize::MAX), first);
     assert_eq!(kept_reducer_records(&registry), SEALED_AGENT_RECORDS as i64);
     drop(registry);
@@ -369,7 +367,7 @@ fn reducer_record_backfill_starts_over_after_an_older_builds_output_cleanup() {
     let mut registry = WorkspaceRegistry::open(&root, "reducer-record-downgrade").unwrap();
     registry.append_journal_records_for_test(&sealed_history(6_000));
     registry.seal_journal_for_test("downgrade");
-    registry.connection.get().execute("DELETE FROM journal_segment_reducer_packs", []).unwrap();
+    registry.connection.get().execute("DELETE FROM journal_segment_reducer_records", []).unwrap();
     assert!(run_reducer_record_backfill(&registry, usize::MAX) > 1);
     assert_eq!(kept_reducer_records(&registry), SEALED_AGENT_RECORDS as i64);
     let cursor_segment: String = registry
@@ -377,7 +375,7 @@ fn reducer_record_backfill_starts_over_after_an_older_builds_output_cleanup() {
         .get()
         .query_row(
             "SELECT json_extract(value, '$.segment_id') FROM meta
-             WHERE key = 'journal_segment_reducer_packs_backfill'",
+             WHERE key = 'journal_segment_reducer_records_backfill'",
             [],
             |row| row.get(0),
         )
@@ -386,7 +384,7 @@ fn reducer_record_backfill_starts_over_after_an_older_builds_output_cleanup() {
         .connection
         .get()
         .execute(
-            "DELETE FROM journal_segment_reducer_packs WHERE segment_id != ?1",
+            "DELETE FROM journal_segment_reducer_records WHERE segment_id != ?1",
             [&cursor_segment],
         )
         .unwrap();
@@ -428,7 +426,7 @@ fn reducer_record_backfill_does_not_trust_a_partly_filled_kind_map() {
     registry.seal_journal_for_test("partial_map");
     {
         let db = registry.connection.get();
-        db.execute("DELETE FROM journal_segment_reducer_packs", []).unwrap();
+        db.execute("DELETE FROM journal_segment_reducer_records", []).unwrap();
         db.execute("DELETE FROM journal_segment_kinds WHERE kind LIKE 'agent.%'", []).unwrap();
         db.execute(
             "INSERT INTO meta(key, value) VALUES('journal_segment_kinds_backfill', '0')
@@ -452,11 +450,11 @@ fn reducer_record_backfill_does_not_trust_a_partly_filled_kind_map() {
         let db = registry.connection.get();
         db.execute(
             "UPDATE meta SET value = json_remove(value, '$.kind_map')
-             WHERE key = 'journal_segment_reducer_packs_backfill'",
+             WHERE key = 'journal_segment_reducer_records_backfill'",
             [],
         )
         .unwrap();
-        db.execute("DELETE FROM journal_segment_reducer_packs", []).unwrap();
+        db.execute("DELETE FROM journal_segment_reducer_records", []).unwrap();
     }
     assert!(run_reducer_record_backfill(&registry, usize::MAX) > 0, "an older cursor starts over");
     assert_eq!(kept_reducer_records(&registry), SEALED_AGENT_RECORDS as i64);
@@ -534,7 +532,7 @@ fn an_output_cleanup_swap_drops_the_kept_reducer_records_and_the_backfill_rebuil
             .connection
             .get()
             .query_row(
-                "SELECT COUNT(*) FROM meta WHERE key = 'journal_segment_reducer_packs_backfill'",
+                "SELECT COUNT(*) FROM meta WHERE key = 'journal_segment_reducer_records_backfill'",
                 [],
                 |row| row.get(0),
             )

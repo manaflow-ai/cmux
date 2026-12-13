@@ -140,17 +140,16 @@ export const liveBuffer = (ctx: object): LiveBuffer => {
  * OwnerDO still handles the subscribe). `run.live.get` (`t` or `type`): one `run.live` (returns true).
  * Members only; a non-member's `run.live.get` gets an error.
  */
-export const liveSocketFrame = (ctx: object, ws: WebSocket, frame: { readonly t?: string; readonly type?: unknown }, conversation: string | undefined, member: boolean, maySend: () => boolean): boolean => {
+export const liveSocketFrame = (ctx: object, ws: WebSocket, frame: { readonly t?: string; readonly type?: unknown }, conversation: string | undefined, member: boolean): boolean => {
   const get = frame.t === "run.live.get" || (frame.t === undefined && frame.type === "run.live.get")
   if (frame.t !== "subscribe" && !get) return false
-  const send = (text: string, sensitive = true) => {
-    if (sensitive && !maySend()) return
+  const send = (text: string) => {
     try {
       ws.send(text)
     } catch {}
   }
   if (!conversation || !member) {
-    if (get) send(JSON.stringify({ t: "error", code: "auth.forbidden", message: "not a participant" }), false)
+    if (get) send(JSON.stringify({ t: "error", code: "auth.forbidden", message: "not a participant" }))
     return get
   }
   const snapshot = liveBuffer(ctx).snapshot(conversation)

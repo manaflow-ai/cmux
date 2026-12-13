@@ -10,7 +10,7 @@
 
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
-  "appearance.chromeStyle": "flat",
+  "appearance.chromeStyle": "default",
   "appearance.borders": "none",
 
   "appearance.sidebarSurface": "separate",

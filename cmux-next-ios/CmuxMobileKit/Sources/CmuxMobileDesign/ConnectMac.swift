@@ -87,13 +87,10 @@ public struct ConnectMacSteps: View {
     let approvals: [MacApproval]?
     /// Asks a Mac that refused this iPhone again, or redials one it can't reach (setup only).
     let askAgain: ((String) -> Void)?
-    /// The numbered steps. Off only for the App Review demo account on setup, whose demo Mac
-    /// is ready from the start: the page shows just that Mac's row ("MacBook Pro is ready").
-    let showsSteps: Bool
 
     public init(email: String?, onlineMac: String?, teamName: String? = nil,
                 noMacsForAccount: Bool = false, openAccount: (() -> Void)? = nil,
-                approvals: [MacApproval]? = nil, askAgain: ((String) -> Void)? = nil, showsSteps: Bool = true) {
+                approvals: [MacApproval]? = nil, askAgain: ((String) -> Void)? = nil) {
         self.email = email
         self.onlineMac = onlineMac
         self.teamName = teamName
@@ -101,39 +98,34 @@ public struct ConnectMacSteps: View {
         self.openAccount = openAccount
         self.approvals = approvals
         self.askAgain = askAgain
-        self.showsSteps = showsSteps
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if showsSteps {
-                if onlineMac == nil, noMacsForAccount {
-                    otherAccount
-                } else {
-                    step(1, signInText)
-                }
-                // A Mac with connections disabled has not registered with the account either.
-                step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
+            if onlineMac == nil, noMacsForAccount {
+                otherAccount
+            } else {
+                step(1, signInText)
             }
+            // A Mac with connections disabled has not registered with the account either.
+            step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
             if let approvals {
-                if showsSteps {
-                    step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this iPhone."))
-                }
+                step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this iPhone."))
                 approvalRows(approvals)
-                    .padding(.top, showsSteps ? 6 : 0)
+                    .padding(.top, 6)
             } else {
                 status
                     .padding(.top, 6)
             }
         }
-        .frame(maxWidth: 340, alignment: showsSteps ? .leading : .center)
+        .frame(maxWidth: 340, alignment: .leading)
     }
 
     /// One row per online Mac, or the wait for one.
     @ViewBuilder private func approvalRows(_ approvals: [MacApproval]) -> some View {
         if approvals.isEmpty {
             HStack(spacing: 10) {
-                CmuxSpinner(role: .connecting).controlSize(.small)
+                CmuxSpinner().controlSize(.small)
                 Text("Waiting for your Mac…")
             }
             .font(theme.type.rowSubtitle)
@@ -156,7 +148,7 @@ public struct ConnectMacSteps: View {
             Group {
                 switch approval.state {
                 case .connecting, .asking:
-                    CmuxSpinner(role: .connecting).controlSize(.small)
+                    CmuxSpinner().controlSize(.small)
                 case .refused:
                     Image(systemName: "xmark.circle.fill").foregroundStyle(theme.colors.danger.color)
                 case .unreachable, .signedOut, .failed:
@@ -279,7 +271,7 @@ public struct ConnectMacSteps: View {
                     Text("\(onlineMac) is online")
                 }
             } else {
-                CmuxSpinner(role: .connecting).controlSize(.small)
+                CmuxSpinner().controlSize(.small)
                 Text("Waiting for your Mac…")
             }
         }

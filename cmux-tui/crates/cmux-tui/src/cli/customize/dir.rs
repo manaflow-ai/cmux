@@ -400,7 +400,12 @@ fn clear_stale_builds(customize: &Customize) {
 
 #[cfg(unix)]
 fn alive(pid: i32) -> bool {
-    cmux_process::pid::alive(pid)
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only asks whether `pid` exists; nothing is sent.
+    let asked = unsafe { libc::kill(pid, 0) };
+    asked == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[cfg(not(unix))]

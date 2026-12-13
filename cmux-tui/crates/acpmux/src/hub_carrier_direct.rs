@@ -355,12 +355,11 @@ impl HubCarrier {
                 // handshake admits only the keys the hub names, as on the relay.
                 let Some(incoming) = carrier.direct.incoming() else {
                     // Not registered yet: no admitted keys to check a handshake against.
-                    tracing::info!("hub carrier direct: closed {from}: not registered yet");
                     continue;
                 };
                 let Ok(permit) = room.clone().try_acquire_owned() else {
                     tracing::warn!(
-                        "hub carrier direct: {MAX_INCOMING} connections open; closed {from}"
+                        "hub carrier direct: {MAX_INCOMING} connections open; closed one"
                     );
                     continue;
                 };
@@ -374,12 +373,7 @@ impl HubCarrier {
                     let mut name = format!("hub carrier direct from {from}");
                     if let Some(nonce) = super::punch::preamble_accepted(&tcp).await {
                         use super::punch::Claimed;
-                        let Some(claimed) = punches.direct.punch.claimed(nonce) else {
-                            tracing::info!(
-                                "hub carrier direct: closed {from}: its punch claim is not one of ours"
-                            );
-                            return;
-                        };
+                        let Some(claimed) = punches.direct.punch.claimed(nonce) else { return };
                         if tcp.write_all(&super::punch::claim_preamble(nonce)).await.is_err() {
                             return;
                         }

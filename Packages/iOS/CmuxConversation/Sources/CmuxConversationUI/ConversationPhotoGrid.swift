@@ -1,15 +1,13 @@
 #if canImport(UIKit)
-import CmuxConversationCore
 import CmuxConversationGeometry
 import Photos
 import UIKit
 
 /// The Photos sheet's grid at its keyboard detent, as Messages' picker draws
-/// it there: three columns of recent library photos and videos with hairline
-/// gutters (a video marked with its length); selected items lighten and show
-/// a blue count badge.
+/// it there: three columns of recent library photos with hairline gutters;
+/// selected photos lighten and show a blue count badge.
 @MainActor
-final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewDelegate, PHPhotoLibraryChangeObserver {
+final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
     /// The selection changed: picked asset identifiers in selection order.
     var onSelection: (([String]) -> Void)?
     private var assets: PHFetchResult<PHAsset>?
@@ -45,28 +43,17 @@ final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICol
     override func layoutSubviews() {
         super.layoutSubviews()
         grid.frame = bounds
-        // The columns (and the message) stay inside each side's safe area
-        // (an iPhone Duo's vertical system bar is on one side only; 0 on an
-        // iPhone in portrait); the card's background still spans the sheet.
-        let safe = ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right)
-        message.frame = bounds.inset(by: UIEdgeInsets(top: 0, left: 32 + safe.left, bottom: 0, right: 32 + safe.right))
+        message.frame = bounds.insetBy(dx: 32, dy: 0)
         if let layout = grid.collectionViewLayout as? UICollectionViewFlowLayout {
             // Messages: three square columns with a 5 px (1.67 pt at 3x) gutter
             // and no slack, so the outer columns run to the card's edges.
             let scale = window?.screen.scale ?? traitCollection.displayScale
             let gutter = round(1.67 * scale) / scale
-            let side = (bounds.width - safe.left - safe.right - 2 * gutter) / 3 - 0.001
+            let side = (bounds.width - 2 * gutter) / 3 - 0.001
             layout.minimumInteritemSpacing = gutter
             layout.minimumLineSpacing = gutter
-            let sectionInset = UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)
-            if layout.sectionInset != sectionInset { layout.sectionInset = sectionInset }
             layout.itemSize = CGSize(width: side, height: side)
         }
-    }
-
-    override func safeAreaInsetsDidChange() {
-        super.safeAreaInsetsDidChange()
-        setNeedsLayout()
     }
 
     private func load() {
@@ -77,30 +64,13 @@ final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICol
                     self.message.text = String(localized: "conversation.photos.denied", defaultValue: "Allow access to Photos in Settings to attach photos.", bundle: .module)
                     return
                 }
-                self.fetch()
-                // A photo or video saved while the drawer is up (or added to a limited selection)
-                // joins the grid, as in Messages.
-                if !self.observesLibrary {
-                    self.observesLibrary = true
-                    PHPhotoLibrary.shared().register(self)
-                }
+                let options = PHFetchOptions()
+                options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+                options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+                self.assets = PHAsset.fetchAssets(with: options)
+                self.grid.reloadData()
             }
         }
-    }
-
-    private var observesLibrary = false
-
-    private func fetch() {
-        let options = PHFetchOptions()
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        options.predicate = NSPredicate(format: "mediaType == %d || mediaType == %d",
-                                        PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
-        assets = PHAsset.fetchAssets(with: options)
-        grid.reloadData()
-    }
-
-    deinit {
-        PHPhotoLibrary.shared().unregisterChangeObserver(self)
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
@@ -118,7 +88,6 @@ final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICol
             cell.imageView.image = image
         }
         cell.setBadge(selection.firstIndex(of: asset.localIdentifier).map { $0 + 1 })
-        cell.setVideo(clock: asset.mediaType == .video ? ConversationVideoInfo.clock(ms: Int((asset.duration * 1000).rounded())) : nil)
         cell.accessibilityIdentifier = "conversation.photo.\(indexPath.item)"
         return cell
     }
@@ -159,21 +128,9 @@ final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICol
         for case let cell as Cell in grid.visibleCells { cell.setBadge(nil, animated: true) }
     }
 
-    /// The library changed (called off the main thread): the grid fetches again. Changes are rare
-    /// while the drawer is up (a screenshot, a saved video, a wider limited selection).
-    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
-        Task { @MainActor [weak self] in
-            guard let self, self.assets != nil else { return }
-            self.fetch()
-            self.refreshBadges()
-        }
-    }
-
     private final class Cell: UICollectionViewCell {
         let imageView = UIImageView()
         private let badge = UILabel()
-        /// A video's length at the bottom leading corner, as the photo picker marks one.
-        private let length = UILabel()
         var assetID: String?
 
         override init(frame: CGRect) {
@@ -190,24 +147,8 @@ final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICol
             badge.layer.borderColor = UIColor.white.cgColor
             badge.clipsToBounds = true
             contentView.addSubview(badge)
-            length.font = .systemFont(ofSize: 12, weight: .semibold)
-            length.textColor = .white
-            length.layer.shadowColor = UIColor.black.cgColor
-            length.layer.shadowOpacity = 0.6
-            length.layer.shadowRadius = 2
-            length.layer.shadowOffset = .zero
-            length.isHidden = true
-            contentView.addSubview(length)
             isAccessibilityElement = true
             accessibilityTraits = .button
-        }
-
-        /// Marks the cell as a video of length `clock` (nil: a photo).
-        func setVideo(clock: String?) {
-            length.text = clock
-            length.isHidden = clock == nil
-            accessibilityLabel = clock.map(ConversationVideoStrings.video(clock:))
-            setNeedsLayout()
         }
 
         @available(*, unavailable)
@@ -224,8 +165,6 @@ final class ConversationPhotoGridView: UIView, UICollectionViewDataSource, UICol
             // Messages: a 22 pt badge centered 15 pt in from the bottom-right corner.
             let b = contentView.bounds
             badge.frame = CGRect(x: b.width - 15 - 11, y: b.height - 15 - 11, width: 22, height: 22)
-            let size = length.sizeThatFits(b.size)
-            length.frame = CGRect(x: 6, y: b.height - 5 - size.height, width: min(size.width, b.width - 12), height: size.height)
         }
 
         func setBadge(_ number: Int?, animated: Bool = false) {

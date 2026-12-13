@@ -40,8 +40,6 @@ export const SITE_PERMISSION_KINDS = [
   "autoPictureInPicture",
   "thirdPartySignIn",
   "insecureContent",
-  "localNetwork",
-  "loopbackNetwork",
 ] as const;
 
 export type SitePermissionKind = (typeof SITE_PERMISSION_KINDS)[number];
@@ -81,7 +79,5 @@ export function permissionIcon(kind: SitePermissionKind, blocked: boolean): stri
   const crossed = blocked ? BLOCKED_ICONS[kind] : undefined;
   if (crossed) return crossed;
   if (kind === "insecureContent") return "security.insecure";
-  if (kind === "localNetwork") return "network";
-  if (kind === "loopbackNetwork") return "machine.local";
   return `site.permission.${kind.toLowerCase()}`;
 }

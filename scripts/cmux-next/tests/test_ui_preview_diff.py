@@ -89,14 +89,13 @@ class StaleModuleRetry(unittest.TestCase):
 
     def test_stale_module_restarts_vite_and_shoots_cold(self) -> None:
         shots, calls = self.shoot(True)
-        self.assertEqual(shots, {"pages.home": {"light": "light.pages.home.png", "dark": "dark.pages.home.png"}})
-        # Each appearance (light, dark) restarts the stale vite and shoots cold once.
-        self.assertEqual(calls, ["warm", "resident", "stop_shooter", "stop", "start", "warm", "cold"] * 2)
+        self.assertEqual(shots, {"pages.home": "pages.home.png"})
+        self.assertEqual(calls, ["warm", "resident", "stop_shooter", "stop", "start", "warm", "cold"])
 
     def test_other_errors_do_not_restart(self) -> None:
         err, calls = self.shoot(False)
-        self.assertIn("missed an appearance: light: boom; dark: boom", err)
-        self.assertEqual(calls, ["warm", "resident"] * 2)
+        self.assertIn("took no shot: boom", err)
+        self.assertEqual(calls, ["warm", "resident"])
 
 
 class ColdVite(StubGallery):
@@ -131,9 +130,8 @@ class ColdFirstShot(unittest.TestCase):
             g = ColdVite(Path(tmp))
             out = Path(tmp, "shots")
             shots = g.shoot(["agent-pane.access-offer"], out, {})
-            for appearance in ("light", "dark"):
-                self.assertEqual((out / shots["agent-pane.access-offer"][appearance]).read_bytes(), b"warm")
-            self.assertEqual(g.calls, ["warm", "resident"] * 2)
+            self.assertEqual((out / shots["agent-pane.access-offer"]).read_bytes(), b"warm")
+            self.assertEqual(g.calls, ["warm", "resident"])
             self.assertFalse(Path(tmp, ".shots.warm").exists(), "the warm-up frame is discarded")
 
     def test_a_warm_vite_shoots_once_and_a_restart_warms_again(self) -> None:
@@ -142,19 +140,18 @@ class ColdFirstShot(unittest.TestCase):
             g.shoot(["agent-pane.access-offer"], Path(tmp, "a"), {})
             g.calls.clear()
             g.shoot(["agent-pane.access-offer"], Path(tmp, "b"), {})
-            self.assertEqual(g.calls, ["resident"] * 2)
+            self.assertEqual(g.calls, ["resident"])
             g.stop()
             g.calls.clear()
             shots = g.shoot(["agent-pane.access-offer"], Path(tmp, "c"), {})
-            self.assertEqual(g.calls, ["warm", "resident"] * 2)
-            for appearance in ("light", "dark"):
-                self.assertEqual(Path(tmp, "c", shots["agent-pane.access-offer"][appearance]).read_bytes(), b"warm")
+            self.assertEqual(g.calls, ["warm", "resident"])
+            self.assertEqual(Path(tmp, "c", shots["agent-pane.access-offer"]).read_bytes(), b"warm")
 
     def test_absent_entries_are_not_warmed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             g = ColdVite(Path(tmp))
             g.shoot(["agent-pane.gone"], Path(tmp, "s"), {"agent-pane.gone": "a" * 40})
-            self.assertEqual(g.calls, ["resident"] * 2)
+            self.assertEqual(g.calls, ["resident"])
 
 
 class EveryScreen(unittest.TestCase):

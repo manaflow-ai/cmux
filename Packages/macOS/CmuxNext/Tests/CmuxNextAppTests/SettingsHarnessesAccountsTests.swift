@@ -93,18 +93,6 @@ import Testing
         return (harnesses, terminal, calls)
     }
 
-    /// The usage asks a refresh made, in a fixed order (the reads run side by side).
-    private static func usageAsks(_ calls: OSAllocatedUnfairLock<[Call]>) -> [[String: String]] {
-        calls.withLock { $0 }.filter { $0.method == "_acpmux/account/usage" }.map(\.params)
-            .sorted { ($0["id"] ?? "") + ($0["keptOnly"] ?? "") < ($1["id"] ?? "") + ($1["keptOnly"] ?? "") }
-    }
-
-    /// One kept-numbers ask and one fresh read for the signed-in Codex login and Antigravity's login.
-    private static let keptThenFresh: [[String: String]] = [
-        ["id": "antigravity-login"], ["id": "antigravity-login", "keptOnly": "true"],
-        ["id": "codex-login"], ["id": "codex-login", "keptOnly": "true"],
-    ]
-
     private func gesture() -> PageCallContext {
         PageCallContext(page: "cmux.settings", origin: "page", confirmed: false, opid: "op", userGesture: true, gestureEvent: 1)
     }
@@ -123,12 +111,12 @@ import Testing
         #expect(row["checkedAt"] == .number(1_700_000_000_000))
     }
 
-    /// Usage at rest (`_acpmux/account/usage`): asked twice per signed-in account and Antigravity's
-    /// login when the page refreshes (the kept numbers, then a fresh read), and passed under that
-    /// account; a signed-out one is not asked and shows none.
+    /// Usage at rest (`_acpmux/account/usage`): asked once per signed-in Codex account when the page
+    /// refreshes, and passed under that account; a signed-out one is not asked and shows none.
     @Test func refreshReadsEachSignedInCodexAccountsUsageAndPassesItInItsRow() async throws {
         let h = await make()
-        #expect(Self.usageAsks(h.calls) == Self.keptThenFresh)
+        let asked = h.calls.withLock { $0 }.filter { $0.method == "_acpmux/account/usage" }
+        #expect(asked.map { $0.params } == [["id": "codex-login"]])
         let accounts = try #require(h.harnesses.state["accounts"]?.arrayValue)
         let usage = try #require(accounts[0]["usage"])
         #expect(usage["plan"] == .string("pro"))
@@ -160,7 +148,8 @@ import Testing
         await h.harnesses.refresh()
         await gate.release()
         await first.value
-        #expect(Self.usageAsks(h.calls) == Self.keptThenFresh)
+        let asked = h.calls.withLock { $0 }.filter { $0.method == "_acpmux/account/usage" }
+        #expect(asked.map { $0.params } == [["id": "codex-login"]])
         let accounts = try #require(h.harnesses.state["accounts"]?.arrayValue)
         #expect(accounts[0]["usage"]?["plan"] == .string("pro"))
         #expect(h.harnesses.usageReading.isEmpty)

@@ -27,9 +27,7 @@ public nonisolated final class CloudHomeSource: HomeSource {
     /// Everything this source keeps, under one lock. Internal (not private)
     /// only so the `CloudHomeSource+*.swift` extensions reach it.
     let state = Mutex(CloudHomeState())
-    /// Cloud page and run events carry message arrays; keep a stalled subscriber
-    /// from retaining an unbounded amount of duplicated projection data.
-    static let eventBuffer = 128
+    static let eventBuffer = 1024
     /// Pages of 200 one inbox read follows at most (`allPages`).
     static let inboxPages = 50
     static let hydrationWidth = 4

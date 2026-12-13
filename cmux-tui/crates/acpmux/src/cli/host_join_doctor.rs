@@ -23,7 +23,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::cli::host_steps::StepState;
+use super::host_steps::StepState;
 
 /// The platform the join line comes from when the status names none: the
 /// join's own default hub.
@@ -921,32 +921,10 @@ pub fn mark_fixed(before: &[JoinStep], mut after: Vec<JoinStep>) -> Vec<JoinStep
     after
 }
 
-/// This machine's short name, as the checklist's verdict line names it.
-#[cfg(unix)]
-pub fn here_name() -> String {
-    crate::cli::hosts::short_name(&crate::hand::pair::hostname())
-}
-
-/// Joining is macOS and Linux only: no name to read.
-#[cfg(not(unix))]
-pub fn here_name() -> String {
-    "this machine".to_owned()
-}
-
 /// Runs the checklist here; with `fix`, the local repairs first. The exit
 /// code is 0 when every step is healthy, else 1.
-pub fn run_here(fix: bool, print: Print, out: &mut dyn std::io::Write) -> i32 {
-    let (name, checked) = here_steps(fix);
-    let (text, ok) = render(&name, "this machine", &checked, print);
-    let _ = out.write_all(text.as_bytes());
-    let _ = out.flush();
-    i32::from(!ok)
-}
-
-/// This machine's checklist (with `fix`, after the local repairs) and its name, for a caller that
-/// adds its own steps before rendering (`cmux device doctor`'s phone rows).
 #[cfg(unix)]
-pub fn here_steps(fix: bool) -> (String, Vec<JoinStep>) {
+pub fn run_here(fix: bool, print: Print, out: &mut dyn std::io::Write) -> i32 {
     let now = || {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -966,21 +944,26 @@ pub fn here_steps(fix: bool) -> (String, Vec<JoinStep>) {
     if fix && repair(&facts) {
         checked = mark_fixed(&checked, steps(&probe(), now()));
     }
-    let name = here_name();
-    if let Some(step) = crate::cli::host_sandbox::local_step(fix) {
+    let name = crate::cli::hosts::short_name(&crate::hand::pair::hostname());
+    if let Some(step) = super::host_sandbox::local_step(fix) {
         checked.push(step);
     }
-    if let Some(step) = crate::cli::host_agents::local_step(&name) {
+    if let Some(step) = super::host_agents::local_step(&name) {
         checked.push(step);
     }
-    (name, checked)
+    let (text, ok) = render(&name, "this machine", &checked, print);
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+    i32::from(!ok)
 }
 
 /// Joining is macOS and Linux only.
 #[cfg(not(unix))]
-pub fn here_steps(_fix: bool) -> (String, Vec<JoinStep>) {
+pub fn run_here(_fix: bool, print: Print, out: &mut dyn std::io::Write) -> i32 {
     let step = JoinStep::new("binary", StepState::Fail, "joining needs macOS or Linux");
-    (here_name(), vec![step])
+    let (text, _) = render("this machine", "this machine", &[step], print);
+    let _ = out.write_all(text.as_bytes());
+    1
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

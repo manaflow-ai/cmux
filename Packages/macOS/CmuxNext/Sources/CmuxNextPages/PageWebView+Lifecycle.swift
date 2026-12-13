@@ -11,17 +11,13 @@ extension PageWebView {
         endHeldCrashRetry(resetBackoff: true)
         _ = claimState.end()
         router.close()
-        webKitBridge?.uninstall()
+        bridge.uninstall()
         endChromium()
-        if let loadedWebView = webViewIfLoaded {
-            loadedWebView.configuration.userContentController.removeScriptMessageHandler(forName: PagePaintProbe.handlerName, contentWorld: .page)
-            PageAccessibilityPress.uninstall(from: loadedWebView)
-            resumeLoadWaiters()
-            loadedWebView.stopLoading()
-            WebViewRetirement.retire(loadedWebView)
-        } else {
-            resumeLoadWaiters()
-        }
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: PagePaintProbe.handlerName, contentWorld: .page)
+        PageAccessibilityPress.uninstall(from: webView)
+        resumeLoadWaiters()
+        webView.stopLoading()
+        WebViewRetirement.retire(webView)
         healthFeed?.pageClosed(self)
     }
 
@@ -69,14 +65,12 @@ extension PageWebView {
 
     // crash-allow: WebKit delegate signature uses nullable navigation handles.
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: any Error) {
-        navigationPending = webView.isLoading // a newer load that cancelled this one is still on its way
         resumeLoadWaiters()
         noteLoadFailed(error)
     }
 
     // crash-allow: WebKit delegate signature uses nullable navigation handles.
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {
-        navigationPending = webView.isLoading // a newer load that cancelled this one is still on its way
         resumeLoadWaiters()
         noteLoadFailed(error)
     }

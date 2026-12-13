@@ -1,6 +1,7 @@
 //! One Cloud API call with no daemon: the request line on stdin (credentials stay off argv), the
 //! answer line (`answer_line`, credentials scrubbed) on stdout; exit 0 for `ok`. The same
-//! `perform` the daemon's `cloud.*` ops run, for a headless check on a runner.
+//! `perform` the daemon's `cloud.*` ops run, for a headless check on a runner
+//! (scripts/cmux-next/cloud-chief-start-check.ts runs `machine.chief_start` through it).
 
 use std::io::{Read, Write};
 

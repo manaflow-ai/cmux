@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Embed channel provisioning profile",
-  "nightly_only": "embeds secret provisioning profile"
-}

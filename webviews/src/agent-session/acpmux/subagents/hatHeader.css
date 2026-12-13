@@ -301,14 +301,14 @@
   opacity: 0;
   /* Hidden, it takes no click: a quick click at the chip's end opens its output, never stops it. */
   pointer-events: none;
-  transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+  transition: var(--cmux-hover-reveal-out-transition);
 }
 .acpmux-hat-command:hover > .acpmux-hat-command__stop,
 .acpmux-hat-command:has([data-popup-open]) > .acpmux-hat-command__stop,
 .acpmux-hat-command__stop[data-state="failed"] {
   opacity: 1;
   pointer-events: auto;
-  transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
+  transition: var(--cmux-hover-reveal-in-transition);
 }
 .acpmux-hat-command__stop:hover {
   color: var(--agent-status-failure);

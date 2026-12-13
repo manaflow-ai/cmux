@@ -21,8 +21,7 @@ final class VoiceModeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_VOICE_MODE_DEMO"] = "1"
         app.launchEnvironment["CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT"] = Self.prompt
-        // Voice mode is hidden for v1 (UnfinishedFeature.voice): switch on.
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo, "-devswitch.features.voice", "on"]
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo]
         app.launch()
         return app
     }

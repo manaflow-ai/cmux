@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import type { PageClient } from "../../pages/shared/pageClient";
 import { FOCUS_CONTENT_COMMAND, nothingFocused } from "../../pages/shared/pageFocus";
 import { subscribePageStreams } from "../../pages/shared/pageStreams";
-import { stillCaretWhenIdle } from "./idleCaret";
 
 // The composer takes the keyboard inside the agent pane: it is focused when the pane opens
 // or becomes active (not by a click) with nothing else focused in it, and a printed key typed while focus sits
@@ -176,8 +175,6 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
     window.addEventListener(COMPOSER_READY_EVENT, claimIfIdle);
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onPress, true);
-    // The composer's caret stops blinking while nobody types (idleCaret.ts).
-    const stopCaret = stillCaretWhenIdle(document);
     let stopCommands: (() => void) | undefined;
     let ended = false;
     if (page)
@@ -193,7 +190,6 @@ export function useComposerKeyboard(focusComposer: () => boolean, page: PageClie
         .catch(() => undefined);
     return () => {
       ended = true;
-      stopCaret();
       stopCommands?.();
       cancelAnimationFrame(first);
       clearTimeout(settling);

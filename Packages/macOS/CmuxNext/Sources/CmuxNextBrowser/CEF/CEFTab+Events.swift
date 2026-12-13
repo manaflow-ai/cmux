@@ -35,7 +35,6 @@ extension CEFTab {
             (loadingStopped, chromiumLoading) = (!loading, loading)
             if !hasDocument { host.lifecycleTrace.record(id, "cef-loading \(loading)") } // the ready-for-keys signals (lead on STATUS 8457)
             if !loading {
-                zoomLoadEnded()
                 documentMayTakeKeys() // CEF reports this after every load end and error of the load
                 clearTitleBeforeCommit()
                 // A load that ends without OnLoadEnd (stopped, aborted) also leaves the page area to its document,
@@ -58,7 +57,6 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
-            zoomDocumentCommitted(committedURL)
             adoptedAddress = nil
             adoptedCommitCheck?.cancel()
             adoptedCommitCheck = nil
@@ -71,7 +69,7 @@ extension CEFTab {
             paintAsk = nil
             if !hasDocument { host.lifecycleTrace.record(id, "cef-commit real=\(PageBackground.isRealPage(committedURL)) painted=\(documentPainted)") }
             pageInfoDocumentCommitted(URL(string: url))
-            resetPageBackdrop(for: committedURL, clearsChrome: !PageBackground.isRealPage(committedURL))
+            resetPageBackdrop()
             // The document that just committed is the only one that can hear
             // `prefers-color-scheme`, and after a renderer restart it never did
             // (`rendererTerminated` forgets what the dead one was told). Costs
@@ -99,7 +97,6 @@ extension CEFTab {
             documentMayTakeKeys()
             guard let navigation else { return }
             machine.apply(.failed(navigation, error))
-            if !error.isBenignInterruption, !error.engineShowsPage { pageChromeSampling.clear(); if pageChromeARGB != nil { pageChromeARGB = nil } }
             if !error.isBenignInterruption, let failing = error.failingURL, PageBackground.isRealPage(failing) {
                 // The failed address is the tab's document now (Chrome's
                 // omnibox shows it), even when Chromium sends no address
@@ -117,13 +114,7 @@ extension CEFTab {
                 if error.engineShowsPage { reachedFirstRealPage() }
             }
         case .address(_, let url):
-            let next = URL(string: url)
-            let changed = next != state.url
-            machine.apply(.urlChanged(next))
-            // Chromium reports an address only at a commit: a tab adopted after its first load start never
-            // heard that commit, and its zoom waits for one.
-            if !zoomSync.committed { zoomDocumentCommitted(next) }
-            if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop(); PageChromeSamplingState.schedule(for: self, delay: .milliseconds(180)) }
+            machine.apply(.urlChanged(URL(string: url)))
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }
@@ -146,10 +137,7 @@ extension CEFTab {
             findRequests.result(count: count, active: active, isFinal: isFinal)
         case .closeRequested:
             emit(.close)
-        case .navigationReroute(_, let url, _):
-            if let url = URL(string: url) {
-                if delegate != nil { emit(.rerouteStore(url)) } else { pendingRerouteURL = url }
-            }
+        case .navigationReroute(_, let url, _): if let url = URL(string: url) { emit(.rerouteStore(url)) }
         case .localFileHandoff(_, let url): if let url = URL(string: url) { emit(.openLocalFile(url)) }
         case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, tab: ObjectIdentifier(self), close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
         case .keyUnhandled(_, let keyCode, let shift):
@@ -347,26 +335,19 @@ extension CEFTab {
         // The fork anchors the popup at the top edge of the browser area
         // between x and x + width (DIPs, browser view coordinates), so it
         // hangs below the toolbar button.
-        let wasOpen = openExtensionPopup == id
         let ran = shim.extActionRun(browserID, id, anchor.minX.clampedInt32, max(anchor.width, 1).clampedInt32) == 1
-        let closedDuringRun = wasOpen && openExtensionPopup == nil
-        if ran, !closedDuringRun, extensionActions.first(where: { $0.id == id })?.hasPopup == true {
-            openExtensionPopup = id; runtime.extensionPopupDismissal.opened(self)
-        } else if !ran, wasOpen { openExtensionPopup = nil; runtime.extensionPopupDismissal.closed(self) }
+        if ran, extensionActions.first(where: { $0.id == id })?.hasPopup == true { openExtensionPopup = id }
     }
 
     public func hideExtensionPopups() {
-        guard let open = openExtensionPopup else { return }
-        // A tab whose browser is gone has no popup on screen: its state still ends, or the press monitor stays.
-        if let browserID, let shim = runtime.shim { shim.extActionHidePopup(browserID, open) }
+        guard let browserID, let shim = runtime.shim, let open = openExtensionPopup else { return }
+        shim.extActionHidePopup(browserID, open)
         openExtensionPopup = nil
-        runtime.extensionPopupDismissal.closed(self)
     }
 
     /// The fork reported that this window's action popup closed.
     func extensionPopupClosed() {
         openExtensionPopup = nil
-        runtime.extensionPopupDismissal.closed(self)
         refreshExtensionActions()
     }
 
@@ -380,16 +361,5 @@ extension CEFTab {
     func clearTitleBeforeCommit() {
         titleBeforeCommit = nil
         capturesTitleBeforeCommit = false
-    }
-
-    /// Holds a cross-store navigation reroute emitted before this page joined a daemon tab.
-    public func rememberPendingReroute(_ url: URL) {
-        pendingRerouteURL = url
-    }
-
-    /// Consumes a held cross-store navigation reroute once the tab is mounted in `TabContentCache`.
-    public func takePendingRerouteURL() -> URL? {
-        defer { pendingRerouteURL = nil }
-        return pendingRerouteURL
     }
 }

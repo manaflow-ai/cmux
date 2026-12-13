@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly-tag-permission-probe.yml",
-  "job": "probe",
-  "step": "Check out the probe target (host git mirror)",
-  "plumbing": true
-}

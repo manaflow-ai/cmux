@@ -15,7 +15,6 @@ fn ctx_of(session: &str) -> CallContext {
         call_id: None,
         origin: OriginKind::Local,
         tag: None,
-        scope: None,
     }
 }
 

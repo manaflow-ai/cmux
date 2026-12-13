@@ -30,9 +30,7 @@ import Testing
         }
     }
 
-    /// `secondWorkspace`: a workspace Beta (`k2`) beside Alpha, for the pickers that leave out the
-    /// focused pane's own workspace (Move Pane to Workspace…, ed5b210dd5d0).
-    static func fixture(secondWorkspace: Bool = false) async throws -> Fixture {
+    static func fixture() async throws -> Fixture {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.windows.ordersWindowsIn = false
@@ -49,13 +47,7 @@ import Testing
             ScreenSnapshot(id: 2, layout: .leaf(2), panes: [second]),
         ])
         workspace.screenGroups = [ScreenGroupSnapshot(id: "sg-front", name: "Front", screens: [1])]
-        var workspaces = [workspace]
-        if secondWorkspace {
-            workspaces.append(WorkspaceSnapshot(id: 2, key: "k2", name: "Beta", screens: [
-                ScreenSnapshot(id: 3, layout: .leaf(9), panes: [PaneSnapshot(id: 9, name: "Beta", tabs: [TabSnapshot(surface: 9)])]),
-            ]))
-        }
-        var tree = DaemonTree(registryID: "s-local", workspaces: workspaces, savedTabGroups: [
+        var tree = DaemonTree(registryID: "s-local", workspaces: [workspace], savedTabGroups: [
             SavedTabGroupSnapshot(id: "saved-api", name: "API", openGroup: "tg-api"),
             SavedTabGroupSnapshot(id: "saved-parked", name: "Parked"),
         ])
@@ -63,8 +55,7 @@ import Testing
             sessions: [SessionRecord(id: "s-local")],
             profiles: [ProfileSnapshot(id: .defaultProfile, name: "Default", index: 0), ProfileSnapshot(id: "work", name: "Work", index: 1)],
             groups: [WorkspaceGroupSnapshot(id: "g-team", name: "Team")],
-            workspaces: [PersonalWorkspace(sessionID: "s-local", workspaceKey: "k1", index: 0, group: "g-team")]
-                + (secondWorkspace ? [PersonalWorkspace(sessionID: "s-local", workspaceKey: "k2", index: 1, group: "g-team")] : []))
+            workspaces: [PersonalWorkspace(sessionID: "s-local", workspaceKey: "k1", index: 0, group: "g-team")])
         store.apply(snapshot: tree)
         services.windows.registry.provisional["picker-window"] = ["k1"]
         let controller = services.windows.makeController(for: WindowRegistry.Window(id: "picker-window"))
@@ -113,7 +104,7 @@ import Testing
     }
 
     @Test func everyRequiredTargetArgumentListsItsObjects() async throws {
-        let fixture = try await Self.fixture(secondWorkspace: true)
+        let fixture = try await Self.fixture()
         defer { fixture.close() }
         var empty: [String] = []
         for descriptor in ActionCatalog.all {

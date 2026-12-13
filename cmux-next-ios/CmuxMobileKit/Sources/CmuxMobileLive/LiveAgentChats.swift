@@ -36,11 +36,10 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         let reply: JSONValue
         do {
             reply = try await acpmux.request("_acpmux/sessions", .object(params), timeout: .seconds(20))
-        } catch where AcpmuxHub.isChannelFailure(error) {
-            // A link that dropped, or a credential the Mac app replaced: the channel comes back.
-            throw ConnectionInterrupted()
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
+            throw WorkspaceCreationError(error.message, isForPerson: true)
+        } catch where AcpmuxHub.isChannelFailure(error) {
+            throw ConnectionInterrupted()
         }
         return Self.chatPage(reply)
     }
@@ -152,7 +151,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             reply = try await acpmux.request("_acpmux/archive", .object(["sessionId": .string(chat.id), "archived": .bool(archived)]),
                                              timeout: .seconds(20))
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
+            throw WorkspaceCreationError(error.message, isForPerson: true)
         }
         // acpmux answers with the session's summary, tags included.
         if let now = Self.listing(reply) { return now }
@@ -170,7 +169,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         } catch let error as AcpmuxConnection.RPCError where error.reason == "remote.session_cancel_ownership" {
             throw AgentChatOwnedByMac(error.message)
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
+            throw WorkspaceCreationError(error.message, isForPerson: true)
         }
     }
 
@@ -241,7 +240,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         do {
             info = try await acpmux.request("_acpmux/info", .object(["sessionId": .string(session)]), timeout: .seconds(15))
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
+            throw WorkspaceCreationError(error.message, isForPerson: true)
         }
         if let peer = info["peer"]?.stringValue, !peer.isEmpty { throw Self.remoteChatFolder }
         guard let cwd = info["cwd"]?.stringValue, !cwd.isEmpty else {
@@ -254,7 +253,12 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     /// bounded, rather than refused at once.
     private func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
         guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
-        guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
+        guard let acpmux else {
+            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
+        }
+        if !acpmux.isReady, !(await acpmux.waitUntilReady(timeout: acpmux.readyGrace, clock: ContinuousClock())) {
+            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
+        }
         return acpmux
     }
 
@@ -269,7 +273,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     private func listedTab(_ id: String, workspace: String) async throws -> WorkspaceTab {
         let tree = try await sync.listNow()
         guard let tab = tree.workspaces.first(where: { $0.id == workspace })?.tabs.first(where: { $0.id == id })
-            ?? tree.workspaces.first(where: { $0.tabStubs.contains { $0.id == id } })?.tabs.first(where: { $0.id == id }) else {
+            ?? tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
             throw WorkspaceCreationError("The new tab didn't appear on the Mac")
         }
         return tab
@@ -308,7 +312,7 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
         } catch let error as AcpmuxConnection.RPCError where error.reason == "remote.adopt_refused" {
             return .refused
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
+            throw WorkspaceCreationError(error.message, isForPerson: true)
         }
         guard let chat = reply["sessionId"]?.stringValue, !chat.isEmpty else {
             throw WorkspaceCreationError("The Mac didn't open the chat")
@@ -317,13 +321,13 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
     }
 
     /// The Mac's adopt (`AgentPaneAdopt.reply` with `watch`), in the terminal's folder when known
-    /// (acpmux otherwise reads it from the harness's own record). No policy, as the Mac's own adopt:
-    /// the Mac's start level decides, never a phone-only asking floor (T45, Aziz:
-    /// "Everything should be allowed by default").
+    /// (acpmux otherwise reads it from the harness's own record), under the asking policy every
+    /// chat a phone starts has.
     nonisolated static func terminalChatParams(harness: String, session: String, cwd: String?) -> JSONValue {
         var params: [String: JSONValue] = [
             "mcpServers": .array([]),
             "_meta": .object(["acpmux": .object([
+                "policy": .string("ask"),
                 "adopt": .object(["harness": .string(harness), "agentSessionId": .string(session), "watch": .bool(true)]),
             ])]),
         ]

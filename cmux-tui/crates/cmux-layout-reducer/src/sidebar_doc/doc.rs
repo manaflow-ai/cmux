@@ -36,17 +36,9 @@ thread_local! {
 #[derive(Debug, Clone, Default)]
 pub struct Doc {
     pub revision: u64,
-    /// Display order: region, then order key, then id. Any number: a
-    /// section change moves one row into place (a binary search) and
-    /// reindexes the positions after it, never a sort of the whole list.
+    /// Display order: region, then order key, then id (at most
+    /// [`MAX_SECTIONS`], so a sort per section change is cheap).
     sections: Vec<Section>,
-    /// Section id -> its position in `sections`, so a lookup per item
-    /// (every check, view and projection asks an item's section) stays O(1)
-    /// however many sections there are (Austin, 2026-12-04: "there should be
-    /// no limit to my sidebar").
-    section_at: HashMap<SectionId, usize>,
-    /// Session -> the id of its machine section.
-    machine_sections: HashMap<String, SectionId>,
     items: HashMap<ItemId, Item>,
     lists: HashMap<ListKey, BTreeSet<ListEntry>>,
     /// Workspace `(session, workspace id)` -> the items that place it (one
@@ -57,22 +49,6 @@ pub struct Doc {
     placements: HashMap<RefKey, BTreeSet<ItemId>>,
     /// Items per section (top level and children).
     counts: HashMap<SectionId, usize>,
-    /// What row writes touched since [`Doc::take_touched`], while recording
-    /// ([`Doc::record_touched`]): the dirty set of an incremental view
-    /// ([`super::view_cache`]). Not part of the document (equality, wire).
-    touched: Option<Box<Touched>>,
-}
-
-/// The rows written since the last [`Doc::take_touched`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Touched {
-    /// Every item put or removed.
-    pub items: std::collections::HashSet<ItemId>,
-    /// The workspaces those items placed, before and after the write.
-    /// (session, workspace id).
-    pub refs: std::collections::HashSet<(String, String)>,
-    /// A section was put or removed.
-    pub sections: bool,
 }
 
 impl PartialEq for Doc {
@@ -139,11 +115,13 @@ impl<'de> Deserialize<'de> for Doc {
     }
 }
 
-fn section_cmp(a: &Section, b: &Section) -> std::cmp::Ordering {
-    a.region_rank()
-        .cmp(&b.region_rank())
-        .then_with(|| a.order.cmp(&b.order))
-        .then_with(|| a.id.cmp(&b.id))
+fn sort_sections(sections: &mut [Section]) {
+    sections.sort_by(|a, b| {
+        a.region_rank()
+            .cmp(&b.region_rank())
+            .then_with(|| a.order.cmp(&b.order))
+            .then_with(|| a.id.cmp(&b.id))
+    });
 }
 
 fn ref_key(reference: &WorkspaceRef) -> RefKey {
@@ -160,9 +138,8 @@ impl Doc {
     pub fn from_parts(revision: u64, mut sections: Vec<Section>, items: Vec<Item>) -> Doc {
         let mut seen = std::collections::HashSet::new();
         sections.retain(|section| seen.insert(section.id.clone()));
-        sections.sort_by(section_cmp);
+        sort_sections(&mut sections);
         let mut doc = Doc { revision, sections, ..Doc::default() };
-        doc.reindex_sections(0);
         for item in items {
             if !doc.items.contains_key(&item.id) {
                 doc.replace_item(item);
@@ -181,12 +158,7 @@ impl Doc {
     }
 
     pub fn section(&self, id: &str) -> Option<&Section> {
-        self.section_at.get(id).and_then(|&at| self.sections.get(at))
-    }
-
-    /// `id`'s position in display order.
-    fn section_position(&self, id: &str) -> Option<usize> {
-        self.section_at.get(id).copied()
+        self.sections.iter().find(|section| section.id == id)
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {
@@ -402,7 +374,7 @@ impl Doc {
     }
 
     pub fn machine_section(&self, session_id: &str) -> Option<&Section> {
-        self.machine_sections.get(session_id).and_then(|id| self.section(id))
+        self.sections.iter().find(|section| section.kind.machine() == Some(session_id))
     }
 
     /// The last row an item draws: the last row of its subtree for a
@@ -440,7 +412,7 @@ impl Doc {
     /// The last row drawn in the nearest section before `section` that has
     /// items.
     pub fn last_before_section(&self, section: &str) -> Option<&Item> {
-        let at = self.section_position(section)?;
+        let at = self.sections.iter().position(|candidate| candidate.id == section)?;
         self.sections[..at]
             .iter()
             .rev()
@@ -453,7 +425,11 @@ impl Doc {
     /// group sorts before its subtree, which is a longer path with the
     /// group's path as prefix).
     pub fn display_key(&self, item: &Item) -> (usize, Vec<ListEntry>) {
-        let section = self.section_position(&item.section).unwrap_or(usize::MAX);
+        let section = self
+            .sections
+            .iter()
+            .position(|section| section.id == item.section)
+            .unwrap_or(usize::MAX);
         let mut path: Vec<ListEntry> = self
             .ancestors(item)
             .into_iter()
@@ -531,27 +507,6 @@ impl Doc {
         }
     }
 
-    /// Start (or stop) recording what row writes touch; starting clears it.
-    pub fn record_touched(&mut self, on: bool) {
-        self.touched = on.then(Box::default);
-    }
-
-    /// What row writes touched since the last call (empty when not
-    /// recording); recording goes on.
-    pub fn take_touched(&mut self) -> Touched {
-        self.touched.as_mut().map(|touched| std::mem::take(&mut **touched)).unwrap_or_default()
-    }
-
-    fn touch(&mut self, id: &str, items: [Option<&Item>; 2]) {
-        let Some(touched) = self.touched.as_mut() else { return };
-        touched.items.insert(id.to_string());
-        for item in items.into_iter().flatten() {
-            if let Some(reference) = item.body.workspace() {
-                touched.refs.insert((reference.session_id.clone(), reference.workspace_id.clone()));
-            }
-        }
-    }
-
     /// Store `item` (insert or replace by id); returns the old row.
     pub(crate) fn replace_item(&mut self, item: Item) -> Option<Item> {
         let old = self.items.remove(&item.id);
@@ -559,9 +514,6 @@ impl Doc {
             self.unindex(old);
         }
         self.index(&item);
-        if self.touched.is_some() {
-            self.touch(&item.id.clone(), [old.as_ref(), Some(&item)]);
-        }
         self.items.insert(item.id.clone(), item);
         old
     }
@@ -569,64 +521,24 @@ impl Doc {
     pub(crate) fn remove_item(&mut self, id: &str) -> Option<Item> {
         let old = self.items.remove(id)?;
         self.unindex(&old);
-        self.touch(id, [Some(&old), None]);
         Some(old)
     }
 
     /// Store `section` (insert or replace by id); returns the old row.
     pub(crate) fn replace_section(&mut self, section: Section) -> Option<Section> {
-        if let Some(touched) = self.touched.as_mut() {
-            touched.sections = true;
-        }
-        let old = self.remove_section(&section.id);
-        let at = self.sections.partition_point(|existing| section_cmp(existing, &section).is_lt());
-        self.sections.insert(at, section);
-        self.reindex_sections(at);
+        let old = match self.sections.iter_mut().find(|existing| existing.id == section.id) {
+            Some(existing) => Some(std::mem::replace(existing, section)),
+            None => {
+                self.sections.push(section);
+                None
+            }
+        };
+        sort_sections(&mut self.sections);
         old
     }
 
     pub(crate) fn remove_section(&mut self, id: &str) -> Option<Section> {
-        if let Some(touched) = self.touched.as_mut() {
-            touched.sections = true;
-        }
-        let at = self.section_position(id)?;
-        let old = self.sections.remove(at);
-        self.section_at.remove(id);
-        self.reindex_sections(at);
-        if let Some(session) = old.kind.machine()
-            && self.machine_sections.get(session).is_some_and(|known| *known == old.id)
-        {
-            self.machine_sections.remove(session);
-            // Another section of the session (only in a document that fails
-            // the invariants) answers for it now.
-            if let Some(other) =
-                self.sections.iter().find(|section| section.kind.machine() == Some(session))
-            {
-                self.machine_sections.insert(session.to_string(), other.id.clone());
-            }
-        }
-        Some(old)
-    }
-
-    /// Refresh the section indexes from position `from` on (the rows before
-    /// it did not move).
-    fn reindex_sections(&mut self, from: usize) {
-        for (at, section) in self.sections.iter().enumerate().skip(from) {
-            self.section_at.insert(section.id.clone(), at);
-        }
-        for (at, section) in self.sections.iter().enumerate().skip(from) {
-            let Some(session) = section.kind.machine() else { continue };
-            // Of two machine sections for one session (only in a document
-            // that fails the invariants) the first in display order answers,
-            // as the linear lookup this index replaces did.
-            let first = self
-                .machine_sections
-                .get(session)
-                .and_then(|known| self.section_at.get(known))
-                .is_none_or(|&known_at| known_at >= at);
-            if first {
-                self.machine_sections.insert(session.to_string(), section.id.clone());
-            }
-        }
+        let at = self.sections.iter().position(|section| section.id == id)?;
+        Some(self.sections.remove(at))
     }
 }

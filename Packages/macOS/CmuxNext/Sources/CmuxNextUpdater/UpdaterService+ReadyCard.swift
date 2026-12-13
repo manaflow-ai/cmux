@@ -40,9 +40,11 @@ extension UpdaterService {
         return .ready
     }
 
-    /// The staged update's published release notes, or its channel's releases page.
+    /// The full release notes of the staged update: the build's GitHub
+    /// release or commit, else the releases page.
     public var stagedReleaseNotesURL: URL? {
-        controller?.stagedUpdate.flatMap(Self.publishedReleaseNotesURL) ?? channelReleaseNotesURL
+        stagedVersion.flatMap { UpdateState.ReleaseNotes(displayVersionString: $0)?.url }
+            ?? URL(string: "https://github.com/manaflow-ai/cmux/releases")
     }
 
     /// The checkbox: writes the setting; the setting's change comes back

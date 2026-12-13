@@ -24,9 +24,7 @@ extension PaneController {
         }
         if guestTerminal != nil { view.detachContent(parks: false) } // its view leaves before its surface closes
         dropGuestTerminal()
-        let targetFrame = paneTargetTerminalContentSize(self, addingTab: false).map { NSRect(origin: .zero, size: $0) }
-        let entry = services.cache.guestTerminal(for: tab, daemon: daemon, visible: presence == .visible && !isSuspended,
-                                                 targetSize: existingTerminalSize, initialFrame: targetFrame, initialScale: view.targetBackingScale)
+        let entry = services.cache.guestTerminal(for: tab, daemon: daemon, visible: presence == .visible && !isSuspended)
         services.themes.catchUp(entry, fresh: true)
         TabRestart.offer(on: entry, tab: tab, daemon: daemon, registry: services.registry)
         guestTerminal = (tab.id, entry)

@@ -189,10 +189,7 @@ export function AgentMessageRow({
   // Single (the default, messageLineLook.ts): the first line on the row, after the name; the
   // stacked gallery version puts it under the row, on its own line.
   const look = useMessageLineLook();
-  // Gate layout-changing collapse swaps (data-open, preview/below) on `collapse.present` so the row
-  // holds one height through the exit lead and changes height in strictly one commit.
-  const layoutOpen = peek !== undefined ? open : collapse.present;
-  const shown = peek === undefined && (!layoutOpen || keepsPreviewOpen);
+  const shown = peek === undefined && (!open || keepsPreviewOpen);
   const inline = look === "single" && shown ? preview : "";
   const below = look === "stacked" && shown ? preview : "";
   return (
@@ -200,7 +197,7 @@ export function AgentMessageRow({
       className={`cv-agentmsg${failed ? " is-failed" : ""}${className ? ` ${className}` : ""}`}
       data-direction={direction}
       data-look={rowLook}
-      data-open={layoutOpen || undefined}
+      data-open={open || undefined}
       {...attributes}
     >
       {/* The tool rows' one grammar (design/chat-transcript.md, "One row grammar"): the icon, the

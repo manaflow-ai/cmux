@@ -2,8 +2,7 @@
 // left alone near its latest turns runs no `cmux-spin` loop above the view (cmux#48605 drew one).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { OlderLoadingMark } from "./OlderLoadingMark";
-import { showsOlderLoadingMark } from "./olderLoadingMarkModel";
+import { OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
 
 // Puts the observer back as it was: absent stays absent (the leak detector reads an added key).
 function restore(saved: typeof IntersectionObserver | undefined, had: boolean) {

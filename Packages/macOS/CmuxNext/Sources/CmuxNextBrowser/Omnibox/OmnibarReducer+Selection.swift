@@ -86,7 +86,6 @@ nonisolated extension OmnibarStep {
         acceptShownText()
         state.edit.selection = Self.all(state.fieldText)
         state.lastEditKind = nil
-        if !state.isPopupOpen, state.keyword == nil { query() }
     }
 
     /// `HandleKeyEvent` `VKEY_HOME`: unelide even from select-all and go to
@@ -152,16 +151,13 @@ nonisolated extension OmnibarStep {
 
     /// Turns an inline completion or an arrowed row's text into typed text.
     mutating func acceptShownText() {
-        guard state.hasFocus else { return }
-        if let selected = state.popup.selected, state.popup.rows.indices.contains(selected),
-           selected > 0 || state.isZeroPrefix {
-            state.phase = .editing
-            state.elided = false
+        guard state.phase == .editing else { return }
+        if let selected = state.popup.selected, selected > 0, state.popup.rows.indices.contains(selected) {
             state.edit.userText = state.fieldText
             state.edit.inlineCompletion = ""
             state.edit.suppressCompletion = true
             refreshSuggestions()
-        } else if state.phase == .editing, !state.edit.inlineCompletion.isEmpty {
+        } else if !state.edit.inlineCompletion.isEmpty {
             state.edit.userText += state.edit.inlineCompletion
             state.edit.inlineCompletion = ""
             state.edit.suppressCompletion = true

@@ -21,11 +21,6 @@ nonisolated struct KeepAwakePolicy: Equatable, Sendable {
     var phone: PhoneKeepAwakeSetting = SessionSettings.phoneKeepAwakeDefault
     /// The battery provides power (false on adapter power and on a Mac with no battery).
     var onBattery = false
-    /// A phone is linked to this Mac now, or its last link ended under two minutes ago
-    /// (``IPhoneHostService``'s grace, so a phone that relinks after a network change finds it awake).
-    var phoneLinked = false
-    /// `phone.keepAwakeWhileConnected`: a linked phone holds on battery too.
-    var phoneWhileConnected = SessionSettings.phoneKeepAwakeWhileConnectedDefault
 
     var holds: Bool {
         manual || agentsHold || phoneHolds
@@ -35,7 +30,7 @@ nonisolated struct KeepAwakePolicy: Equatable, Sendable {
     /// phones; nil when only the Keep Mac Awake action holds, or nothing does.
     var setting: String? {
         if agentsHold { return "sessions.keepAwake" }
-        if phoneHolds { return phoneChoiceHolds ? "phone.keepAwake" : "phone.keepAwakeWhileConnected" }
+        if phoneHolds { return "phone.keepAwake" }
         return nil
     }
 
@@ -50,12 +45,7 @@ nonisolated struct KeepAwakePolicy: Equatable, Sendable {
     }
 
     private var phoneHolds: Bool {
-        iPhoneServing && (phoneChoiceHolds || (phoneWhileConnected && phoneLinked))
-    }
-
-    /// `phone.keepAwake` allows the hold on the current power source.
-    private var phoneChoiceHolds: Bool {
-        Self.allows(SessionKeepAwakeSetting(rawValue: phone.rawValue) ?? .off, onBattery: onBattery)
+        iPhoneServing && Self.allows(SessionKeepAwakeSetting(rawValue: phone.rawValue) ?? .off, onBattery: onBattery)
     }
 
     /// Whether a keep-awake choice applies on the current power source.

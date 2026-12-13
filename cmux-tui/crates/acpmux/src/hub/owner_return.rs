@@ -165,13 +165,20 @@ impl Hub {
                 if !placed || gone {
                     return None;
                 }
+                // An Auto chat the store has another holder running is not here to move; one
+                // held here is never paused: its give stops the turn (`move_authority.rs`).
+                let by_store = match self.move_authority(s) {
+                    move_authority::Authority::Store { here: false } => return None,
+                    move_authority::Authority::Store { here: true } => true,
+                    move_authority::Authority::ThisDaemon => false,
+                };
                 let running = s.turn().is_some() || s.turn_claimed() || s.queued() > 0;
                 Some(Placed {
                     id: s.id.clone(),
                     name,
-                    running,
+                    running: running && !by_store,
                     paused: paused.contains(&s.id),
-                    moving: s.moving().is_some(),
+                    moving: s.moving().is_some() || self.store_moving(s),
                     tried_at_ms: tried.get(&s.id).copied(),
                 })
             })
@@ -204,7 +211,7 @@ impl Hub {
             plan.why
         );
         self.append(&session, "mux", NOTE_KIND, json!({"text": text, "why": plan.why}));
-        match mover.move_off(id).await {
+        match self.move_off_by_authority(id, mover).await {
             Ok(host) => tracing::info!(
                 session = %id, name = %name, to = %host,
                 "autoCloud: moved a placed chat off for the returning owner"

@@ -42,7 +42,7 @@
   "browser.omnibar.glassTintStrength": 0.35,
 
   // Floating panes with no lines, so only glass separates them.
-  "appearance.chromeStyle": "shell",
+  "appearance.chromeStyle": "floating",
   "appearance.borders": "none",
   "sidebar.sectionLook": "card",
   "appearance.statusIndicator.style": "arc",

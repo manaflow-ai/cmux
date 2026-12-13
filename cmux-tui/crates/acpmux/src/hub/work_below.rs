@@ -186,8 +186,7 @@ pub(super) fn names_subagents(head: &crate::store::RecordHead<'_>) -> bool {
     let kind = head.kind.strip_suffix(".replay").unwrap_or(head.kind);
     matches!(kind, "subagent_spawned" | "subagent_state_update" | "subagent_progress")
         || (matches!(kind, "tool_call" | "tool_call_update")
-            && (head.may_contain(&crate::store::SPAWN_AGENT)
-                || head.may_contain(&crate::store::SUBAGENT_OBJECT)))
+            && (head.may_contain(b"\"spawnAgent\"") || head.may_contain(b"\"subagent\":{")))
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

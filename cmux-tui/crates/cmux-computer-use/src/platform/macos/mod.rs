@@ -704,7 +704,11 @@ impl Desktop for MacDesktop {
     }
 
     fn pointer(&self) -> Option<Point> {
-        idle::pointer_location()
+        // SAFETY: a null source makes a plain event at the pointer; released by Cf.
+        let event = sys::Cf::created(unsafe { sys::CGEventCreate(std::ptr::null()) })?;
+        // SAFETY: event is a live CGEvent.
+        let at = unsafe { sys::CGEventGetLocation(event.ptr()) };
+        Some(Point { x: at.x, y: at.y })
     }
 
     /// The window server's on-screen windows front to back at the pointer:

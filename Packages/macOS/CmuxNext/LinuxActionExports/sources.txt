@@ -19,7 +19,6 @@ ActionEntrypoint.swift
 ActionExports.swift
 ActionFeature.swift
 ActionID+NewPlacement.swift
-ActionID+PaletteOnly.swift
 ActionInvocation+OpeningBehind.swift
 ActionInvocation.swift
 ActionKeyTier.swift

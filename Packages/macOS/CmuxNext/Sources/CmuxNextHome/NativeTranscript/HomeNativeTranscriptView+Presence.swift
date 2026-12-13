@@ -1,6 +1,5 @@
 import AppKit
 import CmuxHomeCore
-import CmuxNextCompat
 import CmuxNextDesign
 import MessagesLabHome
 
@@ -31,15 +30,12 @@ extension HomeNativeTranscriptView {
 
     /// Keeps the header's faces on the store's presence for this conversation, until `stop()`.
     func followPresence() {
-        guard !stopped else {
-            follows["presence"] = nil // its end cancels it
-            return
-        }
+        guard !stopped else { return }
         let store = binding.store, id = binding.conversation, me = self.me
         // Reads the conversation's own summary (one lookup) only while someone else is here, so
         // with nobody here a message or typing change does no work here at all; the rows only for
         // a person the conversation does not name.
-        let (names, registration) = CancellableTracking.track { () -> [String] in
+        let names = withObservationTracking { () -> [String] in
             let viewing = store.viewing[id] ?? []
             guard !viewing.subtracting([me]).isEmpty else { return [] }
             var people = store.summary(id)?.participants ?? []
@@ -53,7 +49,6 @@ extension HomeNativeTranscriptView {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followPresence() }
         }
-        follows["presence"] = registration.held
         let label = names.isEmpty ? "" : HomeStrings.alsoHere(names.formatted(.list(type: .and)))
         transcript.setHeaderFaces(names.map(HomeNativeTranscriptView.face), label: label)
     }

@@ -183,11 +183,7 @@ pub(super) fn handle_resource_connection_message(
         | ResourceOperation::TerminalViewerRelease
         | ResourceOperation::BrowserViewerResize
         | ResourceOperation::BrowserViewerRelease => {
-            let mut result = handle_resource_connection_control(mux, client, &request);
-            // A client's snapshot, to a remote device, leaves out incognito terminals (#31210).
-            if let Ok(reply) = &mut result {
-                super::incognito_remote::prune_reply(mux, client, reply);
-            }
+            let result = handle_resource_connection_control(mux, client, &request);
             send_resource_response(writer, id, operation, result)
         }
         ResourceOperation::ClientDetach => {
@@ -298,12 +294,7 @@ pub(super) fn handle_resource_connection_message(
         }
         ResourceOperation::SessionSnapshot => {
             super::incognito_orphans::close_orphaned(mux, client);
-            let mut result = resource_session_snapshot(mux, client, &request.selectors);
-            // To a remote device, without the incognito workspaces' rows (#31210), as the
-            // snapshot `session.events` opens with.
-            if let Ok(snapshot) = &mut result {
-                super::incognito_remote::prune_reply(mux, client, snapshot);
-            }
+            let result = resource_session_snapshot(mux, client, &request.selectors);
             send_resource_response(writer, id, operation, result)
         }
         ResourceOperation::TerminalWait | ResourceOperation::TerminalWaitExit => {

@@ -7,9 +7,6 @@ import SwiftUI
 /// reconnecting to the Mac (a blip the list rides out on its own), or showing the rows read last
 /// (the Mac stayed unreachable). Never an alert, never a raw timeout (Leo 2026-11-21). Picked
 /// in the recovery gallery's `reconnect` scene (variant A) over a floating pill and a top bar.
-/// Put it in the header of the rows' section (`Section { rows } header: { ListStatusRow(...) }`),
-/// never as a row: as a row it sat a row's height under the search field and squared the top
-/// corners of the inset group under it (Aziz 2026-12-04).
 public struct ListStatusRow: View {
     public enum State: Equatable, Sendable {
         case updating
@@ -18,7 +15,6 @@ public struct ListStatusRow: View {
     }
 
     let state: State
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(_ state: State) { self.state = state }
 
@@ -38,18 +34,16 @@ public struct ListStatusRow: View {
                     .font(.footnote)
                     .foregroundStyle(theme.colors.label3.color)
             } else {
-                CmuxSpinner(role: state == .reconnecting ? .connecting : .inline).controlSize(.small)
+                CmuxSpinner().controlSize(.small)
             }
             Text(text)
                 .font(.footnote)
                 .foregroundStyle(theme.colors.label2.color)
         }
         .frame(maxWidth: .infinity)
-        // A section header would set it in capitals.
-        .textCase(nil)
+        .listRowBackground(Color.clear)
         .accessibilityElement(children: .combine)
-        // Reduce Motion: the new line shows at once.
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: state)
+        .animation(.easeInOut(duration: 0.2), value: state)
     }
 }
 #endif

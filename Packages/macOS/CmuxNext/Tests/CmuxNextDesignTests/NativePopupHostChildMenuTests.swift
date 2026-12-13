@@ -78,13 +78,11 @@ import Testing
         #expect(dismissed == 1)
     }
 
-    /// A press inside the popup's card (the event AppKit is handling when the panel resigns).
+    /// A press in the popup at its window (the event AppKit is handling when the panel resigns).
     private static func press(in panel: NSPanel) throws -> NSEvent {
-        let card = panel.popupCardFrame
-        let location = panel.convertPoint(fromScreen: CGPoint(x: card.midX, y: card.midY))
-        return try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
-                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 20, y: 20), modifierFlags: [],
+                                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
     /// The main queue gets a turn (the check a key loss during a press schedules).

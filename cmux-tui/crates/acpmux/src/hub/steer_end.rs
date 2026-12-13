@@ -72,7 +72,7 @@ pub(super) fn is_stopped_steer_refused(result: &Result<Value, RpcError>) -> bool
 pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     session: &Session,
     child: &ChildAgent,
-    mut params: Value,
+    params: Value,
     turn_id: &str,
     steer: bool,
     bound: bool,
@@ -94,8 +94,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     let published = std::sync::atomic::AtomicBool::new(false);
     let settled = |answer: Value| {
         let sent = delivery_started.load(std::sync::atomic::Ordering::SeqCst);
-        if steer && !sent && answer.get("stopReason").and_then(|v| v.as_str()) != Some("cancelled")
-        {
+        if steer && !sent && answer["stopReason"] != "cancelled" {
             Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN))
         } else if steer && (!sent || forced(&answer)) {
             // A Stop ended the turn before the agent answered this steer: never written, or
@@ -153,9 +152,6 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             }
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
-        // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
-        // as the person's (`cut_cause.rs`).
-        super::cut_cause::add_note(session, &mut params);
         let callback = move || {
             // Tests only: the prompt is written and its `on_sent` has not run yet.
             #[cfg(test)]
@@ -251,8 +247,7 @@ impl Hub {
         // With what a run of it checks again, as a turn's prompt records it (`turns.rs`): a restart
         // that finds it unread runs it next under the same rules (`unread_steer.rs`).
         let mut msg = json!({"text": text, "steer": true, "client": client, "promptId": prompt_id, "turnId": turn_id,
-                             "control": control.as_str(), "cloudMobile": opts.cloud_mobile, "trustGate": trust_gate,
-                             "phoneAsApp": self.phone_record(control, opts.full_access_device.as_deref())});
+                             "control": control.as_str(), "cloudMobile": opts.cloud_mobile, "trustGate": trust_gate});
         // Into this turn or nowhere: a restart that finds it unread does not run it next
         // (`unread_steer.rs`).
         if opts.steer_only {
@@ -292,25 +287,14 @@ impl Hub {
         }
         let mut params = json!({"sessionId": agent_sid, "prompt": wire_blocks});
         // Its promptId names it to a withdraw (`queue_edit.rs` `withdraw`).
-        if let Some(o) = params.as_object_mut() {
-            o.insert(("_meta").to_string(), json!({"steer": true, "promptId": prompt_id}));
-        }
+        params["_meta"] = json!({"steer": true, "promptId": prompt_id});
         // Until the agent answers it, Send now can stop the agent's step for it
         // (`queue_edit.rs`); a queued prompt sent now stops it right away.
-        // The person's own words: a stop of the agent's step for them is the person's
-        // (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an agent's or acpmux's
-        // message).
-        let persons_words =
-            super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
-                && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let step_now = {
             let mut now =
                 session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let author = crate::author::of_provenance(opts.provenance.as_ref());
             now.waiting.insert(prompt_id.clone(), author.map(str::to_owned));
-            if persons_words {
-                now.persons.insert(prompt_id.clone());
-            }
             // The turn it starts if its agent reads it after this one ended (`carried_turn.rs`).
             // A family message's continuation speaks for its sender (`turns.rs`).
             let from = opts
@@ -332,21 +316,18 @@ impl Hub {
                     trigger: crate::prompt_provenance::is_trigger(opts.provenance.as_ref()),
                     asked: opts.provenance.clone(),
                 },
-                // A Web steer's machine, or the phone served as the app (`Hub::turn_device`):
-                // a turn it starts once read late holds to that phone's Full access.
-                device: self.turn_device(control, opts.full_access_device.as_deref()),
+                device: opts.full_access_device.clone().filter(|_| control == Control::Web),
             };
             now.sent.insert(prompt_id.clone(), sent);
             now.step.remove(&prompt_id) || opts.steer_now
         };
         if step_now {
-            if let Some(o) = params.get_mut("_meta").and_then(|m| m.as_object_mut()) {
-                o.insert(("steerNow").to_string(), json!(true));
-            }
+            params["_meta"]["steerNow"] = json!(true);
             // The person's own words stop the step: no line after them may say no one asked
             // for the stop (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an
             // agent's or acpmux's message sent now).
-            if persons_words
+            if super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
+                && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
                 && let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut)
             {
                 meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
@@ -367,9 +348,7 @@ impl Hub {
             && !crate::prompt_uploads::any(&blocks)
             && !super::digest::inbox_digest::is_digest(opts.provenance.as_ref())
         {
-            if let Some(o) = params.get_mut("_meta").and_then(|m| m.as_object_mut()) {
-                o.insert(("batch").to_string(), json!({"from": from}));
-            }
+            params["_meta"]["batch"] = json!({"from": from});
         } else if !step_now
             && super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
             && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
@@ -421,10 +400,7 @@ impl Hub {
             if agent_message && super::cancel::is_stopping(session, turn_id) {
                 stop_held.store(true, std::sync::atomic::Ordering::SeqCst);
                 true
-            } else if trigger
-                || session.turn().is_some_and(|t| t.trigger)
-                || (agent_message && session.rate_hold.limited())
-            {
+            } else if trigger || session.turn().is_some_and(|t| t.trigger) {
                 true
             } else if inbox_notice {
                 super::inbox::notice_held(session)
@@ -455,8 +431,15 @@ impl Hub {
             Some(&held as &(dyn Fn() -> bool + Send + Sync)),
             || {
                 written.notify_one();
+                // A question it carries is answered by this turn (`question_replies.rs`).
+                self.question_reply_in_turn(session, &prompt_id, turn_id);
                 if inbox_notice {
                     self.inbox_prompt_written(session, &prompt_id);
+                }
+                // A blocker that sits unread behind a step that never ends stops the step
+                // (`urgent_steer.rs`).
+                if inbox_notice && super::urgent_steer::carries_blocker(opts.provenance.as_ref()) {
+                    self.watch_urgent_steer(session, &prompt_id, turn_id);
                 }
             },
         );
@@ -509,7 +492,6 @@ impl Hub {
             let mut now =
                 session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             now.waiting.remove(&prompt_id);
-            now.persons.remove(&prompt_id);
             now.sent.remove(&prompt_id);
             // No steer waits on an older carried turn any more (`carried_turn.rs`).
             if now.waiting.is_empty() {

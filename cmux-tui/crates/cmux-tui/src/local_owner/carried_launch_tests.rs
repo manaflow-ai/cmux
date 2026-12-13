@@ -108,7 +108,6 @@ fn the_callers_own_values_win_and_the_rest_is_filled() {
         chief_brains: None,
         websocket: None,
         carried_env: Vec::new(),
-        take_over_from: None,
     };
     launch.apply(&mut spec);
     assert_eq!(spec.term.as_deref(), Some("xterm-256color"));

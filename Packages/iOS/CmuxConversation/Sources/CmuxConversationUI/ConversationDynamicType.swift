@@ -7,14 +7,14 @@ import UIKit
 extension MessageCell {
     func applyScaledFonts() {
         let t = ConversationTheme.self
-        senderLabelIfLoaded?.font = t.senderNameFont
-        quoteIfLoaded?.label.font = t.quoteFont
+        senderLabel.font = t.senderNameFont
+        quoteLabel.font = t.quoteFont
         footerLabel.font = t.footerFont
-        editedLabelIfLoaded?.font = t.editedFont
+        editedLabel.font = t.editedFont
         // "N Replies" is semibold like "Delivered" (simulator Messages 27.0).
-        repliesLabelIfLoaded?.font = t.footerFont
-        quoteIfLoaded?.replies.font = t.quoteRepliesFont
-        timeLabelIfLoaded?.font = t.timestampDrawerFont
+        repliesLabel.font = t.footerFont
+        quoteRepliesLabel.font = t.footerFont
+        timeLabel.font = t.timestampDrawerFont
     }
 }
 

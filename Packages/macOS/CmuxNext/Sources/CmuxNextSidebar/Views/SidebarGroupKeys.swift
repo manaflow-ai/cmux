@@ -54,12 +54,7 @@ import AppKit
             return tab(forward: true)
         case .upArrow?, .downArrow?:
             let stops = stops
-            // The active workspace a collapsed group hides is no stop of its own: the walk goes on from its group's
-            // header, the stop that stands for it, so Up and Down step from the group's place (not the list's ends).
-            let current = currentStop.map { stop -> Stop in
-                guard case let .workspace(id) = stop, !stops.contains(stop), let group = model.collapsedGroup(of: id) else { return stop }
-                return .group(group)
-            }
+            let current = currentStop
             guard let current, let index = stops.firstIndex(of: current) else {
                 setFocus(nil)
                 return false
@@ -180,14 +175,19 @@ import AppKit
         return !forward
     }
 
-    /// Space on a focused header: what a click on its bar does (the group
-    /// folds or opens, an empty pinned one too).
+    /// Space on a focused header: what a click on its bar does (an empty
+    /// saved group reopens, any other group folds or opens).
     private func space() -> Bool {
         if let key = list.focusedFold { return SidebarFoldAction(list: list).toggle(key) }
         // Only a header the keyboard focused (ring shown): a click focuses
         // without a ring and already toggled.
         guard let id = list.focusedGroup, list.showsFocusRing else { return false }
-        toggle(id)
+        if let group = model.group(id), group.isPinned, group.workspaces.isEmpty, group.items.isEmpty {
+            model.send(.openGroup(id))
+            list.reload(animated: true)
+        } else {
+            toggle(id)
+        }
         return true
     }
 

@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextAppCore
 import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextFocusUI
@@ -37,9 +36,6 @@ import CmuxNextLayout
 @MainActor
 final class WindowOverlayLayer {
     enum Placement: String { case inWindow, overlayWindow }
-    typealias PageUpdateNeed = WindowOverlayPageUpdateNeed
-    typealias LayoutDirty = WindowOverlayLayoutDirty
-    typealias Phase = WindowOverlayPhase
 
     private unowned let window: NSWindow
     /// The window's overlay host: its panel holds the planes (below every
@@ -60,13 +56,21 @@ final class WindowOverlayLayer {
     static let sidebarResizeAreaID = "sidebar.resize"
     let catchers: DividerMouseCatchers
     private var observers: [any NSObjectProtocol] = []
-    private(set) var phase: Phase = .idle
-    /// Deferred page update queued by a move/resize outside a layout pass, cleared on teardown or layout completion.
-    private var queuedPageUpdate: PageUpdateNeed = .none
-    var isEvaluating: Bool { phase.isEvaluating }
-    var isTornDown: Bool { phase == .tornDown }
+    private var isEvaluating = false
+    /// Set by `teardown` (the window is closing): nothing is placed again.
+    private var isTornDown = false
+    /// A window geometry change whose layout pass has not run yet.
+    private var pageUpdateAfterLayout = false
+    /// The deferred page update must reach every page (`requestPageUpdate(force:)`).
+    private var forcedPageUpdateAfterLayout = false
     /// Depth of the window's layout pass (`ShellWindow.layoutIfNeeded`).
-    var layoutDepth: Int { phase.layoutDepth }
+    private(set) var layoutDepth = 0
+    /// Interactive rects changed during the layout pass: applied after it.
+    private var rectsChangedInLayout = false
+    /// Placement and child order checks asked for during the layout pass.
+    private var evaluateAfterLayout = false
+    /// A parent move or resize reported during the layout pass.
+    private var geometryAfterLayout = false
     /// In-tree pages on: the page child windows that still showed (`debug.layers` `retired_page_windows`).
     private var pageWindowSightings = InTreePageWindowSightings()
     /// In-tree pages on: the last page child windows that showed; must stay empty.
@@ -87,10 +91,12 @@ final class WindowOverlayLayer {
         }
         observers.append(center.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { // main-proof: observer on queue: .main
-                guard let self, !self.isTornDown else { return }
-                // Reset any depth left over by an exception AppKit caught mid-pass.
-                let dirty = self.phase.resetLayout() ?? LayoutDirty()
-                self.windowDidLayoutWork(dirty)
+                guard let self else { return }
+                // Never inside a layout pass: a depth left over by an
+                // exception AppKit caught mid-pass must not block the
+                // deferred work for the rest of the process.
+                self.layoutDepth = 0
+                self.windowDidLayoutWork()
                 self.evaluate()
             }
         })
@@ -125,76 +131,106 @@ final class WindowOverlayLayer {
     }
 
     func teardown() {
-        phase.tearDown(); queuedPageUpdate = .none; sidebarResizeArea = nil
+        isTornDown = true
+        sidebarResizeArea = nil
         catchers.teardown()
-        observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
-        for plane in planes { (plane.home as? LayoutRootView)?.returnPlaneHome() }; planes.removeAll()
-        (window.contentView as? WindowRootView)?.cornerFlush.returnRimOverlayHome()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+        for plane in planes { (plane.home as? LayoutRootView)?.returnPlaneHome() }
+        planes.removeAll()
         WindowOverlayHost.existingHost(for: window)?.setPlanesWantPanel(false)
     }
 
     // MARK: Planes
 
     func adopt(_ plane: OverlayPlane) {
-        guard !isTornDown, !planes.contains(where: { $0 === plane }) else { return }
-        planes.append(plane); place(plane); updateInteractiveRects(); evaluate()
+        guard !planes.contains(where: { $0 === plane }) else { return }
+        planes.append(plane)
+        place(plane)
+        updateInteractiveRects()
+        evaluate()
     }
 
     func release(_ plane: OverlayPlane) {
-        planes.removeAll { $0 === plane }; updateInteractiveRects(); evaluate()
+        planes.removeAll { $0 === plane }
+        updateInteractiveRects()
+        evaluate()
     }
 
-    /// Layout root finished `layout()` outside the window's pass (`layoutSubtreeIfNeeded`).
+    /// The layout root finished its `layout()`. Nothing crosses windows
+    /// here: the window's layout pass is still running. `windowDidLayout`
+    /// applies the deferred page update once the pass ends.
     func planeDidLayout(_ plane: OverlayPlane) {
-        guard layoutDepth == 0, !isTornDown else { return }
-        windowDidLayoutWork(LayoutDirty())
+        guard layoutDepth == 0 else { return }
+        // A layout outside the window's pass (`layoutSubtreeIfNeeded`).
+        windowDidLayoutWork()
     }
 
     func windowWillLayout() {
-        guard !isTornDown else { return }
-        let pending = layoutDepth == 0 ? queuedPageUpdate : .none
-        if layoutDepth == 0 { queuedPageUpdate = .none }
-        phase.beginLayout(initialPageUpdate: pending)
+        layoutDepth += 1
     }
 
-    /// The window's layout pass ended: resync panel planes, then pages and catchers once.
+    /// The window's layout pass ended: every view has its final frame.
+    /// Panel planes re-read their home's place (an ancestor may have moved
+    /// the root without a layout of the root), then pages and catchers
+    /// follow once.
     func windowDidLayout() {
-        guard let dirty = phase.endLayout() else { return }
-        windowDidLayoutWork(dirty)
+        layoutDepth = max(0, layoutDepth - 1)
+        guard layoutDepth == 0, !isTornDown else { return }
+        windowDidLayoutWork()
     }
 
-    private func windowDidLayoutWork(_ dirty: LayoutDirty) {
-        guard !isTornDown else { return }
-        var pageUpdate = dirty.pageUpdate
-        if dirty.geometry { parentGeometryDidChange() }
-        if dirty.evaluate { evaluate() }
+    private func windowDidLayoutWork() {
+        if geometryAfterLayout {
+            geometryAfterLayout = false
+            parentGeometryDidChange()
+        }
+        if evaluateAfterLayout {
+            evaluateAfterLayout = false
+            evaluate()
+        }
         resyncPanelPlanes()
-        if dirty.rectsChanged { updateInteractiveRects(); evaluate() }
+        if rectsChangedInLayout {
+            rectsChangedInLayout = false
+            updateInteractiveRects()
+            evaluate()
+        }
         #if DEBUG || CMUX_BENCH_HOOKS
         for plane in planes { recordRingLag(plane) }
         #endif
-        pageUpdate.merge(queuedPageUpdate); queuedPageUpdate = .none
-        guard pageUpdate != .none, !isTornDown else { return }
+        guard pageUpdateAfterLayout else { return }
+        let force = forcedPageUpdateAfterLayout
+        (pageUpdateAfterLayout, forcedPageUpdateAfterLayout) = (false, false)
         for plane in planes { plane.syncFrame() }
-        requestPageUpdate(force: pageUpdate == .forced)
+        requestPageUpdate(force: force)
     }
 
-    /// Planes in the overlay panel take their frame from their home rect (no-op when unchanged).
+    /// Planes in the overlay panel take their frame from the home's rect in
+    /// window coordinates, and their rings from the hosts' current frames.
+    /// A no-op when nothing moved (frames are compared before they are set).
     private func resyncPanelPlanes() {
         guard placement == .overlayWindow, !isTornDown else { return }
-        for plane in planes where !plane.isHome { (plane.home as? LayoutRootView)?.resyncOverlay() }
-        placeCornerFlushRim()
+        for plane in planes where !plane.isHome {
+            (plane.home as? LayoutRootView)?.resyncOverlay()
+        }
     }
 
     /// Pane corners or padding changed: pages re-read their clip shape.
-    func paneShapesDidChange() { requestPageUpdate() }
+    func paneShapesDidChange() {
+        requestPageUpdate()
+    }
 
     /// `shapesChanged`: a pane's strip clip changed too; the pages hear both in one update (one per overlay sync).
     func interactiveRectsDidChange(shapesChanged: Bool = false) {
-        guard !isTornDown else { return }
         // Inside the window's layout pass: pages and catcher panels follow after it (`windowDidLayout`).
-        if phase.recordInLayout({ $0.rectsChanged = true; if shapesChanged { $0.pageUpdate.merge(.normal) } }) { return }
-        updateInteractiveRects(shapesChanged: shapesChanged); evaluate()
+        guard layoutDepth == 0 else {
+            (rectsChangedInLayout, pageUpdateAfterLayout) = (true, pageUpdateAfterLayout || shapesChanged)
+            return
+        }
+        updateInteractiveRects(shapesChanged: shapesChanged)
+        // The plane syncs on every layout step: a cheap moment to confirm
+        // no page window was re-added above the overlay meanwhile.
+        evaluate()
     }
 
     /// The sidebar's resize band in window coordinates (nil: hidden). It
@@ -218,12 +254,6 @@ final class WindowOverlayLayer {
             if plane.superview !== container { container.addSubview(plane) }
             plane.syncFrame()
         }
-    }
-
-    /// Places `CornerFlushChrome`'s hairline rim overlay above Chromium child windows while pages show.
-    private func placeCornerFlushRim() {
-        guard let cf = (window.contentView as? WindowRootView)?.cornerFlush else { return }
-        if placement == .overlayWindow, !isTornDown { cf.placeRimOverlay(in: host.panel.planeContainer) } else { cf.returnRimOverlayHome() }
     }
 
     private func updateInteractiveRects(shapesChanged: Bool = false) {
@@ -266,11 +296,16 @@ final class WindowOverlayLayer {
     /// Moves the planes to where they draw above content, and restores the
     /// child window order when a page window was added above the overlay.
     func evaluate() {
-        guard !isTornDown, !isEvaluating else { return }
-        // Defer cross-window mutations raised inside a layout pass until its end (same display cycle).
-        if phase.recordInLayout({ $0.evaluate = true }) { return }
-        guard phase.beginEvaluating() else { return }
-        defer { phase.endEvaluating() }
+        guard !isEvaluating, !isTornDown else { return }
+        // Moving the planes or re-adding child windows from inside a view's
+        // layout re-marks the window: after the pass (same display cycle,
+        // before the commit, so no frame shows a page over the ring).
+        guard layoutDepth == 0 else {
+            evaluateAfterLayout = true
+            return
+        }
+        isEvaluating = true
+        defer { isEvaluating = false }
         let pageWindows = window.isVisible ? InTreePageWindowSightings.shownPageWindows(Self.contentChildWindows(of: window), over: window) : []
         // The placement follows the real windows in both modes: in-window while no page window is on screen, the panel
         // and the catchers while one is. With in-tree pages no page is a window, so this stays in-window; a page window
@@ -285,10 +320,9 @@ final class WindowOverlayLayer {
             case .inWindow: hidePanel()
             }
             planes.forEach(place)
-            placeCornerFlushRim()
             syncCatchers()
         }
-        if placement == .overlayWindow { placeCornerFlushRim(); enforceOrder() }
+        if placement == .overlayWindow { enforceOrder() }
         if catchers.pagesMoved, !planes.contains(where: { ($0.home as? LayoutRootView)?.isInLayoutMotion == true }) { syncCatchers() }
     }
 
@@ -313,16 +347,19 @@ final class WindowOverlayLayer {
     }
 
     private func parentGeometryDidChange() { // perf-hot: 1ms cef-geometry (every window move or resize; posts to every changed page)
-        guard !isTornDown else { return }
-        if phase.recordInLayout({ $0.geometry = true }) { return }
+        guard layoutDepth == 0 else {
+            geometryAfterLayout = true
+            return
+        }
         if placement == .overlayWindow, let panel = WindowOverlayHost.existingHost(for: window)?.panel,
            panel.parent === window, panel.frame != window.frame {
             panel.setFrame(window.frame, display: false)
         }
         for plane in planes { plane.syncFrame() }
-        (window.contentView as? WindowRootView)?.cornerFlush.syncRimOverlayFrame()
-        updateInteractiveRects(); syncCatchers(); requestPageUpdate()
-        if !isTornDown { queuedPageUpdate.merge(.normal) }
+        updateInteractiveRects()
+        syncCatchers()
+        requestPageUpdate()
+        pageUpdateAfterLayout = true
     }
 
     /// Something other than the fork moved or resized a page window (an
@@ -368,9 +405,12 @@ final class WindowOverlayLayer {
     /// posts the fork's geometry notification; the others have nothing new).
     /// `force`: every page re-applies, changed or not (a page window moved by another app).
     private func requestPageUpdate(force: Bool = false, geometryOnly: Bool = false) {
-        guard !isTornDown else { return }
         // Pages move their child windows on this: after the layout pass.
-        if phase.recordInLayout({ $0.pageUpdate.merge(force ? .forced : .normal) }) { return }
+        guard layoutDepth == 0 else {
+            pageUpdateAfterLayout = true
+            forcedPageUpdateAfterLayout = forcedPageUpdateAfterLayout || force
+            return
+        }
         NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window,
                                         userInfo: force ? [browserPagesForceUpdateKey: true] : geometryOnly ? [browserPagesGeometryOnlyKey: true] : nil)
     }

@@ -14,13 +14,7 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
     let before = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::ListWorkspaces {
-            known: None,
-            limit: None,
-            after: None,
-            since: None,
-            snapshot: None,
-        },
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
         &test_writer(),
     )
     .unwrap();
@@ -39,13 +33,7 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
     let after_exact = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::ListWorkspaces {
-            known: None,
-            limit: None,
-            after: None,
-            since: None,
-            snapshot: None,
-        },
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
         &test_writer(),
     )
     .unwrap();
@@ -67,13 +55,7 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
     let after_legacy = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::ListWorkspaces {
-            known: None,
-            limit: None,
-            after: None,
-            since: None,
-            snapshot: None,
-        },
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
         &test_writer(),
     )
     .unwrap();
@@ -109,13 +91,7 @@ fn workspace_tree_exposes_stable_resource_ids_for_startup_attach_and_receipts() 
     let tree = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::ListWorkspaces {
-            known: None,
-            limit: None,
-            after: None,
-            since: None,
-            snapshot: None,
-        },
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
         &test_writer(),
     )
     .unwrap();
@@ -143,13 +119,7 @@ fn projected_split_ratio_range_failure_is_not_reported_as_unknown() {
     let split = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::ListWorkspaces {
-            known: None,
-            limit: None,
-            after: None,
-            since: None,
-            snapshot: None,
-        },
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
         &test_writer(),
     )
     .unwrap()["workspaces"][0]["screens"][0]["layout"]["split"]
@@ -1306,7 +1276,6 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             keep_layout: false,
             restart: None,
             if_idle: false,
-            hand_listener_to: None,
         },
         &requester_writer,
     )
@@ -1332,7 +1301,6 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             keep_layout: false,
             restart: None,
             if_idle: false,
-            hand_listener_to: None,
         },
         &requester_writer,
     )
@@ -1455,7 +1423,7 @@ fn pane_and_screen_close_detach_views_without_closing_terminal_hosts() {
         let command = if close_screen {
             Command::CloseScreen { screen, end_terminals: false }
         } else {
-            Command::ClosePane { pane, end_terminals: false, close_sizing: None }
+            Command::ClosePane { pane, end_terminals: false }
         };
         handle_command(&mux, mux.local_test_client(0), command, &test_writer()).unwrap();
 

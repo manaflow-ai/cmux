@@ -73,8 +73,7 @@ final class SidebarPullRequestBadgeView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        // `.inVisibleRect` follows the view: made once. AppKit calls this for every row on every scroll tick.
-        guard tracking == nil else { return }
+        if let tracking { removeTrackingArea(tracking) }
         let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)
         tracking = area

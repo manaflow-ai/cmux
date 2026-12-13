@@ -353,7 +353,6 @@ impl Mux {
                 self.record_terminal_loss_cause(public_id.as_str(), cause.clone());
             }
             if let Some(projection) = detach_projection {
-                registry.mark_workspaces_whole(resource_revision, &projection.restated);
                 detach_effects =
                     Some(projection.install(&mut state, resource_revision, workspace_revision));
             } else {
@@ -639,17 +638,12 @@ impl Mux {
                     None,
                     false,
                     None,
-                    projection.restates_all,
+                    // As before this parameter: this commit's changes may seed the fold.
+                    true,
                 )?;
-                if !commit.resource.replayed {
-                    registry.mark_workspaces_whole(commit.resource.revision, &projection.restated);
-                }
                 (commit.resource.revision, commit.workspace_revision)
             }
             None => {
-                // The record gets only the values the journal does not state already, as the
-                // exit's own commit (`commit_terminal_exit`) and each close.
-                let pruned = registry.prune_stated_projection_deltas(&projection.changes)?;
                 let commit = registry.commit_resource_patch(
                     &mutation,
                     "terminal.exit.detach",
@@ -658,11 +652,8 @@ impl Mux {
                     Some(state.resource_revision),
                     &projection.patch,
                     &json!({}),
-                    pruned.as_ref().unwrap_or(&projection.changes),
+                    &projection.changes,
                 )?;
-                if !commit.replayed {
-                    registry.mark_workspaces_whole(commit.revision, &projection.restated);
-                }
                 (commit.revision, None)
             }
         };

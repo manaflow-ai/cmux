@@ -1,8 +1,7 @@
 """cmux-tui-spec.yml's clippy job keeps a warm target on a cmux-runner-pool slot, behind a repo variable.
 
 Set to 0 the job restores the stripped R2 build as before; unset (the default) or 1 a pool slot links its own
-tree (scripts/ci/machine-channel-warm-target.sh pool-dir); a base run linked to it saves to R2 from a stripped
-snapshot, never the tree itself (tests/test_ci_tui_clippy_pool_r2_save.py).
+tree (scripts/ci/machine-channel-warm-target.sh pool-dir), and a run linked to it never saves to R2.
 """
 
 from __future__ import annotations
@@ -40,7 +39,7 @@ class ClippyPoolWarmTest(unittest.TestCase):
         self.assertTrue(locate.get("continue-on-error"))
 
     def test_hit_skips_rust_cache_and_r2_restore(self) -> None:
-        for step_id in ("rust-cache", "r2-cargo-target"):
+        for step_id in ("rust-cache", "r2-cargo-key"):
             _, item = step(self.steps, step_id)
             self.assertIn("steps.pool-warm.outputs.hit != 'true'", item["if"], step_id)
 
@@ -50,11 +49,9 @@ class ClippyPoolWarmTest(unittest.TestCase):
             self.assertLess(step(self.steps, before)[0], link, before)
         self.assertLess(link, step(self.steps, "clippy")[0])
 
-    def test_linked_run_strips_a_snapshot_not_the_tree(self) -> None:
+    def test_linked_run_never_saves_to_r2(self) -> None:
         _, strip = step(self.steps, "r2-cargo-strip")
-        self.assertNotIn("pool-link", strip["if"])
-        self.assertIn('cache_target="$(mktemp -d "$RUNNER_TEMP/cmux-tui-r2-target.XXXXXX")"', strip["run"])
-        self.assertIn('cargo_target_strip.py "$cache_target"', strip["run"])
+        self.assertIn("steps.pool-link.outputs.linked != 'true'", strip["if"])
 
     def test_record_then_release_last(self) -> None:
         names = [item.get("name", "") for item in self.steps]

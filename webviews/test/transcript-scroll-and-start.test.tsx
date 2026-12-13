@@ -44,8 +44,6 @@ const replacements: Record<string, unknown> = {
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
-  // The transcript reads which list draws it from here (list/listFlag.ts).
-  localStorage: dom.window.localStorage,
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 for (const key of Object.getOwnPropertyNames(dom.window))
@@ -63,8 +61,6 @@ const { createRoot } = await import("react-dom/client");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
-const { forgetOpenHolds } = await import("../src/agent-session/acpmux/transcript/openHold");
-const LIST_FLAG = "cmux.acpmux.anchoredList";
 
 afterAll(async () => {
   await settleReact();
@@ -219,14 +215,7 @@ test("alternating trackpad settle nudges at the end stay followed", async () => 
   }
 });
 
-// Each list by name: where a short chat opens is the same in both, the foot-anchored chat's scroll range is not.
-// `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
-const SHORT_OPENS =
-  "brand-new, 1-turn, and cut 2-turn short chats open from the top, while a foot-anchored chat still scrolls (%s list)";
-test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
-  dom.window.localStorage.setItem(LIST_FLAG, list === "anchored" ? "1" : "0");
-  // Where a chat rests is remembered by its id for the page: the other list's run is not this one's.
-  forgetOpenHolds();
+test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a foot-anchored chat still scrolls", async () => {
   const root = createRoot(dom.window.document.getElementById("root")!);
   const shortRows = turnView(
     [
@@ -258,7 +247,6 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
     await act(async () => {
       root.render(
         <VirtualTranscript
-          streams={list === "anchored"}
           sessionId="one-turn-baseline"
           rows={shortRows}
           canLoadOlder={false}
@@ -280,7 +268,6 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
     await act(async () => {
       root.render(
         <VirtualTranscript
-          streams={list === "anchored"}
           sessionId="one-turn-local-or-cloud"
           rows={shortRows}
           canLoadOlder
@@ -304,7 +291,6 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
     await act(async () => {
       root.render(
         <VirtualTranscript
-          streams={list === "anchored"}
           sessionId="two-turn-cut"
           rows={shortRows}
           canLoadOlder
@@ -320,7 +306,6 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
     await act(async () => {
       root.render(
         <VirtualTranscript
-          streams={list === "anchored"}
           sessionId="two-turn-cut"
           rows={twoShortTurns}
           canLoadOlder={false}
@@ -341,7 +326,6 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
     await act(async () => {
       root.render(
         <VirtualTranscript
-          streams={list === "anchored"}
           sessionId="running-cut"
           rows={shortRows}
           working
@@ -358,7 +342,6 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
     await act(async () => {
       root.render(
         <VirtualTranscript
-          streams={list === "anchored"}
           sessionId="running-cut"
           rows={shortRows}
           working={false}
@@ -371,15 +354,7 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
       await nextFrame();
     });
     const end = scrollerEnd(scroller);
-    // The shipped list's content is the view plus the room under the rows, so the chat scrolls by that
-    // room. The anchored list's is the view: its rows rest at the foot with nothing to scroll.
-    if (list === "shipped") expect(end).toBeGreaterThan(0);
-    else {
-      expect(end).toBe(0);
-      expect(
-        Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u1"]')!.style.top || "0"),
-      ).toBeGreaterThan(baselineTop);
-    }
+    expect(end).toBeGreaterThan(0);
     await act(async () => {
       scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -40, deltaMode: 0, bubbles: true }));
       scroller.scrollTop = Math.max(0, end - 40);
@@ -389,7 +364,6 @@ test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
     expect(scroller.scrollTop).toBe(Math.max(0, end - 40));
   } finally {
     await act(async () => root.unmount());
-    dom.window.localStorage.removeItem(LIST_FLAG);
   }
 });
 

@@ -87,10 +87,6 @@ class WorkspaceSnapshot(Snapshot[WorkspaceId]):
     index: int
     focused: bool
     extra: JsonObject = field(default_factory=dict)
-    pinned: Optional[bool] = None
-    group_id: Optional[str] = None
-    group_name: Optional[str] = None
-    sidebar_position: Optional[int] = None
 
 
 @dataclass(frozen=True)

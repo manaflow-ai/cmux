@@ -253,10 +253,9 @@ impl Hub {
     /// sent the last prompt: a lane a coordinator made stays background when a person prompts it.
     fn gated(&self, session: &Session) -> bool {
         let meta = session.meta();
-        let for_person = super::super::host_level::starts_as_persons(
+        let for_person = super::super::host_level::made_for_a_person(
             meta.created_by.as_ref(),
             session.person.load(Ordering::SeqCst),
-            meta.opened_for_person,
         );
         self.subrouter_priority(session, &meta, for_person) == crate::subrouter_priority::BACKGROUND
     }

@@ -33,9 +33,7 @@ extension TerminalSurfaceView: UITextInput {
         } else {
             withTextChange { perform(input.insertText(text)) }
         }
-        // Keys held behind this text went out with it (Return after a typed burst): the
-        // keyboard did not type those.
-        keyboardContextStale = input.releasedHeldKeys
+        keyboardContextStale = false
     }
 
     public func deleteBackward() {

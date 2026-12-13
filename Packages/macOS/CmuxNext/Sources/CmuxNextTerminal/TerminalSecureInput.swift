@@ -22,11 +22,7 @@ enum TerminalSecureInput {
     }
 
     static func release(_ view: TerminalSurfaceView) {
-        release(id: ObjectIdentifier(view))
-    }
-
-    static func release(id: ObjectIdentifier) {
-        guard enabledViews.remove(id) != nil, enabledViews.isEmpty else { return }
+        guard enabledViews.remove(ObjectIdentifier(view)) != nil, enabledViews.isEmpty else { return }
         DisableSecureEventInput()
     }
 }

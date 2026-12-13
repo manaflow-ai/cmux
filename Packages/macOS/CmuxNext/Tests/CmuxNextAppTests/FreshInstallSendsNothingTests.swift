@@ -22,9 +22,7 @@ import Testing
     private func reporter(bundleID: String, defaults: UserDefaults) -> CrashReporter {
         CrashReporter.forThisLaunch(bundleID: bundleID, info: ["CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "1"],
                                     defaults: defaults, managed: FixedManagedPreferenceReader(ManagedPreferences()),
-                                    // A shipped (Release) build: a Debug compile, as `swift test` builds, is the DEV
-                                    // channel, which sends only with CMUX_NEXT_DEV_SENTRY=1 (cx-urd.58).
-                                    environment: [:], processName: "cmux", isDebugBuild: false)
+                                    environment: [:], processName: "cmux")
     }
 
     @Test func aFreshInstallStartsNoCrashReporterOnAnyChannel() {

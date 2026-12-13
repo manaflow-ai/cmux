@@ -1,5 +1,4 @@
 import CmuxMobileArtifacts
-import CmuxMobileDesign
 import CoreGraphics
 import Foundation
 import Testing

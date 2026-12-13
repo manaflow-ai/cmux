@@ -43,25 +43,13 @@ extension CmuxDialogView {
         case .note(let text, let danger):
             return [label(text, font: Typography.cardBody, role: danger ? .danger : .secondary, width: width)]
         case .steps(let steps):
-            let inset: CGFloat = spec.usesNeutralSheetStyle ? 10 : 0
-            let list = NSStackView(views: steps.map { stepRow($0, width: width - inset * 2) })
+            let list = NSStackView(views: steps.map { stepRow($0, width: width) })
             list.orientation = .vertical
             list.alignment = .leading
             list.spacing = Metrics.space2
-            list.translatesAutoresizingMaskIntoConstraints = false
             list.setAccessibilityElement(true)
             list.setAccessibilityRole(.list)
-            guard spec.usesNeutralSheetStyle else { return [list] }
-            let card = CmuxDialogGroupBox()
-            card.addSubview(list)
-            NSLayoutConstraint.activate([
-                list.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: inset),
-                list.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -inset),
-                list.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
-                list.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
-                card.widthAnchor.constraint(equalToConstant: width),
-            ])
-            return [card]
+            return [list]
         case .text, .choice, .check:
             return []
         }

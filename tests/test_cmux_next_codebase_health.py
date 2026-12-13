@@ -37,8 +37,6 @@ SOURCE = Path(__file__).resolve().parents[1]
 
 
 def load(name: str, path: Path):
-    if name in sys.modules:  # one module object per file, whichever test loads it first
-        return sys.modules[name]  # (tests/test_script_module_loads.py)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -47,8 +45,8 @@ def load(name: str, path: Path):
 
 
 health = load("cmux_next_codebase_health", SOURCE / "scripts/cmux-next/codebase-health.py")
-guardrails = load("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
-arch_counts = load("cmux_next_arch_counts", SOURCE / "scripts/cmux-next/arch_counts.py")
+guardrails = load("cmux_next_guardrails_for_health", SOURCE / "scripts/cmux-next/guardrails.py")
+arch_counts = load("cmux_next_arch_counts_for_health_test", SOURCE / "scripts/cmux-next/arch_counts.py")
 
 BENCHES = """{"paths": {
   "key-dispatch": {"bench": "scripts/cmux-next/bench-typing.py", "owner": "PL-typing"},

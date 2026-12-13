@@ -5,7 +5,6 @@ import { StartFolderAsk } from "./startFolder";
 /// The regular composer is hidden behind that surface, so the ask needs its own mounted host.
 export function NewTabFolderAsk({
   ask,
-  agent,
   current,
   error,
   confirming,
@@ -13,7 +12,6 @@ export function NewTabFolderAsk({
   onCancel,
 }: {
   ask: FolderAsk;
-  agent?: string;
   current?: string;
   error?: string;
   confirming?: boolean;
@@ -24,7 +22,6 @@ export function NewTabFolderAsk({
     <div className="acpmux-newtab-folder-ask">
       <StartFolderAsk
         ask={ask}
-        agent={agent}
         current={current}
         error={error}
         confirming={confirming}

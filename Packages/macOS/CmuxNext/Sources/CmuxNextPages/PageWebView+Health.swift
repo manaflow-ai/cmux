@@ -174,7 +174,6 @@ extension PageWebView {
     /// the process still ran 30 s later, so the restart never reloaded the page; it stays only for a page
     /// whose pid WebKit does not give. False when neither can end it.
     func killWebContentProcess() -> Bool {
-        guard let webView = webViewIfLoaded else { return false }
         let pid = PageTermination.webContentPid(of: webView)
         if pid > 0, kill(pid, SIGKILL) == 0 { return true }
         let selector = NSSelectorFromString("_killWebContentProcess")
@@ -187,7 +186,7 @@ extension PageWebView {
     /// webviews/src/pages/shared/pageHealth.ts before page code runs), at the start of every document.
     func allowHealthInjection() {
         #if DEBUG
-        webViewIfLoaded?.configuration.userContentController.addUserScript(
+        webView.configuration.userContentController.addUserScript(
             WKUserScript(source: "window.__cmuxHealthInjectAllowed = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         #endif
     }

@@ -3,8 +3,8 @@ import AppKit
 import CmuxNextWakeupsTestSupport
 import Testing
 
-/// A new terminal builds no Restart or Retry button or dimensions chip: a rounded NSButton's bezel is
-/// sized and laid out through SwiftUI, measured in every split's first frame
+/// A new terminal builds no Restart, Retry or "Sized for" button: each is a rounded NSButton whose
+/// bezel is sized and laid out through SwiftUI, measured in every split's first frame
 /// (app-eff/split-close-cost). Each is built the first time it shows, and then shows as before.
 @MainActor @Suite struct TerminalHostLazyOverlaysTests {
     static func buttons(in host: NSView) -> [NSButton] {
@@ -53,24 +53,17 @@ import Testing
         #expect(Self.buttons(in: host).isEmpty)
     }
 
-    /// The dimensions chip is one view, itself the button (no NSButton bezel to size), built the first
-    /// time a notice shows and kept: it reads the grid and says the long form in its tooltip.
     @Test func sizedForBuildsTheChipWhenItShows() {
         let host = TerminalHostView()
         let notice = TerminalSizedFor(deviceName: "Maya's iPhone", deviceKind: "iphone", sameDevice: false,
-                                      grid: TerminalGridSize(columns: 54, rows: 44), symbol: "iphone")
+                                      grid: TerminalGridSize(columns: 54, rows: 44))
         host.showSizedFor(notice)
         #expect(host.sizedForText == "Sized for Maya's iPhone · 54×44")
-        #expect(host.sizedForDimensions == "54×44")
-        #expect(Self.buttons(in: host).isEmpty, "the chip is no NSButton")
-        let chip = host.connectedDevicesAnchor
-        #expect(chip?.toolTip == "Sized for Maya's iPhone · 54×44")
-        #expect(chip?.accessibilityRole() == .button)
+        #expect(Self.buttons(in: host).count == 1)
         host.showSizedFor(nil)
         #expect(host.sizedForText == nil)
-        #expect(host.connectedDevicesAnchor == nil)
         host.showSizedFor(notice)
-        #expect(host.connectedDevicesAnchor === chip, "built once")
+        #expect(Self.buttons(in: host).count == 1, "built once")
     }
 }
 

@@ -13,7 +13,6 @@ fn ctx() -> CallContext {
         call_id: None,
         origin: OriginKind::Local,
         tag: None,
-        scope: None,
     }
 }
 

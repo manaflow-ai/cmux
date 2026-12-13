@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Bundle size budget",
-  "nightly_only": "reports on the signed nightly DMG after the feed write, package signing, and reservation release; tests/test_nightly_next_pkg_in_one.py checks its foreground placement"
-}

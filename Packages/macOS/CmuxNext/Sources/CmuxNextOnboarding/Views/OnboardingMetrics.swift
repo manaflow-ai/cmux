@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCompat
 import CmuxNextDesign
 
 /// Type for the native onboarding panels (the helper drag panel): system font.
@@ -47,24 +46,18 @@ enum OnboardingLabel {
 final class RenderLoop {
     private let render: () -> Void
     private var active = true
-    /// The armed registration, cancelled with the loop (a cancelled loop left it in every registrar it read).
-    private var registration: CancellableTracking.Held?
 
     init(_ render: @escaping () -> Void) {
         self.render = render
         arm()
     }
 
-    func cancel() {
-        active = false
-        registration = nil // its end cancels it
-    }
+    func cancel() { active = false }
 
     private func arm() {
         guard active else { return }
-        registration = nil
-        registration = CancellableTracking.track(render) { [weak self] in
+        withObservationTracking(render) { [weak self] in
             Task { @MainActor in self?.arm() }
-        }.registration.held
+        }
     }
 }

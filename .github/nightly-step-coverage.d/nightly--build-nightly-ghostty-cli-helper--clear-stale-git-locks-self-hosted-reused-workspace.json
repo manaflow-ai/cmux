@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-ghostty-cli-helper",
-  "step": "Clear stale git locks (self-hosted reused workspace)",
-  "plumbing": true
-}

@@ -30,15 +30,12 @@ import Testing
     @Test func theFirstUnpausedLaunchResumesTheChecksThePauseTurnedOff() {
         let nightly = "com.cmuxterm.app.nightly.cmux-next"
         let key = UpdateSettings.automaticChecksKey
-        let suite = "AutomaticUpdatePauseTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(testSuiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: "AutomaticUpdatePauseTests.\(UUID().uuidString)")!
         defaults.set(false, forKey: key)
         _ = Self.updater(paused: true, defaults: defaults, bundleIdentifier: nightly)
         #expect(defaults.object(forKey: key) as? Bool == false, "a paused launch resumed the checks")
         _ = Self.updater(paused: false, defaults: defaults, bundleIdentifier: nightly)
-        // The suite's own value: `object(forKey:)` also reads the process-wide registration domain, where any
-        // UpdateController built earlier in this process (UpdateSettings.apply) registered `true`.
-        #expect(defaults.persistentDomain(forName: suite)?[key] == nil, "the pause's automatic-checks off outlived the pause")
+        #expect(defaults.object(forKey: key) == nil, "the pause's automatic-checks off outlived the pause")
         #expect(defaults.bool(forKey: AutomaticUpdatePause.resumedKey))
         // Once: a later off is Sparkle writing the person's `updates.checkAutomatically` back, and stays.
         defaults.set(false, forKey: key)
@@ -93,8 +90,6 @@ import Testing
         let updater = Self.updater(paused: true)
         updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: true)
         updater.send(.checkRequested)
-        // No Sparkle in a test: its check starting is the phase the driver reports.
-        updater.debugIndicatorPhase = .checking
         #expect(updater.card == .checking, "the person's check showed nothing while paused")
         updater.debugIndicatorPhase = .available(version: "2.0")
         #expect(updater.availableButton == UpdateAvailableButton(version: "2.0") || updater.card != nil,

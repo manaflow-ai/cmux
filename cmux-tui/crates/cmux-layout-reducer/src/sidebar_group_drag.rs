@@ -28,11 +28,7 @@ pub enum RowKind {
     ShowMore,
     Section,
     EmptySection,
-    /// A block of a section's items (the Pinned band's pinned workspaces, one block per run between its
-    /// groups): opens its own block. Its `sibling_index` is the node it stands before, so a group dropped
-    /// under it takes that same index.
-    Block,
-    /// Any other row (a banner, chat rows): opens its own block.
+    /// Any other row (a block, a banner, chat rows): opens its own block.
     #[serde(other)]
     Other,
 }
@@ -111,13 +107,7 @@ pub fn blocks(rows: &[Row]) -> Vec<Block> {
             head: index,
             head_kind: row.kind,
             head_sibling_index: row.sibling_index,
-            // Under a block of items the next node is the one the block stands before; under any other
-            // head, the one after it.
-            next_index: if row.kind == RowKind::Block {
-                row.sibling_index
-            } else {
-                row.sibling_index.saturating_add(1)
-            },
+            next_index: row.sibling_index.saturating_add(1),
         });
         open_group = if row.kind == RowKind::Group { row.group_id.as_deref() } else { None };
     }

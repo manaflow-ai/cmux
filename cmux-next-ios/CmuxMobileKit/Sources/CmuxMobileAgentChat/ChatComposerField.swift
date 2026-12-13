@@ -19,8 +19,6 @@ struct ChatComposerField: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): the composer attaches it.
     var onPasteAttachments: (() -> Void)?
-    /// Reads where the draft is drawn as it is sent (`ChatSendMotion`'s flight starts there).
-    var probe: ChatComposerFieldProbe?
 
     static let maxLines = ComposerFieldHeight.defaultMaxLines
     static let accessibilityIdentifier = "chat.composer.field"
@@ -48,14 +46,12 @@ struct ChatComposerField: UIViewRepresentable {
         view.setContentHuggingPriority(.required, for: .vertical)
         view.text = text
         view.placeholder = placeholder
-        probe?.textView = view
         markReadyIfShown()
         return view
     }
 
     func updateUIView(_ view: ChatComposerTextView, context: Context) {
         context.coordinator.parent = self
-        if let probe, probe.textView !== view { probe.textView = view }
         markReadyIfShown()
         view.onPasteAttachments = onPasteAttachments == nil ? nil : { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteAttachments?()
@@ -96,13 +92,8 @@ struct ChatComposerField: UIViewRepresentable {
     }
 
     /// A field torn down while focused (the permission bar replaced it) leaves no focus behind.
-    /// The focus is cleared after the teardown: SwiftUI dismantles the field while it tears down
-    /// the view that owns the focus state (New Task closing), and writing that state then aborts
-    /// the app on iOS 26.
     static func dismantleUIView(_ view: ChatComposerTextView, coordinator: Coordinator) {
-        guard coordinator.parent.isFocused else { return }
-        let focus = coordinator.parent.$isFocused
-        Task { @MainActor in if focus.wrappedValue { focus.wrappedValue = false } }
+        if coordinator.parent.isFocused { coordinator.parent.isFocused = false }
     }
 
     /// Grows a line at a time up to `maxLines`, then scrolls inside
@@ -141,9 +132,6 @@ extension EnvironmentValues {
     /// The chat is built but not shown: a terminal tab's chat face parked at zero opacity
     /// behind its terminal (`TerminalChatPair`).
     @Entry public var chatFaceHidden = false
-    /// The chat's page is built but not the one the person looks at: a tab page beside the active
-    /// one, or the active one while the tab grid, a swipe or a menu is over it.
-    @Entry public var chatPageAway = false
 }
 
 final class ChatComposerTextView: ComposerReturnTextView {

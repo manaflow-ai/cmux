@@ -1,6 +1,5 @@
 import CmuxNextDesign
 import SwiftUI
-import CmuxNextCompat
 
 /// One line in the view or search list: its node name, level and text.
 /// Value snapshot and an action only (no store below the list boundary).
@@ -13,7 +12,6 @@ struct ChiefMemoryLineRow: View {
     let open: () -> Void
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         Button(action: open) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {

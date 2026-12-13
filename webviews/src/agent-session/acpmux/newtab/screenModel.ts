@@ -43,9 +43,7 @@ export type ScreenRow =
   /// A Commands palette action (Cmd-Shift-P) the host runs (`app.action`); `detail` is its section.
   | { type: "action"; id: string; title: string; detail?: string; keycaps?: string[]; symbol?: string }
   /// The text as a prompt to `harness`, named `agent` (its `model` when known).
-  /// `mark`: the mark the row draws when it is not its harness's (the plan's included model shows its provider,
-  /// Particle, while Claude Code runs it; cloudV2Inference.ts).
-  | { type: "ask"; text: string; harness: string; agent: string; model?: string; mark?: string }
+  | { type: "ask"; text: string; harness: string; agent: string; model?: string }
   /// Open in Profile… (Lawrence 2026-11-05): the field becomes a search of every browser profile,
   /// for the address `url` that `text` resolved to (``profileRows``).
   | { type: "inProfile"; url: string; text: string }
@@ -118,7 +116,7 @@ export function commandRows(rows: readonly ScreenRow[]): ScreenRow[] {
 }
 
 /// The agent the Ask row names.
-export type ScreenAsk = { harness: string; agent: string; model?: string; mark?: string };
+export type ScreenAsk = { harness: string; agent: string; model?: string };
 
 /// Open tabs, workspaces and visited pages shown under Ask.
 export const MAX_MATCH_ROWS = 4;

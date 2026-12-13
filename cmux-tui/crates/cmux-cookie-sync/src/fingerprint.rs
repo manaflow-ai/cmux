@@ -56,7 +56,14 @@ pub enum ScanError {
 
 /// The fingerprint of the Chromium `Cookies` database at `database`.
 pub fn fingerprint(database: &Path) -> Result<Scan, ScanError> {
-    Snapshot::copy(database)?.read(read)
+    let snapshot = Snapshot::copy(database)?;
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn =
+        Connection::open_with_flags(snapshot.database(), flags).map_err(|e| sqlite("open", &e))?;
+    let scan = read(&conn);
+    drop(conn);
+    drop(snapshot);
+    scan
 }
 
 /// The fingerprint of an open Chromium cookie store.
@@ -136,7 +143,7 @@ fn hash_value(hash: &mut Fnv, value: ValueRef<'_>) {
     }
 }
 
-pub(crate) fn columns(conn: &Connection) -> Result<HashSet<String>, ScanError> {
+fn columns(conn: &Connection) -> Result<HashSet<String>, ScanError> {
     let mut statement =
         conn.prepare("PRAGMA table_info(cookies)").map_err(|e| sqlite("schema", &e))?;
     let names = statement
@@ -148,7 +155,7 @@ pub(crate) fn columns(conn: &Connection) -> Result<HashSet<String>, ScanError> {
 }
 
 /// A short reason from SQLite's error code (its messages can carry a path).
-pub(crate) fn sqlite(step: &str, error: &rusqlite::Error) -> ScanError {
+fn sqlite(step: &str, error: &rusqlite::Error) -> ScanError {
     let code =
         error.sqlite_error_code().map_or_else(|| "error".to_owned(), |code| format!("{code:?}"));
     ScanError::Unreadable(format!("{step}: {code}"))
@@ -157,14 +164,14 @@ pub(crate) fn sqlite(step: &str, error: &rusqlite::Error) -> ScanError {
 static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
 
 /// A private copy of a database and its journal, removed on drop.
-pub(crate) struct Snapshot {
+struct Snapshot {
     directory: PathBuf,
 }
 
 impl Snapshot {
     const NAME: &'static str = "Cookies";
 
-    pub(crate) fn copy(database: &Path) -> Result<Self, ScanError> {
+    fn copy(database: &Path) -> Result<Self, ScanError> {
         match std::fs::metadata(database) {
             Ok(meta) if meta.is_file() => {}
             Ok(_) => return Err(ScanError::Unreadable("not a file".to_owned())),
@@ -196,17 +203,6 @@ impl Snapshot {
 
     fn database(&self) -> PathBuf {
         self.directory.join(Self::NAME)
-    }
-
-    /// Opens the copy (read-write, so SQLite rolls back a hot journal or replays the WAL) and reads it.
-    pub(crate) fn read<T>(
-        &self,
-        read: impl FnOnce(&Connection) -> Result<T, ScanError>,
-    ) -> Result<T, ScanError> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let conn =
-            Connection::open_with_flags(self.database(), flags).map_err(|e| sqlite("open", &e))?;
-        read(&conn)
     }
 }
 

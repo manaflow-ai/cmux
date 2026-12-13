@@ -5,7 +5,6 @@
 // (cmux-cloud-start-core `moves`, `computer_status`); this only picks the words and which rows draw.
 //
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
-import type { HeaderMoveTarget } from "../header/headerState";
 import type { StringKey, Translate } from "../i18n";
 import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
 import { isRawMachineId } from "../machineCardText";
@@ -109,7 +108,7 @@ export const STATE_WORDS: Readonly<Partial<Record<MachineChipState, StringKey>>>
   partial: "machineChip.state.partial",
   failed: "machineChip.state.failed",
   notMoved: "machineChip.state.notMoved",
-  paused: "machineCard.asleep",
+  paused: "machineChip.state.paused",
   reconnecting: "machineChip.state.reconnecting",
   waking: "machineCard.waking",
   machineFailed: "machineCard.failed",
@@ -149,28 +148,22 @@ export type MachineMenuRows = {
 export function machineMenuRows({
   onCloud,
   move,
-  status,
   canMoveToCloud,
   canBringBack,
   devices,
 }: {
   onCloud: boolean;
-  move: (Pick<MoveView, "state" | "canCancel" | "canRetry"> & { finishing?: boolean }) | undefined;
-  status?: PlaceState["status"];
+  move: Pick<MoveView, "state" | "canCancel" | "canRetry"> | undefined;
   canMoveToCloud: boolean;
   canBringBack: boolean;
   devices: number;
 }): MachineMenuRows {
-  const moving = move?.state === "moving" || status?.phase === "moving";
-  const failed = move?.state === "failed" || (!moving && status?.phase === "move_failed");
-  const cancel =
-    move?.state === "moving"
-      ? move.canCancel && !move.finishing
-      : status?.phase === "moving" && status.move?.cancellable === true;
-  const retry = move?.state === "failed" ? move.canRetry : !moving && status?.phase === "move_failed";
+  const moving = move?.state === "moving";
+  const failed = move?.state === "failed";
+  const retry = failed && move.canRetry;
   const hasDevice = canBringBack || devices > 0;
   return {
-    cancel,
+    cancel: moving && move.canCancel,
     // Retry stands in for Move to Cloud after a failed move: never two rows that start the same move.
     toCloud: !moving && !retry && !onCloud && canMoveToCloud,
     devices: !moving && onCloud && hasDevice,
@@ -178,26 +171,6 @@ export function machineMenuRows({
     failed,
     retry,
   };
-}
-
-/// The other devices this chat can move to: non-local targets excluding the machine the chat already
-/// runs on (matched case-insensitively by id or label, as the app matches peers to Cloud machines).
-export function otherMoveTargets(
-  targets: readonly HeaderMoveTarget[],
-  where: MachineChipWhere,
-  shownName?: string,
-): HeaderMoveTarget[] {
-  const current = new Set(
-    [where.name, shownName]
-      .filter((value): value is string => Boolean(value?.trim()))
-      .map((value) => value.trim().toLowerCase()),
-  );
-  return targets.filter((target) => {
-    if (target.kind === "local") return false;
-    if (current.has(target.id.trim().toLowerCase())) return false;
-    if (current.has(target.label.trim().toLowerCase())) return false;
-    return true;
-  });
 }
 
 /// Whether any row follows the head: the separator under it draws only then.

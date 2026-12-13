@@ -3,7 +3,6 @@
 //! Unix sockets and WebSockets both call this module. The operation catalog is
 //! embedded as the one validation source so transport handlers cannot drift.
 
-use crate::panic_free::JsonFields;
 use cmux_json::JsonSet as _;
 
 mod auxiliary;
@@ -20,7 +19,6 @@ mod mouse;
 mod open_url;
 mod owner;
 pub(crate) mod palette_rank;
-mod request;
 mod revision_conflict;
 mod session;
 pub(crate) mod theme_scheme;
@@ -33,7 +31,6 @@ pub(crate) use open_url::is_web_url;
 pub(crate) use open_url::right_pane_beside_focused_dock;
 pub(crate) use owner::requires_connection_context;
 use owner::{OperationOwner, operation_owner};
-pub(crate) use request::ParsedResourceRequest;
 pub(crate) use revision_conflict::is_revision_conflict;
 use revision_conflict::revision_conflict_values;
 
@@ -97,6 +94,15 @@ pub(crate) fn resolve_terminal_wait_exit_id(
             Ok(terminal_id)
         }
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct ParsedResourceRequest {
+    pub envelope: RequestEnvelope,
+    pub selectors: ResourceSelectors,
+    pub fields: Map<String, Value>,
+    /// Who sends it, set by the daemon (never from the envelope).
+    pub actor: crate::workspace_registry::Actor,
 }
 
 /// The one parse of a connection line (decisions: the origin gate). `None`
@@ -207,6 +213,15 @@ pub(crate) fn malformed_resource_response(message: &str, error: ResourceError) -
     response
 }
 
+impl ParsedResourceRequest {
+    /// The durable mutation of this catalog-validated request, caused by its actor.
+    pub(crate) fn mutation(&self) -> anyhow::Result<crate::WorkspaceMutation> {
+        let key = self.envelope.idempotency_key.clone();
+        let key = key.expect("catalog-validated mutations have an idempotency key");
+        crate::WorkspaceMutation::new(key, "resource-api", self.actor.clone())
+    }
+}
+
 /// One request of `actor`, parsed and validated.
 pub(crate) fn parse_resource_request_as(
     message: &str,
@@ -246,7 +261,7 @@ pub(crate) fn validate_resource_envelope(
 ) -> Result<ParsedResourceRequest, ResourceError> {
     envelope.validate()?;
     let (selectors, fields) = validate_catalog_params(envelope.operation, &mut envelope.params)?;
-    Ok(ParsedResourceRequest { envelope, selectors, fields, actor, phone_lane: None })
+    Ok(ParsedResourceRequest { envelope, selectors, fields, actor })
 }
 
 fn dispatch_resource_request(
@@ -327,8 +342,7 @@ fn dispatch_resource_request(
                     request.fields.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
                 let snapshot = public_session_snapshot(mux)?;
                 Ok(Value::Array(
-                    snapshot
-                        .field("notifications")
+                    snapshot["notifications"]
                         .as_array()
                         .expect("public snapshot notifications are an array")
                         .iter()
@@ -397,8 +411,7 @@ fn list_resources(
     }
     let snapshot = public_session_snapshot(mux)?;
     let path_index = topology::SnapshotPathIndex::new(&snapshot);
-    let values = snapshot
-        .field(collection)
+    let values = snapshot[collection]
         .as_array()
         .ok_or_else(|| {
             ResourceError::operation_failed(
@@ -615,12 +628,9 @@ fn get_resource(
         ResourceTarget::Machine | ResourceTarget::Session => None,
     }
     .ok_or_else(|| ResourceError::not_found(collection, "<resolved>"))?;
-    public_session_snapshot(mux)?
-        .field(collection)
+    public_session_snapshot(mux)?[collection]
         .as_array()
-        .and_then(|values| {
-            values.iter().find(|value| value.field("id").as_str() == Some(public_id.as_str()))
-        })
+        .and_then(|values| values.iter().find(|value| value["id"] == public_id))
         .cloned()
         .ok_or_else(|| ResourceError::not_found(collection.trim_end_matches('s'), &public_id))
 }

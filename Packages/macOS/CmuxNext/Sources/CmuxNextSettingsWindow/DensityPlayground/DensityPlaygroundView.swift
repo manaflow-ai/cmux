@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
-import CmuxNextCompat
 
 /// The Density Playground's window content: the density picker and its actions on top, the values of one group
 /// (Vertical tabs, Horizontal tabs, Other) below, each with a slider, an exact field and a reset.
@@ -39,7 +38,6 @@ struct DensityPlaygroundView: View {
     }
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         content(theme: SettingsTheme.shared.tokens)
     }
 
@@ -229,7 +227,6 @@ private struct DensityPlaygroundRow: View {
     private var editing: Bool { focus.wrappedValue == entry.key }
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         let changed = model.isChanged(entry)
         let value = model.value(entry) ?? entry.range.lowerBound
         HStack(spacing: Size.gap) {

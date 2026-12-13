@@ -61,10 +61,12 @@ pub(super) fn run<C: ControlPlane>(
             ctx.projection.upsert(machine.clone());
             Ok(json!(machine))
         }
-        "cloud.machine.create" => {
+        "cloud.machine.create" | "cloud.machine.place" => {
             // Optional create features are validated by the selected backend's
             // capabilities. Preserve them across this relay, including on a
             // backend that will return an explicit unsupported-option error.
+            // Place takes create's params plus why and the folder; the server
+            // decides the machine (cmux-platform ChatPlacement.ts).
             const CREATE: &[&str] = &[
                 "name",
                 "size",
@@ -79,7 +81,22 @@ pub(super) fn run<C: ControlPlane>(
                 "bootstrap",
                 "machine_config_base64",
             ];
-            let fields = CREATE;
+            const PLACE: &[&str] = &[
+                "name",
+                "size",
+                "image",
+                "from_snapshot",
+                "origin",
+                "ttl_seconds",
+                "size_name",
+                "idle_seconds",
+                "bootstrap",
+                "machine_config_base64",
+                "provider",
+                "purpose",
+                "folder",
+            ];
+            let fields = if name == "cloud.machine.place" { PLACE } else { CREATE };
             let map = args::object(raw, fields)?;
             args::name(map, "name")?;
             args::size(map, "size")?;

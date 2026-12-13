@@ -407,12 +407,10 @@ function ChiefChat({
         <GuestComposer
           className="ui-glass"
           onSend={(text) => {
-            prompts.keepDraft("");
             prompts.add(text);
             queue.current?.queued();
           }}
-          initialText={prompts.draft()}
-          onDraft={(draft) => prompts.keepDraft(draft)}
+          onDraft={() => undefined}
           placeholder={t("chiefWeb.placeholder")}
           sendIcon={<ArrowUpIcon />}
           disabled={connection === "expired" || connection === "inaccessible"}

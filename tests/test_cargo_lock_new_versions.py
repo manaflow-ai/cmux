@@ -17,18 +17,15 @@ SOURCE = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).resolve().parent / "fixtures/cargo-lock-new-versions"
 
 
-def load(name: str, path: Path, register: bool = True):
+def load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    if register:
-        sys.modules[spec.name] = module
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
-# tests/git_fixture_env.py is each test file's private copy (`python3 -I` puts no folder on sys.path): registered, it
-# would make every other test's copy a second module object of one file (tests/test_script_module_loads.py).
-git_fixture_env = load("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py", register=False)
+git_fixture_env = load("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
 check = load("cargo_lock_new_versions", SOURCE / "scripts/cmux-next/cargo-lock-new-versions.py")
 BASE_A, BASE_B, HEAD_A = ((FIXTURES / name).read_text() for name in ("base-a.lock", "base-b.lock", "head-a.lock"))
 

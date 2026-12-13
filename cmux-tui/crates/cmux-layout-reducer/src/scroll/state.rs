@@ -499,13 +499,8 @@ impl ColumnScrollState {
         if focused == old_pane && old == new && !restored && !deferred {
             return delta;
         }
-        // Same-column focus switches only reveal the newly focused pane minimally
-        // so moving between visible panes inside a partially clipped or uncentered
-        // column/row never scrolls or re-centers the whole column.
         let mut effective_mode =
-            if matches!(source, ColumnFocusSource::Pointer | ColumnFocusSource::Scroll)
-                || (!column_changed && focused != old_pane)
-            {
+            if matches!(source, ColumnFocusSource::Pointer | ColumnFocusSource::Scroll) {
                 CenterFocusedColumn::Never
             } else {
                 self.mode

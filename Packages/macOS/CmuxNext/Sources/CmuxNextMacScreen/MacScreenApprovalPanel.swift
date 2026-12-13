@@ -30,8 +30,6 @@ public final class MacScreenApprovalPrompt {
     @ObservationIgnored private var panel: MacScreenApprovalPanel?
     @ObservationIgnored private let expiry = DemandTimer(owner: "mac-screen.approval-expiry")
     @ObservationIgnored private var watch: Task<Void, Never>?
-    /// The armed tracking of the card's error and answer in flight: one at a time, cancelled when the prompt is released.
-    @ObservationIgnored private var renderTracking: CancellableTracking.Held?
     /// Shows and hides the panel; tests replace it.
     @ObservationIgnored var present: @MainActor (Bool) -> Void = { _ in }
     /// Where the card's answers go (``answer(_:)``); tests replace it.
@@ -145,7 +143,7 @@ public final class MacScreenApprovalPrompt {
 
     /// Draws `request` (with the last error) in the cmux dialog card, then follows the error and the answer in flight.
     private func render(_ request: SessionRequest, in panel: MacScreenApprovalPanel) {
-        let (shown, registration) = CancellableTracking.track {
+        let shown = withObservationTracking {
             (error: error, answering: answering)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -153,7 +151,6 @@ public final class MacScreenApprovalPrompt {
                 self.render(current, in: panel)
             }
         }
-        renderTracking = registration.held // one at a time: a render of the next request ends the last one's
         let spec = Self.spec(request, error: shown.error)
         if panel.dialogView?.spec != spec {
             // A new request (not a redraw of the one shown): a click aimed at what was there before is not taken.

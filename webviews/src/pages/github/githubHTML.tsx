@@ -14,7 +14,6 @@
 // - every attribute but those named here is dropped (no class, style, id or event handler), and
 //   script, style, forms, frames, embeds and SVG are dropped with their contents.
 import { Fragment, type ReactNode } from "react";
-import { TaskCheckMark } from "../../ui/TaskCheckbox";
 import { Link, openableLink, type Open } from "./githubLink";
 
 /** The hosts GitHub serves a body's images from (PageDescriptor.githubImageSources). */
@@ -252,7 +251,7 @@ function element(el: Element, key: number, open: Open, depth: number): ReactNode
     case "input": {
       // A task list's box (GitHub draws it disabled); anything else is a form control.
       if (el.getAttribute("type") !== "checkbox") return null;
-      return <TaskCheckMark key={key} checked={el.hasAttribute("checked")} className="gh-md-task" />;
+      return <span key={key} className="gh-md-task" aria-hidden="true" />;
     }
     case "h1":
     case "h2":

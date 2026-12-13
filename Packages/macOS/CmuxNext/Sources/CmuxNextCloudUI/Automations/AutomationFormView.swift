@@ -1,6 +1,5 @@
 import SwiftUI
 import CmuxNextDesign
-import CmuxNextCompat
 
 /// The New and Edit form, in the detail pane where the automation shows (no sheet): name, what it
 /// does, when, where, and a time limit. Problems show under their field once the person tried to
@@ -14,7 +13,6 @@ struct AutomationFormView: View {
     @FocusState private var nameFocused: Bool
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         if let draft = page.draft {
             let binding = Binding<AutomationDraft>(get: { page.draft ?? draft }, set: { page.draft = $0 })
             let problems = tried ? Set(draft.problems) : []
@@ -82,7 +80,7 @@ struct AutomationFormView: View {
                 }
                 HStack(spacing: 8) {
                     Button(page.saving ? strings.formSaving : (draft.editing == nil ? strings.formCreate : strings.formSave), action: save)
-                        .buttonStyle(.cmuxPrimary).disabled(page.saving)
+                        .buttonStyle(.borderedProminent).disabled(page.saving)
                     CmuxDialogActionButton(strings.cancel, hint: .escape) { page.actionError = nil; page.draft = nil }
                 }
                 .controlSize(.small)
@@ -116,7 +114,6 @@ private struct ScheduleEditor: View {
     let palette: AutomationsPalette
 
     var body: some View {
-        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 6) {
             Picker(strings.formWhen, selection: kind) {
                 if schedule == .unchanged { Text(strings.scheduleUnchanged).tag(AutomationDraft.Schedule.Kind?.none) }

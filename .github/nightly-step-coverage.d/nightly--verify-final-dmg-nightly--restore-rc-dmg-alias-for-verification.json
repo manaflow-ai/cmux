@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "verify-final-dmg-nightly",
-  "step": "Restore RC DMG alias for verification",
-  "plumbing": true
-}

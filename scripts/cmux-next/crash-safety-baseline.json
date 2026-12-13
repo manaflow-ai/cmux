@@ -17,7 +17,7 @@
    "cmux-remote": 39,
    "cmux-terminal-client": 1,
    "cmux-tui": 72,
-   "cmux-tui-core": 181,
+   "cmux-tui-core": 184,
    "cmux-tui-hooks": 11,
    "cmux-tui-platform": 1,
    "cmux-tui-remote-access": 1,
@@ -32,12 +32,12 @@
    "cmux-tui-core": 24
   },
   "unwrap": {
-   "acpmux": 98,
+   "acpmux": 104,
    "chatmux-relay": 7,
    "cmux-remote": 4,
    "cmux-terminal-client": 30,
    "cmux-tui": 429,
-   "cmux-tui-core": 1088,
+   "cmux-tui-core": 1099,
    "cmux-tui-image-paste": 21,
    "cmux-tui-platform": 16,
    "cmux-tui-remote-access": 5,
@@ -58,7 +58,7 @@
    "CmuxNextBrowserAutomation": 7,
    "CmuxNextDesign": 13,
    "CmuxNextPages": 2,
-   "CmuxNextSidebar": 1,
+   "CmuxNextSidebar": 3,
    "MessagesLabHome": 20
   },
   "render_font": {
@@ -92,8 +92,7 @@
  "waived": {
   "rust": {
    "exit": {
-    "acpmux": 7,
-    "acpmux-sandbox": 2,
+    "acpmux": 9,
     "cmux-browser-host": 4,
     "cmux-rd-host": 1,
     "cmux-tui": 1,
@@ -154,7 +153,6 @@
     "CmuxNextFilesUI": 1,
     "CmuxNextHome": 1,
     "CmuxNextHostPressure": 1,
-    "CmuxNextOnboarding": 1,
     "CmuxNextPages": 1,
     "CmuxNextPalette": 4,
     "CmuxNextPhone": 1,
@@ -162,7 +160,7 @@
     "CmuxNextRemoteFetch": 1,
     "CmuxNextRemoteView": 1,
     "CmuxNextRemoteViewSessions": 1,
-    "CmuxNextSidebar": 3,
+    "CmuxNextSidebar": 2,
     "CmuxNextSignposts": 1,
     "CmuxNextTabs": 1,
     "CmuxNextVSCodeServer": 2,
