@@ -9,9 +9,11 @@ name: Cloud VM image canary
 # PR's base, so main's copy of this file is the one that runs, and a copy kept only on feat-cmux-next never ran (no
 # canary on any PR from #65993 to #82036; hq docs/handbook pattern: a pull_request_target workflow on a non-default
 # branch never runs). Both branches hold it; this copy on main is the one GitHub runs. The run's commit (github.sha)
-# is main's tip, so a local `uses: ./...` resolves main's files: the bake is named at feat-cmux-next and checks out
-# the PR's base commit (github.event.pull_request.base.sha) in canary mode, never github.sha. The overlay is main's
-# own, with its public ci-stable fetch (main's overlay takes no deploy key); the bake lays the same artifact name.
+# is main's tip, so a local `uses: ./...` resolves main's files: the overlay and the bake are named at feat-cmux-next,
+# and the bake checks out the PR's base commit (github.event.pull_request.base.sha) in canary mode, never github.sha.
+# Neither call passes a secret (tests/test_ci_fork_runner_routing.py: a secret goes only to a workflow of this
+# repository): the overlay takes its public ci-stable fetch (public: true, on a hosted runner for this event), and
+# the bake job reads the VM provider key from its own environment, cmux-next-vm-image-dev.
 #
 # Why pull_request_target, and what it takes from the PR. The bake needs the VM provider key of the cmux-next dev
 # account, a secret of environment cmux-next-vm-image-dev, which allows branch feat-cmux-next only: a pull_request
@@ -39,17 +41,17 @@ on:
 
 permissions: {}
 
-# One canary per PR at a time; a newer push replaces the waiting one. A running bake is never cancelled, so its
-# always() cleanup runs to the end.
+# One canary per PR at a time; a newer push cancels the older run (tests/test_ci_pr_runs_cancel_superseded.py). The
+# bake's cleanup steps are if: always(), which GitHub still runs on a cancelled job, so its VMs and snapshot go too.
 concurrency:
   group: cloud-vm-image-canary-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   ci-infra-overlay:
-    # Only the canary reads the overlay, and a fork head never starts the canary: the deploy-key fetch skips it too.
+    # Only the canary reads the overlay, and a fork head never starts the canary. No secret: the public fetch.
     if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
+    uses: manaflow-ai/cmux/.github/workflows/ci-infra-overlay.yml@feat-cmux-next
     with:
       name: cloud-vm-image-canary
       public: true
@@ -70,7 +72,5 @@ jobs:
       roll: false
       canary_pr: ${{ format('{0}', github.event.pull_request.number) }}
       canary_head_sha: ${{ github.event.pull_request.head.sha }}
-    # Only the VM provider key: the bake job's environment secret (the dev account) takes precedence over it anyway.
-    # No UI test login: the agent probes stay off, so no credential reaches a VM running the PR's payload.
-    secrets:
-      FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
+    # No secrets: the bake job reads the VM provider key from its environment (the dev account). No UI test login:
+    # the agent probes stay off, so no credential reaches a VM running the PR's payload.
