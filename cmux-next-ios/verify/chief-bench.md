@@ -280,16 +280,6 @@ for a page nobody sees. The opens have a few (the page is left by the tab switch
 else wants a reason. It is listed, not held to a target: the list still settles for a few seconds
 after launch in some runs (three passes in `top-tap`, one run of 2026-12-12, cause not found).
 
-`textDrawsPutOff` in the result counts the rows whose text was drawn a display frame or more after
-the row was shown. While the transcript moves, a turn of the main thread draws the text of its first
-two rows and of what fits in half a display frame, and the rest in the next frame
-(`ConversationTextDrawBudget`): a status-bar tap shows a whole screen of new rows in the frame in
-which its scroll begins, and that frame used to draw every row's text too. A phase at rest reads 0.
-Each drawing still waits inside the system for the one before it to reach its layer (QuartzCore's
-`CABackingStoreDeleteBuffer` and `CABackingStoreGetFrontTexture` in a phase's stacks); that wait is
-time the display stands still without the main thread running, so `hitch ms/s` carries it and
-`late frames` does not.
-
 `main late` is a rate over the phase's frames (`cpuSeconds`, first frame to last), and the phase's
 `seconds` is its wall time, which also holds the commands that begin and end it (5.0 s against 3.7 s
 in an open). Until 2026-12-10 the script took the response turn out of `rate × seconds`, which left
