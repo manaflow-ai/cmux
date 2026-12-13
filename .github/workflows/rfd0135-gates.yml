@@ -133,6 +133,10 @@ jobs:
           submodules: false
       - name: Initialize Ghostty protocol submodules
         run: git submodule update --init --depth 1 ghostty ghostty-next
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install Linux cmux-tui build dependencies
         run: |
           bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
@@ -154,6 +158,10 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The gates build cmux-tui with a bare cargo, which takes a job per visible core, more than the runner's memory
       # holds: the kernel SIGKILLed the acpmux rustc (nightly 47076421035, gates (lid-close), 2026-12-03). One job per
       # 6 GiB of the runner's memory (scripts/ci/cargo-mem-jobs.sh).
