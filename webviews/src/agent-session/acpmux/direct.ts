@@ -8621,9 +8621,10 @@ export class AcpmuxDirectClient {
     if (left) {
       left.after = after;
       left.fold = undefined;
-      const next = dedupPromptHeadsByPromptId([...prompts, ...left.prompts.filter((head) => head.seq > after)]);
+      const retained = left.prompts.filter((head) => head.seq > after);
+      const next = dedupPromptHeadsByPromptId([...prompts, ...retained]);
       left.prompts = next.slice(-MAX_HELD_PROMPT_HEADS);
-      left.promptTotal = next.length;
+      left.promptTotal += next.length - retained.length;
     } else {
       const next = dedupPromptHeadsByPromptId(prompts);
       this.newerLeft = { after, live: heard, prompts: next.slice(-MAX_HELD_PROMPT_HEADS), promptTotal: next.length };
@@ -8956,6 +8957,9 @@ export class AcpmuxDirectClient {
     const after = window.at(-1)!.seq;
     if (after >= first) return false;
     const heard = this.lastSeqHeard;
+    const priorTotal = this.newerLeft?.promptTotal ?? 0;
+    const priorPrompts = this.newerLeft?.prompts ?? [];
+    const heldPrompts = dedupPromptHeadsByPromptId(this.promptsHeldIn(-Infinity, Infinity));
     const prompts = dedupPromptHeadsByPromptId(
       [...this.promptsHeldIn(-Infinity, Infinity), ...(this.newerLeft?.prompts ?? [])].filter(
         (head) => head.seq > after,
@@ -8965,7 +8969,11 @@ export class AcpmuxDirectClient {
       after,
       live: heard,
       prompts: prompts.slice(-MAX_HELD_PROMPT_HEADS),
-      promptTotal: prompts.length,
+      promptTotal:
+        priorTotal +
+        heldPrompts.filter(
+          (head) => !head.promptId || !priorPrompts.some((prior) => prior.promptId === head.promptId),
+        ).length,
     };
     this.shedPrompts = PromptHeads.EMPTY;
     this.shedSteerByPromptId.clear();

@@ -28,7 +28,7 @@ afterAll(async () => {
 
 /// Records per turn, and per page the stand-in serves: a page is one turn.
 const TURN = 100;
-const PAGES = 1_000;
+const PAGES = 4_100;
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -56,7 +56,7 @@ function recordAt(sessionId: string, seq: number): EventRecord {
   } as EventRecord;
 }
 
-test("a reader scrolling up 1,000 pages and back down holds a bounded window of records", async () => {
+test("a reader scrolling up 4,100 pages and back down preserves logical prompt totals", async () => {
   const { AcpmuxDirectClient, HELD_RECORDS, HELD_KEPT } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const total = (PAGES + 20) * TURN;
