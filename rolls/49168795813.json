@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49168795813",
+  "recorded_at": "2026-12-13T22:04:04Z",
+  "reason": "cmux-tui 4d7ad802e1ad changes the image's cmux-tui (pinned a9e51a460faa)",
+  "dry_run": false,
+  "cmux_tui": "4d7ad802e1ad587f537549a0d329afb18b43b7a0",
+  "fixes": [
+    {
+      "sha": "4d7ad802e1ad587f537549a0d329afb18b43b7a0",
+      "mergedAt": "2026-12-13T13:30:40-08:00",
+      "subject": "ci: check the acpmux protocol IR on the PR that changes protocol types (#82385)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T22:04:04Z",
+    "snapshot_id": "sh-977b1333518e491fa2c3dde56f67283a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49168795813): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "326fa4d48e231f3cfec58209de14f12622d43314",
+    "image": "cloud-native-auto-4d7ad802-49168795813-1",
+    "revision": "ci-49168795813-1",
+    "at": "2026-12-13T22:04:04Z"
+  },
+  "rolled_back": false
+}
