@@ -1,13 +1,108 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Input } from "../../../ui/Input";
-import { useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { inheritsWindowColor } from "../inheritance";
+import { valueOf } from "../store";
 import { t, text } from "../strings";
 import { isHexColor } from "../validate";
 import type { EditorProps } from "./types";
 
 /** The window's own color, which an unset surface color shows in its swatch. */
 const WINDOW_COLOR = "var(--cmux-window-background, var(--cmux-surface-background, Canvas))";
+
+type RGB = [number, number, number];
+
+function parseRgb(raw: string): RGB | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const hex = value.match(/^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i);
+  if (hex) {
+    const n = Number.parseInt(hex[1]!, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const rgb = value.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+  if (rgb) {
+    return [
+      Math.max(0, Math.min(255, Math.round(Number(rgb[1])))),
+      Math.max(0, Math.min(255, Math.round(Number(rgb[2])))),
+      Math.max(0, Math.min(255, Math.round(Number(rgb[3])))),
+    ];
+  }
+  return null;
+}
+
+function toHex([r, g, b]: RGB): string {
+  const byte = (n: number) =>
+    Math.max(0, Math.min(255, Math.round(n)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${byte(r)}${byte(g)}${byte(b)}`.toUpperCase();
+}
+
+function mixRgb(a: RGB, b: RGB, t: number): RGB {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function luminance([r, g, b]: RGB): number {
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+function readThemeVar(name: string): RGB | null {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return null;
+  try {
+    return parseRgb(getComputedStyle(document.documentElement).getPropertyValue(name));
+  } catch {
+    return null;
+  }
+}
+
+function isDarkAppearance(): boolean {
+  const bg = readThemeVar("--cmux-window-background") ?? readThemeVar("--cmux-surface-background");
+  if (bg) return luminance(bg) <= 0.5;
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  return false;
+}
+
+/** Resolved #RRGGBB default for a Chief bubble color (matches HomeThemePalette + HomePalette). */
+function defaultBubbleHex(key: string, bubbleStyle: unknown): string | null {
+  if (!key.startsWith("home.bubbleColors.")) return null;
+  const dark = isDarkAppearance();
+  if (bubbleStyle !== "theme") {
+    switch (key) {
+      case "home.bubbleColors.sent":
+        return "#0284FE"; // colour-allow: iMessage sent bubble default hex
+      case "home.bubbleColors.sentText":
+        return "#FFFFFF"; // colour-allow: iMessage sent bubble text default hex
+      case "home.bubbleColors.received":
+        return dark ? "#3B3B3D" : "#E9E9EB"; // colour-allow: iMessage received bubble default hex
+      case "home.bubbleColors.receivedText":
+        return dark ? "#E1E1E1" : "#242424"; // colour-allow: iMessage received bubble text default hex
+      default:
+        return null;
+    }
+  }
+  const bg =
+    readThemeVar("--cmux-window-background") ??
+    readThemeVar("--cmux-surface-background") ??
+    (dark ? ([28, 28, 30] as RGB) : ([255, 255, 255] as RGB));
+  const fg = readThemeVar("--cmux-text") ?? (dark ? ([245, 245, 247] as RGB) : ([29, 29, 31] as RGB));
+  const accent = readThemeVar("--cmux-accent");
+  const onAccent = readThemeVar("--cmux-on-accent");
+  switch (key) {
+    case "home.bubbleColors.sent":
+      return toHex(accent ?? mixRgb(bg, fg, 0.22));
+    case "home.bubbleColors.sentText":
+      return toHex(accent ? (onAccent ?? (luminance(accent) > 0.5 ? [0, 0, 0] : [255, 255, 255])) : fg);
+    case "home.bubbleColors.received":
+      return toHex(mixRgb(bg, fg, 0.104));
+    case "home.bubbleColors.receivedText":
+      return toHex(mixRgb(bg, fg, 0.848));
+    default:
+      return null;
+  }
+}
 
 function normalized(input: string): string {
   const trimmed = input.trim();
@@ -39,9 +134,34 @@ export function ColorEditor({ row, value, disabled, labelId }: EditorProps) {
     well.addEventListener("change", onChange);
     return () => well.removeEventListener("change", onChange);
   };
+  const isBubbleColor = row.key.startsWith("home.bubbleColors.");
+  const bubbleStyle = useSettingsSelector((state) => (isBubbleColor ? valueOf(state, "home.chiefBubbleStyle") : null));
+  const [, setThemeTick] = useState(0);
+  useEffect(() => {
+    if (!isBubbleColor || typeof window === "undefined") return;
+    const bump = () => setThemeTick((n) => n + 1);
+    const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    media?.addEventListener?.("change", bump);
+    const observer =
+      typeof MutationObserver === "function" && typeof document !== "undefined" ? new MutationObserver(bump) : null;
+    if (observer && typeof document !== "undefined") {
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["style", "class", "data-theme"],
+      });
+    }
+    return () => {
+      media?.removeEventListener?.("change", bump);
+      observer?.disconnect();
+    };
+  }, [isBubbleColor]);
   // A surface color while unset shows the window's color, dimmed, with a badge (never the
-  // default label squeezed into the hex field).
+  // default label squeezed into the hex field). Bubble colors show the active Bubble Style's
+  // resolved #RRGGBB hex value and swatch instead of "Bubble Style" or flat grey.
   const inherited = stored === "" && draft === null && inheritsWindowColor(row.key);
+  const bubbleDefault = isBubbleColor ? defaultBubbleHex(row.key, bubbleStyle) : null;
+  const swatchValue = stored ? stored.slice(0, 7).toLowerCase() : (bubbleDefault?.toLowerCase() ?? "#808080");
+  const placeholder = inherited ? "" : (bubbleDefault ?? text(row.default_label));
   return (
     <span className="color-editor" data-inherited={inherited ? "" : undefined}>
       {inherited && <span className="inherit-badge">{t("settingsPage.inheritsWindow")}</span>}
@@ -55,7 +175,7 @@ export function ColorEditor({ row, value, disabled, labelId }: EditorProps) {
         type="color"
         className="swatch"
         data-swatch=""
-        value={stored ? stored.slice(0, 7).toLowerCase() : "#808080"}
+        value={swatchValue}
         disabled={disabled}
         aria-labelledby={labelId}
         onChange={(event) => store.preview(row.key, normalized(event.currentTarget.value) + alpha)}
@@ -65,7 +185,7 @@ export function ColorEditor({ row, value, disabled, labelId }: EditorProps) {
         type="text"
         spellCheck={false}
         value={draft ?? stored}
-        placeholder={inherited ? "" : text(row.default_label)}
+        placeholder={placeholder}
         disabled={disabled}
         aria-labelledby={labelId}
         aria-invalid={invalid}

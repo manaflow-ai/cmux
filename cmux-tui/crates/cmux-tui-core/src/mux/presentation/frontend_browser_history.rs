@@ -116,6 +116,38 @@ impl Mux {
         Ok((record, changed))
     }
 
+    /// Move a frontend-rendered browser to another engine (`webkit` or
+    /// `cef`) in place (`frontend-browser-tab-engine-v1`): the surface, tab
+    /// id, position, URL and profile stay; `tab-changed` carries the new
+    /// `browser_engine`, and the hosting app re-makes the page on it (a
+    /// Chromium tab whose protected media cannot play moves to WebKit).
+    pub fn set_frontend_browser_engine(
+        &self,
+        surface: SurfaceId,
+        engine: &str,
+    ) -> anyhow::Result<(FrontendBrowserRecord, bool)> {
+        let runtime =
+            self.surface(surface).ok_or_else(|| anyhow::anyhow!("unknown surface {surface}"))?;
+        let browser_id = self.frontend_browser_id(&runtime).ok_or_else(|| {
+            anyhow::anyhow!("surface {surface} is not a frontend-rendered browser")
+        })?;
+        self.refuse_conversation_tab(&runtime)?;
+        let (record, changed) = {
+            let mut registry =
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+            let result = registry.set_frontend_browser_engine(browser_id.as_str(), engine)?;
+            if result.1 {
+                self.reload_presentation(&registry)?;
+            }
+            result
+        };
+        if changed {
+            self.publish_journal_event();
+            self.emit_tab_changed(surface);
+        }
+        Ok((record, changed))
+    }
+
     /// The frontend browser id behind a surface, with the errors
     /// `update_frontend_browser_tab` reports.
     fn require_frontend_browser_id(&self, surface: SurfaceId) -> anyhow::Result<BrowserPublicId> {

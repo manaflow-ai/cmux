@@ -63,7 +63,7 @@ impl Rig {
             Via::WebSocket => ClientTransport::WebSocket,
             Via::Local | Via::MobileHost => ClientTransport::Unix,
         };
-        let client = self.mux.control_clients.register(transport, writer.clone());
+        let client = self.mux.control_clients().register(transport, writer.clone());
         if matches!(via, Via::MobileHost) {
             origin_gate::set_mobile_host_peer_for_test(&self.mux, client);
         }
@@ -444,8 +444,12 @@ fn host_policy_an_agent_split_does_not_shrink_the_grid_until_the_person_uses_the
     split_beside(&rig, &agent());
     rig.claim(&mac, (39, 26));
     assert_eq!(rig.grid(), (54, 40), "the agent's split does not count");
-    // The person types in the Mac pane: its own size counts again.
+    // The person types in the Mac pane: its own size counts again, and the
+    // phone gives its claim back to the Mac's person (handheld_yield.rs).
     rig.run(&mac, json!({"cmd":"note-size-activity","surface":rig.surface.id})).unwrap();
+    assert_eq!(rig.grid(), (39, 26));
+    // The phone used again: its claim counts with the Mac pane's own size.
+    rig.run(&phone, json!({"cmd":"note-size-activity","surface":rig.surface.id})).unwrap();
     assert_eq!(rig.grid(), (54, 26));
     rig.run(&phone, json!({"cmd":"release-surface-size","surface":rig.surface.id})).unwrap();
     assert_eq!(rig.grid(), (39, 26));
@@ -905,4 +909,97 @@ fn host_policy_a_local_connection_receipted_split_shrinks_the_mac_pane_at_once()
     wire_receipted_split(&rig, &rig.connection(Via::Local));
     rig.claim(&mac, (39, 26));
     assert_eq!(rig.grid(), (54, 26));
+}
+
+/// I17 (Aziz, 2026-12-03): "The Mac still shows the phone size despite me
+/// exiting the workspace on phone a long while ago." A phone that keeps
+/// claiming (it still refreshes its lease, as a page the app still counts as
+/// shown does) no longer pins the Mac's grid: the person's key or focus
+/// click in this Mac's view takes it back at once (handheld_yield.rs).
+#[test]
+fn mac_input_takes_the_grid_back_from_a_phone_that_keeps_claiming() {
+    let rig = rig("yield-input");
+    let mac = rig.mac((120, 40));
+    let phone = rig.phone("p1", (54, 40));
+    assert_eq!(rig.grid(), (54, 40));
+    // A key in the Mac's view.
+    rig.run(&mac, json!({"cmd":"send","surface":rig.surface.id,"text":"x"})).unwrap();
+    assert_eq!(rig.grid(), (120, 40), "the Mac's key took the grid back");
+    // The phone's lease refreshes (the same size) do not take it again.
+    for _ in 0..3 {
+        rig.claim(&phone, (54, 40));
+        assert_eq!(rig.grid(), (120, 40), "a same-size refresh took the grid from the Mac");
+    }
+    // The person uses the phone: its claim counts again.
+    rig.run(&phone, json!({"cmd":"note-size-activity","surface":rig.surface.id})).unwrap();
+    assert_eq!(rig.grid(), (54, 40));
+    // A focus click in the Mac's pane takes it back too.
+    rig.run(&mac, json!({"cmd":"note-size-activity","surface":rig.surface.id})).unwrap();
+    assert_eq!(rig.grid(), (120, 40), "the Mac's focus click took the grid back");
+    // The phone's own key brings its claim back.
+    rig.run(&phone, json!({"cmd":"send","surface":rig.surface.id,"text":"y"})).unwrap();
+    assert_eq!(rig.grid(), (54, 40), "the phone's key brought its claim back");
+}
+
+/// A yielded phone that turns (a new size) or leaves and comes back (a
+/// release, then a claim: the person opened the terminal again) claims
+/// again; a second phone yields as well.
+#[test]
+fn a_yielded_phone_claims_again_with_a_new_size_or_a_new_claim() {
+    let rig = rig("yield-reclaim");
+    let mac = rig.mac((120, 40));
+    let phone = rig.phone("p1", (54, 40));
+    let second = rig.phone("p2", (60, 30));
+    assert_eq!(rig.grid(), (54, 30));
+    rig.run(&mac, json!({"cmd":"note-size-activity","surface":rig.surface.id})).unwrap();
+    assert_eq!(rig.grid(), (120, 40), "every phone yielded");
+    // Rotated: a new size is a new claim.
+    rig.claim(&phone, (100, 20));
+    assert_eq!(rig.grid(), (100, 20));
+    rig.run(&mac, json!({"cmd":"send","surface":rig.surface.id,"text":"x"})).unwrap();
+    assert_eq!(rig.grid(), (120, 40));
+    // The other phone leaves the terminal and opens it again.
+    rig.run(&second, json!({"cmd":"release-surface-size","surface":rig.surface.id})).unwrap();
+    assert_eq!(rig.grid(), (120, 40));
+    rig.claim(&second, (60, 30));
+    assert_eq!(rig.grid(), (60, 30), "a claim after a release counts");
+}
+
+/// A phone that cannot show a larger grid (no `host-grid-view-v1`) keeps
+/// its ceiling when the Mac types: a wider grid would garble it.
+#[test]
+fn an_old_phone_keeps_its_ceiling_when_the_mac_types() {
+    let rig = rig("yield-old-phone");
+    let mac = rig.mac((120, 40));
+    let phone = rig.connection(Via::MobileHost);
+    rig.run(
+        &phone,
+        json!({"cmd":"set-client-info","kind":"ios","device_kind":"iphone","device_id":"old",
+               "remote":true,"capabilities":[SHARED_SIZING_CAPABILITY]}),
+    )
+    .unwrap();
+    attach_test_view(&rig.mux, phone.client, rig.surface.id, &phone.writer);
+    rig.claim(&phone, (54, 40));
+    assert_eq!(rig.grid(), (54, 40));
+    rig.run(&mac, json!({"cmd":"send","surface":rig.surface.id,"text":"x"})).unwrap();
+    assert_eq!(rig.grid(), (54, 40), "an old phone's ceiling stays");
+}
+
+/// Input from another machine or an agent's unattached `send` is not this
+/// Mac's person: a phone keeps its claim.
+#[test]
+fn only_this_macs_own_view_takes_the_grid_back() {
+    let rig = rig("yield-only-mac");
+    let _mac = rig.mac((120, 40));
+    let _phone = rig.phone("p1", (54, 40));
+    let other = rig.view_via(
+        Via::WebSocket,
+        json!({"kind":"frontend","device_kind":"mac","device_id":"m2"}),
+        (120, 40),
+    );
+    rig.run(&other, json!({"cmd":"send","surface":rig.surface.id,"text":"x"})).unwrap();
+    assert_eq!(rig.grid(), (54, 40), "another machine's key took the phone's claim");
+    let script = rig.connection(Via::Local);
+    rig.run(&script, json!({"cmd":"send","surface":rig.surface.id,"text":"x"})).unwrap();
+    assert_eq!(rig.grid(), (54, 40), "an unattached send took the phone's claim");
 }

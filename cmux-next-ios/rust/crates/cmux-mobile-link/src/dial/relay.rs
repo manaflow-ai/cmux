@@ -70,10 +70,6 @@ pub struct RelayEndpoint {
     /// This side's device id: the relay admits the two devices of the
     /// session.
     pub device_id: String,
-    /// How a join leaves this device: the system's proxy for the service
-    /// (`CONNECT`, PAC included) and the OS trust store, as signaling. The
-    /// dial sets it from [`super::DialOptions::egress`].
-    pub egress: crate::egress::Egress,
     token: Arc<dyn Fn() -> TokenFuture + Send + Sync>,
 }
 
@@ -94,13 +90,7 @@ impl RelayEndpoint {
         device_id: impl Into<String>,
         token: impl Fn() -> TokenFuture + Send + Sync + 'static,
     ) -> Self {
-        Self {
-            base_url: base_url.into(),
-            build_space,
-            device_id: device_id.into(),
-            egress: crate::egress::Egress::default(),
-            token: Arc::new(token),
-        }
+        Self { base_url: base_url.into(), build_space, device_id: device_id.into(), token: Arc::new(token) }
     }
 
     /// An endpoint with one fixed token (the phone's dial carries a fresh one).
@@ -149,12 +139,9 @@ pub enum RelayFailure {
     NoToken,
     /// The service answered and refused (`401` a token, `403`
     /// `not_in_session`, `404` an older service without the relay, `503`
-    /// `relay_off`), or the system's proxy needs a sign-in (`407`).
+    /// `relay_off`), or something between answered with this status (a
+    /// proxy's `403`).
     Refused { status: u16, code: String },
-    /// The system's proxy would not carry the join (its policy, or the
-    /// network needs a proxy and none is set). Not final: the proxy
-    /// settings can change with the network.
-    ProxyRefused { detail: String },
     /// The TLS handshake failed: a certificate this side does not trust,
     /// as a TLS-inspecting proxy presents.
     TlsRejected { detail: String },
@@ -171,7 +158,6 @@ impl RelayFailure {
             Self::NoToken => "no access token".into(),
             Self::Refused { status, code } if code.is_empty() => format!("refused ({status})"),
             Self::Refused { status, code } => format!("refused ({status} {code})"),
-            Self::ProxyRefused { detail } => format!("proxy refused: {detail}"),
             Self::TlsRejected { detail } => format!("TLS rejected: {detail}"),
             Self::Unreachable { detail } => format!("unreachable: {detail}"),
             Self::Timeout => format!("no answer in {} s", JOIN_WAIT.as_secs()),
@@ -182,26 +168,6 @@ impl RelayFailure {
     /// service): retrying in this session does not help.
     pub fn is_final(&self) -> bool {
         matches!(self, Self::Refused { status: 404 | 503, .. } | Self::Refused { status: 403, .. })
-    }
-}
-
-/// A failed join as a [`RelayFailure`]: a proxy that wants a sign-in is a
-/// `407`; one that refused by policy is [`RelayFailure::ProxyRefused`].
-fn classify_websocket(error: crate::egress::WebSocketError) -> RelayFailure {
-    use crate::egress::{EgressError, WebSocketError};
-    match error {
-        WebSocketError::Upgrade(error) => classify(error),
-        WebSocketError::Tls(detail) => RelayFailure::TlsRejected { detail },
-        WebSocketError::BadUrl(detail) => RelayFailure::Unreachable { detail },
-        WebSocketError::Egress(error @ EgressError::Io(_)) => {
-            RelayFailure::Unreachable { detail: error.to_string() }
-        }
-        WebSocketError::Egress(
-            error @ (EgressError::ProxyAuthMissing { .. }
-            | EgressError::ProxyAuthRefused { .. }
-            | EgressError::ProxyAuthUnsupported { .. }),
-        ) => RelayFailure::Refused { status: 407, code: error.to_string() },
-        WebSocketError::Egress(error) => RelayFailure::ProxyRefused { detail: error.to_string() },
     }
 }
 
@@ -278,16 +244,18 @@ impl RelayCarrier {
         if let Some(space) = &endpoint.build_space {
             headers.insert(crate::build_space::HEADER, header(space.as_str())?);
         }
-        let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
-        let (socket, via) =
-            tokio::time::timeout(JOIN_WAIT, crate::egress::connect_websocket(request, &endpoint.egress))
-                .await
-                .map_err(|_| RelayFailure::Timeout)?
-                .map_err(classify_websocket)?;
-        let path = crate::egress::PathKind::of(&via, &host);
-        if path != crate::egress::PathKind::Direct {
-            tracing::info!(path = path.as_str(), host, "relay joined through the proxy");
-        }
+        // Through the egress gate (docs/privacy.md) before the dial.
+        // Nagle off: the socket carries the tunnel's datagrams, already
+        // packed into frames by the writer. With it on, each frame behind
+        // an unacknowledged one waited for that ACK: terminal output through
+        // a 60 ms relay moved 21 to 32 Mbit/s where TURN, with the same
+        // round trip, moved 84 (link_flood_bench --row relay).
+        let join =
+            cmux_egress::ws::connect_async_with_config(request, None, true, "cmux_mobile_link::dial::relay");
+        let (socket, _) = tokio::time::timeout(JOIN_WAIT, join)
+            .await
+            .map_err(|_| RelayFailure::Timeout)?
+            .map_err(classify)?;
         let expected = uuid::Uuid::parse_str(peer_device).ok().map(|id| PeerId(*id.as_bytes()));
         Ok(Self::run(socket, expected))
     }
@@ -359,6 +327,7 @@ impl RelayCarrier {
             let (queue, dead_tx) = (Arc::clone(&queue), Arc::clone(&dead_tx));
             tokio::spawn(async move {
                 let mut heard = Instant::now();
+                let mut dropped = 0u64;
                 loop {
                     let next = tokio::select! {
                         next = source.next() => next,
@@ -388,7 +357,16 @@ impl RelayCarrier {
                             let Ok(datagrams) = frame.split_datagrams() else { continue };
                             for datagram in datagrams {
                                 match inbound_tx.try_send(Bytes::copy_from_slice(datagram)) {
-                                    Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
+                                    Ok(()) => {}
+                                    Err(mpsc::error::TrySendError::Full(_)) => {
+                                        dropped += 1;
+                                        if dropped.is_power_of_two() {
+                                            tracing::debug!(
+                                                dropped,
+                                                "relay inbound queue full; datagrams dropped"
+                                            );
+                                        }
+                                    }
                                     Err(mpsc::error::TrySendError::Closed(_)) => return,
                                 }
                             }
@@ -506,8 +484,6 @@ mod tests {
         assert!(!refused(401, "unauthorized").is_final());
         assert!(!refused(502, "").is_final());
         assert!(!RelayFailure::Timeout.is_final());
-        // A proxy's policy can change with the network: the join is tried again.
-        assert!(!RelayFailure::ProxyRefused { detail: "proxy said 403".into() }.is_final());
         assert_eq!(refused(503, "relay_off").describe(), "refused (503 relay_off)");
     }
 

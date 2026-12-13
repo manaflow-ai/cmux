@@ -10,6 +10,7 @@ import type { CommentsSendState } from "../comments/types";
 import { type DiffItem, type FileTreeSource } from "../diff-stream";
 import { treeFileRowPath } from "../file-activation";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../ui/Menu";
+import { watchPress } from "../ui/pressRelease";
 import type { NativePopupDescription, NativePopupEvent } from "../ui/nativePopup";
 import { defaultDiffFileFilter, isDiffFileFilterActive, type DiffFileFilter } from "../file-filter";
 import {
@@ -99,6 +100,7 @@ export function filteredFileTreeSource(
 export function FilesSidebar({
   commentEntries,
   commentLabels,
+  commentsThreads = false,
   commentsReview,
   commentsSendState,
   dispatch,
@@ -107,6 +109,8 @@ export function FilesSidebar({
   onActivateItem,
   onSelectComment,
   onSendComments,
+  onReplyComment,
+  onResolveComment,
   onSelectItem,
   onToggleViewedPath,
   selectedPath,
@@ -117,6 +121,7 @@ export function FilesSidebar({
 }: {
   commentEntries: SidebarCommentEntry[];
   commentLabels: DiffCommentLabels;
+  commentsThreads?: boolean;
   /** A review worktree's pull request and its Post to GitHub; absent for an ordinary worktree. */
   commentsReview?: CommentsReview;
   commentsSendState?: CommentsSendState;
@@ -127,6 +132,8 @@ export function FilesSidebar({
   onSelectComment: (entry: SidebarCommentEntry) => void;
   /** Sends every saved comment to the diff's chat; absent when the host cannot. */
   onSendComments?: () => void;
+  onReplyComment?: (comment: SidebarCommentEntry["comment"], message: string) => void;
+  onResolveComment?: (comment: SidebarCommentEntry["comment"], resolved: boolean) => void;
   onSelectItem: (itemId: string) => void;
   onToggleViewedPath: (path: string) => void;
   selectedPath: string;
@@ -148,6 +155,9 @@ export function FilesSidebar({
     }
   }
   const dragStart = useRef<{ startWidth: number; startX: number } | null>(null);
+  // The resize's press (pressRelease.ts): it ends also where the page never hears the release.
+  const stopResize = useRef<() => void>(undefined);
+  useEffect(() => () => stopResize.current?.(), []);
   const resizeFiles = (clientX: number) => {
     const start = dragStart.current;
     if (!start) {
@@ -175,17 +185,24 @@ export function FilesSidebar({
         tabIndex={0}
         onPointerDown={(event) => {
           dragStart.current = { startWidth: state.filesWidth, startX: event.clientX };
-          event.currentTarget.setPointerCapture(event.pointerId);
+          const handle = event.currentTarget;
+          handle.setPointerCapture(event.pointerId);
+          // Its pointerup sets the last width; any other end (cancelled, the window's blur, a move
+          // with no button down: released where the page never heard it) only stops the drag.
+          stopResize.current?.();
+          stopResize.current = watchPress(handle.ownerDocument, {
+            pointerId: event.pointerId,
+            end: (how, last) => {
+              stopResize.current = undefined;
+              if (how === "up" && last) {
+                resizeFiles(last.clientX);
+                dragStart.current = null;
+                handle.releasePointerCapture(last.pointerId);
+              } else dragStart.current = null;
+            },
+          });
         }}
         onPointerMove={(event) => resizeFiles(event.clientX)}
-        onPointerUp={(event) => {
-          resizeFiles(event.clientX);
-          dragStart.current = null;
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }}
-        onPointerCancel={() => {
-          dragStart.current = null;
-        }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
             return;
@@ -252,6 +269,9 @@ export function FilesSidebar({
         labels={commentLabels}
         onSelect={onSelectComment}
         onSend={onSendComments}
+        threads={commentsThreads}
+        onReply={onReplyComment}
+        onResolve={onResolveComment}
         sendState={commentsSendState}
         {...commentsReview}
       />

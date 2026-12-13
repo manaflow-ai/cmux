@@ -4,7 +4,7 @@ import CmuxNextDesign
 // action registry.
 extension SidebarListViewComponents {
     override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = contextMenu(for: event)
+        let menu = NSMenu.withoutSystemItems(contextMenu(for: event))
         // A menu look that draws (`sidebar.drawnMenus`) opens the same menu as a GlassMenu at
         // the pointer, which can take the look; AppKit's menu cannot be restyled.
         guard let menu, DesignSettings.shared.sidebarDrawnMenus, let window else { return menu }
@@ -32,8 +32,6 @@ extension SidebarListViewComponents {
             target = SidebarGroup.hostMachine(id).map { .section(.machine($0)) } ?? .group(id)
         case let .section(id)?, let .emptySection(id)?, let .folder(id, _)?:
             target = .section(id)
-        case let .doneFold(fold)? where fold.kind == .archive:
-            target = .background // the Archive row belongs to no list
         case let .doneFold(fold)? where fold.kind == .settled:
             target = .background // the sidebar's menu, with Archive Settled Chats
         case let .showMore(fold)? where fold.kind == .projects:

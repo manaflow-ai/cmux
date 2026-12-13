@@ -48,7 +48,7 @@ const USAGE: &str = "usage: (every verb takes --json, --jsonl or --quiet)
                                                address; else the machine catalog, `cmux machine ls`)
        cmux device SELECTOR show --catalog     (the machine catalog only)
        cmux device revoke|rotate ID|NAME       (a machine that joined with a pasted line)
-       cmux device doctor [MACHINE] [--fix]    (check an SSH machine and fix what it can)
+       cmux device doctor [MACHINE] [--fix]    (check an SSH machine and fix what it can; no MACHINE: this one, on a Mac with its iPhone path too; cmux phone doctor: the iPhone path only)
 
   cmux device add HOST (no --yes) opens Add Device in the cmux app. With --yes it adds HOST as a
   direct ssh peer, which copies this cmux. With --yes --hub, signed in to cmux, it joins HOST
@@ -325,7 +325,7 @@ pub(crate) const CREDENTIAL_ENV: &[&str] = &[
     "CMUX_PANE_APP_CREDENTIAL",
     "WEFT_ADMIN_TOKEN",
     "WEFT_TICKET_SEED",
-    // Cloud VM providers' credentials (cmux-vm-pool gce.rs, freestyle.rs): `cmux vm` reads them in
+    // Cloud VM providers' credentials (the private pool tool's): `cmux vm` reads them in
     // its own process; no child this module starts makes a VM.
     "CLOUDSDK_AUTH_ACCESS_TOKEN",
     "GOOGLE_OAUTH_ACCESS_TOKEN",
@@ -568,6 +568,16 @@ fn state_words(state: State) -> &'static str {
     }
 }
 
+/// A device row's detail as the CLI prints it: the plain detail every surface shows, and for a
+/// parked peer the command that removes it, which only a terminal can run.
+fn cli_detail(d: &model::Device) -> Option<String> {
+    let detail = d.detail.clone()?;
+    if !d.parked {
+        return Some(detail);
+    }
+    Some(format!("{detail} If it is gone for good: cmux device remove {}", shell_word(&d.name)))
+}
+
 fn print_listing(listing: &Listing, notes: &[String]) {
     let net = &listing.network;
     match (&net.this, net.up) {
@@ -584,7 +594,7 @@ fn print_listing(listing: &Listing, notes: &[String]) {
         for d in &listing.devices {
             let roles: Vec<&str> = d.roles.iter().copied().map(role_words).collect();
             println!("  {:<28} {:<22} {}", d.name, state_words(d.state), roles.join(", "));
-            if let Some(detail) = &d.detail {
+            if let Some(detail) = cli_detail(d) {
                 println!("  {:<28} {detail}", "");
             }
         }

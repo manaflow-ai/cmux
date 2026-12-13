@@ -14,7 +14,7 @@ extension WorkspaceRowView {
         // Each detail line adds exactly its own height (`SidebarDensityTokens.rowHeightWithSubtitle`), with no gap
         // between stacked lines; the labels' own line spacing separates them.
         let sh = SidebarStyle.detailLineHeight
-        let lines = (hasSubtitle ? 1 : 0) + (hasMeta ? 1 : 0)
+        let lines = Self.stackedDetailLines(expanded: isExpanded, subtitle: hasSubtitle, meta: hasMeta)
         let stackTop = (b.height - th - CGFloat(lines) * sh) / 2
         // The title centers its capitals on its line of the stack (#27598).
         let titleCenter = stackTop + th / 2
@@ -30,6 +30,16 @@ extension WorkspaceRowView {
     }
 
     var hasMeta: Bool { !metaLabel.stringValue.isEmpty }
+
+    /// The detail lines the title stacks with. An expanded row is always two lines tall (`SidebarLayoutMetrics.rowStep`), so
+    /// it stacks its title over one detail line's room even while it has none: a summary or preview arriving late (a chat's
+    /// first message, a notification's text) fills that room and never moves the title, the icon or the trailing marks,
+    /// which center on the title's line (Leo 2026-11-24: "we need to have more things decoupled from possible shifts").
+    /// A third line (meta) grows the row by itself, and the title stays where it was.
+    static func stackedDetailLines(expanded: Bool, subtitle: Bool, meta: Bool) -> Int {
+        let lines = (subtitle ? 1 : 0) + (meta ? 1 : 0)
+        return expanded ? max(1, lines) : lines
+    }
 
     /// Lays out the age (or a one-line status) left of `trailing` and returns the new trailing edge.
     func layoutTime(trailing: CGFloat, cy: CGFloat, height: CGFloat) -> CGFloat {
@@ -50,8 +60,9 @@ extension WorkspaceRowView {
     /// on a pinned one (David Beyer 2026-11-20: pinning by drag is awkward). No row draws a pin at rest (Leo
     /// 2026-10-21: "no empty pin symbol by default"). Returns its minX while it shows.
     func layoutPin(rowWidth: CGFloat, showMore: Bool, moreFrame: NSRect, control: CGFloat, fades: Bool) -> CGFloat? {
-        // The pin state is read only while the controls show: a row at rest asks nothing.
-        let pinned = showMore ? isPinned?() : nil
+        // The pin state is read only while the controls show: a row at rest asks nothing. A row whose leading pin is its
+        // own Unpin shows no second one here (one pin per row, as a loose pinned row, `SidebarItemRowView+HoverActions`).
+        let pinned = showMore && pinToggle?.button.isHidden != false ? isPinned?() : nil
         setHoverShown(pinSlot, pinned != nil, fades: fades)
         guard let pinned else { return nil }
         pinSlot.made.map { applyPin($0, pinned: pinned) }

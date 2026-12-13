@@ -17,9 +17,7 @@ import UIKit
 /// yet never shows. Nothing here toggles a property that changes the view's
 /// measured size, so measuring it never feeds back into another layout.
 open class ComposerReturnTextView: UITextView {
-    public var returnPolicy: ComposerReturnPolicy {
-        didSet { unsettle() }
-    }
+    public var returnPolicy: ComposerReturnPolicy
     /// Called when Return should send the draft.
     public var onSend: (() -> Void)?
     /// Whether the edit menu offers New Line (for a composer whose Return sends).
@@ -63,18 +61,7 @@ open class ComposerReturnTextView: UITextView {
     }
 
     override open var text: String! {
-        didSet {
-            updatePlaceholder()
-            unsettle()
-        }
-    }
-
-    override open var font: UIFont? {
-        didSet { unsettle() }
-    }
-
-    override open var textContainerInset: UIEdgeInsets {
-        didSet { unsettle() }
+        didSet { updatePlaceholder() }
     }
 
     // MARK: Height
@@ -109,179 +96,43 @@ open class ComposerReturnTextView: UITextView {
         return height
     }
 
-    /// The text's height at `width`, as far as the field's height depends on it: all of a
-    /// draft that fits in `maxLines`, else the height of a leading part already taller than
-    /// the field (it scrolls, so its height is `maxHeight` whatever follows).
+    /// The text's own height at `width` (all of it, however tall).
     ///
-    /// Constant cost per keystroke in the draft's length: a draft past the field is measured
-    /// from its first `measureChunk` units (doubled until they overflow the field), so typing
-    /// anywhere after them measures nothing (the same prefix is cached). Measuring the whole
-    /// draft on every key laid out all of it, several times per SwiftUI update, one width
-    /// per slot: seconds of lag per few keys in a 5,000-character draft on a phone in Low
-    /// Power Mode (Leo, 2026-11-23; ComposerTypingLagUITests).
+    /// The last answer is kept with everything it was measured from, and the same question gets it back without
+    /// laying the text out again. SwiftUI asks a field its size two or three times in one layout pass (a stack
+    /// prioritizing its children, then sizing them) and again on every pass that touches the row, and each
+    /// `sizeThatFits` resizes the text container, which drops its layout and lays every line out again (TextKit 2).
+    /// Every terminal tab beside an open workspace tab has a composer, so opening an agent tab spent 20 to 50 ms of
+    /// the main thread measuring empty fields (2026-12-04 hang tour).
     public func contentHeight(width: CGFloat) -> CGFloat {
-        let full = (text ?? "") as NSString
-        let width = max(width, 1)
-        #if DEBUG
-        if Self.measuresWholeDraft {
-            // The old rule, for a before/after from one harness: the whole draft, one answer kept.
-            let height = measure(full as String, width: width, whole: true)
-            measured = measured.filter { $0.key.width == width }
-            return height
-        }
-        #endif
-        var limit = Self.measureChunk
-        while true {
-            if full.length <= limit { return measure(full as String, width: width, whole: true) }
-            let cut = full.rangeOfComposedCharacterSequence(at: limit).location
-            let height = measure(full.substring(to: cut), width: width, whole: false)
-            if fieldHeight.scrolls(contentHeight: height) { return height }
-            limit *= 2
-        }
-    }
-
-    /// UTF-16 units measured first in a long draft: more than the field holds on a
-    /// phone (14 lines of ~45 characters); an iPad's wider lines double it once or twice.
-    static let measureChunk = 1_024
-
-    /// The height of `text` at `width` in this view's font and insets. `whole`: the view's
-    /// own text (measured by the view, as before); else a prefix, measured by a probe
-    /// configured the same. SwiftUI's HStack asks for the field's size at several widths in
-    /// one pass (none, zero, unbounded, the offered one) and asks again in each pass: one
-    /// answer per width stands while text, font and insets are the same. A short ring of
-    /// answers visited in turn by more widths than it holds never hit (the gate measured
-    /// 45 prefix layouts per key with four slots).
-    private func measure(_ text: String, width: CGFloat, whole: Bool) -> CGFloat {
-        #if DEBUG
-        Self.measureCalls += 1
-        #endif
-        let key = MeasureKey(text: text, width: width, font: font, inset: textContainerInset,
-                             padding: textContainer.lineFragmentPadding)
-        if let index = measured.firstIndex(where: { $0.key.width == width }) {
-            if measured[index].key == key { return measured[index].height }
-            measured.remove(at: index)
-        }
-        #if DEBUG
-        let began = CACurrentMediaTime()
-        defer { Self.measureSeconds += CACurrentMediaTime() - began }
-        #endif
-        let height: CGFloat
-        if whole {
-            height = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        } else {
-            let probe = measureProbe
-            probe.font = font
-            probe.textContainerInset = textContainerInset
-            probe.textContainer.lineFragmentPadding = textContainer.lineFragmentPadding
-            probe.text = text
-            height = probe.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        }
-        #if DEBUG
-        Self.measuredUnits += (text as NSString).length
-        #endif
-        measured.append((key, height))
-        if measured.count > Self.measuredWidths { measured.removeFirst(measured.count - Self.measuredWidths) }
+        let question = Measure(width: max(width, 1), text: text ?? "", font: font, inset: textContainerInset,
+                               padding: textContainer.lineFragmentPadding)
+        if let lastMeasure, lastMeasure.question == question { return lastMeasure.height }
+        let height = sizeThatFits(CGSize(width: question.width, height: .greatestFiniteMagnitude)).height
+        lastMeasure = (question, height)
+        measuredLayouts += 1
         return height
     }
 
-    private lazy var measureProbe: UITextView = {
-        let probe = UITextView(frame: .zero, textContainer: nil)
-        probe.isScrollEnabled = isScrollEnabled
-        return probe
-    }()
-
-    private struct MeasureKey: Equatable {
-        var text: String
-        var width: CGFloat
-        var font: UIFont?
-        var inset: UIEdgeInsets
-        var padding: CGFloat
+    /// What a measured height depends on: the text, its font, the container's insets and padding, and the width.
+    private struct Measure: Equatable {
+        let width: CGFloat
+        let text: String
+        let font: UIFont?
+        let inset: UIEdgeInsets
+        let padding: CGFloat
     }
-    /// One answer per width, the oldest width dropped past this many.
-    private static let measuredWidths = 16
-    private var measured: [(key: MeasureKey, height: CGFloat)] = []
 
-    /// The field's size for a proposed width (SwiftUI's `sizeThatFits`): as wide as offered,
-    /// as tall as `fieldHeight` says for the text at the field's own width.
-    ///
-    /// The height is settled after each edit (`settleAfterEdit()`) and on a width change, and
-    /// answered here as stored, whatever width is proposed: SwiftUI's HStack asks several
-    /// widths per pass, and passes repeat, so measuring here measured tens of times per key
-    /// (seconds of lag in a 5,000-character draft, Leo 2026-11-23; ComposerTypingLagUITests).
-    /// Before the view has a width it measures at the proposed one.
+    private var lastMeasure: (question: Measure, height: CGFloat)?
+
+    /// How many measures laid the text out (the rest were answered from `lastMeasure`).
+    public private(set) var measuredLayouts = 0
+
+    /// The field's size for a proposed width (SwiftUI's `sizeThatFits`):
+    /// as wide as offered, as tall as `fieldHeight` says for the text.
     public func fittingSize(proposedWidth: CGFloat?) -> CGSize {
         let width = proposedWidth ?? (bounds.width > 0 ? bounds.width : 240)
-        #if DEBUG
-        InputLatencyTrace.shared?.count("size_questions")
-        #endif
-        #if DEBUG
-        if Self.measuresWholeDraft {
-            return CGSize(width: width, height: fieldHeight.height(contentHeight: contentHeight(width: width)))
-        }
-        #endif
-        if let settled { return CGSize(width: width, height: settled.height) }
-        guard bounds.width > 0 else {
-            return CGSize(width: width, height: fieldHeight.height(contentHeight: contentHeight(width: width)))
-        }
-        return CGSize(width: width, height: settle(width: bounds.width).height)
-    }
-
-    /// After the text changed (the delegate's `textViewDidChange`): settles the height for the
-    /// new text and asks SwiftUI to size the field again only when the height changed. A key
-    /// typed into a draft already past `maxLines` lays out nothing: typing only adds lines,
-    /// and the field is at its cap.
-    public func settleAfterEdit() {
-        let insertedOnly = insertingOnly
-        insertingOnly = false
-        #if DEBUG
-        if Self.measuresWholeDraft { return invalidateIntrinsicContentSize() }
-        #endif
-        guard let old = settled else { return invalidateIntrinsicContentSize() }
-        if insertedOnly, old.scrolls { return }
-        if settle(width: old.width).height != old.height { invalidateIntrinsicContentSize() }
-    }
-
-    /// The field's height at the field's width: `height`, and whether the text overflows it.
-    private var settled: (width: CGFloat, height: CGFloat, scrolls: Bool)?
-
-    /// The text's height as last settled (`contentHeight(width:)` at the field's width): past
-    /// `maxLines` a leading part already taller than the field, so clamp against it only. Nil
-    /// until the field has a width and a size was asked. For layout that follows the field's
-    /// height (an inset, an overlap): read this, never measure per layout pass.
-    public private(set) var settledContentHeight: CGFloat?
-
-    /// Something outside the text changed the height rule (a reserve, a strip): measure again
-    /// at the field's width, and ask SwiftUI to size the field again if its height changed.
-    public func resettle() {
-        guard bounds.width > 0 else { return unsettle(invalidate: true) }
-        let old = settled?.height
-        if settle(width: bounds.width).height != old { invalidateIntrinsicContentSize() }
-    }
-    /// Set while a typed text goes in at a caret with nothing selected or marked.
-    private var insertingOnly = false
-
-    @discardableResult
-    private func settle(width: CGFloat) -> (width: CGFloat, height: CGFloat, scrolls: Bool) {
-        let rule = fieldHeight
-        let content = contentHeight(width: width)
-        settledContentHeight = content
-        let result = (width: width, height: rule.height(contentHeight: content), scrolls: rule.scrolls(contentHeight: content))
-        settled = result
-        return result
-    }
-
-    /// Text, font, insets or `maxLines` changed: the next size asked for measures again.
-    private func unsettle(invalidate: Bool = false) {
-        settled = nil
-        settledContentHeight = nil
-        if invalidate { invalidateIntrinsicContentSize() }
-    }
-
-    /// Whether the text now wants another field height than the field has: an edit gained
-    /// or lost a line (`ComposerLineMotion`). False before the field is laid out.
-    public var lineCountChangePending: Bool {
-        guard bounds.width > 0, bounds.height > 0 else { return false }
-        return abs(fittingSize(proposedWidth: bounds.width).height - bounds.height) > 0.5
+        return CGSize(width: width, height: fieldHeight.height(contentHeight: contentHeight(width: width)))
     }
 
     /// Whether the text is taller than the field (it scrolls inside).
@@ -312,66 +163,8 @@ open class ComposerReturnTextView: UITextView {
         if contentOffset.y != top { contentOffset.y = top }
     }
 
-    #if DEBUG
-    /// UTF-16 units every composer has laid out to measure its height, so a
-    /// test can see what one keystroke costs in text layout
-    /// (`<field id>_key_layout_units`, ComposerTypingLagUITests).
-    public static var measuredUnits = 0
-    /// Height lookups (cached or not) and the widths asked, per key (`_key_measure_calls`).
-    public static var measureCalls = 0
-    /// Time spent laying out text to measure it (`_key_measure_ms`).
-    public static var measureSeconds: CFTimeInterval = 0
-
-    /// `-cmux-mobile-composer-measure-whole`: measure the whole draft on every key with one
-    /// answer kept, as before the fix (ComposerTypingLagUITests' before rows).
-    /// Composers read the draft in their body while it is on (base's per-key rebuild, too).
-    public static let measuresWholeDraft = CommandLine.arguments.contains("-cmux-mobile-composer-measure-whole")
-
-    #endif
-
-    /// A typed text at a bare caret only adds lines (`settleAfterEdit()`).
-    override open func insertText(_ text: String) {
-        insertingOnly = selectedRange.length == 0 && markedTextRange == nil
-        defer { insertingOnly = false }
-        #if DEBUG
-        if let trace = InputLatencyTrace.shared { return tracedInsert(text, trace: trace) }
-        #endif
-        super.insertText(text)
-    }
-
-    #if DEBUG
-    /// A typed key to the frame that draws it (`InputLatencyTrace`:
-    /// `<field id>_key_frame`), to its frame committed (`_key_commit`), and
-    /// the text it laid out to measure the field (`_key_layout_units`).
-    private func tracedInsert(_ text: String, trace: InputLatencyTrace) {
-        let id = accessibilityIdentifier ?? "composer"
-        let start = CACurrentMediaTime()
-        let cpu = InputLatencyTrace.threadCPUms()
-        let units = Self.measuredUnits
-        let calls = Self.measureCalls
-        let seconds = Self.measureSeconds
-        let counters = trace.counters
-        super.insertText(text)
-        trace.sampleAtNextFrame("\(id)_key_frame", since: start)
-        trace.sampleAfterCommit("\(id)_key_commit", since: start)
-        // The main thread's CPU from the key to its frame committed.
-        trace.afterCommit { trace.sample("\(id)_key_cpu", ms: InputLatencyTrace.threadCPUms() - cpu) }
-        trace.atNextFrame {
-            for (name, value) in trace.counters { trace.sample("\(id)_key_\(name)", ms: Double(value - (counters[name] ?? 0))) }
-            trace.sample("\(id)_key_layout_units", ms: Double(Self.measuredUnits - units))
-            trace.sample("\(id)_key_measure_calls", ms: Double(Self.measureCalls - calls))
-            trace.sample("\(id)_key_measure_ms", ms: (Self.measureSeconds - seconds) * 1_000)
-        }
-    }
-    #endif
-
     override open func layoutSubviews() {
         super.layoutSubviews()
-        // A new width (rotation, the send button showing): the height for it.
-        if let old = settled, bounds.width > 0, abs(bounds.width - old.width) > 0.5,
-           settle(width: bounds.width).height != old.height {
-            invalidateIntrinsicContentSize()
-        }
         if !textOverflows { pinToTop() }
         let width = max(0, bounds.width - textContainerInset.left - textContainerInset.right)
         let size = placeholderLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))

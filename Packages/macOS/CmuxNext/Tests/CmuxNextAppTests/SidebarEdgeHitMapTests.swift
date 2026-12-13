@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// What a click lands on around the sidebar's edge facing the content, where the resize band and
@@ -11,7 +12,7 @@ import Testing
 /// window's frame view, so it measures the shipped routing, not a model of it. It also writes the
 /// map over a render of the window in light and dark (`artifacts/sidebar-hitmap/hitmap.png`, git-ignored) for the
 /// before/after shots: red takes a resize, blue the scroller.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarEdgeHitMapTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SidebarEdgeHitMapTests {
     enum Target: Equatable { case resize, scroller, other }
 
     struct Fixture {
@@ -109,6 +110,36 @@ import Testing
             for x in stride(from: knob.minX + 0.25, to: knob.maxX, by: 0.5) where !(band.minX..<band.maxX).contains(x) {
                 #expect(Self.target(atX: x, y: y, in: f) == .scroller, "a press on the knob at x \(x - f.root.sidebar.frame.maxX) pt from the edge")
             }
+        }
+    }
+
+    /// https://github.com/manaflow-ai/cmux/issues/53360: the band wins over the scroller at every
+    /// density. Each app density (its gutter and divider metrics) and each sidebar row density keeps
+    /// every band point a resize level with the shown knob, the band at least its minimum width, and
+    /// the knob's columns beside the band a scroll.
+    @Test(arguments: Density.allCases, SidebarDensity.allCases)
+    func theBandWinsOverTheScrollerAtEveryDensity(density: Density, sidebarDensity: SidebarDensity) throws {
+        let savedTokens = DesignSettings.shared.densityTokens
+        let savedFromThemeFile = DesignSettings.shared.densityFromThemeFile
+        let savedSidebar = DesignSettings.shared.sidebarSections.density
+        DesignSettings.shared.density = density
+        DesignSettings.shared.sidebarSections.density = sidebarDensity
+        defer {
+            DesignSettings.shared.densityTokens = savedTokens
+            DesignSettings.shared.densityFromThemeFile = savedFromThemeFile
+            DesignSettings.shared.sidebarSections.density = savedSidebar
+        }
+        let f = try Self.fixture()
+        defer { f.window.close() }
+        let knob = try Self.knob(f)
+        let band = f.root.convert(f.handle.bounds, from: f.handle)
+        let label = "\(density)/\(sidebarDensity)"
+        #expect(band.width >= SidebarResizeBand.minimumWidth, "\(label)")
+        for x in stride(from: band.minX + 0.25, to: band.maxX, by: 0.5) {
+            #expect(Self.target(atX: x, y: knob.midY, in: f) == .resize, "\(label): a press at x \(x - band.minX) pt into the band")
+        }
+        for x in stride(from: knob.minX + 0.25, to: knob.maxX, by: 0.5) where !(band.minX..<band.maxX).contains(x) {
+            #expect(Self.target(atX: x, y: knob.midY, in: f) == .scroller, "\(label): a press on the knob at x \(x - band.minX) pt from the band")
         }
     }
 

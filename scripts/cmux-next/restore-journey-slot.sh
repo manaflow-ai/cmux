@@ -91,8 +91,8 @@ done
 # The lease's 10 minutes start when it is granted, after the exclusive drain.
 acquired=$(date +%s)
 info=$(capture-host slot-info "$lease")
-host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' <<<"$info")
-slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' <<<"$info")
+host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
+slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
 echo "lease $lease host $host slot $slot"
 
 # capture-host launches only the build it is told (--commit, checked against the bundle): the
@@ -122,7 +122,7 @@ if [ -n "$update_job" ]; then
   update_args="--update-to $(printf '%q' "$update_app")"
   echo "update: $commit -> $update_commit ($update_app)"
 fi
-scp -q "$driver" ${RJ_DRIVER_FILES:-} "$here/restore-journey.py" "$here/build_names.py" "$here/rj_rows.py" "$here/rj_update.py" "$here/launch_shift.py" "$here/rj_fake_cli_agent.py" "$here/../../cmux-tui/crates/acpmux/tests/fake_agent.py" "$host:$run/"
+scp -q "$driver" ${RJ_DRIVER_FILES:-} "$here/restore-journey.py" "$here/build_names.py" "$here/rj_rows.py" "$here/rj_update.py" "$here/rj_seed.py" "$here/launch_shift.py" "$here/rj_fake_cli_agent.py" "$here/../../cmux-tui/crates/acpmux/tests/fake_agent.py" "$host:$run/"
 app=$(ssh -o BatchMode=yes "$host" "ls -d '$stage'/*.app | head -1")
 name=$(basename "$app" .app)
 build_tag=${name#cmux DEV }

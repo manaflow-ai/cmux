@@ -20,6 +20,7 @@
 // the page, when the next send starts, or after ROW_MS with no sent row to land on.
 import { MOTION_EASE_SEND, MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs } from "./fold";
 
@@ -132,7 +133,7 @@ function shownBlocks(source: Element, top: number, bottom: number): [number, num
 /// are copied, below a spacer that keeps them where they were drawn: the rest is clipped away anyway,
 /// and copying a draft of thousands of lines (a clone and a style read per element) held the send's
 /// task, and so the composer's collapse, for hundreds of ms (Leo, 2026-11-22: "THE FUCSKING
-/// COLLAPSING OF THE FUCKING COMPOSER / IT TAKES TOO FUCKING LONG").
+/// collapsing of the composer / it takes too long").
 export function copyText(source: Element, width: number, shown?: { top: number; bottom: number }): HTMLElement {
   const box = source.ownerDocument.createElement("div");
   const look = getComputedStyle(source);
@@ -243,7 +244,7 @@ export function noteSendOrigins(
 function sendMs(node: Element): number {
   const doc = node.ownerDocument;
   if (motionMode(doc, node) !== "full" || !entranceAllowed(doc)) return 0;
-  return cssTimeMs(getComputedStyle(node).getPropertyValue("--agent-motion-send")) ?? MOTION_SEND_MS;
+  return cssTimeMs(motionToken(node, "--agent-motion-send")) ?? MOTION_SEND_MS;
 }
 
 /// The transcript's word on the send the composer just noted: `fromLatest` when the view follows the
@@ -284,13 +285,6 @@ export function playSendMorph(row: HTMLElement): boolean {
 export function keepSendOrigins(): void {
   pending = undefined;
   flight?.land();
-}
-
-/// Forgets every noted chip and lands any flight (tests).
-export function clearSendOrigins(): void {
-  flight?.land();
-  pending = undefined;
-  chips.clear();
 }
 
 export const mix = (from: number, to: number, progress: number) => from + (to - from) * progress;

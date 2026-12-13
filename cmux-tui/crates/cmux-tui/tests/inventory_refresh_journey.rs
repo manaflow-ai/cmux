@@ -32,9 +32,9 @@ fn native(root: &Path, name: &str, acpmux: &Path) -> Machine {
     fs::create_dir_all(dir.join("acpmux")).unwrap();
     fs::write(dir.join("acpmux/config.json"), "{\"harnesses\":{}}").unwrap();
     // acpmux refuses a config another user can write; a 002 umask (Ubuntu's default) gives 664.
-    std::fs::set_permissions(
+    fs::set_permissions(
         dir.join("acpmux/config.json"),
-        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
+        <fs::Permissions as PermissionsExt>::from_mode(0o600),
     )
     .unwrap();
     let machine = Machine {
@@ -176,6 +176,9 @@ impl AcpmuxOwner {
             sources: Some(Sources {
                 npm: format!("{}/npm", registry.url),
                 brew: format!("{}/brew", registry.url),
+                antigravity: format!("{}/antigravity", registry.url),
+                claude: format!("{}/claude", registry.url),
+                codex: format!("{}/codex", registry.url),
             }),
             ..Settings::default()
         });
@@ -252,10 +255,7 @@ async fn cmux_next_inventory_refresh_journey_registry_and_watch_stay_on_selected
     assert_eq!(after["data"]["harnesses"], refreshed["data"]["harnesses"]);
     assert_eq!(
         registry.asked.lock().unwrap().as_slice(),
-        [
-            "GET /npm/@anthropic-ai%2Fclaude-code/latest HTTP/1.1",
-            "GET /npm/@anthropic-ai%2Fclaude-code/latest HTTP/1.1",
-        ]
+        ["GET /claude/latest HTTP/1.1", "GET /claude/latest HTTP/1.1",]
     );
     for secret in ["private@example.test", "secret-token", "program", "path"] {
         assert!(!refreshed.to_string().contains(secret), "{refreshed}");

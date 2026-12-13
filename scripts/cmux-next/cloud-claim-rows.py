@@ -7,8 +7,8 @@ No machine is made here. The hourly production Cloud journey (.github/workflows/
 scripts/cmux-next/cloud-journey.ts) already claims a machine the way the app does every hour, and its probe.json
 artifact carries ready_ms: create (the claim: a warm spare when the platform has one, else a cold create) to the
 agent running, the sum of cloud-journey.ts READY_STEPS (create machine, running, first exec, the login, start agent).
-This reads the newest --samples of those rows within --window-hours (the artifacts keep 3 days) through `gh api` (two
-artifact lists by name, then one download per row), and
+This reads the newest --samples of those rows within --window-hours (the artifacts keep 3 days) through `gh api` (one
+artifact list per journey leg, by name, then one download per row), and
 prints PERF_ROW lines, then {"rows": [...]} on a line of its own: the report perf-cron.py's cloud-claim part reads
 (its rows are cloud.claim_to_ready*).
 
@@ -29,7 +29,12 @@ import zipfile
 ROW_VERSION = 1
 PERF_ROW_MARK = "PERF_ROW "
 ARTIFACT_PREFIX = "cloud-journey-prod-"
-MODELS = ("stub", "real")
+# The journey's legs, as its upload step names them: cloud-journey-prod-<agent>-<model> (the workflow's matrix). The
+# list call filters by exact name, so a name the workflow no longer uploads lists nothing and raises no error: from
+# 2026-11-23 (cmux#47124 put the agent in the name) this read "-stub" and "-real", found only artifacts of 11-16, and
+# the part ended "fewer than 5 production claims" while 155 claims sat under the new names (cmux#24569).
+# test_perf_cron.py holds this list to the workflow's matrix.
+LEGS = ("claude-stub", "codex-stub")
 P50_TARGET_MS = 8000
 P95_TARGET_MS = 15000
 WARM_TARGET_MS = 1000
@@ -102,28 +107,62 @@ def claim_rows(claims, samples=24):
     return rows
 
 
+# The run's github.token shares the repository's GITHUB_TOKEN hour with every workflow: on 2026-11-28 and 29 it was
+# spent at each tick ("API rate limit exceeded for installation") and this part stored no rows for over 24 h, which
+# alone kept the perf cron's measurement unfinished (cmux#24569). A read GitHub refuses for the limit, or whose token
+# it refuses (401), goes on with the next of GH_TOKEN then PERF_CRON_POOL_TOKENS (perf-cron.py read_tokens); a
+# refused token is not tried again in this process.
+SPENT_TOKENS = set()
+TOKEN_REFUSALS = ("rate limit", "http 401", "bad credentials")
+
+
+def read_tokens(env=None):
+    env = os.environ if env is None else env
+    tokens = [env.get("GH_TOKEN", ""), *env.get("PERF_CRON_POOL_TOKENS", "").split()]
+    return [t for t in dict.fromkeys(t for t in tokens if t) if t not in SPENT_TOKENS]
+
+
+def gh_api(path):
+    """`gh api PATH` stdout (bytes), with each read token in turn while GitHub refuses the token. No token at all:
+    one call with gh's own login, as before."""
+    tokens = read_tokens() or [None]
+    shown = path.split("?")[0]
+    for i, token in enumerate(tokens):
+        env = dict(os.environ)
+        env.pop("PERF_CRON_POOL_TOKENS", None)
+        if token:
+            env["GH_TOKEN"] = token
+        out = subprocess.run(["gh", "api", path], capture_output=True, timeout=120, env=env)
+        if out.returncode == 0:
+            return out.stdout
+        err = out.stderr.decode(errors="replace").strip()
+        refused = token and any(m in err.lower() for m in TOKEN_REFUSALS)
+        if refused:
+            SPENT_TOKENS.add(token)
+        if not refused or i == len(tokens) - 1:
+            tried = f" (token {i + 1} of {len(tokens)})" if len(tokens) > 1 else ""
+            raise RuntimeError(f"gh api {shown}: exit {out.returncode}{tried}: {err[:300]}")
+        print(f"cloud-claim: gh api {shown} refused token {i + 1} of {len(tokens)}; trying the next", file=sys.stderr)
+    raise AssertionError("unreachable")
+
+
 def gh_json(path):
-    out = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=120)
-    if out.returncode != 0:
-        raise RuntimeError(f"gh api {path.split('?')[0]}: exit {out.returncode}: {out.stderr.strip()[:300]}")
-    return json.loads(out.stdout)
+    return json.loads(gh_api(path).decode())
 
 
 def gh_bytes(path):
-    out = subprocess.run(["gh", "api", path], capture_output=True, timeout=120)
-    if out.returncode != 0:
-        raise RuntimeError(f"gh api {path}: exit {out.returncode}: {out.stderr.decode(errors='replace').strip()[:300]}")
-    return out.stdout
+    return gh_api(path)
 
 
 def fetch_claims(repo, since, limit, deadline_s=DEADLINE_S, clock=time.monotonic):
-    """(claims, unread): the claims of the journey's artifacts made since `since`, newest first, downloading until
-    `limit` reached ready or `deadline_s` passed, and how many artifacts could not be read. The artifacts are listed by
-    name across the repository (one call per model, not one per run)."""
+    """(claims, unread, listed): the claims of the journey's artifacts made since `since`, newest first, downloading
+    until `limit` reached ready or `deadline_s` passed, how many artifacts could not be read, and how many artifacts
+    the lists held in the window. The artifacts are listed by name across the repository (one call per leg, not one
+    per run)."""
     started = clock()
     arts = []
-    for model in MODELS:
-        listed = gh_json(f"repos/{repo}/actions/artifacts?name={ARTIFACT_PREFIX}{model}&per_page=100")
+    for leg in LEGS:
+        listed = gh_json(f"repos/{repo}/actions/artifacts?name={ARTIFACT_PREFIX}{leg}&per_page=100")
         arts += [a for a in listed.get("artifacts") or [] if not a.get("expired")
                  and parse_iso(a["created_at"]) >= since]
     arts.sort(key=lambda a: a["created_at"], reverse=True)
@@ -145,7 +184,18 @@ def fetch_claims(repo, since, limit, deadline_s=DEADLINE_S, clock=time.monotonic
         if c:
             claims.append(c)
             ready += "ready_ms" in c
-    return claims, unread
+    return claims, unread, len(arts)
+
+
+def no_rows_why(listed, ready, failed, unread, window_hours):
+    """Why there are no rows, in the part's own words (pure). No artifact under the names read is not "too few
+    claims": the journey stopped running, or it uploads under another name."""
+    if not listed:
+        names = ", ".join(ARTIFACT_PREFIX + leg for leg in LEGS)
+        return (f"cloud-claim: no journey artifact named {names} in {window_hours:g} h: the journey did not run, or "
+                "it uploads under another name (cloud-journey-prod.yml): no rows")
+    return (f"cloud-claim: fewer than {MIN_SAMPLES} production claims reached ready in {window_hours:g} h "
+            f"({ready} ready, {failed} failed before ready, {unread} of {listed} artifacts not read): no rows")
 
 
 def main(argv=None):
@@ -155,15 +205,14 @@ def main(argv=None):
     ap.add_argument("--window-hours", type=float, default=72)
     o = ap.parse_args(argv)
     since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=o.window_hours)
-    claims, unread = fetch_claims(o.repo, since, o.samples)
+    claims, unread, listed = fetch_claims(o.repo, since, o.samples)
     claims.sort(key=lambda c: str(c.get("at") or ""), reverse=True)
     rows = claim_rows(claims, o.samples)
     ready = [c for c in claims if "ready_ms" in c]
     print(f"cloud-claim: {len(ready)} claims reached ready, {len(claims) - len(ready)} failed before ready, "
           f"since {since.strftime('%Y-%m-%dT%H:%MZ')}", file=sys.stderr)
     if not rows:
-        print(f"cloud-claim: fewer than {MIN_SAMPLES} production claims reached ready in {o.window_hours:g} h: no rows",
-              file=sys.stderr)
+        print(no_rows_why(listed, len(ready), len(claims) - len(ready), unread, o.window_hours), file=sys.stderr)
     for r in rows:
         print(PERF_ROW_MARK + json.dumps(r))
     report = {"rows": rows}

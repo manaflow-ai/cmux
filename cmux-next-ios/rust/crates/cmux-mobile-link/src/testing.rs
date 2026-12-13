@@ -11,9 +11,6 @@
 //! self-signed certificate the dial options trust, or one a [`TestCa`]
 //! issued). [`TestProxy`] (HTTP `CONNECT`) and [`TestSocks5`] are the proxies
 //! of a network whose only way out is its proxy.
-//!
-//! [`shape_by_profile`] plays a named phone link profile (cmux-fault's
-//! `link-profiles.json`) on a tunnel's received datagrams.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,9 +24,6 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-mod shaped;
-pub use shaped::{LINK_PROFILES_JSON, LinkProfile, set_link_profile, shape_by_profile, shaped_counts};
-
 #[derive(Debug, Clone, Default)]
 pub struct FakeOptions {
     /// Remove every endpoint but the TURN relayed ones from wg-init and
@@ -42,16 +36,16 @@ pub struct FakeOptions {
     pub strip_wg_version: bool,
     /// What `GET /v1/ice` returns besides Cloudflare STUN (a [`TestTurn`]).
     pub ice_servers: Vec<crate::api::IceServer>,
-    /// `GET /v1/ice` answers after this long (a slow Worker or TURN API).
-    pub ice_delay: std::time::Duration,
-    /// The STUN server `GET /v1/ice` names instead of Cloudflare's
-    /// (`host:port`, say a local socket that never answers).
-    pub ice_stun: Option<String>,
     /// Refuse every relay join with `503 relay_off` (the Worker's kill switch).
     pub relay_off: bool,
     /// A relay join's upgrade is answered this much later (a slow network or
     /// a far Worker), so a join can race a path that starts working.
     pub relay_join_delay: std::time::Duration,
+    /// Answer `going_offline` as a Worker that predates it does: a session-less
+    /// `bad_request "unknown frame type"` (PROTOCOL.md "Why a Mac is offline").
+    pub refuse_going_offline: bool,
+    /// Never answer `going_offline` (a Worker that is slow, or a lost answer).
+    pub ignore_going_offline: bool,
 }
 
 /// How often the backend answers an older peer's relay frames for one
@@ -69,15 +63,20 @@ struct State {
     /// sessionId → the two devices in it.
     sessions: HashMap<String, (String, String)>,
     refused_binary_frames: u64,
-    /// When each signal was forwarded: (sessionId, payload kind, instant).
-    forwarded: Vec<(String, String, std::time::Instant)>,
+    /// `POST /v1/devices`: device id → the user who registered it first (the real service
+    /// answers `403 not_owner` to anyone else).
+    owners: HashMap<String, String>,
     /// The relay's joined sockets: sessionId → device → its socket.
     relays: HashMap<String, HashMap<String, mpsc::UnboundedSender<Message>>>,
     /// Each device's relay ticket per session, stamped on the `wg-*` signals
     /// sent to it (team-hub.ts `relayTicket`): (sessionId, device) → ticket.
     tickets: HashMap<(String, String), String>,
     relay_joins: u64,
+    /// Each device's relay joins, in order: device → when.
+    relay_joined: Vec<(String, std::time::Instant)>,
     relay_frames: u64,
+    /// `going_offline` words each device said, in order (PROTOCOL.md "Why a Mac is offline").
+    offline_said: Vec<(String, String)>,
 }
 
 pub struct FakeSignaling {
@@ -113,22 +112,15 @@ impl FakeSignaling {
         Self { base_url, state, task }
     }
 
-    /// When the server forwarded the first `kind` signal (`wg-init`,
-    /// `wg-resp`, ...) of `session`.
-    pub fn forwarded_at(&self, session: &str, kind: &str) -> Option<std::time::Instant> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.forwarded.iter().find(|(s, k, _)| s == session && k == kind).map(|(_, _, at)| *at)
-    }
-
-    /// Every session the server forwarded a `kind` signal of, in order.
-    pub fn sessions_with(&self, kind: &str) -> Vec<String> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.forwarded.iter().filter(|(_, k, _)| k == kind).map(|(s, _, _)| s.clone()).collect()
-    }
-
     /// Relay joins admitted so far.
     pub fn relay_joins(&self) -> u64 {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).relay_joins
+    }
+
+    /// When `device` joined the relay, each time it did.
+    pub fn relay_joins_of(&self, device: &str) -> Vec<std::time::Instant> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.relay_joined.iter().filter(|(who, _)| who == device).map(|(_, at)| *at).collect()
     }
 
     /// Relay frames forwarded so far.
@@ -171,6 +163,12 @@ impl FakeSignaling {
         state.devices.get(device).is_some_and(|d| d.out.send(Message::Text(frame.to_string().into())).is_ok())
     }
 
+    /// The `going_offline` words `device` said, in order.
+    pub fn offline_said(&self, device: &str) -> Vec<String> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.offline_said.iter().filter(|(who, _)| who == device).map(|(_, why)| why.clone()).collect()
+    }
+
     /// Drop the socket of `device` (simulates a signaling outage).
     pub fn kick(&self, device: &str) {
         let removed = self.state.lock().unwrap_or_else(PoisonError::into_inner).devices.remove(device);
@@ -184,9 +182,12 @@ impl FakeSignaling {
 async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options: FakeOptions) {
     let ice = options.ice_servers.clone();
     let mut stream = stream;
+    // As the service's edge does: a small frame is not held for an ACK, so
+    // what a bench or test times is the client's own sockets.
+    let _ = stream.set_nodelay(true);
     match peek_head(&stream).await {
         Some(head) if !head.to_ascii_lowercase().contains("upgrade: websocket") => {
-            answer_http(&mut stream, &head, &ice, &options).await;
+            answer_http(&mut stream, &head, &ice, &state).await;
             return;
         }
         Some(head) if head.starts_with("GET /v1/relay/") => {
@@ -273,6 +274,25 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
         match message {
             Message::Text(text) => {
                 let Ok(mut value) = serde_json::from_str::<Value>(&text) else { continue };
+                if value["type"] == "going_offline" {
+                    // The hub's answer (team-hub.ts `goingOffline`): the word kept, or null.
+                    let reason = value["reason"].as_str().unwrap_or_default().to_owned();
+                    state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .offline_said
+                        .push((device.clone(), reason.clone()));
+                    let kept = crate::signaling::OFFLINE_REASONS.contains(&reason.as_str());
+                    let answer = if options.refuse_going_offline {
+                        json!({"type":"error","code":"bad_request","message":"unknown frame type"})
+                    } else {
+                        json!({"type":"offline_noted","reason": if kept { Value::String(reason) } else { Value::Null }})
+                    };
+                    if !options.ignore_going_offline {
+                        let _ = out_tx.send(Message::Text(answer.to_string().into()));
+                    }
+                    continue;
+                }
                 if value["type"] != "signal" {
                     continue;
                 }
@@ -307,7 +327,6 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                 match (admitted, target) {
                     (true, Some(target)) => {
                         let kind = value["payload"]["kind"].as_str().unwrap_or_default().to_owned();
-                        state.forwarded.push((session.clone(), kind.clone(), std::time::Instant::now()));
                         if existing.is_none() {
                             state.sessions.insert(session.clone(), (device.clone(), to.clone()));
                         }
@@ -450,6 +469,7 @@ async fn serve_relay(
     let peer_out = {
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.relay_joins += 1;
+        state.relay_joined.push((device.clone(), std::time::Instant::now()));
         let sockets = state.relays.entry(session.clone()).or_default();
         if let Some(old) = sockets.insert(device.clone(), out_tx.clone()) {
             let _ = old.send(Message::Close(Some(CloseFrame {
@@ -551,7 +571,7 @@ async fn answer_http(
     stream: &mut tokio::net::TcpStream,
     head: &str,
     ice: &[crate::api::IceServer],
-    options: &FakeOptions,
+    state: &Mutex<State>,
 ) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let length = head
@@ -567,21 +587,38 @@ async fn answer_http(
     }
     let body: Value = serde_json::from_slice(&request[head.len()..]).unwrap_or(Value::Null);
     let line = head.lines().next().unwrap_or_default();
-    let authorized = head.lines().any(|l| l.to_ascii_lowercase().starts_with("authorization: bearer user:"));
+    let user = head.lines().find_map(|l| {
+        let (name, value) = l.split_once(':')?;
+        name.eq_ignore_ascii_case("authorization")
+            .then(|| value.trim().strip_prefix("Bearer user:"))?
+            .map(str::to_owned)
+    });
+    let authorized = user.is_some();
     let (status, reply) = if line.starts_with("GET /v1/health") {
         ("200 OK", json!({"ok": true, "version": "fake"}))
     } else if !authorized {
         ("401 Unauthorized", json!({"error": "unauthorized"}))
     } else if line.starts_with("GET /v1/ice") {
-        tokio::time::sleep(options.ice_delay).await;
-        let stun = options.ice_stun.as_deref().unwrap_or("stun.cloudflare.com:3478");
-        let mut servers = vec![json!({"urls": [format!("stun:{stun}")]})];
+        let mut servers = vec![json!({"urls": ["stun:stun.cloudflare.com:3478"]})];
         servers.extend(ice.iter().map(|server| {
             json!({"urls": server.urls, "username": server.username, "credential": server.credential})
         }));
         ("200 OK", json!({"iceServers": servers, "ttl": 3600, "turn": !ice.is_empty()}))
     } else if line.starts_with("POST /v1/devices") {
-        ("200 OK", json!({"device": body}))
+        // A device id belongs to the user who registered it first (PROTOCOL.md `POST /v1/devices`).
+        let id = body.get("deviceId").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let user = user.unwrap_or_default();
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        match state.owners.get(&id) {
+            Some(owner) if *owner != user => (
+                "403 Forbidden",
+                json!({"error": {"code": "not_owner", "message": "this deviceId belongs to another user"}}),
+            ),
+            _ => {
+                state.owners.insert(id, user);
+                ("200 OK", json!({"device": body}))
+            }
+        }
     } else {
         ("404 Not Found", json!({"error": "not_found"}))
     };
@@ -735,36 +772,21 @@ pub struct TestTurn {
     tasks: Vec<tokio::task::JoinHandle<()>>,
     /// Stream connections accepted so far (TLS and TCP).
     streams: Arc<std::sync::atomic::AtomicUsize>,
-    /// While on, the UDP port drops everything (a network that blocks UDP
-    /// to the TURN server), and counts what it dropped.
-    udp_block: Arc<UdpBlock>,
+    /// While set, the UDP port drops everything (a network that blocks UDP
+    /// to the TURN server).
+    udp_blocked: Arc<std::sync::atomic::AtomicBool>,
     /// Relayed addresses this server allocated (also in [`RELAYED`] until
     /// the server drops).
     allocated: Arc<Mutex<Vec<std::net::SocketAddr>>>,
+    /// How long a new stream connection (TLS or TCP) waits before the
+    /// server takes it, in milliseconds ([`Self::delay_streams`]).
+    stream_delay: Arc<std::sync::atomic::AtomicU64>,
 }
 
-/// Whether the TURN server's UDP port drops everything, and what it dropped
-/// so far: datagrams from its clients, and datagrams it would have sent them.
-#[derive(Default)]
-struct UdpBlock {
-    on: std::sync::atomic::AtomicBool,
-    dropped_from_clients: std::sync::atomic::AtomicU64,
-    dropped_to_clients: std::sync::atomic::AtomicU64,
-    /// Allocate success responses still to drop (a lossy link that loses
-    /// the server's answer, so the client's retransmit meets an allocation
-    /// that already exists).
-    drop_allocate_successes: std::sync::atomic::AtomicU32,
-}
-
-/// Whether `datagram` is a STUN Allocate success response (type 0x0103).
-fn is_allocate_success(datagram: &[u8]) -> bool {
-    datagram.len() >= 20 && datagram[..2] == [0x01, 0x03]
-}
-
-/// The TURN server's UDP socket, which drops everything while `block` is on.
+/// The TURN server's UDP socket, which drops everything while `blocked`.
 struct BlockableUdp {
     socket: tokio::net::UdpSocket,
-    block: Arc<UdpBlock>,
+    blocked: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[async_trait::async_trait]
@@ -780,10 +802,9 @@ impl webrtc::util::Conn for BlockableUdp {
     async fn recv_from(&self, buf: &mut [u8]) -> webrtc::util::Result<(usize, std::net::SocketAddr)> {
         loop {
             let (len, from) = self.socket.recv_from(buf).await?;
-            if !self.block.on.load(std::sync::atomic::Ordering::Relaxed) {
+            if !self.blocked.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok((len, from));
             }
-            self.block.dropped_from_clients.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -792,21 +813,7 @@ impl webrtc::util::Conn for BlockableUdp {
     }
 
     async fn send_to(&self, buf: &[u8], target: std::net::SocketAddr) -> webrtc::util::Result<usize> {
-        if self.block.on.load(std::sync::atomic::Ordering::Relaxed) {
-            self.block.dropped_to_clients.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Ok(buf.len());
-        }
-        if is_allocate_success(buf)
-            && self
-                .block
-                .drop_allocate_successes
-                .fetch_update(
-                    std::sync::atomic::Ordering::Relaxed,
-                    std::sync::atomic::Ordering::Relaxed,
-                    |n| n.checked_sub(1),
-                )
-                .is_ok()
-        {
+        if self.blocked.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(buf.len());
         }
         Ok(self.socket.send_to(buf, target).await?)
@@ -848,11 +855,11 @@ impl TestTurn {
         let first = TEST_RELAY_PORTS_START + slot * 100;
         let relay_ports = first..=first + 99;
         let servers = Arc::new(Mutex::new(Vec::new()));
-        let udp_block = Arc::new(UdpBlock::default());
+        let udp_blocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let allocated = Arc::new(Mutex::new(Vec::new()));
         let udp = BlockableUdp {
             socket: tokio::net::UdpSocket::bind("127.0.0.1:0").await.expect("bind TURN UDP"),
-            block: Arc::clone(&udp_block),
+            blocked: Arc::clone(&udp_blocked),
         };
         let udp_port = udp.socket.local_addr().expect("addr").port();
         let server = Self::server(Arc::new(udp), relay_ports.clone(), Arc::clone(&allocated)).await;
@@ -883,18 +890,20 @@ impl TestTurn {
                 .expect("TLS server config");
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
         let streams = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stream_delay = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let mut tasks = Vec::new();
         let mut stream_port = |secure: bool| {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind TURN TCP");
             listener.set_nonblocking(true).expect("nonblocking");
             let port = listener.local_addr().expect("addr").port();
             let listener = TcpListener::from_std(listener).expect("listener");
-            let (acceptor, servers, ports, streams, allocated) = (
+            let (acceptor, servers, ports, streams, allocated, delay) = (
                 acceptor.clone(),
                 Arc::clone(&servers),
                 relay_ports.clone(),
                 Arc::clone(&streams),
                 Arc::clone(&allocated),
+                Arc::clone(&stream_delay),
             );
             tasks.push(tokio::spawn(async move {
                 while let Ok((tcp, client)) = listener.accept().await {
@@ -905,7 +914,11 @@ impl TestTurn {
                         Arc::clone(&streams),
                         Arc::clone(&allocated),
                     );
+                    let delay = delay.load(std::sync::atomic::Ordering::Relaxed);
                     tokio::spawn(async move {
+                        if delay > 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                        }
                         let _ = tcp.set_nodelay(true);
                         let Ok(local) = tcp.local_addr() else { return };
                         let conn: Arc<dyn webrtc::util::Conn + Send + Sync> = if secure {
@@ -933,7 +946,7 @@ impl TestTurn {
             username: Some("cmuxMobile".into()),
             credential: Some("secret".into()),
         };
-        Self { ice, roots, relay_ports, servers, tasks, streams, udp_block, allocated }
+        Self { ice, roots, relay_ports, servers, tasks, streams, udp_blocked, allocated, stream_delay }
     }
 
     async fn server(
@@ -972,22 +985,15 @@ impl TestTurn {
 
     /// Block (or unblock) UDP to the server, as a network that drops UDP.
     pub fn set_udp_blocked(&self, blocked: bool) {
-        self.udp_block.on.store(blocked, std::sync::atomic::Ordering::Relaxed);
+        self.udp_blocked.store(blocked, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Drop the next `count` Allocate success responses on the UDP port, as
-    /// a lossy link that loses the server's answer to an allocation.
-    pub fn drop_allocate_successes(&self, count: u32) {
-        self.udp_block.drop_allocate_successes.store(count, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Datagrams the blocked UDP port dropped so far: (from its clients, to
-    /// its clients). A blocked phone's leg counts what each end sent the
-    /// other while it was cut off.
-    pub fn udp_dropped(&self) -> (u64, u64) {
-        let from = self.udp_block.dropped_from_clients.load(std::sync::atomic::Ordering::Relaxed);
-        let to = self.udp_block.dropped_to_clients.load(std::sync::atomic::Ordering::Relaxed);
-        (from, to)
+    /// Hold each new stream connection (TLS or TCP) this long before the
+    /// server takes it, as a slow path to the TURN host over TLS: an
+    /// allocation over a stream then takes about this long.
+    pub fn delay_streams(&self, delay: std::time::Duration) {
+        let millis = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+        self.stream_delay.store(millis, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// A STUN URL on the server's UDP port (TURN servers answer Binding
@@ -1005,12 +1011,6 @@ impl TestTurn {
     /// Stream connections (TLS or TCP) the server accepted so far.
     pub fn stream_connections(&self) -> usize {
         self.streams.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// Allocations this server holds now (each until it is released or
-    /// expires).
-    pub fn allocations(&self) -> usize {
-        self.allocated.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
     /// Whether `addr` is one of this server's relayed addresses.

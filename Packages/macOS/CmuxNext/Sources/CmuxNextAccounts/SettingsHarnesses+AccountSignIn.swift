@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+package import CmuxNextAgentPane
 public import CmuxNextOnboarding
 import CmuxNextPages
 public import CmuxNextSettings
@@ -41,6 +41,13 @@ extension SettingsHarnesses {
         })
     }
 
+    /// Load the sign-in accounts before answering the Settings accounts query.
+    package func loadSignInAccounts(ready: (@MainActor () async -> AcpmuxEnvironment?)? = nil) async {
+        guard accounts == nil else { return }
+        let current = if let ready { await ready() } else { environment() }
+        if let current, accounts == nil { await readAccounts(current, generation: generation) }
+    }
+
     /// Settings > Accounts' `refresh` reads the accounts again; `focus` only after a terminal hand-off.
     public func accountsPageRead(_ gesture: String) async {
         if gesture == "focus" { return await refocused() }
@@ -75,7 +82,8 @@ extension SettingsHarnesses {
         let value = (try? JSONValue.parse(reply)) ?? .object([:])
         switch method {
         case .accountSignIn:
-            if let page = Self.signInPage(value), let back = await openSignInPage?(page), let id = value["loginId"]?.stringValue { signInPageBack[id] = back }
+            // `opensItself`: the CLI opened its page in the browser already (`codex login` on a Mac).
+            if value["opensItself"] != .bool(true), let page = Self.signInPage(value), let back = await openSignInPage?(page, Self.signInPageHosts(value, page: page)), let id = value["loginId"]?.stringValue { signInPageBack[id] = back }
             return ["signIn": value]
         case .accountSignInFinish:
             signInPageClosed(params)
@@ -97,7 +105,8 @@ extension SettingsHarnesses {
     }
 
     /// The sign-in `params` names ended (finished, cancelled or expired): the code's page shows again
-    /// where its sign-in page still is the one shown (LinkOpener.openSignInPage).
+    /// where its sign-in page still is the one shown, and the tab that sign-in opened closes while it is
+    /// still on the sign-in's hosts (LinkOpener.openSignInPage).
     private func signInPageClosed(_ params: JSONValue) {
         guard let id = params["loginId"]?.stringValue else { return }
         signInPageBack.removeValue(forKey: id)?()
@@ -141,6 +150,9 @@ extension SettingsHarnesses {
                 out["family"] = field("family") ?? field("provider") ?? ""
                 if let name = field("name") { out["name"] = name }
             }
+            // `browser`: Sign in with ChatGPT; `device`: its device code. None: acpmux picks
+            // (`account_sign_in::sign_in_flow`: the browser on this Mac).
+            if let flow = field("flow"), flow == "browser" || flow == "device" { out["flow"] = flow }
         case .accountSignInFinish:
             out["loginId"] = field("loginId") ?? ""
             if let code = field("code") { out["code"] = code }
@@ -165,6 +177,14 @@ extension SettingsHarnesses {
         var add: [String: JSONValue] = ["family": .string(family), "way": "new"]
         if family != "github", let name = field("name") { add["name"] = .string(name) }
         return ("accountAdd", .object(add))
+    }
+
+    /// The hosts a start's page is still its sign-in's own on, where its tab may close once the sign-in
+    /// ended: the daemon's `pageHosts` (acpmux `agent_login::parse::page_hosts` owns the rule; an empty
+    /// list closes nothing). A daemon that names none (an older one): only the opened page's own host.
+    nonisolated static func signInPageHosts(_ reply: JSONValue, page: URL) -> [String] {
+        guard let hosts = reply["pageHosts"]?.arrayValue else { return [page.host].compactMap { $0?.lowercased() } }
+        return hosts.compactMap { $0.stringValue?.lowercased() }.filter { !$0.isEmpty }
     }
 
     /// The page a start opens beside the window: Claude's automatic page when it has one, else its

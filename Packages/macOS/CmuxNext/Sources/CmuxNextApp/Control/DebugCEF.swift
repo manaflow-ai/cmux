@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextBrowser
 import CmuxNextChromiumRuntime
 import CmuxNextControl
+import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextWakeups
 import Darwin
@@ -25,15 +26,13 @@ enum DebugCEF {
             "preloaded": .bool(report.preloaded),
             "likely": services.chromiumWarmup.reason.map { .string($0.rawValue) } ?? .null,
             "trigger": report.trigger.map { .string($0) } ?? .null,
-            "spare_window": .string(services.cache.cef.spareWindowState),
-            "spare_page": .string(services.cache.cef.sparePageState),
-            "spare_pages_taken": .number(Double(services.cache.cef.sparePagesTaken)),
             "engine_start_main_ms": .number(milliseconds(services.cache.cef.engineStartMainThreadTime)),
             "start_steps": .array(services.cache.cef.startMarks.map {
                 .object(["name": .string($0.name), "start_uptime_ns": .number(Double($0.startUptimeNanos)), "ms": .number($0.milliseconds)])
             }),
             "prefetch": services.cache.cef.frameworkPrefetchFields.map { .object($0.mapValues { .number($0) }) } ?? .null,
         ]
+        for (key, value) in services.cache.cef.spareFields { object[key] = JSONValue(foundation: value) ?? .null }
         if case let browserTabs = services.cache.browserTabs {
             object["default_engine"] = .string(browserTabs.preference.defaultEngine.rawValue)
             // The engine's reason, not `browserTabs.cefUnavailable()`: that read asks for the download.
@@ -50,13 +49,15 @@ enum DebugCEF {
         object["devtools"] = .array(devTools(services))
         if let pump = services.cache.cef.pumpStats { object["pump"] = .object(pump.reportFields.mapValues { .number($0) }) }
         object["tracker"] = .object(services.cache.cef.trackerStats.reportFields.mapValues { .number($0) })
+        // In-tree pages: "off", "pending" (engine not ready), "on", or "unsupported_fork: <why>".
+        object["in_tree"] = .string(InTreePages.shared.status)
+        object["file_dialogs"] = .object(services.cache.cef.fileDialogReport.mapValues { .string($0) })
         object["windows"] = windows(services.cache.cef.windowReport)
         if let duration = report.loadDuration { object["load_ms"] = .number(milliseconds(duration)) }
         if let duration = report.initializeDuration { object["initialize_ms"] = .number(milliseconds(duration)) }
         if let seconds = report.readyAfterLaunch { object["ready_after_launch_s"] = .number(seconds) }
         object["launch_switches"] = .array(report.launchSwitches.map { .string($0) })
-        let fields = object
-        return .followUp { [work = services.work] in
+        return .followUp { [work = services.work, fields = object] in
             var fields = fields
             // Unread (cancelled, shutting down) is null, never a footprint of 0.
             fields["footprint_mb"] = (try? await work.run(.bestEffort, mayBlock: .system) { footprintMegabytes() }).map(JSONValue.number) ?? .null

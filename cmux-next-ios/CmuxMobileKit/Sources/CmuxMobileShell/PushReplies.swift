@@ -19,12 +19,12 @@ extension LiveCoordinator {
     static func forAccount(auth: CmuxMobileAuthModel, user: CmuxMobileAuthModel.User, base: URL, store: AppStore,
                            transport: CmuxMobileModel.TransportKind, watchesConnectivity: Bool = true) -> LiveCoordinator {
         let api = LiveAPI(baseURL: base, buildSpace: auth.buildSpace) { [auth] in try await auth.serviceAccessToken(forceRefresh: $0) }
-        let coordinator = LiveCoordinator(
+        return LiveCoordinator(
             store: store,
             api: api,
             identity: DeviceIdentity.load(userID: user.id),
             userID: user.id,
-            deviceName: UIDevice.current.name,
+            deviceName: DeviceInstanceName(device: UIDevice.current.name, bundle: .main).value,
             transport: transport.link,
             relayOnly: DeveloperOptions.relayOnly,
             blockUDP: DeveloperOptions.blockUDP,
@@ -33,8 +33,6 @@ extension LiveCoordinator {
             push: PushKeys.current(),
             watchesConnectivity: watchesConnectivity
         )
-        MacTabsCardSink.shared.attach(coordinator.tabs)
-        return coordinator
     }
 }
 

@@ -5,7 +5,9 @@ surface, on a tagged cmux-next build (palette-open-latency).
 Launches the tagged app itself (no activation, scratch config, empty Ghostty config), makes one pane with a
 terminal, a Chromium page, a WebKit page, a Markdown file and Home, then for each tab (selected by a click on the
 tab strip) presses Cmd-Shift-P and Cmd-P through `debug.key` (the key router's real path; for Chromium also with
-the page window as the key window, `target: page`), and closes the palette with Escape. Per open,
+the page window as the key window, `target: page`), and closes the palette with Escape. That page window exists only
+with in-tree pages off (on by default): these opens launch with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py) and fail the
+setup row when the app reports another mode; --search-keys keeps the build's mode. Per open,
 `debug.timings` reports (ms):
   input    the key-down's age when the palette began to open (key router, action dispatch)
   model    the page's items and first results;  panel  creating the panel (zero once made)
@@ -41,9 +43,11 @@ Usage: palette-open-stages.py --tag <tag> --app PATH [--rounds 10] [--interval 0
 import argparse, glob, importlib.util, json, os, re, signal, socket, statistics, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_debug_rpc import debug_rpc  # noqa: E402
 from bench_launch import BenchApp, bundle_id  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
 from state_wait import wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -82,22 +86,7 @@ def run(*args, timeout=30):
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def action(name, args=None, timeout=60):
@@ -470,6 +459,10 @@ def main():
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(SCRATCH, "ghostty"), "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900"}
     if opts.search_keys and opts.seed_chats:
         env["HOME"] = seed_chats(opts.seed_chats)
+    if not opts.search_keys:
+        # The "chromium page window" rows send their keys to the page's child window (debug.key target page), which
+        # exists only with in-tree pages off, and they are on by default. --search-keys types into the palette only.
+        in_tree_mode.apply("off", env)
     # One launch path (bench_launch.py): socket in the state folder, bench env, a clear reason when it does not come up.
     launcher = BenchApp(APP, out=opts.out, log_name=f"app-{TAG}.log", window=None, screen=None, teardown=False, env=env)
     try:
@@ -479,6 +472,11 @@ def main():
     SOCKET = launcher.socket
     ENV["CMUX_SOCKET_PATH"] = SOCKET
     print(f"launched pid {app.pid}", flush=True)
+    if not opts.search_keys:
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        if in_tree_problem:
+            row("setup", "in-tree pages off (the chromium page window rows)", in_tree_problem, False)
+            return
     made = run("workspace", "create", "--name", "paletteopen-e2e")
     tab = re.search(r"value\.tab_id\s+(tab_\S+)", made.stdout)
     workspace = re.search(r"value\.workspace_id\s+(\S+)", made.stdout)

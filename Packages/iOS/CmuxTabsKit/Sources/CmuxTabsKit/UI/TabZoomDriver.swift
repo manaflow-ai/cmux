@@ -9,17 +9,22 @@ import UIKit
 @MainActor
 @Observable
 final class TabZoomDriver {
-    private(set) var state = TabZoomState()
+    private(set) var state = TabZoomState(motion: TabZoomDriver.variant)
+    /// The transition's taste (`-tabs-transition NAME`), read once per launch.
+    nonisolated static let variant = TabTransitionVariant.fromEnvironment()
     /// The cards' close buttons and titles (their own clock after 0.96).
     private(set) var chrome = CardChrome()
     @ObservationIgnored var onSettle: ((TabZoomState.Phase) -> Void)?
+    /// The zoom just turned toward the page (a tap, a reversal, a pinch
+    /// released that way). Called in the same update as the change, before
+    /// the page's content is held for the flight, so what the page lands
+    /// with (its toolbar insets) is set before it moves, not after it lands.
+    @ObservationIgnored var onHeadingToPage: (() -> Void)?
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private lazy var proxy = DisplayLinkProxy { [weak self] link in self?.tick(link) }
 
-    /// Card-width travel (points) for the reversal jump; set by the screen.
-    @ObservationIgnored var span: Double = 244
-    func go(toOverview: Bool) { mutate { [span] in $0.go(toOverview: toOverview, span: span) } }
+    func go(toOverview: Bool) { mutate { $0.go(toOverview: toOverview) } }
     func openNewTab(spring: ZoomSpring = .newTab) { mutate { $0.openNewTab(spring: spring) } }
     func beginInteraction() { mutate { $0.beginInteraction() } }
     func updateInteraction(progress: Double, velocity: Double) { mutate { $0.updateInteraction(progress: progress, velocity: velocity) } }
@@ -40,7 +45,14 @@ final class TabZoomDriver {
     /// rect, a newly selected tab's page), which took 25-60 ms in the
     /// simulator. Stepping the curve in it as well left the next frame
     /// 40-60 ms late, a visible stall in the zoom's first frames.
+    ///
+    /// It keeps holding while the frames after it come late (`ZoomStartHold`): a tapped card's
+    /// page builds over more than one frame, and a curve stepped through those frames moved
+    /// at half rate, a step then a still frame, before the zoom ran smoothly (Aziz, 2026-12-05,
+    /// 173 tabs: "a slight hitch in pane grid when zooming in"). Held, the zoom starts a few
+    /// frames later and moves once, at the display's rate.
     @ObservationIgnored private var buildFrame = false
+    @ObservationIgnored private var startHold = ZoomStartHold()
 
     #if DEBUG
     /// Frame times of each tap-started zoom (`CMUX_TABS_FRAME_LOG=1`): one
@@ -53,9 +65,12 @@ final class TabZoomDriver {
     private func mutate(_ change: (inout TabZoomState) -> Void) {
         let before = state.phase
         let curveBefore = state.curve
+        let targetBefore = state.target
         change(&state)
+        if state.target == 0, targetBefore == 1, state.phase == .animating { onHeadingToPage?() }
         if state.phase == .animating, state.curve != nil, curveBefore == nil, before == .page || before == .overview {
             buildFrame = true
+            startHold = ZoomStartHold()
         }
         if UIAccessibility.isReduceMotionEnabled, state.phase == .animating {
             state.jump(toOverview: state.target == 1)
@@ -64,7 +79,6 @@ final class TabZoomDriver {
         if Self.logsFrames {
             if state.phase == .animating, before == .page || before == .overview {
                 frameLog.begin(at: CACurrentMediaTime(), toOverview: state.target == 1)
-                AccessoryProbe.trace.reset()
             } else if state.phase != .animating, frameLog.isRunning {
                 // A pinch grabbed it or it jumped: not a tap-to-settled zoom.
                 _ = frameLog.end(maxFPS: 0)
@@ -109,22 +123,28 @@ final class TabZoomDriver {
         // Step to the time this frame will be shown (targetTimestamp) so the
         // first frame after a tap already moves.
         let now = link.targetTimestamp
-        let dt = lastTimestamp.map { now - $0 } ?? (link.targetTimestamp - link.timestamp)
+        let interval = lastTimestamp.map { now - $0 } ?? (link.targetTimestamp - link.timestamp)
         lastTimestamp = now
         #if DEBUG
         if frameLog.isRunning { frameLog.frame(at: now) }
         #endif
         let wasAnimating = state.phase == .animating
+        var dt = interval
         if buildFrame {
+            let frame = link.targetTimestamp - link.timestamp
+            if wasAnimating, startHold.holds(interval: interval, frame: frame) { return }
             buildFrame = false
-            if wasAnimating { return }
+            // The curve starts from rest here: one frame of it, whatever the hold's last wait.
+            dt = min(dt, frame)
         }
+        #if DEBUG
+        if wasAnimating, frameLog.isRunning { frameLog.moved() }
+        #endif
         let settled = wasAnimating && state.step(dt)
         stepChrome(dt)
         if wasAnimating, settled || state.phase != .animating {
             #if DEBUG
-            if var summary = frameLog.end(maxFPS: Int((1 / max(0.001, link.targetTimestamp - link.timestamp)).rounded())) {
-                summary.row = AccessoryProbe.trace.summary(toOverview: summary.toOverview)
+            if let summary = frameLog.end(maxFPS: Int((1 / max(0.001, link.targetTimestamp - link.timestamp)).rounded())) {
                 Self.write(summary)
             }
             #endif
@@ -135,20 +155,6 @@ final class TabZoomDriver {
 }
 
 #if DEBUG
-/// The accessory row's samples for the running zoom's frame log: TabsView
-/// notes what it draws while the zoom moves (`CMUX_TABS_FRAME_LOG=1` only).
-@MainActor
-enum AccessoryProbe {
-    static var trace = AccessoryTrace()
-    static let on = ProcessInfo.processInfo.environment["CMUX_TABS_FRAME_LOG"] == "1"
-
-    /// `bottom`: the row's bottom edge in the full-screen layer, before the zoom's mapping.
-    static func note(_ z: AccessoryZoom, moving: Bool, bottom: CGFloat? = nil) {
-        guard on, moving else { return }
-        trace.note(opacity: z.opacity, scale: Double(z.scale), bottom: bottom.map { Double(z.origin.y + z.scale * $0) })
-    }
-}
-
 extension TabZoomDriver {
     fileprivate static func write(_ summary: ZoomFrameLog.Summary) {
         guard let data = try? JSONEncoder().encode(summary), let line = String(data: data, encoding: .utf8) else { return }

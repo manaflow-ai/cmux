@@ -15,11 +15,6 @@
 //! device and the TURN server or the backend sees ciphertext, addresses and the
 //! bearer token, exactly what URLSession already hands it for the app's API
 //! calls. A certificate the OS does not trust still fails the connection.
-//!
-//! **Inspection.** A chain the OS trusts but the bundled web PKI does not is a
-//! TLS-inspecting proxy's (or a private CA's): the connection goes on, and
-//! [`inspected`] says so for that host, for the link's telemetry ("inspected"
-//! path). The inner crypto (WireGuard, the pinned peer key) is unchanged.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -100,20 +95,18 @@ fn system_verifier(extra: &[CertificateDer<'static>]) -> Result<Arc<dyn ServerCe
 }
 
 /// Hosts whose last verified chain the OS trusted and the bundled web PKI did
-/// not: a TLS-inspecting proxy (or a private CA) sits on the way.
+/// not. This identifies a TLS-inspecting proxy or private CA.
 fn inspected_hosts() -> &'static Mutex<HashSet<String>> {
     static HOSTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     HOSTS.get_or_init(Default::default)
 }
 
-/// Whether the last TLS handshake with `host` met a chain only the OS trusts
-/// (a TLS-inspecting proxy): the path is "inspected".
 pub fn inspected(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     inspected_hosts().lock().map(|hosts| hosts.contains(host)).unwrap_or(false)
 }
 
-/// Forget which hosts were inspected: the network changed.
+/// Forget which hosts were inspected after the network changes.
 pub fn forget_inspected() {
     if let Ok(mut hosts) = inspected_hosts().lock() {
         hosts.clear();
@@ -131,8 +124,6 @@ fn mark(host: &str, inspected: bool) {
     }
 }
 
-/// The OS verifier, which decides; beside it the bundled web PKI, whose
-/// verdict only marks the host [`inspected`] when it disagrees.
 #[derive(Debug)]
 struct Inspecting {
     system: Arc<dyn ServerCertVerifier>,

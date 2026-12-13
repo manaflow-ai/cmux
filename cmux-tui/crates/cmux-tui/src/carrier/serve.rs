@@ -73,17 +73,27 @@
 //!   or on SIGTERM or SIGINT, and 6 if accepting fails for good. Every exit
 //!   after the bind removes the socket; the session is closed on the way
 //!   out.
+//! - In the hub ([`in_hub`]): `carrier supervise-hub` runs each session's
+//!   serve as a task of its own process instead of a child, under the same
+//!   contract: stdin's lines come on a channel, its stderr lines go to the
+//!   supervisor's reader, SIGTERM is a stop signal, and the environment is the
+//!   session's over the hub's. So the app runs one cmux process for every
+//!   Cloud machine it links, not one per machine.
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use cmux_remote::crypto::StaticIdentity;
 use cmux_remote::unix_socket::OwnedUnixListener;
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, ReadBuf};
 use tokio::net::UnixStream;
 use tokio::signal::unix::{Signal, SignalKind, signal};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
@@ -93,6 +103,7 @@ use super::contract::{
     self, BAD_REQUEST, MAX_STDIN_LINE, PhaseTimes, PhasesOf, SOCKET, SOCKET_EXIT, StdinLine,
 };
 use super::held::{self, Slot};
+use super::serve_machine::Env;
 use super::serve_quiet::{self, Asleep, Look};
 use super::{STDIO_SHUTDOWN_TIMEOUT, ServeArgs, client, reply, route_log};
 
@@ -102,8 +113,28 @@ pub(super) const MAX_CONNECTIONS: usize = 64;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 const USAGE: &str = "usage: cmux carrier serve --machine vm_… --socket /absolute/path [--deadline-ms N] [--cloud-api URL] [--cloud-token-file PATH] [--team team_…] [--wg-hub PATH]";
 
+/// Where serve's stderr lines go: the process's stderr, or in the hub the
+/// supervisor's reader. Each is one whole line, its newline included.
+pub(super) type Reply = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// One serve the hub runs in-process ([`in_hub`]): what a child would get as
+/// its argv, environment, stdin, SIGTERM and stderr.
+pub(super) struct ServeIo {
+    /// The child's argv: `carrier serve --machine … --socket …`.
+    pub args: Vec<String>,
+    /// The session's environment, over the hub's.
+    pub env: Env,
+    /// stdin's lines, without their newline; its end is stdin's.
+    pub lines: mpsc::UnboundedReceiver<String>,
+    /// True (or its sender gone) is SIGTERM.
+    pub stopped: watch::Receiver<bool>,
+    pub out: Reply,
+}
+
 /// What every connection shares.
 struct Shared {
+    /// stderr.
+    out: Reply,
     /// The machine's one session.
     session: Slot,
     machine: String,
@@ -143,6 +174,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     };
     let ssh = Arc::new(super::ssh::SshSetup::from_env(dial.wg_hub.clone()));
     let shared = Arc::new(Shared {
+        out: Arc::new(reply),
         ssh,
         asleep: Asleep::new(serve_quiet::recheck_time()),
         session: Slot::new(idle_time(), who.clone()),
@@ -158,29 +190,102 @@ pub(super) fn run(args: &[String]) -> i32 {
             }
         }),
     });
-    let code = runtime.block_on(serve(socket, shared));
+    let code = runtime.block_on(async move {
+        // The handlers are in place before the bind, so a SIGTERM or SIGINT
+        // that comes once the socket exists always takes the path that
+        // removes it.
+        let terminate = signal(SignalKind::terminate()).ok();
+        let interrupt = signal(SignalKind::interrupt()).ok();
+        let ended = ended(shared.clone(), terminate, interrupt);
+        serve(socket, shared, ended).await
+    });
     runtime.shutdown_timeout(STDIO_SHUTDOWN_TIMEOUT);
     code
 }
 
-async fn serve(socket: PathBuf, shared: Arc<Shared>) -> i32 {
-    // The handlers are in place before the bind, so a SIGTERM or SIGINT
-    // that comes once the socket exists always takes the path that removes
-    // it.
-    let terminate = signal(SignalKind::terminate()).ok();
-    let interrupt = signal(SignalKind::interrupt()).ok();
+/// `carrier serve` as a task of the hub's process: [`run`] with `io`'s argv,
+/// environment, stdin, stop signal and stderr in place of the process's.
+/// The exit code, as [`run`]'s.
+pub(super) async fn in_hub(io: ServeIo) -> i32 {
+    let ServeIo { args, env, lines, stopped, out } = io;
+    let vars = move |key: &str| env.get(key).cloned().or_else(|| std::env::var(key).ok());
+    let parsed = match args.split_first() {
+        Some((carrier, rest)) if carrier == "carrier" => super::parse_serve(rest),
+        _ => None,
+    };
+    let Some(ServeArgs { dial, socket }) = parsed else {
+        return super::usage_to(&*out, USAGE);
+    };
+    let (dial, source) = match super::prepare_source(dial, &vars, &*out) {
+        Ok(prepared) => prepared,
+        Err(code) => return code,
+    };
+    let identity = match hub_identity(&out).await {
+        Ok(identity) => identity,
+        Err(code) => return code,
+    };
+    let root = super::state_root::state_root_in(&vars);
+    let connect_log = route_log::path_in(root);
+    let who: held::IdentityNow = {
+        let source = source.clone();
+        Arc::new(move || source.identity())
+    };
+    let ssh = Arc::new(super::ssh::SshSetup::from_vars(dial.wg_hub.clone(), &vars));
+    let shared = Arc::new(Shared {
+        out,
+        ssh,
+        asleep: Asleep::new(serve_quiet::recheck_time_in(&vars)),
+        session: Slot::new(idle_time_in(&vars), who.clone()),
+        machine: dial.machine,
+        deadline: dial.deadline,
+        source: source.clone(),
+        http: source,
+        identity,
+        prefetched: Arc::new(Prefetched::for_identity(who)),
+        log: Arc::new(move |line| {
+            if let Some(path) = &connect_log {
+                route_log::append(path, &line);
+            }
+        }),
+    });
+    let ended = ended_in(shared.clone(), lines, stopped);
+    serve(socket, shared, ended).await
+}
+
+/// The device key a serve in the hub dials with, read off the runtime's
+/// threads (a Keychain or file read). On a Mac it is the one lasting key
+/// every serve child would read, so the hub's process reads it once (a failed
+/// read is not kept: the next serve reads again); elsewhere each serve makes
+/// its own, as each child did.
+async fn hub_identity(out: &Reply) -> Result<StaticIdentity, i32> {
+    static KEY: tokio::sync::OnceCell<StaticIdentity> = tokio::sync::OnceCell::const_new();
+    let read = || {
+        let load = out.clone();
+        async move {
+            let read = tokio::task::spawn_blocking(move || super::device_identity_or(&*load));
+            read.await.unwrap_or_else(|_| {
+                let failure = contract::Failure::fatal(contract::Step::Handshake, "no device key");
+                Err(super::fail_to(&**out, &failure))
+            })
+        }
+    };
+    if cfg!(target_os = "macos") { KEY.get_or_try_init(read).await.cloned() } else { read().await }
+}
+
+/// Serves `socket` until `ended` (stdin's end or a signal) or the listener
+/// fails for good; the exit code.
+async fn serve(socket: PathBuf, shared: Arc<Shared>, ended: impl Future<Output = ()>) -> i32 {
     let listener = match OwnedUnixListener::bind(socket.clone()).await {
         Ok(listener) => listener,
-        Err(error) => return super::usage(&error.to_string()),
+        Err(error) => return super::usage_to(&*shared.out, &error.to_string()),
     };
     let mut quiet = bind_quiet(&socket, &shared).await;
-    reply(&contract::serving_line(&socket.to_string_lossy()));
+    (shared.out)(&contract::serving_line(&socket.to_string_lossy()));
     let (stop, stopped) = watch::channel(false);
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut tasks = JoinSet::new();
     let mut backoff = cmux_remote::unix_socket::accept_backoff();
     let mut quiet_backoff = cmux_remote::unix_socket::accept_backoff();
-    let ended = ended(shared.clone(), terminate, interrupt);
     tokio::pin!(ended);
     let code = loop {
         tokio::select! {
@@ -201,7 +306,7 @@ async fn serve(socket: PathBuf, shared: Arc<Shared>) -> i32 {
                 Err(error) => match cmux_tui_core::backoff::accept_retry_delay(&mut backoff, &error) {
                     Some(delay) => tokio::time::sleep(delay).await,
                     None => {
-                        reply(&contract::failure_line(SOCKET, Some(&error.to_string())));
+                        (shared.out)(&contract::failure_line(SOCKET, Some(&error.to_string())));
                         break SOCKET_EXIT;
                     }
                 },
@@ -270,8 +375,12 @@ async fn accept_on(listener: Option<&OwnedUnixListener>) -> std::io::Result<Unix
 /// How long a session with no stream stays open: [`held::DEFAULT_IDLE`],
 /// or `CMUX_CARRIER_SERVE_IDLE_MS` (1 to 3 600 000) when set.
 fn idle_time() -> Duration {
-    std::env::var("CMUX_CARRIER_SERVE_IDLE_MS")
-        .ok()
+    idle_time_in(&super::process_var)
+}
+
+/// [`idle_time`], read from `vars`.
+fn idle_time_in(vars: super::Vars<'_>) -> Duration {
+    vars("CMUX_CARRIER_SERVE_IDLE_MS")
         .and_then(|text| text.trim().parse::<u64>().ok())
         .filter(|ms| (1..=3_600_000).contains(ms))
         .map_or(held::DEFAULT_IDLE, Duration::from_millis)
@@ -292,6 +401,33 @@ async fn ended(shared: Arc<Shared>, terminate: Option<Signal>, interrupt: Option
         () = read_stdin(&shared) => {}
         () = on(terminate) => {}
         () = on(interrupt) => {}
+    }
+}
+
+/// [`ended`] in the hub: when `lines` ends, or `stopped` turns true (or its
+/// sender is gone). Until then each line is applied as [`read_stdin`]
+/// applies stdin's.
+async fn ended_in(
+    shared: Arc<Shared>,
+    mut lines: mpsc::UnboundedReceiver<String>,
+    mut stopped: watch::Receiver<bool>,
+) {
+    let read = async {
+        while let Some(line) = lines.recv().await {
+            let line = Zeroizing::new(line);
+            if line.len() > MAX_STDIN_LINE {
+                (shared.out)(&contract::failure_line(
+                    BAD_REQUEST,
+                    Some("a stdin line is too long"),
+                ));
+                continue;
+            }
+            apply(&shared, line.as_bytes());
+        }
+    };
+    tokio::select! {
+        () = read => {}
+        _ = stopped.wait_for(|stopped| *stopped) => {}
     }
 }
 
@@ -322,21 +458,27 @@ async fn read_stdin(shared: &Shared) {
                     Ok(_) => {}
                 }
             };
-            reply(&contract::failure_line(BAD_REQUEST, Some("a stdin line is too long")));
+            (shared.out)(&contract::failure_line(BAD_REQUEST, Some("a stdin line is too long")));
             if ended {
                 return;
             }
             continue;
         }
         let text = line.strip_suffix(b"\n").unwrap_or(&line[..]);
-        match contract::stdin_line(text) {
-            StdinLine::Blank => {}
-            // The held session checks the new credential's identity at the
-            // next connection ([`held`]).
-            StdinLine::Token(token) => shared.http.replace_credential(token),
-            StdinLine::Answer(answer) => shared.prefetched.put(*answer),
-            StdinLine::Invalid(why) => reply(&contract::failure_line(BAD_REQUEST, Some(why))),
-        }
+        apply(shared, text);
+    }
+}
+
+/// One stdin line, its newline stripped: a credential, a carrier answer, or
+/// one `bad_request` line.
+fn apply(shared: &Shared, text: &[u8]) {
+    match contract::stdin_line(text) {
+        StdinLine::Blank => {}
+        // The held session checks the new credential's identity at the
+        // next connection ([`held`]).
+        StdinLine::Token(token) => shared.http.replace_credential(token),
+        StdinLine::Answer(answer) => shared.prefetched.put(*answer),
+        StdinLine::Invalid(why) => (shared.out)(&contract::failure_line(BAD_REQUEST, Some(why))),
     }
 }
 
@@ -409,9 +551,10 @@ async fn connection(
                     Some(failure.step),
                     times,
                     elapsed,
+                    None,
                 ));
             }
-            reply(&contract::failure_line(failure.step.error_code(), Some(&failure.detail)));
+            (shared.out)(&contract::failure_line(failure.step.error_code(), Some(&failure.detail)));
             return;
         }
     };
@@ -426,15 +569,93 @@ async fn connection(
             None,
             times,
             elapsed,
+            None,
         ));
     }
-    reply(&contract::served_line(vmk));
+    (shared.out)(&contract::served_line(vmk));
     let (reader, writer) = stream.into_split();
+    let bytes = Arc::new(ByteCounts::default());
+    let reader = CountingReader::new(reader, bytes.clone());
+    let writer = CountingWriter::new(writer, bytes.clone());
     tokio::select! {
         _ = mux.bridge(reader, writer) => {}
         _ = stopped.wait_for(|stopped| *stopped) => {}
     }
+    (shared.log)(contract::bytes_line(
+        &shared.machine,
+        bytes.sent.load(Ordering::Relaxed),
+        bytes.received.load(Ordering::Relaxed),
+    ));
     lease.end().await;
+}
+
+/// Counts one connection's payload at the local Unix-socket boundary.  The
+/// counter is shared by the reader and writer because the bridge owns both
+/// directions and can finish either one first.
+#[derive(Default)]
+struct ByteCounts {
+    sent: AtomicU64,
+    received: AtomicU64,
+}
+
+struct CountingReader<R> {
+    inner: R,
+    bytes: Arc<ByteCounts>,
+}
+
+impl<R> CountingReader<R> {
+    fn new(inner: R, bytes: Arc<ByteCounts>) -> Self {
+        Self { inner, bytes }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for CountingReader<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buffer.filled().len();
+        let result = Pin::new(&mut self.inner).poll_read(cx, buffer);
+        if let Poll::Ready(Ok(())) = result {
+            let read = buffer.filled().len().saturating_sub(before);
+            self.bytes.sent.fetch_add(read as u64, Ordering::Relaxed);
+        }
+        result
+    }
+}
+
+struct CountingWriter<W> {
+    inner: W,
+    bytes: Arc<ByteCounts>,
+}
+
+impl<W> CountingWriter<W> {
+    fn new(inner: W, bytes: Arc<ByteCounts>) -> Self {
+        Self { inner, bytes }
+    }
+}
+
+impl<W: AsyncWrite + Unpin> AsyncWrite for CountingWriter<W> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut self.inner).poll_write(cx, buffer);
+        if let Poll::Ready(Ok(written)) = result {
+            self.bytes.received.fetch_add(written as u64, Ordering::Relaxed);
+        }
+        result
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
 }
 
 /// A quiet connection with no session to ride: `Some((seen, cached))` when

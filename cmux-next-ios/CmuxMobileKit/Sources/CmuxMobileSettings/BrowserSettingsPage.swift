@@ -1,0 +1,271 @@
+#if os(iOS)
+import CmuxMobileDesign
+import CmuxMobileModel
+import SwiftUI
+
+private let theme = CmuxMobileTheme.standard
+
+/// Settings → Browser: where a browser page opened while linked to a Mac shows
+/// (`BrowserOpenDefault`, On iPhone by default), and whether each Mac's pages bring that Mac's
+/// sign-in (`MacSignIns`). A checkmarked list of the three placement choices, as iOS Settings
+/// lists one choice of a few (Mail → Preview, Safari → Open Links), under Automatic what it decides
+/// for each kind of page, then one row per Mac with its own choice (Ask, Always Allow, Never Allow).
+struct BrowserSettingsPage: View {
+    let settings: SettingsStore
+    let store: AppStore
+    var signIns: MacSignIns = .shared
+    @State private var confirmsRemoveAll = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var macs: [MacDevice] {
+        MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
+    }
+
+    var body: some View {
+        @Bindable var settings = settings
+        List {
+            Section {
+                ForEach(BrowserOpenDefault.allCases) { choice in
+                    SettingsChoiceRow(choice.title, detail: Self.detail(choice), symbol: Self.symbol(choice),
+                                      selected: settings.browserOpenDefault == choice) {
+                        settings.browserOpenDefault = choice
+                    }
+                    .accessibilityIdentifier("settings.browser.openDefault.\(choice.rawValue)")
+                }
+            } header: {
+                Text("Open New Pages")
+            } footer: {
+                Text("For browser tabs opened from now on, here or on the Mac. A tab's menu still switches it with Open on iPhone or Mirror from Mac.")
+            }
+            if settings.browserOpenDefault == .automatic {
+                Section {
+                    ForEach(Self.automaticRules, id: \.title) { rule in
+                        HStack(spacing: CmuxMobileListColumn.groupedGap) {
+                            // The icon column every settings row uses: where the page opens, iPhone or Mac.
+                            if !typeSize.isAccessibilitySize {
+                                SettingsIcon(rule.onPhone ? "iphone" : "play.display")
+                                    .foregroundStyle(theme.colors.label2)
+                                    .accessibilityHidden(true)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                UnbrokenText(rule.title).foregroundStyle(theme.colors.label)
+                                Text(verbatim: rule.example).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                // At accessibility sizes the pill goes under the example, out of the title's way.
+                                if typeSize.isAccessibilitySize { placePill(rule.onPhone).padding(.top, 4) }
+                            }
+                            if !typeSize.isAccessibilitySize {
+                                Spacer(minLength: 8)
+                                placePill(rule.onPhone)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
+                    }
+                } header: {
+                    Text("How Automatic Decides")
+                } footer: {
+                    Text("Pages only the Mac can open (its files other than web pages, an older Mac's localhost) always stream.")
+                }
+            }
+            macSignIns
+            if !signIns.storedMacs.isEmpty {
+                Section {
+                    Button("Remove All Sign-ins from Macs") { confirmsRemoveAll = true }
+                        .accessibilityIdentifier("settings.browser.signIns.removeAll")
+                        // On the button: from iOS 26 the dialog is a popover that points at what opened it.
+                        .confirmationDialog("Remove sign-ins from all your Macs on this iPhone?", isPresented: $confirmsRemoveAll,
+                                            titleVisibility: .visible) {
+                            Button("Remove All Sign-ins", role: .destructive) {
+                                Task {
+                                    await signIns.removeAllData()
+                                    theme.haptics.success()
+                                }
+                            }
+                            .accessibilityIdentifier("settings.browser.signIns.removeAll.confirm")
+                            Button("Cancel", role: .cancel) {}
+                        }
+                } footer: {
+                    Text("Removes the cookies and site data that pages from your Macs keep on this iPhone. Your Macs keep their own.")
+                }
+            }
+        }
+        .settingsPage("Browser")
+    }
+
+    /// Sign-ins from Macs: one row per Mac, its choice as the value.
+    @ViewBuilder private var macSignIns: some View {
+        Section {
+            // While the account's Macs are on their way the section stays empty (last-known state or
+            // nothing, ios-placeholder-bounds): not "No Macs.", and no spinner.
+            if macs.isEmpty, !store.awaitsAccountData {
+                Text("No Macs.")
+                    .foregroundStyle(theme.colors.label2)
+                    .accessibilityIdentifier("settings.browser.signIns.none")
+            }
+            ForEach(macs) { mac in
+                NavigationLink(value: SettingsRoute.browserSignInsMac(mac.id)) {
+                    SettingsLabel(verbatim: mac.name, symbol: "laptopcomputer", value: signIns.choice(for: mac.id).title)
+                }
+                .accessibilityIdentifier("settings.browser.signIns.mac.\(mac.id)")
+            }
+        } header: {
+            Text("Sign-ins from Macs")
+        } footer: {
+            Text("A Mac's page that opens on this iPhone can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here until they expire, as on the Mac. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.")
+        }
+    }
+
+    static func detail(_ choice: BrowserOpenDefault) -> String {
+        switch choice {
+        case .automatic: String(localized: "Public pages and HTML files open on this iPhone; signed-in sites and private hosts stream from the Mac.")
+        case .phone: String(localized: "Every page this iPhone can load opens in its own browser. Pages only the Mac can open still stream.")
+        case .stream: String(localized: "Every page shows the Mac's browser, streamed.")
+        }
+    }
+
+    /// Where a kind of page opens: "iPhone" or "Stream", in a pill.
+    private func placePill(_ onPhone: Bool) -> some View {
+        Text(onPhone ? "iPhone" : "Stream")
+            .font(theme.type.meta.weight(.medium))
+            .foregroundStyle(theme.colors.label2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(theme.colors.surfaceRaised.color, in: .capsule)
+    }
+
+    /// Each choice's icon, the same marks the rules below use (iPhone, Mac stream).
+    static func symbol(_ choice: BrowserOpenDefault) -> String {
+        switch choice {
+        case .automatic: "wand.and.sparkles"
+        case .phone: "iphone"
+        case .stream: "play.display"
+        }
+    }
+
+    struct Rule {
+        var title: String
+        var example: String
+        var onPhone: Bool
+    }
+
+    /// Mirrors `BrowserPagePlacement.decide` for `.automatic` (CmuxMobileWorkspaces).
+    static let automaticRules: [Rule] = [
+        Rule(title: String(localized: "Public web pages"), example: "example.com", onPhone: true),
+        Rule(title: String(localized: "HTML files on the Mac"), example: "report.html", onPhone: true),
+        Rule(title: String(localized: "The Mac's localhost"), example: "localhost:3000", onPhone: true),
+        Rule(title: String(localized: "Sites you're signed in to"), example: "github.com, linear.app, /login", onPhone: false),
+        Rule(title: String(localized: "Private and tailnet hosts"), example: "mac.local, *.ts.net, 10.0.0.5", onPhone: false),
+        Rule(title: String(localized: "New blank tabs"), example: String(localized: "No address yet"), onPhone: false),
+    ]
+}
+
+/// Settings → Browser → one Mac: Ask, Always Allow or Never Allow for its pages' sign-ins, whether
+/// the Mac shares them at all, and Remove Sign-ins for what its pages keep on this iPhone.
+struct BrowserSignInsMacPage: View {
+    let macID: String
+    let store: AppStore
+    var signIns: MacSignIns = .shared
+    @State private var confirmsRemove = false
+
+    private var name: String {
+        store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "Mac")
+    }
+
+    /// What this Mac's `version` said about its Share Cookies and Site Data on iPhone switch.
+    private var macSwitch: String {
+        let capabilities = store.macCapabilities[macID] ?? []
+        if capabilities.contains("site-data-handoff-v1") {
+            return String(localized: "\(name) shares its sign-ins with this iPhone.")
+        }
+        if capabilities.contains("site-data-switch-v1") {
+            return String(localized: "Share Cookies and Site Data on iPhone is off on \(name). Turn it on in cmux Settings > Mobile on that Mac.")
+        }
+        return String(localized: "On the Mac, Share Cookies and Site Data on iPhone must be on, in cmux Settings > Mobile.")
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(MacSignInTransfer.allCases) { choice in
+                    Button {
+                        signIns.setChoice(choice, for: macID)
+                        theme.haptics.selection()
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(choice.title).foregroundStyle(theme.colors.label)
+                                Text(choice.detail)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            if signIns.choice(for: macID) == choice {
+                                Image(systemName: "checkmark")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.cmuxPressFill)
+                    .accessibilityAddTraits(signIns.choice(for: macID) == choice ? .isSelected : [])
+                    .accessibilityIdentifier("settings.browser.signIns.choice.\(choice.rawValue)")
+                }
+            } header: {
+                Text("Bring Sign-ins to This iPhone")
+            } footer: {
+                Text(macSwitch)
+            }
+            Section {
+                Button("Remove Sign-ins") { confirmsRemove = true }
+                    .disabled(!signIns.storedMacs.contains(macID))
+                    .accessibilityIdentifier("settings.browser.signIns.remove")
+                    .confirmationDialog("Remove sign-ins from \(name) on this iPhone?", isPresented: $confirmsRemove, titleVisibility: .visible) {
+                        Button("Remove Sign-ins", role: .destructive) {
+                            Task {
+                                await signIns.removeData(for: macID)
+                                theme.haptics.success()
+                            }
+                        }
+                        .accessibilityIdentifier("settings.browser.signIns.remove.confirm")
+                        Button("Cancel", role: .cancel) {}
+                    }
+            } footer: {
+                Text("Removes the cookies and site data that pages from \(name) keep on this iPhone, including sign-ins it brought over.")
+            }
+        }
+        .settingsPage("\(name)")
+    }
+}
+
+#if DEBUG
+/// `-cmux-mobile-browser-signin settings` (BrowserSignInDemoRoot): Settings → Browser on its own
+/// navigation stack, with a fixture's Macs, for the shots of each state.
+public struct BrowserSettingsDemoStack: View {
+    let settings: SettingsStore
+    let store: AppStore
+    let signIns: MacSignIns
+    @State private var path: [SettingsRoute]
+
+    public init(settings: SettingsStore, store: AppStore, signIns: MacSignIns, openMac: String? = nil) {
+        self.settings = settings
+        self.store = store
+        self.signIns = signIns
+        _path = State(initialValue: openMac.map { [.browserSignInsMac($0)] } ?? [])
+    }
+
+    public var body: some View {
+        NavigationStack(path: $path) {
+            BrowserSettingsPage(settings: settings, store: store, signIns: signIns)
+                .navigationDestination(for: SettingsRoute.self) { route in
+                    if case .browserSignInsMac(let id) = route {
+                        BrowserSignInsMacPage(macID: id, store: store, signIns: signIns)
+                    }
+                }
+        }
+    }
+}
+#endif
+#endif

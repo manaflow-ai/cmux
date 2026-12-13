@@ -528,6 +528,13 @@ impl Desktop for X11Desktop {
         Ok(out)
     }
 
+    fn window_capture_isolated(&self) -> bool {
+        // capture_window reads the window's own Composite pixmap when composited or
+        // covered, refuses covered windows without Composite, and crops root only
+        // when uncovered, so it never leaks an overlapping denied window.
+        true
+    }
+
     fn capture(&self, target: &CaptureTarget) -> DResult<RawFrame> {
         match target {
             CaptureTarget::Window(id) => self.capture_window(&self.client(id)?),
@@ -629,5 +636,11 @@ impl Desktop for X11Desktop {
 
     fn displays(&self) -> DResult<Vec<crate::displays::Display>> {
         Ok(self.display_list())
+    }
+
+    fn raise_window(&self, window_id: &str) -> DResult<u32> {
+        let c = self.client(window_id)?;
+        self.activate(&c)?;
+        Ok(c.pid)
     }
 }

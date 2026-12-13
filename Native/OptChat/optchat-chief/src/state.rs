@@ -46,6 +46,29 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// [`HostState::kept_turn`]: the brain's kept turn (`brain::turns::KeptTurn`) on disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptTurnState {
+    /// The acpmux session id; the same as [`HostState::kept_session`].
+    pub session: String,
+    /// The last event seq the kept turn folded.
+    pub after: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_total: Option<u64>,
+    /// The session's shape (`keep_sig`).
+    pub sig: u64,
+    /// The frozen view's parts at the kept turn's end: (level, index, built).
+    #[serde(default)]
+    pub view_identity: Vec<(u32, u64, bool)>,
+    /// The log length the session has read.
+    pub seen_end: u64,
+    pub tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
     /// The Chief conversation (from conversation-create).
@@ -63,9 +86,15 @@ pub struct HostState {
     #[serde(default)]
     pub turn: Option<PendingTurn>,
     /// The turn session kept for the next turn (`Settings::keep_turn_session`):
-    /// a host that restarts ends it (it knows nothing of its history).
+    /// a host that restarts with no [`HostState::kept_turn`] for it ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_session: Option<String>,
+    /// What the kept session has read and its shape, so a host that restarts (an app
+    /// update's handoff, every half hour or so on NIGHTLY) prompts the same session
+    /// again instead of starting a new one: a `session/new` per update cost a whole
+    /// uncached view and, on a saturated host, the Chief's reply (Leo, 2026-12-09).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_turn: Option<KeptTurnState>,
     /// E22: what the last turn answered (message ids): a spawn made after
     /// that turn's end still belongs to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -199,6 +228,11 @@ pub struct HostState {
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub cloud_paused: std::collections::BTreeSet<String>,
 }
+
+/// How many completed subagent spawn records stay in the live host state.
+/// Their reports remain in the conversation log; this is only the routing and
+/// workspace metadata needed for recent replies and `agents`.
+pub const SPAWNS_KEPT: usize = 256;
 
 /// One watch the Chief started with `watch`: the host runs `command` off
 /// the turn until a line of its output matches `until` (or, without
@@ -459,6 +493,11 @@ pub struct SubRecord {
     /// local subagents count against the live cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
+    /// The acpmux daemon (its socket) its session was made on
+    /// (`AgentPort::daemon`): a host that later runs on another daemon of the
+    /// same Chief home does not find it there, and must not call it gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<String>,
     /// Its own sandbox key's public id (`vmk_...`, agent_keys.rs) until it is
     /// revoked; the key itself is never stored here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -900,10 +939,38 @@ impl HostState {
                     sub.report = None;
                     sub.report_run = None;
                     sub.stopped = false;
-                    sub.floor = *floor;
+                    sub.floor = sub.floor.max(*floor);
                 }
             }
         }
+        self.prune_spawns();
+    }
+
+    /// Drops the oldest finished spawn metadata while retaining active work
+    /// and a bounded recent window for report-thread routing.
+    pub fn prune_spawns(&mut self) -> usize {
+        let excess = self.spawns.len().saturating_sub(SPAWNS_KEPT);
+        if excess == 0 {
+            return 0;
+        }
+        let mut finished: Vec<(String, u64)> = self
+            .spawns
+            .iter()
+            .filter(|(_, record)| {
+                record.subs.iter().all(|sub| {
+                    sub.cancelled
+                        || sub.status == SubStatus::Reported
+                        || (sub.status == SubStatus::Done && sub.stopped)
+                })
+            })
+            .map(|(id, record)| (id.clone(), record.started_ms))
+            .collect();
+        finished.sort_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.cmp(&right.0)));
+        let remove = excess.min(finished.len());
+        for (id, _) in finished.into_iter().take(remove) {
+            self.spawns.remove(&id);
+        }
+        remove
     }
 
     /// Subagents whose automatic continue (auto_resume.rs) was planned but
@@ -1346,6 +1413,61 @@ mod auto_resume_tests {
 }
 
 #[cfg(test)]
+mod spawn_retention_tests {
+    use super::{HostState, SpawnRecord, SpawnRef, SubRecord, SubStatus};
+    const EXPECTED_SPAWNS: usize = 256;
+
+    fn finished(id: &str, started_ms: u64) -> (String, SpawnRecord) {
+        (
+            id.to_owned(),
+            SpawnRecord {
+                started_ms,
+                delivered: true,
+                subs: vec![SubRecord {
+                    id: id.to_owned(),
+                    status: SubStatus::Reported,
+                    ..SubRecord::default()
+                }],
+                ..SpawnRecord::default()
+            },
+        )
+    }
+
+    #[test]
+    fn logging_a_report_bounds_finished_spawn_metadata_but_keeps_active_work() {
+        let mut state = HostState::default();
+        for n in 0..(EXPECTED_SPAWNS as u64 + 2) {
+            let (id, record) = finished(&format!("s{n}"), n);
+            state.spawns.insert(id, record);
+        }
+        state.spawns.insert(
+            "active".to_owned(),
+            SpawnRecord {
+                subs: vec![SubRecord {
+                    id: "a-active".to_owned(),
+                    status: SubStatus::Running,
+                    ..SubRecord::default()
+                }],
+                ..SpawnRecord::default()
+            },
+        );
+        let newest = format!("s{}", EXPECTED_SPAWNS as u64 + 1);
+
+        state.spawn_logged(&SpawnRef {
+            spawn: newest.clone(),
+            subs: vec![("s256".to_owned(), 1)],
+            requires_approval: false,
+            quiet: false,
+        });
+
+        assert_eq!(state.spawns.len(), EXPECTED_SPAWNS);
+        assert!(!state.spawns.contains_key("s0"));
+        assert!(state.spawns.contains_key(&newest));
+        assert!(state.spawns.contains_key("active"));
+    }
+}
+
+#[cfg(test)]
 mod security_tests {
     use super::{Item, PendingTurn, Resume, SpawnRef};
 
@@ -1411,6 +1533,15 @@ pub struct Untold {
     /// that saw its report has ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_ms: Option<u64>,
+    /// The host post waiting for the conversation owner to take it. Keeping
+    /// the key prevents a reconnect from posting the same report twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posted_key: Option<String>,
+    /// This report needs Chief judgment instead of a host-only post. This is
+    /// true for ask-floor work, failures, and reports that leave an open
+    /// question or decision.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_chief: bool,
 }
 
 /// A person message of the Chief conversation that waits for a reply

@@ -10,12 +10,12 @@
 // In the tray a line also says what kind of thing it is before its name (Leo 2026-10-21 on a tray
 // line that showed a raw shell line: "is that a command or a subagent?"): "Command" in words, a
 // subagent by its own icon, never the word on every line under a header that says it already (Leo,
-// 2026-10-29: "why are you saying sub-agent so many fucking times? Like, you can just add the icon
+// 2026-10-29: "why are you saying sub-agent so many times? Like, you can just add the icon
 // when it's in here"). A line that opens something ends in a chevron. A line with nothing to open is
 // a disabled button with no hover at all (subagents.css).
 //
 // In the tray a line has one anatomy, after Claude desktop's and Claude Code's subagent rows (Leo,
-// 2026-10-31: "why is this still so ass in latest nightly", and earlier "eg a lot of these
+// 2026-10-31: "why is this still so bad in latest nightly", and earlier "eg a lot of these
 // subtitles are bad"): one leading glyph (its own icon or its harness's mark; the spinner only on
 // a working line that shows no time, or retries), never a second kind glyph beside it; the title;
 // one muted trailing meta (what it spent, a state worth reading, its time); the chevron. No agent-type subtitle on the line (the
@@ -56,6 +56,7 @@ export function AgentLine({
   icon = "agent.session",
   mark,
   tone,
+  plainMark = false,
   iconSize = ROW_ICON,
   depth = 0,
   current = false,
@@ -102,6 +103,8 @@ export function AgentLine({
   /// Its stable color (agentTones.ts `agentTone`), for the icon when no harness mark replaces it, so
   /// lines without a mark still tell apart (Leo, 2026-10-29: "you can just randomize the colors").
   tone?: number;
+  /// The provider's mark alone, no session badge over it (the composer hat's lines; Leo 2026-11-23 on the hat's rows, a colored badge on every Claude mark: "weird and bad and unncessary").
+  plainMark?: boolean;
   iconSize?: number;
   /// How far it sits under the agent that spawned it.
   depth?: number;
@@ -200,7 +203,7 @@ export function AgentLine({
       >
         {working && !timed ? (
           <Spinner size={iconSize} loading />
-        ) : tone !== undefined ? (
+        ) : tone !== undefined && !plainMark ? (
           // An agent or a chat: its sender icon, its family's mark with its badge in its tone.
           <SenderIcon harness={mark} tone={tone} size={iconSize} fallback={icon} />
         ) : brand ? (

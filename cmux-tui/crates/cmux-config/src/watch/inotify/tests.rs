@@ -277,3 +277,92 @@ fn a_file_whose_folder_cannot_be_searched_for_a_time_is_still_seen() {
         "a write in place was lost after its folder could be searched again"
     );
 }
+
+/// Watchers on the hub (the process's one inotify descriptor), armed.
+fn shared(files: &[PathBuf], writes: bool) -> Watches {
+    let mut watches = Watches::shared(writes).unwrap();
+    watches.rearm(files).unwrap();
+    watches
+}
+
+/// The hub forwards on its own thread: an event that is due is waited for
+/// (up to 5 s), not asked for once.
+fn forwarded(watches: &mut Watches) -> bool {
+    let (_open, stop) = UnixStream::pair().unwrap();
+    let mut buffer = vec![0u8; 64 * 1024];
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+        if matches!(wait(watches.file.as_raw_fd(), stop.as_raw_fd(), Some(left)), Wake::Events)
+            && watches.read(&mut buffer).unwrap()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// The kernel allows a user 128 inotify descriptors for all of the user's
+/// programs; a daemon had one per watcher, and with them gone the acpmux
+/// socket's watch could not be armed (agent chat notices then connected
+/// every 10 s). Every watcher of the process is on one descriptor now.
+#[test]
+fn watchers_share_the_process_s_one_inotify_descriptor() {
+    let (one, two) = (Watches::shared(false).unwrap(), Watches::shared(false).unwrap());
+    let (super::Kernel::Shared { hub: first, .. }, super::Kernel::Shared { hub: second, .. }) =
+        (&one.kernel, &two.kernel)
+    else {
+        panic!("a watcher was not on the hub");
+    };
+    assert!(std::sync::Arc::ptr_eq(first, second), "two watchers had two inotify descriptors");
+}
+
+/// The hub forwards an event only to the watchers whose watch it is: a
+/// watcher of another file in the same folder does not wake.
+#[test]
+fn on_the_hub_each_watcher_gets_only_its_own_events() {
+    let scratch = Scratch::new("hub-own");
+    let (mine, other) = (scratch.0.join("mine.json"), scratch.0.join("other.json"));
+    fs::write(&mine, "{}").unwrap();
+    fs::write(&other, "{}").unwrap();
+    let mut watching_mine = shared(std::slice::from_ref(&mine), false);
+    let mut watching_other = shared(std::slice::from_ref(&other), false);
+    drop(append(&other, "a"));
+    assert!(forwarded(&mut watching_other), "a close after a write of its file did not count");
+    // The hub forwarded that read's events before the other watcher got its
+    // packet; give a packet in flight a moment.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!queued(&watching_mine), "another file's close woke a watcher of a file beside it");
+    drop(append(&mine, "b"));
+    assert!(forwarded(&mut watching_mine), "a close after a write of its own file did not count");
+}
+
+/// Two watchers of one file hold the kernel's one watch of it: when one
+/// ends, the other still sees the file.
+#[test]
+fn on_the_hub_a_watch_two_watchers_hold_stays_when_one_ends() {
+    let scratch = Scratch::new("hub-held");
+    let watched = scratch.0.join("state.json");
+    fs::write(&watched, "{}").unwrap();
+    let ending = shared(std::slice::from_ref(&watched), false);
+    let mut staying = shared(std::slice::from_ref(&watched), false);
+    drop(ending);
+    drop(append(&watched, "a"));
+    assert!(forwarded(&mut staying), "the watch went with the other watcher of the file");
+}
+
+/// The kernel's watch of an inode has every kind any watcher asked for; the
+/// hub forwards an event only to a watcher that asked for its kind.
+#[test]
+fn on_the_hub_a_kind_one_watcher_asked_for_does_not_wake_another() {
+    let scratch = Scratch::new("hub-kind");
+    let watched = scratch.0.join("state.sqlite-wal");
+    fs::write(&watched, "").unwrap();
+    let mut with_writes = shared(std::slice::from_ref(&watched), true);
+    let mut without = shared(std::slice::from_ref(&watched), false);
+    let writer = append(&watched, "commit");
+    assert!(forwarded(&mut with_writes), "a write its writer keeps open did not count");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!queued(&without), "a write its writer keeps open woke a watcher without writes");
+    drop(writer);
+    assert!(forwarded(&mut without), "the close after it did not count");
+}

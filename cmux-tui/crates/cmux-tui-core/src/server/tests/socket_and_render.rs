@@ -837,7 +837,7 @@ fn resource_protocol_responses_are_identical_for_unix_and_websocket_clients() {
     let mut responses = Vec::new();
     for transport in [ClientTransport::Unix, ClientTransport::WebSocket] {
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients.register(transport, writer.clone());
+        let client = mux.control_clients().register(transport, writer.clone());
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
         assert!(handle_connection_message(&mux, client, &request, &writer, &scheduler));
@@ -860,7 +860,7 @@ fn resource_protocol_responses_are_identical_for_unix_and_websocket_clients() {
 fn browser_provider_is_owner_only_loopback_and_released_on_disconnect() {
     let mux = test_mux();
     let local_writer = test_writer();
-    let local = mux.control_clients.register(ClientTransport::Unix, local_writer.clone());
+    let local = mux.control_clients().register(ClientTransport::Unix, local_writer.clone());
     let tab_id = "tab_00000000000000000000000000000001";
     let registered = handle_command(
         &mux,
@@ -891,7 +891,7 @@ fn browser_provider_is_owner_only_loopback_and_released_on_disconnect() {
     );
 
     let remote_writer = test_writer();
-    let remote = mux.control_clients.register(ClientTransport::WebSocket, remote_writer.clone());
+    let remote = mux.control_clients().register(ClientTransport::WebSocket, remote_writer.clone());
     let error = handle_command(
         &mux,
         remote,

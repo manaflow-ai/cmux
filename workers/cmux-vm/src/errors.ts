@@ -22,15 +22,25 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()(
   HttpApiSchema.annotations({ status: 403 }),
 ) {}
 
+/** Machine-readable reasons a 404 can carry; most carry none. */
+export const NotFoundCode = Schema.Literal("import.upstream_vm_not_found").annotations({
+  description: "import.upstream_vm_not_found: the provider account this service uses has no such VM (a classic VM in a different provider account shows up this way).",
+});
+
 export class NotFound extends Schema.TaggedError<NotFound>()(
   "NotFound",
-  { message: Schema.String, ...CreationRecovery },
+  { message: Schema.String, code: Schema.optional(NotFoundCode), ...CreationRecovery },
   HttpApiSchema.annotations({ status: 404 }),
 ) {}
 
 export class ServiceUnavailable extends Schema.TaggedError<ServiceUnavailable>()(
   "ServiceUnavailable",
-  { message: Schema.String, ...CreationRecovery },
+  {
+    message: Schema.String,
+    ...CreationRecovery,
+    retryAfterMs: Schema.optional(Schema.NonNegativeInt).annotations({ description: "Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried." }),
+    queueAhead: Schema.optional(Schema.NonNegativeInt).annotations({ description: "With retryAfterMs: how many creates are ahead of this one in that queue." }),
+  },
   HttpApiSchema.annotations({ status: 503 }),
 ) {}
 
@@ -86,8 +96,10 @@ export const unavailable = (cause?: unknown): ServiceUnavailable => {
 
 /** The request conflicts with the resource's current state (for example, starting a VM that is being deleted). */
 /** Machine-readable reasons a 409 can carry; most conflicts carry none. */
-export const ConflictCode = Schema.Literal("mesh.device.intent_revoked").annotations({
-  description: "mesh.device.intent_revoked: the enroll's intentId was revoked (or its device deleted); this intent never makes a device again.",
+export const ConflictCode = Schema.Literal("mesh.device.intent_revoked", "creation.intent_refused").annotations({
+  description:
+    "mesh.device.intent_revoked: the enroll's intentId was revoked (or its device deleted); this intent never makes a device again. " +
+    "creation.intent_refused: this Idempotency-Key's recorded create refuses this attempt (its intent changed, it was cancelled or completed, or its reservation expired); retrying the same key never creates it.",
 });
 
 export class Conflict extends Schema.TaggedError<Conflict>()(

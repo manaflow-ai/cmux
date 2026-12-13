@@ -7,6 +7,8 @@ use super::conversation_tabs_wire::ConversationTabSplitParams;
 use super::*;
 use crate::Actor;
 use crate::mux::tab_strip::tab_place::{CreateRequest, TabPlaceRequest};
+#[cfg(test)]
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// Opaque per-tab session history (back/forward entries, scroll) for
 /// frontend-rendered browsers: `set-frontend-browser-history` and
@@ -18,6 +20,12 @@ pub const FRONTEND_BROWSER_HISTORY_CAPABILITY: &str = "frontend-browser-history-
 /// id and position. The hosting app re-creates the page in the new
 /// profile's store (cookies, storage, cache), which reloads it.
 pub const FRONTEND_BROWSER_TAB_PROFILE_CAPABILITY: &str = "frontend-browser-tab-profile-v1";
+
+/// `engine` on `update-frontend-browser-tab`: move the tab to the other
+/// engine (`webkit` or `cef`) in place, keeping its surface, tab id,
+/// position, URL and profile. The hosting app re-makes the page on the new
+/// engine (a Chromium tab whose protected media cannot play moves to WebKit).
+pub const FRONTEND_BROWSER_TAB_ENGINE_CAPABILITY: &str = "frontend-browser-tab-engine-v1";
 
 /// `new-frontend-browser-tab {pane, split}`: the tab is created in a new pane
 /// on one side of `pane`, in one `pane.split` commit whose one `pane-added`
@@ -132,6 +140,12 @@ pub(crate) struct NewTabParams {
     /// `workspace` or `split`.
     #[serde(default)]
     transaction: Option<String>,
+}
+
+impl NewTabParams {
+    pub(super) fn is_split(&self) -> bool {
+        self.split.is_some()
+    }
 }
 
 const fn activate_by_default() -> bool {
@@ -250,6 +264,9 @@ pub(super) struct UpdateTabParams {
     profile_id: Option<Option<String>>,
     #[serde(default)]
     owner: Option<String>,
+    /// `frontend-browser-tab-engine-v1`: `webkit` or `cef`.
+    #[serde(default)]
+    engine: Option<String>,
 }
 
 /// `set-frontend-browser-history`: store a frontend-rendered browser's
@@ -268,8 +285,15 @@ pub(super) struct GetParams {
 }
 
 pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyhow::Result<Value> {
-    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner } = params;
-    let (record, changed) = mux.update_frontend_browser_tab_with_owner_and_profile_as(
+    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner, engine } = params;
+    // An engine is checked before anything is written, and moved after the
+    // location: a bad request changes nothing.
+    if let Some(engine) = &engine
+        && !matches!(engine.as_str(), "webkit" | "cef")
+    {
+        anyhow::bail!("bad request: engine must be \"webkit\" or \"cef\", not {engine:?}");
+    }
+    let (mut record, changed) = mux.update_frontend_browser_tab_with_owner_and_profile_as(
         actor,
         surface,
         url,
@@ -278,14 +302,23 @@ pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyho
         profile_id,
         owner,
     )?;
+    let moved = match engine {
+        Some(engine) => {
+            let (moved_record, moved) = mux.set_frontend_browser_engine(surface, &engine)?;
+            record.engine = moved_record.engine;
+            moved
+        }
+        None => false,
+    };
     Ok(json!({
         "surface": surface,
         "url": record.url,
         "title": record.title,
         "favicon_url": record.favicon_url,
         "profile_id": record.profile_id,
+        "engine": record.engine,
         "owner": record.owner,
-        "changed": changed,
+        "changed": changed || moved,
     }))
 }
 
@@ -309,107 +342,8 @@ pub(super) fn get(mux: &Mux, params: GetParams) -> anyhow::Result<Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_mux() -> Arc<Mux> {
-        Mux::new_for_test("frontend-browser-history", crate::SurfaceOptions::default())
-    }
-
-    fn run_json_command(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
-        let command: Command = serde_json::from_value(request)?;
-        let writer = MessageWriter::new(QueuedSink {
-            outbound: Arc::new(BoundedOutbound::default()),
-            control: None,
-        });
-        handle_command(mux, mux.local_test_client(0), command, &writer)
-    }
-
-    #[test]
-    fn cmux_next_frontend_browser_history_commands_round_trip() {
-        let mux = test_mux();
-        assert!(advertised_capabilities(false).contains(&FRONTEND_BROWSER_HISTORY_CAPABILITY));
-        let terminal = mux.new_workspace(None, None).unwrap().id;
-        let pane = mux.with_state(|state| state.pane_of(terminal)).unwrap();
-        let created = run_json_command(
-            &mux,
-            json!({
-                "cmd":"new-frontend-browser-tab",
-                "pane": pane,
-                "url":"https://cmux.com",
-                "engine":"webkit",
-            }),
-        )
-        .unwrap();
-        let surface = created["surface"].as_u64().unwrap();
-        let get = json!({"cmd":"get-frontend-browser-history","surface":surface});
-        assert!(run_json_command(&mux, get.clone()).unwrap()["history"].is_null());
-
-        let history = json!({
-            "entries": [{"url":"https://cmux.com"}, {"url":"https://cmux.com/docs"}],
-            "index": 1,
-            "scroll": {"x": 0, "y": 480.5},
-        });
-        let stored = run_json_command(
-            &mux,
-            json!({"cmd":"set-frontend-browser-history","surface":surface,"history":history}),
-        )
-        .unwrap();
-        assert_eq!(stored["surface"], surface);
-        let read = run_json_command(&mux, get.clone()).unwrap();
-        assert_eq!(read["surface"], surface);
-        assert_eq!(read["history"], history);
-        // The history stays out of the tree.
-        let tree = run_json_command(&mux, json!({"cmd":"list-workspaces"})).unwrap();
-        assert!(!tree.to_string().contains("cmux.com/docs"));
-
-        // Non-object and oversized values are bad requests that keep the
-        // stored history; `history` is required, and `null` clears it.
-        for rejected in [json!([]), json!("text"), json!(1), json!(true)] {
-            let error = run_json_command(
-                &mux,
-                json!({"cmd":"set-frontend-browser-history","surface":surface,"history":rejected}),
-            )
-            .unwrap_err();
-            assert!(error.to_string().contains("bad request"), "{error}");
-        }
-        let oversized = json!({
-            "pad": "x".repeat(64 * 1024),
-        });
-        let error = run_json_command(
-            &mux,
-            json!({"cmd":"set-frontend-browser-history","surface":surface,"history":oversized}),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("exceeds"), "{error}");
-        assert!(
-            run_json_command(&mux, json!({"cmd":"set-frontend-browser-history","surface":surface}))
-                .is_err()
-        );
-        assert_eq!(run_json_command(&mux, get.clone()).unwrap()["history"], history);
-        run_json_command(
-            &mux,
-            json!({"cmd":"set-frontend-browser-history","surface":surface,"history":null}),
-        )
-        .unwrap();
-        assert!(run_json_command(&mux, get).unwrap()["history"].is_null());
-
-        // A PTY tab is not a frontend browser.
-        let error = run_json_command(
-            &mux,
-            json!({"cmd":"set-frontend-browser-history","surface":terminal,"history":{}}),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("frontend-rendered"), "{error}");
-        assert!(
-            run_json_command(
-                &mux,
-                json!({"cmd":"get-frontend-browser-history","surface":terminal}),
-            )
-            .is_err()
-        );
-    }
-}
+#[path = "frontend_browser_history_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "frontend_browser_keys_tests.rs"]
