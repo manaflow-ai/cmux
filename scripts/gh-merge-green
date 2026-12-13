@@ -1983,7 +1983,8 @@ merge_lint_pause() {  # $1: first|last; waits out a running lint (its verdict fi
     "$ref" "$sha" "$nap" >&2
   prefix=$(merge_lint_verdict || true)
   until_s=$(( $(date +%s) + nap ))
-  while [ "$(date +%s)" -lt "$until_s" ]; do
+  local now step
+  while now=$(date +%s); [ "$now" -lt "$until_s" ]; do
     if [ -n "$prefix" ]; then
       # Only a verdict kept after this refusal: one kept before it was there for the judge to read already.
       verdict=$(find "$(dirname "$prefix")" -maxdepth 1 -name "$(basename "$prefix")*.json" -newer "$merge_error_file" \
@@ -1993,7 +1994,9 @@ merge_lint_pause() {  # $1: first|last; waits out a running lint (its verdict fi
         return 0
       fi
     fi
-    sleep 5
+    step=$(( until_s - now ))  # poll each 5 s, never past the nap's end (review F2 on cmux#82475)
+    [ "$step" -gt 5 ] && step=5
+    sleep "$step"
   done
 }
 merge_waiting_out_lints() {
