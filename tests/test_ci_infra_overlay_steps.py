@@ -207,7 +207,8 @@ def mirror_lay_findings(name: str, text: str) -> list[str]:
                 continue
             path = str(w.get("path", ".")).strip("/") or "."
             listed = [line.strip().strip("/") for line in str(w["sparse"]).splitlines()]
-            if path in fallback and not any(e in (LAY_ACTION, ".github/actions", ".github") for e in listed):
+            # Only a checkout at the workspace root can hold ./.github/actions/ci-infra-lay for a uses: line.
+            if path == "." and path in fallback and not any(e in (LAY_ACTION, ".github/actions", ".github") for e in listed):
                 bad.append(f"{name} job {job_name}: the mirror checkout at {path} leaves out {LAY_ACTION}, "
                            "which its fallback checkout lists")
     return bad
