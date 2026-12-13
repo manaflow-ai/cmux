@@ -1059,6 +1059,8 @@ jobs:
           ref: ${{ github.sha }}
           sparse: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/ci_process_tree.py
@@ -1282,6 +1284,8 @@ jobs:
           ref: ${{ github.sha }}
           sparse: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_status.py
             scripts/ci/pr_media_privacy.py

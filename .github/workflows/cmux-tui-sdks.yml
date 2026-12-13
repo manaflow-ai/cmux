@@ -723,13 +723,13 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.language == 'typescript'"
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
         timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
@@ -1007,13 +1007,13 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.language == 'typescript'"
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
         timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
