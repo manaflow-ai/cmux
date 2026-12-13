@@ -18,16 +18,23 @@ import Testing
         var preset: DensityPreset
         var density: SidebarDensity
         var textSize: SidebarTextSize
-        var testDescription: String { "\(preset.rawValue)/\(density.rawValue)/text-\(textSize.rawValue)" }
+        var scale: CGFloat
+        var testDescription: String {
+            "\(preset.rawValue)/\(density.rawValue)/text-\(textSize.rawValue)/\(Int(scale))x"
+        }
     }
 
     nonisolated static let cases: [Case] = DensityPreset.allCases.flatMap { preset in
         [SidebarDensity.compact, .comfortable].flatMap { density in
-            SidebarTextSize.allCases.map { Case(preset: preset, density: density, textSize: $0) }
+            SidebarTextSize.allCases.flatMap { textSize in
+                [CGFloat(1), 2].map { scale in
+                    Case(preset: preset, density: density, textSize: textSize, scale: scale)
+                }
+            }
         }
     }
 
-    /// Device pixels at 2x, and the frame's size snap (`SidebarOpticalGlyph` snaps the origin and the size).
+    /// One point of tolerance covers the frame's size snap (`SidebarOpticalGlyph` snaps the origin and the size).
     static let tolerance: CGFloat = 1
 
     /// The favicon shapes a sidebar meets, drawn at 64 px.
@@ -74,7 +81,7 @@ import Testing
 
     /// The sidebar of Lawrence's screenshot: a pinned workspace (with the wide favicon), then a row per favicon shape
     /// and a text-only row.
-    static func list() -> (SidebarListView, NSWindow) {
+    static func list(scale: CGFloat) -> (SidebarListView, NSWindow) {
         _ = NSApplication.shared
         let pins = SidebarLayoutDocument.pinnedSection(items: [pinned])
         var pinInfo = SidebarItemInfo(title: "Multi-tenant bash interpreter", symbol: "globe")
@@ -93,8 +100,10 @@ import Testing
         metrics.trailingTrim = SidebarStyle.rowTrailingTrim
         list.blocks = SidebarListBlocks(sections: [pins.id.rawValue: pins], infos: [pinned.id: pinInfo], collapsed: [],
                                         look: .quiet, metrics: metrics, drawsLines: false, appHeights: [:])
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 600), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
+        let window = PinnedRowsShareHomeColumnTests.ScaledWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 260, height: 600), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.testScale = scale
         window.isReleasedWhenClosed = false
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 600))
         window.contentView = root
@@ -120,6 +129,12 @@ import Testing
     }
 
     static func at(_ c: Case, _ body: () throws -> Void) rethrows {
+        TunableStore.shared.activate(file: nil)
+        TunableStore.shared.register(SidebarTunables.all)
+        let key = SidebarFaviconStyle.tunable.key
+        let previous = TunableStore.shared.override(key)
+        TunableStore.shared.set(key, SidebarFaviconStyle.adaptive.tunableValue)
+        defer { TunableStore.shared.set(key, previous) }
         try DensityTokens.$scoped.withValue(c.preset.tokens) {
             try SidebarGroupRailAlignmentTests.with(c.density, .off, textSize: c.textSize, body)
         }
@@ -130,7 +145,7 @@ import Testing
     @Test(arguments: cases)
     func aFaviconStaysInsideItsIconColumn(_ c: Case) throws {
         try Self.at(c) {
-            let (list, window) = Self.list()
+            let (list, window) = Self.list(scale: c.scale)
             defer { window.close() }
             for shape in Shape.allCases {
                 let row = try HomePinnedRowAlignmentTests.row(list, Self.id(shape))
@@ -152,7 +167,7 @@ import Testing
     @Test(arguments: cases)
     func everyFaviconShapeFillsOneSize(_ c: Case) throws {
         try Self.at(c) {
-            let (list, window) = Self.list()
+            let (list, window) = Self.list(scale: c.scale)
             defer { window.close() }
             let sides = try Shape.allCases.map { shape -> (Shape, CGFloat) in
                 let ink = try Self.ink(try HomePinnedRowAlignmentTests.row(list, Self.id(shape)), shape)
@@ -171,7 +186,7 @@ import Testing
     @Test(arguments: cases)
     func aPinnedFaviconMatchesItsListRow(_ c: Case) throws {
         try Self.at(c) {
-            let (list, window) = Self.list()
+            let (list, window) = Self.list(scale: c.scale)
             defer { window.close() }
             let row = try HomePinnedRowAlignmentTests.row(list, Self.id(.wide))
             let listInk = try Self.ink(row, .wide)
