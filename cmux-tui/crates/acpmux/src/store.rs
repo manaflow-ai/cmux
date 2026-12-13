@@ -939,7 +939,7 @@ mod journal_store;
 #[cfg(test)]
 pub(crate) use journal_store::open_with_journal;
 #[cfg(test)]
-pub(crate) use journal_store::{DISK_RESERVE, set_test_free};
+pub(crate) use journal_store::{CHECKPOINT_BYTES, DISK_RESERVE, set_test_free};
 mod log_sync;
 mod segment_writer;
 pub use segment_writer::GROWN_EVERY;
