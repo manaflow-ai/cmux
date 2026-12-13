@@ -45,7 +45,7 @@ jobs:
     name: sweep stale cmux/ui-proof pending
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
     # The step holds the CI pool tokens (secrets), so the job leads with the one-job secret JIT label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 5
     permissions:
       # actions: write re-runs the gate job of a PR whose look posted a record the gate never read.
