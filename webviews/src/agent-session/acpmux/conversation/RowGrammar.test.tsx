@@ -325,10 +325,13 @@ test("message chevrons follow words while tool-call chevrons trail metadata", ()
   expect(css).toMatch(/\n\.cv-tool \{[^}]*display: flex/);
   expect(block(".cv-tool__chevron")).toContain("order: 3");
   expect(css).toMatch(
-    /\.acpmux-row \.cv-tools > \.cv-tool > \.cv-disclosure-chevron\.cv-tool__chevron \{[\s\S]*order: 6[\s\S]*margin-inline-start: calc\(var\(--cv-disclosure-gap\) - var\(--cv-tool-gap\)\)/,
+    /\.acpmux-row \.cv-tools > \.cv-tool > \.cv-tool__chevron \{[\s\S]*order: 6[\s\S]*margin-inline-start: calc\(var\(--cv-disclosure-gap\) - var\(--cv-tool-gap\)\)/,
   );
   expect(block(".acpmux-row .cv-tool > .cv-tool__trail")).toContain("order: 5");
   expect(block(".acpmux-row .cv-tool > .cv-tool__trail")).toContain("margin-inline-start: auto");
+  expect(css).toMatch(
+    /\.acpmux-row \.cv-tool > :is\(\.cv-command__meta, \.cv-tool__meta, \.cv-tool__trail\) ~ :is\(\.cv-command__meta, \.cv-tool__meta, \.cv-tool__trail\) \{[\s\S]*margin-inline-start: 0/,
+  );
   expect(css).toContain(".cv-tool:not(.cv-agentmsg__line) > .cv-command__meta,");
   // A message line's sentence joins the line in the transcript, so the chevron can precede Copy;
   // outside it (Home's run ledger) the sentence keeps the free width.

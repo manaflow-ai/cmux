@@ -176,7 +176,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
         let gap: number | null = null;
         let trail = false;
         const tool =
-          chevron.matches(".cv-disclosure-chevron.cv-tool__chevron") &&
+          chevron.matches(".cv-tool__chevron") &&
           chevron.parentElement?.matches(".cv-tool") === true &&
           chevron.parentElement.parentElement?.matches(".cv-tools") === true;
         let row: Element = chevron;
