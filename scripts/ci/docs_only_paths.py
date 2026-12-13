@@ -595,8 +595,13 @@ def fallback_main() -> int:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                 out.write(f"missing={json.dumps(missing, separators=(',', ':'))}\n")
             return 0
+    if 0 < total <= FILES_API_LIMIT:
+        # git first: the checkout's merge commit lists every changed path for no REST call; pulls/N/files costs one call
+        # per 100 files on the repository's GITHUB_TOKEN hour, which every workflow shares and which ran dry 24 minutes
+        # after each reset on 2026-12-13 (tests/test_ci_docs_only_gate_rest_spend.py).
+        files = merge_commit_files(total)
     try:
-        if 0 < total <= FILES_API_LIMIT:
+        if files is None and 0 < total <= FILES_API_LIMIT:
             names: list[str] = []
             renamed_from: list[str] = []  # judged too: a rename out of code is not docs-only
             for page in range(1, FILES_API_LIMIT // 100 + 1):
@@ -608,16 +613,17 @@ def fallback_main() -> int:
             if len(set(names)) >= total:
                 files = names + renamed_from
     except Exception as error:  # noqa: BLE001 - fail open
-        print(f"could not list the changed files ({error}): reading them from the merge commit", file=sys.stderr)
+        print(f"could not list the changed files ({error})", file=sys.stderr)
     if files is None and 0 < total <= FILES_API_LIMIT:
-        files = merge_commit_files(total)
-        if files is None:
-            print("could not read the merge commit's files either: calling every due workflow", file=sys.stderr)
+        print("could not list the changed files from the merge commit or the API: calling every due workflow", file=sys.stderr)
     own = os.environ["GITHUB_RUN_ID"]
     deadline = time.monotonic() + ZERO_JOB_WAIT_SECONDS
+    own_created: float | None = None  # never changes: read once, not once per pass
     while True:
         try:
-            since = _epoch(_api(f"/repos/{repo}/actions/runs/{own}")["created_at"])
+            if own_created is None:
+                own_created = _epoch(_api(f"/repos/{repo}/actions/runs/{own}")["created_at"])
+            since = own_created
             runs = read_runs(repo, pr["head"]["sha"], own, since)
         except Exception as error:  # noqa: BLE001 - fail open
             print(f"could not read the head's runs ({error}): calling every due workflow", file=sys.stderr)
