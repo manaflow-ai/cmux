@@ -194,8 +194,8 @@ pub(super) fn usage_limits(body: &Value) -> Option<Value> {
             .and_then(Value::as_f64)
             .or_else(|| limit.get("percent").and_then(Value::as_f64));
         if let Some(mut window) = window(&id, used, limit.get("resets_at"), 10080) {
-            if let Some(obj) = window.as_object_mut() {
-                obj.insert("group".into(), json!(model));
+            if let Some(fields) = window.as_object_mut() {
+                fields.insert("group".into(), json!(model));
             }
             windows.push(window);
         }
@@ -214,10 +214,10 @@ fn window(id: &str, used: Option<f64>, resets: Option<&Value>, mins: u64) -> Opt
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp())
         .filter(|at| *at > 0);
-    if let Some(at) = resets {
-        if let Some(obj) = out.as_object_mut() {
-            obj.insert("resetsAt".into(), json!(at));
-        }
+    if let Some(at) = resets
+        && let Some(fields) = out.as_object_mut()
+    {
+        fields.insert("resetsAt".into(), json!(at));
     }
     Some(out)
 }
