@@ -25,7 +25,13 @@ fn a_plain_pipe_to_a_port_is_held_here() {
     // Early bytes would have to go out before the hold's handshake.
     assert_eq!(pipe_service(&json!({"early": 3}), 22, b"abc"), (plain, false));
     let broker = json!({"service": crate::hub_carrier::LANE_GH_BROKER_SERVICE});
-    assert_eq!(pipe_service(&broker, 0, b""), (CircuitService::LaneGhBroker, false));
+    assert_eq!(
+        pipe_service(&broker, 0, b""),
+        (CircuitService::LaneGhBrokerResume { bulk: false }, true)
+    );
+    let plain_broker =
+        json!({"service": crate::hub_carrier::LANE_GH_BROKER_SERVICE, "resume": false});
+    assert_eq!(pipe_service(&plain_broker, 0, b"x"), (CircuitService::LaneGhBroker, false));
 }
 
 #[test]
