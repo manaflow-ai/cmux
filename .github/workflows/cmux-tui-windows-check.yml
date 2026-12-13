@@ -229,8 +229,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-windows-check
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   route:
     name: route (crate graph)
@@ -320,10 +319,11 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config gcc-mingw-w64-x86-64 >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config gcc-mingw-w64-x86-64: already installed"
+          # nasm: aws-lc-sys assembles its x86_64 Windows code with it (tests/test_ci_windows_check_nasm.py).
+          if dpkg -s clang libclang-dev pkg-config gcc-mingw-w64-x86-64 nasm >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config gcc-mingw-w64-x86-64 nasm: already installed"
           else
-            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64 nasm
           fi
 
       - name: Cache Zig package downloads

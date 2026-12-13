@@ -31,8 +31,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: macos-cross-parity
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The Mac reference: the build job of cmux-tui artifacts with the Mac builder.
   mac-build:

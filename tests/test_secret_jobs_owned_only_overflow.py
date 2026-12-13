@@ -17,7 +17,6 @@ PENDING_MAC = {
 # fixed by cmux#79854 (unmerged when this landed); drop each pair once that PR is in
 IN_79854 = {("cmux-machine-channel.yml", "plan"), ("cmux-machine-channel.yml", "request-image-roll"),
             ("cmux-next-media.yml", "hand-off"), ("nightly-speed.yml", "speed")}
-PENDING_MAC[("machine-vault-e2e.yml", "machine_join")] = "needs root on a disposable VM; owned runners are not disposable"
 # Routes feat-cmux-next merged after this test was written, each a settled decision; this list only shrinks.
 SPILL = "re-run spills to Namespace (cmux#80167; Leo, 2026-12-08: \"I think it's fine to go to blacksmith or namespace at the least\")"
 BASE_ROUTED = {pair: SPILL for pair in (
