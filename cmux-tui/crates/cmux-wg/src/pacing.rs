@@ -807,7 +807,7 @@ impl Pacer {
             && connection.snd_una.is_some_and(|una| after(end, una))
         {
             connection.delay.resent();
-            if !connection.recovers() {
+            if !self.resent.recovering(now, connection.timeout()) {
                 self.resent.count(now);
             }
         }
@@ -854,15 +854,16 @@ impl Pacer {
     /// over too: its base delay was the old route's
     /// ([`DelayWindow::path_changed`]). A silence that ended on the same
     /// route keeps it.
-    pub(crate) fn path_changed(&mut self, route: bool, _now: Instant) {
+    pub(crate) fn path_changed(&mut self, route: bool, now: Instant) {
         self.forced = true;
-        self.resent.outage_ended();
+        let mut open = 0;
         for connection in self.connections.values_mut() {
-            connection.mark_recovery();
+            open += u32::from(connection.mark_recovery());
             if route {
                 connection.delay.path_changed();
             }
         }
+        self.resent.path_back(now, open);
     }
 
     /// The resends forced by [`Pacer::path_changed`] were pushed.
@@ -891,6 +892,9 @@ impl Pacer {
         }
         if let Some(ack) = segment.ack {
             connection.acked(ack, segment.seq, segment.window, now);
+            if connection.recovered() {
+                self.resent.recovered(now);
+            }
         }
         let end = segment.seq.wrapping_add(segment.len);
         let fresh = segment.len > 0 && connection.rcv_max.is_none_or(|max| after(end, max));
