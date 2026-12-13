@@ -2717,7 +2717,8 @@ jobs:
           persist-credentials: false
 
       # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
-      - name: Retry the checkout, so the Lay below never writes into a stale directory
+      - &checkout-retry-base-or-head-step
+        name: Retry the checkout, so the Lay below never writes into a stale directory
         id: checkout-retry
         if: steps.checkout-first.outcome == 'failure'
         continue-on-error: true
@@ -2728,7 +2729,8 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
+      - &lay-after-checkout-retry-step
+        name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -2842,7 +2844,6 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
-      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
       - name: Retry the checkout, so the Lay below never writes into a stale directory
         id: checkout-retry
         if: steps.checkout-first.outcome == 'failure'
@@ -2854,13 +2855,7 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-after-checkout-retry-step
       # Why: note-181
       - name: Compile-check the app at the pull request's head on the build fleet
         id: check
@@ -3001,7 +2996,6 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
-      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
       - name: Retry the checkout, so the Lay below never writes into a stale directory
         id: checkout-retry
         if: steps.checkout-first.outcome == 'failure'
@@ -3013,13 +3007,7 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-after-checkout-retry-step
       # Why: note-560
       - name: Read the build fleet's fast tier verdict
         id: read
@@ -3174,11 +3162,6 @@ jobs:
           clean: false
           fetch-depth: 2
 
-      # The checkout above keeps untracked build caches (clean: false); scripts/ci starts empty of them, so the
-      # Lay below never mixes an earlier job's leftovers into the ci-stable scripts.
-      - name: Remove untracked and ignored files under scripts/ci
-        if: env.CMUX_FAST_TIER_FLEET != 'report'
-        run: git clean -ffdxq -- scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.CMUX_FAST_TIER_FLEET != 'report'"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -5570,25 +5553,9 @@ jobs:
           sparse-checkout: scripts/ci
           persist-credentials: false
 
-      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
-      - name: Retry the checkout, so the Lay below never writes into a stale directory
-        id: checkout-retry
-        if: steps.checkout-first.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          sparse-checkout: scripts/ci
-          persist-credentials: false
+      - *checkout-retry-base-or-head-step
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-after-checkout-retry-step
       # Why: note-281
       - name: Run the fast fleet compile check
         id: compile
