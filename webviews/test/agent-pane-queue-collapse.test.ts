@@ -1227,6 +1227,8 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
 
   test("the prompt is visible in the painted frame in which the composer clears", async () => {
     const page = await openChat(["one"]);
+    await page.locator(".acpmux-composer-prompt").click();
+    await page.keyboard.type("queued immediately");
     await page.evaluate(() => {
       (window as { cmuxDevPersistMs?: number }).cmuxDevPersistMs = 400;
       const frames: { draft: boolean; transcript: boolean }[] = [];
@@ -1245,8 +1247,6 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
         return frames.length < 40;
       });
     });
-    await page.locator(".acpmux-composer-prompt").click();
-    await page.keyboard.type("queued immediately");
     await page.keyboard.press("Meta+Enter");
     await page.waitForFunction(() => ((window as { queueFrames?: unknown[] }).queueFrames?.length ?? 0) >= 40);
     const frames = await page.evaluate(
