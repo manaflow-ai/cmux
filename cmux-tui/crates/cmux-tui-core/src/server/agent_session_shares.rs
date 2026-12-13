@@ -221,6 +221,7 @@ fn fits(shares: &[LinkShare]) -> bool {
                             role: share.role.unwrap_or(Role::View),
                             invited_at: u64::MAX,
                             state: InviteState::Removed,
+                            granted_by: None,
                         });
                     }
                 }
@@ -1566,6 +1567,7 @@ impl LinkShares {
                             role,
                             invited_at: now,
                             state: InviteState::Removed,
+                            granted_by: None,
                         });
                         changed = true;
                     }
