@@ -272,7 +272,15 @@ while True:
     if data:
         request = json.loads(data.split(b"\n", 1)[0])
         said = {**topology, **daemon_facts(request["id"])}
-        conn.sendall((json.dumps({"id": request["id"], "ok": True, "result": {"topology": said}}) + "\n").encode())
+        reply = {"id": request["id"], "ok": True, "result": {"topology": said}}
+        if request["params"].get("after") == "sync":
+            assert request["method"] == "snapshot.get" and not seeded
+            if daemon == "sync-refused":
+                reply = {"id": request["id"], "ok": False, "error": {
+                    "code": "unavailable", "data": {"not_run": True, "cause": "private-fixture-path"}}}
+            else:
+                reply["result"]["sequence"] = 0
+        conn.sendall((json.dumps(reply) + "\n").encode())
     conn.close()
 '''
 
@@ -1589,6 +1597,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         self.assertEqual(status, smoke.PASS, output)
         self.assertEqual(report["computer_use"], {"state": "unavailable", "reason": denied[1]["message"]})
         self.assertEqual(report["arms"]["seeded"]["computer_use"]["state"], "ready")
+        self.assertEqual(report["empty_home_sync"], "ready")
         legacy = [1, {"code": "computer_use_unavailable", "message": "cmux Remote needs Screen Recording permission"}]
         status, output, report = self.run_smoke("healthy", *args, computer_use={"seeded": legacy})
         self.assertEqual(status, smoke.FAIL, output)
@@ -1596,6 +1605,33 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         self.assertEqual(report["arms"]["empty"]["computer_use"]["state"], "ready")
         self.assertEqual(report["computer_use"], report["arms"]["seeded"]["computer_use"])
         self.assertEqual(report["failures"], [f"seeded home: Computer Use: {legacy[1]['message']}"])
+
+    def test_new_tab_sync_keeps_one_deadline_and_never_counts_a_partial_answer(self):
+        with mock.patch.object(smoke.socket, "socket") as socket:
+            peer = socket.return_value.__enter__.return_value
+            peer.recv.side_effect = [b'{"id":5,', b'"ok":true,"result":{"sequence":0}}\n']
+            with mock.patch.object(smoke.time, "monotonic", side_effect=[0, 0, 0.5, 1.1]):
+                self.assertEqual(smoke.new_tab_sync(self.dir / "app.sock"), "unknown")
+            peer.recv.assert_called_once()
+            self.assertEqual(json.loads(peer.sendall.call_args.args[0]),
+                             {"id": 5, "method": "snapshot.get", "params": {"after": "sync"}})
+            for response in (b"", b"bad\n", TimeoutError(), b'{"id":5,"ok":true,"result":{}}\n'):
+                peer.recv.side_effect = [response]
+                self.assertEqual(smoke.new_tab_sync(self.dir / "app.sock"), "unknown")
+
+    def test_connected_does_not_prove_new_tab_sync_and_a_refusal_cannot_hold_the_feed(self):
+        # Signed build 4905109572501 answered identify, but New Tab never got past after: "sync".
+        status, output, report = self.run_smoke("healthy@sync-refused", "--seconds", "0", "--startup-timeout", "10",
+                                                "--daemon", "--arms", "empty,seeded", "--seeded-seconds", "0")
+        self.assertEqual(status, smoke.PASS, output)
+        self.assertEqual(report["daemon"], [self.CONNECTED])
+        self.assertEqual(report["empty_home_sync"], "not_run")
+        self.assertEqual(output.count("New Tab sync: not_run"), 1)
+        self.assertNotIn("private-fixture-path", output + json.dumps(report))
+        self.assertEqual(report["arms"]["seeded"]["verdict"], "pass")
+        # A concurrent smoke can own another /tmp/cmux-fresh-* directory.
+        self.assertFalse(Path(report["root"]).exists())
+        self.assertFalse(smoke.alive(report["pid"]))
 
     def test_a_daemon_that_is_not_connected_when_the_watch_ends_fails_the_launch(self):
         verdicts = gate_verdicts()
@@ -1654,6 +1690,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         self.assertEqual(status, smoke.PASS, output)
         self.assertEqual(report["arms"]["seeded"]["daemon"], [{**self.CONNECTED, "of_launch": False}])
         self.assertEqual(output.count("daemon: not judged (not of this launch)\n"), 2, output)
+        self.assertNotIn("empty_home_sync", report)
         self.assertEqual(verdicts.attempt_result(0, report, True), verdicts.CANNOT_RUN)
 
     def test_a_daemon_failure_names_the_daemons_of_its_session_that_are_not_of_this_launch_or_none(self):

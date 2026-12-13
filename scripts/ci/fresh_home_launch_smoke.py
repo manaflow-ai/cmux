@@ -106,6 +106,39 @@ PREPARE_HOME = None
 # A caller's extra launch arguments for the first arm's app (scripts/ci/stable_next_ui_journey.py passes
 # -CMUXPageProfiler YES: a launch argument reaches UserDefaults' argument domain, so nothing is written).
 LAUNCH_ARGS: list = []
+# The app starts as its own macOS responsible process, as a Finder, Dock or `open` launch does. A runner's job tree is
+# attributed to the launcher it runs under (the Developer Tools launcher, devtools-responsible), and a plain spawn hands
+# the app that attribution. On a Mac whose system policy state went stale for that launcher (only a reboot clears it),
+# NSApplication's first read of a bundle property then waits in the kernel for seconds on every launch, inside the
+# window this smoke times, and a person's launch never pays it. So each launch goes through this exec-in-place step:
+# posix_spawn with POSIX_SPAWN_SETEXEC and responsibility disclaimed, so the pid the run watches is the app's own and
+# its descriptors (the launch marks pipe) stay as they were. Where the call is missing it execs plainly, as before.
+SELF_RESPONSIBLE_EXEC = """
+import ctypes, os, sys
+argv = sys.argv[1:]
+try:
+    c = ctypes.CDLL(None, use_errno=True)
+    a = ctypes.c_void_p()
+    c.posix_spawnattr_init(ctypes.byref(a))
+    c.posix_spawnattr_setflags(ctypes.byref(a), ctypes.c_short(0x40))
+    if c.responsibility_spawnattrs_setdisclaim(ctypes.byref(a), 1) == 0:
+        v = (ctypes.c_char_p * (len(argv) + 1))(*[os.fsencode(x) for x in argv], None)
+        e = [os.fsencode(k) + b"=" + os.fsencode(x) for k, x in os.environ.items()]
+        n = (ctypes.c_char_p * (len(e) + 1))(*e, None)
+        rc = c.posix_spawn(ctypes.byref(ctypes.c_int()), os.fsencode(argv[0]), None, ctypes.byref(a), v, n)
+        print(f"self-responsible launch failed ({os.strerror(rc)}); starting it plainly", file=sys.stderr)
+except (AttributeError, OSError) as error:
+    print(f"self-responsible launch unavailable ({error}); starting it plainly", file=sys.stderr)
+os.execv(argv[0], argv)
+"""
+
+
+def self_responsible(argv: list) -> list:
+    """ARGV as a launch that makes the app its own responsible process on macOS (SELF_RESPONSIBLE_EXEC); unchanged
+    elsewhere."""
+    if sys.platform != "darwin":
+        return list(argv)
+    return [sys.executable, "-I", "-S", "-c", SELF_RESPONSIBLE_EXEC, *argv]
 # A caller whose ready state is not Home (scripts/cmux-next/idle_cpu.py: any visible window) sets this to
 # ready(snapshot) -> bool; it replaces only the Home-tab check, never the first_window_frame_committed mark.
 # None (the nightly smoke): home_rendered, Home's tab selected or covered by the first-run page.
@@ -704,6 +737,45 @@ def daemon_at_end(socket_path: Path, app: Path) -> list[dict]:
             break
         time.sleep(float(os.environ.get("CMUX_FRESH_SMOKE_DAEMON_REREAD_SECONDS", DAEMON_REREAD_SECONDS)))
     return reads
+
+
+def new_tab_sync(socket_path: Path) -> str:
+    """Probe the read barrier that refused New Tab on build 4905109572501 (ControlRouter+Barrier.swift).
+    One read only. Never log the snapshot or the error's cause. A slow or lost reply is inconclusive."""
+    deadline = time.monotonic() + 1
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(1)
+            sock.connect(str(socket_path))
+            sock.settimeout(max(0, deadline - time.monotonic()))
+            sock.sendall(b'{"id":5,"method":"snapshot.get","params":{"after":"sync"}}\n')
+            line = bytearray()
+            while len(line) < 1 << 20:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return "unknown"
+                sock.settimeout(left)
+                chunk = sock.recv(65536)
+                if not chunk:
+                    return "unknown"
+                line.extend(chunk)
+                if b"\n" in chunk:
+                    break
+            else:
+                return "unknown"
+        reply = json.loads(line.partition(b"\n")[0])
+    except (OSError, ValueError, RecursionError):
+        return "unknown"
+    if not isinstance(reply, dict) or reply.get("id") != 5:
+        return "unknown"
+    result, error = reply.get("result"), reply.get("error")
+    if reply.get("ok") is True and isinstance(result, dict) and result.get("sequence") is not None:
+        return "ready"
+    if isinstance(error, dict) and error.get("code") == "unavailable":
+        data = error.get("data")
+        if isinstance(data, dict) and data.get("not_run") is True:
+            return "not_run"
+    return "unknown"
 
 
 def computer_use_at_end(app: Path, env: dict[str, str]) -> dict:
@@ -1523,8 +1595,8 @@ def launch_seeded(args: argparse.Namespace, root: Path, launch: dict, arm: dict,
                 arm["live_copies"] = live_copies(bundle_id)
                 launched_wall = time.time() - 1
                 with open(sub / "app.log", "wb") as app_log:
-                    process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable),
-                                                "-ApplePersistenceIgnoreState", "YES"],
+                    process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
+                                                                 "-ApplePersistenceIgnoreState", "YES"]),
                                                env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                                stderr=subprocess.STDOUT, pass_fds=(marks_write,),
                                                start_new_session=True)
@@ -1673,8 +1745,8 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
                 env = fresh_env(root, socket_path, marks_write, launch_shell=True)
                 log(f"==> warm launch {i} of {args.warm}: the same HOME={env['HOME']}, {args.warm_seconds:.0f}s")
                 with open(root / f"app-warm{i}.log", "wb") as app_log:
-                    process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable),
-                                                "-ApplePersistenceIgnoreState", "YES"],
+                    process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
+                                                                 "-ApplePersistenceIgnoreState", "YES"]),
                                                env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                                stderr=subprocess.STDOUT, pass_fds=(marks_write,),
                                                start_new_session=True)
@@ -1744,8 +1816,8 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         report["live_copies"] = live_copies(bundle_id)
         launched_wall = time.time() - 1
         with open(root / "app.log", "wb") as app_log:
-            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES",
-                                        *LAUNCH_ARGS],
+            process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
+                                                         "-ApplePersistenceIgnoreState", "YES", *LAUNCH_ARGS]),
                                        env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                        stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
         report["pid"] = process.pid
@@ -1769,6 +1841,13 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         journey_failures = []
         if AFTER_RENDER is not None and seen["exit"] is None and seen["rendered_at"] is not None:
             journey_failures = list(AFTER_RENDER(process, socket_path, env, app, out, report) or [])
+        # The pre-publication smoke owns a fresh home and checks whose daemon connected. A socket
+        # from another launch tells us nothing about this DMG. Keep this observation out of the verdict.
+        reads = seen.get("daemon")
+        if (args.daemon and SEEDED in args.arms and seen["exit"] is None and not seen["daemon_down"]
+                and reads and reads[-1]["state"] == "connected" and reads[-1].get("of_launch", True)):
+            report["empty_home_sync"] = new_tab_sync(socket_path)
+            log(f"New Tab sync: {report['empty_home_sync']}")
         stop_child(process)
         stop(own_pids(root))
         if args.warm and seen["exit"] is None and seen["rendered_at"] is not None and not journey_failures:

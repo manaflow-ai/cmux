@@ -76,3 +76,27 @@ grep -Fq "400 GiB free here, 20 GiB in $work/small_tmp; under 30" "$work/out3" |
 }
 [[ ! -e "$seen_file" ]] || { echo "FAIL: r2-cache.sh should not have run when explicit TMPDIR is under 30 GiB"; exit 1; }
 echo "PASS: restore picks RUNNER_TEMP over small /tmp and honors explicit TMPDIR"
+
+# A target over the size cap saves nothing: a third-party-only save took the hour's key and every restore that
+# hour rebuilt the workspace cold (job 151076962237 saved 2.7 GB of a 36 GiB target, 2026-12-13).
+rm -rf "$work/fake/cmux-tui/target"
+mkdir -p "$work/fake/cmux-tui/target/debug/.fingerprint/acpmux-1"
+printf '#!/usr/bin/env bash\nexit 22\n' > "$work/bin/curl"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$work/bin/cargo"
+printf '#!/usr/bin/env bash\nprintf "%%s\\t%%s\\n" 37748736 "${@: -1}"\n' > "$work/bin/du"
+cat > "$work/fake/scripts/ci/r2-cache.sh" <<'REOF'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$R2_CALLS"
+REOF
+chmod +x "$work/bin/curl" "$work/bin/cargo" "$work/bin/du" "$work/fake/scripts/ci/r2-cache.sh"
+calls="$work/r2-calls"
+env -u CARGO_TARGET_DIR -u CMUX_TUI_TEST_TARGET_MAX_GIB \
+  PATH="$work/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=manaflow-ai/cmux \
+  GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/feat-cmux-next GITHUB_STEP_SUMMARY="$summary" \
+  TMPDIR="$work/tmp" R2_CALLS="$calls" \
+  bash "$work/fake/scripts/ci/cmux-tui-test-target.sh" save >"$work/out4" 2>"$work/err4"
+[[ ! -e "$calls" ]] || { echo "FAIL: an over-cap target reached r2-cache.sh: $(cat "$calls")"; cat "$work/out4" "$work/err4"; exit 1; }
+grep -Fq "the target is 36 GiB, over 28: nothing saved" "$work/out4" || { echo "FAIL: no refusal line"; cat "$work/out4" "$work/err4"; exit 1; }
+grep -Fq "save_refused_over_cap" "$summary" || { echo "FAIL: the refusal is not in the step summary"; exit 1; }
+[[ -d "$work/fake/cmux-tui/target/debug/.fingerprint/acpmux-1" ]] || { echo "FAIL: the refusal stripped the workspace build"; exit 1; }
+echo "PASS: an over-cap target saves nothing"

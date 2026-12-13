@@ -8148,6 +8148,14 @@ GUARD_JOB_IDS = (("cmux-next.yml", "checks"), ("cmux-next-guards.yml", "own-chan
                  ("cmux-next-guards.yml", "static-checks"), ("cmux-next-guards.yml", "tooling-tests"))
 _PRODUCT = "builds, tests or generates from product code (Swift, Rust, web), so its red is never a guard's"
 _PLACE = "places, routes or waits for runners and runs: no verdict of its own on the tree"
+
+
+def _overlay(file: str) -> tuple:
+    """The retired ci-infra-overlay job, while the workflow still carries it (RFD 0284: cmux#81601 lays ci-stable inside each reading job and drops it)."""
+    path = WORKFLOWS / file
+    return ("ci-infra-overlay",) if path.is_file() and "\n  ci-infra-overlay:\n" in path.read_text() else ()
+
+
 _PUBLISH = "requests, publishes, attributes or comments: no test verdict of its own"
 _FAIL_FAST = ("head fail-fast (head-fail-fast.yml, #54837): cancels the head's other heavy runs once the job it "
               "needs is red; it reads no tree and gives no verdict of its own")
@@ -8206,7 +8214,7 @@ GUARD_WORKFLOWS = {
     # cmux split the DEV landing jobs out of cmux-next.yml into cmux-next-dev-landing.yml (size cap): they are
     # classified under whichever file holds them, so this copy fits the product tree before and after the split.
     **({"cmux-next-dev-landing.yml": {
-        **dict.fromkeys(("dev-landing-place", "ci-infra-overlay"), _PLACE),
+        **dict.fromkeys(("dev-landing-place", *_overlay("cmux-next-dev-landing.yml")), _PLACE),
         "dev-landing-compile": _PRODUCT,
     }} if _DEV_LANDING_SPLIT else {}),
     "cmux-next.yml": {
@@ -8215,7 +8223,7 @@ GUARD_WORKFLOWS = {
                          "macos-placement", "app-compile-placement",
                          "dev-daily-place",
                          "release-compile-fast-admission", "compile-status-handoff",
-                         "ci-infra-overlay"), _PLACE),
+                         *_overlay("cmux-next.yml")), _PLACE),
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-mac-fleet",
@@ -8238,7 +8246,8 @@ GUARD_WORKFLOWS = {
     },
     # The shared copy is tested in cmux-infra's reduced cmux mirror, which does not carry every product workflow.
     # Activate this entry when the workflow exists so the copied classifier stays in sync in the product checkout.
-    **({"cmux-next-swift-typecheck.yml": {"swift-typecheck-fleet": _PLACE, "ci-infra-overlay": _PLACE}}
+    **({"cmux-next-swift-typecheck.yml": {"swift-typecheck-fleet": _PLACE,
+                                          **dict.fromkeys(_overlay("cmux-next-swift-typecheck.yml"), _PLACE)}}
        if (WORKFLOWS / "cmux-next-swift-typecheck.yml").is_file() else {}),
 }
 GUARD_JOBS_FILE = Path(__file__).with_name("base_red_guard_jobs.json")
