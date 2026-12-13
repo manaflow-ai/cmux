@@ -619,7 +619,7 @@ test("on cmux.agent a passive render drafts a reply and scrolls tall pages witho
       toJSON: () => ({}),
     }) as DOMRect;
   const target = iframe.contentWindow!;
-  const posted: { actionToken?: string; html: string }[] = [];
+  const posted: { type: string; css: string; actionToken?: string; html?: string }[] = [];
   target.postMessage = ((msg: (typeof posted)[number]) => posted.push(msg)) as typeof target.postMessage;
   const send = (data: Record<string, unknown>) =>
     act(
@@ -630,6 +630,24 @@ test("on cmux.agent a passive render drafts a reply and scrolls tall pages witho
   send({ type: "cmux-render-ready" });
   expect(posted[0]!.html).toContain("script-src 'none'");
   expect(posted[0]!.html).toContain("data-cmux-draft");
+  const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
+  const { renderFrameCSS } = await import("../src/agent-session/acpmux/conversation/renderBase");
+  for (const [isDark, accent] of [
+    [true, "teal"],
+    [true, "purple"],
+    [false, "blue"],
+  ] as const) {
+    const previous = posted.length;
+    await act(async () => applyAgentTheme({ isDark, accent } as never));
+    expect(host.querySelector(".acpmux-render-inline iframe")).toBe(iframe);
+    expect(renderFrameCSS()).toContain(`--cmux-accent:${accent}`);
+    expect(posted.slice(previous)).toEqual([
+      { type: "cmux-render-theme", css: `${renderFrameCSS()}:where(body){margin:2px 0 4px}` },
+    ]);
+    send({ type: "cmux-render-ready" });
+    await act(async () => applyAgentTheme({ isDark, accent } as never));
+    expect(posted).toHaveLength(previous + 1);
+  }
   send({
     type: "cmux-render-action",
     token: posted[0]!.actionToken,

@@ -17,9 +17,11 @@ import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserL
 await requireBrowserLane("artifact-native-frame-browser.test.ts", async () => {
   setDefaultTimeout(60_000);
   /// A Swift host's frame document and artifact policy, read from its source.
-  function host(file: string, policy: RegExp) {
+  function host(file: string, policy: RegExp, documentName = "document") {
     const swift = readFileSync(new URL(`../../Packages/macOS/CmuxNext/Sources/${file}`, import.meta.url), "utf8");
-    const bootstrap = /static let document = Data\(#"""\n([\s\S]*?)\n\s*"""#\.utf8\)/.exec(swift)?.[1];
+    const bootstrap = /Data\(#"""\n([\s\S]*?)\n\s*"""#\.utf8\)/.exec(
+      swift.split(`static let ${documentName} = `)[1] ?? "",
+    )?.[1];
     const found = policy.exec(swift);
     if (!bootstrap || !found) throw new Error(`${file}: no frame document or artifact policy`);
     const csp = found[1]!.includes('",')
@@ -27,7 +29,23 @@ await requireBrowserLane("artifact-native-frame-browser.test.ts", async () => {
       : found[1]!;
     return { bootstrap, csp };
   }
+  function cefHost() {
+    const source = readFileSync(
+      new URL("../../Packages/macOS/CmuxNext/CEFShim/src/artifact_page.h", import.meta.url),
+      "utf8",
+    );
+    const bootstrap = /kArtifactDocument\[\] = R"HTML\(([\s\S]*?)\)HTML";/.exec(source)?.[1];
+    const policy = /kArtifactCSP\[\] =([\s\S]*?");/.exec(source)?.[1];
+    if (!bootstrap || !policy) throw new Error("CEF artifact document or policy missing");
+    return { bootstrap, csp: [...policy.matchAll(/"([^"]+)"/g)].map((match) => match[1]).join("") };
+  }
   const hosts = {
+    "cmux-render": cefHost(),
+    "cmux-agent-artifact": host(
+      "CmuxNextAgentPane/AgentPaneRenderFrame.swift",
+      /static let artifactPolicy = \[([\s\S]*?)\]\.joined/,
+      "artifactDocument",
+    ),
     "cmux-agent": host(
       "CmuxNextAgentPane/AgentPaneRenderFrame.swift",
       /static let artifactPolicy = \[([\s\S]*?)\]\.joined/,
@@ -51,7 +69,7 @@ await requireBrowserLane("artifact-native-frame-browser.test.ts", async () => {
 
   /// Frames `name`'s document in a sandboxed frame, sends it `html` once it is ready and collects its
   /// messages until the height reports (and a moment more, for a late handler).
-  async function draw(engine: string, name: keyof typeof hosts, html: string) {
+  async function mount(engine: string, name: keyof typeof hosts, html: string) {
     const page = await browsers.get(engine)!.newPage();
     const { bootstrap, csp } = hosts[name];
     await page.route(FRAME, (route) =>
@@ -81,6 +99,11 @@ await requireBrowserLane("artifact-native-frame-browser.test.ts", async () => {
         }),
       { src: FRAME, html },
     );
+    return { page, messages };
+  }
+
+  async function draw(engine: string, name: keyof typeof hosts, html: string) {
+    const { page, messages } = await mount(engine, name, html);
     await page.close();
     return messages;
   }
@@ -93,7 +116,29 @@ await requireBrowserLane("artifact-native-frame-browser.test.ts", async () => {
   ];
 
   for (const engine of engines)
-    for (const name of Object.keys(hosts) as (keyof typeof hosts)[])
+    for (const name of Object.keys(hosts) as (keyof typeof hosts)[]) {
+      test(`${engine}, ${name} host: a theme update preserves the document and input`, async () => {
+        const { page } = await mount(engine, name, nativePassiveHtml("<!doctype html><input>"));
+        try {
+          const frame = page.frameLocator("iframe");
+          const input = frame.locator("input");
+          await input.fill("keep me");
+          await page.evaluate(() => {
+            const target = document.querySelector("iframe")!.contentWindow!;
+            target.postMessage({ type: "cmux-render", html: "<p>replacement</p>" }, "*");
+            target.postMessage({ type: "cmux-render-theme", css: ":root{color-scheme:dark;--cmux-accent:teal}" }, "*");
+          });
+          await frame.locator("style", { hasText: "--cmux-accent:teal" }).waitFor({ state: "attached" });
+          expect(await input.evaluate((element) => getComputedStyle(element).getPropertyValue("--cmux-accent"))).toBe(
+            "teal",
+          );
+          expect(await input.evaluate((element) => getComputedStyle(element).colorScheme)).toBe("dark");
+          expect(await input.inputValue()).toBe("keep me");
+        } finally {
+          await page.close();
+        }
+      });
+
       test(`${engine}, ${name} host: a passive document's handlers never run, and the height still reports`, async () => {
         for (const code of DOCUMENTS) {
           // As the pane makes it (inertDocument; in the pane artifactNeedsRun's template parse passes
@@ -109,6 +154,7 @@ await requireBrowserLane("artifact-native-frame-browser.test.ts", async () => {
           expect(control.some((message) => message.type === "probe-ran")).toBe(true);
         }
       });
+    }
 
   test("the policy goes after a doctype, so a document keeps its standards mode", () => {
     expect(nativePassiveHtml("<!DOCTYPE html><p>x</p>")).toStartWith("<!DOCTYPE html><meta ");

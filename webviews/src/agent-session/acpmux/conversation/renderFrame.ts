@@ -98,6 +98,27 @@ function createActionToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const themeListeners = new Set<(css: string) => void>();
+let themeObserver: MutationObserver | undefined;
+
+function subscribeFrameTheme(listener: (css: string) => void) {
+  themeListeners.add(listener);
+  if (!themeObserver) {
+    themeObserver = new window.MutationObserver(() => {
+      const css = renderFrameCSS();
+      for (const update of themeListeners) update(css);
+    });
+    themeObserver.observe(document.documentElement, { attributeFilter: ["style", "data-theme"] });
+  }
+  return () => {
+    themeListeners.delete(listener);
+    if (!themeListeners.size) {
+      themeObserver?.disconnect();
+      themeObserver = undefined;
+    }
+  };
+}
+
 /// Feeds `html` to a render frame once it asks for it (one-shot per mount), follows the height
 /// the frame reports (frozen while an action confirmation is in flight), and forwards allowlisted
 /// `cmux-render-action` messages only when `onAction` is explicitly provided by a local owner chat
@@ -125,7 +146,7 @@ export function useRenderFrame(
   const actionPending = useRef(false);
 
   useEffect(() => {
-    let sent = false;
+    let unsubscribeTheme: (() => void) | undefined;
     const actionToken = actionsEnabled ? createActionToken() : undefined;
     const onMessage = (event: MessageEvent) => {
       const element = frame.current;
@@ -136,13 +157,18 @@ export function useRenderFrame(
       if (!data || typeof data !== "object") return;
       const message = data as Record<string, unknown>;
       if (message.type === "cmux-render-ready") {
-        if (sent) return;
-        sent = true;
+        if (unsubscribeTheme) return;
+        let currentCss = renderFrameCSS();
+        unsubscribeTheme = subscribeFrameTheme((css) => {
+          if (css === currentCss || frame.current?.contentWindow !== target) return;
+          currentCss = css;
+          target.postMessage({ type: "cmux-render-theme", css: css + (extraCss ?? "") }, "*");
+        });
         target.postMessage(
           {
             type: "cmux-render",
             html,
-            css: extraCss ? `${renderFrameCSS()}${extraCss}` : renderFrameCSS(),
+            css: currentCss + (extraCss ?? ""),
             actionsEnabled,
             ...(actionToken ? { actionToken } : {}),
           },
@@ -171,7 +197,10 @@ export function useRenderFrame(
       }
     };
     addEventListener("message", onMessage);
-    return () => removeEventListener("message", onMessage);
+    return () => {
+      unsubscribeTheme?.();
+      removeEventListener("message", onMessage);
+    };
   }, [html, actionsEnabled, extraCss, maxHeight]);
   return {
     frame,
