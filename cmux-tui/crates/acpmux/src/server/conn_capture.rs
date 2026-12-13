@@ -27,10 +27,10 @@ use std::time::Duration;
 
 /// How long [`capture`] waits for the connection's requests to be answered.
 // timeout: a request still running then keeps its connection with the old daemon (refused).
-const IDLE_WITHIN: Duration = Duration::from_millis(40);
+pub(super) const IDLE_WITHIN: Duration = Duration::from_millis(40);
 /// How long it waits for its writer to reach the fence.
 // timeout: past it the connection ends as it would have; the stop goes on.
-const FENCE_WITHIN: Duration = Duration::from_millis(300);
+pub(super) const FENCE_WITHIN: Duration = Duration::from_millis(300);
 /// How long the next daemon waits for its replay's replies.
 // timeout: past it the connection ends and its client redials.
 const REPLAY_WITHIN: Duration = Duration::from_secs(10);
