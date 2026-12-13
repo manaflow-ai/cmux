@@ -119,7 +119,7 @@ describe("cmux NEXT subscription plans", () => {
     expect(NEXT_PLAN_OFFERS.map(row)).toEqual([
       ["next_plus", 20, 30_000, 51.5, 8, 32, 32, { vcpus: 4, memoryGib: 16 }, 64, { vcpus: 32, memoryGib: 128 }, 50, 0.05],
       ["next_pro", 50, 75_000, 128.75, 32, 100, 100, { vcpus: 8, memoryGib: 32 }, 128, { vcpus: 128, memoryGib: 512 }, 150, 0.05],
-      ["next_max", 200, 300_000, 515, 64, 300, 300, { vcpus: 32, memoryGib: 64 }, 256, { vcpus: 256, memoryGib: 1_024 }, 600, 0.05],
+      ["next_max", 200, 300_000, 515, 64, 300, 300, { vcpus: 16, memoryGib: 64 }, 256, { vcpus: 256, memoryGib: 1_024 }, 600, 0.05],
     ]);
   });
 
