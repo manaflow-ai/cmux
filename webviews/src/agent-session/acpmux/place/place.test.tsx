@@ -228,10 +228,7 @@ test("with AutoCloud on in Settings and Cloud Toggle off, the chip offers this c
   const actions = placeActions("s1");
   actions.setMode("auto");
   actions.setMode("local");
-  expect(calls).toEqual([
-    { id: "chatPlace.set", session: "s1", mode: "auto" },
-    { id: "chatPlace.set", session: "s1", mode: "local" },
-  ]);
+  expect(calls).toEqual([]);
 });
 
 test("the status line beside the place button says place.status, and runs only the actions the app has", async () => {
@@ -262,7 +259,7 @@ test("the status line beside the place button says place.status, and runs only t
   const retry = line.querySelector<HTMLButtonElement>('button[data-action="retry"]');
   expect(retry).not.toBeNull();
   await act(async () => retry!.click());
-  expect(calls).toEqual([{ id: "chatMove.retry", session: "s1" }]);
+  expect(calls).toEqual([]);
   // Another chat's status, or the chat simply running: nothing.
   await act(async () =>
     setHeaderState({ place: { mode: "auto", at: "local", status: { ...failed, session_id: "s2" } } }),
@@ -446,7 +443,7 @@ test("the chip's face says the choice, where Auto runs, and a move's destination
   }
 });
 
-test("the calls are the app's actions, bound to the session", async () => {
+test("Cloud transfer actions are refused while Cancel remains bound to the session", async () => {
   const calls: unknown[] = [];
   installDom();
   (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
@@ -466,17 +463,7 @@ test("the calls are the app's actions, bound to the session", async () => {
   list.bringBack();
   list.bringBack(["a"]);
   list.setMode("c", "auto");
-  expect(calls).toEqual([
-    { id: "chatPlace.set", mode: "cloud", session: "s-1" },
-    { id: "chatMove.cancel", session: "s-1" },
-    { id: "chatMove.retry", session: "s-1" },
-    { id: "cloudEvacuate" },
-    { id: "cloudEvacuate", sessions: ["a", "b"] },
-    { id: "cloudEvacuate.cancel" },
-    { id: "cloudBringBackAll" },
-    { id: "cloudBringBackAll", sessions: ["a"] },
-    { id: "chatPlace.set", mode: "auto", sessions: ["c"] },
-  ]);
+  expect(calls).toEqual([{ id: "chatMove.cancel", session: "s-1" }, { id: "cloudEvacuate.cancel" }]);
 });
 
 test("a failed or cancelled move lists no carries; a running one does", async () => {
@@ -741,7 +728,7 @@ test("the app's startedMs is its monotonic clock and is ignored: the clock ticks
   jest.useRealTimers();
 });
 
-test("a pick and a Retry send the queue and draft the page holds then", async () => {
+test("a refused pick and Retry do not consume the queue or draft", async () => {
   const calls: unknown[] = [];
   installDom();
   (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
@@ -756,11 +743,7 @@ test("a pick and a Retry send the queue and draft the page holds then", async ()
   held = { queued: 0, hasDraft: false };
   place.retry();
   place.cancel();
-  expect(calls).toEqual([
-    { id: "chatPlace.set", mode: "cloud", queued: 2, hasDraft: true, session: "s-1" },
-    { id: "chatMove.retry", queued: 0, hasDraft: false, session: "s-1" },
-    { id: "chatMove.cancel", session: "s-1" },
-  ]);
+  expect(calls).toEqual([{ id: "chatMove.cancel", session: "s-1" }]);
 });
 
 test("Cloud release off blocks transfer actions but keeps Cancel available", () => {

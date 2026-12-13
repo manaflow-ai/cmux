@@ -76,12 +76,12 @@ test("a chat of this computer offers Local and Cloud, never the app's Cloud gate
     blocked: { why: "plan" },
   } as unknown as Parameters<typeof cloudV2PlaceState>[0];
   const place = cloudV2PlaceState(appPlace, "c1", { onBridge: false }, undefined, { lab: true });
-  expect(place).toEqual({ mode: "local", at: "local", modes: ["local", "cloud"] });
+  expect(place).toEqual({ mode: "local", at: "local", modes: [] });
   // A chat the page has not seen yet reads the same.
-  expect(cloudV2PlaceState(undefined, "c1", undefined, undefined, { lab: false })?.modes).toEqual(["local", "cloud"]);
+  expect(cloudV2PlaceState(undefined, "c1", undefined, undefined, { lab: false })?.modes).toEqual([]);
 });
 
-test("a bridge chat is in Cloud; only one with a face here offers the way back, AutoCloud behind its lab", () => {
+test("a bridge chat is in Cloud and offers no Cloud transfer choice", () => {
   // Started in Cloud: it stays there, so nothing is offered.
   expect(cloudV2PlaceState(undefined, "b1", { onBridge: true }, undefined, { lab: true })).toEqual({
     mode: "cloud",
@@ -89,12 +89,8 @@ test("a bridge chat is in Cloud; only one with a face here offers the way back, 
     modes: [],
   });
   const moved = { onBridge: true, moved: { place: "cloud", policy: "cloud" } } as const;
-  expect(cloudV2PlaceState(undefined, "b1", moved, undefined, { lab: false })?.modes).toEqual(["local", "cloud"]);
-  expect(cloudV2PlaceState(undefined, "b1", moved, undefined, { lab: true })?.modes).toEqual([
-    "local",
-    "cloud",
-    "auto",
-  ]);
+  expect(cloudV2PlaceState(undefined, "b1", moved, undefined, { lab: false })?.modes).toEqual([]);
+  expect(cloudV2PlaceState(undefined, "b1", moved, undefined, { lab: true })?.modes).toEqual([]);
   // AutoCloud set while the lab is off reads as where the chat runs, never as a choice the menu does not list.
   const auto = { onBridge: true, moved: { place: "local", policy: "auto" } } as const;
   expect(cloudV2PlaceState(undefined, "b1", auto, undefined, { lab: false })).toMatchObject({
@@ -142,64 +138,53 @@ test("the page's move is the row's move: running with no Cancel, failed with its
   });
 });
 
-test("a pick is the bridge's move: Cloud moves, Local brings back, Auto is a moved chat's policy", async () => {
+test("Cloud v2 place actions are refused even when the bridge is available", async () => {
   const { moved, policies } = mover();
   setCloudV2Chat("c1", { onBridge: false });
-  expect(await cloudV2SetMode("c1", "cloud")).toBe(true);
-  expect(moved).toEqual([["move", "c1"]]);
-  // AutoCloud of a chat the bridge has not moved is not the bridge's: the app is asked.
+  expect(await cloudV2SetMode("c1", "cloud")).toBe(false);
+  expect(moved).toEqual([]);
   expect(await cloudV2SetMode("c1", "auto")).toBe(false);
 
   setCloudV2Chat("b1", { onBridge: true, moved: { place: "cloud", policy: "cloud" } });
-  expect(await cloudV2SetMode("b1", "local")).toBe(true);
-  expect(moved.at(-1)).toEqual(["bringBack", "b1"]);
-  expect(await cloudV2SetMode("b1", "auto")).toBe(true);
-  expect(policies).toEqual([["b1", "auto"]]);
-
-  // Leaving AutoCloud: the policy first. Local is the bridge's own bring-back; Cloud from here is then the move.
-  setCloudV2Chat("b1", { onBridge: true, moved: { place: "local", policy: "auto" } });
-  moved.length = 0;
-  expect(await cloudV2SetMode("b1", "local")).toBe(true);
-  expect(policies.at(-1)).toEqual(["b1", "here"]);
+  expect(await cloudV2SetMode("b1", "local")).toBe(false);
+  expect(await cloudV2SetMode("b1", "auto")).toBe(false);
   expect(moved).toEqual([]);
-  expect(await cloudV2SetMode("b1", "cloud")).toBe(true);
-  expect(policies.at(-1)).toEqual(["b1", "cloud"]);
-  expect(moved).toEqual([["move", "b1"]]);
+  expect(policies).toEqual([]);
 });
 
-test("Retry runs the failed move again, and only a failed one", async () => {
+test("Cloud v2 Retry stays refused, including for a failed move", async () => {
   const { moved } = mover();
   setCloudV2Move("b1", { kind: "bringBack", state: "moving", startedMs: 1 });
   expect(await cloudV2Retry("b1")).toBe(false);
   setCloudV2Move("b1", { kind: "bringBack", state: "failed", startedMs: 1, message: "no" });
-  expect(await cloudV2Retry("b1")).toBe(true);
-  expect(moved).toEqual([["bringBack", "b1"]]);
+  expect(await cloudV2Retry("b1")).toBe(false);
+  expect(moved).toEqual([]);
   setCloudV2Move("b1", undefined);
   expect(cloudV2MoveOf("b1")).toBeUndefined();
   expect(await cloudV2Retry("b1")).toBe(false);
 });
 
-test("the machine row's move asks the bridge first, and the app only for a move that is not the bridge's", async () => {
+test("the machine row refuses Cloud moves while keeping non-Cloud machine moves", async () => {
   const app: unknown[] = [];
   const call = async (method: string, params: Record<string, unknown>) => void app.push([method, params.id]);
-  // Off: the app is asked at once, as before.
+  // Cloud v2 being off no longer reopens the Cloud transfer path.
   sessionMachineMoves("c1", undefined, call).move("move");
-  expect(app).toEqual([["action.run", "cloudMove"]]);
+  expect(app).toEqual([]);
   app.length = 0;
 
   const { moved } = mover();
   sessionMachineMoves("c1", undefined, call).move("move");
   await Promise.resolve();
   await Promise.resolve();
-  expect(moved).toEqual([["move", "c1"]]);
+  expect(moved).toEqual([]);
   expect(app).toEqual([]);
 
-  // The app's own Cloud chat (not on the bridge): the bridge declines and the app's Bring Back runs.
+  // A bridge decline cannot fall through to the app's Cloud transfer action.
   mover({ move: async () => false });
   sessionMachineMoves("v1-chat", undefined, call).move("bringBack");
   await Promise.resolve();
   await Promise.resolve();
-  expect(app).toEqual([["action.run", "cloudBringBack"]]);
+  expect(app).toEqual([]);
 });
 
 test("Cloud transfers stay blocked but direct non-Cloud machine transfers remain", () => {
@@ -231,5 +216,5 @@ test("a chat its caller knows is the bridge's never reads the app's place", () =
   // The bridge's word of a moved chat rides along.
   expect(
     cloudV2PlaceOf(appPlace, "b1", false, { onBridge: true, moved: { place: "local", policy: "here" } }),
-  ).toMatchObject({ mode: "local", at: "local", modes: ["local", "cloud"] });
+  ).toMatchObject({ mode: "local", at: "local", modes: [] });
 });
