@@ -92,9 +92,13 @@ SCRIPT = Path(__file__).resolve()
 # It is set up on the live code seat (the one a Swift edit switches a Debug slot to) and drops the other seat at once:
 # a lean slot's first edit built a second 15 GB DerivedData beside setup's and took a 228 GB Mac from 23 to 9 GB free.
 HOST_ENV = Path.home() / ".config/cmux-loop/env"
+# A lean slot's cargo profile (`try`) is 9-14 GiB at its smallest real build: a 6 GiB profile cap dropped 12-13 GiB at
+# every keep-warm pass and push ("cargo try over 6 GiB: 391 least recently written entries"), so each next build was
+# a cold cargo of 400-915 s (a lean Mac's slot-a history, 2026-12-12). The profile regrows to that size during every
+# build anyway, so the cap only decides whether the next build starts warm.
 SIZES = {
     "full": {},
-    "lean": {"LOOP_DISK_FLOOR_GB": "40", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
+    "lean": {"LOOP_DISK_FLOOR_GB": "40", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "24", "LOOP_PROFILE_CAP_GB": "16",
              "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
 }
 

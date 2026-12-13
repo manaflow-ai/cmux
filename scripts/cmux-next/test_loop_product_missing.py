@@ -32,5 +32,15 @@ class ProductMissing(unittest.TestCase):
         self.assertEqual(loop.slot_phase(s)[0], "unhealthy")
 
 
+
+
+class LeanProfileCap(unittest.TestCase):
+    def test_a_lean_profile_cap_holds_one_real_build(self):
+        # a lean Mac's try profile is 9-14 GiB after a build; a 6 GiB cap made every next cargo cold (400-915 s)
+        lean = loop.SIZES["lean"]
+        self.assertGreaterEqual(float(lean["LOOP_PROFILE_CAP_GB"]), 14)
+        self.assertGreater(float(lean["LOOP_CARGO_CAP_GB"]), float(lean["LOOP_PROFILE_CAP_GB"]))
+
+
 if __name__ == "__main__":
     unittest.main()
