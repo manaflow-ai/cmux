@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Sign a copy on the fleet's sign workers (shadow)",
+  "nightly_only": "submits the prepared app to the fleet sign workers under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint"
+}
