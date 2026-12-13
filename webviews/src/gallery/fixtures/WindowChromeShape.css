@@ -47,7 +47,7 @@
 .chrome-window-body { display: flex; flex: 1; min-height: 0; gap: var(--chrome-inset); overflow: hidden; }
 .chrome-sidebar { width: calc(var(--chrome-unit) * 61); min-width: calc(var(--chrome-unit) * 61); padding: calc(var(--chrome-unit) * 4) calc(var(--chrome-unit) * 2); background: var(--chrome-sidebar); }
 .chrome-main { min-width: 0; flex: 1; display: flex; flex-direction: column; padding-right: var(--chrome-inset); }
-.chrome-content-surface { min-width: 0; min-height: 0; flex: 1; overflow: hidden; background: color-mix(in srgb, var(--chrome-card) 74%, transparent); border-radius: var(--chrome-inner-radius); }
+.chrome-content-surface { min-width: 0; min-height: 0; flex: 1; overflow: hidden; background: color-mix(in srgb, var(--chrome-card) 74%, transparent); border-radius: 0 var(--chrome-inner-radius) var(--chrome-inner-radius) 0; }
 .chrome-pane-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--chrome-inset); min-height: 0; flex: 1; }
 .chrome-pane { min-width: 0; overflow: hidden; }
 .chrome-agent-pane { background: color-mix(in srgb, var(--chrome-card) 56%, transparent); }
@@ -55,7 +55,7 @@
 .chrome-chat-placeholder { color: var(--chrome-muted); font-size: var(--chrome-small-size); }
 .chrome-transcript-rail { position: absolute; inset-block: calc(var(--chrome-unit) * 5); inset-inline-start: calc(var(--chrome-unit) * 2); display: flex; flex-direction: column; justify-content: space-around; }
 .chrome-transcript-rail i { width: var(--chrome-unit); height: calc(var(--chrome-unit) * 2); border-radius: var(--chrome-unit); background: var(--chrome-accent); opacity: .45; }
-.chrome-browser-pane { background: var(--chrome-card); border-radius: var(--chrome-inner-radius); }
+.chrome-browser-pane { background: var(--chrome-card); border-radius: 0 var(--chrome-inner-radius) var(--chrome-inner-radius) 0; }
 .chrome-browser-content { display: flex; flex-direction: column; gap: calc(var(--chrome-unit) * 3); padding: calc(var(--chrome-unit) * 8) calc(var(--chrome-unit) * 5); }
 .chrome-browser-kicker { color: var(--chrome-accent); font-size: var(--chrome-small-size); letter-spacing: .04em; }
 .chrome-browser-content h3 { margin: 0; font-size: calc(var(--chrome-font-size) * 1.4); }
