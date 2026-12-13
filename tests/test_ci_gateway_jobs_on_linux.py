@@ -272,6 +272,9 @@ OVERFLOW_ROUTE_TOLERANT = frozenset({
     "cmux-next-ios-kit.yml#kit-sim-fleet",  # kit_sim_fleet.sh reach: tailnet, else OIDC to the public route, else skip
     "cmux-next-ios-kit.yml#kit-sim-pool",
     "cmux-next-pr-pipeline-ios-batch.yml#kit-sim-fleet",
+    # Its client fetch and fleet step run only when the verdict is unavailable, and that verdict routes the job to the
+    # packed cmux-ctl-linux-x64 slot; on the overflow route both are skipped.
+    "cmux-next-fast-tier-batch.yml#swift-fleet",
 })
 
 
@@ -437,7 +440,11 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
-        fallback = report["steps"][-2]["with"]["sparse-checkout"].splitlines()
+        fallback = next(s for s in report["steps"] if str(s.get("name", "")).startswith("Checkout the registry"))
+        fallback = fallback["with"]["sparse-checkout"].splitlines()
+        self.assertTrue(str(report["steps"][-2].get("uses", "")).endswith("/.github/actions/fleet-client"),
+                        "the packed slot fetches the client right before the fleet step")
+        self.assertEqual(report["steps"][-2]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
