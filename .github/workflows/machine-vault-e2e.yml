@@ -125,7 +125,6 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           # The published CLI step looks back along feat-cmux-next for the newest published tree.
@@ -452,7 +451,6 @@ jobs:
         shell: bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: backend/scripts
@@ -539,7 +537,6 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
 

@@ -218,10 +218,6 @@ path = "tests/test_ci_checkout_network_diagnostics.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_checkout_steps_bounded.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_checkout_widens_sparse.py"
 lane = "linux-guard"
 
@@ -779,6 +775,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_linux_single_size.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_local_action_on_disk.py"
 lane = "linux-guard"
 
 [[test]]

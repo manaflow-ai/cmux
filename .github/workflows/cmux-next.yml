@@ -1422,7 +1422,6 @@ jobs:
       tree_fetch_key: ${{ steps.wait.outputs.tree_fetch_key }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           # Why: 2026-11-27-dev-daily-older-tree.md
@@ -1448,7 +1447,6 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -1643,7 +1641,7 @@ jobs:
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
-      - name: Mint the glaeda read token
+      - name: Mint the CI read token
         id: snapshot-read-token-mint
         if: ${{ ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == '') && steps.snapshot-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -1796,7 +1794,6 @@ jobs:
     # Why: note-2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           # Why: note-132
@@ -3024,7 +3021,6 @@ jobs:
       verdict: ${{ steps.client.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -3801,7 +3797,6 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -4373,7 +4368,6 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -5528,7 +5522,6 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -5941,7 +5934,6 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -6581,7 +6573,6 @@ jobs:
       - &check-out-the-status-script-step
         name: Check out the status script
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -7021,11 +7012,12 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            /.github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./.ci-pool-mint/.github/actions/ci-infra-lay
         with:
           path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
@@ -7242,7 +7234,6 @@ jobs:
         name: Check out CI step scripts
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -7258,7 +7249,6 @@ jobs:
         name: Retry the CI step scripts checkout
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1

@@ -425,7 +425,6 @@ jobs:
       # last, so no later checkout cleans it away.
       - name: Check out the fleet client action
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           path: .fleet-client
           persist-credentials: false
@@ -565,7 +564,6 @@ jobs:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -747,7 +745,6 @@ jobs:
       - name: Start a clean clone of the smoke scripts
         run: rm -rf "$GITHUB_WORKSPACE/.stable-next-smoke"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           path: .stable-next-smoke
@@ -808,7 +805,6 @@ jobs:
       - name: Start a clean clone of the smoke scripts
         run: rm -rf "$GITHUB_WORKSPACE/.stable-next-smoke"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 20
         with:
           persist-credentials: false
           path: .stable-next-smoke
