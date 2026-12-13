@@ -536,9 +536,13 @@ test("file-backed renders wait for Run and load the selected file instead of sta
   });
   try {
     for (const path of ["/tmp/first.html", "/tmp/second.html"]) {
-      const tool = path === "/tmp/first.html"
-        ? { title: "mcp__cmux__render", inputSummary: JSON.stringify({ path }) }
-        : { title: "mcp__cmux__cmux_exec", output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { path } }] }) };
+      const tool =
+        path === "/tmp/first.html"
+          ? { title: "mcp__cmux__render", inputSummary: JSON.stringify({ path }) }
+          : {
+              title: "mcp__cmux__cmux_exec",
+              output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { path } }] }),
+            };
       const previous = loads.length;
       await act(async () => {
         root!.render(<RenderInlineToolCall tool={{ id: "file-preview", status: "completed", ...tool }} />);

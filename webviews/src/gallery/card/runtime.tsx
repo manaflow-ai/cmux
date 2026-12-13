@@ -13,7 +13,7 @@ import { setLastingGrace } from "../../ui/lasting";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
 import { installGalleryClock } from "../clock";
 import { DEFAULT_ENV, type GalleryEnv, WIDTHS } from "../env";
-import type { ComponentEntry, ComponentVariant, GalleryEntry } from "../format";
+import { stageHeight, type ComponentEntry, type ComponentVariant, type GalleryEntry } from "../format";
 import { installChipHost } from "../frame/chips";
 import type { StageContext } from "../frame/context";
 import { rewriteMediaQuery } from "../frame/media";
@@ -191,10 +191,10 @@ export async function bootGalleryCard(
     const darkTheme = findTheme(config.darkThemeName, DEFAULT_DARK_THEME);
     const lightTheme = findTheme(config.lightThemeName, DEFAULT_LIGHT_THEME);
     const variantNames = Object.keys(entry.variants);
-    let currentVariant =
-      config.initialVariant && Object.hasOwn(entry.variants, config.initialVariant)
-        ? config.initialVariant
-        : (variantNames[0] ?? "");
+    if (config.initialVariant && !Object.hasOwn(entry.variants, config.initialVariant)) {
+      throw new Error(`Unknown variant ${config.initialVariant} for ${entry.id}. Available: ${variantNames.join(", ")}`);
+    }
+    let currentVariant = config.initialVariant || (variantNames[0] ?? "");
     if (!currentVariant) throw new Error(`Gallery entry ${entry.id} defines no variants.`);
 
     let currentScheme: Scheme = detectInitialScheme(config.initialScheme);
@@ -216,6 +216,7 @@ export async function bootGalleryCard(
 
     const stageRoot = document.createElement("main");
     stageRoot.id = "root";
+    if (entry.host === "agent-pane") stageRoot.style.height = `${stageHeight(entry, currentVariant)}px`;
     const maxWidth = resolveWidthStyle(config.width);
     if (maxWidth) stageRoot.style.maxWidth = maxWidth;
     stageWrap.append(stageRoot);

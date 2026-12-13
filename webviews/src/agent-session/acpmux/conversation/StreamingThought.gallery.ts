@@ -52,6 +52,25 @@ export default agentPaneEntry({
         { isWorking: true },
       ),
     },
+    gemini: {
+      note: "A single Gemini thought stays open with its heading formatted while the next tool runs.",
+      snapshot: chat(
+        [
+          user(PROMPT, 0.1),
+          activity(
+            [
+              thought("**Finding the loops:** The fetch client retries on disconnect.", {
+                startedAt: now - 1_000,
+                endedAt: now - 1_000,
+              }),
+              tool("rg retry", "execute", "in_progress", { command: "rg -n retry src" }),
+            ],
+            0.05,
+          ),
+        ],
+        { isWorking: true, harness: "gemini", model: "gemini-3-pro" },
+      ),
+    },
     before: {
       note: "Before: only the Thinking line, the thought's text nowhere until the next step ended it, seconds later.",
       snapshot: chat([user(PROMPT, 0.1)], { isWorking: true }),
