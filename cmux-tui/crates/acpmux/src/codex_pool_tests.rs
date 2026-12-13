@@ -422,6 +422,75 @@ fn a_resume_refused_while_another_server_holds_the_thread_is_sent_again() {
     assert!(pass);
 }
 
+/// Leo: "synthetically just ... break it fast and repeatedly". A chat woken while its turn is
+/// busy resumes the thread; the server refuses (`active writer`) until the turn ends. However
+/// often the retry clock fires during the turn, and whether the server announced the turn
+/// (`turn/started`) before or after the refusal, the resume reaches the server exactly once,
+/// after the turn's `turn/completed`, and the chat never sees the refusal.
+#[test]
+fn a_wake_during_a_busy_turn_resumes_once_after_the_turn_completes() {
+    use super::rejoin::{BUSY_EVERY, BUSY_WAIT};
+    use std::time::{Duration, Instant};
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for round in 0..2_000 {
+        let mut rejoin = Rejoin::default();
+        let own_turn = next() % 2 == 0;
+        let announced_first = next() % 2 == 0;
+        if own_turn {
+            running(&mut rejoin, &[]);
+        }
+        let started = json!({"method": "turn/started",
+                             "params": {"threadId": "t", "turn": {"id": "turn-1"}}});
+        if !own_turn && announced_first {
+            server(&mut rejoin, started.clone());
+        }
+        let mut resume = json!({"id": 70 + round, "method": "thread/resume",
+                                "params": {"threadId": "t"}});
+        rejoin.from_client(&mut resume);
+        let refused = json!({"id": 70 + round, "error": {"code": -32600,
+                             "message": "thread t already has an active writer"}});
+        let (pass, _, told) = server(&mut rejoin, refused.clone());
+        assert!(!pass && told.is_empty(), "round {round}: the chat saw the refusal");
+        if !own_turn && !announced_first {
+            server(&mut rejoin, started.clone());
+        }
+        // The clock fires, again and again, while the turn runs: nothing goes to the server.
+        let mut now = Instant::now();
+        for _ in 0..(1 + next() % 40) {
+            now += BUSY_EVERY + Duration::from_millis(next() % 500);
+            let early = rejoin.due(now);
+            assert!(
+                early.is_empty(),
+                "round {round}: resume sent into the running turn: {early:?}"
+            );
+        }
+        // Past BUSY_WAIT the turn still runs: the chat still is not told of an error.
+        now += BUSY_WAIT;
+        assert!(rejoin.due(now).is_empty(), "round {round}: resume sent past BUSY_WAIT");
+        let done = json!({"method": "turn/completed",
+                          "params": {"threadId": "t", "turn": {"id": "turn-1", "status": "completed"}}});
+        let (pass, _, _) = server(&mut rejoin, done.clone());
+        assert!(pass);
+        let due = rejoin.next_due().expect("the turn's end makes the resume due");
+        assert!(due <= Instant::now(), "round {round}: due at once, not on a clock");
+        let mut sent = rejoin.due(Instant::now());
+        // A duplicate completion or more clock fires send nothing more.
+        server(&mut rejoin, done);
+        sent.extend(rejoin.due(Instant::now() + BUSY_WAIT));
+        assert_eq!(sent, vec![resume.clone()], "round {round}: exactly once, after completion");
+        assert!(rejoin.next_due().is_none());
+        let (pass, _, _) =
+            server(&mut rejoin, json!({"id": 70 + round, "result": {"thread": {"id": "t"}}}));
+        assert!(pass, "round {round}: the chat gets the resume's answer");
+    }
+}
+
 #[test]
 fn the_pool_needs_codex_0_154_or_later() {
     for (text, pools) in [
