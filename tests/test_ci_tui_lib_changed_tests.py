@@ -14,6 +14,8 @@ import sys
 import unittest
 from pathlib import Path, PurePosixPath
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_lib_changed_tests.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-spec.yml"
@@ -72,6 +74,14 @@ class Selection(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_release_candidates_share_the_cold_build_budget(self) -> None:
+        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["clippy"]
+        budget = job["timeout-minutes"]
+        self.assertEqual(job["env"]["CLIPPY_JOB_MINUTES"], budget)
+        self.assertIn("startsWith(github.base_ref, 'rc/')", budget)
+        self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", budget)
+        self.assertIn("&& 70 || 40", budget)
+
     def test_the_clippy_job_runs_it_after_the_frame_work_contracts(self) -> None:
         text = WORKFLOW.read_text()
         clippy = text[text.index("    name: clippy (changed cmux-tui packages)"):]
