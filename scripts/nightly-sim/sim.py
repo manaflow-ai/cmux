@@ -1386,7 +1386,8 @@ def invariants(result: dict, sim: Sim) -> list[dict]:
     for i, a in enumerate(pubs):
         for b in pubs[i + 1:]:
             overlap = a["end"] > b["start"]
-            if overlap and a["group"] != b["group"] and not (a["lease"] and b["lease"]):
+            same_group = bool(a["group"]) and a["group"] == b["group"]
+            if overlap and not same_group and not (a["lease"] and b["lease"]):
                 out.append({"rule": "racing-publish", "run": b["run"],
                             "message": f"{a['run']} and {b['run']} publish at once in different groups "
                                        f"({a['group']!r}, {b['group']!r}) and not both under the publish lease"})

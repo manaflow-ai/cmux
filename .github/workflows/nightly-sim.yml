@@ -129,7 +129,8 @@ jobs:
       # critical path (async notarization, overlap, preempt and resume) meets these invariants in about a second:
       # nothing publishes before the staple, no two concurrent pieces of work share a lock or dir, background work is
       # joined, and a resume never meets a strict join of work it did not start. Only violations this pull request
-      # adds over its base fail.
+      # adds over its base fail. A push run (the trigger that registers this workflow) checks what that push adds
+      # over the tip before it (HEAD^1), as a pull request does; with no baseline it failed on violations already on the base.
       - name: Step graph of nightly-next-one (publish after staple, no shared lock or dir, resume-safe joins)
         timeout-minutes: 3
         env:
@@ -137,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           base=()
-          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          if { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = push ]; } && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
           python3 scripts/nightly-sim/stepgraph.py check ${base[@]+"${base[@]}"}
 
       - name: RC dry run chain rules
@@ -160,7 +161,7 @@ jobs:
             https://raw.githubusercontent.com/manaflow-ai/cmux/main/.github/workflows/rc-intel-dry-run.yml \
             || { echo "::warning::main's rc-intel-dry-run.yml could not be read; the RC dry run chain is not checked"; exit 0; }
           base=()
-          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          if { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = push ]; } && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
           python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" ${base[@]+"${base[@]}"}
 
       # Recorded queue and run seconds drive a graph simulation in under a second. The p90 guard refuses a
