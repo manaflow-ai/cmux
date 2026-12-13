@@ -88,7 +88,7 @@ jobs:
     # The land queue waits on what this job posts (cmux/land-tier, cmux/ios-fast, cmux/ui-proof). Pull-request route
     # reads are hosted so this five-minute gate never waits behind the shared cmux-linux queue. Non-PR callers retain
     # the reserved gate labels and their existing fleet routing.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # github-hosted-required: the land queue's five-minute gate never waits behind the shared pool (cmux#80333)
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
