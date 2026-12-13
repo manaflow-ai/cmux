@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49107068108",
+  "recorded_at": "2026-12-13T12:26:29Z",
+  "reason": "image inputs changed in e66c2d408f2f3241d1b5963d61cd1c9cc5aef97d..f86bda725dd341f839b51468abbf611b9014bb1b; cmux-tui stays 660c2d07568c (latest build 06d3fad9a344 is not on HEAD; none of the 13 newest commits after the pin has a published build)",
+  "dry_run": false,
+  "cmux_tui": "660c2d07568cbf5888d513697fe587ca76479216",
+  "fixes": [
+    {
+      "sha": "f86bda725dd341f839b51468abbf611b9014bb1b",
+      "mergedAt": "2026-12-13T12:02:06Z",
+      "subject": "cmux-vm-image: the hang snapshot's /proc walk forks nothing for a skipped process (#82264)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T12:26:29Z",
+    "snapshot_id": "sh-7eabd30b69544125b9d7d954b5a8f6c3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49107068108): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fb570e36215717501aaeeec0c4fd79134f1e2123",
+    "image": "cloud-native-auto-660c2d07-49107068108-1",
+    "revision": "ci-49107068108-1",
+    "at": "2026-12-13T12:26:29Z"
+  },
+  "rolled_back": false
+}
