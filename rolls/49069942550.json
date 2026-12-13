@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49069942550",
+  "recorded_at": "2026-12-13T05:29:19Z",
+  "reason": "cmux-tui 517c076832f7 changes the image's cmux-tui (pinned 56df6bc184de)",
+  "dry_run": false,
+  "cmux_tui": "517c076832f7a162af438f66724033a7b0a022c7",
+  "fixes": [
+    {
+      "sha": "59a05b06d2b110102cd5f31880bc018e1f46d1af",
+      "mergedAt": "2026-12-13T04:35:02Z",
+      "subject": "acpmux: the seal leaves the segments the open wrote back to the replay (#81899)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T05:29:19Z",
+    "snapshot_id": "sh-64ec4b8e62634e738d375703c9716b67",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49069942550): 34 checks passed"
+  },
+  "promotion": {
+    "result": "failed",
+    "job": "failure",
+    "commit": "",
+    "image": "",
+    "revision": "ci-49069942550-1",
+    "at": null
+  },
+  "rolled_back": false
+}
