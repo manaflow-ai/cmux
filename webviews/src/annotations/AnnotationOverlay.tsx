@@ -138,6 +138,25 @@ type Placed = {
   origin?: { x: number; y: number };
 };
 
+/** Whether a scroller lays its children out in flow (block): its layer is then a zero-size positioned float at
+ *  its content's top left. A flex or grid scroller would take that as an item (a gap), so it is made the
+ *  layer's containing block instead (`ANCHOR_ATTR`). */
+function isInFlow(style: CSSStyleDeclaration): boolean {
+  return !/flex|grid/.test(style.display);
+}
+
+/** The viewport place of a scroller's layer origin: its content's top left (the padding edge when it is
+ *  its containing block), scrolled with it. */
+function layerOrigin(doc: Document, scroller: Element): { x: number; y: number } {
+  const box = scroller.getBoundingClientRect();
+  const style = doc.defaultView?.getComputedStyle?.(scroller);
+  const inFlow = style ? isInFlow(style) && !scroller.hasAttribute(ANCHOR_ATTR) : false;
+  return {
+    x: box.left + scroller.clientLeft - scroller.scrollLeft + (inFlow ? Number.parseFloat(style!.paddingLeft) || 0 : 0),
+    y: box.top + scroller.clientTop - scroller.scrollTop + (inFlow ? Number.parseFloat(style!.paddingTop) || 0 : 0),
+  };
+}
+
 /** Marks a scroller made the containing block of its marker layer (annotations.css: position: relative). */
 export const ANCHOR_ATTR = "data-cv-annotation-anchor";
 
@@ -152,6 +171,9 @@ function anchorable(doc: Document, scroller: Element | null | undefined): Elemen
   if (!box) return undefined;
   const style = doc.defaultView?.getComputedStyle?.(box);
   if (!style || box.hasAttribute(ANCHOR_ATTR)) return box;
+  // A block scroller is not touched: its layer is a zero-size float of its own, positioned in itself (`inFlow`),
+  // so no descendant of the page's changes its containing block.
+  if (isInFlow(style)) return box;
   if (style.position !== "static") return box;
   if (/strict|content|layout|paint/.test(style.contain ?? "")) return box;
   if (style.transform && style.transform !== "none") return box;
@@ -188,10 +210,7 @@ function placeMarkers<A extends OverlayAnnotation>(
       const spot = markerSpot(near, rects, end, right - HALF);
       const x = spot.x;
       const shown = inBand && top >= clip.top && top <= clip.bottom;
-      const origin = {
-        x: box.left + scroller.clientLeft - scroller.scrollLeft,
-        y: box.top + scroller.clientTop - scroller.scrollTop,
-      };
+      const origin = layerOrigin(doc, scroller);
       out.push({
         id: annotation.id,
         number: annotation.number ?? index + 1,
@@ -227,7 +246,11 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
         layer?.remove();
         layer = doc.createElement("div");
         layer.className = "cv-annotation-layer cv-annotation-markers cv-annotation-markers--anchored";
-        scroller.appendChild(layer);
+        const style = doc.defaultView?.getComputedStyle?.(scroller);
+        if (style && isInFlow(style) && !scroller.hasAttribute(ANCHOR_ATTR)) {
+          layer.dataset.flow = "";
+          scroller.insertBefore(layer, scroller.firstChild);
+        } else scroller.appendChild(layer);
       }
       made.set(scroller, layer);
     }
@@ -383,7 +406,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
         candidate,
         scroller,
         box: { left, top, right: left + scroller.clientWidth },
-        origin: { x: left - scroller.scrollLeft, y: top - scroller.scrollTop },
+        origin: layerOrigin(doc, scroller),
       });
     };
     const schedule = () => {
@@ -727,10 +750,12 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       });
   };
   const attachRef = useRef(attach);
-  attachRef.current = attach;
   // One remover for the editor's life, so the memoized file row is not drawn again per key typed.
   const detachRef = useRef(store.detach);
-  detachRef.current = store.detach;
+  useLayoutEffect(() => {
+    attachRef.current = attach;
+    detachRef.current = store.detach;
+  });
   const annotationId = annotation.id;
   const removeFile = useCallback((fileId: string) => detachRef.current?.(annotationId, fileId), [annotationId]);
   // A file drag over the editor is its own: the composer's drop overlay (document listeners) never
@@ -780,12 +805,12 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // row grown above, a reply streaming in) while the words are scrolled away moves it with the words,
   // never back into the band.
   const placedOnce = useRef<{ below: boolean; nudge: number; height: number } | undefined>(undefined);
-  if (!origin) placedOnce.current = undefined;
+  const settled = placedOnce.current;
   // Its own size changing (a file row, a line typed) is the one thing that re-takes the nudge: a taller
   // editor must not be left running off the band it was nudged into at its old height.
-  const resized = placedOnce.current !== undefined && placedOnce.current.height !== height;
+  const resized = settled !== undefined && settled.height !== height;
   const below =
-    placedOnce.current?.below ??
+    settled?.below ??
     (spanBottom + GAP + oneLine <= clip.bottom - GAP &&
       (spanTop - GAP - oneLine < clip.top + GAP ||
         coversText(marker.near, {
@@ -796,9 +821,13 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
         })));
   const free = below ? spanBottom + GAP : spanTop - GAP - height;
   const nudge =
-    (!resized ? placedOnce.current?.nudge : undefined) ??
+    (!resized ? settled?.nudge : undefined) ??
     Math.max(clip.top + GAP, Math.min(free, clip.bottom - GAP - height)) - free;
-  if (origin && (!placedOnce.current || resized)) placedOnce.current = { below, nudge, height };
+  // Kept after the draw (no write while rendering): the next render reads it.
+  useLayoutEffect(() => {
+    if (!origin) placedOnce.current = undefined;
+    else if (!placedOnce.current || resized) placedOnce.current = { below, nudge, height };
+  });
   const top = free + nudge;
 
   const close = () => {
@@ -1078,7 +1107,9 @@ const AttachmentRow = memo(function AttachmentRow({
   readingLabel?: string;
 }) {
   const removeRef = useRef(remove);
-  removeRef.current = remove;
+  useLayoutEffect(() => {
+    removeRef.current = remove;
+  });
   return (
     <div className="cv-annotation-editor__files">
       {/* visible-only-ok: at most MAX_ANNOTATION_ATTACHMENTS (10) files per annotation (annotationModel) */}

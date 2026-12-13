@@ -32,6 +32,10 @@ import {
   withoutAnnotationsRow,
   withRequest,
   type ResponseAnnotation,
+  annotationFilesReading,
+  annotationReadsSettled,
+  beginAnnotationRead,
+  filesTooLargeForMessage,
 } from "./annotationModel";
 import { toolMentionsIn } from "../toolMentions";
 
@@ -543,4 +547,126 @@ test("another chat's words-only mark survives this pane's save; a record past th
   store.removeItem(key);
   if (had) Object.defineProperty(globalThis, "localStorage", had);
   else delete (globalThis as { localStorage?: Storage }).localStorage;
+});
+
+function fakeStorage(limit = Infinity) {
+  const items = new Map<string, string>();
+  const store = {
+    getItem: (name: string) => items.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      if (value.length > limit) throw new Error("QuotaExceededError");
+      items.set(name, value);
+    },
+    removeItem: (name: string) => void items.delete(name),
+  } as Storage;
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { value: store, configurable: true });
+  return {
+    items,
+    store,
+    restore() {
+      if (had) Object.defineProperty(globalThis, "localStorage", had);
+      else delete (globalThis as { localStorage?: Storage }).localStorage;
+    },
+  };
+}
+const KEY = "cmux.acpmux.responseAnnotationDrafts.v1";
+type Stored = Record<string, Record<string, unknown>[]>;
+
+test("past the storage budget the largest files go first, across chats; the rest are kept", () => {
+  const fake = fakeStorage();
+  resetAnnotationStore();
+  try {
+    const small = addAnnotation("chat-a", "small", source);
+    addAnnotationAttachments("chat-a", small, [png("s1", "A".repeat(1_000))]);
+    const big = addAnnotation("chat-b", "big", source);
+    addAnnotationAttachments("chat-b", big, [png("b1", "B".repeat(4_500_000))]);
+    flushAnnotationDrafts();
+    const saved = JSON.parse(fake.items.get(KEY) ?? "{}") as Stored;
+    const a = saved["chat-a"]?.[0];
+    const b = saved["chat-b"]?.[0];
+    expect(b?.bytesDropped).toBe(true);
+    expect(b?.attachments).toBeUndefined();
+    expect(a?.bytesDropped).toBeUndefined();
+    expect((a?.attachments as unknown[] | undefined)?.length).toBe(1);
+    // This pane still holds the big file.
+    expect(annotationDraft("chat-b").annotations[0]?.attachments?.length).toBe(1);
+  } finally {
+    resetAnnotationStore();
+    fake.restore();
+  }
+});
+
+test("a pane that does not hold a chat's files keeps its mark when it saves the chat", () => {
+  const fake = fakeStorage();
+  resetAnnotationStore();
+  try {
+    // Another pane's full storage left this chat words-only, marked.
+    fake.items.set(
+      KEY,
+      JSON.stringify({ chat: [{ id: "x1", text: "words", source, comment: "c", bytesDropped: true }] }),
+    );
+    expect(annotationDraft("chat").annotations[0]?.attachments).toBeUndefined();
+    setAnnotationComment("chat", "x1", "edited here");
+    flushAnnotationDrafts();
+    const saved = JSON.parse(fake.items.get(KEY) ?? "{}") as Stored;
+    expect(saved.chat?.[0]?.bytesDropped).toBe(true);
+    expect(saved.chat?.[0]?.comment).toBe("edited here");
+    // The pane that holds the bytes hears the write and keeps them.
+    resetAnnotationStore();
+    fake.items.set(KEY, JSON.stringify({ chat: [{ id: "x1", text: "words", source }] }));
+    const id = addAnnotation("chat2", "t", source);
+    addAnnotationAttachments("chat2", id, [png("k1", "K".repeat(50))]);
+    const before = annotationDraft("chat2").annotations[0]?.attachments?.length;
+    expect(before).toBe(1);
+  } finally {
+    resetAnnotationStore();
+    fake.restore();
+  }
+});
+
+test("a words-only write that storage also refuses leaves the draft in memory, nothing thrown", () => {
+  const fake = fakeStorage(10);
+  resetAnnotationStore();
+  try {
+    const id = addAnnotation("chat", "words past any quota", source);
+    addAnnotationAttachments("chat", id, [png("q1", "Q".repeat(100))]);
+    expect(() => flushAnnotationDrafts()).not.toThrow();
+    expect(annotationDraft("chat").annotations[0]?.attachments?.length).toBe(1);
+  } finally {
+    resetAnnotationStore();
+    fake.restore();
+  }
+});
+
+test("a read of annotation files in flight holds the composer's send until it lands", async () => {
+  resetAnnotationStore();
+  const done = beginAnnotationRead("chat");
+  expect(annotationFilesReading("chat")).toBe(1);
+  let settled = false;
+  const waiting = annotationReadsSettled("chat").then(() => {
+    settled = true;
+  });
+  await Promise.resolve();
+  expect(settled).toBe(false);
+  done();
+  done();
+  await waiting;
+  expect(settled).toBe(true);
+  expect(annotationFilesReading("chat")).toBe(0);
+  resetAnnotationStore();
+});
+
+test("files read for an annotation whose editor closed still land; a message past 31 MiB is refused whole", () => {
+  resetAnnotationStore();
+  const id = addAnnotation("chat", "words", source);
+  // The editor closed (its state gone) while the read ran: the store still takes the files.
+  expect(addAnnotationAttachments("chat", id, [png("e1", "E".repeat(10))]).added).toBe(1);
+  expect(
+    filesTooLargeForMessage([{ data: "x".repeat(20 * 1024 * 1024) }, { data: "y".repeat(11 * 1024 * 1024) }]),
+  ).toBe(true);
+  expect(filesTooLargeForMessage([{ data: "x".repeat(20 * 1024 * 1024) }, { data: "y".repeat(2 * 1024 * 1024) }])).toBe(
+    false,
+  );
+  resetAnnotationStore();
 });

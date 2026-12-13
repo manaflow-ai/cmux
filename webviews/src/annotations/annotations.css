@@ -100,6 +100,13 @@
    scrolled content's top left, so the compositor moves each marker with its text while it scrolls and no
    script places it per frame (Leo, 2026-12-09: "make it follow the scroll"). Clipped by the scroller and
    drawn under what sits over it (the composer dock). */
+/* A block scroller's layer: a zero-size float at its content's top left, positioned in itself, so nothing
+   else on the page changes its containing block. */
+.cv-annotation-markers.cv-annotation-markers--anchored[data-flow] {
+  position: relative;
+  inset: auto;
+  float: left;
+}
 .cv-annotation-markers.cv-annotation-markers--anchored {
   position: absolute;
   inset: 0 auto auto 0;
@@ -321,24 +328,24 @@
 .cv-annotation-editor__files {
   display: flex;
   flex-shrink: 0;
-  height: 28px;
-  margin-bottom: 8px;
+  height: calc(28 * var(--ui-px, 1px));
+  margin-bottom: calc(8 * var(--ui-px, 1px));
   align-items: center;
-  gap: 4px;
-  padding: 0 28px 0 16px;
+  gap: calc(4 * var(--ui-px, 1px));
+  padding: 0 calc(28 * var(--ui-px, 1px)) 0 calc(16 * var(--ui-px, 1px));
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
   /* A chip past the box's right edge fades out there, so a longer row reads as one that scrolls sideways
      and never as a chip the frame cut off. The 28 px of padding at its end keeps a row that fits clear
      of the fade. */
-  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28 * var(--ui-px, 1px)), transparent);
 }
 .cv-annotation-editor__file {
   display: inline-flex;
   flex-shrink: 0;
   height: calc(28 * var(--ui-px, 1px));
-  max-width: 160px;
+  max-width: calc(160 * var(--ui-px, 1px));
   align-items: center;
   gap: var(--ds-space-1, 4px);
   padding: 0 var(--ds-space-1, 4px);
@@ -353,10 +360,10 @@
   opacity: 0.6;
 }
 .cv-annotation-editor__file-thumb {
-  width: 20px;
-  height: 20px;
+  width: calc(20 * var(--ui-px, 1px));
+  height: calc(20 * var(--ui-px, 1px));
   flex-shrink: 0;
-  border-radius: 4px;
+  border-radius: calc(4 * var(--ui-px, 1px));
   object-fit: cover;
 }
 .cv-annotation-editor__file-name {
@@ -367,8 +374,8 @@
 }
 .cv-annotation-editor__file-remove {
   display: flex;
-  width: 20px;
-  height: 20px;
+  width: calc(20 * var(--ui-px, 1px));
+  height: calc(20 * var(--ui-px, 1px));
   flex-shrink: 0;
   align-items: center;
   justify-content: center;

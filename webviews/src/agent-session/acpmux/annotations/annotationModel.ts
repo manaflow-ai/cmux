@@ -152,6 +152,12 @@ let loaded = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 /** Chats this pane changed since its last write to storage. */
 const dirty = new Set<string>();
+/** The ids of annotations stored with files or a crop this pane does not hold (another pane's full storage wrote
+ *  them words-only, `BYTES_DROPPED`): a save of their chat here keeps the mark, so the pane that does hold the
+ *  bytes keeps them. A pane clears an id only by holding its bytes (or removing them). */
+const unheld = new Set<string>();
+/** What this pane last wrote or heard of the record: an unchanged one is neither written nor read again. */
+let lastRaw: string | null | undefined;
 
 function storage(): Storage | undefined {
   try {
@@ -188,20 +194,43 @@ export function parseRecord(raw: string | null | undefined, dropped?: Set<string
   return out;
 }
 
+function holdsBytes(item: ResponseAnnotation): boolean {
+  return Boolean(item.image || item.attachments?.length);
+}
+
 function load() {
   if (loaded) return;
   loaded = true;
-  for (const [session, annotations] of parseRecord(storage()?.getItem(STORAGE_KEY)))
+  const raw = storage()?.getItem(STORAGE_KEY);
+  lastRaw = raw;
+  const dropped = new Set<string>();
+  for (const [session, annotations] of parseRecord(raw, dropped))
     drafts.set(session, { annotations: withinDraftCap(annotations) });
+  for (const id of dropped) unheld.add(id);
   // Every pane of the app shares the record: another pane's save of a chat this pane did not change
   // shows here too.
   globalThis.addEventListener?.("storage", heardStorage);
   globalThis.addEventListener?.("pagehide", flushAnnotationDrafts);
 }
 
+/** What makes two annotation lists the same to a viewer of the chat: their words, ids, and which crop and
+ *  files they carry (by id and size), never the bytes compared. */
+function sameAnnotations(a: readonly ResponseAnnotation[], b: readonly ResponseAnnotation[]): boolean {
+  if (a.length !== b.length) return false;
+  const key = (item: ResponseAnnotation) =>
+    JSON.stringify({
+      ...item,
+      image: item.image ? item.image.data.length : undefined,
+      attachments: item.attachments?.map((file) => [file.id, attachmentChars(file)]),
+    });
+  return a.every((item, index) => item === b[index] || key(item) === key(b[index]!));
+}
+
 /** Another pane wrote the record. */
 function heardStorage(event: StorageEvent) {
   if (event.key !== STORAGE_KEY) return;
+  if (event.newValue === lastRaw) return;
+  lastRaw = event.newValue;
   const dropped = new Set<string>();
   const stored = parseRecord(event.newValue, dropped);
   for (const session of new Set([...drafts.keys(), ...stored.keys()])) {
@@ -212,8 +241,15 @@ function heardStorage(event: StorageEvent) {
     const held = new Map((draft?.annotations ?? []).map((item) => [item.id, item]));
     const annotations = withinDraftCap(
       (stored.get(session) ?? []).map((item) => {
-        const live = dropped.has(item.id) ? held.get(item.id) : undefined;
-        if (!live || (!live.image && !live.attachments)) return item;
+        if (!dropped.has(item.id)) {
+          unheld.delete(item.id);
+          return item;
+        }
+        const live = held.get(item.id);
+        if (!live || !holdsBytes(live)) {
+          unheld.add(item.id);
+          return item;
+        }
         return {
           ...item,
           ...(live.image ? { image: live.image } : {}),
@@ -221,7 +257,7 @@ function heardStorage(event: StorageEvent) {
         };
       }),
     );
-    if (JSON.stringify(draft?.annotations ?? []) === JSON.stringify(annotations)) continue;
+    if (sameAnnotations(draft?.annotations ?? [], annotations)) continue;
     drafts.set(session, { ...draft, annotations, editing: annotations.length ? draft?.editing : undefined });
     emit(session);
   }
@@ -235,50 +271,106 @@ export function resetAnnotationStore() {
   globalThis.removeEventListener?.("pagehide", flushAnnotationDrafts);
   drafts.clear();
   dirty.clear();
+  unheld.clear();
+  reading.clear();
+  lastRaw = undefined;
   loaded = false;
 }
 
+/** The characters an annotation's crop and files take in the record (field names counted loosely). */
+function bytesOf(item: ResponseAnnotation): number {
+  return (
+    (item.image?.data.length ?? 0) +
+    (item.attachments ?? []).reduce((sum, file) => sum + attachmentChars(file) + 200, 0)
+  );
+}
+
+// One annotation's JSON, made once per object (a save of a chat re-writes the ones it did not change as they were).
+const wordsJson = new WeakMap<object, string>();
+const fullJson = new WeakMap<object, string>();
+function jsonOf(item: ResponseAnnotation, bytes: boolean, marked: boolean): string {
+  const cache = bytes ? fullJson : wordsJson;
+  let text = marked ? undefined : cache.get(item);
+  if (text === undefined) {
+    const { image, attachments, ...words } = item;
+    const body = bytes ? item : words;
+    text = JSON.stringify(marked ? { ...body, [BYTES_DROPPED]: true } : body);
+    if (!marked) cache.set(item, text);
+  }
+  return text;
+}
+
 /** Writes the chats this pane changed into the shared record, leaving every other chat's as stored
- *  (at once: a page hiding, a test). */
+ *  (at once: a page hiding, a test). The record stays within STORAGE_BUDGET_CHARS: past it the largest
+ *  crops and files (of any chat) go out first, their annotations written with the mark and their words,
+ *  the holding pane keeping the bytes in memory. */
 export function flushAnnotationDrafts() {
   if (saveTimer !== undefined) clearTimeout(saveTimer);
   saveTimer = undefined;
   if (!dirty.size) return;
   try {
     const store = storage();
-    // What the record already marks as stored without bytes stays marked: a save of this pane's chats
-    // must not clear the mark a full storage's words-only write put on another chat (its holding pane
-    // would then take the missing files as removed).
+    // The record's marks stay: a save of this pane's chats must not clear the mark another pane's words-only
+    // write put on a chat (its holding pane would take the missing files as removed). Of this pane's own
+    // chats the mark stays only on a comment whose bytes this pane does not hold.
     const marked = new Set<string>();
     const record = parseRecord(store?.getItem(STORAGE_KEY), marked);
     for (const session of dirty) {
       const annotations = drafts.get(session)?.annotations ?? [];
-      for (const item of annotations) marked.delete(item.id);
+      for (const item of annotations) {
+        marked.delete(item.id);
+        if (!holdsBytes(item) && unheld.has(item.id)) marked.add(item.id);
+      }
       if (annotations.length) record.set(session, [...annotations]);
       else record.delete(session);
     }
     dirty.clear();
-    if (!record.size) store?.removeItem(STORAGE_KEY);
-    else {
-      const marks = (list: ResponseAnnotation[]) =>
-        list.map((item) => (marked.has(item.id) ? { ...item, [BYTES_DROPPED]: true } : item));
-      const full = JSON.stringify(Object.fromEntries([...record].map(([session, list]) => [session, marks(list)])));
-      try {
-        if (full.length > STORAGE_BUDGET_CHARS) throw new Error("over the storage budget");
-        store?.setItem(STORAGE_KEY, full);
-      } catch {
-        // Full with crops or files: the words survive a reload, the crops and files only live for this page.
-        const words = [...record].map(([session, list]) => [
-          session,
-          list.map(({ image, attachments, ...item }) =>
-            image || attachments?.length || marked.has(item.id) ? { ...item, [BYTES_DROPPED]: true } : item,
-          ),
-        ]);
-        store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(words)));
-      }
+    if (!record.size) {
+      store?.removeItem(STORAGE_KEY);
+      lastRaw = null;
+      return;
     }
+    const all = [...record.values()].flat();
+    let total = all.reduce((sum, item) => sum + jsonOf(item, false, false).length + 2, 2);
+    for (const item of all) total += bytesOf(item);
+    const dropped = new Set<string>();
+    if (total > STORAGE_BUDGET_CHARS)
+      for (const item of all.filter(holdsBytes).sort((one, two) => bytesOf(two) - bytesOf(one))) {
+        if (total <= STORAGE_BUDGET_CHARS) break;
+        dropped.add(item.id);
+        total -= bytesOf(item);
+      }
+    const build = (bytesOut: (item: ResponseAnnotation) => boolean) =>
+      "{" +
+      [...record]
+        .map(
+          ([session, list]) =>
+            JSON.stringify(session) +
+            ":[" +
+            list
+              .map((item) =>
+                jsonOf(
+                  item,
+                  !bytesOut(item) && holdsBytes(item),
+                  marked.has(item.id) || (bytesOut(item) && holdsBytes(item)),
+                ),
+              )
+              .join(",") +
+            "]",
+        )
+        .join(",") +
+      "}";
+    let text = build((item) => dropped.has(item.id));
+    try {
+      store?.setItem(STORAGE_KEY, text);
+    } catch {
+      // Full still (other pages' data share the quota): the words alone, the bytes only live for this page.
+      text = build(() => true);
+      store?.setItem(STORAGE_KEY, text);
+    }
+    lastRaw = text;
   } catch {
-    // Storage full or off: the draft still lives for this page.
+    // Storage full or off, even for the words: the draft still lives for this page.
   }
 }
 
@@ -382,23 +474,77 @@ export function addAnnotationAttachments(
   session: string,
   id: string,
   attachments: readonly ComposerAttachment[],
-): { added: number; refused: string[]; reasons: AttachmentRefusal[] } {
+): { added: number; refused: string[]; reasons: AttachmentRefusal[]; saved: boolean } {
   const draft = annotationDraft(session);
   const target = draft.annotations.find((item) => item.id === id);
   if (!target)
-    return { added: 0, refused: attachments.map((file) => file.name), reasons: attachments.map(() => "gone") };
+    return {
+      added: 0,
+      refused: attachments.map((file) => file.name),
+      reasons: attachments.map(() => "gone"),
+      saved: true,
+    };
   const others = draft.annotations.reduce(
     (sum, item) =>
       item.id === id ? sum : sum + (item.attachments ?? []).reduce((total, file) => total + attachmentChars(file), 0),
     0,
   );
   const { kept, refused, reasons } = fittingAttachments(target.attachments ?? [], attachments, others);
-  if (!kept.length) return { added: 0, refused, reasons };
+  if (!kept.length) return { added: 0, refused, reasons, saved: true };
   const annotations = draft.annotations.map((item) =>
     item.id === id ? { ...item, attachments: [...(item.attachments ?? []), ...kept] } : item,
   );
   write(session, { ...draft, annotations }, true);
-  return { added: kept.length, refused, reasons };
+  unheld.delete(id);
+  // Whether the files will be in the record after a reload (past the storage budget the largest go out).
+  const stored = [...drafts.values()].reduce(
+    (sum, one) => sum + one.annotations.reduce((total, item) => total + bytesOf(item) + 400, 0),
+    0,
+  );
+  return { added: kept.length, refused, reasons, saved: stored <= STORAGE_BUDGET_CHARS };
+}
+
+/** Files being read for a chat's annotations (not on a comment yet), by chat. */
+const reading = new Map<string, { count: number; waiters: Array<() => void> }>();
+
+/** Marks a read of files for an annotation of `session` begun; the returned function marks it ended. The
+ *  composer's send waits for them (`annotationReadsSettled`): a send in between would go without the
+ *  files, and they would then land on an annotation already gone. */
+export function beginAnnotationRead(session: string): () => void {
+  const entry = reading.get(session) ?? { count: 0, waiters: [] };
+  entry.count++;
+  reading.set(session, entry);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    entry.count--;
+    if (entry.count > 0) return;
+    reading.delete(session);
+    for (const wake of entry.waiters.splice(0)) wake();
+  };
+}
+
+/** How many reads of this chat's annotation files are under way. */
+export function annotationFilesReading(session: string | undefined): number {
+  return session ? (reading.get(session)?.count ?? 0) : 0;
+}
+
+/** Resolves once no read of this chat's annotation files is under way. */
+export function annotationReadsSettled(session: string): Promise<void> {
+  const entry = reading.get(session);
+  if (!entry || entry.count === 0) return Promise.resolve();
+  return new Promise((resolve) => entry.waiters.push(resolve));
+}
+
+/** The most characters of files and crops one message carries: acpmux's 31 MiB bound less room for the words. */
+export const MAX_MESSAGE_FILE_CHARS = 30 * 1024 * 1024;
+
+/** Whether `files` (a message's attachments: the composer's and the annotations') are too large for one message. */
+export function filesTooLargeForMessage(
+  files: readonly Partial<Pick<AnnotationAttachment, "data" | "text">>[],
+): boolean {
+  return files.reduce((sum, file) => sum + attachmentChars(file), 0) > MAX_MESSAGE_FILE_CHARS;
 }
 
 /** Takes file `attachmentId` off annotation `id`'s comment. */
@@ -412,7 +558,10 @@ export function removeAnnotationAttachment(session: string, id: string, attachme
     const left = item.attachments.filter((file) => file.id !== attachmentId);
     return left.length ? { ...rest, attachments: left } : rest;
   });
-  if (changed) write(session, { ...draft, annotations }, true);
+  if (changed) {
+    unheld.delete(id);
+    write(session, { ...draft, annotations }, true);
+  }
 }
 
 /** Drops the annotations `ids` names (the ones a send took), or all of them; closes the editor. */
