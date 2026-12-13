@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49169843867",
+  "recorded_at": "2026-12-13T22:17:58Z",
+  "reason": "cmux-tui 5fa36024873f changes the image's cmux-tui (pinned 4d7ad802e1ad)",
+  "dry_run": false,
+  "cmux_tui": "5fa36024873f244941ca58066ff5be9361933bdc",
+  "fixes": [
+    {
+      "sha": "9b950f10e6db499c9d8da5fbede8e883a18b26f1",
+      "mergedAt": "2026-12-13T13:36:03-08:00",
+      "subject": "fix: middle-click and Cmd-click open expected browser surfaces in new tabs (#80302)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T22:17:58Z",
+    "snapshot_id": "sh-fe240c0aba0a4b199773ec399a2675e0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49169843867): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "764dcf49e48d5673fd360be468217647565f2d3d",
+    "image": "cloud-native-auto-5fa36024-49169843867-1",
+    "revision": "ci-49169843867-1",
+    "at": "2026-12-13T22:17:58Z"
+  },
+  "rolled_back": false
+}
