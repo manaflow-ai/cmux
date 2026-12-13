@@ -251,7 +251,9 @@ jobs:
       !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' &&
       (needs.compile.outputs.result == 'success' || needs.compile.outputs.result == 'failure')
     runs-on: cmux-need-secret-nightly # owned one-job Linux runner for the GitHub App key
-    timeout-minutes: 30
+    # 70 min: a verdict write refused by an exhausted hourly bucket waits for its reset (up to 60 min) inside the job's
+    # deadline (JOB_END_EPOCH, set below; nightly_golden.wait_budget) instead of giving up (run 49120685533).
+    timeout-minutes: 70
     permissions:
       contents: write # refs/golden/compile
       statuses: write # nightly-golden/compile
@@ -337,6 +339,8 @@ jobs:
           GH_APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
         run: bash scripts/ci/gh_app_token.sh --install
+      - name: Set this job's deadline for rate-limit waits
+        run: bash scripts/ci/job_deadline.sh --set 70
       - name: Record the verdict and alert on a failure
         env:
           DIAGNOSTIC: ${{ needs.compile.outputs.diagnostic }}
