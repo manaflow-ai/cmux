@@ -3178,9 +3178,6 @@
         "Start the language packs beside the download publish": {
           "nightly_only": "starts publishing the language packs to R2 (publish-language-packs.sh; language-packs.py is tested by tests/test_cmux_next_language_packs.py)"
         },
-        "Pack the one-job build source for the shelf": {
-          "nightly_only": "packs the one-job nightly build source for the shelf; pull requests do not publish the nightly source shelf"
-        },
         "Finish the bundle size budget before the stray-process check": {
           "nightly_only": "waits for the size budget started over the nightly's built app bundle; continue-on-error, and a pull request builds no Release bundle"
         }
