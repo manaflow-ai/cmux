@@ -615,6 +615,8 @@ pub(super) struct GlobalArgs {
     pub machine: Option<String>,
     /// The cmux app's control socket, for the scopes the app owns.
     pub app_socket: Option<PathBuf>,
+    /// A GUI chat's daemon socket, read from its selected app and pinned for this call.
+    pub paired_daemon_socket: Option<PathBuf>,
     /// `--idempotency-key`: the key a failed mutation printed, reused so a
     /// retry cannot apply the change twice.
     pub idempotency_key: Option<String>,
