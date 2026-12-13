@@ -40,7 +40,7 @@ is on the base (its read answers 404) the gate passes with a note. Each poll is 
 the head's combined status and one of the dispatched run (a dispatch whose answer names no workflow_run_id
 refuses).
 The list is read from local git when gh-merge-green names its cmux checkout (--repo-dir): a fetch of the base
-into refs/gh-merge-green/check-paths/BRANCH, then git show. gh-quota refuses source reads through the API, and on
+into refs/gh-merge-green/check-paths/PID/BRANCH, then git show, then the ref is deleted. gh-quota refuses source reads through the API, and on
 2026-12-13 that read refused #82136 twice as "not green". Without a checkout, or when its fetch fails, it falls
 back to the contents API. A list neither can read is "couldn't read" (exit 4), never a failed check.
 
@@ -53,6 +53,7 @@ import argparse
 import fnmatch
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -162,7 +163,9 @@ class Api:
         """(True, the list or None when the base has none) from local git, or (False, why it could not)."""
         if not self.repo_dir:
             return False, "no local cmux checkout named"
-        ref = f"refs/gh-merge-green/check-paths/{branch}"
+        # Keyed by this run and deleted after the read: parallel runs share the checkout, and gh-merge-green
+        # leaves no ref under refs/gh-merge-green behind (its merged-head refs are keyed and pruned too).
+        ref = f"refs/gh-merge-green/check-paths/{os.getpid()}/{branch}"
         try:
             fetch = self._git("fetch", "--quiet", "--no-tags", self._remote(), f"+refs/heads/{branch}:{ref}")
             if fetch.returncode != 0:
@@ -172,6 +175,11 @@ class Api:
             show = self._git("show", f"{ref}:{CHECK_PATHS}")
         except (OSError, subprocess.TimeoutExpired) as error:
             return False, f"local git failed: {error}"
+        finally:
+            try:
+                self._git("update-ref", "-d", ref)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         if show.returncode != 0:
             return False, f"git show {CHECK_PATHS} failed: {show.stderr.strip()[:200]}"
         return True, show.stdout
