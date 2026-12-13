@@ -166,4 +166,5 @@ inset or offset until the finger lifts. The rows rest in the slot, never under t
 the end, at Mail's timing. Nothing draws behind
 the wheel at the start of a pull, at the threshold, while it turns, while it shrinks away, after a
 cancelled pull, or on a second pull. One held pull starts one refresh.
-`HomePullToRefreshUITests` checks the same on Home's Chiefs list.
+`WorkspacesPullToRefreshUITests` checks the same on a simulator. (`HomePullToRefreshUITests` did on
+Home's Chiefs list until that list became the Chief tab's conversation, 2026-12-06.)

@@ -5,7 +5,7 @@ import Foundation
 public struct MacWorkspaceGroup: Identifiable, Hashable, Sendable, Codable {
     public var id: String
     public var name: String
-    /// A palette name (`WorkspaceColor`) or `#RRGGBB`; nil for none.
+    /// A palette name (`WorkspaceColor`), `#RRGGBB` or `none` (`noColor`); nil for none.
     public var color: String?
     public var isCollapsed: Bool
     /// The group's place among the groups.
@@ -37,6 +37,12 @@ public struct MacWorkspaceGroup: Identifiable, Hashable, Sendable, Codable {
 
     /// The Mac's name for a group made without one (`SidebarGroup.named`).
     public static let newGroupName = "New Group"
+
+    /// The Mac's wire form of a group with no color (`GroupTint.none`, its No Color swatch).
+    public static let noColor = "none"
+
+    /// Whether the group shows a color (a palette name or `#RRGGBB`).
+    public var hasColor: Bool { color.map { !$0.isEmpty && $0 != Self.noColor } ?? false }
 
     /// The Mac's next group color (`GroupColor.automatic`): the first of its
     /// automatic order no group uses, never blue or grey; grey when all are used.
@@ -336,6 +342,8 @@ public protocol WorkspaceGroupBackend: AnyObject {
     func createGroup(named name: String, color: WorkspaceColor, on macID: String) async throws -> MacWorkspaceGroup
     /// Rename Group…, the group's color, Collapse / Expand Workspace Group.
     func updateGroup(_ group: MacWorkspaceGroup, on macID: String, name: String?, color: WorkspaceColor?, collapsed: Bool?) async throws
+    /// The group takes no color (`MacWorkspaceGroup.noColor`), as the Mac's No Color swatch.
+    func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws
     /// Ungroup Workspaces / Delete Group: the group goes, its workspaces stay.
     func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws
 }
@@ -398,6 +406,25 @@ extension WorkspaceCreator {
         guard group.color != color.rawValue else { return }
         updateGroup(group, on: macID, failure: "Couldn't change the color of \(group.displayName)", { $0.color = color.rawValue }) { grouper in
             try await grouper.updateGroup(group, on: macID, name: nil, color: color, collapsed: nil)
+        }
+    }
+
+    /// The groups of `macID`'s workspaces that show a color, each once, for Remove All Workspace Colors.
+    func coloredGroups(on macID: String) -> [MacWorkspaceGroup] {
+        guard grouper != nil else { return [] }
+        var seen: Set<String> = []
+        return store.workspaces.compactMap { ws in
+            guard ws.macID == macID, let group = ws.group, group.hasColor, canArrange(ws), seen.insert(group.id).inserted else { return nil }
+            return group
+        }
+    }
+
+    /// The group takes no color (`none`), as the Mac's No Color swatch: every member shows it at once.
+    func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) {
+        guard group.hasColor else { return }
+        updateGroup(group, on: macID, failure: "Couldn't remove the color of \(group.displayName)",
+                    { $0.color = MacWorkspaceGroup.noColor }) { grouper in
+            try await grouper.clearGroupColor(group, on: macID)
         }
     }
 
@@ -544,6 +571,7 @@ extension MockWorkspaceCreationBackend: WorkspaceGroupBackend {
         MacWorkspaceGroup(id: "mock-\(UUID().uuidString)", name: name, color: color.rawValue)
     }
     public func updateGroup(_ group: MacWorkspaceGroup, on macID: String, name: String?, color: WorkspaceColor?, collapsed: Bool?) async throws {}
+    public func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws {}
     public func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws {}
 }
 #endif

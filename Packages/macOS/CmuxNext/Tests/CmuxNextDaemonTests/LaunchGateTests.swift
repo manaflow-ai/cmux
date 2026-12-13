@@ -34,6 +34,21 @@ struct LaunchGateTests {
         _ = rename(staged.path, exe.path)
     }
 
+    @Test func executableIdentityFollowsSymlinksAndHandlesMissingFiles() throws {
+        let (dir, exe) = try Self.tempExecutable("build")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let link = dir.appendingPathComponent("acpmux")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: exe)
+        let direct = try #require(LaunchGate.identity(of: exe))
+        let linked = try #require(LaunchGate.identity(of: link))
+        #expect(NSDictionary(dictionary: direct).isEqual(to: linked))
+        try Self.install("next build", at: exe)
+        let replaced = try #require(LaunchGate.identity(of: link))
+        #expect(!NSDictionary(dictionary: direct).isEqual(to: replaced))
+        try FileManager.default.removeItem(at: exe)
+        #expect(LaunchGate.identity(of: link) == nil)
+    }
+
     @Test func aFailedLaunchWaitsItsBackoffHoweverOftenItIsAsked() async throws {
         let (dir, exe) = try Self.tempExecutable("build")
         defer { try? FileManager.default.removeItem(at: dir) }

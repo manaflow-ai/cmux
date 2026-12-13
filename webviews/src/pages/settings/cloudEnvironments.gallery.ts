@@ -58,6 +58,12 @@ export default settingsPageEntry({
       environments: [sampleTeam, sampleDefault],
       note: "Projects & Setup, signed in: the Default first and open, with its setup script, variables, a network secret and network access on one page.",
     },
+    "projects-setup-linked": {
+      section: "projects",
+      focus: "env_gallery_team",
+      environments: [sampleTeam, sampleDefault],
+      note: "Opened from the composer's Cloud options > Environment variables > Open Projects & Setup (`projects/<environment id>`): the chat's environment is the one open, not the Default.",
+    },
     "projects-setup-signed-out": {
       section: "projects",
       accounts: signedOut,

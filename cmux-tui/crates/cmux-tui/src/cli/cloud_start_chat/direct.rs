@@ -646,24 +646,6 @@ impl cmux_cloud_wire::Op for CreateWhole {
     type Error = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::Error;
 }
 
-/// cloud.machine.place read whole: create's params and answer, with the server choosing the machine
-/// (cmux-platform ChatPlacement.ts). [`CreateWhole`] is its fallback on an API without it.
-struct PlaceWhole;
-
-impl cmux_cloud_wire::Op for PlaceWhole {
-    const NAME: &'static str = cmux_cloud_start_core::create_flow::PLACE_OP;
-    const CLASS: cmux_cloud_wire::WireClass = <CreateWhole as cmux_cloud_wire::Op>::CLASS;
-    const IDEMPOTENCY: cmux_cloud_wire::WireIdempotency =
-        <CreateWhole as cmux_cloud_wire::Op>::IDEMPOTENCY;
-    const OWNER: &'static str = <CreateWhole as cmux_cloud_wire::Op>::OWNER;
-    const RISK: &'static str = <CreateWhole as cmux_cloud_wire::Op>::RISK;
-    const PRINCIPALS: &'static [cmux_cloud_wire::WirePrincipal] =
-        <CreateWhole as cmux_cloud_wire::Op>::PRINCIPALS;
-    type Params = DirectCreateParams;
-    type Result = Value;
-    type Error = <CreateWhole as cmux_cloud_wire::Op>::Error;
-}
-
 /// The generated catalog predates the provider extension. Keep the wire shape local until the
 /// catalog is regenerated; serde preserves the backend's optional field without changing the
 /// shared generated protocol types.
@@ -811,19 +793,7 @@ impl Cloud for Api {
             },
             provider: provider.map(str::to_owned),
         };
-        let whole = match self.call::<PlaceWhole>(params.clone(), Some(key)) {
-            Err(refused)
-                if create_flow::fallback_op(
-                    create_flow::PLACE_OP,
-                    refused.get("code").and_then(Value::as_str).unwrap_or_default(),
-                    refused.get("message").and_then(Value::as_str).unwrap_or_default(),
-                )
-                .is_some() =>
-            {
-                self.call::<CreateWhole>(params, Some(&create_flow::fallback_key(key)))?
-            }
-            answer => answer?,
-        };
+        let whole = self.call::<CreateWhole>(params, Some(key))?;
         self.last_create = Some(spare_origin(&whole));
         let machine = whole.get("machine").cloned().unwrap_or(Value::Null);
         serde_json::from_value::<cmux_cloud_wire::CloudMachine>(machine).map(row_of).map_err(|e| {

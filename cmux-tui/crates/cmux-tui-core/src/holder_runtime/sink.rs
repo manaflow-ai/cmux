@@ -51,6 +51,9 @@ struct SinkState {
     shell_gone: bool,
     /// The daemon is shutting down and leaves the terminal running.
     detached: bool,
+    /// The shell state the newest holder prologue started with, until the reader takes it
+    /// ([`HolderSink::take_handed_shell_state`]).
+    handed_shell_state: Option<crate::terminal_activity::ShellActivitySnapshot>,
     /// Offsets where a holder died inside a PTY read that started there:
     /// the bytes it took are lost, and the output from each on does not
     /// follow the output before ([`HolderSink::cut_at`]). Only offsets the
@@ -316,6 +319,15 @@ impl HolderSink {
 
     /// Bytes the parser reads before the holder's (an archived terminal's
     /// replay); they take no holder offset.
+    /// The shell state a holder prologue handed on, once: the reader applies it to the
+    /// terminal's metadata unless the shell's own marks came first
+    /// (`TerminalMetadata::restore_handed_shell_state`).
+    pub(crate) fn take_handed_shell_state(
+        &self,
+    ) -> Option<crate::terminal_activity::ShellActivitySnapshot> {
+        self.state.lock().recover_poison().handed_shell_state.take()
+    }
+
     pub(crate) fn prepend(&self, seed: &[u8]) {
         if seed.is_empty() {
             return;
@@ -611,7 +623,16 @@ impl TerminalSink for HolderSink {
     }
 
     fn prologue(&self, base: u64, bytes: &[u8]) {
+        // The shell state the daemon that wrote the prologue put first: this holder frame is
+        // the only place it is read from, never the shell's output.
+        let (handed, bytes) = crate::terminal_activity::ShellActivitySnapshot::take_from_prologue(
+            bytes,
+            crate::workspace_registry::unix_epoch_ms().ok(),
+        );
         let mut state = self.state.lock().recover_poison();
+        if handed.is_some() {
+            state.handed_shell_state = handed;
+        }
         state.push_unnumbered(bytes);
         if base < state.received {
             // A snapshot older than the holder's ring: the output between

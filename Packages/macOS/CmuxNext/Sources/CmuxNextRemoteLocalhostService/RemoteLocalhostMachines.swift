@@ -17,8 +17,12 @@ public protocol RemoteLocalhostMachines: AnyObject {
     /// The badge name of Cloud machine `machineID`, matched without case (Open Desktop's URL
     /// carries the id lowercased); nil for an unknown machine.
     func cloudMachineBadge(machine machineID: String) -> String?
+    /// Whether `machineID` is an SSH host (`cmux ssh`): its browser tabs browse through it by default, and its egress
+    /// switch draws a computer, not a cloud (cmux#76980).
+    func isSSHMachine(_ machineID: String) -> Bool
 }
 
 extension RemoteLocalhostMachines {
     public func cloudMachineBadge(machine machineID: String) -> String? { machineBadge(machineID) }
+    public func isSSHMachine(_ machineID: String) -> Bool { false }
 }

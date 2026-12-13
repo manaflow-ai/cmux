@@ -28,8 +28,13 @@ extension ConversationViewController: ConversationAudioHost {
     }
 
     func sendRecordedAudio(data: Data, info: ConversationAudioInfo) -> Bool {
+        // No room for it: the review stays up with the recording, and the host says why.
+        if let refusal = store.sendRefusal(mediaBytes: data.count) {
+            onSendRefused?(refusal)
+            return false
+        }
         // A reply stays in its open thread, as a typed one does.
-        store.sendAudio(data: data, info: info, replyToID: replyTarget?.id) != nil
+        return store.sendAudio(data: data, info: info, replyToID: replyTarget?.id) != nil
     }
 
     func canSendRecordedAudio() -> Bool {

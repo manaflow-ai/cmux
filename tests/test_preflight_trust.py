@@ -65,6 +65,7 @@ class PreflightTrustTests(unittest.TestCase):
             "scripts/merge-baseline.py",
             "scripts/merge-daemon-capabilities.py",
             "scripts/merge-insertions.py",
+            "scripts/merge-workflow-overlay-if.py",
             "scripts/merge-cargo-lock.py",
             "scripts/ci/merge_main_resolver.py",
             "scripts/ci/validate_test_execution_registry.py",
@@ -89,7 +90,7 @@ class PreflightTrustTests(unittest.TestCase):
         self.git("push", "--quiet", "--no-verify", "origin", "main")
         self.git("fetch", "--quiet", "origin")
         subprocess.run(["bash", "scripts/install-git-hooks.sh"], cwd=self.repo,
-                       env=self.env, check=True, capture_output=True)
+                       env=self.env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
 
     def test_hook_installation_has_no_candidate_code_runner(self):
         """The installed hook set must never execute code from a pushed tree.

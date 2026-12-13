@@ -23480,7 +23480,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ready. Your devices can connect."
+            "value": "Enable to allow other devices to connect to this Mac."
           }
         },
         "es": {
@@ -23742,7 +23742,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "None of your other devices share Mac Screen. On the Mac you want to see, turn on Allow Mac Screen on this Mac."
+            "value": "Turn on Allow Mac Screen on another Mac to connect to it here."
           }
         },
         "es": {
@@ -41558,7 +41558,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow Screen Recording so your devices can see this Mac."
+            "value": "Allow Screen Recording so other devices can connect to this Mac."
           }
         },
         "es": {
@@ -54010,7 +54010,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your devices can’t see or control this Mac."
+            "value": "Enable to allow other devices to connect to this Mac."
           }
         },
         "es": {
@@ -54141,7 +54141,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your devices on this account can connect."
+            "value": "Enable to allow other devices to connect to this Mac."
           }
         },
         "es": {

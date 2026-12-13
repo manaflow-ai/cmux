@@ -31,10 +31,10 @@ How to cut and promote one: cmux-next-ios/verify/public-beta.md.
         the highest version first: a lower one would sit under it). Within one version, each RC is above every RC
         already there. Build number <yyyymmddHHMMSS>.<rc> (one second past the newest build if the clock is
         behind it): monotonic, and the RC shows in TestFlight. Writes marketing=, build_number= and
-        previous_ref= (the commit the newest processed build's note names, the default note's base).
+        previous_ref= (the newest processed build's source receipt, the default note's base).
     ios_beta_testflight.py notes --sha SHA --version X.Y.Z --rc N [--base SHA] [--text-file F] --out FILE
-        (GH_TOKEN, no secret) The en-US What to Test: a first line naming the RC and its commit, then the person's
-        text, or by default the Changelog lines of the pull requests since the last cmux β build (the INTERNAL
+        (GH_TOKEN, no secret) The en-US What to Test: the person's text, or by default the Changelog lines of
+        the pull requests since the last cmux β build (the INTERNAL
         builder's note rules, scripts/ci/ios_internal_notes.py).
     ios_beta_testflight.py distribute --build-number N --notes FILE --team-group NAME
         (App Store Connect key) After the upload processed: export compliance, What to Test (en-US, set and read
@@ -45,7 +45,7 @@ How to cut and promote one: cmux-next-ios/verify/public-beta.md.
         (App Store Connect key) Refuses, changing nothing, unless build N is processed (VALID) and already in the
         team's group with the team able to install it, and the app's Beta App Review setup (test information and
         review contact) is filled in. Then: the build in the external public-link group, its
-        What to Test replaced by F's text when given (the first line naming the RC and commit kept), and the build
+        What to Test replaced by F's text when given (legacy release metadata removed), and the build
         submitted for Beta App Review; Apple releases it to the group's public link once approved. Never archives,
         signs or uploads.
 
@@ -83,6 +83,7 @@ def _load(name: str):
 
 tf = _load("ios_cmux_testflight")  # the App Store Connect client and the processing wait
 notes_lib = _load("ios_internal_notes")  # the What to Test rules
+job_deadline = _load("job_deadline")  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's end
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "feat-cmux-next"
@@ -160,7 +161,9 @@ def _summary(line: str) -> None:
 # the run's GITHUB_TOKEN (GH_FALLBACK_TOKEN), whose one quota every workflow shares and CI spends in busy hours (run
 # 47609659356's guard: 0 of 5000 left for 17 minutes, HTTP 403). A token refused for its quota, or the App's
 # refused at all, hands the read to the next token; when every token's quota is spent, the read waits for the
-# soonest reset, up to API_WAIT_S, and is never taken for a refusal.
+# soonest reset, up to API_WAIT_S, and is never taken for a refusal. A wait that would outlast the job (JOB_END_EPOCH,
+# scripts/ci/job_deadline.py) is not started: the step fails at once, naming the reset, instead of the runner
+# cancelling it mid-sleep with no verdict (tests/test_ratelimit_waits_honor_deadline.py).
 RATE_LIMITED = re.compile(r"rate limit|secondary limit|abuse detection|HTTP 429", re.I)
 API_WAIT_S = 30 * 60
 API_WAIT_STEP_S = 60
@@ -222,7 +225,7 @@ def gh_api(path: str, runner=subprocess.run, sleep=time.sleep, clock=time.monoto
         wait = max(1.0, min(min(waits), left))
         print(f"::warning::GitHub's API limit is spent for this run's tokens; waiting {int(wait)} s "
               f"(up to {int(left)} s more) to read {name}", flush=True)
-        sleep(wait)
+        job_deadline.sleep(wait, f"gh api {name}", sleep=sleep)
 
 
 def check_people(logins: list[str], role_of) -> list[str]:
@@ -374,6 +377,33 @@ def plan(version: str, rc: int, store_versions: list[str], trains: dict[str, lis
     return f"{stamp}.{rc}", why
 
 
+def newest_beta_ref(asc_json: dict, api=gh_api) -> str | None:
+    """Source of the exact newest processed build, kept outside tester-facing notes.
+
+    Older uploads recorded it in the note. New uploads record the resolved source in their archive job's name,
+    which outlives Actions artifacts. The run's head_sha is the signer, not the app it built.
+    """
+    legacy = notes_lib.newest_build_ref(asc_json)
+    if legacy:
+        return legacy
+    builds = asc_json.get("data") or []
+    number = builds[0].get("attributes", {}).get("version", "") if builds else ""
+    if not LANE_BUILD.fullmatch(number):
+        return None
+    runs = api(f"repos/{REPO}/actions/workflows/ios-beta-testflight.yml/runs"
+               "?event=workflow_dispatch&branch=rc%2Fcnx-ios-builder&per_page=20") or {}
+    pattern = re.compile(r"Archive Beta configuration \(unsigned, no secrets\) \| source "
+                         + re.escape(number) + r" ([0-9a-f]{40})")
+    for run in runs.get("workflow_runs", []):
+        jobs = api(f"repos/{REPO}/actions/runs/{run['id']}/jobs?filter=all&per_page=100") or {}
+        for job in jobs.get("jobs", []):
+            match = pattern.fullmatch(job.get("name", ""))
+            if match:
+                return match.group(1)
+    # This is only the automatic notes baseline. A maintainer can still give --base for older builds.
+    return None
+
+
 def cmd_stamp(version: str, rc: str, app_id: str, asc=None, now: dt.datetime | None = None, newest=None) -> int:
     try:
         number_rc, _ = parse_rc(rc), parse_version(version)
@@ -402,7 +432,7 @@ def cmd_stamp(version: str, rc: str, app_id: str, asc=None, now: dt.datetime | N
         fail(str(error))
     previous = ""
     try:
-        previous = (newest or (lambda: notes_lib.newest_build_ref(notes_lib.asc_newest_build(app_id, asc.token))))() or ""
+        previous = (newest or (lambda: newest_beta_ref(notes_lib.asc_newest_build(app_id, asc.token))))() or ""
     except Exception as error:  # noqa: BLE001 - the note's base only; the note then lists recent changes
         print(f"::warning::could not read the newest cmux β build's commit ({type(error).__name__})")
     _output(marketing=version, build_number=number, previous_ref=previous)
@@ -413,12 +443,6 @@ def cmd_stamp(version: str, rc: str, app_id: str, asc=None, now: dt.datetime | N
 
 
 # ---- notes ----
-
-def lead(version: str, rc: int, sha: str) -> str:
-    """The note's first line. "feat-cmux-next <12 hex>" is how the next RC finds this one's commit
-    (ios_internal_notes.RECORDED_SHA)."""
-    return f"{APP_NAME} {version} RC {rc}, {BRANCH} {sha[:12]}."
-
 
 def changes(sha: str, base: str | None, commits: list[dict], prs: dict) -> tuple[str | None, dict[str, list[str]]]:
     """(intro, grouped lines) for the default note: ios_internal_notes' rules (a PR's Changelog lines, else its
@@ -448,19 +472,18 @@ def changes(sha: str, base: str | None, commits: list[dict], prs: dict) -> tuple
         groups = notes_lib._first_n(groups, notes_lib.UNKNOWN_BASE_LINES)
         return ("The first cmux β build. Recent changes:" if groups else "The first cmux β build."), groups
     if groups:
-        return f"Changes since the last cmux β build ({base[:12]}):", groups
-    return f"No app changes since the last cmux β build ({base[:12]}).", groups
+        return "Changes since the last cmux β build:", groups
+    return "No app changes since the last cmux β build.", groups
 
 
 def compose(version: str, rc: int, sha: str, text: str | None, intro: str | None = None,
             groups: dict[str, list[str]] | None = None) -> str:
-    first = lead(version, rc, sha)
     if text and text.strip():
-        note = f"{first}\n\n{text.strip()}"
+        note = text.strip()
         while notes_lib.ui_len(note) > NOTE_LIMIT:
             note = note[:-1]
         return note
-    return notes_lib.format_note(first, intro, groups or {}, NOTE_LIMIT)
+    return notes_lib.format_note(intro or "Thank you for testing cmux β.", None, groups or {}, NOTE_LIMIT)
 
 
 def cmd_notes(sha: str, version: str, rc: str, base: str | None, text: str | None, repo: str, out: Path) -> int:
@@ -610,11 +633,12 @@ def in_group(asc, group: dict, build_id: str, internal_state: str | None) -> boo
     return group["attributes"].get("hasAccessToAllBuilds") is True and internal_state in tf.TESTABLE
 
 
-def promoted_note(current: str, text: str) -> str:
-    """TEXT as the build's What to Test, under the current note's first line when it names the RC's commit (the
-    next RC's note starts from that commit, ios_internal_notes.RECORDED_SHA)."""
-    first = (current or "").strip().split("\n", 1)[0]
-    note = f"{first}\n\n{text.strip()}" if notes_lib.recorded_sha(first) else text.strip()
+def promoted_note(current: str, text: str | None) -> str:
+    """Use replacement copy, or remove the old generator's metadata from an existing note."""
+    note = (text if text and text.strip() else current or "").strip()
+    note = re.sub(r"^cmux β \d+\.\d+\.\d+ RC \d+, feat-cmux-next [0-9a-f]{7,40}\.\s*", "", note)
+    note = re.sub(r"^(Changes since|No app changes since) the last cmux β build \([0-9a-f]{7,40}\)([:.])",
+                  r"\1 the last cmux β build\2", note)
     while notes_lib.ui_len(note) > NOTE_LIMIT:
         note = note[:-1]
     return note
@@ -686,7 +710,7 @@ def cmd_promote(app_id: str, number: str, text: str | None, team_group: str, pub
         found = asc.get(f"/v1/builds/{build['id']}/betaBuildLocalizations", **{
             "limit": "50", "fields[betaBuildLocalizations]": "locale,whatsNew"})["data"]
         current = next((l["attributes"].get("whatsNew") or "" for l in found if l["attributes"].get("locale") == "en-US"), "")
-    note = promoted_note(current, text) if text and text.strip() else current
+    note = promoted_note(current, text)
     problems = promote_problems(build, number, detail, team_has_it, note, team_group) + review_setup_problems(asc, app_id)
     if problems:
         return _refuse(problems, "Nothing was changed.")

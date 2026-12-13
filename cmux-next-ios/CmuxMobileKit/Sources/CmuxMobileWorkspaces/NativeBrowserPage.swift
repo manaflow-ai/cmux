@@ -85,7 +85,7 @@ struct NativeBrowserPage: View {
     /// The alert's message: the site, what comes over and for how long, and that the remembered
     /// answers cover the whole Mac (Aziz, 2026-12-04: per machine).
     static func signInMessage(site: String) -> String {
-        String(localized: "\(site) opens signed in with that Mac's cookies and site data for it, kept on this iPhone up to 24 hours. Always Allow and Don't Allow apply to every page from that Mac.")
+        String(localized: "\(site) opens signed in with that Mac's cookies and site data for it, kept on this iPhone until they expire, as on the Mac. Always Allow and Don't Allow apply to every page from that Mac.")
     }
 
     static func title(_ problem: BrowserTabModel.Problem, label: String, macName: String) -> String {

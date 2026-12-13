@@ -242,8 +242,11 @@ public final class TerminalModel {
     /// The page is on screen, settled and taking input (true), or not: off
     /// screen, behind another tab, zoomed out to the grid, mid-swipe.
     public func setPageShown(_ shown: Bool) {
+        pageShown = shown
         sizeClaimer.set(pageShown: shown)
     }
+    /// The page is on screen, settled and taking input (``setPageShown(_:)``).
+    @ObservationIgnored public private(set) var pageShown = false
 
     /// The app is in the foreground (false: background, locked).
     public func setAppActive(_ active: Bool) {
@@ -400,6 +403,8 @@ public final class TerminalModel {
                 putBackComposerText(held.text)
             }
             heldComposerSend = nil
+        case .inputSent:
+            composerNotice = TerminalConnectionState.noticeAfterInputSent(composerNotice)
         case .hostGrid, .hostGridOwner:
             break
         }

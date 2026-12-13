@@ -67,7 +67,11 @@ When local native execution is authorized:
 CMUX_TAG=<short-tag> scripts/cmux-debug-cli.sh workspace list
 ```
 
-Reload builds without launching; add `--launch` when live verification is needed.
+Reload builds without launching; add `--launch` when live verification is needed. A launched tagged
+build is live: each saved Swift file of a CmuxNext module patches into it in seconds, its windows
+and state kept, so edit and look instead of rebuilding
+([live code](../../docs/cmux-next/live-code.md#on-by-default-in-dev); `--no-live-code` opts out). Rebuild
+only for what cannot patch: a stored property, a new type or file, a resource.
 Never use bare `xcodebuild` or open an untagged `cmux DEV.app`: tags isolate bundle
 IDs, sockets and build output from other sessions. Do not use `/tmp/cmux-cli`,
 which follows the most recently reloaded app. See [tagged builds](references/tagged-builds.md).

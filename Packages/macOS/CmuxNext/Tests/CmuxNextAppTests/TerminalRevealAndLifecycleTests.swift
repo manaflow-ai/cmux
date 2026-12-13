@@ -151,7 +151,7 @@ struct TerminalRevealAndLifecycleTests {
         ]
         let surface = try #require(IOSurface(properties: props))
         var old: UInt32 = 0
-        IOSurfaceSetPurgeable(surface, IOSurface.purgeableEmpty, &old)
+        IOSurfaceSetPurgeable(unsafeBitCast(surface, to: IOSurfaceRef.self), IOSurface.purgeableEmpty, &old)
         #expect(surface.isPurged, "non-mutating probe must report purgeableEmpty as purged")
         #expect(surface.isPurged, "repeated probing must preserve purgeableEmpty state")
 

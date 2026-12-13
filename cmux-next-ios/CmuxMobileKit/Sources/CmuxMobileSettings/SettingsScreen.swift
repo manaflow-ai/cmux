@@ -26,7 +26,15 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let directory: (any SettingsDeviceDirectory)?
     /// The Macs' terminal sizing policies (nil in mock mode).
     let sizing: (any TerminalSizingService)?
-    @Binding var path: [SettingsRoute]
+    /// The stack's path. Not an `@Binding`: SwiftUI counted a binding into the shell model as
+    /// changed whenever the tab view above updated (every tab bar badge change), and ran this
+    /// whole list again each time, twice per update, while the person scrolled it. ``body`` reads
+    /// the path itself, so a change of the path still updates the stack.
+    private let pathAccess: PathAccess
+    private var path: [SettingsRoute] {
+        get { pathAccess.binding.wrappedValue }
+        nonmutating set { pathAccess.binding.wrappedValue = newValue }
+    }
     let scrollRequest: String?
     /// Starts a live Chief call (Settings → Chief Calls' Call Chief); nil where calls can't start.
     let callChief: (() -> Void)?
@@ -38,7 +46,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
     @Bindable private var macTheme = CmuxMobileMacTheme.shared
-    @State private var confirmsSignOut = false
     @State private var editingTeam: Team?
     /// One device list for the "Devices" count here and the Devices page.
     @State private var deviceList = SettingsDeviceList()
@@ -60,7 +67,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         self.auth = auth
         self.store = store
         self.settings = settings
-        _path = path
+        pathAccess = PathAccess(binding: path)
         self.inviteToTeam = inviteToTeam
         self.saveAppearance = saveAppearance
         self.leading = leading
@@ -68,7 +75,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
 
     public var body: some View {
         @Bindable var settings = settings
-        NavigationStack(path: $path) {
+        #if DEBUG
+        let _ = SettingsScrollProbe.noteBody()
+        #endif
+        let _ = path
+        NavigationStack(path: pathAccess.binding) {
             ScrollViewReader { proxy in
             List {
                 accountSection.id("top")
@@ -200,24 +211,26 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     NavigationLink(value: SettingsRoute.transport) {
                         SettingsLabel(verbatim: TransportPage.title, symbol: "antenna.radiowaves.left.and.right", value: transportValue)
                     }
+                    // Only in cmux INTERNAL, the team's own TestFlight build: one row to its own page.
+                    if InternalSettings.isAvailable { InternalSettingsRow() }
                 } header: {
                     Text("Advanced")
                 }
                 #if DEBUG
                 DeveloperSection(auth: auth, store: store, context: rowContext)
+                #else
+                // Granted accounts only (a verified manaflow.ai email): the Session Timeline's switch.
+                SessionTimelineDeveloperSection()
                 #endif
                 Section {
-                    LinkRow("Help", symbol: "questionmark.circle", url: "https://cmux.com/docs")
-                    // The Mac's Help links (menu bar and Help menu).
-                    LinkRow("Troubleshooting and Support", symbol: "lifepreserver", url: "https://cmux.com/support")
+                    // Help, Troubleshooting and Support, Send feedback, Diagnostics and Copy Logs: one nested page.
+                    NavigationLink(value: SettingsRoute.help) {
+                        SettingsLabel("Help", symbol: "questionmark.circle")
+                    }
+                    .accessibilityIdentifier("settings.help")
                     LinkRow("Join the cmux Discord", symbol: "bubble.left.and.bubble.right", url: "https://discord.gg/xsgFEVrWCZ")
                     LinkRow("Follow @cmux on X", symbol: "at", url: "https://x.com/cmux")
                     LinkRow("cmux on GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/manaflow-ai/cmux")
-                    // The new-issue page, not the Mac's prefilled bug report form: that form requires a macOS
-                    // version, a Mac chip and an install method, none of which an iPhone report has.
-                    LinkRow("Send feedback", symbol: "envelope", url: "https://github.com/manaflow-ai/cmux/issues/new")
-                        .accessibilityIdentifier("settings.sendFeedback")
-                    CopyLogsRow()
                     LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
                     LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
                     NavigationLink(value: SettingsRoute.acknowledgements) {
@@ -227,21 +240,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Text("About")
                 }
                 Section {
-                    Button(role: .destructive) {
-                        confirmsSignOut = true
-                    } label: {
-                        CmuxMobileGutterRow {
-                            SettingsIcon("rectangle.portrait.and.arrow.right").accessibilityHidden(true)
-                        } content: {
-                            Text("Sign out").font(theme.type.rowTitle)
-                        }
-                        .foregroundStyle(theme.colors.danger)
-                    }
-                    .accessibilityIdentifier("settings.logout")
-                    .confirmationDialog("Sign out of cmux?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
-                        Button("Sign out", role: .destructive) { Task { await auth.signOut() } }
-                        Button("Cancel", role: .cancel) {}
-                    }
+                    SignOutRow(auth: auth)
                 } footer: {
                     VersionFooter().id("bottom")
                 }
@@ -250,6 +249,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 guard let target else { return }
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
             }
+            #if DEBUG
+            .background { SettingsScrollProbe.Attach() }
+            #endif
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
@@ -356,6 +358,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
                                                        permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
+        case .help: HelpPage()
         case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: showsCalls ? callChief : nil)
         case .screenSharing:
             if let screenSharing { ScreenSharingPage(service: screenSharing) }
@@ -365,6 +368,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             cloudPages?.automations()
         case .longPressMenus:
             LongPressMenusPage()
+        case .internalSettings:
+            if InternalSettings.isAvailable { InternalSettingsPage() }
         case .devSwitches:
             #if DEBUG
             DevSwitchesPage()
@@ -377,9 +382,17 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     }
 }
 
+/// ``SettingsScreen``'s path binding, wrapped so SwiftUI doesn't treat it as one of the view's
+/// dynamic properties (see `pathAccess`).
+private struct PathAccess {
+    let binding: Binding<[SettingsRoute]>
+}
+
 /// Pushed settings pages.
 public enum SettingsRoute: Hashable, Sendable {
     case account, team, transport, devices, terminal, composer, notifications, acknowledgements
+    /// Help: the help links, Send feedback, and Diagnostics (Share diagnostics, the diagnostic code, Copy Logs).
+    case help
     /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
     case browser
     /// Browser → Sign-ins from Macs → one Mac's page (Ask, Always Allow, Never Allow).
@@ -405,6 +418,8 @@ public enum SettingsRoute: Hashable, Sendable {
     case longPressMenus
     /// Developer → Switches: every developer switch (``DevSwitches``) with its picker (DEBUG and Demo builds).
     case devSwitches
+    /// Internal: the choices only cmux INTERNAL offers (``InternalSettings``), its own page.
+    case internalSettings
     /// A registered feature's own page (``SettingsFeatureRows/destination``), by its id.
     case feature(String)
 
@@ -422,7 +437,7 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus, .devSwitches]
+                                    .longPressMenus, .devSwitches, .help, .internalSettings]
         guard let route = all.first(where: { "\($0)" == name }) else {
             // A registered feature's page, by its id (SettingsFeatureRows).
             guard SettingsFeatureRows.page(name) != nil else { return nil }
@@ -434,6 +449,8 @@ public enum SettingsRoute: Hashable, Sendable {
         // The other v1-hidden pages the same way.
         if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled(), !UnfinishedFeature.voice.isEnabled() { return nil }
         if route == .longPressMenus, !UnfinishedFeature.longPressMenus.isEnabled() { return nil }
+        // Internal only where the build offers it (cmux INTERNAL).
+        if route == .internalSettings, !InternalSettings.isAvailable { return nil }
         // No Cloud on the iPhone for now (CloudGate).
         if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
         self = route

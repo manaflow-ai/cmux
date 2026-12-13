@@ -136,8 +136,8 @@ extension DemoDriver {
             summary.status = .idle
             return MockAgentSession(summary: summary, richFirstTurn: false, history: true)
         }
-        shell.tab = .home
-        shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        shell.tab = .chief
+        shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         await pause(3.0)
         _ = shell.store.removeTab("t-claude", from: "ws-cmux")
         demoShellLog("t-claude closed on the Mac")

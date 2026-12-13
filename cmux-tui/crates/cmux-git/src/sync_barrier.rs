@@ -122,6 +122,17 @@ pub fn partial(folder: &Path) -> Option<String> {
     std::fs::read_to_string(note).ok().filter(|reason| !reason.trim().is_empty())
 }
 
+/// The partial folder ([`partial`]) that holds `path`, the folder itself or one of its
+/// ancestors, with its note: the innermost one, as the tool reads it. None when every synced
+/// folder holding `path` is whole, or none is synced.
+pub fn partial_within(path: &Path) -> Option<(PathBuf, String)> {
+    let path = resolved(path).ok()?;
+    path.ancestors().filter(|folder| folder.parent().is_some()).find_map(|folder| {
+        let note = std::fs::read_to_string(partial_note(folder).ok()?).ok()?;
+        (!note.trim().is_empty()).then(|| (folder.to_path_buf(), note.trim().to_owned()))
+    })
+}
+
 /// Whether `ledger` (the lines of a `<marker>.filled`) holds `relative`, a path below the
 /// synced folder (`/`-separated, empty for the folder itself). A line is a file (`a/b.rs`),
 /// `/` (the folder's own files), `a/b/` (that folder's own files, not its subfolders) or
