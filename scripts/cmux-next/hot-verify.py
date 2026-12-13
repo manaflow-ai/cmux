@@ -2574,7 +2574,7 @@ def fetch_bundles(key: str) -> Path:
     try of the same web takes them with no download. Fetched in this process, as fetch-web-bundles.sh does
     (manifest, archive checked against its sha256, web-bundle-archive.py unpack), with no bash, curl, shasum or
     python started: those spawns were about 1 s of the 1.85-5.1 s fetch-web-bundles.sh took for one 22 MB key on
-    cmux34 (2026-12-13), whose archive itself downloads in 0.3-0.7 s (team-dev-build-swap row of hq probe run
+    a Mac (2026-12-13), whose archive itself downloads in 0.3-0.7 s (team-dev-build-swap row of probe run
     49038764636: apply 3.4 s)."""
     bundles = cache_dir() / "web-bundles" / key
     if (bundles / ".manifest.json").is_file():
@@ -2666,7 +2666,7 @@ def download_hashed(url: str, out: Path) -> str:
 class WebPrefetch:
     """A run's web, looked up and fetched beside its plan and side phases: the checkout's published key from CI's
     pointers (published_tree_key) and that key's bundles (fetch_bundles), in a thread started before the plan. The
-    apply then waits only for what is left. In the team-dev-build-swap row of hq probe run 49038764636 the apply
+    apply then waits only for what is left. In the team-dev-build-swap row of probe run 49038764636 the apply
     of a landed web-only commit took 3.4 s, the key and the fetch in turn after a 0.7 s plan (2026-12-12)."""
 
     def __init__(self, tree: Path | None):

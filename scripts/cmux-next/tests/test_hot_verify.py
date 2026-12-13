@@ -2015,7 +2015,7 @@ class KeptWebTest(unittest.TestCase):
 
 
 class WebPrefetchTest(unittest.TestCase):
-    # goal team-dev-build-is-swap, team-dev-build-swap row of hq probe run 49038764636 (2026-12-12): apply 3.4 s of a
+    # goal team-dev-build-is-swap, team-dev-build-swap row of probe run 49038764636 (2026-12-12): apply 3.4 s of a
     # 7.3 s swap, the key and the 22 MB bundle fetch read in turn after a 0.7 s plan.
     HEAD = "59518be6c8a5142d5ae42f49f1ef09175bf40340"
     KEY = "8c95ee2270c26fe36d1c127cdc1061570026b045223f1d160c23b4a7f9b316ff"
