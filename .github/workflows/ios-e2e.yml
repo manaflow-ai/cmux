@@ -297,7 +297,10 @@ jobs:
       - name: Install backend dependencies
         run: |
           set -euo pipefail
-          brew list postgresql@16 >/dev/null 2>&1 || brew install postgresql@16 >/dev/null &
+          # Fleet Macs run CI as separate users; one that does not own /opt/homebrew cannot install (brew_own).
+          brew_own() { [ -w "$(brew --prefix 2>/dev/null)/Cellar" ]; }
+          { brew list postgresql@16 >/dev/null 2>&1 || { brew_own && brew install postgresql@16 >/dev/null; } ||
+            { echo "::error::postgresql@16 is missing and this runner user cannot install it (no write to the Cellar)"; exit 1; }; } &
           pg=$!
           (cd workers/iroh-v2 && bun install --frozen-lockfile) &
           iroh=$!
