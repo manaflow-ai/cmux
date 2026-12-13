@@ -1,9 +1,9 @@
 {
-  "about": "perf-cron tests' fleet registry: the bench role's holders (perf-cron.py registry_bench_workers). cmux20 first: the stored rows the tests replay were measured on cmux20-bench.",
+  "about": "perf-cron tests' fleet registry: the bench role's holders (perf-cron.py registry_bench_workers). mac20 first: the stored rows the tests replay were measured on mac20-bench.",
   "role_holders": {
     "bench": [
-      "cmux20",
-      "cmux18"
+      "mac20",
+      "mac18"
     ]
   }
 }

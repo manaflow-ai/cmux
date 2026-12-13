@@ -84,8 +84,19 @@ BENCH_ROLE = "bench"  # the fleet registry's role_holders[BENCH_ROLE]: the hosts
 # worker HOST-bench: the registry holds hosts, the controller's queue holds workers.
 BENCH_WORKER_SUFFIX = "-bench"
 # Rows stored before host keys (3c2bfd8efbb) all came from the one bench worker of that time: a fact of the stored
-# history, not the bench of today (legacy_row_name, name_legacy_parts).
-LEGACY_BENCH_WORKER = "cmux20-bench"
+# history, not the bench of today (legacy_row_name, name_legacy_parts). Fleet host names stay out of public code
+# (private-names), so the operator names it (PERF_CRON_LEGACY_BENCH_WORKER); unnamed, it is the first bench worker,
+# as before 2026-12-13. Every run since 3c2bfd8efbb saved its state renamed (migrate_state), so few such rows remain.
+LEGACY_BENCH_WORKER_ENV = "PERF_CRON_LEGACY_BENCH_WORKER"
+
+
+def legacy_bench_worker(environ=None):
+    """The worker of rows and parts stored before host keys: LEGACY_BENCH_WORKER_ENV, else BENCH_WORKER."""
+    environ = os.environ if environ is None else environ
+    named = (environ.get(LEGACY_BENCH_WORKER_ENV) or "").strip()
+    return named if HOST_RE.match(named) else BENCH_WORKER
+
+
 # The hosts feed's whys of a worker that is not there at all (HOST_REFUSING_WHYS has the rest, which pass).
 BENCH_ABSENT_WHYS = frozenset({"unavailable", "offline"})
 
@@ -1000,11 +1011,11 @@ def macos_minor(version):
 
 
 def legacy_row_name(name):
-    """The name of a row stored before host keys (3c2bfd8efbb): every Mac row then came from LEGACY_BENCH_WORKER, and every
+    """The name of a row stored before host keys (3c2bfd8efbb): every Mac row then came from legacy_bench_worker(), and every
     Linux row from LEGACY_LINUX_CLASS (pure)."""
     if not isinstance(name, str) or HOST_SEP in name:
         return name
-    return f"{name}{HOST_SEP}{LEGACY_LINUX_CLASS if linux_row(name) else LEGACY_BENCH_WORKER}"
+    return f"{name}{HOST_SEP}{LEGACY_LINUX_CLASS if linux_row(name) else legacy_bench_worker()}"
 
 
 def rename_legacy_rows(state):
@@ -1026,16 +1037,16 @@ def rename_legacy_rows(state):
 
 def name_legacy_parts(cur):
     """Give each done part of the measurement in flight that was stored before host keys its host, as
-    rename_legacy_rows does for rows: every Mac part then ran on LEGACY_BENCH_WORKER and the Linux part on LEGACY_LINUX_CLASS.
+    rename_legacy_rows does for rows: every Mac part then ran on legacy_bench_worker() and the Linux part on LEGACY_LINUX_CLASS.
     Since host keys the report stores the worker with every done part (one without is refused, not stored), so a done
-    part with no worker is one of those. Its later parts are asked for on LEGACY_BENCH_WORKER (its app cache)."""
+    part with no worker is one of those. Its later parts are asked for on legacy_bench_worker() (its app cache)."""
     if not isinstance(cur, dict) or not isinstance(cur.get("parts"), dict):
         return
     for name, p in cur["parts"].items():
         if isinstance(p, dict) and p.get("state") == "done" and not p.get("worker") and name in PART_BY_NAME:
-            p["worker"] = LEGACY_LINUX_CLASS if is_linux_part(name) else LEGACY_BENCH_WORKER
+            p["worker"] = LEGACY_LINUX_CLASS if is_linux_part(name) else legacy_bench_worker()
             if not is_linux_part(name):
-                cur.setdefault("host", LEGACY_BENCH_WORKER)
+                cur.setdefault("host", legacy_bench_worker())
 
 
 # ---------- rows and targets (pure) ----------
