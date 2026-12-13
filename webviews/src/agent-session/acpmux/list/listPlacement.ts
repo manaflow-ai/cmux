@@ -160,7 +160,9 @@ export function scrollWarmWindow(
   delta = 0,
   mounted?: RowWindow,
 ): RowWindow {
-  return windowFor(geometry, top, height, mounted, delta, mounted ? 3 : Infinity);
+  const seed =
+    mounted ?? (geometry.count > 0 && height > 0 ? rowsAcross(geometry, top - height, top + 2 * height) : undefined);
+  return windowFor(geometry, top, height, seed, delta, 3);
 }
 
 /**

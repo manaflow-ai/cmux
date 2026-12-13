@@ -8,6 +8,7 @@ import {
   measureHolds,
   placeList,
   roomAround,
+  rowsAcross,
   scrollWarmWindow,
   topFor,
   windowFor,
@@ -112,12 +113,12 @@ describe("windowFor", () => {
 describe("scrollWarmWindow", () => {
   test("keeps a viewport of trail and leads in the direction of motion", () => {
     const still = scrollWarmWindow(flat, 3000, 400);
-    const up = scrollWarmWindow(flat, 3000, 400, -1000);
-    const down = scrollWarmWindow(flat, 3000, 400, 1000);
+    const up = scrollWarmWindow(flat, 3000, 400, -1000, still);
+    const down = scrollWarmWindow(flat, 3000, 400, 1000, still);
 
     expect(up.first).toBeLessThan(still.first);
-    expect(up.last).toBe(still.last);
-    expect(down.first).toBe(still.first);
+    expect(up.last - still.last).toBeLessThanOrEqual(3);
+    expect(still.first - down.first).toBeLessThanOrEqual(3);
     expect(down.last).toBeGreaterThan(still.last);
   });
 
@@ -129,9 +130,18 @@ describe("scrollWarmWindow", () => {
     const initial = scrollWarmWindow(flat, 3000, 400);
     const next = scrollWarmWindow(flat, 3000, 400, 10000, initial);
 
-    expect(next.first).toBe(initial.first);
+    expect(initial.first - next.first).toBeLessThanOrEqual(3);
     expect(next.last).toBeGreaterThan(initial.last);
     expect(next.last - initial.last).toBeLessThanOrEqual(3);
+  });
+
+  test("seeds a bounded warm window before growing toward the full history trail", () => {
+    const initial = scrollWarmWindow(flat, 3000, 400);
+    const seeded = rowsAcross(flat, 2600, 3800);
+
+    expect(initial.first).toBeGreaterThanOrEqual(seeded.first - 3);
+    expect(initial.last).toBeLessThanOrEqual(seeded.last + 3);
+    expect(initial.last - initial.first).toBeLessThanOrEqual(seeded.last - seeded.first + 6);
   });
 
   test("mounts nothing without rows or a viewport", () => {
