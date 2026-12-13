@@ -12,6 +12,10 @@ name: screen stream eval
 # naming its last stage (scripts/measure/budget_gate/, the shared runner; screen-share is its probe). It also publishes probe.json
 # (schema cmux.screen-share-fast/1) for the screen-share-fast goal board. It goes through the build-fleet
 # gateway runner, which only hands the step to the controller with `cmux-ci run`.
+# A plain dispatch measures rd and webrtc, as the daily run does: iphone-sim also needs a Mac with both the
+# simulator and screen-eval-granted labels, which no worker carried on 2026-12-12/13, so runs 49023778614 and
+# 49057010969 (rd,webrtc,iphone-sim) waited about 2.5 h and failed "no worker" with no gate verdict.
+# iphone-sim targets (the iPhone app's own viewer in a simulator: its key
 # The default targets are rd and webrtc, the dispatcher's daily run. iphone-sim (the iPhone app's own
 # viewer in a simulator: its key and click to presented frame) is its own daily run (targets=iphone-sim).
 # It was a default target too, so a bare dispatch (no targets) asked for the simulator label on top of

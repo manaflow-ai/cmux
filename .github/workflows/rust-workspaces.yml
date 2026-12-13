@@ -128,6 +128,7 @@ on:
       - "schemas/tab-strip-commands/vectors.json"
       - "schemas/theme/slots.json"
       - "schemas/theme/theme-ink-vectors.json"
+      - "schemas/theme/theme-sides.json"
       - "schemas/transcript-look/transcript-look.json"
       - "schemas/window-registry-store/vectors.json"
       - "schemas/window-registry/vectors.json"
@@ -399,8 +400,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: rust-workspaces
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # Full-ci base merge carry (scripts/ci/head_tier.py, full_carry): a full-ci or ready-to-land label on a head that
   # is only a base merge onto a head whose full run passed carries that run, so plan and every workspace skip and the
@@ -937,6 +937,12 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install Linux build dependencies
         env:
           EXTRA_APT: ${{ matrix.apt }}
@@ -946,18 +952,10 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config $EXTRA_APT >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config $EXTRA_APT: already installed"
           else
-            sudo apt-get update
             # shellcheck disable=SC2086 # a space-separated package list
-            sudo apt-get install -y clang libclang-dev pkg-config $EXTRA_APT
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config $EXTRA_APT
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.ghostty"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
         if: ${{ matrix.ghostty }}
         run: bash scripts/ci/init-submodule.sh ghostty-next

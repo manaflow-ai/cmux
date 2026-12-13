@@ -96,8 +96,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-ios-pagedlist-stress
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   stress:
     # A fork's pull request gets no owned Mac; it runs on a dispatch from a maintainer.
