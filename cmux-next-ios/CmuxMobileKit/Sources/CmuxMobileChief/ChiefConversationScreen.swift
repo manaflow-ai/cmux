@@ -445,7 +445,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         // picker, voice, polls, Send Now); Not Now keeps the draft and sends nothing.
         // The question names the services of the engine Chief runs on (the Mac's engine
         // report); an agreement covers those, so a move to another company asks again.
-        // This Chief's outbox has no room for one more (``ChiefSendOutbox/refusal(mediaBytes:)``):
+        // This Chief's outbox has no room for one more (``ChiefSendOutbox/refusal(messages:mediaBytes:)``):
         // the message stays in the field and the screen says why.
         conversation.onSendRefused = { [weak self] refusal in self?.holdRefusedMessage(refusal) }
         conversation.sendGate = { [weak self] retry in

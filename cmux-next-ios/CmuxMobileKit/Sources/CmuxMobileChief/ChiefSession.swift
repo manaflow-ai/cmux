@@ -1118,7 +1118,8 @@ public final class ChiefSession {
     public func sendRefusal(for message: ConversationComposeMessage) -> ConversationSendRefusal? {
         let mediaBytes = message.images.reduce(0) { $0 + $1.data.count } + message.files.reduce(0) { $0 + $1.data.count }
             + (message.audio?.data.count ?? 0)
-        return store.sendRefusal(mediaBytes: mediaBytes)
+        // Text or images with a recording go as two messages: both need room, or neither goes.
+        return store.sendRefusal(mediaBytes: mediaBytes, messages: message.hasTextOrImages && message.audio != nil ? 2 : 1)
     }
 
     // MARK: The outbox

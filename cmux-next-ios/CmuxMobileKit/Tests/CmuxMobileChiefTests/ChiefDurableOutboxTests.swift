@@ -206,7 +206,7 @@ import Testing
         #expect(!first.send(ConversationComposeMessage(text: "newer"), asksForAlerts: false))
         try await settle()
         small.flush()
-        #expect(small.entries(for: "mac:mac-studio").map(\.failure != nil) == [true], "the refused one is still kept")
+        #expect(small.entries(for: "mac:mac-studio").map { $0.failure != nil } == [true], "the refused one is still kept")
         #expect(mac.stored.isEmpty)
         first.store.stop()
     }

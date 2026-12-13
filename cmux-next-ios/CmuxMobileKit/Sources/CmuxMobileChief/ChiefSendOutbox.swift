@@ -94,9 +94,9 @@ public final class ChiefSendOutbox: ConversationSendOutbox {
     /// room (``UnsentStore``): a message there is no room for is refused before it leaves its
     /// composer, so nothing that shows as waiting is ever let go for a newer one, and a closed
     /// app finds exactly what the screen showed.
-    public func refusal(mediaBytes: Int) -> ConversationSendRefusal? {
+    public func refusal(messages: Int, mediaBytes: Int) -> ConversationSendRefusal? {
         guard let disk, let diskKey, disk.activeAccount != nil else { return nil }
-        switch disk.room(for: diskKey, mediaBytes: mediaBytes) {
+        switch disk.room(for: diskKey, mediaBytes: mediaBytes, messages: messages) {
         case .ok: return nil
         case .messagesFull: return .tooManyWaiting
         case .mediaFull: return .mediaRoomUsed

@@ -1902,11 +1902,12 @@ public final class ConversationStore {
     }
 
     /// Why a new message with `mediaBytes` of attachments would not be taken now
-    /// (``ConversationSendOutbox/refusal(mediaBytes:)``), or nil. A composer asks before it
+    /// (``ConversationSendOutbox/refusal(messages:mediaBytes:)``), or nil. `messages`: how many
+    /// rows it is sent as (text with a recording is two). A composer asks before it
     /// clears, so a refused message stays in it; ``send(text:images:replyToID:mentions:textRuns:linkPreview:effect:files:)``
     /// and the other sends return nil for one.
-    public func sendRefusal(mediaBytes: Int) -> ConversationSendRefusal? {
-        sendOutbox?.refusal(mediaBytes: mediaBytes)
+    public func sendRefusal(mediaBytes: Int, messages: Int = 1) -> ConversationSendRefusal? {
+        sendOutbox?.refusal(messages: messages, mediaBytes: mediaBytes)
     }
 
     /// Re-sends a failed message with the same client id (server dedupes).

@@ -13,7 +13,7 @@ import Foundation
 ///
 /// Capacity, per conversation (`key`: each Chief has its own room, Aziz, 2026-12-11: "For each
 /// chief"): ``messageLimit`` messages and ``byteLimit`` bytes of media.
-/// A new message there is no room for is refused (``room(for:mediaBytes:)``, asked by its sender
+/// A new message there is no room for is refused (``room(for:mediaBytes:messages:)``, asked by its sender
 /// before the message leaves the composer, so it stays there with a notice). Nothing kept is ever
 /// let go to make room, neither a waiting message nor one that failed: what is kept leaves only
 /// when the other side has it or the person deletes it (Aziz: never lose a message silently).
@@ -42,7 +42,7 @@ public final class UnsentStore: @unchecked Sendable {
         public var lostMedia: Bool
     }
 
-    /// Whether one more message fits a conversation's room (``room(for:mediaBytes:)``).
+    /// Whether one more message fits a conversation's room (``room(for:mediaBytes:messages:)``).
     public enum Room: Sendable, Equatable {
         case ok
         /// As many messages are kept for it as its room holds.
@@ -120,15 +120,15 @@ public final class UnsentStore: @unchecked Sendable {
     }
 
     /// Whether a new message for `key` with `mediaBytes` of media fits its room.
-    public func room(for key: String, mediaBytes: Int) -> Room {
-        lock.withLock { room(key, mediaBytes) }
+    public func room(for key: String, mediaBytes: Int, messages: Int = 1) -> Room {
+        lock.withLock { room(key, mediaBytes, messages) }
     }
 
-    /// ``room(for:mediaBytes:)`` under the lock.
-    private func room(_ key: String, _ mediaBytes: Int) -> Room {
+    /// ``room(for:mediaBytes:messages:)`` under the lock.
+    private func room(_ key: String, _ mediaBytes: Int, _ messages: Int = 1) -> Room {
         guard mediaBytes <= byteLimit else { return .tooLarge }
         let own = entries.filter { $0.key == key }
-        if own.count >= messageLimit { return .messagesFull }
+        if own.count + messages > messageLimit { return .messagesFull }
         if mediaBytes > 0, Self.bytes(own) + mediaBytes > byteLimit { return .mediaFull }
         return .ok
     }
@@ -144,7 +144,7 @@ public final class UnsentStore: @unchecked Sendable {
 
     /// Keeps a message (again: its payload and time are replaced, a failure cleared; its media
     /// is written once). Returns false when nothing is kept: signed out, or a new message its
-    /// conversation has no room for (``room(for:mediaBytes:)``). Nothing kept is ever let go to
+    /// conversation has no room for (``room(for:mediaBytes:messages:)``). Nothing kept is ever let go to
     /// make room.
     @discardableResult
     public func keep(id: String, key: String, payload: Data, at: Date = Date(), media: [(name: String, data: Data)]) -> Bool {
@@ -156,7 +156,7 @@ public final class UnsentStore: @unchecked Sendable {
                 entries[index].failure = nil
             } else {
                 // No room: the new message is not kept, and nothing kept is let go for it. Its
-                // sender asked ``room(for:mediaBytes:)`` first and still has the message.
+                // sender asked ``room(for:mediaBytes:messages:)`` first and still has the message.
                 guard room(key, media.reduce(0) { $0 + $1.data.count }) == .ok else { return false }
                 var blobs: [Blob] = []
                 var writes: [(String, Data)] = []

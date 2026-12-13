@@ -47,6 +47,7 @@ import Testing
         // Room comes back when one is delivered or deleted.
         store.remove("m1")
         #expect(store.room(for: "k", mediaBytes: 0) == .ok)
+        #expect(store.room(for: "k", mediaBytes: 0, messages: 2) == .messagesFull, "text with a recording is two: both or neither")
         #expect(store.keep(id: "m4", key: "k", payload: Data("m4".utf8), media: []))
     }
 
