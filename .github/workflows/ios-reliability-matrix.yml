@@ -50,13 +50,23 @@ env:
 
 jobs:
 
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-reliability-matrix
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # Which jobs a pull request can affect. The protocol cells run the Rust workspace only, so a
   # pull request that changes nothing but the phone's Swift sources and tests (CmuxMobileKit/)
   # skips them: they measured 6.5-11 runner-minutes a run on changes that cannot reach them.
   # Every other event (push, nightly, dispatch) runs everything.
   scope:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
+    # runs the steps on a pool machine without pulling the image. Fork and non-manaflow runs get no container.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 3
     outputs:
       protocol: ${{ steps.scope.outputs.protocol }}
@@ -88,7 +98,7 @@ jobs:
           echo "protocol cells: $protocol"
 
   protocol:
-    needs: [scope]
+    needs: [ci-infra-overlay, scope]
     if: ${{ !cancelled() && needs.scope.outputs.protocol != 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') }}
     name: protocol cells (Linux)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -114,6 +124,12 @@ jobs:
           # first save was restored forever and its stale third-party crates rebuilt on every run (2026-11-24).
           key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: cargo test (cmux-next-ios/rust workspace, matrix cells included)
         working-directory: cmux-next-ios/rust
         run: |
@@ -172,6 +188,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
     # 60 for the cells, plus room for the nightly's TickHarness run.
     timeout-minutes: 75
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -181,6 +198,12 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # CmuxMobileLinkFFI.xcframework is built only when what it is built from changes. The key is the one
       # cmux-next-ios-kit.yml uses (scripts/ci/ios_link_ffi_key.py: the packages the FFI library compiles, the lock,
       # the toolchain, the build script and the checked-in bindings, plus the selected Xcode), so the entry a
@@ -332,6 +355,12 @@ jobs:
           pattern: matrix-*-log
           path: logs
           merge-multiple: true
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Matrix table
         env:
           PROTOCOL_RESULT: ${{ needs.protocol.result }}

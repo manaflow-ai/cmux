@@ -78,8 +78,6 @@ jobs:
             scripts/ci/release-signer/verify_appcast_item.py
             .gitmodules
           sparse-checkout-cone-mode: false
-
-      # Resolve the existing canary mode.
       - name: Resolve the canary mode
         id: mode
         env:
@@ -210,12 +208,6 @@ jobs:
           set -euo pipefail
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/canary.dmg" "$DMG_URL"
           shasum -a 256 "$RUNNER_TEMP/canary.dmg"
-
-      # Only a definite rejection of the artifact is class=invalid (a durable
-      # `fail`). Missing Apple tooling, a failed attach, a stapler or spctl that
-      # could not reach Apple, or a failure with no definite rejection is
-      # cannot-run: no verdict, so the next scheduled tick checks it again. A
-      # missed fail is retried; a false durable fail would stick.
       - name: Check Gatekeeper and the notary tickets
         id: app
         run: |
@@ -315,7 +307,6 @@ jobs:
           sparse-checkout: |
             scripts/ci
             cmux-tui/crates/acpmux/tests
-
       - name: Sample five warm terminal relaunches of the verified DMG
         id: sample
         if: steps.felt_tools.outcome == 'success'

@@ -17,7 +17,7 @@ enum MiscHandlerStrings {
     static var untitledTab: String { String(localized: "handlers.misc.closed.untitledTab", defaultValue: "Untitled Tab", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var untitledScreen: String { String(localized: "handlers.misc.closed.untitledScreen", defaultValue: "Untitled Screen", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var untitledWorkspace: String { String(localized: "handlers.misc.closed.untitledWorkspace", defaultValue: "Untitled Workspace", table: "MiscHandlers", bundle: .module.inAppLanguage) }
-    static var cloud: String { String(localized: "handlers.misc.unavailable.cloud", defaultValue: "This version of cmux can't run this Cloud action. Update cmux, then try again.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static func cloudUnbound(_ id: ActionID) -> String { String(format: String(localized: "handlers.misc.unavailable.cloudAction", defaultValue: "This build has no handler for the Cloud action `%@`, so it can't run. Report that action name.", table: "MiscHandlers", bundle: .module.inAppLanguage), id.rawValue) }
     /// A browser tab refused while `browser.enabled` is off.
     static var browserOff: String { String(localized: "handlers.misc.browserOff", defaultValue: "The cmux browser is off. Run Enable cmux Browser to open web pages in cmux.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var defaultBrowserIsCmux: String {

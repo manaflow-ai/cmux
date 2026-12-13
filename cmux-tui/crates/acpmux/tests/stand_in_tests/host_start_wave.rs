@@ -12,7 +12,6 @@
 //! not wait on a timer is decided only by what the host does.
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process starts stand-in agent hosts (python3), no agent.
 
 use acpmux::agent_host::link::{self, HostLauncher};

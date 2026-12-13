@@ -247,6 +247,9 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /webviews/
             /schemas/
             /scripts/
@@ -279,6 +282,13 @@ jobs:
             rm -rf "$RUNNER_TEMP/web"
             git sparse-checkout disable
           fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.published.outputs.hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.published.outputs.hit != 'true'
         shell: bash
@@ -300,10 +310,22 @@ jobs:
           ref: ${{ github.sha }}
           path: .build/node-pin
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
+            scripts/cmux-next/bundle-size-pr.py
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.published.outputs.hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         if: steps.published.outputs.hit != 'true'
         shell: bash
@@ -370,6 +392,13 @@ jobs:
         with:
           name: ${{ inputs.web_bundle_artifact }}
           path: ${{ runner.temp }}/web
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.web_bundle_key != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Verify this run's web bundles
         id: web-bundle-run
         if: inputs.web_bundle_key != ''
@@ -592,6 +621,12 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Check the size budget
         env:
           TOOL: ${{ needs.plan.outputs.tool }}

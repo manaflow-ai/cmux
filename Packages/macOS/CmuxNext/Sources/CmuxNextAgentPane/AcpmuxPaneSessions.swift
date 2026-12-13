@@ -29,6 +29,9 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
         var awaitingHandoff: [String: Bool] = [:]
         /// sessionId -> the folder the daemon reported for it (bounded; ``observeFolder(_:replyTo:)``).
         var folders: [String: String] = [:]
+        /// sessionId -> its folder's canonical form, read off the main thread with the folder
+        /// (``canonicalFolder(of:)``); an entry stands for the folder in ``folders`` named with it.
+        var canonicalFolders: [String: (folder: String, canonical: String)] = [:]
         /// sessionId -> the agent acpmux reports it runs (bounded; ``observeFolder(_:replyTo:)``).
         var harnesses: [String: String] = [:]
         /// sessionId -> its `session-recap` option value (`default`, `on` or `off`; bounded; ``observeRecap(_:)``).
@@ -60,6 +63,31 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
 
     /// The folder (cwd) the daemon reported for `session`, from ``observeFolder(_:replyTo:)``.
     public func folder(of session: String) -> String? { state.withLock { $0.folders[session] } }
+
+    /// ``folder(of:)`` in canonical form (``AcpmuxPathPolicy/canonical(_:)``), read with the folder on the
+    /// socket's inbound lane (``observeFolder(_:replyTo:)``); nil when the folder does not exist. Never
+    /// touches the disk: the main actor asks for it for every reply link and file open, and its realpath
+    /// there waited up to 10.9 s (https://github.com/manaflow-ai/cmux/issues/79960).
+    public func canonicalFolder(of session: String) -> String? {
+        state.withLock { state in
+            guard let folder = state.folders[session], let known = state.canonicalFolders[session], known.folder == folder else { return nil }
+            return known.canonical
+        }
+    }
+
+    /// Records `cwd` as `session`'s folder with its canonical form, read here: off the main thread
+    /// (the socket's inbound lane), before the lock is taken.
+    func setFolder(_ cwd: String, of session: String) {
+        let canonical = AcpmuxPathPolicy.canonical(cwd)
+        state.withLock { state in
+            if state.folders.count >= 1024, state.folders[session] == nil {
+                state.folders.removeAll()
+                state.canonicalFolders.removeAll()
+            }
+            state.folders[session] = cwd
+            state.canonicalFolders[session] = canonical.map { (cwd, $0) }
+        }
+    }
 
     /// Every folder (cwd) the daemon reported for sessions belonging to this pane.
     public func allFolders() -> [String] { state.withLock { Array($0.folders.values) } }
@@ -129,10 +157,7 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
             observer?(id, harness)
         }
         guard let cwd = session?["cwd"] as? String, cwd.hasPrefix("/") else { return }
-        state.withLock { state in
-            if state.folders.count >= 1024, state.folders[id] == nil { state.folders.removeAll() }
-            state.folders[id] = cwd
-        }
+        setFolder(cwd, of: id)
     }
 
     /// A chat on another machine: that machine's daemon attached the session its store records for

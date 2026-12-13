@@ -45,7 +45,7 @@ seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-$repo/.build/clippy-seed-cargo-h
 
 # A box with several runner users (the Hetzner pool: runner, runner2..runner16, skills/infra/linux-runner-pool/pool.sh)
 # shares one /srv. The old step made the path with sudo and chowned it to the first slot's user, so every other slot
-# found it not writable and skipped the seed: job 141573963774 (hetzner-2-16, 2026-11-30) rebuilt all 231 units in
+# found it not writable and skipped the seed: job 141573963774 (a Linux host, 2026-11-30) rebuilt all 231 units in
 # 12 min 26 s. So the path is made (or, when an earlier run of this step left it owned by one runner user, re-made)
 # setgid and group-writable for the box's shared cache group (pool.sh adds every runner user to cmux-cache), with a
 # default ACL so files cargo writes later stay group-writable whatever the umask. A path some other owner made (the
@@ -122,7 +122,7 @@ restore() {
   # The writer is a Linux X64 runner; a fleet step has no RUNNER_OS or RUNNER_ARCH.
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
   inputs="$(seed_inputs)" || { echo "clippy base seed: miss (no key: $?)"; return 0; }
-  # The overlay holds a whole workspace delta (11-13 GB). It was never removed: ovh-2's runner2 tmp held two,
+  # The overlay holds a whole workspace delta (11-13 GB). It was never removed: one Linux host's runner2 tmp held two,
   # 24 GB together, while the host sat at 91-100% full (2026-11-30). It goes on every exit now, a killed run's
   # included (TERM, INT, HUP exit through the EXIT trap); one a SIGKILL left behind is swept by age on the next restore.
   mkdir -p "$target"

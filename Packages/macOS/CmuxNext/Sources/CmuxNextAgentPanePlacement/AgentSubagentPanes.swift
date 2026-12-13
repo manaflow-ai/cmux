@@ -115,9 +115,8 @@ public final class AgentSubagentPanes {
         public var isOpen: (String) -> Bool
         /// Focuses tab `key`; `script` for a focus the user did not ask for (a refocus).
         public var focus: (_ key: String, _ script: Bool) -> Void
-        /// Hands `reveal` (``AgentSubagentPanes/reveal(_:)``) to tab `key`'s page, so an open tab shows its
-        /// subagent again whatever its page shows now (the chat after Escape, a page built again).
-        public var reveal: (_ key: String, _ reveal: String) -> Void
+        /// Re-reveals `turn` (`subagent:<id>`) in an already-open tab `key` when the subagent is clicked again.
+        public var reveal: (_ key: String, _ turn: String) -> Void
         /// Opens the subagent's tab where `decision` says, beside chat tab `chat` (its panes are
         /// ``RightColumnPlacement/Column`` keys); calls `created` with the new tab, then `finished`
         /// with whether it moved. False when nothing opened.
@@ -134,11 +133,11 @@ public final class AgentSubagentPanes {
         public var watchUser: (_ acted: @escaping @MainActor @Sendable () -> Void) -> () -> Void
 
         public init(isOpen: @escaping (String) -> Bool, focus: @escaping (String, Bool) -> Void,
+                    reveal: @escaping (_ key: String, _ turn: String) -> Void = { _, _ in },
                     place: @escaping (String, RightColumnPlacement.Decision<String>, @escaping @MainActor (String) -> Void, @escaping @MainActor (Bool) -> Void) -> Bool,
                     column: @escaping (String) -> RightColumnPlacement.Column = { _ in RightColumnPlacement.Column() },
                     again: @escaping (Request) -> Void, now: @escaping () -> ContinuousClock.Instant = { .now },
-                    watchUser: @escaping (@escaping @MainActor @Sendable () -> Void) -> () -> Void,
-                    reveal: @escaping (String, String) -> Void = { _, _ in }) {
+                    watchUser: @escaping (@escaping @MainActor @Sendable () -> Void) -> () -> Void) {
             self.isOpen = isOpen
             self.focus = focus
             self.reveal = reveal
@@ -159,7 +158,7 @@ public final class AgentSubagentPanes {
         if let open = tab(for: agent, isOpen: hooks.isOpen) {
             // The person's open shows the subagent in its tab, not only that tab: its page may show the chat by now
             // (Escape, a page built again), and a focus alone left the click looking like it did nothing (Leo,
-            // 2026-12-08: "me clicking the subagent does not show it").
+            // 2026-12-08: "me clicking the subagent does not show it"). An open nobody asked for leaves the tab alone.
             if focus {
                 hooks.reveal(open, Self.reveal(agent))
                 hooks.focus(open, false)

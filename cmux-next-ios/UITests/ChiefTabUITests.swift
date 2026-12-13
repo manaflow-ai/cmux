@@ -149,13 +149,9 @@ final class ChiefTabUITests: XCTestCase {
         let teams = app.buttons["chief.teams"].firstMatch
         let more = app.buttons["conversation.header.trailing"].firstMatch
         XCTAssertTrue(teams.exists && more.exists, "the header's two circles\n\(app.debugDescription)")
-        // The plain circle is 44 pt with its glyph's button 2 pt in; a count beside the glyph widens
-        // the circle and moves the glyph.
-        guard let circle = teamsCircle(app) else { return XCTFail("the Teams circle\n\(app.debugDescription)") }
-        XCTAssertEqual(circle.width, 44, accuracy: 0.75, "the Teams circle is the plain one (\(circle), \(teams.frame))")
-        XCTAssertEqual(teams.frame.minX - circle.minX, 2, accuracy: 0.75,
-                       "the Teams glyph sits 2 pt in from its circle (\(circle), \(teams.frame))")
-        assertHeaderCirclesSitOnTheirMargins(app, leading: circle, trailing: more.frame)
+        // Both are the navigation bar's items (the system bar carries them, so a push morphs them), on
+        // the bar's side margins.
+        assertHeaderCirclesSitOnTheirMargins(app, leading: teams.frame, trailing: more.frame)
         assertMessageBoxClearsTheTabBar(app)
     }
 
@@ -443,18 +439,6 @@ final class ChiefTabUITests: XCTestCase {
     }
 
     // MARK: The header's circles
-
-    /// The header's leading circle: the element that holds the Teams button.
-    @MainActor
-    private func teamsCircle(_ app: XCUIApplication) -> CGRect? {
-        guard let tree = try? app.snapshot() else { return nil }
-        var stack: [(node: any XCUIElementSnapshot, parent: CGRect?)] = [(tree, nil)]
-        while let entry = stack.popLast() {
-            if entry.node.elementType == .button, entry.node.identifier == "chief.teams" { return entry.parent }
-            for child in entry.node.children { stack.append((node: child, parent: entry.node.frame)) }
-        }
-        return nil
-    }
 
     /// The header's two circles sit on its side margins, as a navigation bar's items do: the side
     /// with the smaller safe inset shows the plain margin (16 pt or more), and the other side sits on

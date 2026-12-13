@@ -1,0 +1,1 @@
+scripts/cmux-next/update-harness/layout/upd.py	com.cmuxterm.app	1	keep	refusal list: the update harness wipe refuses the shipped Classic and NEXT bundle ids, so it never wipes a real app's defaults (#45548)

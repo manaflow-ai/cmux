@@ -9,6 +9,9 @@ Usage (stdlib only; run with `python3 -I`):
 The default tool is cmux-mobile-host, the iPhone host: it runs only while Settings > Accounts >
 iPhone > Allow iPhone Connections is on (off by default in NIGHTLY and stable) and an account is
 signed in, so most installs never start it.
+cmux-cloud-v2-bridge, the Cloud v2 bridge (cloud-ts/apps/cmux-bridge), is a `bun build --compile`
+executable: about 85 MB installed, almost all of it Bun's runtime, 29 MB packed. It runs once
+Cloud is used, so the first Cloud start downloads it (CMUX-570, Leo: "decreasing bundle size").
 
 split takes each APP/Contents/Resources/bin/NAME (a regular file: it was signed by
 scripts/sign-cmux-bundle.sh step 1, and its embedded signature travels with it), packs it
@@ -46,11 +49,11 @@ import sys
 import tarfile
 
 PIN_NAME = "tool-packs.json"
-DEFAULT_TOOLS = ["cmux-mobile-host"]
+DEFAULT_TOOLS = ["cmux-mobile-host", "cmux-cloud-v2-bridge"]
 # The multicall binary a split tool becomes a link to (cmux-tui/crates/cmux-tui/src/main.rs
 # run_folded_host); it must know the name.
 MULTICALL = "cmux"
-KNOWN_TOOLS = {"cmux-mobile-host"}
+KNOWN_TOOLS = {"cmux-mobile-host", "cmux-cloud-v2-bridge"}
 ZSTD_LEVEL = 19
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{1,63}")
 

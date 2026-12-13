@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 if [[ $# -lt 2 ]]; then
   echo "Usage: $0 <dmg-path> <tag> [output-path]" >&2
@@ -58,34 +59,34 @@ elif [[ "$SPARKLE_VERSION" == "2.8.1" ]]; then
   # path (hq#13299). A missing, unwritable or mismatched cache just downloads again.
   cache_dir="${SPARKLE_TOOLS_CACHE_DIR:-${HOME:-/nonexistent}/Library/Caches/cmux-ci/sparkle}"
   cached="$cache_dir/Sparkle-${SPARKLE_VERSION}-${SPARKLE_281_TARBALL_SHA256:0:16}.tar.xz"
-  if [[ -f "$cached" ]] && [[ "$(shasum -a 256 "$cached" | awk '{print $1}')" == "$SPARKLE_281_TARBALL_SHA256" ]]; then
+  # Verify the exact private snapshot that tar will extract.
+  if [[ -f "$cached" ]] && cp "$cached" "$tarball" &&
+    [[ "$(shasum -a 256 "$tarball" | awk '{print $1}')" == "$SPARKLE_281_TARBALL_SHA256" ]]; then
     echo "Using cached Sparkle ${SPARKLE_VERSION} tools ($cached)"
-    cp "$cached" "$tarball"
-    cached=""
   else
-  echo "Downloading Sparkle ${SPARKLE_VERSION} tools..."
-  # github.com's release download path answered 504 for over an hour on
-  # 2026-11-08 (nightly runs 42462657834, 42464844265) while the API's asset
-  # endpoint served the same file. Over HTTP/2 that 504 is curl exit 56, which
-  # plain --retry never retries, so retry every error, then fall back to the
-  # asset endpoint. The checksum below checks whichever answered.
-  sparkle_download() {
-    curl --fail --silent --show-error --location --retry 4 --retry-delay 10 --retry-max-time 90 --retry-all-errors \
-      --connect-timeout 15 --max-time 300 -o "$tarball" "$@"
-  }
-  if ! sparkle_download "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz"; then
-    echo "Sparkle release download failed; trying the GitHub API asset endpoint" >&2
-    sparkle_download -H "Accept: application/octet-stream" \
-      "https://api.github.com/repos/sparkle-project/Sparkle/releases/assets/${SPARKLE_281_ASSET_ID}"
-  fi
-  fi
-  actual_sha="$(shasum -a 256 "$tarball" | awk '{print $1}')"
-  if [[ "$actual_sha" != "$SPARKLE_281_TARBALL_SHA256" ]]; then
-    echo "Sparkle ${SPARKLE_VERSION} tarball checksum mismatch: $actual_sha" >&2
-    exit 1
-  fi
-  if [[ -n "$cached" ]] && mkdir -p "$cache_dir" 2>/dev/null && cp "$tarball" "$cached.partial.$$" 2>/dev/null; then
-    mv -f "$cached.partial.$$" "$cached" 2>/dev/null || rm -f "$cached.partial.$$"
+    echo "Downloading Sparkle ${SPARKLE_VERSION} tools..."
+    # github.com's release download path answered 504 for over an hour on
+    # 2026-11-08 (nightly runs 42462657834, 42464844265) while the API's asset
+    # endpoint served the same file. Over HTTP/2 that 504 is curl exit 56, which
+    # plain --retry never retries, so retry every error, then fall back to the
+    # asset endpoint. The checksum below checks whichever answered.
+    sparkle_download() {
+      curl --fail --silent --show-error --location --retry 4 --retry-delay 10 --retry-max-time 90 --retry-all-errors \
+        --connect-timeout 15 --max-time 300 -o "$tarball" "$@"
+    }
+    if ! sparkle_download "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz"; then
+      echo "Sparkle release download failed; trying the GitHub API asset endpoint" >&2
+      sparkle_download -H "Accept: application/octet-stream" \
+        "https://api.github.com/repos/sparkle-project/Sparkle/releases/assets/${SPARKLE_281_ASSET_ID}"
+    fi
+    actual_sha="$(shasum -a 256 "$tarball" | awk '{print $1}')"
+    if [[ "$actual_sha" != "$SPARKLE_281_TARBALL_SHA256" ]]; then
+      echo "Sparkle ${SPARKLE_VERSION} tarball checksum mismatch: $actual_sha" >&2
+      exit 1
+    fi
+    if mkdir -p "$cache_dir" 2>/dev/null && cp "$tarball" "$cached.partial.$$" 2>/dev/null; then
+      mv -f "$cached.partial.$$" "$cached" 2>/dev/null || rm -f "$cached.partial.$$"
+    fi
   fi
   mkdir -p "$work_dir/Sparkle"
   tar -xf "$tarball" -C "$work_dir/Sparkle" ./bin
@@ -214,7 +215,18 @@ if [[ -n "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-}" ]]; then
   done
   echo "Previous archives available for deltas: $previous_count"
   if [[ "$previous_count" -gt 0 ]]; then
+    delta_compression="${SPARKLE_DELTA_COMPRESSION:-lzfse}"
+    case "$delta_compression" in
+      default|lzma|lzfse|lz4) ;;
+      *)
+        echo "Warning: unsupported SPARKLE_DELTA_COMPRESSION '${delta_compression}'; falling back to lzfse" >&2
+        delta_compression="lzfse"
+        ;;
+    esac
     delta_args=(--maximum-deltas "${SPARKLE_MAXIMUM_DELTAS:-2}")
+    if [[ "$delta_compression" != "default" ]]; then
+      delta_args+=(--delta-compression "$delta_compression")
+    fi
     # generate_appcast builds deltas one after another and reuses delta files
     # that already exist, so build them concurrently first. Deltas a keyless run
     # already built (SPARKLE_PREBUILT_DELTAS_DIR) are put in place instead, and

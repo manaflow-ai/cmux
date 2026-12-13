@@ -869,6 +869,7 @@ notification banners
 notification open <banner-id>
 feedback
 feedback --email <email> --body <text> [--image <path> ...]
+welcome [--json]
 attention request --tab <tab_…> --reason <text>
 attention clear --tab <tab_…>
 attention next [--after <tab_…>] [--focus]
@@ -985,6 +986,14 @@ true, attachment_count}`. A draft Send would refuse (bad email, empty or too
 long message, more than 10 images, a file that is not an image) is
 `invalid_params` and posts nothing; a failed post is `request_failed`, with the
 composer's own words. It shows nothing and moves no focus.
+
+`welcome` is cmux Classic's welcome banner, updated for cmux NEXT. It prints
+the true-color gradient logo, cmux NEXT's default keyboard shortcuts read
+directly from `cmux-action-catalog` (in the active locale), the docs/community
+links, and the footer commands (`cmux --help`, `cmux settings
+keyboard-shortcuts`, `cmux feedback`). It needs no running daemon or cmux app,
+honors `NO_COLOR` and `TERM=dumb`, adapts subtle colors to macOS dark/light
+appearance, and returns a structured JSON object under `--json`/`--jsonl`.
 
 `terminal <selector> output read` returns a bounded plain-text window of the
 terminal's journaled output stream: `{text, start_offset, next_offset,
