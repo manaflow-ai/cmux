@@ -42,7 +42,8 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
         return 2
-    root = Path(argv[1]).resolve()
+    # abspath, not resolve(): the caller passes the tree as it names it (pwd), symlinks kept.
+    root = Path(os.path.abspath(argv[1]))
     state_path = root / "workspace-state.json"
     if not state_path.is_file():
         return 0
