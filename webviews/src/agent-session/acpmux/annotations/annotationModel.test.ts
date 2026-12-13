@@ -448,7 +448,7 @@ test("files survive a reload; storage too full for them keeps the words", () => 
   roomy = false;
   addAnnotationAttachments("chat-keep", id, [png("k2")]);
   flushAnnotationDrafts();
-  const words = JSON.parse(store.getItem(key) ?? "{}") as Record<string, ResponseAnnotation[]>;
+  const words = JSON.parse(store.getItem(key) ?? "{}") as Record<string, unknown[]>;
   expect(words["chat-keep"]?.[0]).toEqual({ id, text: "kept", annotation: "why", source, bytesDropped: true });
   // Another pane hears that words-only write: the files it holds for the chat stay (nobody removed them).
   resetAnnotationStore();
