@@ -97,7 +97,7 @@ fn plan(oauth: &Value) -> Option<String> {
 /// `text` read as hex digits, two per byte.
 fn unhex(text: &str) -> Option<Vec<u8>> {
     let digits = text.as_bytes();
-    if digits.is_empty() || digits.len() % 2 != 0 {
+    if digits.is_empty() || !digits.len().is_multiple_of(2) {
         return None;
     }
     digits

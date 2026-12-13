@@ -74,6 +74,7 @@ jobs:
             scripts/ci/gh_pages.py
             .gitmodules
             scripts/ci/github_refusal.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # The kick lists runs and their jobs, dispatches cmux-next.yml and cancels superseded base tier
