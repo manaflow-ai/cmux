@@ -27,12 +27,16 @@ publish-nightly, and the build number is <push run><attempt as 2 digits>. The st
   job:<name>     every job that ran, start to end, by its name in the run; a sign-run job whose name the push run
                  also has is job:<name> (sign run), and a name repeated in one run is numbered #2, #3 by start
 
-A one-job nightly is one run: the push run itself uploads the feed and no sign run names it. It is found as a push
+A single-run nightly uploads the feed in its push run and no sign run names it. It is found as a push
 run that succeeded with no sign run, and its record carries promote, a_push_wait, then:
 
   b_pre_build    first job created -> the job with FEED_STEP started
   j_one_job      that job started -> feed time; c1_compile and g1_notarize are its steps, when it has them
-  step:<name>    every step of that job that took STEP_FLOOR_MIN or more
+  step:<name>    every step of the signing or publishing job that took STEP_FLOOR_MIN or more
+
+When that run has a separate nightly-next-build job, b_pre_build ends at its start, c_build is its wall,
+and f_pre_sign is the interval from its completion to signing. If nightly-next-one-publish publishes separately,
+g_sign is the signer wall, h_verify is the sign-to-publish interval, and i_publish is the publisher's time to feed.
 
 The named stages follow today's job graph; the job:<name> walls follow whatever jobs a run has, so when the
 pipeline changes shape (build, sign, notarize and publish in one job on one Mac is next) its new jobs are recorded
@@ -761,15 +765,56 @@ def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dic
         "i_publish": minutes(pub_start, feed),
     }
     if one_job:
-        # One job builds, signs and publishes: the wait for it, its wall up to the feed, and its steps. The compile
-        # and notarize steps keep their names so their medians carry over from the two-run pipeline.
+        # One workflow run may contain a separate build job, a signing job and a
+        # separate publisher. Charge each elapsed interval to its actual phase.
+        split_publish = (pub or {}).get("name") == "nightly-next-one-publish"
+        next_signer = find_job(push_jobs, "nightly-next-one") if split_publish else pub
+        next_build = (find_job(push_jobs, "nightly-next-build")
+                      if split_publish or (pub or {}).get("name") == "nightly-next-one" else None)
+        signer_start = ts((next_signer or {}).get("started_at"))
+        signer_end = ts((next_signer or {}).get("completed_at"))
+
+        def elapsed(a: Optional[float], b: Optional[float]) -> Optional[float]:
+            return minutes(a, b) if a is not None and b is not None and a <= b else None
+
+        def ran_step(job: Optional[Dict[str, Any]], name: str) -> Optional[float]:
+            step = find_step(job, name)
+            return span(step) if step and step.get("conclusion") != "skipped" else None
+
+        # A failed off-signer attempt can be followed by a real signer compile.
+        # Attribute the compile sample and build host to that last actual step.
+        compile_on_signer = ran_step(next_signer, BUILD_STEP)
+        compile_on_build = ran_step(next_build, BUILD_STEP)
+        build = next_signer if compile_on_signer is not None else next_build or next_signer
         stages = {"promote": stages["promote"], "a_push_wait": stages["a_push_wait"],
-                  "b_pre_build": minutes(p_first, pub_start), "j_one_job": minutes(pub_start, feed),
-                  "c1_compile": span(find_step(pub, BUILD_STEP)), "g1_notarize": span(find_step(pub, NOTARIZE_STEP))}
-        for step in (pub or {}).get("steps") or []:
-            wall = span(step) if step.get("conclusion") != "skipped" else None
-            if wall is not None and wall >= STEP_FLOOR_MIN and step.get("name") not in (BUILD_STEP, NOTARIZE_STEP):
-                stages.setdefault(f"step:{(step.get('name') or '?')[:60]}", wall)
+                  "b_pre_build": elapsed(p_first, signer_start),
+                  "c1_compile": compile_on_signer if compile_on_signer is not None else compile_on_build,
+                  "g1_notarize": ran_step(next_signer, NOTARIZE_STEP)}
+        if next_build:
+            b_start = ts(next_build.get("started_at"))
+            b_end = ts(next_build.get("completed_at"))
+            stages.update({"b_pre_build": elapsed(p_first, b_start),
+                           "c_build": elapsed(b_start, b_end),
+                           "f_pre_sign": elapsed(b_end, signer_start)})
+        if split_publish:
+            stages.update({"g_sign": elapsed(signer_start, signer_end),
+                           "h_verify": elapsed(signer_end, pub_start),
+                           "i_publish": elapsed(pub_start, feed)})
+        else:
+            stages["j_one_job"] = elapsed(pub_start, feed)
+        # Retain the old sign-and-publish step keys after the split. Distinguish
+        # publisher steps with the same name so neither host's work disappears.
+        signer = next_signer if split_publish or next_build else None
+        step_jobs = [(next_signer, "")] if not split_publish else [(next_signer, ""), (pub, "publish / ")]
+        for job, prefix in step_jobs:
+            for step in (job or {}).get("steps") or []:
+                wall = span(step) if step.get("conclusion") != "skipped" else None
+                if wall is not None and wall >= STEP_FLOOR_MIN and step.get("name") not in (BUILD_STEP, NOTARIZE_STEP):
+                    name = (step.get("name") or "?")[:60]
+                    key = f"step:{name}"
+                    if prefix and key in stages:
+                        key = f"step:{(prefix + name)[:60]}"
+                    stages.setdefault(key, wall)
     # Both runs have jobs of one name (build-nightly-app), and a matrix repeats one in a run: the push run's first keeps
     # the plain key (the history's), a sign run's copy says so, and later ones are numbered in start order.
     push_names = {(j.get("name") or "?")[:60] for j in push_jobs}
@@ -792,7 +837,7 @@ def build_record(sign: Dict[str, Any], push: Dict[str, Any], sign_jobs: List[Dic
         "merge_to_feed": minutes(landed, feed), "push_to_feed": minutes(p_created, feed),
         "stages": {k: v for k, v in stages.items() if v is not None},
         "runners": {k: host_of((j or {}).get("runner_name")) for k, j in
-                    (("build", pub if one_job else build), ("sign", signer), ("publish", pub)) if j},
+                    (("build", build), ("sign", signer), ("publish", pub)) if j},
         "hosts": host_sums(lines), "jobs": lines,
     }, None
 

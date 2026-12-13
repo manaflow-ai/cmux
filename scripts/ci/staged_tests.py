@@ -499,7 +499,8 @@ def main(argv: list[str] | None = None) -> int:
               f"{len(staged_files(a.root / STAGED))} staged in all")
         if a.changed_file is None:
             return 0
-        changed = [c.strip() for c in a.changed_file.read_text().split("\n") if c.strip()]
+        # keep lays tests only; a scripts/ci edit is ci_copy_guard's and check's to name, not this job's.
+        changed = [c.strip() for c in a.changed_file.read_text().split("\n") if c.strip().startswith("tests/")]
         findings = replaced(a.root, read, changed, set(rels))
         for line in stale_errors(findings, a.pr):
             print(line)
