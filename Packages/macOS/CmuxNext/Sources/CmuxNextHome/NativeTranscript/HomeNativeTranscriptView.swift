@@ -177,6 +177,33 @@ public final class HomeNativeTranscriptView: NSView {
     /// first-run panel waits, so a Chief conversation with history never
     /// flashes it before its messages arrive (stability rule).
     public var holdsFirstRun = false { didSet { if holdsFirstRun != oldValue { updateFirstRun() } } }
+    /// A launch holds this Home behind its still (``LaunchReveal``) until the host marks it ready: Meet Chief, placed
+    /// meanwhile, is already in its place when the still drops, so it shows at once rather than rising in from clear
+    /// under a revealed window (RFD 0082: an update relaunch drew an empty Home for the card's fade).
+    public private(set) var holdsLaunchReveal = false
+    /// What a held launch still waits for before this Home may show, and what shows it (``holdLaunchReveal``).
+    private var launchWaits: Set<HomeLaunchWait> = [], launchReady: () -> Void = {}
+
+    /// A launch holds a Home still being made (WorkspaceContentController) until its first page is in
+    /// (``launchArrived(_:)`` `.page`, from the host) and Meet Chief settled (`.chief`, from ``ChiefOnboarding``'s
+    /// follow: the card placed, or known not to show, once the launch decided; that comes at the end of restore,
+    /// after the first page). Then `ready` runs once, the host's ``LaunchReveal`` mark, bounded by its cap.
+    /// - Parameters:
+    ///   - held: Whether a launch still holds this Home; false (a Home made after launch): `ready` runs at the page.
+    ///   - ready: Marks this Home ready.
+    public func holdLaunchReveal(_ held: Bool, ready: @escaping () -> Void) {
+        holdsLaunchReveal = held
+        launchWaits = held ? [.page, .chief] : [.page]
+        launchReady = ready
+    }
+
+    /// One of ``holdLaunchReveal(_:ready:)``'s waits came; the last one shows this Home.
+    public func launchArrived(_ wait: HomeLaunchWait) {
+        guard launchWaits.remove(wait) != nil, launchWaits.isEmpty else { return }
+        holdsLaunchReveal = false
+        launchReady()
+        launchReady = {}
+    }
     /// Chief welcomes the person in the chat itself (`ChiefWelcome`: its typing dots, then its
     /// messages as iMessage bubbles), so the first-run panel (hero, rows and starter buttons) stays
     /// hidden on that empty conversation (user, 2026-10-30: reuse the iMessage code).
@@ -673,3 +700,10 @@ extension HomeNativeTranscriptView: CmuxToastAvoiding {
     }
 }
 
+/// What a launch's Home waits for before it shows (``HomeNativeTranscriptView/holdLaunchReveal(_:ready:)``).
+public enum HomeLaunchWait: Hashable, Sendable {
+    /// The conversation's first page is in.
+    case page
+    /// Meet Chief is placed, or known not to show.
+    case chief
+}

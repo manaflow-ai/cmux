@@ -54,6 +54,7 @@ extension ChiefOnboarding {
             // The Chief chat as the card reads it (nil: not a Chief chat): its newest message, the other Chiefs, the
             // card's state while it shows (read here, so a step's change runs the loop) and whether it was reopened.
             for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?, reopened: Bool)? in
+                _ = self?.decided  // read: the launch's decision runs the loop, which then settles the card for the host
                 guard let self, let summary = store.rows.first(where: { $0.summary.id == id })?.summary,
                       summary.participants.contains(where: { $0.agentClass == .chief }) else { return nil }
                 let others = HomeArchivedChiefs(archivedChiefs(), me: store.me?.id).otherChiefs(than: id, in: store.rows)
@@ -68,6 +69,7 @@ extension ChiefOnboarding {
                 if spot == .ends { finish() }
                 shownAt = spot == .shows ? shownAt ?? seen?.lastSeq : nil
                 transcript.showChiefOnboarding(spot == .shows ? seen?.state : nil)
+                if decided { transcript.launchArrived(.chief) }
                 // The daemon may not have answered when the chat opened (app launch): read again as the step shows.
                 let harnessShows = spot == .shows && seen?.state?.step == .harness
                 if harnessShows, !onHarness { chief?.readSetups() }

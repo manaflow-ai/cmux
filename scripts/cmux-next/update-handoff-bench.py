@@ -24,7 +24,7 @@ Writes DIR/report.json and prints UPDATE-HANDOFF {json} (the medians, and per ar
 screencapture holds no Screen Recording grant, so its pictures show only the desktop (tab_switch_capture.py). A Mac
 where CuaDriver cannot record prints `SHOTS-CANNOT reason` and the round still measures; one without ffprobe reads
 the luma from AVFoundation (blank-frames.swift) instead. Every round first brings its scene to the front, odd rounds
-workspace-1 (a New Tab page, a browser pane), even rounds Home, records it as `scene`, and the medians count blank
+a workspace with a page tab (a browser pane; a profile with none gets one first: seed_browser), even rounds Home, records it as `scene`, and the medians count blank
 rounds per scene (`browser_*`, `home_*`). Each round also keeps
 the relaunched copy's launch marks (`debug.timings`), so a blank pane names what drew late.
 """
@@ -92,8 +92,10 @@ def show_scene(bench, want):
     # The app socket has no `workspace.list`: `snapshot.get` publishes the window's workspaces (ControlTopology+JSON:
     # `id` the public id action targets take, `key` the durable key debug.focus reports, screens, panes, tabs).
     # Its answer nests them under topology (drag-lag.py reads it the same way).
-    snap = bench.rpc("snapshot.get", timeout=10) or {}
-    rows = [w for w in ((snap.get("topology") or snap).get("workspaces") or []) if isinstance(w, dict)]
+    def read_rows():
+        snap = bench.rpc("snapshot.get", timeout=10) or {}
+        return [w for w in ((snap.get("topology") or snap).get("workspaces") or []) if isinstance(w, dict)]
+    rows = read_rows()
     def tabs(w):
         return [t for s in w.get("screens") or [] for p in s.get("panes") or [] for t in p.get("tabs") or [] if isinstance(t, dict)]
     def label(w):
@@ -102,6 +104,14 @@ def show_scene(bench, want):
     is_home = lambda w: w.get("kind") == "home" or label(w).lower() in ("home", "chief") or not tabs(w)
     is_browser = lambda w: not is_home(w) and any(t.get("kind") != "terminal" for t in tabs(w))
     target = next((w for w in rows if (is_home(w) if want == "home" else is_browser(w))), None)
+    seeded = None
+    if want == "browser" and not target:
+        seeded = seed_browser(bench)
+        deadline = time.time() + 15
+        while not target and time.time() < deadline:
+            time.sleep(0.5)
+            rows = read_rows()
+            target = next((w for w in rows if is_browser(w)), None)
     candidates = [{"id": w.get("id"), "key": w.get("key"), "label": label(w), "tabs": [t.get("kind") for t in tabs(w)]} for w in rows]
     if target and target.get("id"):
         bench.rpc("action.run", {"action": "workspace.select", "origin": "script", "focus": True,
@@ -116,7 +126,29 @@ def show_scene(bench, want):
     time.sleep(1.5)  # the page paints and its picture saver has a frame
     shown = bool(target) and front in (target.get("id"), target.get("key"))
     return {"want": want, "workspace": front, "shown": shown, "browser": shown and want == "browser",
-            "title": label(target) if target else None, "candidates": candidates[:8]}
+            "title": label(target) if target else None, "seeded": seeded, "candidates": candidates[:8]}
+
+
+# A page with text and color, so its pane is never one even color (blank_pane) once drawn.
+SEED_PAGE = """<!doctype html><html><body style="margin:0;font:28px -apple-system;background:#f4f1ea;color:#222">
+<div style="background:#2d6cdf;color:#fff;padding:40px">Browser scene</div>
+<p style="padding:24px">A New Tab stand-in: text, a colored band and a box, so a drawn page is never one even color.</p>
+<div style="margin:24px;height:180px;background:linear-gradient(90deg,#e24,#fc3,#3b8)"></div></body></html>"""
+
+
+def seed_browser(bench):
+    """A profile with no browser workspace (a fresh one often opens on Home with nothing else): New Workspace, then a
+    Chromium page in it, so the odd rounds really measure a browser pane. What each step answered."""
+    import tempfile
+    page = os.path.join(tempfile.gettempdir(), "update-handoff-seed.html")
+    with open(page, "w") as f:
+        f.write(SEED_PAGE)
+    made = bench.rpc("action.run", {"action": "newTab", "origin": "script", "focus": True}, timeout=60)
+    time.sleep(1)
+    opened = bench.rpc("action.run", {"action": "openBrowser.chromium", "origin": "script", "focus": True,
+                                      "args": {"url": "file://" + page}}, timeout=120)
+    trim = lambda a: a if not isinstance(a, dict) else {k: a[k] for k in list(a)[:4]}
+    return {"newTab": trim(made), "openBrowser": trim(opened)}
 
 
 def build_sampler(out):
