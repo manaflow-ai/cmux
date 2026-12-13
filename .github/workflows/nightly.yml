@@ -1397,7 +1397,7 @@ jobs:
         id: pick
         if: github.ref == 'refs/heads/nightly-next'
         continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
-        timeout-minutes: 8
+        timeout-minutes: 4
         env:
           VERIFY_XCODE_27_2: ${{ inputs.verify_xcode_27_2 && needs.decide.outputs.build_only == 'true' }}
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
