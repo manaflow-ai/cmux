@@ -29,6 +29,8 @@ extension LiveCoordinator {
             switch signal {
             case .phase(let phase):
                 self.incidents.link(macID: session.macID, name: session.name, Self.incidentState(phase), path: Self.ledgerPath(phase))
+                // A dial starts: the phone must be listening when its Mac comes back (``PresenceListener/dialing()``).
+                if case .connecting = phase { self.linkDialStarted() }
             case .dropped(let reason):
                 self.incidents.dropped(macID: session.macID, reason: reason)
             case .dialFailed(let reason, let code):
@@ -312,6 +314,8 @@ extension LiveCoordinator {
             let known = macID.map(WorkspaceSync.pagedBefore) ?? false
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
                                                                                         pages: pages, known: known,
+                                                                                        since: macID.flatMap(WorkspaceSync.heldCursor),
+                                                                                        snapshot: macID.map(WorkspaceSync.snapshotsFirstPage) ?? false,
                                                                                         compressed: !args.isEmpty)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
@@ -1262,6 +1266,12 @@ extension LiveCoordinator {
         terminal.macName = owner.name
         // Its channel died or went silent: the link is checked at once too.
         terminal.onLinkSuspect = { [weak self] in self?.sessions[macID]?.link.suspect() }
+        // A ping its channel did not answer: the link's own ping says whether the channel is
+        // stuck or the link is silent or full (TerminalLinkCheck).
+        terminal.linkCheck = TerminalLinkCheck { [weak self] in
+            guard let link = await MainActor.run(body: { self?.sessions[macID]?.link.link }) else { return false }
+            return (try? await link.ping()) != nil
+        }
         owner.terminals.removeAll { $0.session == nil }
         owner.terminals.append(MacSession.WeakTerminal(session: terminal))
         // The tab dials its Mac now (a closed link opens, a cached "offline" is tried),
