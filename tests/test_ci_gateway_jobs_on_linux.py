@@ -235,7 +235,6 @@ INLINE_FETCH = re.compile(r"fleet_client_fetch\.py\"?\s+fetch\b")
 # installed" when it runs. The list only shrinks (fleet-compile-check left it with cmux#81447).
 PACKED_NO_CLIENT_KNOWN = frozenset({
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
-    "cmux-next-fast-tier-batch.yml#swift-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-iphone-clips.yml#record",
@@ -243,7 +242,6 @@ PACKED_NO_CLIENT_KNOWN = frozenset({
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-review-gate.yml#gate-products-fleet",
-    "screen-stream-eval.yml#eval",
     "stable-next.yml#perf-budgets-fleet",
 })
 
@@ -439,11 +437,17 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
-        fallback = report["steps"][-2]["with"]["sparse-checkout"].splitlines()
+        checkout = next(s for s in report["steps"] if str(s.get("uses", "")).startswith("actions/checkout"))
+        fallback = checkout["with"]["sparse-checkout"].splitlines()
+        # The packed slot has no installed client (post-merge batch fast tier, job 150871521271, 2026-12-13).
+        self.assertIn(".github/actions/fleet-client/", fallback)
+        self.assertIn("scripts/ci/fleet_client_fetch.py", fallback)
+        fetch = next(s for s in report["steps"] if str(s.get("uses", "")) == "./.github/actions/fleet-client")
+        self.assertEqual(fetch["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'cmux-ctl-linux-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+                         "&& 'cmux-ctl-linux-x64' || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
     def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:

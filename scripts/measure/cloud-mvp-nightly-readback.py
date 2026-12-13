@@ -920,19 +920,77 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
     click_control(pid, wid, f"Use {target}")
 
     def folder_is_visible(seen):
-        return any(text in (target.name, f"Folder: {target.name}") for item in seen for text in texts(item))
+        for item in seen:
+            fields = texts(item)
+            if target.name in fields or f"Folder: {target.name}" in fields:
+                return True
+            if str(item.get("role", "")).lower() in ("button", "axbutton") and (
+                ("Folder" in fields and str(target) in fields) or f"Folder: {target}" in fields
+            ):
+                return True
+        return False
 
-    def picked():
-        seen = nodes(pid, wid)
-        if has_text(seen, "Search folders or type a path", exact=True):
+    def redact(text):
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        return re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)[:120]
+
+    def folder_controls(seen):
+        # What the composer drew where the folder should be: the Folder button and any row with a path or the
+        # folder's name. Runs 49053933893..49065691762 failed folder=False with nothing more to go on.
+        shown = []
+        for item in seen:
+            fields = texts(item)
+            button = str(item.get("role", "")).lower() in ("button", "axbutton")
+            if (button and any(f.startswith("Folder") for f in fields)) or any(
+                    "/" in f or target.name in f for f in fields):
+                shown.append([redact(f) for f in dict.fromkeys(fields)])
+        return shown[:6]
+
+    def outline_row(item):
+        # The row as read, minus descriptions (an account's words sit there) and with the run's paths replaced.
+        fields = [str(item[k]).strip() for k in ("label", "title", "value", "name", "help", "placeholder")
+                  if isinstance(item.get(k), (str, int, float)) and str(item[k]).strip()]
+        text = " | ".join(dict.fromkeys(fields))
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>", text)
+        text = re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)
+        return f"{item.get('role')} | {text}"[:200] if fields else ""
+
+    def wait_for_folder(timeout, *, before_send):
+        failure = RigFailure("no accessibility read for the Cloud folder")
+        last_seen: list = []
+
+        def picked():
+            nonlocal failure, last_seen
+            seen = nodes(pid, wid)
+            if LAST_READ.get("truncated") or LAST_READ.get("errors") or not any(texts(item) for item in seen):
+                failure = RigFailure(f"incomplete accessibility read for the Cloud folder ({len(seen)} AX nodes)")
+                return None
+            picker_open = bool(has_text(seen, "Search folders or type a path", exact=True))
+            folder_visible = folder_is_visible(seen)
+            cloud_selected = find(seen, cloud_labels.__contains__, "button") is not None
+            if not picker_open and folder_visible and (cloud_selected or not before_send):
+                return seen
+            phase = "before send" if before_send else "after reply"
+            proof["folder_shown"] = folder_controls(seen)
+            last_seen = seen
+            failure = ProductFailure(f"could not verify the Cloud folder {phase} ({len(seen)} AX nodes; "
+                                     f"cloud={cloud_selected}, folder={folder_visible}, picker_open={picker_open})")
             return None
-        if folder_is_visible(seen) and any(has_text(seen, label, exact=True) for label in cloud_labels):
-            return seen
-        return None
 
-    seen = lkr.wait_for(picked, 25, step=0.5)
-    if not seen:
-        raise ProductFailure("the Cloud composer did not show the explicitly selected folder")
+        selected = lkr.wait_for(picked, timeout, step=0.5)
+        if not selected:
+            if isinstance(failure, ProductFailure) and last_seen:
+                # Runs 49061035355 and 49076594830 showed no Folder button after the pick; folder_shown alone could
+                # not say what the composer drew instead. The whole outline goes in the report beside result.json.
+                rows = [row for row in map(outline_row, last_seen) if row]
+                Path(args.out).mkdir(parents=True, exist_ok=True)
+                (Path(args.out) / "outline-folder-miss.txt").write_text("\n".join(rows) + "\n")
+                proof["outline"] = "outline-folder-miss.txt"
+            raise failure
+        return selected
+
+    seen = wait_for_folder(25, before_send=True)
     if reconnect:
         proof["folder_before_disconnect"] = True
     else:
@@ -1011,8 +1069,7 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
             raise ProductFailure("the first Cloud reply did not match in the composer and the Cloud chat")
         if reconnect:
             proof["folder_readback"] = True
-        if not lkr.wait_for(lambda: folder_is_visible(nodes(pid, wid)), 20, step=0.5):
-            raise ProductFailure("the selected folder disappeared from the composer after the Cloud reply")
+        wait_for_folder(20, before_send=False)
         proof["folder_after_reply"] = True
         if reconnect:
             code, reconnected, _ = move.call(str(acpmux), bridge_env, ["--json", "daemon", "status"], timeout=10)
