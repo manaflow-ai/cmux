@@ -443,6 +443,59 @@ fn compaction_drops_the_records_no_reader_takes_back() {
     assert!(stats.bytes_after * 10 < stats.bytes_before, "{stats:?}");
 }
 
+/// A chat logged before the tap left out the `system/init` sections the last one had the same
+/// (`claude_stdio::logged_init`) holds Claude's whole init at every turn. An unread-only pass
+/// keeps the first whole and leaves each repeated section out of the others, noted as the tap
+/// notes it; a changed section and every scalar stay. A second pass finds nothing more: the
+/// log does not grow back.
+#[test]
+fn an_unread_pass_collapses_the_repeated_inits_an_old_log_kept() {
+    let (_home, store) = Home::new();
+    let commands: Vec<String> = (0..400).map(|i| format!("/command-{i}")).collect();
+    let init = |uuid: &str, model: &str, tools: &[&str]| {
+        json!({"type": "system", "subtype": "init", "session_id": "s", "uuid": uuid,
+            "model": model, "tools": tools, "slash_commands": commands})
+    };
+    let records = [
+        record(1, "in", "claude.system.init", init("u1", "m", &["Read"])),
+        record(2, "in", "claude.system.init", init("u2", "m", &["Read"])),
+        record(3, "in", "claude.system.init", init("u3", "m2", &["Read", "Edit"])),
+        record(4, "mux", "status", json!({"status": "closed"})),
+    ];
+    closed(&store, "i1");
+    for r in &records {
+        store.append("i1", r).unwrap();
+    }
+    store.close_log("i1");
+    let staged =
+        store.stage_compaction("i1", CompactMode::Unread { archive: None }).unwrap().unwrap();
+    let stats = staged.stats;
+    assert!(store.commit_compaction("i1", staged).unwrap(), "{stats:?}");
+    assert_eq!(stats.trimmed, 2, "{stats:?}");
+    assert!(stats.bytes_after * 2 < stats.bytes_before, "{stats:?}");
+    let after = log(&store, "i1");
+    assert_eq!(after[0], records[0], "the first init stays whole");
+    assert_eq!(after[3], records[3]);
+    let second = &after[1].msg;
+    assert_eq!(second["uuid"], "u2");
+    assert_eq!(second["model"], "m");
+    assert!(second.get("slash_commands").is_none() && second.get("tools").is_none());
+    let mut noted: Vec<&str> = second["_acpmux"]["sameAsLastInit"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    noted.sort_unstable();
+    assert_eq!(noted, ["slash_commands", "tools"]);
+    let third = &after[2].msg;
+    assert_eq!(third["tools"], json!(["Read", "Edit"]), "a changed section stays");
+    assert_eq!(third["_acpmux"]["sameAsLastInit"], json!(["slash_commands"]));
+    // Regrowth: the pass is idempotent, so a log it has bounded stays bounded.
+    let again = store.stage_compaction("i1", CompactMode::UnreadDryRun).unwrap().map(|s| s.stats);
+    assert!(again.is_none_or(|s| s.trimmed == 0 && s.dropped == 0), "{again:?}");
+}
+
 /// A chat logged before the tap left a prompt's bodies out (cmuxterm-hq#9263) holds each prompt
 /// three times: the ACP request, Claude's stdin line (an image's bytes under `source`) and the
 /// `user_message` a reader takes back. An unread-only pass leaves the two outbound copies' bodies

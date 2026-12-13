@@ -368,6 +368,41 @@ fn a_pack_that_keeps_its_first_segments_is_the_whole_pack() {
     assert!(pack_kept(&grown, "s", 1, &[tail], &other_params).unwrap().is_none());
 }
 
+/// Many chats growing at once, each packed in turn (a daemon seals every chat whose log passed
+/// another 4 MiB, one after another): each one's index is still kept at its next pack. With 8
+/// sessions kept, 14 chats packed in turn evicted each other and every seal read every table.
+#[test]
+fn many_chats_growing_in_turn_keep_their_blob_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = log(1500);
+    let line_end = |at: usize| at + bytes[at..].iter().position(|b| *b == b'\n').unwrap() + 1;
+    let store = Store::new(dir.path().join("store"));
+    const CHATS: usize = 16;
+    let names: Vec<String> = (0..CHATS).map(|i| format!("turn-{i}")).collect();
+    let mut manifests = Vec::new();
+    let first = line_end(bytes.len() / 3);
+    for name in &names {
+        let head = dir.path().join(format!("{name}-head.ndjson"));
+        std::fs::write(&head, &bytes[..first]).unwrap();
+        manifests.push(pack(&store, name, &[head], &params(), false).unwrap().0);
+    }
+    for step in 2..=3 {
+        let to = if step == 3 { bytes.len() } else { line_end(bytes.len() * step / 3) };
+        for (name, m) in names.iter().zip(manifests.iter_mut()) {
+            let sealed: Vec<_> = m.segments.iter().filter(|s| s.sealed).collect();
+            assert!(sealed.iter().any(|s| s.blobs > 0), "the test's log has blobs");
+            let after = sealed.last().map(|s| s.line + s.lines).unwrap();
+            let from = sealed.iter().map(|s| s.raw).sum::<u64>() as usize;
+            let tail = dir.path().join(format!("{name}-tail-{step}.ndjson"));
+            std::fs::write(&tail, &bytes[from..to]).unwrap();
+            let (next, stats) =
+                pack_after(&store, name, after, &[tail], &params()).unwrap().unwrap();
+            assert_eq!(stats.tables_read, 0, "{name} step {step}: {stats:?}");
+            *m = next;
+        }
+    }
+}
+
 /// A log packed as it grows (each pack extending the last from its sealed end, as acpmux's
 /// pack-as-it-grows does) reads no kept blob table after its first pack: the blob index of the
 /// sealed segments is kept between packs. What it writes is still the whole pack, and a pack

@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
 git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
-sys.modules[_git_fixture_spec.name] = git_fixture_env
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 if str(ROOT / "scripts" / "ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -191,6 +190,22 @@ class DerivedTests(unittest.TestCase):
                 router.derive(ROOT, ".github/workflows/classic-api-guard.yml", "classic_api")
         finally:
             router.DECIDERS["classic_api"] = saved
+
+    def test_a_literal_path_with_an_operator_character_is_escaped_not_refused(self) -> None:
+        # Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionID+PaletteOnly.swift: a tracked file a source reads.
+        self.assertEqual(router.literal("web/ActionID+Palette[1]?.ts"), "web/ActionID\\+Palette\\[1\\]\\?.ts")
+        saved = router.DECIDERS["classic_api"]
+        router.DECIDERS["classic_api"] = lambda root, files: ([router.literal("web/a+b.ts")], [])
+        try:
+            derived = router.derive(ROOT, ".github/workflows/classic-api-guard.yml", "classic_api")
+        finally:
+            router.DECIDERS["classic_api"] = saved
+        self.assertIn("web/a\\+b.ts", derived)
+        self.assertTrue(router.starts(derived, ["web/a+b.ts"]))
+        self.assertFalse(router.starts(["web/a\\+b.ts"], ["web/aab.ts"]))
+        self.assertFalse(router.starts(["web/a\\+b.ts"], ["web/ab.ts"]))
+        yaml_text = "on:\n  pull_request:\n    paths:\n      - 'web/a\\+b.ts'\njobs: {}\n"
+        self.assertEqual(yaml.safe_load(yaml_text)[True]["pull_request"]["paths"], ["web/a\\+b.ts"])
 
 
 if __name__ == "__main__":

@@ -24,9 +24,16 @@ export const HELD_FAST_ON = "on";
 /// (composerPickerModel.ts `effortTakes`). A New Tab holds it as its effort pick.
 export const ULTRACODE = "ultracode";
 
-/// The session's reasoning option, whatever the harness calls it.
+/// The session's reasoning option, whatever the harness calls it (matches acpmux `model_catalog::effort_option_id`,
+/// including Antigravity's `thinking_level`).
 export function isEffortOption(option: { id: string; category?: string | null }): boolean {
-  return option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort";
+  return (
+    option.category === "thought_level" ||
+    option.id === "effort" ||
+    option.id === "reasoning_effort" ||
+    option.id === "thinking_level" ||
+    option.id === "thought_level"
+  );
 }
 
 /// The session's Fast mode option, whatever the harness calls it.

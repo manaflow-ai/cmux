@@ -370,7 +370,8 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
         })
         lines.orientation = .vertical
         lines.alignment = .leading
-        lines.spacing = Metrics.space2
+        // Each line is its own paragraph: a gap of 8 pt reads as a break, 4 pt ran them into one block.
+        lines.spacing = Metrics.space4
         lines.translatesAutoresizingMaskIntoConstraints = false
         guard spec.lines.count > CmuxDialogMetrics.scrollingLineCount
             || spec.lines.reduce(0, { $0 + $1.count }) > CmuxDialogMetrics.scrollingCharacterCount else { return lines }
@@ -388,7 +389,7 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
             lines.topAnchor.constraint(equalTo: clip.topAnchor),
             lines.widthAnchor.constraint(equalToConstant: width),
             scroll.widthAnchor.constraint(equalToConstant: width),
-            scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.cutHeight(Typography.cardMessage, spacing: lines.spacing)),
+            scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.cutHeight(lines.arrangedSubviews.map(\.intrinsicContentSize.height), spacing: lines.spacing)),
             fit,
         ])
         return scroll

@@ -15,6 +15,7 @@
 import { CLOUD_PLANS, isCloudPlanId, type CloudPlanId } from "./cloudPlans";
 import { translate, type StringKey, type Translate } from "./i18n";
 import { intl } from "../../ui/intl";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 export type CloudLimitKind =
   | "machines"
@@ -188,8 +189,10 @@ const inferenceHeadline = (limit: CloudLimit): StringKey =>
 /// larger plan, then usage credits. Credits are offered wherever the backend keeps them for this kind of limit; where
 /// it sells none here the button opens the billing page (cloudLimitHandlers.ts). A spend cap and the per-seat plan
 /// have their one button. The data-tier switch, the person's own account, Retry and This Mac are not here.
+/// None while pricing is off by release flag (`pricingRelease`): the limit is said, with nothing to buy.
 export function cloudLimitPayActions(limit: CloudLimit): readonly CloudLimitAction[] {
   const actions: CloudLimitAction[] = [];
+  if (!releaseFlagOn("pricingRelease")) return actions;
   if (limit.upgradeTo) actions.push("upgrade");
   if (limit.teamPlan) actions.push("team-plan");
   if (limit.credits) actions.push("buy-credits");

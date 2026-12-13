@@ -22,6 +22,7 @@ import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
 import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../ui/keyStyle";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /// The doctor's banner lives in ./DoctorNotice, its own chunk read when drawn, so the page's startup
 /// script carries no card (lazyCards.test.ts).
@@ -55,6 +56,8 @@ export function SettingsApp() {
   // or Accounts change renders the card that shows it, not the frame, the sidebar and the route.
   const frame = useSettingsSelector(frameSlice, shallowEqual);
   const devBuild = useDevBuild();
+  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
+  useReleaseFlag("cloudRelease");
   const href = useRouterState({ router, select: (routerState) => routerState.location.href });
   // `app.keyStyle` and `app.shortcutLayout` are this page's own rows: every list on it follows them
   // (the page gets no `display` event), the rows and search field (keyboard.ts) and its listboxes.
