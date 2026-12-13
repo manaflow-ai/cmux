@@ -1,8 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
-import { openCloudEnvironment } from "../cloudEnvironment";
-import { environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
@@ -154,23 +152,7 @@ export function CloudOptionsMenu({
             popupClassName="acpmux-access-menu acpmux-cloud-options-submenu"
             label={<SubmenuRowLabel icon="terminal" label={t("cloudOptions.snapshot")} value={snapshotName} />}
           >
-            <SnapshotSection
-              {...section}
-              team={value.team}
-              load={(team) => call("cloud.snapshot.list", team ? { team } : {})}
-              onLoaded={setSnapshots}
-              onOpenSetup={() => {
-                setOpen(false);
-                const envId = environmentForStart(value.environment);
-                openCloudEnvironment({ ...(envId ? { environmentId: envId } : {}), section: "script" });
-              }}
-              onOpenSettings={() => {
-                setOpen(false);
-                const link = document.createElement("a");
-                link.href = "cmux://settings/cloud";
-                link.click();
-              }}
-            />
+            <SnapshotSection {...section} load={() => call("cloud.snapshot.list", {})} onLoaded={setSnapshots} />
           </Submenu>
           <Submenu
             className="acpmux-cloud-options-sub"
