@@ -242,9 +242,16 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// A link came up while this stream was open or opening (``linkCameUp()``); forgotten
     /// when a stream opens after it.
     @ObservationIgnored private var newerLinkUp = false
-    /// Reconnects after a stall since the page last stayed live a while: after
-    /// ``maxStallReconnects`` the page waits for Reopen instead of cycling.
+    /// Reconnects after a stall that brought no picture back: after
+    /// ``maxStallReconnects`` in a row the page waits for Reopen instead of cycling.
+    /// A reconnect that drew again worked, so it is forgotten at its first picture:
+    /// what stalled was the link (the Mac unreachable for a while), not the page
+    /// (2026-12-13: four 20 s stalls 12 s apart ended a page that came back each time).
     @ObservationIgnored private var stallReconnects = 0
+    /// The last reconnect followed a stall (not the Mac ending the stream, `eof`): its first
+    /// picture forgives the count. A browser host that draws once and exits each time it is
+    /// started is still held to ``maxStallReconnects``, forgiven only by ``forgiveAfter`` of picture.
+    @ObservationIgnored private var pictureForgivesStalls = false
     static let maxStallReconnects = 3
     static var reconnectingText: String { String(localized: "Reconnecting browser…") }
     /// A Back or Forward sent and not yet committed on the Mac (finding 5 of
@@ -552,6 +559,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         dropPageUI()
         liveSince = nil
         decoder.reset()
+        noRate()
         updateWatch()
         log.info("browser \(self.tab, privacy: .public) closed: \(code, privacy: .public) \(reason, privacy: .public)")
         defer { newerLinkUp = false }
@@ -559,7 +567,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         case .reconnect:
             // The library's watchdog: the page stopped answering input, or the
             // channel stopped moving. A new stream, and the page says so.
-            reconnectAfterStall()
+            reconnectAfterStall(ended: code == "eof")
         case .reopen:
             // The Mac stopped this page to make room (its host limit): a shown
             // page opens again at once, never a frozen frame.
@@ -617,6 +625,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         // A Mac from before `background` that has not said the page loaded yet (a page that keeps
         // loading): read the first picture, so the page is not on black until it finishes.
         if pageSeen, !macReportsBackground, topColor == nil, !sampleAsked { askForSample() }
+        if reconnecting, pictureForgivesStalls { stallReconnects = 0 }
         reconnecting = false
         watchdog.pictureShown(at: .now)
         let instant = ContinuousClock.now
@@ -1093,7 +1102,20 @@ public final class StreamedBrowserModel: BrowserTabState {
         }
     }
 
-    private func reconnectAfterStall() {
+    /// The stream ended: the overlay's rates were the last second it drew, not now.
+    /// The picture's size and frame count stay (the held frame is still that picture).
+    private func noRate() {
+        samples = []
+        guard meter.fps != 0 || meter.kbps != 0 || meter.latencyMillis != nil else { return }
+        meter.fps = 0
+        meter.kbps = 0
+        meter.latencyMillis = nil
+    }
+
+    /// `ended`: the Mac ended the stream (`eof`) instead of the stream going quiet.
+    private func reconnectAfterStall(ended: Bool = false) {
+        noRate()
+        pictureForgivesStalls = !ended
         guard stallReconnects < Self.maxStallReconnects else {
             close()
             welcomed = false

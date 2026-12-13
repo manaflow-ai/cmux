@@ -180,6 +180,25 @@ import Testing
         }
     }
 
+    /// A browser host that draws once and exits each time it is started (`eof` with the link
+    /// up) is not a link stall: its picture does not forgive the count, so it stops.
+    @Test func aHostThatDrawsOnceAndExitsEachTimeStillStops() async throws {
+        let (model, opener) = try await shownPage()
+        await picture(model)
+        for round in 1...StreamedBrowserModel.maxStallReconnects {
+            opener.sink("s7")?.browserClosed(code: "eof", reason: "")
+            await until { opener.tabs.count == round + 1 }
+            await settle()
+            opener.sink("s7")?.browserMessage(Data(#"{"t":"welcome","caps":["input.service"]}"#.utf8))
+            await settle()
+            await picture(model)
+        }
+        opener.sink("s7")?.browserClosed(code: "eof", reason: "")
+        await settle()
+        #expect(opener.tabs.count == StreamedBrowserModel.maxStallReconnects + 1, "no endless cycle of hosts")
+        #expect(model.canReopen)
+    }
+
     /// A stream that ended shows no rate: the overlay's last second of numbers is not a live one.
     @Test func aPageThatGaveUpShowsNoFrameRate() async throws {
         let (model, opener) = try await shownPage()
