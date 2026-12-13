@@ -4,7 +4,7 @@
 //! sees. A path that passes nothing for seconds (a tunnel, a lift, a relay restart) fires the
 //! same timers and lost nothing a repair packet would have saved: counted as loss, each
 //! outage held repair on for [`crate::ultra_auto`]'s whole hold, at a quarter more bytes on a
-//! link that was only slow. Two rules tell them apart:
+//! link that was only slow. Three rules tell them apart:
 //!
 //! - A resend waits for the peer's next data, however lately the peer was heard. Heard within
 //!   [`OUTAGE`] of its last data, the link was up and the segment was lost; later, it was an
@@ -17,8 +17,19 @@
 //!   until the peer has acknowledged up to the mark the connection recovers: none of its
 //!   resends is counted, data first sent meanwhile included. What the outage held is still
 //!   in the carrier's queue then, so the timer of that data fires too (all 15 resends
-//!   counted after an outage's end in the bench, on a carrier that drops nothing). Once the
-//!   mark is acknowledged, resends are judged as ever.
+//!   counted after an outage's end in the bench, on a carrier that drops nothing).
+//! - The recovery is the tunnel's, not each connection's: they share the carrier's queue.
+//!   While any connection recovers, and for one timeout after the last one has
+//!   ([`RECOVERY_TAIL`] at least), no connection's resend is counted. Traced with the two
+//!   rules above alone: a 17-byte segment of the input lane, whose connection had nothing in
+//!   flight when the path came back, was sent again 0.7 s after two bulk connections' last
+//!   recovery resends and turned repair on for 30 s; a bulk connection whose own mark was
+//!   acknowledged sent 41 segments again in the same 100 ms as 33 recovery resends of another.
+//!
+//! The window has three bounds, so real loss is seen again soon after an outage: a mark
+//! older than [`MARK_LIFE`] no longer counts (a connection that died in the outage never
+//! acknowledges it), the tail after the last acknowledged mark is one timeout, and the whole
+//! window ends [`RECOVERY_CAP`] after the path came back whatever the marks say.
 
 use std::time::Duration;
 
@@ -29,6 +40,30 @@ use super::{Connection, after};
 /// A silence this long was an outage (the driver's `RESUME_GAP`).
 const OUTAGE: Duration = Duration::from_secs(2);
 
+/// The least the recovery lasts past the last acknowledged mark: about the stack's shortest
+/// timeout after a backoff. Data sent up to one timeout before the last mark was acknowledged
+/// waited behind the recovery in the carrier's queue, and its timer may still fire. A
+/// connection with a round trip measured takes twice that when it is longer
+/// ([`Connection::timeout`]).
+pub(super) const RECOVERY_TAIL: Duration = Duration::from_secs(1);
+/// A mark this old no longer counts: the recovery of a 3 s outage took 2.6 s in the bench,
+/// and a connection that died in the outage never acknowledges its mark.
+pub(super) const MARK_LIFE: Duration = Duration::from_secs(10);
+/// The whole excused window, from the path coming back: past it resends count whatever the
+/// marks and the round trip say.
+pub(super) const RECOVERY_CAP: Duration = Duration::from_secs(15);
+
+/// The tunnel's recovery from an outage ([`Resends::path_back`]).
+#[derive(Debug, Clone, Copy)]
+struct Recovery {
+    /// When the path came back.
+    back: Instant,
+    /// Connections whose mark the peer has not acknowledged.
+    open: u32,
+    /// When the last mark was acknowledged (or the path came back with nothing in flight).
+    done: Option<Instant>,
+}
+
 /// Resends not yet handed to Auto.
 #[derive(Debug, Default)]
 pub(super) struct Resends {
@@ -37,6 +72,7 @@ pub(super) struct Resends {
     since: Option<Instant>,
     /// When the peer was last heard, as of the last [`Resends::take`].
     heard: Option<Instant>,
+    recovery: Option<Recovery>,
 }
 
 impl Resends {
@@ -49,6 +85,38 @@ impl Resends {
     pub(super) fn outage_ended(&mut self) {
         self.pending = 0;
         self.since = None;
+    }
+
+    /// The path is back at `now` with `open` connections marked: the tunnel recovers.
+    pub(super) fn path_back(&mut self, now: Instant, open: u32) {
+        self.outage_ended();
+        self.recovery = Some(Recovery { back: now, open, done: (open == 0).then_some(now) });
+    }
+
+    /// The peer acknowledged one connection's mark.
+    pub(super) fn recovered(&mut self, now: Instant) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.open = recovery.open.saturating_sub(1);
+            if recovery.open == 0 {
+                recovery.done = Some(now);
+            }
+        }
+    }
+
+    /// Whether a segment sent again at `now` is the tunnel's recovery, for a connection
+    /// whose timeout is `timeout`.
+    pub(super) fn recovering(&mut self, now: Instant, timeout: Duration) -> bool {
+        let Some(recovery) = self.recovery else { return false };
+        let age = now.saturating_duration_since(recovery.back);
+        let live = match recovery.done {
+            Some(done) => now.saturating_duration_since(done) < timeout,
+            None => age < MARK_LIFE,
+        };
+        if live && age < RECOVERY_CAP {
+            return true;
+        }
+        self.recovery = None;
+        false
     }
 
     /// The resends that were loss, given when the peer's last data arrived.
@@ -71,19 +139,28 @@ impl Resends {
 }
 
 impl Connection {
-    /// A silence of [`OUTAGE`] ended: what is in flight is sent again, lost or not.
-    pub(super) fn mark_recovery(&mut self) {
-        self.recover_to = self.snd_emitted;
+    /// The path is back: what is in flight is sent again, lost or not. True when there is
+    /// something in flight to mark.
+    pub(super) fn mark_recovery(&mut self) -> bool {
+        let una = self.snd_una;
+        self.recover_to = self.snd_emitted.filter(|mark| una.is_none_or(|una| after(*mark, una)));
+        self.recover_to.is_some()
     }
 
-    /// Whether the connection still recovers from an outage: the peer has not acknowledged
-    /// everything that was in flight when the silence ended.
-    pub(super) fn recovers(&mut self) -> bool {
-        let Some(mark) = self.recover_to else { return false };
-        if self.snd_una.is_some_and(|una| !after(mark, una)) {
+    /// Whether the peer has just acknowledged everything that was in flight when the path
+    /// came back (true once per mark).
+    pub(super) fn recovered(&mut self) -> bool {
+        let acknowledged =
+            self.recover_to.is_some_and(|mark| self.snd_una.is_some_and(|una| !after(mark, una)));
+        if acknowledged {
             self.recover_to = None;
-            return false;
         }
-        true
+        acknowledged
+    }
+
+    /// About one timeout of the stack's: its timer runs on the smoothed round trip, of which
+    /// the pacer has its own sample.
+    pub(super) fn timeout(&self) -> Duration {
+        self.srtt.map_or(RECOVERY_TAIL, |srtt| (srtt * 2).max(RECOVERY_TAIL))
     }
 }
