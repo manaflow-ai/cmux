@@ -255,15 +255,17 @@ fn text_of(result: &Value) -> String {
     result["content"][0]["text"].as_str().unwrap_or_default().to_owned()
 }
 
-/// The texts of the background task end messages session `parent` got, queued or run
-/// (`hub/bg_notify.rs`: provenance with `bgTaskId`), once per task.
+/// The texts of the background task end messages session `parent` got, queued, run or held in
+/// its inbox (`hub/bg_notify.rs`: provenance with `bgTaskId`; an orphan's exit-0 end goes through
+/// the inbox, `holds_end`, and wakes the lead within seconds), once per task.
 async fn bg_ends(person: &mut Client, parent: &str) -> Vec<String> {
     let page = person.ok("_acpmux/events", json!({"sessionId": parent, "limit": 5000})).await;
     let mut seen = std::collections::BTreeMap::new();
     for e in page["events"].as_array().unwrap() {
         let msg = &e["msg"];
         let task = &msg["_meta"]["provenance"]["bgTaskId"];
-        if !(e["kind"] == "queued" || e["kind"] == "user_message") || !task.is_string() {
+        let kind = e["kind"].as_str().unwrap_or_default();
+        if !matches!(kind, "queued" | "user_message" | "inbox") || !task.is_string() {
             continue;
         }
         let queued = &msg["_meta"]["_acpmuxMessage"]["message"]["text"];

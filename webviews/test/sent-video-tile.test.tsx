@@ -50,6 +50,9 @@ const { TurnActionsContext } = await import("../src/agent-session/acpmux/convers
 const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
 const { SENT_IMAGE_HEIGHT } = await import("../src/agent-session/acpmux/conversation/userBubbleModel");
 const { linkAttachment, promptText } = await import("../src/agent-session/acpmux/attachments");
+const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+// Inline is the default view; switch to strip only in tests that check strip behavior.
+const inlineView = (attachmentView: "inline" | "strip") => act(async () => setComposerSettings({ attachmentView }));
 
 const PATH = "/Users/dev/Library/Application Support/cmux/Chat Uploads/0190a000-upload/0/screen-demo.mp4";
 const URI = `file://${encodeURI(PATH)}`;
@@ -94,6 +97,11 @@ async function render(row: AcpmuxRow) {
 /// What the video tile draws: its poster's source, its length, its name; and the row's other media.
 function shown() {
   const tile = host.querySelector(".cv-user__video") as HTMLElement | null;
+  const bubbleNode = host.querySelector(".cv-user__bubble")?.cloneNode(true) as HTMLElement | null;
+  if (bubbleNode) {
+    for (const media of bubbleNode.querySelectorAll(".cv-user__images, .cv-user__files, .cv-user__video"))
+      media.remove();
+  }
   return {
     tile,
     poster: tile?.querySelector("img")?.getAttribute("src"),
@@ -103,7 +111,7 @@ function shown() {
       .filter((img) => !tile?.contains(img))
       .map((img) => img.getAttribute("src")),
     files: [...host.querySelectorAll(".cv-user__files, .cv-user__inline-file")].map((node) => node.textContent),
-    bubble: host.querySelector(".cv-user__bubble")?.textContent,
+    bubble: bubbleNode?.textContent ?? undefined,
   };
 }
 
@@ -166,6 +174,7 @@ try {
   });
 
   test("a video placed in the text is its tile where it was put", async () => {
+    await inlineView("inline");
     await render({
       id: "user-3",
       version: 1,
@@ -194,6 +203,7 @@ try {
   // agent got no frames for (its read failed or timed out, a remote chat, an agent that takes no
   // images) is still a video: its tile, square, never a file chip.
   test("a video sent without frames is its tile where it was put, square, never a file chip", async () => {
+    await inlineView("inline");
     await render({
       id: "user-4",
       version: 1,
@@ -208,13 +218,18 @@ try {
     const view = shown();
     expect(view.tile).not.toBeNull();
     expect(view.tile?.closest(".cv-user__bubble")).not.toBeNull();
+    // No size kept and none read yet: the 160px square under the image rule (sentVideoSize).
     expect(view.tile?.style.width).toBe(`${SENT_IMAGE_HEIGHT}px`);
     expect(view.title).toBe("screen-demo.mov");
     expect(view.files.join("")).not.toContain("screen-demo.mov");
     expect(view.bubble).toBe("look");
   });
 
-  test("a frameless video's tile reads its poster and length from the file, at the size it had", async () => {
+  // An old record keeps no size: the read's 1920x1080 gives the tile its own shape, 284x160, so the
+  // poster is whole, never banded in a square (Leo, 2026-11-22: "having this square is kinda strange").
+  // A record sent from here on keeps its size (inlinePrompt.ts), and draws so from its first frame.
+  test("a frameless video's tile reads its poster, length and shape from the file", async () => {
+    await inlineView("strip");
     const mov = PATH.replace(".mp4", "-read.mov");
     setChipHost(async (method, params) => {
       calls.push({ method, params });
@@ -243,8 +258,9 @@ try {
       ]);
       expect(view.poster).toBe("data:image/jpeg;base64,cmVhZA==");
       expect(view.length).toBe("0:42");
-      expect(view.tile?.style.width).toBe(`${SENT_IMAGE_HEIGHT}px`);
+      expect(view.tile?.style.width).toBe("284px");
     } finally {
+      await inlineView("inline");
       setChipHost(async (method, params) => {
         calls.push({ method, params });
         return null;

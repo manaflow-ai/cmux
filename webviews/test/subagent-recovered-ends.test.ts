@@ -2,7 +2,7 @@
 // An end acpmux wrote after the fact (acpmux `subagents::expiry`: a daemon rebuilding a chat after a
 // restart, a harness gone, a long silence) is history. Leo, 2026-11-22, after a restart showed 20+
 // "Subagent disconnected: <old subagent>" lines and a start line of empty pills in his live turn:
-// "and more bullshit somehow happened here".
+// "and more nonsense somehow happened here".
 import { expect, test } from "bun:test";
 import { SubagentFold } from "../src/agent-session/acpmux/subagents/subagentFold";
 import { withSubagentLines, type DoneLineCache } from "../src/agent-session/acpmux/subagents/runningTray";

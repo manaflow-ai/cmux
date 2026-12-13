@@ -1,7 +1,7 @@
 //! Pause and resume on request (`hub/pause.rs`): `_acpmux/pause` (`acpmux session pause`) ends an
 //! idle session's agent now and `_acpmux/wake` (`acpmux session wake`) or its next prompt starts it
 //! again on the same conversation. Leo (2026-11-03): "i think acpmux ought to be like ultra
-//! conducive to pause/resume. we can absolutely own the fuck out of that layer".
+//! conducive to pause/resume. we can absolutely really own that layer".
 //!
 //! The rig is `session_hibernate.rs`'s: the fake harness under a shell that records its own pid and
 //! its stand-in MCP server's. With Codex's own store (`rig_with_store`), the agent's conversation
@@ -115,7 +115,9 @@ async fn a_busy_session_is_not_paused() {
     r.c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-turn").await;
     let refused = r.c.request(method::MUX_PAUSE, json!({"sessionId": id})).await.unwrap_err();
     assert!(refused.contains("not idle") && refused.contains("not paused"), "{refused}");
-    assert_eq!(r.status(&id), "running");
+    // `prompt_accepted` can come before the turn's own `running` (a loaded runner): the turn
+    // still gets there, the refused pause having changed nothing.
+    r.until("the turn never ran after a refused pause", || r.status(&id) == "running").await;
     assert!(alive(r.pids("harness")[0]), "a refused pause ended the harness");
     let open = gate.clone();
     tokio::task::spawn_blocking(move || std::fs::write(open, b"open")).await.unwrap().unwrap();

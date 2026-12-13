@@ -635,6 +635,29 @@ fn a_created_cloud_machine_prints_its_target_and_next_steps() {
     );
 }
 
+/// 2026-11-25: `cmux vm new` answered a VM the server made 7 minutes before the call as
+/// "Created". A machine the answer marks `reused` says so, with when it was made.
+#[test]
+fn a_reused_cloud_machine_is_not_called_created() {
+    let params = json!({ "action": "cloud new-machine" });
+    let reused = json!({ "result": {
+        "machine_id": "vm_57a7e6bc0337b978d609", "title": "dev", "status": "running",
+        "target": "machine:vm_57a7e6bc0337b978d609", "reused": true,
+        "created_at": "2026-11-25T10:00:00Z",
+    }});
+    let text = created_line(&params, &reused, &GlobalArgs::default()).unwrap();
+    assert!(text.starts_with("Got Cloud VM dev (vm_57a7e6bc0337b978d609): running."), "{text}");
+    assert!(text.contains("made at 2026-11-25T10:00:00Z, before this request"), "{text}");
+    assert!(!text.contains("Created"), "{text}");
+    assert!(text.contains("cmux vm ssh vm_57a7e6bc0337b978d609"), "{text}");
+    let own = json!({ "result": {
+        "machine_id": "vm-abc", "status": "running", "reused": false,
+        "created_at": "2026-11-25T10:00:00Z",
+    }});
+    let text = created_line(&params, &own, &GlobalArgs::default()).unwrap();
+    assert!(text.starts_with("Created Cloud VM vm-abc: running."), "{text}");
+}
+
 /// #32227 (1): a bootstrap or machine config that ran keeps the full field
 /// table, so a failed setup's status, reason and recovery commands still print.
 #[test]
@@ -767,6 +790,138 @@ fn vm_runs_every_cloud_verb_and_keeps_its_machine_verbs() {
         &["machine", "list-machines"],
     ] {
         assert_eq!(cloud_alias(&args(typed)), None, "{typed:?}");
+    }
+}
+
+#[test]
+fn legacy_cloud_open_port_alias_uses_open_browser() {
+    assert_eq!(
+        cloud_open_alias(&args(&["cloud", "open", "brave-otter:port/49374"])),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&["--json", "cloud", "open", "vm:vm_1:port/49374/docs"])),
+        Some(args(&[
+            "--json",
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:vm_1",
+            "--port",
+            "49374",
+            "--path",
+            "/docs",
+        ])),
+    );
+    for flag in ["--json", "--jsonl", "--quiet", "-q"] {
+        let expected_flag = if flag == "-q" { "--quiet" } else { flag };
+        assert_eq!(
+            cloud_open_alias(&args(&["cloud", flag, "open", "brave-otter:port/49374"])),
+            Some(args(&[
+                expected_flag,
+                "cloud",
+                "open-browser",
+                "--target",
+                "machine:brave-otter",
+                "--port",
+                "49374",
+            ])),
+            "{flag}",
+        );
+    }
+    assert_eq!(
+        cloud_open_alias(&args(
+            &["cloud", "open", "brave-otter:port/49374", "--jsonl", "--quiet",]
+        )),
+        Some(args(&[
+            "--jsonl",
+            "--quiet",
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&["cloud", "open", "brave-otter:port/49374", "--", "--quiet",])),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+            "--",
+            "--quiet",
+        ])),
+    );
+}
+
+#[test]
+fn legacy_cloud_open_port_alias_keeps_vm_alias_and_current_syntax() {
+    let vm = args(&["vm", "open", "brave-otter:port/49374"]);
+    let cloud = cloud_alias(&vm).expect("vm open is a Cloud action");
+    assert_eq!(
+        cloud_open_alias(&cloud),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ]))
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+        None
+    );
+    for flag in ["--json", "--jsonl", "--quiet", "-q"] {
+        let expected_flag = if flag == "-q" { "--quiet" } else { flag };
+        let vm = args(&["vm", flag, "open", "brave-otter:port/49374"]);
+        let cloud = cloud_alias(&vm).expect("vm open is a Cloud action");
+        assert_eq!(
+            cloud,
+            args(&[expected_flag, "cloud", "open", "brave-otter:port/49374",]),
+            "{flag}",
+        );
+    }
+    assert_eq!(
+        cloud_alias(&args(&["vm", "open", "brave-otter:port/49374", "--jsonl",])),
+        Some(args(&["--jsonl", "cloud", "open", "brave-otter:port/49374",])),
+    );
+    assert_eq!(
+        cloud_alias(&args(&["vm", "open", "brave-otter:port/49374", "--", "--quiet",])),
+        Some(args(&["cloud", "open", "brave-otter:port/49374", "--", "--quiet",])),
+    );
+}
+
+#[test]
+fn legacy_cloud_open_port_alias_rejects_invalid_endpoints() {
+    for endpoint in [
+        "brave-otter:port/0",
+        "brave-otter:port/65536",
+        "brave-otter:port/not-a-port",
+        "brave-otter:desktop",
+        ":port/49374",
+    ] {
+        assert_eq!(cloud_open_alias(&args(&["cloud", "open", endpoint])), None, "{endpoint}");
     }
 }
 
@@ -919,14 +1074,15 @@ fn vm_help_teaches_vm_and_machine_help_points_at_it() {
 }
 
 /// A DEV build names its own `vm.json` (`CMUX_VM_DEFAULT_CONFIG`, BuildStatePaths): the person's
-/// `~/.config/cmux/vm.json` is NIGHTLY's and stable's, never a DEV build's credential.
+/// `~/.config/cmux-next/vm.json` (`cmux` off macOS) is NIGHTLY's and stable's, never a DEV build's
+/// credential.
 #[test]
 fn dev_build_own_vm_config_is_the_one_counted() {
     let base = std::env::temp_dir().join(format!("cmux-vm-dev-config-{}", std::process::id()));
-    std::fs::create_dir_all(base.join("home/.config/cmux")).unwrap();
+    let config = base.join("home/.config").join(cmux_config::NEXT_DIR);
+    std::fs::create_dir_all(&config).unwrap();
     std::fs::create_dir_all(base.join("build")).unwrap();
-    std::fs::write(base.join("home/.config/cmux/vm.json"), r#"{"apiKey":"cmuxvm_sk_person"}"#)
-        .unwrap();
+    std::fs::write(config.join("vm.json"), r#"{"apiKey":"cmuxvm_sk_person"}"#).unwrap();
     let own = base.join("build/vm.json");
     let home = base.join("home").to_string_lossy().into_owned();
     let own_text = own.to_string_lossy().into_owned();
@@ -939,4 +1095,26 @@ fn dev_build_own_vm_config_is_the_one_counted() {
     std::fs::write(&own, r#"{"apiKey":"cmuxvm_sk_dev"}"#).unwrap();
     assert!(has_own_credential(&env), "the DEV build's own vm.json did not count");
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `cmux vm resize --help` is `resize-machine`'s help (exit 0), and an alias's help names the
+/// alias before the VM API's help of the verb it runs (the Cloud and remote command matrix).
+#[test]
+fn alias_and_redirect_verbs_have_their_own_help() {
+    let Some(HelpNote::Whole(resize)) = verb_help_note("resize", false) else {
+        panic!("resize redirects")
+    };
+    assert!(resize.contains("cmux vm resize"), "{resize}");
+    assert!(resize.contains("resize-machine"), "{resize}");
+    for (alias, long) in
+        [("ls", "list"), ("show", "get"), ("key", "token"), ("access", "client-session")]
+    {
+        assert_eq!(
+            verb_help_note(alias, false),
+            Some(HelpNote::Before(format!("`cmux vm {alias}` is `cmux vm {long}`.\n\n")))
+        );
+    }
+    assert_eq!(verb_help_note("list", false), None);
+    assert!(verb_asks_help(&args(&["--help"])));
+    assert!(!verb_asks_help(&args(&["--", "--help"])));
 }

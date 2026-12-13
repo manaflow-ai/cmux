@@ -152,7 +152,11 @@ import Testing
         let row = CloudAutomation(id: "auto_a", name: "A", schedule: "manual", task: "", enabled: true, version: 1, nextRun: nil)
         await model.setEnabled(row, false)
         await model.delete(row)
-        #expect(Service.ops.isEmpty)
+        // Nothing but a read: the test before this one leaves a cancelled reload behind, and its
+        // `automation.list` can reach the scripted service after this test's reset (seen once on
+        // the fleet, 2026-12-12). What this page must not send is a change.
+        let reads: Set = ["automation.list", "automation.runs.list"]
+        #expect(Service.ops.allSatisfy(reads.contains), "sent \(Service.ops)")
         #expect(!model.canAct)
     }
 
@@ -220,34 +224,5 @@ import Testing
         #expect(opened.isEmpty)
         #expect(model.state == .connected(["octo"]))
         #expect(Service.ops == ["integration.list"])
-    }
-}
-
-/// Delete Conversation from List and Show Hidden Conversations, kept per account.
-@MainActor
-@Suite struct HomeHiddenConversationsTests {
-    static func row(_ id: String, at seconds: TimeInterval) -> MacHomeRow {
-        let stamp = Date(timeIntervalSince1970: seconds).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        return MacHomeRow(wire: ["id": id, "kind": "direct", "name": id, "activity_at": stamp])! // crash-allow: test fixture
-    }
-
-    @Test func aHiddenRowComesBackWithANewerMessageAndPerAccount() throws {
-        let defaults = try #require(UserDefaults(suiteName: "hidden-\(UUID().uuidString)"))
-        let hidden = HomeHiddenConversations(defaults: defaults)
-        hidden.use(account: "user_a")
-        let rows = [Self.row("c1", at: 100), Self.row("c2", at: 100)]
-        hidden.hide(rows[0])
-        #expect(hidden.visible(rows).map(\.id) == ["c2"])
-        #expect(hidden.hiddenCount(in: rows) == 1)
-        // A newer message brings it back.
-        #expect(hidden.visible([Self.row("c1", at: 101)]).map(\.id) == ["c1"])
-        // Another account has its own list; the first account's comes back from disk.
-        hidden.use(account: "user_b")
-        #expect(hidden.visible(rows).count == 2)
-        let again = HomeHiddenConversations(defaults: defaults)
-        again.use(account: "user_a")
-        #expect(again.visible(rows).map(\.id) == ["c2"])
-        again.showAll()
-        #expect(again.visible(rows).count == 2)
     }
 }

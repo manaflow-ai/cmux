@@ -401,6 +401,11 @@ impl Supervisor {
             for app in &removed {
                 outs.extend(self.stop_app_locked(&mut inner, app, "removed"));
             }
+            // A save can add or drop `storage:synced`: the stream and a
+            // regranted replica's resync follow, as after an `apps-set`.
+            if !changed.is_empty() || !removed.is_empty() {
+                self.appkv_refresh_locked(&inner);
+            }
             for app in changed.iter().chain(&removed) {
                 outs.push(Out::Broadcast(json!({
                     "event": "apps-changed",
@@ -723,6 +728,8 @@ pub(super) const UNREAD: u64 = 0;
 /// coarse file clock gives a same-size save the old time. Files past
 /// `MAX_HASHED_BYTES` in all count by their modification time.
 pub(super) fn fingerprint(dir: &Path) -> u64 {
+    #[cfg(test)]
+    catalog::work::count(|w| w.folders_fingerprinted += 1);
     let mut files = Vec::new();
     collect(dir, &mut files);
     files.sort_by(|a, b| a.path.cmp(&b.path));

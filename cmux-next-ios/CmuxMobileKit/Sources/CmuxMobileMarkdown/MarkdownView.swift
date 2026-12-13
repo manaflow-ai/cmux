@@ -62,15 +62,8 @@ struct MarkdownBlockMarker: ViewModifier {
         if let marks {
             let marked = marks.isMarked(block)
             let space = marks.frameSpace
+            // No tint behind the block: Find in Chat scrolls to it and VoiceOver hears it as selected.
             content
-                .background {
-                    if marked {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.yellow.opacity(0.28))
-                            .padding(-6)
-                            .accessibilityHidden(true)
-                    }
-                }
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .named(space))
                 } action: { [block] frame in
@@ -96,14 +89,15 @@ public struct MarkdownBlockView: View {
     public var body: some View {
         switch block.kind {
         case .heading(let level, let text):
-            InlineText(source: text, style: level == 1 ? .title3 : level == 2 ? .headline : .subheadline,
-                       weight: level == 2 ? nil : .bold)
+            InlineText(source: text, font: headingFont(level))
                 .padding(.top, level <= 2 ? 6 : 2)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             if MarkdownInlineMath.contains(text) {
-                WebMarkdownView(markdown: text, style: .body, allowsTextSelection: true)
+                WebMarkdownView(markdown: text, style: .body)
             } else {
+                // No `.textSelection`: on iOS it took the long press and selected the whole
+                // paragraph. The enclosing row's context menu offers Select Text (CMUX-33).
                 InlineText(source: text)
             }
         case .list(let list):
@@ -115,13 +109,21 @@ public struct MarkdownBlockView: View {
         case .quote(let text):
             HStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color(uiColor: .separator)).frame(width: 3)
-                InlineText(source: text, color: .secondaryLabel)
+                InlineText(source: text).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .math(let tex):
-            WebMarkdownView(markdown: "$$\n\(tex)\n$$", style: .body, allowsTextSelection: true)
+            WebMarkdownView(markdown: "$$\n\(tex)\n$$", style: .body)
         case .rule:
             Divider().padding(.vertical, 4)
+        }
+    }
+
+    private func headingFont(_ level: Int) -> Font {
+        switch level {
+        case 1: .title3.bold()
+        case 2: .headline
+        default: .subheadline.bold()
         }
     }
 }
@@ -162,7 +164,7 @@ struct MarkdownTableView: View {
     let margin: CGFloat
 
     var body: some View {
-        ScrollView(.horizontal) {
+        HorizontalScroll {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(0..<table.columnCount, id: \.self) { column in
@@ -179,13 +181,12 @@ struct MarkdownTableView: View {
                 }
             }
             .padding(.horizontal, margin - 12)
+            // A hold selects a cell's text; a message's table has no long-press menu (Aziz, 2026-12-03).
+            .textSelection(.enabled)
         }
         .scrollIndicators(.hidden)
         .trailingOverflowFade()
         .padding(.horizontal, -margin)
-        .selectionMenu { _ in
-            [SelectionMenu.action("Copy Table", "doc.on.doc") { UIPasteboard.general.string = table.plainText }]
-        }
     }
 
     private func cell(_ text: String, column: Int, header: Bool) -> some View {
@@ -194,7 +195,7 @@ struct MarkdownTableView: View {
         // and ran into the row separators. The layout reports the height at
         // the capped width instead.
         TableCellLayout(minWidth: 96 - 24, maxWidth: 260 - 24) {
-            InlineText(source: text, style: .subheadline, weight: header ? .semibold : nil)
+            InlineText(source: text, font: header ? .subheadline.weight(.semibold) : .subheadline)
                 .frame(maxWidth: .infinity, alignment: alignment(column))
         }
             .padding(.horizontal, 12)

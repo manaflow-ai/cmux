@@ -37,48 +37,15 @@ import Testing
         #expect(ends.calls.isEmpty)
     }
 
-    /// A screen link (`cmux://mac-screen?device=…&display=…`) streams over `cmux.rd/1` on its
-    /// display, never WebRTC (the joined Mac's share host refuses WebRTC offers): view only
-    /// unless the link asked for control and the Mac granted it. The host's end or refusal
-    /// ends the session; a link that failed reattaches like a dropped stream.
-    @Test func aScreenLinkStreamsOverRdOnItsDisplayViewOnlyUnlessControlIsGranted() async throws {
-        let (service, ends) = makeService()
-        service.demoDiscovery = .listed
-        service.demoMacs = [mac()]
-        service.open(deviceID: hostID.uppercased(), name: nil, scope: .view, display: "69733382")
-        let viewer = try #require(service.viewer)
-        #expect(viewer.rd == MacScreenRdTarget(displayID: 69_733_382, control: false))
-        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .view)), scope: .view)
-        service.route(.sessionTicket(ticket("s1", scope: .view)))
-        #expect(viewer.phase == .streaming(sessionID: "s1", scope: .view))
-        #expect(viewer.screen == nil, "no WebRTC session")
-        #expect(viewer.rdScreen != nil)
-        #expect(!viewer.rdControl)
-        #expect(viewer.takeSignaling() == nil, "the ticket's signaling waits for the rd open")
-
-        // A link failure reattaches; the host's refusal ends the session on the hub.
-        viewer.rdClosed(sessionID: "s1", code: "link_failed", reason: "")
-        #expect(viewer.phase == .reconnecting(sessionID: "s1", scope: .view))
-        #expect(viewer.rdScreen != nil, "the picture stays for the reattach")
-        service.route(.sessionTicket(ticket("s1", scope: .view)))
-        #expect(viewer.phase == .streaming(sessionID: "s1", scope: .view))
-        viewer.rdClosed(sessionID: "s1", code: "refused", reason: "sharing is off")
-        #expect(viewer.phase == .ended(reason: "sharing is off"))
-        #expect(viewer.rdScreen == nil)
-        await ends.wait(for: 1)
-        #expect(ends.calls == [Ends.Call(session: "s1", reason: "failed")])
-
-        // Control asked: granted only with a full-scope ticket. A list tap after it is WebRTC.
-        let (full, _) = makeService()
-        full.demoDiscovery = .listed
-        full.demoMacs = [mac()]
-        full.open(deviceID: hostID, name: nil, scope: .full)
-        let controller = try #require(full.viewer)
-        #expect(controller.rd == MacScreenRdTarget(displayID: nil, control: true))
-        controller.requestAnswered(.success(HubSession(id: "s2", state: .pending, scope: .full)), scope: .full)
-        full.route(.sessionTicket(ticket("s2", scope: .full)))
-        #expect(controller.rdControl)
-        #expect(controller.screen == nil)
+    /// The stream's RFB handshake asks cmux-vnc's rules; a session left without them fails every
+    /// connect with "no VNC rules channel" (the 11-22 reset dropped them on the phone).
+    @Test func theStreamsScreenCarriesTheVNCRules() throws {
+        let (service, _) = makeService()
+        let viewer = try #require(service.connect(to: mac(), scope: .full))
+        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full)), scope: .full)
+        service.route(.sessionTicket(ticket("s1", scope: .full)))
+        let screen = try #require(viewer.screen)
+        #expect(screen.vncRules.installed)
     }
 
     @Test func aTicketBeforeTheHTTPAnswerIsTakenAndTheAnswerChangesNothing() throws {
@@ -220,7 +187,7 @@ import Testing
         #expect(ends.calls == [Ends.Call(session: "s10", reason: "failed")])
     }
 
-    /// conn-quiet (Leo, 2026-11-14: "shut the f*** up"): a dropped stream reattaches over its
+    /// conn-quiet (Leo, 2026-11-14: "be quiet"): a dropped stream reattaches over its
     /// last frame with no card, no failed flash and no layout jump until the notice bound.
     @Test func aDroppedStreamSaysNothingUnderTheNoticeBoundAndKeepsItsLayout() throws {
         let (service, _) = makeService()
@@ -427,14 +394,13 @@ import Testing
 
     // MARK: Fixtures
 
-    func makeService(accountID: String? = nil) -> (ScreenSharingService, Ends) {
+    func makeService() -> (ScreenSharingService, Ends) {
         let identity = DeviceIdentity(deviceID: UUID(), keys: TestKeys())
         let client = DeviceHubClient(baseURL: URL(string: "https://hub.invalid")!, identity: identity,
                                      tokens: DeviceHubAccountToken { "token" })
         let hub = DeviceHub(client: client, secrets: MemoryRelaySecretStore(), deviceName: "iPhone", platform: .ios)
         let configuration = ScreenSharingService.Configuration(baseURL: URL(string: "https://hub.invalid")!, bundleIdentifier: "test",
-                                                               deviceName: "iPhone", tokens: DeviceHubAccountToken { "token" },
-                                                               accountID: accountID)
+                                                               deviceName: "iPhone", tokens: DeviceHubAccountToken { "token" })
         let service = ScreenSharingService(hub: hub, configuration: configuration,
                                            preferences: ScreenSharingPreferences(store: UserDefaults(suiteName: UUID().uuidString)!))
         let ends = Ends()

@@ -66,7 +66,7 @@ fn sources() -> Sources {
             {"name": "mini-7", "url": "ssh://mini-7.tail1234.ts.net", "state": "connected", "connected": true},
             {"name": "vm-1", "url": "ssh://agent@10.0.4.2", "state": "down", "connected": false,
              "error": "ssh: connect to host 10.0.4.2 port 22: Operation timed out"},
-            {"name": "sandbox", "url": "ws://127.0.0.1:47811", "state": "connected", "connected": true}
+            {"name": "sandbox", "url": "ssh://127.0.0.1:47811", "state": "connected", "connected": true}
         ]}),
         pairing: json!({
             "tickets": [
@@ -109,6 +109,26 @@ fn sources() -> Sources {
     }
 }
 
+#[test]
+fn cloud_machines_stay_out_of_devices_even_with_a_screen_or_pairing() {
+    let mut src = sources();
+    src.peers = json!({"peers": [
+        {"name": "sandbox", "where": "cloud", "connected": true,
+         "deviceHub": {"listed": true, "id": "vm-screen", "platform": "linux", "screenShared": true}},
+        {"name": "asleep", "where": "cloud", "connected": false},
+        {"name": "legacy", "url": "wss://example.invalid"},
+        {"name": "local-vm", "url": "ws://127.0.0.1:47811"},
+        {"name": "lease-lease_personal", "where": "device", "connected": true,
+         "deviceHub": {"listed": true, "id": "desk", "platform": "linux", "screenShared": true}}
+    ]});
+    let list = model::merge(&src, tailscale_up(), &nodes());
+    assert_eq!(serde_json::to_value(&list).unwrap()["cloudHubDeviceIDs"], json!(["vm-screen"]));
+    assert_eq!(device(&list, "peer:lease-lease_personal").hub_device.as_deref(), Some("desk"));
+    for name in ["sandbox", "asleep", "legacy", "local-vm"] {
+        assert!(!list.devices.iter().any(|d| d.name == name), "{name}");
+    }
+}
+
 fn listing() -> model::Listing {
     model::merge(&sources(), tailscale_up(), &nodes())
 }
@@ -147,7 +167,7 @@ fn a_peer_that_cannot_connect_is_an_error_with_the_reason() {
 }
 
 #[test]
-fn a_peer_down_for_days_is_offline_with_how_to_remove_it_not_an_error() {
+fn a_peer_down_for_days_is_offline_with_a_plain_detail_not_an_error() {
     // 2026-11-14: four lane VMs, retired and stopped for a week, sat at the top of a
     // dogfood list as "not working" with a retry countdown that never moved.
     let mut src = sources();
@@ -161,9 +181,47 @@ fn a_peer_down_for_days_is_offline_with_how_to_remove_it_not_an_error() {
     let lane = device(&listing, "peer:retired-lane");
     assert_eq!(lane.state, State::Offline, "{lane:?}");
     let detail = lane.detail.as_deref().unwrap_or_default();
-    assert!(detail.contains("cmux device remove retired-lane"), "{detail}");
-    assert!(!detail.contains("2519s"), "no frozen countdown: {detail}");
+    assert_eq!(detail, "Not reachable for over a day; tried again hourly.", "no frozen countdown");
+    // The app's rows show `detail` too: a CLI command in it is a command they cannot run.
+    assert!(!detail.contains("cmux device remove"), "{detail}");
+    assert_eq!(serde_json::to_value(lane).unwrap()["parked"], true, "{lane:?}");
     assert_eq!(device(&listing, "peer:vm-1").state, State::Error, "a fresh failure stays an error");
+}
+
+#[test]
+fn a_peer_parked_after_failing_for_a_day_keeps_its_last_error_in_the_detail() {
+    // Offline hides a failure that lasted over a day (a dead key, a refused login): the reason
+    // it failed stays readable beside "tried again hourly".
+    let mut src = sources();
+    src.peers["peers"].as_array_mut().unwrap().push(json!({
+        "name": "old-box", "url": "ssh://old-box", "state": "reconnecting",
+        "connected": false, "parked": true,
+        "error": "ssh: Permission denied (publickey)"
+    }));
+    let listing = model::merge(&src, tailscale_up(), &nodes());
+    let old = device(&listing, "peer:old-box");
+    assert_eq!(old.state, State::Offline, "{old:?}");
+    assert_eq!(
+        old.detail.as_deref(),
+        Some(
+            "Not reachable for over a day; tried again hourly. Last error: ssh: Permission denied (publickey)"
+        ),
+    );
+    let fresh = device(&listing, "peer:vm-1");
+    assert_eq!(serde_json::to_value(fresh).unwrap().get("parked"), None, "{fresh:?}");
+}
+
+#[test]
+fn only_the_cli_says_how_to_remove_a_parked_peer() {
+    let mut src = sources();
+    src.peers["peers"].as_array_mut().unwrap().push(json!({
+        "name": "retired-lane", "url": "ssh://retired-lane", "connected": false, "parked": true
+    }));
+    let listing = model::merge(&src, tailscale_up(), &nodes());
+    let line = super::cli_detail(device(&listing, "peer:retired-lane")).unwrap_or_default();
+    assert!(line.ends_with("If it is gone for good: cmux device remove retired-lane"), "{line}");
+    let failing = device(&listing, "peer:vm-1");
+    assert_eq!(super::cli_detail(failing), failing.detail, "a failing peer prints its error as is");
 }
 
 #[test]
@@ -731,6 +789,7 @@ fn device_help_names_every_device_verb_and_points_vms_at_vm() {
         "SELECTOR show",
         "device revoke|rotate",
         "device doctor",
+        "cmux phone doctor",
         "cmux vm --help",
         "`cmux machine` is the old name",
     ] {
@@ -750,7 +809,7 @@ fn device_add_enrolls_by_default_and_joins_the_hub_only_with_hub() {
 }
 
 /// Every row says what its device is, with the glyph its kind names: what a peer reported, the
-/// source (a `ws://` peer is a Cloud machine), the OS, a phone pairing, else generic.
+/// OS, a phone pairing, else generic.
 #[test]
 fn every_row_carries_its_device_kind_and_glyph() {
     use cmux_device_kind::DeviceKind;
@@ -768,7 +827,7 @@ fn every_row_carries_its_device_kind_and_glyph() {
     for (id, kind) in [
         ("peer:mini-7", DeviceKind::MacMini),
         ("peer:vm-1", DeviceKind::Generic),
-        ("peer:sandbox", DeviceKind::Cloud),
+        ("peer:sandbox", DeviceKind::Generic),
         ("paired:dv_phone", DeviceKind::IPhone),
         ("paired:dv_tab", DeviceKind::IPad),
         ("paired:dv_leo", DeviceKind::Generic),
@@ -788,7 +847,7 @@ fn every_row_carries_its_device_kind_and_glyph() {
 
 /// Leo, 2026-11-15: "and why dont' i see the other linked up vms and such? and [a Linux desktop]?" The
 /// Screen Sharing page lists every linked machine, and each row says what its kind can do there:
-/// a Mac or a Linux desktop is viewed through the device hub, a Cloud machine through its desktop,
+/// a Mac or a Linux desktop is viewed through the device hub,
 /// and every other machine is listed with why it has nothing to press. Leo, 2026-11-15: "we do
 /// have mac to windows and mac to linux and mac to mac on top of the other way around too right?"
 #[test]
@@ -812,7 +871,6 @@ fn every_machine_says_what_the_screen_sharing_page_offers_for_it() {
     let none = |reason| Some(Screen::None { reason });
     for (id, screen) in [
         ("peer:mini-7", view(ScreenRoute::Hub)),
-        ("peer:sandbox", view(ScreenRoute::Cloud)),
         // A Mac that is not connected (its OS from the network, no health yet).
         ("peer:old-air", none(NoScreen::Offline)),
         ("peer:vm-1", none(NoScreen::NoDesktop)),
@@ -831,7 +889,6 @@ fn every_machine_says_what_the_screen_sharing_page_offers_for_it() {
     }
     let wire = |id| serde_json::to_value(device(&listing, id)).unwrap()["screen"].clone();
     assert_eq!(wire("peer:mini-7"), json!({"action": "view", "route": "hub"}));
-    assert_eq!(wire("peer:sandbox"), json!({"action": "view", "route": "cloud"}));
     assert_eq!(wire("peer:linux-desk"), json!({"action": "view", "route": "hub"}));
     assert_eq!(wire("peer:vm-1"), json!({"action": "none", "reason": "no-desktop"}));
     assert!(wire("allow:austin@manaflow.ai").is_null());
@@ -911,6 +968,8 @@ fn an_ssh_linux_desktop_is_shared_through_the_screen_host_the_hub_lists() {
                                    "online": true, "screenShared": false})),
             row("desk-none", json!({"listed": false})),
             row("desk-unread", Value::Null),
+            row("desk-away", json!({"listed": true, "id": "dev_away", "platform": "linux",
+                                    "online": false, "screenShared": true})),
         ]}),
         ..Sources::default()
     };
@@ -923,6 +982,9 @@ fn an_ssh_linux_desktop_is_shared_through_the_screen_host_the_hub_lists() {
         ("peer:desk-none", none(NoScreen::NoScreenHost), None),
         // No share host here read the hub's list: its kind decides, as before.
         ("peer:desk-unread", view, None),
+        // The machine answers ssh, but its screen host is off the hub: the hub would refuse a
+        // View as offline, so the row says so instead of offering it.
+        ("peer:desk-away", none(NoScreen::Offline), Some("dev_away")),
     ] {
         let d = device(&listing, id);
         assert_eq!((d.screen, d.hub_device.as_deref()), (screen, hub_device), "{id}");

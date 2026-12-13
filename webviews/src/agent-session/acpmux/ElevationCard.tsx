@@ -1,12 +1,19 @@
 import React, { useState } from "react";
-import { useT } from "./i18n";
+import { Input } from "../../ui/Input";
+import { Surface } from "../../ui/surface/Surface";
+import { toolIcon } from "./conversation/toolRowModel";
+import { usePaneLanguage, useT } from "./i18n";
 import type { AcpmuxSecretAsk } from "./model";
+import { commandWords, limitText } from "./elevationCommand";
 
 /// An agent's ask to run one command as root (acpmux `hub/elevation.rs`, `request_elevation`),
-/// among the chat's asks above the composer: who asks and on which machine, the exact argv sudo
-/// runs, the agent's reason, a password field, Approve and Deny. The password goes to acpmux only
-/// (`onAnswer`, the secret card's `secret_submit`), which hands it to sudo for this one command; the
-/// chat never shows it, and the field empties as it is sent. Deny is final for the request.
+/// among the chat's asks above the composer. It is an ask card like the permission card (the `ask`
+/// Surface role: its header, body, inset well and actions row): who asks to run it as root on which
+/// machine, the agent's reason, the exact argv sudo runs in the mono well, one muted line with the
+/// time limit and where the password goes, then the password field, Deny and the one primary Approve
+/// (off until a password is typed). The password goes to acpmux only (`onAnswer`, the secret card's
+/// `secret_submit`), which hands it to sudo for this one command; the chat never shows it, and the
+/// field empties as it is sent. Deny is final for the request.
 export function ElevationCard({
   ask,
   agent,
@@ -18,11 +25,19 @@ export function ElevationCard({
   onAnswer(value?: string): void | Promise<unknown>;
 }) {
   const t = useT();
+  const language = usePaneLanguage();
   const [value, setValue] = useState("");
   const [refused, setRefused] = useState(false);
   const [sending, setSending] = useState(false);
   const elevation = ask.elevation;
   if (!elevation) return null;
+  const title = t("elevation.ask", { agent, host: elevation.host });
+  const note = [
+    elevation.timeoutSecs ? t("elevation.limit", { duration: limitText(elevation.timeoutSecs, language) }) : "",
+    t("elevation.private"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const approve = (event: React.FormEvent) => {
     event.preventDefault();
     if (!value || sending) return;
@@ -40,19 +55,34 @@ export function ElevationCard({
     );
   };
   return (
-    <form className="acpmux-secret-card acpmux-elevation-card" aria-live="polite" onSubmit={approve}>
-      <div className="acpmux-secret-card-text">
-        <span className="acpmux-secret-card-ask">{t("elevation.ask", { agent, host: elevation.host })}</span>
-        <code className="acpmux-elevation-card-command">{commandLine(elevation.argv)}</code>
-        {ask.reason && <span className="acpmux-secret-card-reason">{ask.reason}</span>}
-        <span className="acpmux-secret-card-private">
-          {t("elevation.private")}
-          {elevation.timeoutSecs ? ` ${t("elevation.timeout", { seconds: elevation.timeoutSecs })}` : ""}
-        </span>
-      </div>
-      <div className="acpmux-secret-card-row">
-        <input
-          className="acpmux-secret-card-field"
+    <Surface
+      as="form"
+      // oxlint-disable-next-line jsx-a11y/aria-role -- the Surface role, not an ARIA role
+      role="ask"
+      className="acpmux-elevation-card"
+      aria-label={title}
+      aria-live="polite"
+      onSubmit={approve}
+    >
+      <Surface.Header icon={toolIcon("execute")}>{title}</Surface.Header>
+      {ask.reason && <Surface.Body>{ask.reason}</Surface.Body>}
+      <Surface.Inset as="pre" mono scroll className="acpmux-elevation-card-command">
+        {/* Lines break only at spaces, never inside a word that fits (not after a flag's `-`). */}
+        <code>
+          {commandWords(elevation.argv)
+            .flatMap((word) => word.split(" "))
+            .map((word, index) => (
+              <React.Fragment key={index}>
+                {index > 0 && " "}
+                <span className="acpmux-elevation-card-word">{word}</span>
+              </React.Fragment>
+            ))}
+        </code>
+      </Surface.Inset>
+      <p className="acpmux-elevation-card-note">{note}</p>
+      <Surface.Actions className="acpmux-elevation-card-actions">
+        <Input
+          className="acpmux-elevation-card-field"
           type="password"
           autoComplete="off"
           spellCheck={false}
@@ -65,21 +95,15 @@ export function ElevationCard({
             setValue(event.target.value);
           }}
         />
-        <button type="submit" className="acpmux-secret-card-action" disabled={!value || sending}>
-          {t("elevation.approve")}
-        </button>
-        <button type="button" className="acpmux-secret-card-action" disabled={sending} onClick={() => onAnswer()}>
-          {t("elevation.deny")}
-        </button>
-      </div>
-    </form>
+        <Surface.Trailing>
+          <Surface.Action kind="secondary" disabled={sending} onClick={() => onAnswer()}>
+            {t("elevation.deny")}
+          </Surface.Action>
+          <Surface.Action kind="primary" type="submit" disabled={!value || sending}>
+            {t("elevation.approve")}
+          </Surface.Action>
+        </Surface.Trailing>
+      </Surface.Actions>
+    </Surface>
   );
-}
-
-/// The argv as the person reads it: `sudo` and each argument, quoted when it holds a space or a
-/// shell character, so what runs is exactly what the card shows (sudo gets the argv, no shell).
-export function commandLine(argv: readonly string[]): string {
-  const quote = (arg: string) =>
-    arg !== "" && /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
-  return ["sudo", ...argv.map(quote)].join(" ");
 }

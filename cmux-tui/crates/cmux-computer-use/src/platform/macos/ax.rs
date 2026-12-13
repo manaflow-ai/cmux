@@ -442,6 +442,11 @@ pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax,
     if !trusted() {
         return Err(DesktopError::PermissionMissing("accessibility".into()));
     }
+    // A kernel-paused app times out every AX message: say so instead of
+    // "no accessibility element" after MESSAGE_TIMEOUT_SECONDS.
+    if paused_by_kernel(pid) {
+        return Err(DesktopError::Failed(roles::paused_app_message(pid)));
+    }
     // Only real windows: some apps list other elements in AXWindows (Safari
     // lists an image and a text area of its Start Page), and
     // _AXUIElementGetWindow answers the containing window's id for any
@@ -473,15 +478,15 @@ pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax,
         let role = editor.string("AXRole").unwrap_or_default();
         let over = app
             .element("AXMainWindow")
-            .filter(|m| m.frame().is_some_and(|f| super::roles::rect_within(frame, &f)))
+            .filter(|m| m.frame().is_some_and(|f| roles::rect_within(frame, &f)))
             .and_then(|m| m.window_id())
             .or_else(|| {
                 windows
                     .iter()
-                    .find(|w| w.frame().is_some_and(|f| super::roles::rect_within(frame, &f)))
+                    .find(|w| w.frame().is_some_and(|f| roles::rect_within(frame, &f)))
                     .and_then(|w| w.window_id())
             });
-        return Err(DesktopError::TargetNotFound(super::roles::overlay_editor_window_hint(
+        return Err(DesktopError::TargetNotFound(roles::overlay_editor_window_hint(
             id, &role, over,
         )));
     }
@@ -494,7 +499,7 @@ pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax,
 /// one app. Empty without the Accessibility grant.
 pub fn window_states(pid: i32) -> HashMap<u32, (String, bool)> {
     let mut out = HashMap::new();
-    if !trusted() || get_window_fn().is_none() {
+    if !trusted() || get_window_fn().is_none() || paused_by_kernel(pid) {
         return out;
     }
     let Some(app) = Ax::application(pid) else { return out };

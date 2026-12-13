@@ -6,8 +6,10 @@
 //
 // 1. The agent pane's own stylesheet, in build-agent-pane-web.sh's order, cascaded by jsdom over the
 //    pane's clickable things: each computes `default`, its label and icon too. Text that is not a
-//    link keeps the I-beam.
-// 2. No webview stylesheet or className sets the pointing hand (`cursor: pointer`, `cursor-pointer`);
+//    link keeps the I-beam. Links in a reply's text are the one exception: they show the hand
+//    (Lucas, 2026-12-05; chips/linkCursor.css).
+// 2. No webview stylesheet outside scripts/cmux-next/pointer-cursor-allowlist.txt, and no
+//    className, sets the pointing hand (`cursor: pointer`, `cursor-pointer`);
 //    scripts/cmux-next/check-default-cursor.py holds the Swift side and every source file to it.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -33,12 +35,18 @@ const PANE = `
 <div class="acpmux-shell">
   <div class="cv-md selectable">
     <p data-expect="auto">Reply text, and a file named <span class="cv-link is-file" data-expect="auto">notes.md</span>.</p>
-    <a data-expect="default" data-name="pull request chip" class="cv-link cv-chip is-web is-ref" href="https://github.com/manaflow-ai/cmux/pull/1"><svg data-expect="default" data-name="chip icon" class="cv-chip__icon"></svg><span data-expect="default" data-name="chip label" class="cv-chip__label">manaflow-ai/cmux#1</span><span class="cv-chip__title">Title</span></a>
-    <a data-expect="default" data-name="web link" class="cv-link cv-chip is-web" href="https://example.com"><span class="cv-chip__label">example.com</span></a>
-    <button data-expect="default" data-name="path chip" type="button" class="cv-chip is-path"><span data-expect="default" data-name="path chip label" class="cv-chip__label">App.tsx</span></button>
-    <a data-expect="default" data-name="app link" class="cv-link is-app" href="cmux://open">open</a>
-    <button data-expect="default" data-name="needs-you link" type="button" class="cv-link is-needs-you"><span class="acpmux-needs-you-dot"></span>Needs you</button>
-    <button data-expect="default" data-name="started chat chip" type="button" class="acpmux-started-chip">a chat</button>
+    <a data-expect="pointer" data-name="pull request chip" class="cv-link cv-chip is-web is-ref" href="https://github.com/manaflow-ai/cmux/pull/1"><svg data-expect="pointer" data-name="chip icon" class="cv-chip__icon"></svg><span data-expect="pointer" data-name="chip label" class="cv-chip__label">manaflow-ai/cmux#1</span><span class="cv-chip__title">Title</span></a>
+    <a data-expect="pointer" data-name="web link" class="cv-link cv-chip is-web" href="https://example.com"><span class="cv-chip__label">example.com</span></a>
+    <button data-expect="pointer" data-name="path chip" type="button" class="cv-chip is-path"><span data-expect="pointer" data-name="path chip label" class="cv-chip__label">App.tsx</span></button>
+    <span data-expect="default" data-name="file on another machine" class="cv-chip is-path is-elsewhere"><span class="cv-chip__label">notes.md</span></span>
+    <a data-expect="pointer" data-name="app link" class="cv-link is-app" href="cmux://open">open</a>
+    <button data-expect="pointer" data-name="needs-you link" type="button" class="cv-link is-needs-you"><svg class="acpmux-needs-you-mark"></svg>Needs you</button>
+    <button data-expect="pointer" data-name="started chat chip" type="button" class="acpmux-started-chip">a chat</button>
+    <a data-expect="pointer" data-name="cmux chat link" class="cv-cmux-link acpmux-started-chip" href="cmux://chat/1">A chat</a>
+    <span data-expect="default" data-name="tool badge" class="cv-cmux-link acpmux-started-chip cv-tool-badge">Browser</span>
+    <a data-expect="pointer" data-name="commit link" class="cv-sha" href="https://github.com/o/r/commit/abc1234">abc1234</a>
+    <a data-expect="pointer" data-name="link with a time" class="cv-link" href="https://example.com"><span data-expect="pointer" data-name="time in a link" class="cv-time-hover">15:04 UTC</span></a>
+    <span data-expect="help" data-name="time in text" class="cv-time-hover">15:04 UTC</span>
     <sup class="cv-fnref"><button data-expect="default" data-name="footnote mark" type="button">1</button></sup>
   </div>
   <!-- An image thumbnail's button shows zoom-in, and so does the image in it. -->
@@ -114,7 +122,7 @@ const PANE = `
   <label data-expect="default" data-name="locked choice with a link"><input type="checkbox" disabled /><span data-expect="default" data-name="locked choice words">Locked</span> <a data-expect="default" data-name="help link in a locked choice" href="/help"><span data-expect="default" data-name="help link words">Help</span></a> <button data-expect="default" data-name="button in a locked choice" type="button">Why</button></label>
 </div>`;
 
-test("every clickable thing in the agent pane shows the arrow, enabled or disabled", () => {
+test("every clickable thing in the agent pane shows the arrow, enabled or disabled, and a reply's links the hand", () => {
   const css = paneSheets()
     .map((path) => readFileSync(path, "utf8").replace(/^@import .*$/gm, ""))
     .join("\n");
@@ -334,8 +342,17 @@ test("no stylesheet sets the pointing hand", () => {
     .filter((rule) => rule.file === "ui/ui.css")
     .sort((a, b) => a.line - b.line)[0];
   expect(uiFirst?.selectors.join(", ")).toStartWith(":where(.ui-popup, .ui-tooltip, .ui-toolbar, .ui-button,");
+  // Links in a reply's text show the hand (chips/linkCursor.css): the sheets in the allowlist.
+  const allowed = new Set(
+    readFileSync(join(repo, "scripts/cmux-next/pointer-cursor-allowlist.txt"), "utf8")
+      .split("\n")
+      .map((line) => line.split("#")[0]!.trim())
+      .filter((entry) => entry.startsWith("webviews/src/"))
+      .map((entry) => entry.slice("webviews/src/".length)),
+  );
+  expect(allowed).toContain("agent-session/acpmux/chips/linkCursor.css");
   const offenders = styleRules()
-    .filter((rule) => /(^|[;\s{])cursor\s*:\s*pointer\b/.test(rule.body))
+    .filter((rule) => !allowed.has(rule.file) && /(^|[;\s{])cursor\s*:\s*pointer\b/.test(rule.body))
     .map((rule) => `${rule.file}:${rule.line} ${rule.selectors.join(", ")}`);
   expect(offenders).toEqual([]);
 });

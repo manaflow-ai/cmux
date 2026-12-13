@@ -18,5 +18,3 @@ export const trayHeadHeightLook = defineExperiment({
   },
   defaultArm: "roomy",
 });
-
-export type TrayHeadHeight = keyof typeof trayHeadHeightLook.arms;

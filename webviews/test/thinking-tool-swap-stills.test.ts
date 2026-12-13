@@ -1,6 +1,7 @@
 // Stills of the live line's "Thinking" handing over to a tool call, frame by frame, for review (Leo,
 // 2026-11-21: "the animation for the Thinking swapping to tool calls also probably needs to be
-// smoothed out"). Run with CMUX_SWAP_STILLS=<dir> (and CMUX_SWAP_LOOKS=roll,exit,quick,cross,slide; CMUX_SWAP_THEME=light):
+// smoothed out"). Run with CMUX_SWAP_STILLS=<dir> (and CMUX_SWAP_LOOKS=roll,exit,quick,cross,slide, or edge:row,edge:clip for the top edge's looks;
+// CMUX_SWAP_THEME=light):
 // each look writes PNGs of the live line's corner, one per 120 Hz frame from the call's arrival on,
 // plus frames.json with, per frame, the leaving words' box and ink, the arriving words' box, the
 // live line's and the arriving row's boxes and ink. Skipped otherwise: it asserts nothing (the
@@ -15,7 +16,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { recordSwap, SWAP_PAGE, swapFrameGate } from "./support/thinkingToolSwap";
+import { recordSwap, SWAP_ARM_QUERY, SWAP_PAGE, swapFrameGate } from "./support/thinkingToolSwap";
 
 await requireBrowserLane("thinking-tool-swap-stills.test.ts", async () => {
   setDefaultTimeout(240_000);
@@ -56,7 +57,9 @@ await requireBrowserLane("thinking-tool-swap-stills.test.ts", async () => {
         await page.addInitScript(swapFrameGate);
         const theme = process.env.CMUX_SWAP_THEME ?? "dark";
         await page.emulateMedia({ colorScheme: theme === "light" ? "light" : "dark" });
-        await page.goto(`http://127.0.0.1:${port}${PAGE}?clock=frames&rows=1${look ? `&liveSwap=${look}` : ""}`);
+        // `edge:NAME` is a top edge look (conversation.css `data-live-edge`), else a hand-over look.
+        const arm = look.startsWith("edge:") ? `&liveEdge=${look.slice(5)}` : look ? `&liveSwap=${look}` : "";
+        await page.goto(`http://127.0.0.1:${port}${PAGE}?clock=frames&rows=1${SWAP_ARM_QUERY}${arm}`);
         const shots: Buffer[] = [];
         const full: Buffer[] = [];
         let clipTop: number | undefined;
@@ -66,7 +69,7 @@ await requireBrowserLane("thinking-tool-swap-stills.test.ts", async () => {
           if (index === 0 || index === landed + 48) full.push(await page.screenshot());
         });
         expect(frames.length).toBeGreaterThan(0);
-        const dir = path.join(OUT!, `${look || "shipped"}-${theme}`);
+        const dir = path.join(OUT!, `${(look || "shipped").replace(":", "-")}-${theme}`);
         mkdirSync(dir, { recursive: true });
         shots.forEach((png, index) => writeFileSync(path.join(dir, `${String(index).padStart(2, "0")}.png`), png));
         full.forEach((png, index) => writeFileSync(path.join(dir, `full-${index ? "end" : "start"}.png`), png));

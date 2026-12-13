@@ -26,8 +26,8 @@ const PAGE = 100;
 /// How long the search field stays still before its query is read: one read per settled query,
 /// not one per key (each read ranks every chat).
 export const SEARCH_SETTLE_MS = 150;
-/// How long a first read may go unanswered before the list says it couldn't load and offers Try
-/// again: a read that never answers (a stuck daemon) otherwise keeps the skeleton up for good.
+/// How long a first read may go unanswered before the list asks again on its own (AllChatsList,
+/// autoRetry.ts): a read that never answers (a stuck daemon) otherwise keeps the skeleton up for good.
 export const CHATS_READ_CEILING_MS = 15_000;
 type State = {
   query: string;
@@ -37,9 +37,9 @@ type State = {
   loaded: boolean;
   /// The daemon's index has finished its first scan (`ready`); before that an empty page is not "No chats".
   ready: boolean;
-  /// The last first-page read failed (the daemon did not answer): the list says so and offers Try again.
+  /// The last first-page read failed (the daemon did not answer): the list asks again on its own.
   failed: boolean;
-  /// The cursor page that last failed. The loader stays in place, so it must expose its own retry.
+  /// The cursor page that last failed. The loader stays in place, so the list asks for it again itself.
   failedCursor?: string;
   /// The query `rows` answer; a failed read for another query drops them rather than show them under it.
   rowsQuery: string;
@@ -147,7 +147,7 @@ export function useChatPages(load: LoadChatsPage) {
         if (ticket !== generation.current) return;
         if (inFlight.current === marker) inFlight.current = undefined;
         setState((s) => {
-          // A failed page keeps the cursor. The loader may still be in view, so the row exposes Retry.
+          // A failed page keeps the cursor. The loader may still be in view, so the list asks again.
           if (!page)
             return {
               ...s,
@@ -220,19 +220,29 @@ export function useChatPages(load: LoadChatsPage) {
             );
           }
           if (page && ticket === generation.current) {
+            const complete = page.ready !== false && !page.nextCursor;
+            // A complete refresh is authoritative over any older page still in flight.
+            const pending = inFlight.current;
+            const supersedesPage = complete && pending !== undefined &&
+              pending.startsWith(`${ticket}:`) && pending !== `${ticket}:`;
+            if (supersedesPage) {
+              generation.current++;
+              inFlight.current = undefined;
+            }
             const replace = replaceSaved.current;
             replaceSaved.current = false;
             setState((s) => {
               if (s.query !== query) return s;
               const fresh = rowsOf(page);
+              const loading = supersedesPage ? false : s.loading;
+              const failedCursor = complete ? undefined : s.failedCursor;
               if (replace && !pagedPastSaved.current) {
                 const nextCursor = page.nextCursor && fresh.length > 0 ? page.nextCursor : undefined;
-                return { ...s, rows: fresh, nextCursor, ready: page.ready !== false };
+                return { ...s, rows: fresh, nextCursor, ready: page.ready !== false, loading, failedCursor };
               }
               // An index-ready first page without a cursor is the whole list: rows omitted from it
               // were deleted or archived. A paged first page cannot distinguish those from rows
               // that merely moved to a later page, so retain older fetched rows in that case.
-              const complete = page.ready !== false && !page.nextCursor;
               const named = new Set(fresh.map((row) => row.key));
               const rows = complete
                 ? fresh
@@ -240,6 +250,10 @@ export function useChatPages(load: LoadChatsPage) {
                     fresh,
                     replace ? s.rows.filter((row) => !savedKeys.has(row.key) || named.has(row.key)) : s.rows,
                   );
+              // A formerly complete list can gain a later page even if its first rows are identical.
+              // Preserve an outstanding later-page cursor; otherwise use the new first-page boundary.
+              const nextCursor = complete ? undefined : (s.nextCursor ?? (fresh.length > 0 ? page.nextCursor : undefined));
+              const ready = complete || s.ready;
               // Most pushes change nothing on the first page: the list keeps its rows (no re-render).
               const same =
                 rows.length === s.rows.length &&
@@ -251,8 +265,11 @@ export function useChatPages(load: LoadChatsPage) {
                       row.title === s.rows[i]?.title &&
                       row.cwd === s.rows[i]?.cwd),
                 ) &&
-                (!complete || (s.nextCursor === undefined && s.ready));
-              return same ? s : { ...s, rows, ...(complete ? { nextCursor: undefined, ready: true } : {}) };
+                nextCursor === s.nextCursor &&
+                ready === s.ready &&
+                loading === s.loading &&
+                failedCursor === s.failedCursor;
+              return same ? s : { ...s, rows, nextCursor, ready, loading, failedCursor };
             });
           }
           const again = refreshing.current === "again";

@@ -24,9 +24,6 @@ extension ScreenContentView {
         if stepRows(dt, spring: cameraSpring) { moving = true }
         if stepAreas(dt, policy: policy) { moving = true }
         if MotionTrace.isEnabled { MotionTrace.sample("layout.travel", Double(travelLeft)) }
-        let panesMoving = paneFrames.values.contains { $0.rect != $0.targetRect }
-        // The panes landed: their terminals' grids go to the PTY once, now.
-        if holdsGrids, !panesMoving { holdsGrids = false }
         if !isUserScrolling {
             if scroll.advance(dt, parameters: cameraSpring, epsilon: 0.25) {
                 moving = true
@@ -40,10 +37,12 @@ extension ScreenContentView {
         // frame's step, as `travelLeft` is for the panes (New Column moves only the camera).
         if MotionTrace.isEnabled { MotionTrace.sample("layout.camera", Double(abs(scroll.target - scroll.value))) }
         applyPresentation()
+        // A transition settling (a split's, a sidebar's) moved in this frame: its commit is the settle so far.
+        if moving { noteTimedMotion() }
         if moving, let window { drawAhead(MotionClock.forWindow(window).nextFrameInterval, policy: policy) }
         // The key resize's spring landed (the hosts laid their content out at rest in this pass): the next motion
         // resizes content live again unless another key press holds it.
-        if !moving { holdsContentForKeyResize = false }
+        if !moving { holdsContentForKeyResize = false; releaseLanding = false }
         // The motion landed with no drag left: the pane views post again.
         if !moving { releasePaneFrameNoticesIfSettled() }
         return moving
@@ -85,6 +84,11 @@ extension ScreenContentView {
     /// The spring a pane or divider frame moves on: a keyboard resize press, the one layout change whose frames spring
     /// (`reconcile`). A structural change is one commit and springs nothing.
     static let frameSpring = MotionSpring.move
+    /// The spring a divider's release lands on (instant-splits gap row 4): the fixed motion length D every transition
+    /// moves on (`split`, about 100 ms), not `move`'s 166 ms, so a released drag settles inside the split budget.
+    static let releaseSpring = MotionSpring.split
+    /// The spring the frames move on now: the release's while a released divider lands (``releaseLanding``).
+    var currentFrameSpring: MotionSpring { releaseLanding ? Self.releaseSpring : Self.frameSpring }
 
     /// Steps every pane and divider spring by `dt`, no presentation (`step`'s first part). The panes and dividers are
     /// one motion: none settles on its own (an edge with a shorter travel would snap frames before the others and
@@ -92,7 +96,7 @@ extension ScreenContentView {
     /// True while any of them still moves.
     func advancePaneAndDividerSprings(_ dt: Double, policy: MotionPolicy) -> Bool { // perf-hot: 4ms motion-frame
         var moving = false
-        let frameSpring = policy.spring(Self.frameSpring), appear = policy.spring(.appear)
+        let frameSpring = policy.spring(currentFrameSpring), appear = policy.spring(.appear)
         // Each spring is read, stepped and written back: an in-place `dict[key]?.advance(...)` goes through
         // `Dictionary.subscript._modify`, whose coroutine frame the runtime allocates on the heap, one per spring.
         let panes = Array(paneFrames.keys), dividers = Array(dividerFrames.keys)
@@ -205,7 +209,7 @@ extension ScreenContentView {
             let placed = frame.rect.offsetBy(dx: (scrolls ? strip : 0) - areaOffset(of: pane) + carried.dx, dy: -rowOffset(of: pane) + carried.dy).pixelEdges(scale)
             // Before the frame moves: chrome that re-checks itself on the move reads the rest. On the pixel grid as the
             // placed frame is, so a pane at rest under a camera resting between pixels has a zero rest offset.
-            let rest = frame.targetRect.offsetBy(dx: (scrolls ? restStrip : 0) - areaOffset(of: pane), dy: -rowOffset(of: pane))
+            let rest = frame.targetRect.offsetBy(dx: (scrolls ? restStrip : 0) - restAreaOffset(of: pane), dy: -restRowOffset(of: pane))
                 .pixelEdges(scale)
             let restOffset = CGVector(dx: rest.minX - placed.minX, dy: rest.minY - placed.minY)
             // On a spring until the frame it lands at is laid out (`PaneHostView.isOnLayoutSpring`).
@@ -243,7 +247,7 @@ extension ScreenContentView {
                 // frames come from an empty viewport, and laying every pane out there broke Auto Layout
                 // constraints in each one (4.77 s for moveWorkspaceToNewWindow in STRESS); the window's
                 // layout pass lays them out once the root has its size.
-                if laysOutNow, placed.width >= 1, placed.height >= 1 { host.layoutSubtreeIfNeeded() }
+                if laysOutNow, placed.width >= 1, placed.height >= 1 { ResizeStepTimes.live("pane_layout", in: window) { host.layoutSubtreeIfNeeded() } }
                 changed = true
             } else if host.frame.origin != placed.origin {
                 // A pane that only moves (the strip camera, a column opening beside it) keeps its
@@ -288,6 +292,7 @@ extension ScreenContentView {
             if let area = shownArea { pointerClip = pointerClip.map { $0.intersection(area) } ?? area }
             view.cursorClip = pointerClip
         }
+        zoomDim.motion.reconcileUnderScroll(on: self)
         zoomDim.panesPlaced(on: self) // panes and dividers are placed: a split's, a close's and a zoom's panes move; a zoom's dim comes, an unzoom's goes
         // A pan with the finger down is layout motion too (hasMotion leaves user gestures out): motion-time content
         // (divider catcher panels, page windows) waits for the landing. The landing frame's advanceFrame clears it.

@@ -7,7 +7,7 @@
 
 use crate::Result;
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 /// A chunk's id.
@@ -23,6 +23,13 @@ pub const KIND_TABLE: u8 = b'T';
 const CODEC_RAW: u8 = 0;
 const CODEC_ZSTD: u8 = 1;
 const HEADER: usize = 6;
+/// The largest uncompressed chunk this crate will encode or decode.
+///
+/// This is also the upper bound passed to zstd when a received chunk declares its
+/// expanded size.  Bundle and peer readers apply a corresponding bound to the
+/// stored representation before allocating it.
+pub(crate) const MAX_CHUNK_BYTES: usize = 256 << 20;
+pub(crate) const MAX_STORED_CHUNK_BYTES: usize = MAX_CHUNK_BYTES + HEADER;
 /// zstd's window is 8 MiB at level 19; a chunk larger than that (one huge line) gets a window
 /// that covers it, up to the 128 MiB every decoder accepts.
 const WINDOW_DEFAULT: usize = 8 << 20;
@@ -66,6 +73,14 @@ pub fn chunk_id(kind: u8, payload: &[u8]) -> Id {
 
 /// A chunk as its file holds it: header and compressed bytes.
 pub fn encode_chunk(kind: u8, payload: &[u8], level: i32) -> Result<Vec<u8>> {
+    if payload.len() > MAX_CHUNK_BYTES {
+        return Err(format!(
+            "a chunk of {} bytes is over the {} byte chunk limit",
+            payload.len(),
+            MAX_CHUNK_BYTES
+        )
+        .into());
+    }
     let len = u32::try_from(payload.len()).map_err(|_| {
         format!("a chunk of {} bytes is over the 4 GiB a chunk holds", payload.len())
     })?;
@@ -91,10 +106,40 @@ pub fn decode_chunk(file: &[u8]) -> Result<(u8, Vec<u8>)> {
     let &[codec, kind, a, b, c, d, ref body @ ..] = file else {
         return Err("a chunk file is shorter than its header".into());
     };
+    if file.len() > MAX_STORED_CHUNK_BYTES {
+        return Err(format!(
+            "a chunk file of {} bytes is over the {} byte chunk limit",
+            file.len(),
+            MAX_STORED_CHUNK_BYTES
+        )
+        .into());
+    }
     let len = u32::from_le_bytes([a, b, c, d]) as usize;
+    if len > MAX_CHUNK_BYTES {
+        return Err(format!(
+            "a chunk expands to {len} bytes, over the {MAX_CHUNK_BYTES} byte chunk limit"
+        )
+        .into());
+    }
     let payload = match codec {
-        CODEC_RAW => body.to_vec(),
-        CODEC_ZSTD => zstd::bulk::Decompressor::new()?.decompress(body, len)?,
+        CODEC_RAW => {
+            if body.len() != len {
+                return Err(format!("a raw chunk says {len} bytes and holds {}", body.len()).into());
+            }
+            body.to_vec()
+        }
+        CODEC_ZSTD => {
+            let mut d = zstd::stream::read::Decoder::new(body)?;
+            d.window_log_max(27)?;
+            let mut payload = Vec::with_capacity(len.min(64 << 10));
+            (&mut d).take(len as u64).read_to_end(&mut payload)?;
+            if payload.len() != len || d.read(&mut [0u8; 1])? != 0 {
+                return Err(
+                    format!("a zstd chunk does not expand to its declared {len} bytes").into()
+                );
+            }
+            payload
+        }
         other => {
             return Err(
                 format!("a chunk file has codec {other}, which this build does not read").into()
@@ -174,6 +219,30 @@ impl Store {
         write_atomic(&path, file)
     }
 
+    /// Whether the local file decodes to the requested content id. A torn or damaged
+    /// file can be requested again when resuming a transfer.
+    pub fn verified(&self, id: &Id) -> Result<bool> {
+        let file = match fs::read(self.chunk_path(id)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(decode_chunk(&file).is_ok_and(|(kind, bytes)| chunk_id(kind, &bytes) == *id))
+    }
+
+    /// Accepts a received file only under its content id. Replace any damaged local copy.
+    pub fn receive(&self, id: &Id, file: &[u8]) -> Result<()> {
+        let (kind, bytes) = decode_chunk(file)?;
+        if chunk_id(kind, &bytes) != *id {
+            return Err(format!("chunk {} does not hash to its id", hex(id)).into());
+        }
+        let path = self.chunk_path(id);
+        if fs::read(&path).is_ok_and(|local| local == file) {
+            return Ok(());
+        }
+        write_atomic(&path, file)
+    }
+
     /// Every chunk id in the store.
     pub fn ids(&self) -> Result<Vec<Id>> {
         let mut out = Vec::new();
@@ -195,12 +264,13 @@ impl Store {
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or("a path with no folder")?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let name = path.file_name().and_then(|n| n.to_str()).ok_or("a path with no name")?;
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let mut f = fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    f.write_all(bytes)?;
-    f.sync_data()?;
-    drop(f);
-    fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_data()?;
+    tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

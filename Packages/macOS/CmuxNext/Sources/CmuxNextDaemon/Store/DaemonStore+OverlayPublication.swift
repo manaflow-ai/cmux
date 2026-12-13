@@ -56,7 +56,11 @@ extension DaemonStore {
         if let before = listBeforeLift {
             listBeforeLift = nil
             // The same storage: no lift or restore wrote the list (no pending intent moved a workspace), O(1).
-            if !before.sharesStorage(with: workspaceList), !before.elementsEqual(workspaceList, by: ===) { workspaces = workspaceList }
+            // The unread counts take in only what the lift changed (`adoptUnread(from:)`, from the list before it).
+            if !before.sharesStorage(with: workspaceList), !before.elementsEqual(workspaceList, by: ===) {
+                withMutation(keyPath: \.workspaces) {}
+                adoptUnread(from: before)
+            }
         }
         for workspace in held.workspaces { workspace.publishHeldScreens() }
         for screen in held.screens { screen.publishHeldTree() }
@@ -78,6 +82,7 @@ extension IntentUndo {
     var splitScreen: ScreenID? {
         switch self {
         case .splitPane(let screen, _, _, _): screen
+        case .splitTab(let split, _): split.splitScreen
         case .closedStandIn(let overlay, _): overlay?.splitScreen
         case .guessedTab(_, let provisional): provisional?.splitScreen
         default: nil

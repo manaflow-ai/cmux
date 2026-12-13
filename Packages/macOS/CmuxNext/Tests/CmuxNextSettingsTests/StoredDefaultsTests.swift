@@ -13,11 +13,12 @@ import Testing
     let home = FileManager.default.temporaryDirectory.appending(path: "cn-stored-defaults-\(UUID().uuidString)")
     var url: URL { home.appending(path: "cmux-next.json") }
 
-    func controller(_ text: String, managed: ManagedPreferences = ManagedPreferences()) async throws -> SettingsController {
+    func controller(_ text: String, managed: ManagedPreferences = ManagedPreferences(), sidebarLooks: URL? = SidebarLookPreset.bundledFolder) async throws -> SettingsController {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         try Data(text.utf8).write(to: url)
         let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(managed), managedWatchFiles: [])
+        settings.sidebarLooksFolder = sidebarLooks
         await settings.reload()
         return settings
     }
@@ -29,9 +30,50 @@ import Testing
         return defaults
     }
 
+    @Test(arguments: ["claude", "codex", "studio"])
+    func automaticFollowsTheSidebarLookUntilItIsAnOverride(_ look: String) async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let looks = home.appending(path: "sidebar-looks")
+        try FileManager.default.createDirectory(at: looks, withIntermediateDirectories: true)
+        try Data(#"{ "sidebar.groupHeader.background": "sections" }"#.utf8).write(to: looks.appending(path: "\(look).json"))
+        let settings = try await controller(#"{ "sidebar": { "groupHeader": { "background": "folder" } } }"#, sidebarLooks: looks)
+        let path = SidebarSectionsSetting.groupHeaderBackgroundPath
+        let row = try #require(SettingsSchema.descriptor(for: path))
+
+        try await settings.setSetting(row, to: .string("auto"), by: .user)
+        #expect(try await settings.file.value(at: path) == nil)
+        #expect(!settings.isCustomized(row))
+        try await settings.setSetting(at: SidebarLookPreset.configPath, to: .string(look), by: .user)
+        #expect(settings.snapshot.sidebarSections.groupHeaderBackground == .sections)
+
+        try await settings.setSetting(row, to: .string("auto"), by: .user)
+        #expect(settings.snapshot.sidebarSections.groupHeaderBackground == .auto)
+        #expect(try await settings.file.value(at: path) == .string("auto"))
+        #expect(settings.isCustomized(row))
+
+        let report = try #require(try await settings.forgetStoredDefaults(marker: try marker()))
+        #expect(report.kept[row.id] == .string("auto"))
+        #expect(try await settings.file.value(at: path) == .string("auto"))
+
+        try await settings.setSetting(row, to: nil, by: .user)
+        #expect(try await settings.file.value(at: path) == nil)
+        #expect(try await settings.file.value(at: SidebarLookPreset.configPath) == .string(look))
+        #expect(settings.snapshot.sidebarSections.groupHeaderBackground == .sections)
+        #expect(!settings.isCustomized(row))
+    }
+
+    @Test func launchKeepsAutomaticFromAnOlderSettingsFile() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let settings = try await controller(#"{ "sidebar": { "groupHeader": { "background": "auto" } } }"#)
+        let path = SidebarSectionsSetting.groupHeaderBackgroundPath
+        let report = try #require(try await settings.forgetStoredDefaults(marker: try marker()))
+        #expect(report.kept[path.joined(separator: ".")] == .string("auto"))
+        #expect(try await settings.file.value(at: path) == .string("auto"))
+    }
+
     @Test func writingTheDefaultStoresNothing() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
-        let settings = try await controller(#"{ "appearance": { "chromeStyle": "card" } }"#)
+        let settings = try await controller(#"{ "appearance": { "chromeStyle": "shell" } }"#)
         let style = try #require(SettingsSchema.descriptor(for: ChromeStyleSetting.configPath))
 
         try await settings.setSetting(style, to: .string(ChromeStyleSetting.fallback.rawValue), by: .user)
@@ -39,15 +81,15 @@ import Testing
         #expect(try await settings.file.value(at: ["appearance"]) == nil, "the emptied object goes too")
         #expect(settings.snapshot.chromeStyle == ChromeStyleSetting.fallback)
 
-        try await settings.setSetting(style, to: .string(ChromeStyle.card.rawValue), by: .user)
-        #expect(try await settings.file.value(at: ChromeStyleSetting.configPath) == .string("card"))
+        try await settings.setSetting(style, to: .string(ChromeStyle.shell.rawValue), by: .user)
+        #expect(try await settings.file.value(at: ChromeStyleSetting.configPath) == .string("shell"))
     }
 
     /// MDM recommends another style, which fills the key when the file leaves it out, so only a
     /// stored default keeps the person's pick.
     @Test func aRecommendedValueKeepsAnExplicitDefault() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
-        let settings = try await controller("{}", managed: ManagedPreferences(recommended: ["appearance.chromeStyle": .string("card")]))
+        let settings = try await controller("{}", managed: ManagedPreferences(recommended: ["appearance.chromeStyle": .string("shell")]))
         let style = try #require(SettingsSchema.descriptor(for: ChromeStyleSetting.configPath))
 
         try await settings.setSetting(style, to: .string(ChromeStyleSetting.fallback.rawValue), by: .user)
@@ -65,7 +107,7 @@ import Testing
     @Test func aTeamDefaultKeepsAnExplicitDefault() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         let settings = try await controller("{}")
-        settings.setTeamPolicy(TeamPolicyLayer(teamName: "Acme", defaults: ["appearance.chromeStyle": .string("card")]))
+        settings.setTeamPolicy(TeamPolicyLayer(teamName: "Acme", defaults: ["appearance.chromeStyle": .string("shell")]))
         await settings.reload()
         #expect(try await writingTheDefault(ChromeStyleSetting.configPath, in: settings) == .string(ChromeStyleSetting.fallback.rawValue))
     }
@@ -174,6 +216,10 @@ import Testing
         #expect(try await settings.file.value(at: ChromeStyleSetting.configPath) == .string("flat-sidebar-line"))
     }
 
+    /// The toggle `updates.automatic` replaced (Leo 2026-11-22: "maybe too many settings and nonsense that
+    /// can be consolidated"); files written before still carry it, and it still answers for the choice.
+    static let oldDownloadPath = ["updates", "downloadAutomatically"]
+
     /// cmux-next.json is one file for every build on the Mac (NIGHTLY, RC, each tagged DEV build), and
     /// each build has its own UserDefaults. The pass runs once per file: a build that launches later
     /// on the same file leaves the person's pick of a former default alone. It ran once per build, so
@@ -231,9 +277,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: home) }
         let off = try await controller(#"{ "updates": { "downloadAutomatically": false } }"#)
         let report = try #require(try await off.forgetStoredDefaults(marker: try marker()))
-        #expect(report.dropped[UpdatesSettings.downloadAutomaticallyPath.joined(separator: ".")] == nil)
-        #expect(try await off.file.value(at: UpdatesSettings.downloadAutomaticallyPath) == .bool(false))
+        #expect(report.dropped[Self.oldDownloadPath.joined(separator: ".")] == nil)
+        #expect(try await off.file.value(at: Self.oldDownloadPath) == .bool(false))
         #expect(!off.snapshot.updates.downloadAutomatically)
+        #expect(off.snapshot.updates.automatic == .notify, "the retired toggle's off reads as Notify Only")
     }
 
     /// Writes the record an earlier build's pass left beside the file, with `dropped`.
@@ -253,7 +300,7 @@ import Testing
         await settings.runLaunchMigrations(marker: try marker())
         // On by default since Leo 2026-11-07, so the dropped `true` is the default: Automatic Updates
         // is on and the key stays unset, following the default.
-        #expect(try await settings.file.value(at: UpdatesSettings.downloadAutomaticallyPath) == nil)
+        #expect(try await settings.file.value(at: Self.oldDownloadPath) == nil)
         #expect(settings.snapshot.updates.downloadAutomatically)
         #expect(try await settings.file.value(at: ["diff", "layout"]) == nil)
         #expect(try await settings.file.value(at: ["workspaces", "newPlacement"]) == .string("bottom"))
@@ -266,11 +313,11 @@ import Testing
         try forgottenRecord(dropped: ["updates.downloadAutomatically": .bool(true)])
 
         #expect(try await settings.restoreWronglyForgottenDefaults() == [])
-        #expect(try await settings.file.value(at: UpdatesSettings.downloadAutomaticallyPath) == .bool(false))
+        #expect(try await settings.file.value(at: Self.oldDownloadPath) == .bool(false))
 
-        try await settings.file.remove(UpdatesSettings.downloadAutomaticallyPath)
+        try await settings.file.remove(Self.oldDownloadPath)
         #expect(try await settings.restoreWronglyForgottenDefaults() == nil, "once per file")
-        #expect(try await settings.file.value(at: UpdatesSettings.downloadAutomaticallyPath) == nil)
+        #expect(try await settings.file.value(at: Self.oldDownloadPath) == nil)
     }
 
     /// With no record beside the file (the pass never dropped anything), nothing is put back.
@@ -278,7 +325,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: home) }
         let settings = try await controller("{}")
         #expect(try await settings.restoreWronglyForgottenDefaults() == nil)
-        #expect(try await settings.file.value(at: UpdatesSettings.downloadAutomaticallyPath) == nil)
+        #expect(try await settings.file.value(at: Self.oldDownloadPath) == nil)
     }
 
     /// A null the first builds of this change stored for a default write goes once; a set value stays.
@@ -301,7 +348,7 @@ import Testing
     @Test func aValueSetSinceTheReadStays() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        try Data(#"{ "appearance": { "chromeStyle": "card", "theme": "Nord" }, "diff": { "layout": null } }"#.utf8).write(to: url)
+        try Data(#"{ "appearance": { "chromeStyle": "shell", "theme": "Nord" }, "diff": { "layout": null } }"#.utf8).write(to: url)
         let file = CmuxConfigFile(url: url, writer: TestSettingsWriter())
 
         let (removed, before) = try await file.removeUnchanged([
@@ -309,8 +356,8 @@ import Testing
             (path: ["diff", "layout"], value: .null),
         ])
         #expect(removed == [["diff", "layout"]])
-        #expect(before.contains("card"))
-        #expect(try await file.value(at: ChromeStyleSetting.configPath) == .string("card"))
+        #expect(before.contains("shell"))
+        #expect(try await file.value(at: ChromeStyleSetting.configPath) == .string("shell"))
         #expect(try await file.value(at: ["diff"]) == nil, "the emptied object goes too")
         #expect(try await file.value(at: ["appearance", "theme"]) == .string("Nord"))
     }

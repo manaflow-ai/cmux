@@ -10,14 +10,17 @@ public import CmuxNextDesignTokens
 /// as a macOS overlay scroller (Lawrence 2026-10-23, msg 11494: "auto-fades away, and grows bigger
 /// on near-hover so it's easier to grab"):
 ///
-/// - It shows while the user scrolls the view and fades out ``restDelay`` after the last step.
+/// - It shows while the user scrolls the view and fades out ``restDelay`` after the last step. The
+///   pointer alone never shows it (Leo 2026-11-22: "hovering only doesnt show"); it only holds and
+///   widens a knob a scroll showed.
 /// - Its grab zone (``grabZone``: the scroller's own strip, ``width`` wide at the trailing edge, a
 ///   sideways scroller's at the bottom edge) is one rect for the pointer and for a press: the
-///   pointer over it shows the knob and widens it from ``knobThickness`` to
+///   pointer over it widens a shown knob from ``knobThickness`` to
 ///   ``expandedKnobThickness``, and a press there grabs the knob or pages the track, pixel for
 ///   pixel the same columns (Lawrence 2026-11-20, msg 42498: "it is possible for me to hover close,
 ///   and for the width to change, but after i mousedown and drag, it fails to scroll"). Anywhere
-///   else, and while the knob would not widen, a press is the content's.
+///   else, and while the knob would not widen, a press is the content's. A resize handle's band
+///   (``ResizeBands``) has priority over the zone: a press in it resizes, never grabs the knob.
 /// - A grabbed knob follows the pointer 1:1 until the release, also once the pointer leaves the
 ///   bar; it stays wide while it is dragged.
 /// - Fades and the grow go through the ``MotionCategory/feedback`` gate: Reduce Motion, calm mode
@@ -47,17 +50,38 @@ public final class ThinScroller: NSScroller {
     static let knobAlpha: CGFloat = 0.32
     static let expandedKnobAlpha: CGFloat = 0.5
 
+    /// The knob's widths and opacities over the label color, at rest and wide.
+    public struct KnobLook: Equatable, Sendable {
+        public var thickness: CGFloat
+        public var expandedThickness: CGFloat
+        public var alpha: CGFloat
+        public var expandedAlpha: CGFloat
+
+        public init(thickness: CGFloat, expandedThickness: CGFloat, alpha: CGFloat, expandedAlpha: CGFloat) {
+            self.thickness = thickness
+            self.expandedThickness = expandedThickness
+            self.alpha = alpha
+            self.expandedAlpha = expandedAlpha
+        }
+
+        /// Every thin scroller's knob: ``knobThickness`` and ``expandedKnobThickness``.
+        public static let standard = KnobLook(thickness: knobThickness, expandedThickness: expandedKnobThickness,
+                                              alpha: knobAlpha, expandedAlpha: expandedKnobAlpha)
+    }
+
+    /// This scroller's knob. A surface with its own look (the command palette's Raycast knob) sets it once.
+    public var knobLook: KnobLook = .standard {
+        didSet {
+            guard knobLook != oldValue else { return }
+            restingKnob.look = knobLook
+            placeKnob(animated: false)
+        }
+    }
+
     /// True fades the knob out at rest; false keeps it shown while the content overflows.
     public var autoHides: Bool {
         get { presence.autoHides }
         set { update { $0.autoHides = newValue } }
-    }
-
-    /// True (the default, the terminal's too): the pointer near the edge reveals a hidden knob.
-    /// False: the pointer only holds and widens a knob already shown.
-    public var revealsNearPointerAtRest: Bool {
-        get { presence.revealsNearPointerAtRest }
-        set { update { $0.revealsNearPointerAtRest = newValue } }
     }
 
     /// True shows the knob while the user scrolls the scroll view (AppKit's live scroll: wheel,
@@ -130,7 +154,7 @@ public final class ThinScroller: NSScroller {
     /// ``expandedKnobThickness`` when `expanded`), 2 pt in from the scroller's trailing edge (a
     /// sideways scroller's bottom edge).
     public func knobRect(for rect: CGRect, expanded: Bool = false) -> CGRect {
-        let thickness = expanded ? Self.expandedKnobThickness : Self.knobThickness
+        let thickness = expanded ? knobLook.expandedThickness : knobLook.thickness
         guard isHorizontal else {
             return CGRect(x: bounds.maxX - thickness - 2, y: rect.minY + 2,
                           width: thickness, height: max(0, rect.height - 4))
@@ -185,8 +209,17 @@ public final class ThinScroller: NSScroller {
     /// column is in it or not, for both.
     public var grabZone: CGRect { frame }
 
+    /// `point` (the scroll view's coordinates) is in ``grabZone`` and not inside a resize handle's
+    /// band (``ResizeBands``): the handle has priority over this scroller, so a press in its band
+    /// resizes, and the pointer there does not widen the knob.
+    func inGrabZone(_ point: CGPoint) -> Bool {
+        guard grabZone.contains(point) else { return false }
+        guard let superview, let window else { return true }
+        return !ResizeBands.claims(superview.convert(point, to: nil), in: window)
+    }
+
     /// The knob is wide with the pointer in ``grabZone``: the content overflows and the pointer there
-    /// would show it (``revealsNearPointerAtRest``, or the knob already shown).
+    /// would hold it: the knob is already shown by a scroll (the pointer never reveals a hidden one).
     var widensUnderPointer: Bool {
         var near = presence
         near.pointer(near: true)
@@ -194,13 +227,14 @@ public final class ThinScroller: NSScroller {
     }
 
     /// The pointer moved over the scroll view to `point` (the scroll view's coordinates, the
-    /// scroller's frame's space), or left it (nil). In ``grabZone`` it reveals and widens the knob.
+    /// scroller's frame's space), or left it (nil). In ``grabZone`` it widens a knob that a scroll
+    /// already showed. A pointer over a hidden knob leaves it hidden.
     ///
     /// - Parameter point: The pointer in the scroll view's coordinates, or nil when it left the view.
     ///   The scroller's own tracking area calls it; a host that builds the scroller under the
     ///   pointer calls it once so the knob shows before the next move.
     public func pointerMoved(to point: CGPoint?) {
-        let near = point.map { grabZone.contains($0) } ?? false
+        let near = point.map { inGrabZone($0) } ?? false
         guard near != presence.pointerNear else { return }
         update { $0.pointer(near: near) }
     }
@@ -209,7 +243,7 @@ public final class ThinScroller: NSScroller {
     /// ``pointerMoved(to:)``'s: everywhere else, and at rest where the pointer does not reveal the
     /// knob, it is the content's.
     override public func hitTest(_ point: NSPoint) -> NSView? {
-        !isHidden && grabZone.contains(point) && widensUnderPointer ? self : nil
+        !isHidden && inGrabZone(point) && widensUnderPointer ? self : nil
     }
 
     override public func mouseDown(with event: NSEvent) {
@@ -290,6 +324,10 @@ public final class ThinScroller: NSScroller {
 final class ThinScrollerKnobView: NSView {
     private let bar = CALayer()
     private(set) var expanded = false
+    /// The bar's widths and opacities (its scroller's ``ThinScroller/knobLook``).
+    var look = ThinScroller.KnobLook.standard {
+        didSet { if look != oldValue { updateBar(animated: false) } }
+    }
     /// A sideways scroller's knob: the bar runs along the view's bottom side.
     var horizontal = false {
         didSet { if horizontal != oldValue { updateBar(animated: false) } }
@@ -330,8 +368,8 @@ final class ThinScrollerKnobView: NSView {
     }
 
     private func updateBar(animated: Bool) {
-        let thickness = expanded ? ThinScroller.expandedKnobThickness : ThinScroller.knobThickness
-        let alpha = expanded ? ThinScroller.expandedKnobAlpha : ThinScroller.knobAlpha
+        let thickness = expanded ? look.expandedThickness : look.thickness
+        let alpha = expanded ? look.expandedAlpha : look.alpha
         var color = CGColor(gray: 0.5, alpha: alpha)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             color = NSColor.labelColor.withAlphaComponent(alpha).cgColor

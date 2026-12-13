@@ -95,7 +95,8 @@ pub const FIRST_STEP: &str = "starting the mint";
 
 /// When a token minted at `minted_ms` that expires at `expires_ms` is renewed: at 2/3 of its life.
 pub fn renew_at_ms(minted_ms: u64, expires_ms: u64) -> u64 {
-    minted_ms.saturating_add(expires_ms.saturating_sub(minted_ms) / 3 * 2)
+    let life = Duration::from_millis(expires_ms.saturating_sub(minted_ms));
+    minted_ms.saturating_add(millis(cmux_deadline::renew_after(life)))
 }
 
 /// The decision for one caller.

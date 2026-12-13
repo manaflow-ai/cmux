@@ -10,13 +10,17 @@ nonisolated public struct KeptVersion: Equatable, Sendable {
     /// build predates rollback support.
     public var storeSchemas: [String: Int]?
     public var teamID: String?
+    /// The seal the click's check matched or took. The swap compares it again (``KeptVersionStore/stillSealed(_:)``).
+    var checkedSeal: KeptSeal?
     /// When this Mac kept it (``KeptRecord``); nil for a build kept before records.
     public var keptAt: Date?
     /// When it was built, `YYYY-MM-DD`; nil when not known.
     public var date: String?
+    /// The commit it was built from (`CMUXCommit` in its Info.plist); nil for a build without it.
+    public var commit: String?
 
     public init(build: String, shortVersion: String, bundle: URL, storeSchemas: [String: Int]?, teamID: String?,
-                keptAt: Date? = nil, date: String? = nil) {
+                keptAt: Date? = nil, date: String? = nil, commit: String? = nil) {
         self.build = build
         self.shortVersion = shortVersion
         self.bundle = bundle
@@ -24,6 +28,7 @@ nonisolated public struct KeptVersion: Equatable, Sendable {
         self.teamID = teamID
         self.keptAt = keptAt
         self.date = date
+        self.commit = commit
     }
 }
 

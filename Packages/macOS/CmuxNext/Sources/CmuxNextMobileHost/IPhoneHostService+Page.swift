@@ -41,6 +41,8 @@ extension IPhoneHostService {
             "pair_deny_title": .string(IPhoneHostStrings.pairDeny),
             "blocked": allowed && prompts.blocked > 0 ? .string(IPhoneHostStrings.blocked(prompts.blocked)) : .null,
             "blocked_help": .string(IPhoneHostStrings.blockedHelp),
+            // Starting cmux from a phone (`mobile.startFromPhone`) and what a sleeping Mac means.
+            "standby": standby.page(allowed: allowed, reported: state.standby),
         ]
     }
 
@@ -121,6 +123,7 @@ extension IPhoneHostService {
         case .online: return "online"
         case .waiting: return "waiting"
         case .removed: return "removed"
+        case .deviceIDTaken: return "waiting"
         }
     }
 
@@ -134,6 +137,9 @@ extension IPhoneHostService {
         case .online:
             return [IPhoneHostStrings.online, IPhoneHostStrings.phonesConnected(state.phones.count)].joined(separator: " · ")
         case .removed: return IPhoneHostStrings.removed
+        // Passing: a new id is registered at once (when that keeps failing, the phase becomes
+        // `.unavailable` with ``IPhoneHostStrings/deviceIDTaken``).
+        case .deviceIDTaken: return IPhoneHostStrings.connecting
         case .waiting(let reason):
             return reason.isEmpty ? IPhoneHostStrings.reconnecting : "\(IPhoneHostStrings.reconnecting) (\(reason))"
         }

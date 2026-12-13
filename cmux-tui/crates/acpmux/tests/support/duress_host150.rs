@@ -30,8 +30,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[path = "duress_starved.rs"]
 mod starved;
 
+#[path = "duress_cgroup.rs"]
+mod cgroup;
+
 /// Legs beside `ALL_LEGS` that a run names on purpose (`all` does not take them).
-pub(super) const EXTRA_LEGS: [&str; 3] = ["host150", "peerscale", starved::LEG];
+pub(super) const EXTRA_LEGS: [&str; 5] =
+    ["host150", "peerscale", starved::LEG, BURST_LEG, super::rfd0050::LEG];
+/// All ready peer links cut in one instant, then let redial (`peer_burst`).
+pub(super) const BURST_LEG: &str = "peerburst";
 /// The peer counts of `peerscale`.
 pub(super) const PEERSCALE: [usize; 4] = [1, 10, 20, 40];
 /// Peers in the host150 leg, at least (Leo's Mac held ~40 links).
@@ -54,7 +60,11 @@ const HOG_MEMORY_HIGH: &str = "256M";
 const HOG_MAX_BYTES: u64 = 16 << 30;
 
 pub(super) fn is_extra(leg: &str) -> bool {
-    leg == "host150" || leg == starved::LEG || peerscale_n(leg).is_some()
+    leg == "host150"
+        || leg == starved::LEG
+        || leg == BURST_LEG
+        || leg == super::rfd0050::LEG
+        || peerscale_n(leg).is_some()
 }
 
 /// `peerscale` names four legs; the rest pass through.
@@ -79,6 +89,7 @@ pub(super) fn peers_for(leg: &str, knob: usize) -> usize {
     match leg {
         "host150" => knob.max(HOST150_PEERS),
         starved::LEG => knob.max(starved::PEERS),
+        BURST_LEG => knob.max(HOST150_PEERS),
         _ => peerscale_n(leg).unwrap_or(knob),
     }
 }
@@ -91,6 +102,11 @@ pub(super) fn extra_cap(leg: &str) -> Duration {
         QUIET
     } else if leg == starved::LEG {
         starved::SETTLE
+    } else if leg == BURST_LEG {
+        BURST_READY + BURST_WATCH
+    } else if leg == super::rfd0050::LEG {
+        // The longer window, and the 30 s the RAM hog may take to hold its pages.
+        super::rfd0050::WINDOW_MIN + Duration::from_secs(30)
     } else {
         Duration::ZERO
     }
@@ -103,6 +119,76 @@ pub(super) fn host150_memory_high() -> String {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "192M".into())
+}
+
+// ---------------------------------------------------------------------------------------------
+// peerburst: every ready link cut at once.
+
+/// The longest peerburst waits for every peer's link to be open before the cut.
+const BURST_READY: Duration = Duration::from_secs(60);
+/// How long peerburst watches the redials after the cut.
+const BURST_WATCH: Duration = Duration::from_secs(15);
+
+/// The 2026-11-23 shape (one relay cut or one daemon stall drops every link together): wait for
+/// every proxy to hold an open link, cut them all in one instant while still accepting, and read
+/// the proxies' accepts: dials in the first 250 ms and first second, the most dialing in any
+/// 100 ms, and how long until every peer dialed again and every link is open again.
+pub(super) fn peer_burst(proxies: &[Proxy]) -> Value {
+    let ready_by = Instant::now() + BURST_READY;
+    let all_open = || proxies.iter().all(|p| p.wire.open.load(Ordering::Relaxed) >= 1);
+    while !all_open() && Instant::now() < ready_by {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ready_before = proxies.iter().filter(|p| p.wire.open.load(Ordering::Relaxed) >= 1).count();
+    // Let the first dials' own burst window pass so the cut starts a fresh one.
+    std::thread::sleep(Duration::from_secs(3));
+    let base: Vec<u64> = proxies.iter().map(|p| p.wire.accepts.load(Ordering::Relaxed)).collect();
+    let t0 = Instant::now();
+    for p in proxies {
+        p.cut(false);
+    }
+    let new_dials = || -> Vec<u64> {
+        proxies
+            .iter()
+            .zip(&base)
+            .map(|(p, b)| p.wire.accepts.load(Ordering::Relaxed).saturating_sub(*b))
+            .collect()
+    };
+    let mut timeline: Vec<(u128, u64)> = vec![];
+    let (mut all_dialed_ms, mut all_open_ms) = (None, None);
+    while t0.elapsed() < BURST_WATCH {
+        std::thread::sleep(Duration::from_millis(10));
+        let ms = t0.elapsed().as_millis();
+        let d = new_dials();
+        timeline.push((ms, d.iter().sum()));
+        if all_dialed_ms.is_none() && d.iter().all(|n| *n >= 1) {
+            all_dialed_ms = Some(ms);
+        }
+        if all_dialed_ms.is_some() && all_open_ms.is_none() && all_open() {
+            all_open_ms = Some(ms);
+            break;
+        }
+    }
+    let at = |limit: u128| timeline.iter().filter(|(ms, _)| *ms <= limit).map(|(_, n)| *n).max();
+    // The most new dials inside any 100 ms of the timeline.
+    let mut most_100ms = 0u64;
+    for (i, (ms, n)) in timeline.iter().enumerate() {
+        let before =
+            timeline[..i].iter().rev().find(|(m, _)| *m + 100 <= *ms).map_or(0, |(_, n0)| *n0);
+        most_100ms = most_100ms.max(n - before);
+    }
+    let v = json!({
+        "peers": proxies.len(),
+        "readyBeforeCut": ready_before,
+        "dialsFirst250ms": at(250).unwrap_or(0),
+        "dialsFirst1s": at(1000).unwrap_or(0),
+        "mostDialsIn100ms": most_100ms,
+        "allDialedMs": all_dialed_ms,
+        "allOpenMs": all_open_ms,
+        "dialsTotal": new_dials().iter().sum::<u64>(),
+    });
+    println!("DURESS-PEERBURST {v}");
+    v
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -267,10 +353,7 @@ fn cpu_secs(pid: u32) -> Option<f64> {
 }
 
 fn rss_kib(pid: u32) -> Option<u64> {
-    std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix("VmRSS:")?.trim().trim_end_matches("kB").trim().parse().ok())
+    super::host_os::rss_kib(pid)
 }
 
 fn meminfo_kib(key: &str) -> Option<u64> {
@@ -436,6 +519,8 @@ struct PresenceOut {
     swap_used_kib_max: u64,
     daemon_rss_kib_max: u64,
     memory_psi_max: Option<f64>,
+    /// The daemon's cgroup and the host's pressure, once a second (`duress_cgroup.rs`).
+    cg: cgroup::Track,
 }
 
 pub(super) struct Presence {
@@ -456,7 +541,9 @@ impl Presence {
         let started = Instant::now();
         let cgroup = cgroup_dir(daemon_pid);
         let thread = std::thread::spawn(move || {
-            let mut out = PresenceOut::default();
+            let mut out =
+                PresenceOut { cg: cgroup::Track::new(cgroup.clone()), ..Default::default() };
+            let mut read_ms_since: Option<f64> = None;
             for n in &tracked {
                 out.peers.insert(n.clone(), PeerTrack::default());
             }
@@ -476,7 +563,9 @@ impl Presence {
                     match r.call("_acpmux/peers", json!({}), Duration::from_secs(5)) {
                         Ok(v) => {
                             out.reads += 1;
-                            out.read_ms.push(ms_f(asked.elapsed()));
+                            let took = ms_f(asked.elapsed());
+                            out.read_ms.push(took);
+                            read_ms_since = Some(read_ms_since.map_or(took, |m: f64| m.max(took)));
                             let states: BTreeMap<String, String> = v["peers"]
                                 .as_array()
                                 .into_iter()
@@ -525,7 +614,7 @@ impl Presence {
                     }
                 }
                 // Once a second: the daemon's tree, the load, swap, RSS and memory pressure.
-                if tick_n % 4 == 0 {
+                if tick_n.is_multiple_of(4) {
                     out.seen.extend(descendants(daemon_pid));
                     if let Some(l) = load1() {
                         out.load1.push(l);
@@ -540,6 +629,7 @@ impl Presence {
                     if let Some(p) = cgroup.as_deref().and_then(memory_pressure) {
                         out.memory_psi_max = Some(out.memory_psi_max.map_or(p, |m: f64| m.max(p)));
                     }
+                    out.cg.sample(daemon_pid, read_ms_since.take());
                 }
                 tick_n += 1;
                 if let Some(rest) = SAMPLE_EVERY.checked_sub(tick.elapsed()) {
@@ -577,6 +667,78 @@ pub(super) struct Window {
     log_offset: u64,
     memory_high_events: Option<u64>,
     cgroup: Option<PathBuf>,
+    threads: BTreeMap<i32, ThreadTimes>,
+}
+
+/// One daemon thread's name and scheduler times (`/proc/PID/task/TID/schedstat`: ns on a CPU,
+/// ns waiting on a run queue).
+#[derive(Clone, Default)]
+struct ThreadTimes {
+    comm: String,
+    run_ns: u64,
+    wait_ns: u64,
+}
+
+/// Every thread of `pid` now, by tid. Linux only; empty elsewhere.
+fn thread_times(pid: u32) -> BTreeMap<i32, ThreadTimes> {
+    let mut out = BTreeMap::new();
+    for e in std::fs::read_dir(format!("/proc/{pid}/task")).into_iter().flatten().flatten() {
+        let Some(tid) = e.file_name().to_str().and_then(|t| t.parse::<i32>().ok()) else {
+            continue;
+        };
+        let dir = e.path();
+        let Ok(sched) = std::fs::read_to_string(dir.join("schedstat")) else { continue };
+        let mut f = sched.split_whitespace().map(|x| x.parse::<u64>().unwrap_or(0));
+        let (run_ns, wait_ns) = (f.next().unwrap_or(0), f.next().unwrap_or(0));
+        let comm = std::fs::read_to_string(dir.join("comm")).unwrap_or_default().trim().to_owned();
+        out.insert(tid, ThreadTimes { comm, run_ns, wait_ns });
+    }
+    out
+}
+
+/// What the daemon's threads ran and waited over the window, by thread name and the busiest
+/// threads, from two [`thread_times`] reads (a thread that ended between them is missing: a
+/// lower bound), and the daemon's own busy time by request (`_acpmux/callers` by busy).
+fn thread_profile(
+    before: &BTreeMap<i32, ThreadTimes>,
+    after: &BTreeMap<i32, ThreadTimes>,
+    secs: f64,
+) -> Value {
+    let mut by_comm: BTreeMap<String, (u64, f64, f64)> = BTreeMap::new();
+    let mut rows = vec![];
+    for (tid, b) in after {
+        let a = before.get(tid).cloned().unwrap_or_default();
+        let run = b.run_ns.saturating_sub(a.run_ns) as f64 / 1e6;
+        let wait = b.wait_ns.saturating_sub(a.wait_ns) as f64 / 1e6;
+        let e = by_comm.entry(b.comm.clone()).or_default();
+        e.0 += 1;
+        e.1 += run;
+        e.2 += wait;
+        rows.push((run, wait, *tid, b.comm.clone()));
+    }
+    rows.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let r1 = |x: f64| (x * 10.0).round() / 10.0;
+    json!({
+        "byName": by_comm.iter().map(|(c, (n, run, wait))| (c.clone(), json!({
+            "threads": n, "runMsPerSec": r1(run / secs), "waitMsPerSec": r1(wait / secs)})))
+            .collect::<serde_json::Map<_, _>>(),
+        "busiest": rows.iter().take(12).map(|(run, wait, tid, comm)| json!({
+            "tid": tid, "name": comm, "runMsPerSec": r1(run / secs), "waitMsPerSec": r1(wait / secs)}))
+            .collect::<Vec<_>>(),
+        "threadsAtEnd": after.len(),
+    })
+}
+
+/// `_acpmux/callers` by busy time over the last `secs`: each request kind's time inside its
+/// handler's polls, and the runtime's worker busy time.
+fn callers_by_busy(socket: &Path, secs: f64) -> Value {
+    let Ok(mut r) = Rpc::connect(socket) else { return json!("connect failed") };
+    r.call(
+        "_acpmux/callers",
+        json!({"sinceSecs": secs.ceil() as u64 + 5, "by": "busy", "top": 25}),
+        CALL_LIMIT,
+    )
+    .unwrap_or_else(|e| json!(e))
 }
 
 pub(super) struct Extras {
@@ -771,6 +933,7 @@ impl Window {
             log_offset: std::fs::metadata(log).map_or(0, |m| m.len()),
             memory_high_events: cgroup.as_deref().and_then(|d| memory_event(d, "high")),
             cgroup,
+            threads: thread_times(daemon_pid),
         }
     }
 }
@@ -792,6 +955,8 @@ pub(super) fn close(
     let (sockets, to_proxies) = daemon_links(daemon_pid, proxy_ports);
     let w1 = wire.snapshot();
     let cpu1 = cpu_secs(daemon_pid);
+    let threads1 = thread_times(daemon_pid);
+    let callers = callers_by_busy(socket, secs);
     let forks1 = forks();
     let notices_end = notices(socket);
     let logs = log_counts(log, w.log_offset, peer_names);
@@ -906,6 +1071,8 @@ pub(super) fn close(
         "daemonCpu".into(),
         json!({"windowPct": w.cpu.zip(cpu1).map(|(a, b)| (b - a) / secs * 100.0)}),
     );
+    f.insert("daemonThreads".into(), thread_profile(&w.threads, &threads1, secs));
+    f.insert("daemonCallers".into(), callers);
     let mut loads = p.load1.clone();
     loads.sort_by(f64::total_cmp);
     f.insert(
@@ -930,6 +1097,7 @@ pub(super) fn close(
             "swapTotalKib": meminfo_kib("SwapTotal"),
         }),
     );
+    f.insert("cgroup".into(), p.cg.report());
     f.insert(
         "phoneLink".into(),
         json!(
@@ -945,8 +1113,11 @@ pub(super) fn close(
 /// calls without running a process, so this is the bench's stand-in for one.
 pub(super) fn tool_call(cwd: &Path) -> Ran {
     let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", "ls -a . | head -n 5 >/dev/null && cat /proc/loadavg >/dev/null"])
-        .current_dir(cwd);
+    cmd.args([
+        "-c",
+        &format!("ls -a . | head -n 5 >/dev/null && {} >/dev/null", super::host_os::LOAD_READ),
+    ])
+    .current_dir(cwd);
     run_command(cmd)
 }
 
@@ -1061,41 +1232,5 @@ pub(super) fn markdown(report: &Value) -> String {
 }
 
 #[cfg(test)]
-mod unit {
-    use super::*;
-
-    #[test]
-    fn frames_are_counted_after_the_upgrade() {
-        let wire = Wire::default();
-        let mut c = FrameCounter::default();
-        // Upgrade, then a masked ping with 4 bytes, then an unmasked 300-byte text frame split.
-        let mut bytes = b"GET / HTTP/1.1\r\nUpgrade: websocket\r\n\r\n".to_vec();
-        bytes.extend([0x89, 0x84, 1, 2, 3, 4, 9, 9, 9, 9]);
-        bytes.extend([0x81, 126, 0x01, 0x2c]);
-        bytes.extend(vec![b'x'; 300]);
-        bytes.extend([0x8a, 0x00]);
-        for chunk in bytes.chunks(7) {
-            c.feed(chunk, &wire);
-        }
-        assert_eq!(wire.frames.load(Ordering::Relaxed), 3);
-        assert_eq!(wire.pings.load(Ordering::Relaxed), 1);
-        assert_eq!(wire.pongs.load(Ordering::Relaxed), 1);
-        assert_eq!(wire.data.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn base64_matches() {
-        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
-        assert_eq!(base64_encode(b"hi!"), "aGkh");
-        assert_eq!(base64_encode(b"a"), "YQ==");
-    }
-
-    #[test]
-    fn peerscale_expands() {
-        let legs = expand(vec!["baseline".into(), "peerscale".into()]);
-        assert_eq!(legs, ["baseline", "peerscale1", "peerscale10", "peerscale20", "peerscale40"]);
-        assert_eq!(peers_for("peerscale20", 2), 20);
-        assert_eq!(peers_for("host150", 2), 40);
-        assert_eq!(peers_for("cpu", 2), 2);
-    }
-}
+#[path = "duress_host150_unit_tests.rs"]
+mod unit;

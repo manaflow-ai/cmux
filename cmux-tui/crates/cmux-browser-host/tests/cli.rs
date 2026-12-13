@@ -2,6 +2,9 @@
 //! BROWSER-MCP-ENTRY, 2026-10-04): `cmux mcp serve`, which cmux.json turns
 //! on; the host binary has no MCP server of its own.
 
+// The binary's command line is unix-only (src/bin: Windows prints "needs a Unix host").
+#![cfg(unix)]
+
 use std::process::{Command, Stdio};
 
 #[test]
@@ -107,6 +110,67 @@ fn a_client_never_starts_its_own_host_on_the_daemons_socket() {
     assert!(stderr.contains("the cmux daemon's browser host does not answer"), "{stderr}");
     assert!(UnixStream::connect(&socket).is_err(), "no host was started on the daemon's socket");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Chief's agent (2026-12-04, the Slack-zip session) names its daemon
+/// through a link (`state/app-daemon.sock` -> the app's daemon socket) and
+/// carries a `CMUX_BROWSER_HOST_SOCKET` that an acpmux started inside an
+/// agent session pinned to the per-user default. The client must reach the
+/// daemon's host (the one the app's provider dials), never the pinned path,
+/// and never start a host of its own there.
+#[cfg(unix)]
+#[test]
+fn a_client_reaches_its_linked_daemons_host_over_a_stale_pin() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let dir = std::env::temp_dir().join(format!("cmux-host-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("chief/state")).unwrap();
+    let daemon = dir.join("cmux-app.sock");
+    std::fs::write(&daemon, b"").unwrap();
+    let link = dir.join("chief/state/app-daemon.sock");
+    std::os::unix::fs::symlink(&daemon, &link).unwrap();
+    let host = cmux_tui_platform::browser_host_socket::for_daemon(&daemon);
+    std::fs::create_dir_all(host.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(&host).unwrap();
+    // Bounded: a client that goes elsewhere fails the test, never hangs it.
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(_) if std::time::Instant::now() < deadline => std::thread::yield_now(),
+                Err(error) => panic!("the client never reached the daemon's host: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let reply = serde_json::json!({"id": request["id"], "result": {"reached": "daemon host"}});
+        writeln!(&stream, "{reply}").unwrap();
+    });
+    // This user's per-session default, as acpmux pins it.
+    // SAFETY: getuid(2) has no failure modes or memory effects.
+    let stale = dir.join(format!("T/cmux-{}/browser-host.sock", unsafe { libc::getuid() }));
+    let out = Command::new(env!("CARGO_BIN_EXE_cmux-browser-host"))
+        .arg("list")
+        .env("CMUX_BROWSER_HOST_SOCKET", &stale)
+        .env("CMUX_TUI_SOCKET", &link)
+        .env("CMUX_MUX_SOCKET", &link)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run cmux-browser-host list");
+    server.join().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("daemon host"), "{stdout}");
+    assert!(UnixStream::connect(&stale).is_err(), "no host was started on the stale pin");
+    assert!(!stale.exists(), "nothing was bound at the stale pin");
+    let _ = std::fs::remove_dir_all(&dir);
+    // The host's folder may be under the fallback runtime dir (a long temp path).
+    let _ = std::fs::remove_dir_all(host.parent().unwrap());
 }
 
 /// A supervised host serving listening sockets bound here (as the daemon

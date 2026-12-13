@@ -106,7 +106,8 @@ class RustTargetsInstalledFirst(unittest.TestCase):
         (run 43180668014). ensure_rust_toolchain reads the local list first and retries."""
         offenders = []
         for name in tracked_scripts():
-            if not name.startswith(NIGHTLY_STEPS):
+            # install-rust-ci.sh runs in nightly-next-one's "Install compilation dependencies" (run 46427683224).
+            if not name.startswith(NIGHTLY_STEPS) and name != "scripts/install-rust-ci.sh":
                 continue
             text = (ROOT / name).read_text(encoding="utf-8")
             offenders += [f"{name}:{line}" for line in direct_toolchain_installs(text)]
@@ -163,6 +164,78 @@ class RustTargetsInstalledFirst(unittest.TestCase):
         for line in allowed:
             with self.subTest(line=line):
                 self.assertEqual(unguarded_target_adds(line), [])
+
+
+
+class ReadOnlyPinnedRust(unittest.TestCase):
+    def test_complete_toolchain_needs_no_writes_but_missing_target_falls_back(self) -> None:
+        import os
+        import tempfile
+
+        action = (ROOT / ".github/actions/setup-cmux-tui-rust/action.yml").read_text()
+        body = action.split("        \"$python_cmd\" <<'PY'\n", 1)[1].split("\n        PY\n", 1)[0]
+        import textwrap
+        prefix = (
+            "import os\n"
+            "native_access = os.access\n"
+            "os.access = lambda path, mode: False if os.fspath(path) == os.environ['FIXTURE_SHARED_RUST'] "
+            "else native_access(path, mode)\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            program = root / "action.py"
+            program.write_text(prefix + textwrap.dedent(body))
+            shared = root / "shared"
+            shared.mkdir()
+            pin = root / "rust-toolchain.toml"
+            pin.write_text('[toolchain]\nchannel = "1.95.0"\nprofile = "minimal"\ncomponents = ["clippy", "rustfmt"]\n')
+            tool = root / "tool"
+            tool.write_text('#!/bin/sh\necho pinned-tool 1.95.0\n')
+            tool.chmod(0o755)
+            rustup = root / "rustup"
+            rustup.write_text(
+                '#!/bin/sh\n'
+                'printf "%s %s\\n" "$RUSTUP_HOME" "$*" >> "$FIXTURE_CALLS"\n'
+                'case "$*" in\n'
+                ' "default") echo "1.95.0-x86_64-unknown-linux-gnu (default)" ;;\n'
+                ' "which --toolchain 1.95.0 "*) echo "$FIXTURE_TOOL" ;;\n'
+                ' "run 1.95.0 "*) echo pinned-tool 1.95.0 ;;\n'
+                ' "component list --toolchain 1.95.0 --installed") printf "%s\\n" clippy-x86_64-unknown-linux-gnu rustfmt-x86_64-unknown-linux-gnu ;;\n'
+                ' "target list --installed --toolchain 1.95.0")\n'
+                '    if [ -f "$RUSTUP_HOME/.fixture-installed" ] || { [ "$RUSTUP_HOME" = "$FIXTURE_SHARED_RUST" ] && [ "$FIXTURE_HAS_TARGET" = 1 ]; }; then\n'
+                '      echo x86_64-apple-darwin; fi ;;\n'
+                ' "toolchain install "*) [ "$RUSTUP_HOME" != "$FIXTURE_SHARED_RUST" ] && touch "$RUSTUP_HOME/.fixture-installed" ;;\n'
+                ' *) exit 99 ;;\n'
+                'esac\n'
+            )
+            rustup.chmod(0o755)
+            for have in ("1", "0"):
+                with self.subTest(has_target=have):
+                    runner_temp = root / f"run-{have}"
+                    runner_temp.mkdir()
+                    calls, env_file, path_file = (root / name for name in ("calls", "env", "path"))
+                    for file in (calls, env_file, path_file):
+                        file.write_text("")
+                    result = subprocess.run(
+                        ["python3", str(program)], cwd=root, capture_output=True, text=True,
+                        env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}",
+                             "RUSTUP_HOME": str(shared), "FIXTURE_SHARED_RUST": str(shared),
+                             "RUNNER_TEMP": str(runner_temp), "TOOLCHAIN_FILE": str(pin),
+                             "CMUX_RUST_TARGETS": "x86_64-apple-darwin", "FIXTURE_HAS_TARGET": have,
+                             "FIXTURE_TOOL": str(tool), "FIXTURE_CALLS": str(calls),
+                             "GITHUB_ENV": str(env_file), "GITHUB_PATH": str(path_file)},
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"CMUX_TUI_RUSTDOC={tool}", env_file.read_text())
+                    self.assertFalse((shared / "cmux-toolchain.lock").exists())
+                    if have == "1":
+                        self.assertNotIn("toolchain install", calls.read_text())
+                        self.assertNotIn("RUSTUP_HOME=", env_file.read_text())
+                        self.assertFalse((runner_temp / "rustup-home").exists())
+                    else:
+                        self.assertIn(f"{runner_temp / 'rustup-home'} toolchain install 1.95.0", calls.read_text())
+                        self.assertIn("RUSTUP_HOME=", env_file.read_text())
 
 
 if __name__ == "__main__":

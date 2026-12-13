@@ -3,7 +3,7 @@
 // background end with acpmux's `background_task_update`. The call's own "Ran" row says how its
 // shell stands (running in the background, then stopped or finished), in whichever turn it ended;
 // a shell whose call is not in the transcript is noted where it ended, in a few words
-// ("Background command completed pytest -x"). Session Info's Background tasks (Debug Settings
+// ("Running tests · Finished"). Session Info's Background tasks (Debug Settings
 // `agent.sessionInfo`; with it off, the header's summary) lists the chat's background tasks with how
 // each stands, the ones only the transcript knows included (this daemon keeps no process registry).
 // A click on a task's row in Session Info opens the chat's Background tasks panel on that task's
@@ -34,7 +34,9 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
   const webviews = path.resolve(import.meta.dir, "..");
 
   const CHAT = "0190a000-0000-7000-8000-0000000000e1";
-  const START = Date.UTC(2026, 9, 12, 9, 0, 0);
+  // Two hours before now, not a fixed date: since #69979 a running task no registry confirms reads Stopped
+  // 12 h after it started (UNCONFIRMED_RUNNING_MS), so a fixed date ages these running tasks out.
+  const START = Date.now() - 2 * 60 * 60 * 1000;
   const update = (update: Record<string, unknown>) => ({
     method: "session/update",
     params: { sessionId: "agent-1", update },
@@ -233,7 +235,7 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
     // No second row for a shell whose call is in the transcript.
     expect(await page.getByText(/Background (task|command) .*npm run dev/).count()).toBe(0);
     // The one whose call is not loaded is noted in the turn it ended, before its reply.
-    const note = page.locator(".cv-bgtask .cv-tool__text", { hasText: "Background command completed pytest -x" });
+    const note = page.locator(".cv-bgtask .cv-tool__text", { hasText: "Running tests · Finished" });
     expect(await note.isVisible()).toBe(true);
     const top = (text: string) => page.getByText(text).evaluate((node) => node.getBoundingClientRect().top);
     const at = await note.evaluate((node) => node.getBoundingClientRect().top);
@@ -389,7 +391,7 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
 
   test("clicking a background task's end opens it in place; only Open in terminal opens its terminal", async () => {
     const page = await recordingPage();
-    const note = page.getByRole("button", { name: /Background command completed pytest -x/ });
+    const note = page.getByRole("button", { name: /Running tests · Finished/ });
     // A background command that finished is the turn's work: it folds under the turn's Worked for
     // (Leo, 2026-11-11: "Background command completed. Do those not count as the f-ing works for?").
     expect(await note.count()).toBe(0);
@@ -457,8 +459,8 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
 
   /// The Background tasks panel's card of `command`, wherever the panel draws in this page.
   const panelCard = (page: Page, command: string) =>
-    page.locator(".acpmux-bg-card", {
-      has: page.locator(".acpmux-bg-card__title", { hasText: command }),
+    page.locator(".acpmux-bg__command", {
+      has: page.locator(".acpmux-bg__label", { hasText: command }),
     });
 
   // Session Info opens a command rendered, in the chat's Background tasks panel, on its own card:
@@ -479,24 +481,28 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
     const card = panelCard(page, "npm run dev");
     await card.waitFor({ timeout: 5_000 });
     expect(
-      await page.locator('.acpmux-bg__section[data-section="finished"] > button').getAttribute("aria-expanded"),
+      await page
+        .locator('.acpmux-bg__section[data-section="finished"] .acpmux-bg__section-head')
+        .getAttribute("aria-expanded"),
     ).toBe("true");
     expect(await card.getAttribute("data-open")).toBe("true");
     expect(await card.getAttribute("data-focused")).toBe("true");
-    expect(await card.locator(".acpmux-bg-card__toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(await card.locator(".acpmux-bg__row-open").getAttribute("aria-expanded")).toBe("true");
     // Only that card is the one asked for.
-    expect(await page.locator(".acpmux-bg-card[data-focused]").count()).toBe(1);
+    expect(await page.locator(".acpmux-bg__command[data-focused]").count()).toBe(1);
     // No terminal opened.
     expect(await opened(page)).toEqual([]);
     // The running one: a second click moves the request to its card.
     await section.getByRole("button", { name: /cargo watch -x test/ }).click();
     const running = panelCard(page, "cargo watch -x test");
     await page.waitForFunction(() =>
-      document.querySelector(".acpmux-bg-card[data-focused]")?.textContent?.includes("cargo watch -x test"),
+      document.querySelector(".acpmux-bg__command[data-focused]")?.textContent?.includes("cargo watch -x test"),
     );
     expect(await running.getAttribute("data-open")).toBe("true");
     expect(await opened(page)).toEqual([]);
-    // Open in terminal stays, inside the card.
+    // At this width Session Info overlays the card. Dismiss the inspector to use the card.
+    await page.locator(SESSION_INFO_TOGGLE).click();
+    await section.waitFor({ state: "hidden" });
     await running.getByRole("button", { name: "Open in terminal" }).click();
     await page.waitForFunction(() =>
       ((window as any).__posted as { method: string }[]).some((post) => post.method === "chat.processTerminal"),
