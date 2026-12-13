@@ -1251,14 +1251,15 @@ extension LiveCoordinator {
         // Each open reads the Mac's session now, not the one this tab was made on: a
         // session closed and made again (a team reload) serves the same tab.
         let macID = owner.macID
-        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: { [weak self] in
+        let open: @Sendable () async throws -> DaemonClient = { [weak self] in
             guard let link = await self?.session(macID: macID)?.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
             // The terminal's output as one deflate stream, from a Mac that sends it (`DeflateStream`).
             let asks = DevSwitch.terminalDeflateStream.current() != "off"
             let args = DeflateStream.args(macCapabilities: asks ? await self?.store.macCapabilities[macID] : nil)
             let channel = try await TerminalOutputLane.open(on: link, args: args)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
-        }, openInput: { [weak self] in
+        }
+        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: open, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
             // can overtake `auth`: it opens only once pairing passed (review m6).
             guard let self, let owner = await self.session(macID: macID) else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
@@ -1269,12 +1270,9 @@ extension LiveCoordinator {
         terminal.macName = owner.name
         // Its channel died or went silent: the link is checked at once too.
         terminal.onLinkSuspect = { [weak self] in self?.sessions[macID]?.link.suspect() }
-        // A ping its channel did not answer: the link's own ping says whether the channel is
-        // stuck or the link is silent or full (TerminalLinkCheck).
-        terminal.linkCheck = TerminalLinkCheck { [weak self] in
-            guard let link = await MainActor.run(body: { self?.sessions[macID]?.link.link }) else { return false }
-            return (try? await link.ping()) != nil
-        }
+        // A ping its channel did not answer: a ping on a second channel opened the same way says
+        // whether the channel is stuck or the link is silent or full (TerminalLinkCheck).
+        terminal.linkCheck = .secondChannel(open: open)
         owner.terminals.removeAll { $0.session == nil }
         owner.terminals.append(MacSession.WeakTerminal(session: terminal))
         // The tab dials its Mac now (a closed link opens, a cached "offline" is tried),
