@@ -200,3 +200,65 @@ async fn the_circuits_listing_beats_the_hubs_legs() {
     assert_eq!(answer["via"], "circuit");
     assert!(after < heartbeat + hub_legs, "{after:?}");
 }
+
+/// Only the machine a prepare goes to (its `to-hub`) tells that stage over a circuit; the
+/// source's wait takes it whether it came before or after, and an ask naming another machine
+/// never takes it (it waits on the hub, as before).
+#[tokio::test]
+async fn only_the_prepares_target_tells_its_stage() {
+    let (params, dir) = prepared();
+    let prepare_id = params["transferId"].as_str().unwrap().to_owned();
+    let told = json!({"transferId": prepare_id, "stageId": params["stageId"],
+                      "pullSteps": {"totalMs": 990}});
+    assert!(note_staged("someone-else", &told).is_err(), "not the prepare's target");
+    assert!(note_staged("", &told).is_err());
+    let unplain = json!({"transferId": "t-not-a-prepare", "stageId": params["stageId"]});
+    assert!(note_staged(PEER, &unplain).is_err(), "a move id is not a stage's");
+    note_staged(PEER, &told).unwrap();
+    let answer =
+        tokio::time::timeout(Duration::from_millis(50), staged_over_circuit(&prepare_id, PEER))
+            .await
+            .expect("told before the wait: answered at once");
+    assert_eq!(answer["stageId"], params["stageId"]);
+    assert_eq!(answer["pullSteps"]["totalMs"], 990);
+    let _ = std::fs::remove_dir_all(dir);
+
+    // Told by its target, a stage is never taken by a wait naming another machine.
+    let (params, dir) = prepared();
+    let prepare_id = params["transferId"].as_str().unwrap().to_owned();
+    note_staged(PEER, &json!({"transferId": prepare_id, "stageId": params["stageId"]})).unwrap();
+    let elsewhere = staged_over_circuit(&prepare_id, "someone-else");
+    assert!(tokio::time::timeout(Duration::from_millis(50), elsewhere).await.is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Before→after for the source's stage (`send_stage`): over the hub it waited the target's
+/// work and then the op `move`'s answer legs (the 2026-12-01 00:48Z probe: `control` step about
+/// 300 to 500 of each stage); raced with the circuit it is answered when the target tells it,
+/// here with a 250 ms stand-in for the hub's legs.
+#[tokio::test]
+async fn the_circuits_stage_beats_the_hubs_legs() {
+    let (params, dir) = prepared();
+    let prepare_id = params["transferId"].as_str().unwrap().to_owned();
+    let target_work = Duration::from_millis(60);
+    let hub_legs = Duration::from_millis(250);
+    let started = std::time::Instant::now();
+    tokio::spawn({
+        let told = json!({"transferId": prepare_id, "stageId": params["stageId"],
+                          "pullSteps": {"totalMs": 60}});
+        async move {
+            tokio::time::sleep(target_work).await;
+            note_staged(PEER, &told).unwrap();
+        }
+    });
+    let answer = tokio::select! {
+        biased;
+        told = staged_over_circuit(&prepare_id, PEER) => told,
+        _ = tokio::time::sleep(target_work + hub_legs) => json!({"via": "hub"}),
+    };
+    let after = started.elapsed();
+    eprintln!("stage: before {:?} (target + hub legs), after {after:?}", target_work + hub_legs);
+    assert_eq!(answer["stageId"], params["stageId"], "{answer}");
+    assert!(after < target_work + hub_legs, "{after:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
