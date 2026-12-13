@@ -57,18 +57,19 @@ def importers(name: str) -> set[str]:
             and pattern.search(p.read_text(encoding="utf-8", errors="replace"))}
 
 
-def sparse_sets(text: str) -> list[set[str]]:
-    """The entries of each `sparse-checkout: |` block of a workflow."""
+def sparse_sets(text: str) -> list[list[str]]:
+    """The entries of each `sparse-checkout: |` block of a workflow, repeats kept (pr-router.yml lists the router
+    twice in one block)."""
     blocks, block, indent = [], None, 0
     for line in text.splitlines():
         if block is not None:
             if line.strip() and len(line) - len(line.lstrip()) > indent:
-                block.add(line.strip())
+                block.append(line.strip())
                 continue
             blocks.append(block)
             block = None
         if re.match(r"\s*sparse-checkout:\s*\|", line):
-            block, indent = set(), len(line) - len(line.lstrip())
+            block, indent = [], len(line) - len(line.lstrip())
     return blocks + ([block] if block is not None else [])
 
 
@@ -77,8 +78,8 @@ def fetched_for_an_importer(name: str, text: str) -> bool:
     path = f"scripts/ci/{name}.py"
     mentions = [line.strip() for line in text.splitlines() if re.search(rf"\b{name}\b", line)]
     sets = [entries for entries in sparse_sets(text) if path in entries]
-    return (all(mention == path for mention in mentions) and len(mentions) == len(sets)
-            and all(entries & IMPORTERS.get(name, set()) for entries in sets))
+    return (all(mention == path for mention in mentions) and len(mentions) == sum(e.count(path) for e in sets)
+            and all(set(entries) & IMPORTERS.get(name, set()) for entries in sets))
 
 
 class RouterRatchetTest(unittest.TestCase):
@@ -110,6 +111,11 @@ class RouterRatchetTest(unittest.TestCase):
                 found = importers(name) - IMPORTERS.get(name, set())
                 self.assertFalse(found, f"{sorted(found)} newly import {name}; route through the scheduler's "
                                         "inputs (CI v2 step 11), not a router")
+
+    def test_a_router_listed_twice_in_one_sparse_set_is_still_one_fetch(self):
+        text = ("steps:\n  - with:\n      sparse-checkout: |\n        scripts/ci/focused_tests.py\n"
+                "        scripts/ci/cmux_next_route.py\n        scripts/ci/cmux_next_route.py\n")
+        self.assertTrue(fetched_for_an_importer("cmux_next_route", text))
 
     def test_a_sparse_set_mention_needs_its_importer(self):
         text = "steps:\n  - with:\n      sparse-checkout: |\n        scripts/ci/x.py\n        scripts/ci/cmux_next_route.py\n"
