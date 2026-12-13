@@ -20,6 +20,7 @@ struct WorkspaceTabAccessory: View {
     let context: TabsKitContentContext
 
     var body: some View {
+        let _ = ChatOpenTrace.count("body.accessory")
         row.modifier(AccessoryFloor(context: context))
     }
 
