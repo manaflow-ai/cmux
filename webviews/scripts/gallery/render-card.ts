@@ -23,6 +23,8 @@ import {
 } from "../../dev-server/galleryHost";
 import { lookFromSetup, readGoldenLooks } from "../../dev-server/goldenLooks";
 import { lookDisplay, lookTheme, type GoldenLook } from "../../src/gallery/golden/look";
+import { WIDTHS } from "../../src/gallery/env";
+import { NO_PLAYWRIGHT_ON_MACS, playwrightRefusedHere, useSystemChrome } from "../../test/support/systemChrome";
 import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
 import { artifactRuntimeVite } from "../agent-pane/artifactRuntimePlugin.mjs";
 import { packedShikiData } from "../packed-shiki-data.mjs";
@@ -388,6 +390,7 @@ function generateVirtualEntry(input: {
     darkThemeName: input.options.darkTheme,
     lightThemeName: input.options.lightTheme,
     width: input.options.width,
+    accents: input.look && { dark: input.look.schemes.dark.accent, light: input.look.schemes.light.accent },
     bare: input.options.bare,
   };
   return [
@@ -475,26 +478,33 @@ function ensureGeneratedStrings(): void {
 }
 
 async function snapshotCard(source: string, title: string, options: RenderCardOptions) {
+  const preset = options.width;
+  const width = preset === "narrow" || preset === "normal" || preset === "wide" ? WIDTHS[preset] :
+    !preset || preset === "full" ? 680 : Number(preset);
+  if (!Number.isInteger(width) || width < 1 || width > 4096) throw new Error("Snapshot width must be 1–4096 pixels or a gallery width preset");
   const { chromium } = await import("playwright");
+  useSystemChrome(chromium);
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({
       offline: true,
-      viewport: { width: 680, height: 800 },
+      viewport: { width, height: 800 },
+      locale: options.locale,
       deviceScaleFactor: 2,
       colorScheme: options.scheme === "light" ? "light" : "dark",
     });
-    await page.route("https://gallery.invalid/", (route) => route.fulfill({ contentType: "text/html", body: source }));
+    await page.route("**/*", (route) => route.request().url() === "https://gallery.invalid/"
+      ? route.fulfill({ contentType: "text/html", body: source }) : route.abort());
     await page.goto("https://gallery.invalid/");
     const ready = await page.locator("html[data-gallery-card-ready]").getAttribute("data-gallery-card-ready", { timeout: 15_000 });
-    if (ready !== "1") throw new Error(await page.locator("[data-cmux-card-error]").innerText());
+    if (ready !== "1") throw new Error(await page.locator("[data-cmux-card-error]").innerText({ timeout: 2000 }));
     await page.evaluate(async () => {
       await document.fonts.ready;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
     const image = await page.locator("#root").screenshot({ animations: "disabled" });
     const label = escapeHtmlText(title);
-    const html = `<!doctype html><meta charset="utf-8"><title>${label}</title><style>body{margin:0}img{display:block;width:100%;height:auto}</style><img alt="${label}" src="data:image/png;base64,${image.toString("base64")}">`;
+    const html = `<!doctype html><meta charset="utf-8"><title>${label}</title><style>body{margin:0}img{display:block;max-width:100%;height:auto}</style><img width="${image.readUInt32BE(16) / 2}" height="${image.readUInt32BE(20) / 2}" alt="${label}" src="data:image/png;base64,${image.toString("base64")}">`;
     const bytes = Buffer.byteLength(html);
     if (bytes > options.maxBytes) throw new Error(`Gallery snapshot (${bytes} B) exceeds --max-bytes ${options.maxBytes}.`);
     return { html, bytes, rawBytes: bytes, compressed: false };
@@ -506,6 +516,7 @@ async function snapshotCard(source: string, title: string, options: RenderCardOp
 /** Builds one real gallery entry into a self-contained offline HTML card. */
 export async function buildGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
   const started = performance.now();
+  if (options.snapshot && playwrightRefusedHere()) throw new Error(NO_PLAYWRIGHT_ON_MACS);
   ensureGeneratedStrings();
   const resolved = await resolveEntryFile(options.entry);
   if (resolved.host === "native") {
@@ -562,7 +573,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     ],
     build: {
       write: false,
-      minify: true,
+      minify: !options.snapshot,
       sourcemap: false,
       cssCodeSplit: false,
       assetsInlineLimit: 100_000_000,

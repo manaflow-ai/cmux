@@ -13,6 +13,7 @@ import { setLastingGrace } from "../../ui/lasting";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
 import { installGalleryClock } from "../clock";
 import { DEFAULT_ENV, type GalleryEnv, WIDTHS } from "../env";
+import { APP_ACCENTS, type AppAccent } from "../../theme/appTheme";
 import { stageHeight, type ComponentEntry, type ComponentVariant, type GalleryEntry } from "../format";
 import { installChipHost } from "../frame/chips";
 import type { StageContext } from "../frame/context";
@@ -28,6 +29,7 @@ export type CardBootConfig = {
   darkThemeName: string;
   lightThemeName: string;
   width?: string;
+  accents?: Partial<Record<Scheme, string | undefined>>;
   bare: boolean;
 };
 
@@ -137,9 +139,11 @@ function buildContext(
   darkTheme: GhosttyTheme,
   lightTheme: GhosttyTheme,
   onLog: (method: string, params?: unknown) => void,
+  accents?: CardBootConfig["accents"],
 ): StageContext {
   const theme = scheme === "dark" ? darkTheme : lightTheme;
-  const tokens = themeTokens(theme, "neutral");
+  const accent = accents?.[scheme];
+  const tokens = themeTokens(theme, accent && (APP_ACCENTS as readonly string[]).includes(accent) ? (accent as AppAccent) : "neutral");
   const pair = { dark: darkTheme, light: lightTheme };
   const env: GalleryEnv = {
     ...DEFAULT_ENV,
@@ -158,8 +162,8 @@ function buildContext(
   };
 }
 
-function applyThemeForScheme(scheme: Scheme, darkTheme: GhosttyTheme, lightTheme: GhosttyTheme): StageContext {
-  const context = buildContext(scheme, darkTheme, lightTheme, () => undefined);
+function applyThemeForScheme(scheme: Scheme, darkTheme: GhosttyTheme, lightTheme: GhosttyTheme, accents?: CardBootConfig["accents"]): StageContext {
+  const context = buildContext(scheme, darkTheme, lightTheme, () => undefined, accents);
   applyCardMediaScheme(scheme);
   document.documentElement.dataset.cmuxCardScheme = scheme;
   document.documentElement.style.colorScheme = scheme;
@@ -265,7 +269,7 @@ export async function bootGalleryCard(
     }
     app.append(stageWrap);
 
-    applyThemeForScheme(currentScheme, darkTheme, lightTheme);
+    applyThemeForScheme(currentScheme, darkTheme, lightTheme, config.accents);
 
     if (entry.host === "component") {
       const componentEntry = entry as ComponentEntry<Record<string, unknown>>;
@@ -332,7 +336,7 @@ export async function bootGalleryCard(
         renderComponentVariant();
       });
     } else if (mountHost) {
-      const ctx = buildContext(currentScheme, darkTheme, lightTheme, recordLog);
+      const ctx = buildContext(currentScheme, darkTheme, lightTheme, recordLog, config.accents);
       await mountHost(entry.variants[currentVariant], ctx);
       applyCardMediaScheme(currentScheme);
       themeBtn.addEventListener("click", () => {

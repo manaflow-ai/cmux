@@ -8,7 +8,7 @@
   position: absolute;
   top: 0;
   right: 0;
-  z-index: 2;
+  z-index: var(--layer-raised);
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1);
@@ -16,6 +16,7 @@
   transition: opacity 120ms ease-out;
 }
 .acpmux-render-inline:hover .acpmux-render-inline-tools,
+.acpmux-render-inline:has([data-popup-open]) .acpmux-render-inline-tools,
 .acpmux-render-inline:focus-within .acpmux-render-inline-tools {
   opacity: 1;
 }
