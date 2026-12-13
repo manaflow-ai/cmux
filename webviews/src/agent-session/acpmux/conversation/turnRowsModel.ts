@@ -35,7 +35,6 @@ export function thoughtIds(groups: readonly ToolGroup[]): number[] {
 export function groupDisclosureKey(group: ToolGroup, index: number, rowId: string): string | undefined {
   if (group.type === "group") return `group:${group.kind}:${keyCallId(group.items) || `${rowId}:${index}`}`;
   if (group.type === "mcp") return `group:mcp:${group.items[0]!.tool!.id || `${rowId}:${index}`}`;
-  if (group.type === "sendGroup") return sendGroupDisclosureKey(group);
   return undefined;
 }
 

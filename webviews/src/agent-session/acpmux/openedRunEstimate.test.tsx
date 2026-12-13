@@ -20,7 +20,7 @@ import {
   useTranscriptDisclosure,
   type DisclosureSetter,
 } from "./conversation/transcriptDisclosureModel";
-import { groupDisclosureKey, runDisclosureKey } from "./conversation/turnRowsModel";
+import { groupDisclosureKey, runDisclosureKey, sendGroupDisclosureKey } from "./conversation/turnRowsModel";
 import { SEND_PAGE_SIZE, sentPageBounds } from "./conversation/sentMessageLineModel";
 import { runStretches, toolGroups } from "./conversation/toolGroups";
 import { settleReact } from "../../../test/support/domTeardown";
@@ -103,7 +103,9 @@ const estimate = (row: AcpmuxRow, sessionId: string) =>
   layoutConversation([row], 800, undefined, undefined, undefined, undefined, sessionId).heights[0];
 const keyOf = (row: AcpmuxRow) => {
   const stretch = runStretches(row, toolGroups(row.items!))[0]!;
-  return stretch.fold ? runDisclosureKey(stretch, row.id) : groupDisclosureKey(stretch.groups[0]!, 0, row.id)!;
+  if (stretch.fold) return runDisclosureKey(stretch, row.id);
+  const group = stretch.groups[0]!;
+  return group.type === "sendGroup" ? sendGroupDisclosureKey(group) : groupDisclosureKey(group, 0, row.id)!;
 };
 
 test("an opened send group is estimated at its header plus its child message rows", async () => {

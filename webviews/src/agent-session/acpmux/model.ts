@@ -2347,7 +2347,9 @@ function foldedRunSteps(
       stretch.groups.reduce((sum, group, offset) => {
         const key =
           group.type === "group" || group.type === "sendGroup"
-            ? groupDisclosureKey(group, stretch.from + offset, row.id)
+            ? group.type === "sendGroup"
+              ? sendGroupDisclosureKey(group)
+              : groupDisclosureKey(group, stretch.from + offset, row.id)
             : undefined;
         // ToolGroupRow.tsx: open unless the run keeps it closed; an edits group keeps its own state.
         const edits = group.type === "group" && group.kind === "edits";
@@ -4836,7 +4838,13 @@ import {
   disclosureOpen,
   sendDisclosureKey,
 } from "./conversation/transcriptDisclosureModel";
-import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "./conversation/turnRowsModel";
+import {
+  groupDisclosureKey,
+  runDisclosureKey,
+  runLinks,
+  sendGroupDisclosureKey,
+  thoughtIds,
+} from "./conversation/turnRowsModel";
 import { thoughtChoices } from "./conversation/thoughtChoices";
 import { PREVIEW_LINES } from "./conversation/blockPartsModel";
 import { blockWrapOf, fileBlockKind } from "./conversation/blockWrap";
