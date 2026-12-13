@@ -408,7 +408,11 @@ impl SessionFold {
             "permission_request" if record.dir == "mux" && self.in_range(at) => {
                 self.permission_requests += 1;
             }
-            "permission_auto" if record.dir == "mux" && self.in_range(at) => {
+            "permission_auto"
+                if record.dir == "mux"
+                    && self.in_range(at)
+                    && record.msg.get("cancelled").and_then(Value::as_bool) != Some(true) =>
+            {
                 self.permission_auto += 1;
             }
             "status" if record.dir == "mux" => {

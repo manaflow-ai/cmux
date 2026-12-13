@@ -44,8 +44,14 @@ impl Attention {
             },
             // A policy switch can answer a question that was already on screen.
             "permission_auto" if in_range => {
-                if let Some(question) = id().and_then(|id| self.open.get_mut(id)) {
+                if record.msg.get("cancelled").and_then(Value::as_bool) == Some(true) {
+                    return;
+                }
+                if let Some(question) = id().and_then(|id| self.open.get_mut(id))
+                    && !question.automatic
+                {
                     question.automatic = true;
+                    self.answered += 1;
                 }
             }
             // A reissued question keeps its id: the wait runs from the first
@@ -53,7 +59,9 @@ impl Attention {
             "permission_decision" if in_range => {
                 if let Some(question) = id().and_then(|id| self.open.remove(id)) {
                     let wait = record.at.saturating_sub(question.asked_at);
-                    self.answered += 1;
+                    if !question.automatic {
+                        self.answered += 1;
+                    }
                     self.wait_ms += wait;
                     self.wait_max_ms = self.wait_max_ms.max(wait);
                     if !question.automatic {

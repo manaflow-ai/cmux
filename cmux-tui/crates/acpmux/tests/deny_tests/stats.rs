@@ -192,18 +192,40 @@ fn stats_waiting_on_a_permission_answer() {
 }
 
 #[test]
-fn stats_permission_auto_is_not_unanswered_and_delayed_decision_still_counts() {
+fn stats_permission_auto_answers_immediately_and_bookkeeping_does_not_double_count() {
     let store = MemoryStore::default();
     let mut log = session(&store, meta("a", "claude", "ready", DAY0 + HOUR));
     log.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "terminal"}));
     log.push(DAY0 + 2 * MIN, "mux", "permission_auto", json!({"permissionId": "terminal"}));
-    log.push(DAY0 + 3 * MIN, "mux", "permission_request", json!({"permissionId": "delayed"}));
-    log.push(DAY0 + 4 * MIN, "mux", "permission_auto", json!({"permissionId": "delayed"}));
-    log.push(DAY0 + 5 * MIN, "mux", "permission_decision", json!({"permissionId": "delayed"}));
+    log.push(DAY0 + 3 * MIN, "mux", "permission_decision", json!({"permissionId": "terminal"}));
+    log.push(DAY0 + 4 * MIN, "mux", "permission_request", json!({"permissionId": "delayed"}));
+    log.push(DAY0 + 5 * MIN, "mux", "permission_auto", json!({"permissionId": "delayed"}));
+    log.push(DAY0 + 6 * MIN, "mux", "permission_decision", json!({"permissionId": "delayed"}));
 
     let s = summarize(&store, &options(DAY0 + HOUR, 1), &live_ids(&[])).unwrap();
     assert_eq!((s.permission_requests, s.permission_auto), (2, 2));
-    assert_eq!((s.permission_answered, s.permission_unanswered), (1, 0));
+    assert_eq!((s.permission_answered, s.permission_unanswered), (2, 0));
+    assert_eq!(s.permission_wait_ms, 4 * MIN);
+    assert_eq!(s.permission_wait_avoided_ms, None);
+}
+
+#[test]
+fn stats_cancelled_permission_auto_is_not_an_answer_or_avoided_wait() {
+    let store = MemoryStore::default();
+    let mut log = session(&store, meta("a", "claude", "ready", DAY0 + HOUR));
+    log.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "cancelled"}));
+    log.push(
+        DAY0 + 2 * MIN,
+        "mux",
+        "permission_auto",
+        json!({"permissionId": "cancelled", "cancelled": true}),
+    );
+    log.push(DAY0 + 3 * MIN, "mux", "permission_request", json!({"permissionId": "interactive"}));
+    log.push(DAY0 + 5 * MIN, "mux", "permission_decision", json!({"permissionId": "interactive"}));
+
+    let s = summarize(&store, &options(DAY0 + HOUR, 1), &live_ids(&[])).unwrap();
+    assert_eq!((s.permission_requests, s.permission_auto), (2, 0));
+    assert_eq!((s.permission_answered, s.permission_unanswered), (1, 1));
     assert_eq!(s.permission_wait_ms, 2 * MIN);
     assert_eq!(s.permission_wait_avoided_ms, None);
 }
