@@ -18,8 +18,13 @@ import { SUBAGENT_STARTED } from "../../src/agent-session/acpmux/subagents/subag
 import type { Subagent } from "../../src/agent-session/acpmux/subagents/subagentFold";
 import strings from "../../src/agent-session/acpmux/generated/strings.json";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import {
+  configureSenderIconLook,
+  SENDER_ICON_BADGE_KEY,
+} from "../../src/agent-session/acpmux/subagents/senderIconLook";
 
 globalThis.__cmuxPaneStrings = { en: strings.en };
+configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "diamond" });
 document.documentElement.dataset.cmuxMotion = "off";
 for (const [key, value] of Object.entries({
   "--agent-page-bg": "#202124",

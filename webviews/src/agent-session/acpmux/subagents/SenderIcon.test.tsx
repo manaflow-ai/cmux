@@ -106,12 +106,14 @@ test("two sessions of one family share the mark and differ by their badge's tone
 });
 
 test("a sender with no family mark draws its badge glyph alone, big, in its tone", async () => {
+  configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "diamond" });
   const container = await render(<SenderIcon tone={1} size={12} fallback="agent.bot" />);
   expect(container.querySelector(".cv-sender-icon__badge")).toBeNull();
   expect(container.querySelector("[data-agent-tone='1'] [data-icon='task.ai']")).not.toBeNull();
 });
 
 test("a harness whose icon is only a glyph has no drawable mark, so its session glyph stays full size (review F3)", async () => {
+  configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "diamond" });
   rememberHarnessIcons([{ id: "glyphy", iconSpec: { kind: "glyph", name: "terminal", source: "default" } }]);
   const container = await render(<SenderIcon harness="glyphy" tone={2} size={12} fallback="agent.bot" />);
   expect(container.querySelector(".cv-sender-icon__badge")).toBeNull();

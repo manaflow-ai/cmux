@@ -10,7 +10,8 @@
 // Reference: claude/live/transcript-tool-rows-and-task-list (the icon column).
 // The third strip is a Claude chat's own subagents (Claude's Task names no harness). Leo, 2026-11-22:
 // "when did we decide to omit the claude/codex or whatever icons and only do the diamonds?": they
-// drew the sparkle alone (`subagents-before`); they now wear the chat's mark with their badge.
+// drew the sparkle alone (`subagents-before`); the explicit badge variants now show the chat's mark
+// with their badge, while the default look is plain.
 import { useState } from "react";
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { IncomingMessageLine } from "../conversation/IncomingMessageCard";
@@ -154,7 +155,7 @@ export default componentEntry<Props>({
     ),
     "family-diamond-bottom-right": variant(
       { lead: "family", badge: "diamond", corner: "bottom-right" },
-      "Chosen (the default): the family's mark big, the session's diamond small at its bottom right, in the session's tone. Two Claude sessions read as Claude and as two; a chat's own subagents wear its mark too; only a sender with no family at all draws its diamond alone.",
+      "Explicit badge variant: the family's mark big, the session's diamond small at its bottom right, in the session's tone. Two Claude sessions read as Claude and as two; a chat's own subagents wear its mark too; only a sender with no family at all draws its diamond alone.",
     ),
     "family-diamond-bottom-left": variant(
       { lead: "family", badge: "diamond", corner: "bottom-left" },

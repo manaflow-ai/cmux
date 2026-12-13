@@ -43,7 +43,7 @@ import { intl } from "../../../ui/intl";
 /// (Leo 2026-10-22: "the bottom right dots in most situations is kinda weird and unnecsesary").
 export function Avatar({ agent, wave }: { agent: Subagent; wave?: number }) {
   // An agent a shell call started (`codex exec`) runs on its own harness, not the chat's: its mark
-  // shows; one of the chat's own family keeps the toned subagent mark.
+  // shows; one of the chat's own family keeps the chat's mark, with an optional badge.
   const chat = useContext(SubagentHarnessContext);
   const harness = foreignHarness(agent.harness, chat, useSenderIconLook().badge);
   const { className, style } = waveProps(wave);

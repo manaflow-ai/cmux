@@ -6,8 +6,8 @@ import { useSyncExternalStore } from "react";
 /// either have the model family be the big one or the small one, and then you have the, like,
 /// colored either robot symbol or the sort of, you know, the diamond symbol".
 /// `lead`: which one is big, the family's mark (`family`, the default) or the session's badge.
-/// `badge`: the session's glyph in its own stable tone (agentTones.ts): the diamond (the default,
-/// "which I kind of personally like"), the robot, or none (the family's mark alone).
+/// `badge`: the session's glyph in its own stable tone (agentTones.ts): the diamond or robot when
+/// enabled, or none (the default, the family's mark alone).
 /// `corner`: where the small one sits on the big one.
 export type SenderIconLead = "family" | "session";
 export type SenderIconBadge = "diamond" | "robot" | "none";

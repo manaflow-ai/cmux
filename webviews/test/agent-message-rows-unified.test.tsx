@@ -17,6 +17,7 @@ import type { IncomingMessage } from "../src/agent-session/acpmux/conversation/i
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { configureSenderIconLook, SENDER_ICON_BADGE_KEY } from "../src/agent-session/acpmux/subagents/senderIconLook";
 
 const { IncomingMessageLine } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/IncomingMessageCard"),
@@ -89,6 +90,7 @@ afterEach(async () => {
     else scope[key] = value;
   }
   saved.clear();
+  configureSenderIconLook({});
 });
 
 async function render(node: ReactNode, setup?: (window: JSDOM["window"]) => void): Promise<HTMLElement> {
@@ -127,6 +129,7 @@ const received = (text: string, sender: Record<string, unknown>, fromName: strin
 };
 
 test("a verified relayed message: the bare name, its family's mark, and the whole message rendered", async () => {
+  configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "diamond" });
   const message = received(
     relayed(BODY, "7f70dca3", "gcp-agent-lane-2/lock-proof-routes"),
     { verification: "verified", harness: "codex", relay: { by: "lane-gh broker", machine: "gcp-agent-lane-2" } },

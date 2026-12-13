@@ -2,10 +2,11 @@
 // digest of waiting messages, a subagent's row in the transcript, the tray and Session Info, a
 // started chat's card (Leo, 2026-11-05: "sometimes you have the cloud icon, sometimes you only have
 // the robot icon. That's a bit strange, isn't it? Like, I feel like we ought to just have it be the
-// model family's icon"). The big glyph is the model family's mark and a small badge on its corner is
-// the session's own glyph, a diamond or a robot, in the session's stable tone (agentTones.ts), so two
-// Claude sessions read as Claude and as two. senderIconLook.ts says which is big, which badge and
-// which corner. The badge cuts a ring out of the big glyph under it, so it reads on any row fill.
+// model family's icon"). The big glyph is the model family's mark and, when enabled, a small badge
+// on its corner is the session's own glyph, a diamond or a robot, in the session's stable tone
+// (agentTones.ts), so two Claude sessions can read as Claude and as two. senderIconLook.ts says
+// which is big, which badge and which corner. The badge cuts a ring out of the big glyph under it,
+// so it reads on any row fill.
 // A session with no family mark draws its badge glyph alone, big, in its tone; one with no tone (no
 // session to tell apart) or with the badge set to none draws the family's mark alone, as before.
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";

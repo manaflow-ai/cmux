@@ -3,7 +3,7 @@
 // Claude mark in the hat: "weird and bad and unncessary"; the `kinds` header (KindMark) and the deck
 // (HatHeadDeck) still drew it, top left of the hat (Leo, 2026-11-27: "there was a really dumb looking
 // symbol in the top left of the composer hat when i loaded into this chat"). Measured in the gallery's
-// real pane under the default Sender Icon look, whose badge is the diamond.
+// real pane under the default Sender Icon look, whose badge is off.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";

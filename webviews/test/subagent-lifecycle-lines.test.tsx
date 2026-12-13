@@ -9,6 +9,7 @@ import { SubagentHarnessContext, SubagentNavContext } from "../src/agent-session
 import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
 import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { TRANSCRIPT_LINE_ROW } from "../src/agent-session/acpmux/transcriptGrid";
+import { configureSenderIconLook, SENDER_ICON_BADGE_KEY } from "../src/agent-session/acpmux/subagents/senderIconLook";
 
 const row = (id: string, kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,
@@ -157,11 +158,13 @@ test("an actual same-ID resume keeps the original start and replaces its current
 test("the batched start names both agents with their own marks and no disclosure", () => {
   const record = recorded("claude-opus-5-5");
   const started = withSubagentLines([...record.groups.values()])[0]!;
+  configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "diamond" });
   const html = renderToStaticMarkup(
     <SubagentHarnessContext.Provider value="claude">
       <SubagentStartedLine row={started} />
     </SubagentHarnessContext.Provider>,
   );
+  configureSenderIconLook({});
   expect(html).toContain("Dummy task one");
   expect(html).toContain("Dummy task two");
   expect(html).toContain("started working");
