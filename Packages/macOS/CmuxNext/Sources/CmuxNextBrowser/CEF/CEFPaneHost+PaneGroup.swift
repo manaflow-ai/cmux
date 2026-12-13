@@ -60,6 +60,9 @@ extension CEFPaneHost {
         var waits = false
         if let browser = tab.browserID {
             if destination.isLive, let anchor = destination.anchorBrowser, let shim = runtime.shim {
+                // The move can make Chromium draw this tab immediately. Keep
+                // its pane ground in place until the destination owns it.
+                tab.applyPageBackground(to: browser)
                 #if DEBUG || CMUX_BENCH_HOOKS
                 let moved = runtime.benchMarks.span("cef.tab_move") { shim.tabMoveToWindow(browser, anchor, -1) }
                 #else
