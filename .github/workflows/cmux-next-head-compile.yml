@@ -102,9 +102,10 @@ jobs:
           sparse-checkout: |
             /scripts/ci/
             /.gitmodules
-
             .github/actions/ci-infra-lay
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -207,6 +208,7 @@ jobs:
         id: ci_scripts
         if: "${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}"
         continue-on-error: true
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -321,6 +323,7 @@ jobs:
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
