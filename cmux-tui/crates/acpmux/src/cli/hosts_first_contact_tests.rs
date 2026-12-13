@@ -93,12 +93,11 @@ impl Fixture {
 
     fn run(&self, argv: &[String]) -> std::result::Result<(), String> {
         // bounded_ok keeps only the last stderr line. Preserve the complete SSH
-        // warning for classification while retaining its timeout/group cleanup. The
-        // remote's stdout goes there too: a locked account's shell says so on stdout.
+        // warning for classification while retaining its timeout/group cleanup.
         let stderr = self._dir.path().join("ssh.stderr");
         let mut command = Command::new("sh");
         command
-            .args(["-c", "exec \"$@\" >\"$SSH_POLICY_STDERR\" 2>&1", "ssh-policy-test"])
+            .args(["-c", "exec \"$@\" 2>\"$SSH_POLICY_STDERR\"", "ssh-policy-test"])
             .arg(&self.ssh)
             .arg("-F")
             .arg(&self.client)
@@ -121,15 +120,32 @@ impl Fixture {
 
 fn passed_host_key_check(result: std::result::Result<(), String>) {
     // Some fleet accounts are locked for direct SSH login. Authentication rejection
-    // still proves the host-key check completed; no account changes are needed. So
-    // does a login the account's shell then refuses (nologin, as a CI worker's
-    // service account has): ssh got past the host key and the key to start it.
+    // still proves the host-key check completed; no account changes are needed.
+    // Others log in but have a nologin shell (a CI step user does), so the remote
+    // `true` exits 1. ssh exits 255 for every failure of its own, host-key ones
+    // included; any other exit status is the remote command's, which runs only
+    // after the host key was accepted and the session opened.
     if let Err(stderr) = result {
-        if stderr.contains("This account is currently not available.") {
+        if remote_command_exit(&stderr).is_some() {
             return;
         }
         assert_eq!(SshFailure::of(&stderr), SshFailure::KeyRejected, "{stderr}");
     }
+}
+
+/// The remote command's exit status from `bounded_ok`'s "it exited with exit
+/// status: N" (said only when ssh wrote no stderr), or None for ssh's own 255.
+fn remote_command_exit(why: &str) -> Option<i32> {
+    let code: i32 = why.trim().strip_prefix("it exited with exit status: ")?.parse().ok()?;
+    (code != 255).then_some(code)
+}
+
+#[test]
+fn a_remote_exit_is_a_passed_host_key_check_and_ssh_own_255_is_not() {
+    assert_eq!(remote_command_exit("it exited with exit status: 1"), Some(1));
+    assert_eq!(remote_command_exit("it exited with exit status: 255"), None);
+    assert_eq!(remote_command_exit("Host key verification failed."), None);
+    assert_eq!(remote_command_exit("no answer within 15 s"), None);
 }
 
 #[test]

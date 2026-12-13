@@ -74,5 +74,58 @@ class ScreenStreamEvalResolver(unittest.TestCase):
         self.assertEqual(resolve(workers), "bench-mac-a")
 
 
+def verdict_source(text):
+    """The eval step's tail: from reading the step id out of the client's log to `exit "$status"`."""
+    tail = text.split('step="$(grep -o -E', 1)
+    assert len(tail) == 2, "the eval's verdict tail moved; update this test"
+    body = 'step="$(grep -o -E' + tail[1].split('exit "$status"', 1)[0] + 'exit "$status"'
+    return textwrap.dedent("          " + body)
+
+
+def judge(tmp, client_log, status):
+    """Run the verdict tail on a client log with a stub client that brings no results.json back."""
+    log = Path(tmp) / "client.log"
+    log.write_text(client_log)
+    (Path(tmp) / "out").mkdir()
+    prelude = textwrap.dedent(f"""\
+        set -uo pipefail
+        log={log}; status={status}; follower=""; out={tmp}/out; gate_py=/nonexistent
+        client=true; RUNNER_TEMP={tmp}; GITHUB_STEP_SUMMARY={tmp}/summary; QUEUE_TIMEOUT=600
+        WORKER=""; GITHUB_RUN_ID=1; TARGETS=webrtc
+        """)
+    return subprocess.run(["bash", "-c", prelude + verdict_source(WORKFLOW.read_text())],
+                          capture_output=True, text=True)
+
+
+NO_WORKER = (
+    "cmux-ci: step e8e40057aa11bb22cc33dd44 (exclusive)\n"
+    "cmux-ci: step e8e40057aa11bb22cc33dd44 failed on no worker: no cores-12+gui-session-v1+measure+"
+    "screen-eval-granted worker: no live worker has advertised labels\n"
+)
+
+
+class ScreenStreamEvalVerdict(unittest.TestCase):
+    def test_a_step_no_worker_could_take_is_an_infra_fault(self):
+        # Run 49099851670 (2026-12-13): the controller had no live worker with the step's labels; the
+        # client printed "failed on no worker", nothing was measured, and the job read as a code red
+        # ("no results.json came back"), which base-red watching then blamed on the commits.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            done = judge(tmp, NO_WORKER, 1)
+        self.assertIn("::error title=infra fault::", done.stdout)
+        self.assertIn("failed on no worker", done.stdout)
+        self.assertNotIn("title=screen stream eval::no results.json", done.stdout)
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+
+    def test_a_step_that_ran_and_brought_nothing_back_stays_a_failure_of_the_eval(self):
+        import tempfile
+        log = "cmux-ci: step e8e40057aa11bb22cc33dd44 (exclusive)\ncmux-ci: step e8e40057aa11bb22cc33dd44 done on mac-a\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            done = judge(tmp, log, 0)
+        self.assertIn("::error title=screen stream eval::no results.json came back", done.stdout)
+        self.assertNotIn("infra fault", done.stdout)
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
