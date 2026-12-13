@@ -1329,7 +1329,7 @@ jobs:
         run: python3 tests/test_ci_no_repo_script_before_checkout.py
 
       # cmux-tui build jobs stay off agent-host runners (cmux#67343): reads the workflows, Linux.
-      # cmux-tui build jobs stay off agent-host runners (cmux#67343): reads the workflows, Linux.
+      - name: Check cmux-tui build jobs stay off agent-host runners
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_lane_host_heavy_jobs.py
 
