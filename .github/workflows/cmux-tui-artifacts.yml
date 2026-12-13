@@ -661,7 +661,7 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
           # CMUX-TUI-TREE-KEY-V2: the v2-legacy key of the same commit (the pre-docs v2 algorithm).
           # Trees published before docs-only filtering exist only under it.
-          legacy_key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2-legacy ${VARIANT:+--variant "$VARIANT"} "$SOURCE_COMMIT")"
+          legacy_key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2-legacy "$SOURCE_COMMIT")"
           # The compatibility copy is for older clients of full trees: a variant has none.
           [[ -z "${VARIANT:-}" ]] || legacy_key="$key"
           [[ "$legacy_key" =~ ^[0-9a-f]{40}$ ]]
