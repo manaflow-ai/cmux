@@ -174,6 +174,12 @@ fn per_turn_reads(turns: u64, print: bool) -> Vec<String> {
     measure("a later daemon's open of the chat (log_load.rs)", &mut || {
         later.load_session_log(&again);
     });
+    // The prompt dedupe index loads at the first resend that asks for it, not at an open: a
+    // seed at every open scanned the log's copies of its kinds again on each start.
+    assert!(
+        again.prompt_index.lock().unwrap_or_else(|e| e.into_inner()).is_none(),
+        "a chat's open built its prompt dedupe index"
+    );
     measure("a later daemon's Session Info (views.rs seed_time_breakdown)", &mut || {
         later.seed_time_breakdown(&again, false);
         let saved = later.session_detail(&again)["timeBreakdown"].clone();
