@@ -274,10 +274,13 @@ async fn a_watch_on_a_long_chat_starts_its_first_read_at_the_newest_turn() {
     let newest = hub.events(&session.id, 0, usize::MAX).unwrap().last().unwrap().seq;
     said(&hub, &session, "new");
     let cursor = seed(&hub, &session.id, None);
+    let seeded_at_newest = cursor.seq + 1 >= newest;
     watch.cursors.insert(session.id.clone(), cursor);
     collect(&hub, &mut watch, &session.id).await.unwrap();
     let c = &watch.cursors[&session.id];
-    assert!(c.jumped, "the first read did not look for the newest turn");
+    // The seed starts a new watch at its chat's last turn (`last_turn_start`); a cursor that
+    // starts at 0 jumps there on its first read instead.
+    assert!(c.jumped || seeded_at_newest, "the first read did not look for the newest turn");
     assert!(c.seq >= newest, "the cursor is at {} and never passed the old turn ({newest})", c.seq);
 }
 
@@ -296,12 +299,14 @@ async fn a_watch_on_a_short_chat_reads_it_whole() {
 
 /// Review of #77937: a single running turn longer than `LAST_TURN_SCAN`, whose only matching
 /// reply text came before the window, armed mid-turn and finished without repeating it. A
-/// running turn's start is known (`TurnInfo::turn_seq`), so the seed reads all of it: the watch
-/// wakes on the `replyStart` match exactly as one that read the chat from seq 0 does.
+/// running turn's start is known (`TurnInfo::turn_seq`), so the seed reads all of it, and the
+/// watch wakes as one that read the chat from seq 0 does: `matchIn: turn` wakes on the earlier
+/// text; `replyStart` does not, since the turn's final reply (after its tool calls) never said it.
 #[tokio::test]
 async fn a_running_turn_longer_than_the_window_keeps_its_earlier_match() {
-    let wake = |from_zero: bool| async move {
+    let wake = |from_zero: bool, match_in: MatchIn| async move {
         let (hub, session, mut watch) = final_watch();
+        watch.match_in = match_in;
         hub.append(&session, "mux", "turn_started", json!({"turnId": "t1"}));
         let turn_seq = session.meta.lock().unwrap().last_seq;
         said(&hub, &session, "FINAL: the report, said once");
@@ -338,8 +343,13 @@ async fn a_running_turn_longer_than_the_window_keeps_its_earlier_match() {
         }
         found
     };
-    let bounded = wake(false).await;
-    let unbounded = wake(true).await;
-    assert_eq!(bounded.len(), 1, "the earlier FINAL reply was lost: {bounded:?}");
-    assert_eq!(bounded, unbounded);
+    let turn = wake(false, MatchIn::Turn).await;
+    assert_eq!(turn.len(), 1, "matchIn turn lost the earlier FINAL text: {turn:?}");
+    assert_eq!(turn, wake(true, MatchIn::Turn).await);
+    let start = wake(false, MatchIn::ReplyStart).await;
+    assert!(
+        start.is_empty(),
+        "replyStart read a reply before tool calls as the final one: {start:?}"
+    );
+    assert_eq!(start, wake(true, MatchIn::ReplyStart).await);
 }
