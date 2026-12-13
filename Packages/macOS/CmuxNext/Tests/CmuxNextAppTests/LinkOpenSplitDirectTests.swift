@@ -69,6 +69,14 @@ import Testing
         return (services, pane, creates)
     }
 
+    private static func connect(_ services: AppServices) async throws {
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"split-direct","generation":"g1"}"#.utf8))
+        let connection = DaemonConnection(endpoint: .init(socketPath: "/tmp/cmux-split-direct-\(UUID().uuidString).sock"))
+        services.daemon.start(first: { .success((connection, identity)) }, makeConnection: { connection })
+        await services.daemon.firstConnection()
+        try #require(services.daemon.connection != nil, "the service never took the test connection")
+    }
+
     private static let served: [DaemonCapability] = [.frontendBrowserTabs, .frontendBrowserTabSplit, .splitClientKeys, .splitClientSplitID]
 
     @Test(.timeLimit(.minutes(1))) func aLinkToTheRightIsMadeInItsSplitNeverInTheSource() async throws {
@@ -143,6 +151,28 @@ import Testing
         try #require(creates.made.count == 1)
         #expect(services.cache.agentDrivenSurfaces.contains(SurfaceID(rawValue: 7)),
                 "the fallback marked the surface only after the move began")
+    }
+
+    /// The browser split action itself keeps the older-daemon fallback agent-driven, not only the link opener.
+    @Test(.timeLimit(.minutes(1))) func splitBrowserActionMarksItsOlderDaemonSurfaceBeforeTheMove() async throws {
+        let (services, pane, creates) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
+        defer { pane.teardown(); services.daemon.shutdownConnection() }
+        try await Self.connect(services)
+        creates.reply = SurfaceID(rawValue: 8)
+        let context = AppActionContext(services: services)
+        let url = try #require(URL(string: "https://example.com/"))
+
+        let effect = try ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
+            try BrowserHandlers.splitBrowser(from: pane, direction: .right, url: url, byPerson: false, context: context)
+        }
+        guard case .waiting(_, let work) = effect.kind else {
+            Issue.record("splitBrowser did not return a waiting fallback effect")
+            return
+        }
+        _ = await work()
+        try #require(creates.made.count == 1)
+        #expect(services.cache.agentDrivenSurfaces.contains(SurfaceID(rawValue: 8)),
+                "the direct split fallback marked the surface only after the move began")
     }
 
     /// A column is no daemon split: `.newColumn` keeps the move, and a split maker is not asked.
