@@ -1,6 +1,7 @@
 import React from "react";
 import { openAddAccount, openPicker } from "./pickerOpeners";
 import { useT } from "./i18n";
+import { Button } from "../../ui/Button";
 
 export type UnsignedTopStripProps = {
   /// Bold lead sentence, e.g. "No Claude account connected."
@@ -64,7 +65,8 @@ export function UnsignedTopStrip({
         </span>
       </div>
       <div className="acpmux-unsigned-top-strip-actions">
-        <button
+        <Button
+          bare
           type="button"
           className="acpmux-unsigned-strip-ghost"
           onPointerDown={(event) => {
@@ -78,8 +80,9 @@ export function UnsignedTopStrip({
           }}
         >
           Switch model
-        </button>
-        <button
+        </Button>
+        <Button
+          bare
           type="button"
           className="acpmux-unsigned-strip-primary"
           onPointerDown={(event) => {
@@ -97,7 +100,7 @@ export function UnsignedTopStrip({
           }}
         >
           {label}
-        </button>
+        </Button>
       </div>
     </div>
   );

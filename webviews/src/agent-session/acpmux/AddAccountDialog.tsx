@@ -14,6 +14,7 @@ import "./addAccount.css";
 import { accountIdFor } from "./addAccountDialogModel";
 import { agentDisplayName } from "./agents";
 import { signsInInPlace } from "./localAccountSignIn";
+import { Button } from "../../ui/Button";
 
 type Kind = "direct-subscription" | "direct-api-key";
 /** new: a fresh login folder of its own; cli: the CLI's own login on this Mac; login: the CLI's own
@@ -417,7 +418,8 @@ export function AddAccountPanel({
   };
   const header = inline ? (
     <header className="acpmux-add-account-subhead">
-      <button
+      <Button
+        bare
         type="button"
         className="acpmux-add-account-back"
         aria-label={t("composer.listBack")}
@@ -426,7 +428,7 @@ export function AddAccountPanel({
       >
         <BackIcon />
         <span>{backLabel}</span>
-      </button>
+      </Button>
       <span className="acpmux-add-account-subcenter">
         <span className="acpmux-add-account-submark" aria-hidden="true">
           <AgentMark agent={brandMark} size={14} />
@@ -444,7 +446,8 @@ export function AddAccountPanel({
         <h2>{title}</h2>
         <p>{t("picker.addLead")}</p>
       </div>
-      <button
+      <Button
+        bare
         type="button"
         className="acpmux-add-account-close"
         aria-label={t("switch.cancelPrompt")}
@@ -452,7 +455,7 @@ export function AddAccountPanel({
         onClick={handleBackOrClose}
       >
         <CloseIcon />
-      </button>
+      </Button>
     </header>
   );
   const activeChoice = choices.find((choice) => choice.way === way) ?? choices[0];
@@ -686,10 +689,11 @@ export function AddAccountPanel({
       <footer className="acpmux-add-account-footer">
         {inline ? (
           <>
-            <button type="button" className="acpmux-add-account-cancel-ghost" disabled={pending} onClick={onClose}>
+            <Button bare type="button" className="acpmux-add-account-cancel-ghost" disabled={pending} onClick={onClose}>
               {t("switch.cancelPrompt")}
-            </button>
-            <button
+            </Button>
+            <Button
+              bare
               type="submit"
               className="ui-button ui-btn"
               data-variant="solid"
@@ -698,7 +702,7 @@ export function AddAccountPanel({
               disabled={pending || !ready}
             >
               {submitLabel}
-            </button>
+            </Button>
           </>
         ) : (
           <>

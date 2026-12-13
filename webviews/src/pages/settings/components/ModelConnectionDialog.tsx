@@ -377,7 +377,8 @@ export function ModelConnectionDialog({
                   connectAction={accountFamily === "codex" ? "chatgptBrowser" : undefined}
                   secondary={
                     accountFamily === "codex" ? (
-                      <button
+                      <Button
+                        bare
                         type="button"
                         className="models-link-button"
                         data-models-action="chatgptDeviceCode"
@@ -393,7 +394,7 @@ export function ModelConnectionDialog({
                         }
                       >
                         {t("settingsWindow.models.chatgpt.useCode")}
-                      </button>
+                      </Button>
                     ) : undefined
                   }
                 />
@@ -527,7 +528,8 @@ export function ModelConnectionDialog({
                   label={t("settingsWindow.cloud.chatgpt.signIn")}
                   connectAction="connectChatGPT"
                   secondary={
-                    <button
+                    <Button
+                      bare
                       type="button"
                       className="models-link-button"
                       data-models-action="chatgptDeviceCode"
@@ -535,7 +537,7 @@ export function ModelConnectionDialog({
                       onClick={() => setUseCode(true)}
                     >
                       {t("settingsWindow.models.chatgpt.useCode")}
-                    </button>
+                    </Button>
                   }
                 />
               </form>

@@ -96,6 +96,7 @@ import {
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
 import { ModelRowWindow } from "./ModelRowWindow";
 import "./quickModelColumns.css";
+import { Button } from "../../ui/Button";
 
 type Column = 0 | 1 | 2;
 
@@ -1976,10 +1977,16 @@ function Columns({
   const accountsPanel = (
     <div className="acpmux-cols-accounts" data-testid="picker-accounts-panel">
       <header className="acpmux-cols-subhead">
-        <button type="button" className="acpmux-cols-back" aria-label={t("composer.listBack")} onClick={returnToModels}>
+        <Button
+          bare
+          type="button"
+          className="acpmux-cols-back"
+          aria-label={t("composer.listBack")}
+          onClick={returnToModels}
+        >
           <BackIcon />
           <span>Models</span>
-        </button>
+        </Button>
         <span className="acpmux-cols-subhead-center">
           {badge && (
             <span className="acpmux-cols-subhead-mark" aria-hidden="true">
@@ -2002,7 +2009,8 @@ function Columns({
             <div className="acpmux-cols-acct-empty-title">No {emptyBrand} accounts yet</div>
             <div className="acpmux-cols-acct-empty-sub">{emptyAccountSub}</div>
           </div>
-          <button
+          <Button
+            bare
             type="button"
             className="acpmux-cols-signin"
             onClick={() => {
@@ -2016,7 +2024,7 @@ function Columns({
             }}
           >
             {!offerSettingsSignIn && owner?.logInLabel ? owner.logInLabel : `Add ${emptyBrand} account`}
-          </button>
+          </Button>
         </div>
       ) : (
         <div className="acpmux-cols-accounts-body" data-cmux-card-scroll="" data-cmux-scroll-only="">
@@ -2026,7 +2034,8 @@ function Columns({
               {(hasAuthLogin || auth!.onRefresh) && (
                 <div className="acpmux-cols-auth-actions">
                   {hasAuthLogin && (
-                    <button
+                    <Button
+                      bare
                       type="button"
                       className="acpmux-cols-update-action"
                       onClick={() => {
@@ -2035,12 +2044,17 @@ function Columns({
                       }}
                     >
                       {authLoginText(auth!.verdict, t)}
-                    </button>
+                    </Button>
                   )}
                   {auth!.onRefresh && (
-                    <button type="button" className="acpmux-cols-update-action" onClick={() => auth!.onRefresh?.()}>
+                    <Button
+                      bare
+                      type="button"
+                      className="acpmux-cols-update-action"
+                      onClick={() => auth!.onRefresh?.()}
+                    >
                       {t("harnesses.checkAgain")}
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -2048,7 +2062,8 @@ function Columns({
           )}
           {(canSignIn || offerSettingsSignIn) && !hasAuthLogin && (
             <div className="acpmux-cols-card-cta">
-              <button
+              <Button
+                bare
                 type="button"
                 className="acpmux-cols-signin"
                 onClick={() => {
@@ -2064,7 +2079,7 @@ function Columns({
                 {!offerSettingsSignIn && owner?.logInLabel
                   ? owner.logInLabel
                   : t("picker.signInTo", { harness: ownerName })}
-              </button>
+              </Button>
             </div>
           )}
           {harnessRows.length > 0 && (
@@ -2281,7 +2296,8 @@ function Columns({
           </span>
         )}
         {stars && (
-          <button
+          <Button
+            bare
             type="button"
             className="acpmux-cols-star"
             tabIndex={-1}
@@ -2296,7 +2312,7 @@ function Columns({
             }}
           >
             <StarIcon filled={starred} />
-          </button>
+          </Button>
         )}
         {/* The running model's mark, while another is held, takes the check's slot: the same box and place as
             the check it replaces, so picking another model moves nothing. */}
@@ -2375,7 +2391,8 @@ function Columns({
   const tabEmpty = !query && !!shown && !shown.cloudSoon && rows.length === 0;
   return (
     <>
-      <button
+      <Button
+        bare
         ref={(node) => {
           button.current = node;
           trigger.current = node;
@@ -2401,7 +2418,7 @@ function Columns({
         }}
       >
         {children}
-      </button>
+      </Button>
       <Popover
         id={press["aria-controls"]}
         open={open}
@@ -2655,14 +2672,15 @@ function Columns({
                           )}
                         </span>
                         {setup.actions.map((action) => (
-                          <button
+                          <Button
+                            bare
                             key={action.label}
                             type="button"
                             className="acpmux-cols-update-action"
                             onClick={action.run}
                           >
                             {action.label}
-                          </button>
+                          </Button>
                         ))}
                       </output>
                       <hr className="acpmux-cols-sep" />
@@ -2892,7 +2910,8 @@ function Columns({
                   showDirectFooterAdd ? (
                     <>
                       <div className="acpmux-cols-profile-foot-main">
-                        <button
+                        <Button
+                          bare
                           type="button"
                           className="acpmux-cols-profile-bar"
                           aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
@@ -2908,11 +2927,12 @@ function Columns({
                             <span className="acpmux-cols-profile-name">{faceName}</span>
                             <ChevronRightIcon />
                           </span>
-                        </button>
+                        </Button>
                       </div>
                       <div className="acpmux-cols-profile-foot-add">
                         <span className="acpmux-cols-profile-divider" aria-hidden="true" />
-                        <button
+                        <Button
+                          bare
                           type="button"
                           className="acpmux-cols-profile-add"
                           onPointerDown={(event) => event.preventDefault()}
@@ -2920,11 +2940,12 @@ function Columns({
                         >
                           <PlusIcon size={12} />
                           <span>{t("picker.addAccount")}</span>
-                        </button>
+                        </Button>
                       </div>
                     </>
                   ) : (
-                    <button
+                    <Button
+                      bare
                       type="button"
                       className="acpmux-cols-profile-bar"
                       aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
@@ -2945,7 +2966,7 @@ function Columns({
                         )}
                         <ChevronRightIcon />
                       </span>
-                    </button>
+                    </Button>
                   )
                 ) : (
                   <span className="acpmux-cols-profile-bar" data-placeholder="">
@@ -2977,7 +2998,8 @@ function Columns({
                     <hr className="acpmux-cols-sep" />
                     <div className="acpmux-cols-update">
                       <span>{menu.update.text}</span>
-                      <button
+                      <Button
+                        bare
                         ref={updateAction}
                         type="button"
                         className="acpmux-cols-update-action"
@@ -2992,7 +3014,7 @@ function Columns({
                         }}
                       >
                         {t("harness.update")}
-                      </button>
+                      </Button>
                     </div>
                   </>
                 )

@@ -24,6 +24,7 @@ import {
   type SourceMenuModel,
   type SourceTarget,
 } from "./toolbar-model";
+import { Button } from "./ui/Button";
 
 // ---------------------------------------------------------------------------
 // Anchored popovers
@@ -177,7 +178,8 @@ export function SourceMenu({
   return (
     // tooltip-allow: the review's progress ("3 of 30 files viewed"), which the pill does not show (hq #19495)
     <div id="source-menu" className="source-pill" title={tooltip ?? undefined}>
-      <button
+      <Button
+        bare
         ref={buttonRef}
         id="source-menu-button"
         type="button"
@@ -196,7 +198,7 @@ export function SourceMenu({
       >
         <span className="source-pill-label">{selectedText}</span>
         <Icon name="chevronDown" />
-      </button>
+      </Button>
       {additions == null || deletions == null ? (
         <span className="source-pill-stats invisible" aria-hidden="true">
           <span className="source-pill-additions">+0</span>
@@ -395,7 +397,8 @@ export function JumpToFilePalette({
   };
   return (
     <div id="jump-to-file">
-      <button
+      <Button
+        bare
         ref={buttonRef}
         id="jump-to-file-button"
         type="button"
@@ -415,7 +418,7 @@ export function JumpToFilePalette({
         }}
       >
         <Icon name="files" />
-      </button>
+      </Button>
       {open && style
         ? createPortal(
             <div
@@ -654,7 +657,8 @@ export function FloatingToolbar({
         }}
       >
         {buttons.map((button, index) => (
-          <button
+          <Button
+            bare
             key={button.id}
             id={button.domId}
             type="button"
@@ -674,7 +678,7 @@ export function FloatingToolbar({
             }}
           >
             <Icon name={button.icon} />
-          </button>
+          </Button>
         ))}
       </div>
     </div>
@@ -846,7 +850,8 @@ export function FileMenuButton({ items, label }: { items: FileMenuItem[]; label:
   useDismissOnOutsidePress(open, [buttonRef, menuRef], () => close(false));
   return (
     <>
-      <button
+      <Button
+        bare
         ref={buttonRef}
         type="button"
         className="file-header-menu-button"
@@ -861,7 +866,7 @@ export function FileMenuButton({ items, label }: { items: FileMenuItem[]; label:
         }}
       >
         <Icon name="dots" />
-      </button>
+      </Button>
       {open && style
         ? createPortal(
             <div

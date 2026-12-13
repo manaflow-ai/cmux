@@ -54,7 +54,7 @@ html[data-cmux-page="files"] body {
   justify-content: center;
   padding: 0;
   cursor: default;
-  transition: background-color 90ms ease-out, color 90ms ease-out;
+  transition: background-color 90ms var(--cmux-ease-out), color 90ms var(--cmux-ease-out);
 }
 .fv-icon-btn:disabled {
   color: var(--page-text-disabled);
@@ -142,7 +142,7 @@ html[data-cmux-page="files"] body {
   font-weight: 500;
   cursor: default;
   white-space: nowrap;
-  transition: background-color 90ms ease-out, color 90ms ease-out;
+  transition: background-color 90ms var(--cmux-ease-out), color 90ms var(--cmux-ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-md-toggle button:hover {
@@ -200,7 +200,7 @@ html[data-cmux-page="files"] body {
   display: flex;
   align-items: center;
   gap: 9px;
-  transition: border-color 110ms ease-out, background-color 110ms ease-out;
+  transition: border-color 110ms var(--cmux-ease-out), background-color 110ms var(--cmux-ease-out);
 }
 .fv-search-box:focus-within {
   border-color: color-mix(in srgb, var(--page-text) 28%, transparent);
@@ -360,7 +360,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   gap: 4px;
   text-align: left;
   cursor: default;
-  transition: background-color 90ms ease-out;
+  transition: background-color 90ms var(--cmux-ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-sb-root-btn:hover {
@@ -376,7 +376,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   display: inline-flex;
   align-items: center;
   opacity: 0;
-  transition: opacity 90ms ease-out;
+  transition: opacity 90ms var(--cmux-ease-out);
 }
 .fv-sb-root-btn:hover .fv-sb-root-chevron,
 .fv-sb-root-btn:has([data-popup-open]) .fv-sb-root-chevron,
@@ -425,7 +425,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   gap: 2px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 110ms ease-out;
+  transition: opacity 110ms var(--cmux-ease-out);
 }
 .fv-sidebar:hover .fv-sb-actions,
 .fv-sidebar:has([data-popup-open]) .fv-sb-actions,
@@ -488,7 +488,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   color: var(--page-text-2);
   cursor: default;
   outline: none;
-  transition: background-color 75ms ease-out, color 75ms ease-out;
+  transition: background-color 75ms var(--cmux-ease-out), color 75ms var(--cmux-ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-tree-row:hover {
@@ -535,7 +535,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   }
 }
 .fv-chev {
-  transition: transform 110ms ease-out;
+  transition: transform 110ms var(--cmux-ease-out);
 }
 .fv-chev.is-open {
   transform: rotate(90deg);
@@ -724,7 +724,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   height: 1px;
   border-radius: 0.5px;
   background: color-mix(in srgb, var(--page-text) 22%, transparent);
-  transition: background-color 100ms ease-out, transform 100ms ease-out, width 100ms ease-out;
+  transition: background-color 100ms var(--cmux-ease-out), transform 100ms var(--cmux-ease-out), width 100ms var(--cmux-ease-out);
 }
 .fv-outline-dash[data-active="true"] {
   transform: scaleY(2);
@@ -764,7 +764,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   pointer-events: auto;
   transition:
     transform var(--fv-outline-spring-duration) var(--fv-outline-spring) 40ms,
-    opacity 80ms linear 40ms,
+    opacity var(--cmux-motion-quick, 80ms) linear 40ms,
     visibility 0s linear 40ms;
 }
 .fv-outline-host[data-pinned="true"] .fv-outline-panel {
@@ -1146,7 +1146,7 @@ html[data-cmux-page="files"] .ui-positioner {
   font-size: 13px;
   font-weight: 500;
   cursor: default;
-  transition: background-color 90ms ease-out, border-color 90ms ease-out;
+  transition: background-color 90ms var(--cmux-ease-out), border-color 90ms var(--cmux-ease-out);
 }
 .fv-empty-btn-primary {
   border: 1px solid color-mix(in srgb, var(--page-text) 18%, transparent);

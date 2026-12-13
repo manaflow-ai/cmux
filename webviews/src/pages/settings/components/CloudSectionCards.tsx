@@ -901,7 +901,8 @@ function CloudMachinesCard({
             </div>
             <div className="cloud-text-filters" role="group" aria-label="Filter machines by status">
               {filters.map(([key, label, count]) => (
-                <button
+                <Button
+                  bare
                   key={key}
                   type="button"
                   className="cloud-tfilter"
@@ -913,7 +914,7 @@ function CloudMachinesCard({
                 >
                   <span>{label}</span>
                   <span className="cloud-tfilter-cnt">{count}</span>
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -1237,14 +1238,15 @@ function MachineDrawer({
                 <span className="cloud-snap-meta">
                   {snap.name || snap.id} · {formatAge(snap.created_at)} · {(snap.size_mb / 1024).toFixed(1)} GB
                 </span>
-                <button
+                <Button
+                  bare
                   type="button"
                   className="cloud-link-btn"
                   disabled={busy}
                   onClick={() => onRestoreSnapshot(snap)}
                 >
                   Restore
-                </button>
+                </Button>
               </div>
             ))}
           </div>
