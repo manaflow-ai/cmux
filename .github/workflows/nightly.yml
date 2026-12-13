@@ -6934,7 +6934,6 @@ jobs:
       lint_report: ${{ steps.lint.outputs.lint_report }}
       fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
       webview_red: ${{ vars.NIGHTLY_COMPONENT_GATES == 'block' && steps.webview-checks.outcome == 'failure' }}
-      compile_red: ${{ steps.chief-build.outcome == 'failure' || steps.mobile-host-build.outcome == 'failure' || steps.app-release-build.outcome == 'failure' || steps.chief-bundle.outcome == 'failure' }}
       already_published: *same-already-published-65
       refused: *gate-refused-or-superseded
       refusal_reason: ${{ steps.gate.outputs.refusal_reason }}
@@ -7217,6 +7216,12 @@ jobs:
             const run = require('child_process').spawnSync('bash', ['scripts/ci/nightly-steps/prebuild-take.sh'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`prebuild-take.sh exited ${run.status ?? run.signal}`)
       - *x14
+      # The signer only signs: with no verified prebuilt app it stops here, where it used to compile one.
+      - name: Stop when no prebuilt app arrived (the signer does not compile)
+        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        run: |
+          echo "::error title=nightly signer::no verified prebuilt app from nightly-next-build; the signer does not compile. Rerun the failed jobs."
+          exit 1
       - name: Install the prebuilt app
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         run: python3 scripts/ci/nightly_prebuild.py install
@@ -7225,84 +7230,13 @@ jobs:
         env:
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/prebuild-sign-store.sh
-      - *x15
-      - *x16
-      # Why: docs/ci/nightly-workflow-notes.md#note-15
-      - &one-compile-deps
-        name: Install compilation dependencies
-        if: *same-if-1
-        run: bash scripts/ci/nightly-steps/one-job-compile-deps.sh
-      # Why: docs/ci/nightly-workflow-notes.md#note-17
-      - &pb4
-        name: Start the third-party notices (they need no build output)
-        if: &same-if-62 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
-        env:
-          CMUX_NOTICES_ALLOW_CARGO: "1"
-        run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
-      - *x18
-      - *x19
-      - *tree-read-pool
-      - *x20
-      - *x21
-      - *x22
-      - *x23
-      - *x24
-      - *mobile-host-key
-      - *mobile-host-cache
-      - *x25
       - *one-restore-bun-webview
       - *one-x26-webview
-      - *x26node
-      - *restore-node-web-bundles
-      - *x27
-      - *x28
-      - *x29
-      - *x30
-      - *x31
       - *x32
-      - *x33
-      # Why: docs/ci/nightly-workflow-notes.md#note-48
-      - &one-release-build
-        name: Build nightly app (Release)
-        id: app-release-build
-        if: *same-if-1
-        timeout-minutes: 60
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMPORT_VARIANT: *import-variant
-          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
-          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
-          BUILD_TRACK: *same-decide-track-4
-          DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
-          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
-        run: bash scripts/ci/nightly-steps/app-build-release.sh
-      - name: "Shadow: capture the fresh unsigned Release manifest"
-        id: golden-shadow-capture
-        if: steps.app-release-build.outcome == 'success' && needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh" capture
       - name: Start the webview checks on the build commit
         if: ${{ !env.LEFT_SLOT }}
         run: command -v bun >/dev/null || PATH="$HOME/.bun/bin:$PATH"; python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" webview-checks -- python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
-      - *x34
-      - *x35
-      - *x36
-      - *mobile-host-save
-      - *x37
-      # Why: docs/ci/nightly-workflow-notes.md#note-17
-      - &pb5
-        name: Finish the third-party notices
-        if: *same-if-62
-        continue-on-error: true
-        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
-      - *x38
-      - *x39
-      - *x40
       - *x44
-      - *x45
       - *x46-mint
       - *x46
       - *x47
@@ -7611,15 +7545,6 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-tag-outcome.sh
       - *x101
       - *release-the-nightly-next-publi
-      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
-        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       # Why: 2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
@@ -7862,8 +7787,16 @@ jobs:
       - *x14
       - *x15
       - *x16
-      - *one-compile-deps
-      - *pb4
+      - &one-compile-deps
+        name: Install compilation dependencies
+        if: *same-if-1
+        run: bash scripts/ci/nightly-steps/one-job-compile-deps.sh
+      - &pb4
+        name: Start the third-party notices (they need no build output)
+        if: &same-if-62 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        env:
+          CMUX_NOTICES_ALLOW_CARGO: "1"
+        run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
       - *x18
       - *x19
       - *tree-read-pool
@@ -7886,13 +7819,32 @@ jobs:
       - *x31
       - *x32
       - *x33
-      - *one-release-build
+      - &one-release-build
+        name: Build nightly app (Release)
+        id: app-release-build
+        if: *same-if-1
+        timeout-minutes: 60
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMPORT_VARIANT: *import-variant
+          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          BUILD_TRACK: *same-decide-track-4
+          DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
+          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+        run: bash scripts/ci/nightly-steps/app-build-release.sh
       - *x34
       - *x35
       - *mobile-host-save
       # Why: x37.md
       - *x37
-      - *pb5
+      - &pb5
+        name: Finish the third-party notices
+        if: *same-if-62
+        continue-on-error: true
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
       - *join-bash32-parse
       - *x38
       - *x39
@@ -8166,7 +8118,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TIP_SHA: *build-sha
           PRIMARY_HOST: ${{ needs.pick-nightly-next-signer.outputs.host }}
-          PRIMARY_COMPILE_RED: ${{ needs.nightly-next-one.outputs.compile_red }}
           PRIMARY_LEFT: ${{ needs.nightly-next-one.outputs.left }}
           PRIMARY_RESULT: ${{ needs.nightly-next-one.result }}
           HEDGE_HOST: ${{ needs.place-nightly-next-hedge.outputs.host }}
@@ -9168,7 +9119,7 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes.md#note-24
   retry-nightly-next:
     needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, early-nightly-webviews]
-    if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one.outputs.webview_red != 'true' && needs.nightly-next-one.outputs.compile_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
+    if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one.outputs.webview_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     # Why: 2026-12-12-retry-nightly-next.md
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     environment: release-next

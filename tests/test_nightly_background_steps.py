@@ -297,13 +297,15 @@ class BackgroundStepTests(unittest.TestCase):
 
 
 ONE_JOB = "nightly-next-one"
+# The signer (nightly-next-one) only signs; nightly-next-build compiles the app and runs the notices beside it.
+BUILD_JOB = "nightly-next-build"
 NOTICES_START = "Start the third-party notices (they need no build output)"
 NOTICES_FINISH = "Finish the third-party notices"
 NOTICES_STEP = "Generate third-party notices (cmux-next)"
 
 
 class OneJobNoticesInBackgroundTests(unittest.TestCase):
-    """nightly-next-one generates the notices beside the build, not after it.
+    """nightly-next-build (which compiles for the nightly-next-one signer) generates the notices beside the build.
 
     "Generate third-party notices (cmux-next)" took 95-134 s serially after the Release build in nightly-next-one
     (runs 43390156751 and 43395323737: git fetches of the pinned crates' sources plus cargo tree), and it reads no
@@ -314,18 +316,18 @@ class OneJobNoticesInBackgroundTests(unittest.TestCase):
     """
 
     def test_it_starts_after_cargo_and_joins_before_the_notices_step(self):
-        start, finish = index(ONE_JOB, NOTICES_START), index(ONE_JOB, NOTICES_FINISH)
-        self.assertLess(index(ONE_JOB, "Install compilation dependencies"), start)
-        self.assertLess(start, index(ONE_JOB, "Build nightly app (Release)"))
-        self.assertLess(finish, index(ONE_JOB, NOTICES_STEP))
-        self.assertLess(index(ONE_JOB, "Build nightly app (Release)"), finish)
-        self.assertIs(step(ONE_JOB, NOTICES_FINISH).get("continue-on-error"), True)
-        self.assertEqual(step(ONE_JOB, NOTICES_START)["env"].get("CMUX_NOTICES_ALLOW_CARGO"), "1")
-        self.assertIn("app-third-party-notices.sh start", step(ONE_JOB, NOTICES_START)["run"])
-        self.assertIn("background_build.py join", step(ONE_JOB, NOTICES_FINISH)["run"])
+        start, finish = index(BUILD_JOB, NOTICES_START), index(BUILD_JOB, NOTICES_FINISH)
+        self.assertLess(index(BUILD_JOB, "Install compilation dependencies"), start)
+        self.assertLess(start, index(BUILD_JOB, "Build nightly app (Release)"))
+        self.assertLess(finish, index(BUILD_JOB, NOTICES_STEP))
+        self.assertLess(index(BUILD_JOB, "Build nightly app (Release)"), finish)
+        self.assertIs(step(BUILD_JOB, NOTICES_FINISH).get("continue-on-error"), True)
+        self.assertEqual(step(BUILD_JOB, NOTICES_START)["env"].get("CMUX_NOTICES_ALLOW_CARGO"), "1")
+        self.assertIn("app-third-party-notices.sh start", step(BUILD_JOB, NOTICES_START)["run"])
+        self.assertIn("background_build.py join", step(BUILD_JOB, NOTICES_FINISH)["run"])
         # When taking a prebuilt app from nightly-next-build, notices are already bundled in the app; skip regenerating them.
-        self.assertIn("steps.nightly-product.outputs.hit != 'true'", step(ONE_JOB, NOTICES_START)["if"])
-        self.assertIn("steps.nightly-product.outputs.hit != 'true'", step(ONE_JOB, NOTICES_FINISH)["if"])
+        self.assertIn("steps.nightly-product.outputs.hit != 'true'", step(BUILD_JOB, NOTICES_START)["if"])
+        self.assertIn("steps.nightly-product.outputs.hit != 'true'", step(BUILD_JOB, NOTICES_FINISH)["if"])
         # A job that fails before the join leaves nothing running.
         self.assertIn("Stop the helper builds still running", [s.get("name") for s in steps(ONE_JOB)])
 
@@ -360,7 +362,7 @@ class OneJobNoticesInBackgroundTests(unittest.TestCase):
         gen.write_text("#!/bin/bash\nset -e\n" + body)
         gen.chmod(0o755)
 
-    def run_step(self, name: str, job: str = ONE_JOB) -> subprocess.CompletedProcess:
+    def run_step(self, name: str, job: str = BUILD_JOB) -> subprocess.CompletedProcess:
         env = git_fixture_env.fixture_env({**os.environ, "RUNNER_TEMP": str(self.runner_temp),
                                            **(step(job, name).get("env") or {})})
         return subprocess.run(["bash", "-e", "-c", step(job, name)["run"]], cwd=self.ws, env=env,

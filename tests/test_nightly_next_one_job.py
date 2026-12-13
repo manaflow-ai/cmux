@@ -164,7 +164,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
             self.assertIn(f"needs.decide.outputs.track == '{track}'", source["if"])
 
         for name in (
-            "build-nightly-app", JOB, "nightly-next-build", "nightly-next-prebuild", "nightly-next-hedge",
+            "build-nightly-app", "nightly-next-build", "nightly-next-prebuild", "nightly-next-hedge",
         ):
             with self.subTest(job=name):
                 steps = self.jobs[name]["steps"]
@@ -378,7 +378,8 @@ echo provenance > "$2.ref"
         self.assertEqual(notarize["env"]["CMUX_NOTARY_PENDING_ON_TIMEOUT"], "false")
 
     def test_it_joins_the_acpmux_build_before_release(self) -> None:
-        steps = self.job.get("steps") or []
+        # The signer compiles nothing; nightly-next-build, which builds its app, joins acpmux.
+        steps = self.jobs["nightly-next-build"].get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
         join = names.index("Finish building in-tree acpmux for the compilation cache")
         release = names.index("Build nightly app (Release)")
@@ -764,16 +765,16 @@ echo provenance > "$2.ref"
         self.assertEqual((wait.get("env") or {}).get("NIGHTLY_NEXT_DELTAS_AFTER_FEED"), switch)
         self.assertIn("deltas-join", run_body(wait))
 
-    def test_the_bash32_parse_runs_beside_the_compile_and_ends_before_secrets(self) -> None:
-        # The parse reads no build output, so the compile does not wait for it.
+    def test_the_bash32_parse_runs_beside_the_take_and_ends_before_secrets(self) -> None:
+        # The parse reads no build output, so taking nightly-next-build's app does not wait for it.
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
         start = names.index("Start the bash 3.2 parse of the signing and notarize scripts")
         join = names.index("Parse signing and notarize scripts with /bin/bash 3.2")
-        compile_step = next(i for i, n in enumerate(names) if n.startswith("Build nightly app"))
+        take = names.index("Take the prebuilt app")
         webview = names.index("Finish the webview checks before any signing secret")
-        self.assertLess(start, compile_step)
-        self.assertGreater(join, compile_step)
+        self.assertLess(start, take)
+        self.assertGreater(join, take)
         self.assertEqual(join, webview + 1)
         self.assertIn("background_build.py start", run_body(steps[start]))
         self.assertIn("bash32-parse", run_body(steps[start]))
@@ -863,14 +864,18 @@ echo provenance > "$2.ref"
         split_restore = next(s for s in split if s.get("name") == "Cache Zig packages")
         self.assertEqual(split_restore["with"], steps[restore]["with"])
         self.assertEqual(one_line(split_restore["if"]), "inputs.nightly_next_unsigned_run == ''")
-        deps = one_line(steps[names.index("Install compilation dependencies")]["run"])
+        # The signer takes nightly-next-build's app and installs no compilation dependencies; the builder does.
+        build_steps = self.jobs["nightly-next-build"]["steps"]
+        build_names = [str(s.get("name") or "") for s in build_steps]
+        self.assertNotIn("Install compilation dependencies", names)
+        deps = one_line(build_steps[build_names.index("Install compilation dependencies")]["run"])
         self.assertEqual(deps, "bash scripts/ci/nightly-steps/one-job-compile-deps.sh")
         script = (ROOT / "scripts/ci/nightly-steps/one-job-compile-deps.sh").read_text(encoding="utf-8")
         self.assertIn('if [ -x "${CMUX_VT_ZIG:-}" ]; then', script)
         for command in ("./scripts/install-rust-ci.sh", "ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh",
                         "./scripts/download-prebuilt-ghosttykit.sh"):
             self.assertIn(command, script)
-        self.assertLess(names.index("Install Zig"), names.index("Install compilation dependencies"))
+        self.assertLess(build_names.index("Install Zig"), build_names.index("Install compilation dependencies"))
 
     def test_the_kept_zig_cache_marker(self) -> None:
         script = ROOT / "scripts/ci/nightly-steps/zig-cache-kept.sh"

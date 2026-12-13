@@ -72,15 +72,15 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         self.assertIn("needs.nightly-next-one.outputs.webview_red != 'true'", cond)
         self.assertIn(RED_ON_BUILT, cond)
 
-    def test_retry_skips_a_compile_red_on_the_same_commit(self) -> None:
-        # Run 45556730650: the retry rebuilt an E0063 red on the same tree for 1 h of the signer slot.
+    def test_the_signer_compiles_nothing_so_the_retry_reads_no_compile_red(self) -> None:
+        # Run 45556730650: the retry rebuilt an E0063 red on the same tree. The signer now takes
+        # nightly-next-build's app and compiles nothing, so it declares no compile_red for the retry to read.
         job = self.jobs["nightly-next-one"]
-        red = one_line(job["outputs"].get("compile_red"))
+        ids = [s.get("id") for s in job["steps"]]
         for step in COMPILE_STEPS:
-            self.assertIn(step, [s.get("id") for s in job["steps"]], f"nightly-next-one has no {step} step")
-            self.assertIn(f"steps.{step}.outcome == 'failure'", red, f"compile_red misses {step}")
-        self.assertIn("needs.nightly-next-one.outputs.compile_red != 'true'",
-                      one_line(self.jobs["retry-nightly-next"]["if"]))
+            self.assertNotIn(step, ids, f"nightly-next-one compiles again: {step}")
+        self.assertNotIn("compile_red", job.get("outputs") or {})
+        self.assertNotIn("needs.nightly-next-one.outputs.compile_red", one_line(self.jobs["retry-nightly-next"]["if"]))
 
     def test_a_skipped_signer_still_wakes_the_loop_and_reports(self) -> None:
         self.assertIn(EARLY, self.needs("wake-nightly-next-tick"))
