@@ -236,6 +236,18 @@ def _covered(rel: str, cover) -> bool:
     return hit
 
 
+def _laid_scripts_ci(step: dict) -> str | None:
+    """scripts/ci when the step lays cmux-infra's ci-stable copy there. RFD 0284 step 3: cmux tracks no scripts/ci,
+    so a sparse checkout's scripts/ci pattern names nothing and the lay is what puts the scripts in the workspace."""
+    uses, w = str(step.get("uses") or ""), step.get("with") or {}
+    path = str(w.get("path") or ".").strip().removeprefix("./").strip("/")
+    if uses.startswith("actions/download-artifact@") and str(w.get("pattern", "")).startswith("ci-infra-overlay-"):
+        return path if path == "scripts/ci" else None
+    if uses == "./.github/actions/ci-infra-stable":
+        return "scripts/ci" if path in ("", ".") else None
+    return None
+
+
 _PREFETCH_LIST = re.compile(r"prefetch-sparse-checkout\.sh\s*<\s*(\S+)")
 
 
@@ -285,7 +297,8 @@ def not_checked_out(job: dict, root: Path | None = None):
             continue
         if not alts:
             continue
-        laid = _laid_paths(step, root)
+        # The base's lays (download-artifact path, prefetch list) and the PR's ci-infra-stable action (RFD 0284 step 3).
+        laid = _laid_paths(step, root) + [d for d in (_laid_scripts_ci(step),) if d]
         if laid:
             alts = [(_widen(cover, laid), who) for cover, who in alts]
         for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):

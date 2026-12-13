@@ -175,7 +175,7 @@ permissions: {}
 
 env:
   # Why: bash-env-w-github-workspace-nonexistent-scripts-.md
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # Why: nightly-next-tree-at-install-v1.md
   NIGHTLY_NEXT_TREE_AT_INSTALL: v1
   # Why: nightly-tree-match-vars-nightly-tree-match-on.md
@@ -486,6 +486,7 @@ jobs:
 
       # Why: 2026-11-26-decide-check-out-the-next-decision-helper.md
       # Why: 2026-12-03-tui-client-mirror-action.md
+      - *ci-infra-scripts-local
       - &bring-mirror-checkout-action
         name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -529,6 +530,7 @@ jobs:
             /.gitmodules
             /scripts/ci/
           keep-git: true
+      - *ci-infra-scripts-local
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
         uses: *a-checkout
@@ -741,7 +743,124 @@ jobs:
             /scripts/ci/
             /.github/scripts/nightly/
           sparse-checkout-cone-mode: false
-
+      - &ci-infra-scripts
+        name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
+        # Why: timeout-minutes-3.md
+        timeout-minutes: 3
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: &ci-infra-scripts-run |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
+          ref=refs/heads/ci-infra/stable how=ci-infra/stable
+          if [ -n "${CI_INFRA_PIN:-}" ]; then
+            if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
+            else echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0; fi
+          fi
+          # Why: 2026-12-11-one-ci-infra-ref-per-run.md
+          if [ "$how" = ci-infra/stable ] && [[ "${CI_INFRA_RUN_REF:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            ref=$CI_INFRA_RUN_REF how="ci-infra/stable as decide resolved it for this run"
+          fi
+          # Why: fail-echo-warning-1-this-job-runs-its-in-tree-sc.md
+          fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
+          work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
+          # Why: 2026-12-11-ci-infra-overlay-cleanup-waits.md
+          cleanup() {
+            local rc=$? i
+            for i in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$work" 2>/dev/null && exit "$rc"; sleep 1; done
+            echo "::warning::cmux-infra overlay: $work still written to 10 s after the step; the runner's temp sweep removes it"
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          # Why: find-github-workspace-maxdepth-4-type-d-path-scr.md
+          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
+            > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
+          if [ ! -s "$work/checkouts" ]; then
+            echo "cmux-infra overlay: no scripts/ci checkout yet"
+            exit 0
+          fi
+          # Why: t-work-tree.md
+          t="$work/tree"
+          g() { git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
+          git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
+            && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
+          # Why: what-manaflow-ai-cmux-ref-credential-none-an-ano.md
+          what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
+          missing="$what is missing on GitHub: ci-infra/stable renamed or deleted, or vars.CI_INFRA_PIN not on it"
+          # Why: 2026-12-11-ci-infra-pin-missing-takes-stable.md
+          unpin() {
+            echo "::warning::$missing: taking ci-infra/stable instead (clear vars.CI_INFRA_PIN)"
+            ref=refs/heads/ci-infra/stable how="ci-infra/stable (vars.CI_INFRA_PIN missing on GitHub)" want=
+            what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
+            missing="$what is missing on GitHub: ci-infra/stable renamed or deleted"
+          }
+          # Why: 2026-12-11-ci-infra-overlay-bound-and-cache.md
+          cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra" want=
+          if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
+          else
+            want=$(perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 git -c http.extraheader= ls-remote \
+              https://github.com/manaflow-ai/cmux.git "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }') || want=
+          fi
+          got= try=0
+          if [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ -f "$cache/$want/.complete" ] && [ -d "$cache/$want/scripts/ci" ]; then
+            t="$cache/$want" got=cache
+            touch "$t/.complete" 2>/dev/null || true
+          fi
+          while [ -z "$got" ] && [ "$try" -lt 2 ]; do
+            try=$((try + 1))
+            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --depth=1 \
+              --filter=blob:none origin "$ref" 2> "$work/fetch.err" && g checkout -q --detach FETCH_HEAD; then
+              got=git; break
+            fi
+            sed 's/^/  git: /' "$work/fetch.err" >&2 || true
+            if grep -qiE "couldn't find remote ref|not our ref|unadvertised object" "$work/fetch.err"; then
+              [ "$ref" != refs/heads/ci-infra/stable ] || fail "$missing"
+              unpin; try=0; continue
+            fi
+            sleep 5
+          done
+          if [ -z "$got" ]; then
+            echo "both git tries of $what failed; trying codeload.github.com"
+            code=$(curl -sS -L --max-time 60 --speed-limit 1 --speed-time 30 -o "$work/stable.tgz" -w '%{http_code}' \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || code=000
+            if [ "$code" = 404 ] && [ "$ref" != refs/heads/ci-infra/stable ]; then
+              unpin
+              code=$(curl -sS -L --max-time 60 --speed-limit 1 --speed-time 30 -o "$work/stable.tgz" -w '%{http_code}' \
+                "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || code=000
+            fi
+            [ "$code" = 404 ] && fail "$missing (codeload HTTP 404)"
+            [ "$code" = 200 ] || fail "fetching $what failed: git twice (stalled or refused), then codeload HTTP $code"
+            rm -rf "$t" && mkdir -p "$t" && tar -xzf "$work/stable.tgz" -C "$t" --strip-components=1 \
+              || fail "codeload's tarball of $what did not unpack"
+            got=codeload
+          fi
+          if [ "$got" = git ] && [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ "$(g rev-parse HEAD 2>/dev/null)" = "$want" ] \
+            && [ -d "$t/scripts/ci" ] && mkdir -p "$cache" && part=$(mktemp -d "$cache/.part.XXXXXXXX"); then
+            if cp -R "$t/scripts" "$t/.cmux-infra-sha" "$part/" && touch "$part/.complete" \
+              && rm -rf "${cache:?}/$want" && mv "$part" "$cache/$want"; then
+              # Keep the five most recently used commits.
+              ls -1t "$cache" | grep -E '^[0-9a-f]{40}$' | tail -n +6 | while IFS= read -r old; do rm -rf "${cache:?}/$old"; done
+            else rm -rf "$part"; fi
+          fi
+          src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
+          sha=$(cat "$t/.cmux-infra-sha") && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "ci-infra/stable has no .cmux-infra-sha"
+          echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
+          ref_sha=$want; [ -n "$ref_sha" ] || [ "$got" != git ] || ref_sha=$(g rev-parse HEAD 2>/dev/null) || ref_sha=
+          echo "CI_INFRA_REF_SHA=$ref_sha" >> "$GITHUB_ENV"
+          echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how, via $got)" >> "$GITHUB_STEP_SUMMARY"
+          n=0
+          # Why: 2026-12-10-every-cmux-checkout-in-the-workspace-the-l360.md
+          while IFS= read -r d; do
+            hit=
+            for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
+            [ -n "$hit" ] || continue
+            cp -R "$src/." "$d/" || fail "could not overlay cmux-infra scripts into $d"
+            n=$((n + 1))
+          done < "$work/checkouts"
+          [ "$n" -gt 0 ] || fail "no cmux checkout accepted the trusted CI script overlay"
+          echo "cmux-infra ${sha:0:12} scripts/ci laid over $n checkout(s)"
 
       - name: Decide the promotion
         id: decide
@@ -837,6 +956,7 @@ jobs:
         with:
           script: return await require('./.github/scripts/nightly/promote-ack.cjs')({require, github, context, core, getOctokit, process})
 
+      - *ci-infra-scripts
       - *claim-root-checkout-mac
 
       - name: Mint release App token
@@ -909,6 +1029,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
+      - *ci-infra-scripts
       - &x1
         name: Find an earlier helper with the same inputs
         id: reuse
@@ -979,6 +1100,7 @@ jobs:
           submodules: recursive
 
       # Why: 2026-11-26-build-nightly-ghostty-cli-helper-checkout-helper-ref-2.md
+      - *ci-infra-scripts
       - &select-xcode-sdk-unless-resumed
         name: Select the SDK of the selected Xcode
         if: &same-if-3 inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
@@ -1139,6 +1261,7 @@ jobs:
         with:
           ref: *tui-build-sha-ref
           persist-credentials: false
+      - *ci-infra-scripts
       - name: Confirm the exact shared input source
         if: steps.inputs-source-mirror.outputs.served == 'true'
         shell: bash
@@ -1167,9 +1290,12 @@ jobs:
         run: |
           for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
             if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then
-              for at in "$SELF_SHA" "$SHA"; do
-                git -c safe.directory="$c" --git-dir="$c" show "$at:scripts/ci/nightly-source.sh" >"$RUNNER_TEMP/nightly-source-mirror.sh" 2>/dev/null && exec bash "$RUNNER_TEMP/nightly-source-mirror.sh" mirror "$SHA" "$c"
-              done
+              # The source helper is supplied by the ci-stable overlay. A host mirror may still have an
+              # older cmux commit, but that commit no longer carries scripts/ci/nightly-source.sh.
+              stable="$GITHUB_WORKSPACE/scripts/ci/nightly-source.sh"
+              if [ -f "$stable" ]; then
+                bash "$stable" mirror "$SHA" "$c" && exit 0
+              fi
             fi
           done
           echo "no ready host git mirror; this run's pack serves the build source"
@@ -1213,6 +1339,7 @@ jobs:
           persist-credentials: false
           ref: *tui-build-sha-ref
           submodules: false
+      - *ci-infra-scripts
       - &checkout-build-ref-retry
         name: Checkout build ref (once more, in a clean tree)
         if: steps.checkout-build-ref.outcome == 'failure'
@@ -1223,6 +1350,7 @@ jobs:
           submodules: false
           clean: true
 
+      - *ci-infra-scripts
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
 
@@ -1528,6 +1656,7 @@ jobs:
           submodules: false
 
       # Why: 2026-11-26-build-nightly-app-mint-the-glaeda-read-token-for-the-unsigne.md
+      - *ci-infra-scripts
       - name: Take a CI pool token over the routing App (resume-read-token)
         id: resume-read-token-pool
         if: &same-if-51 (inputs.nightly_next_unsigned_run != '' || needs.decide.outputs.track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
@@ -1555,6 +1684,14 @@ jobs:
           MINT: ${{ steps.resume-read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - &ci-infra-scripts-early
+        name: Run cmux-infra's CI scripts at ci-stable, before a later checkout
+        timeout-minutes: 3
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: *ci-infra-scripts-run
       - name: Restore the original unsigned nightly inputs
         if: inputs.nightly_next_unsigned_run != ''
         id: resume
@@ -1711,6 +1848,7 @@ jobs:
         with: *build-ref-recursive
 
       # Why: 2026-12-11-the-warm-checkout-s-script-scripts.md
+      - *ci-infra-scripts
       - name: Bring the mirror-checkout action for the warm checkout's script
         id: mirror-action
         if: &warm-checkout-if inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly'
@@ -1738,6 +1876,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse: scripts
+      - *ci-infra-scripts
       - name: Checkout publication tooling at the workflow commit
         if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
@@ -1746,6 +1885,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts
       # Why: docs/ci/nightly-workflow-notes.md#note-20, note-54
       - name: Checkout build ref (warm nightly-next builder)
         if: *warm-checkout-if
@@ -2504,6 +2644,7 @@ jobs:
         uses: *a-checkout
         with: *build-ref-no-submodules
 
+      - *ci-infra-scripts
       - &x51
         name: Set up Go for the SSH daemon assets
         if: *same-if-3
@@ -2564,6 +2705,7 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: scripts/ci
 
+      - *ci-infra-scripts
       - name: Download SSH daemon assets
         uses: *a-download
         with: &remote-daemon-download
@@ -2662,6 +2804,7 @@ jobs:
           ref: ${{ needs.decide.outputs.head_sha }}
           sparse: ${{ needs.decide.outputs.one_job == 'true' && format('.github{0}scripts', fromJSON('"\n"')) || '' }}
           keep-git: true
+      - *ci-infra-scripts
       - name: Checkout build ref
         id: checkout
         if: steps.mirror.outputs.served != 'true'
@@ -2673,6 +2816,7 @@ jobs:
           ref: ${{ needs.decide.outputs.head_sha }}
           submodules: false
           fetch-depth: 64
+      - *ci-infra-scripts
       - name: Drop the reused git store after a failed checkout
         if: steps.checkout.outcome == 'failure'
         run: echo "::warning title=Nightly checkout::the reused checkout failed; checking out into a fresh git store" && rm -rf "$GITHUB_WORKSPACE/.git"
@@ -2681,6 +2825,7 @@ jobs:
         uses: *a-checkout
         with: *head-ref-depth-64
 
+      - *ci-infra-scripts
       - &ensure-gh
         name: Install gh if this runner lacks it
         env:
@@ -2886,6 +3031,7 @@ jobs:
       - *nightly-source-unpack
       - *checkout-build-ref
       - *checkout-build-ref-retry
+      - *ci-infra-scripts
       - *restore-pinned-bun
 
       - &setup-pinned-bun
@@ -2900,6 +3046,7 @@ jobs:
       - name: Webview checks on the build commit
         id: checks
         run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+      - *ci-infra-scripts
       - &lint-report
         name: Report the lint-class webview checks
         id: lint
@@ -2940,6 +3087,7 @@ jobs:
         continue-on-error: true
         uses: *a-checkout
         with: *build-ref-no-submodules
+      - *ci-infra-scripts-early
       - name: Clear the half-made checkout before the retry
         if: steps.shelf-checkout.outcome == 'failure'
         shell: bash
@@ -2952,6 +3100,7 @@ jobs:
           ref: *tui-build-sha-ref
           submodules: false
           clean: false
+      - *ci-infra-scripts
       - name: Install Linux build dependencies
         run: bash scripts/ci/nightly-steps/inline-14-install-linux-build-dependenci.sh
       - name: Init the ghostty-next submodule (libghostty-vt for cmux-tui-core)
@@ -3040,6 +3189,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
           submodules: false
+      - *ci-infra-scripts
       - *restore-pinned-bun
 
       - *setup-pinned-bun
@@ -3127,11 +3277,13 @@ jobs:
           ref: *tui-build-sha-ref
           # Why: 2026-11-26-prepare-nightly-variant-primary-reuse-a-successful-primary-p-3.md
           submodules: false
+      - *ci-infra-scripts
       - *checkout-build-ref-retry
 
 
       - *wait-through-github-api-rate-l
 
+      - *ci-infra-scripts-early
       - &init-cmux-next-notices-submodu
         name: Initialize cmux-next notices submodule
         if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (github.ref_name == 'nightly-next' || startsWith(github.ref_name, 'rc/'))) && !env.LEFT_SLOT }}
@@ -3352,6 +3504,7 @@ jobs:
 
       - *wait-through-github-api-rate-l
 
+      - *ci-infra-scripts-early
       - *init-cmux-next-notices-submodu
 
 
@@ -3483,6 +3636,7 @@ jobs:
           submodules: false
 
       # Why: 2026-11-26-build-sign-notarize-nightly-1.md
+      - *ci-infra-scripts
       - name: Checkout trusted signing controls
         uses: *a-checkout
         with:
@@ -3495,6 +3649,7 @@ jobs:
             scripts
             .github/workflows
 
+      - *ci-infra-scripts
       - name: Claim the whole Mac for signing
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
 
@@ -4107,6 +4262,7 @@ jobs:
       - *checkout-build-ref
       - *checkout-build-ref-retry
 
+      - *ci-infra-scripts
       - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
@@ -4137,20 +4293,24 @@ jobs:
 
       - *download-ssh-daemon-assets-2
 
+      - *ci-infra-scripts
       - &x73
         name: Restore signed app
         if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/inline-17-restore-signed-app.sh
       # Why: 2026-11-26-verify-signed-nightly-download-signed-app.md
+      - *ci-infra-scripts
       - &x74
         name: Verify version surfaces
         if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && !env.LEFT_SLOT
         run: ./scripts/cmux-next/check-version-surfaces.sh "$CHANNEL_APP_PATH"
 
+      - *ci-infra-scripts
       - &older-tree-step-scripts-plain
         name: Add the workflow commit's new step scripts to an older build tree
         if: hashFiles('scripts/ci/nightly-steps/prepare-thin-bundle.sh') == ''
         run: *copy-new-nightly-step-scripts
+      - *ci-infra-scripts
       - &x75
         name: Verify bundled CLI commands run from the bundle alone
         if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && hashFiles('scripts/cmux-next/check-bundled-cli-commands.sh') != '' && !env.LEFT_SLOT
@@ -4158,12 +4318,14 @@ jobs:
 
 
 
+      - *ci-infra-scripts
       - &x76
         name: Verify signed diff sidecar protocol contract
         if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/verify-signed-diff-sidecar-contract.sh
 
       # Why: 2026-11-26-verify-signed-nightly-download-signed-app-2.md
+      - *ci-infra-scripts
       - &x77
         name: Verify signed app entitlements
         if: hashFiles('scripts/ci/nightly-steps/verify-signed-app-checks.sh') != '' && !env.LEFT_SLOT
@@ -4240,6 +4402,7 @@ jobs:
           sparse-checkout: scripts
 
       # Why: 2026-11-26-verify-final-dmg-nightly-2.md
+      - *ci-infra-scripts
       - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
@@ -4358,6 +4521,7 @@ jobs:
         with:
           persist-credentials: false
 
+      - *ci-infra-scripts
       - *ensure-gh
 
       - *wait-through-github-api-rate-l
@@ -4429,6 +4593,7 @@ jobs:
       - *checkout-default
 
       # Why: 2026-11-28-recover-nightly-next-notarization-comments.md
+      - *ci-infra-scripts
       - &nightly-step-dup-8
         name: Claim the whole Mac for signing
         run: ./scripts/ci/signing-runner-claim.sh
@@ -4463,6 +4628,7 @@ jobs:
       - *select-xcode-sdk
       - *set-up-node
 
+      - *ci-infra-scripts
       - &nightly-step-dup-7
         name: Install create-dmg
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh
@@ -4536,6 +4702,7 @@ jobs:
       - *github-token-for-git
       - *checkout-default
 
+      - *ci-infra-scripts
       - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
@@ -4612,6 +4779,7 @@ jobs:
       - *github-token-for-git
       - *checkout-default
 
+      - *ci-infra-scripts
       - name: Fetch the source run's verified build
         id: fetch
         env:
@@ -4743,6 +4911,7 @@ jobs:
             /scripts/ci/
           sparse-checkout-cone-mode: false
 
+      - *ci-infra-scripts
       - name: Resolve the visual gate mode
         id: mode
         env:
@@ -4799,6 +4968,7 @@ jobs:
       - uses: *a-checkout
         with: *build-ref-recursive
 
+      - *ci-infra-scripts
       - *select-xcode
       - *select-xcode-sdk
 
@@ -4925,6 +5095,7 @@ jobs:
             /scripts/ci/
           sparse-checkout-cone-mode: false
 
+      - *ci-infra-scripts
       - name: Wait for the visual gate, at most 10 min past the signed build
         id: await
         env:
@@ -4985,6 +5156,7 @@ jobs:
       - *github-token-for-git
       - uses: *a-checkout
         with: *sparse-scripts-ci
+      - *ci-infra-scripts
       - name: File the lint-class reds in the fix-forward issue
         continue-on-error: true
         env:
@@ -5006,6 +5178,7 @@ jobs:
       - uses: *a-checkout
         with: *publish-tooling-scripts
 
+      - *ci-infra-scripts
       - name: Wait for the build commit's tree-commit marker
         env:
           BUILD_SHA: *build-sha
@@ -5037,11 +5210,13 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/macos_matrix_gate.py
+            scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
             /.gitmodules
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts
       - name: Has the macOS matrix run today
         id: due
         continue-on-error: true
@@ -5079,6 +5254,7 @@ jobs:
           sparse-checkout: |
             .gitmodules
             scripts/ci/macos_matrix_gate.py
+            scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
             scripts/ci/nightly-steps/macos-matrix-gate.sh
             scripts/ci/nightly-steps/toolchain-verify.sh
@@ -5092,6 +5268,7 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts-early
       - name: Verify the image toolchains against this repo pins
         run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
       - name: Check this macOS on this host
@@ -5156,6 +5333,7 @@ jobs:
       - *github-token-for-git
       - uses: *a-checkout
         with: *matrix-gate-tooling
+      - *ci-infra-scripts
       - name: Wait for this run's signed DMG
         continue-on-error: true
         env:
@@ -5195,12 +5373,14 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/macos_matrix_gate.py
+            scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
             scripts/fuzz/macos-matrix/images.json
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
             /.gitmodules
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts
       - &macos-matrix-legs
         name: Download the legs' verdicts
         continue-on-error: true
@@ -5245,6 +5425,7 @@ jobs:
       - *github-token-for-git
       - *macos-matrix-decisions
       - *macos-matrix-legs
+      - *ci-infra-scripts
       - name: Every supported macOS passed on a host of the pool
         id: matrix
         run: python3 -I .publish-tooling/scripts/ci/macos_matrix_gate.py aggregate --images .publish-tooling/scripts/fuzz/macos-matrix/images.json --legs "$RUNNER_TEMP/macos-matrix-legs" --summary "$GITHUB_STEP_SUMMARY" --github-output "$GITHUB_OUTPUT"
@@ -5311,6 +5492,7 @@ jobs:
       - *github-token-for-git
       - *checkout-publication-tooling-a
 
+      - *ci-infra-scripts-early
       - name: Select the build to publish
         id: source
         env:
@@ -5370,6 +5552,7 @@ jobs:
             /scripts/ci/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
 
+      - *ci-infra-scripts
       - name: Put .publish-tooling back
         run: rm -rf "$GITHUB_WORKSPACE/.publish-tooling" && mv "$RUNNER_TEMP/publish-tooling" "$GITHUB_WORKSPACE/.publish-tooling"
       # Why: docs/ci/nightly-workflow-notes.md#note-45
@@ -5905,6 +6088,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.publish_build_sha }}
 
+      - *ci-infra-scripts
       - &nightly-scripts-download
         name: Download this run's scripts/ci (resolve-nightly-cmux-tui-client packed it)
         id: run-scripts-get
@@ -5948,6 +6132,7 @@ jobs:
         uses: *a-checkout
         with: *publish-tooling-scripts
 
+      - *ci-infra-scripts
       - *gh-app-token-write
 
       - *gh-app-install-tooling
@@ -6142,7 +6327,7 @@ jobs:
       - *clean-owned-workdir
       - *github-token-for-git
       - *nightly-scripts-download
-      - &nightly-step-dup-3
+      - &unpack-this-runs-scripts-ci
         name: Unpack this run's scripts/ci
         id: run-scripts
         if: *same-if-39
@@ -6163,6 +6348,7 @@ jobs:
 
       - *gh-app-token-read
 
+      - *ci-infra-scripts
       - *gh-app-install-tooling
 
       - *wait-through-github-api-rate-l-2
@@ -6224,6 +6410,7 @@ jobs:
         uses: *a-checkout
         with: *publish-tooling-scripts
 
+      - *ci-infra-scripts
       - *wait-through-github-api-rate-l-2
 
       - name: Find the attempt that compiled the published build
@@ -6301,6 +6488,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts-early
       - *wait-through-github-api-rate-l-2
       # Why: 2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
@@ -6421,6 +6609,7 @@ jobs:
           sparse-checkout: |
             scripts
       # Why: 2026-11-26-generate-nightly-deltas-5.md
+      - *ci-infra-scripts
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
         uses: *a-checkout
@@ -6431,6 +6620,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/gh_app_token.sh
+            scripts/ci/language_boundaries.py
             scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
             scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
             scripts/ci/nightly-steps/publish-lease.sh
@@ -6450,6 +6640,7 @@ jobs:
             scripts/ci/signing-keychain.sh
           sparse-checkout-cone-mode: false
 
+      - *ci-infra-scripts
       - &claim-publication-mac
         name: Claim the whole Mac for signing
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
@@ -6552,6 +6743,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/nightly_next_ring.py
+            scripts/ci/language_boundaries.py
             scripts/ci/nightly-next-guard.py
             scripts/ci/publish-release-assets.py
             scripts/ci/gh_budget_wait.sh
@@ -6570,6 +6762,7 @@ jobs:
             scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
           sparse-checkout-cone-mode: false
 
+      - *ci-infra-scripts
       - *gh-app-token-write
 
       - *gh-app-install-tooling
@@ -6642,6 +6835,7 @@ jobs:
       - *github-token-for-git
       - uses: *a-checkout
         with: *nightly-with-dup-6
+      - *ci-infra-scripts
       - name: Cancel older queued nightly-next runs this commit contains
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6689,6 +6883,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
             .github/scripts/nightly
+      - *ci-infra-scripts
       - &reserve-next-build-source
         name: Reserve this Nightly build source and check its appcasts
         id: acquire
@@ -6744,6 +6939,7 @@ jobs:
       - *github-token-for-git
       - *nightly-source-admission-mirror-scripts
       - *checkout-nightly-source-admission
+      - *ci-infra-scripts
       - name: Release the manual build source after split publication
         env:
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -6791,6 +6987,7 @@ jobs:
         with: *publish-tooling-scripts-ci
 
       # Why: 2026-11-26-pick-nightly-next-signer-1.md
+      - *ci-infra-scripts
       - name: Take a CI pool token over the routing App (pick-spare-token)
         id: pick-spare-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
@@ -6849,6 +7046,7 @@ jobs:
       - *github-token-for-git
       - *legacy-route-shared-3
       - *checkout-the-gh-token-wrapper
+      - *ci-infra-scripts
       - *claim-publication-mac
       - *gh-app-token-read
       - *gh-app-install-tooling
@@ -7017,6 +7215,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: *build-ref-recursive
       # Why: 2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
+      - *ci-infra-scripts
       - name: Claim the whole Mac for signing (before the publication tooling)
         shell: bash
         run: |
@@ -7029,6 +7228,7 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: *publish-tooling-scripts
+      - *ci-infra-scripts-early
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
@@ -7709,13 +7909,9 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      - name: Read the admission scripts from the host's git mirror
-        id: mirror-scripts
-        if: runner.environment == 'self-hosted'
-        continue-on-error: true
-        timeout-minutes: 1
-        run: *nightly-scripts-mirror-run
+      - *nightly-source-admission-mirror-scripts
       - *checkout-nightly-source-admission
+      - *ci-infra-scripts
       - name: Release the reservation if the signer did not adopt it
         env:
           BUILD_SHA: *build-sha
@@ -7788,6 +7984,7 @@ jobs:
       - *clear-stale-git-locks-self-hos-2
       - *github-token-for-git
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts-early
       - name: Checkout build ref (compile guest)
         if: *warm-checkout-if
         timeout-minutes: 15
@@ -7980,6 +8177,7 @@ jobs:
       - *github-token-for-git
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with: {persist-credentials: false, sparse-checkout: scripts}
+      - *ci-infra-scripts
       - uses: *a-download
         with: {name: cmux-nightly-feed-files-arm64, path: feed-files}
       - uses: *a-download
@@ -8023,6 +8221,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts
       - name: Place the hedge off nightly-next-one's Mac
         id: place
         env:
@@ -8053,6 +8252,7 @@ jobs:
       - *clear-stale-git-locks-self-hos-2
       - *x8
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts-early
       - name: Checkout build ref (warm nightly-next builder)
         if: *warm-checkout-if
         timeout-minutes: 15
@@ -8133,6 +8333,7 @@ jobs:
       - *github-token-for-git
       # Why: checkout-publication-tooling-a.md
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts
       - name: Write one row per signer and flag a split verdict
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -8199,6 +8400,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts
+      - *ci-infra-scripts
       - name: Checkout publication tooling at the workflow commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -8206,6 +8408,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts
       - name: Claim the whole Mac for signing
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Select Xcode for nightly-next deltas
@@ -8318,6 +8521,7 @@ jobs:
       # Why: 2026-11-26-wake-nightly-next-tick-1.md
 
       # Why: 2026-11-26-wake-nightly-next-tick-1.md
+      - *ci-infra-scripts
       - &mint-dispatch-pools
         name: Mint the CI pool's tokens
         continue-on-error: true
@@ -8378,6 +8582,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *checkout-default
+      - *ci-infra-scripts
       - *select-xcode
       - *select-xcode-sdk
       - name: Build the commit's live code overlay
@@ -8425,6 +8630,7 @@ jobs:
       - *hold-the-whole-mac
       - *github-token-for-git
       - *checkout-default
+      - *ci-infra-scripts
       - *nightly-step-dup-8
       - *legacy-route-shared-5
       - *select-xcode
@@ -8646,6 +8852,7 @@ jobs:
       - if: *same-if-70
         uses: *a-checkout
         with: *sparse-scripts-ci
+      - *ci-infra-scripts
       - *wait-through-github-api-rate-l
       # Why: 2026-11-26-published-build-2.md
       - name: Name the run that published
@@ -8711,10 +8918,12 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           sparse: scripts/ci
+      - *ci-infra-scripts
       - name: Checkout the CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with: *sparse-scripts-ci
+      - *ci-infra-scripts
       - *mint-dispatch-pools
       - *mint-dispatch-spare
       - *wait-through-github-api-rate-l
@@ -8788,6 +8997,7 @@ jobs:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           sparse: scripts
           keep-git: true
+      - *ci-infra-scripts
       - name: Checkout the scripts at the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
@@ -8795,6 +9005,7 @@ jobs:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
           sparse-checkout: scripts
+      - *ci-infra-scripts
       - *ensure-gh
       - *wait-through-github-api-rate-l
 
@@ -8855,6 +9066,7 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+      - *ci-infra-scripts
       - name: Checkout the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -8862,6 +9074,7 @@ jobs:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
       # Why: 2026-11-26-sign-release-notes-1.md
+      - *ci-infra-scripts
       - *wait-through-github-api-rate-l
 
       - *older-tree-step-scripts-plain
@@ -8924,7 +9137,8 @@ jobs:
     steps:
       - *github-token-for-git
       - *checkout-publication-tooling-a
-      - &nightly-step-dup-5
+      - *ci-infra-scripts
+      - &take-nightly-next-publish-lease
         name: Take the nightly-next publish lease
         id: lease
         env: *next-publish-lease
@@ -8972,6 +9186,7 @@ jobs:
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           sparse: scripts/ci
+      - *ci-infra-scripts
       - name: Checkout the build's CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
@@ -8980,6 +9195,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
       # Why: 2026-11-26-publish-release-notes-3.md
+      - *ci-infra-scripts
       - name: Checkout the gh token wrapper at the workflow commit (host git mirror)
         id: mirror-2
         if: *mirror-action-ready
@@ -9002,6 +9218,7 @@ jobs:
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules
+      - *ci-infra-scripts
       - name: Checkout the gh token wrapper at the workflow commit
         if: steps.mirror-2.outputs.served != 'true'
         uses: *a-checkout
@@ -9012,6 +9229,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/gh_app_token.sh
+            scripts/ci/language_boundaries.py
             scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
             scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
             scripts/ci/nightly-steps/publish-lease.sh
@@ -9026,6 +9244,7 @@ jobs:
             scripts/ci/gh_budget_wait.sh
           sparse-checkout-cone-mode: false
 
+      - *ci-infra-scripts
       - *gh-app-token-read
 
       - *gh-app-install-tooling
@@ -9037,7 +9256,7 @@ jobs:
         with:
           name: release-notes
           path: notes
-      - *nightly-step-dup-5
+      - *take-nightly-next-publish-lease
       - name: Recheck the NEXT publication head
         id: current
         env:
@@ -9083,6 +9302,7 @@ jobs:
           sparse: |
             scripts
             .github/actions/pr-media-publish
+      - *ci-infra-scripts
       - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
@@ -9093,6 +9313,7 @@ jobs:
             scripts
             .github/actions/pr-media-publish
             /scripts/ci/
+      - *ci-infra-scripts
       - *download-artifact-step
       - name: Enable GitHub API retries for reel publication
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 90
@@ -9182,6 +9403,7 @@ jobs:
         with: *sparse-scripts-ci
 
       # Why: 2026-12-11-retry-dispatch-release-app.md
+      - *ci-infra-scripts
       - name: Mint the release App token for retry dispatches
         id: retry-gh-app-token
         continue-on-error: true
@@ -9240,7 +9462,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
-      - *nightly-step-dup-3
+      - *unpack-this-runs-scripts-ci
       - name: Checkout failure reporter at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -9250,6 +9472,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: scripts/ci/nightly-steps
       # The job token's hour was spent and this report waited 30 min on a 403 (run 48722212934); the App has its own.
+      - *ci-infra-scripts
       - name: Mint the cmux bot App token for the report
         id: report-token
         if: vars.CMUX_BOT_CLIENT_ID != ''
