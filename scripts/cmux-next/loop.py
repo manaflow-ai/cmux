@@ -103,9 +103,13 @@ SCRIPT = Path(__file__).resolve()
 # It is set up on the live code seat (the one a Swift edit switches a Debug slot to) and drops the other seat at once:
 # a lean slot's first edit built a second 15 GB DerivedData beside setup's and took a 228 GB Mac from 23 to 9 GB free.
 HOST_ENV = Path.home() / ".config/cmux-loop/env"
+# A lean slot's cargo profile (`try`) is 9-14 GiB at its smallest real build: a 6 GiB profile cap dropped 12-13 GiB at
+# every keep-warm pass and push ("cargo try over 6 GiB: 391 least recently written entries"), so each next build was
+# a cold cargo of 400-915 s (a lean Mac's slot-a history, 2026-12-12). The profile regrows to that size during every
+# build anyway, so the cap only decides whether the next build starts warm.
 SIZES = {
     "full": {},
-    "lean": {"LOOP_DISK_FLOOR_GB": "40", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
+    "lean": {"LOOP_DISK_FLOOR_GB": "40", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "24", "LOOP_PROFILE_CAP_GB": "16",
              "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
 }
 
@@ -3716,6 +3720,9 @@ def remote_keep_warm(args) -> int:
         own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh") or \
             str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
+        # A built app a disk prune removed is rebuilt now: no idle gate, no gap, and refresh_slot's "at latest-ish"
+        # (built_sha unchanged) does not apply, since the sha is built but its product is not there.
+        forced = forced or bool(product_missing(state))
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
             continue
@@ -3795,7 +3802,7 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
     slot = state["slot"]
     target = resolve_target(p, exact_tip)
     sha = target["sha"]
-    if not sha or sha == state.get("built_sha"):
+    if not sha or (sha == state.get("built_sha") and not product_missing(state)):
         return {"slot": slot, "skipped": "at latest-ish", **target}
     # A target that already failed here fails again: retrying it every 10 minutes only adds incremental sessions.
     # An asked-for `refresh` tries again.
@@ -3903,10 +3910,20 @@ def capture_refusal() -> str | None:
     return module.capture_refusal()
 
 
+def product_missing(state: dict) -> str | None:
+    """The slot's built app path when its file is gone (a disk prune of DerivedData took it; a disk prune
+    left slots reading `free` and every lease died in `side-instance make`: no app at ...),
+    else None. A slot never built, or one whose app path is unknown, is not read as missing."""
+    app = state.get("app")
+    return str(app) if state.get("ready") and app and not Path(str(app)).exists() else None
+
+
 def slot_unmet(p, state: dict) -> list[str]:
     """What a lease of this slot needs and this Mac lacks. A ready slot with any reads `unhealthy` in status, never
     free, and `lease` refuses it before taking the lease or building (exit 4: the caller tries the next slot)."""
     unmet = []
+    if gone := product_missing(state):
+        unmet.append(f"built app is gone ({gone}); keep-warm rebuilds it")
     if not (p["checkout"] / "scripts/cmux-next/side-instance.sh").is_file():
         unmet.append(f"no scripts/cmux-next/side-instance.sh in {p['checkout']}")
     try:
