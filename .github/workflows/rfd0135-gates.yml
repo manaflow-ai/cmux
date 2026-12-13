@@ -137,6 +137,10 @@ jobs:
           submodules: false
       - name: Initialize Ghostty protocol submodules
         run: git submodule update --init --depth 1 ghostty ghostty-next
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install Linux cmux-tui build dependencies
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).

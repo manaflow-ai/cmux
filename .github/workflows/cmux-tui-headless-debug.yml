@@ -95,6 +95,10 @@ jobs:
         if: ${{ steps.headless-cache.outputs.cache-hit != 'true' }}
         run: git submodule update --init --depth 1 ghostty ghostty-next
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install Linux build dependencies
         if: ${{ steps.headless-cache.outputs.cache-hit != 'true' }}
         run: |

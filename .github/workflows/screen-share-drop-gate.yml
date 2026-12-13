@@ -56,6 +56,10 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install the probe's tools and build dependencies
         run: |
           set -euo pipefail
