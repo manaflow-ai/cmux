@@ -49,6 +49,7 @@ jobs:
             tests/fleet_test_host.py
             tests/fixtures/nightly-speed
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       - name: Fetch feat-cmux-next's recent history
