@@ -1,4 +1,4 @@
-"""A job that runs the ci-infra lay action (`uses: ./.github/actions/ci-infra-lay`, RFD 0284) checks the action out
+"""A job that runs ci-infra-lay or ci-infra-stable (RFD 0284) checks the action out
 first, in every sparse checkout before it: the host-mirror one (`./.github/actions/mirror-checkout` with `sparse`)
 as well as the actions/checkout fallback (`sparse-checkout`). Only the fallback listed it after cmux#82176, so on a
 host whose mirror served the checkout the lay step failed "Can't find 'action.yml' ... under
@@ -14,35 +14,36 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 LAY = ".github/actions/ci-infra-lay"
+STABLE = ".github/actions/ci-infra-stable"
 
 
-def _covers(spec: str) -> bool:
+def _covers(spec: str, action: str) -> bool:
     for line in spec.splitlines():
         p = line.strip().lstrip("/").rstrip("/")
         if not p or p.startswith("!"):
             continue
-        if p in ("*", "**") or p == LAY or LAY.startswith(p + "/"):
+        if p in ("*", "**") or p == action or action.startswith(p + "/"):
             return True
     return False
 
 
-def missing_lay_paths(workflows: dict[str, dict]) -> list[str]:
+def missing_lay_paths(workflows: dict[str, dict], action: str) -> list[str]:
     bad = []
     for wf, doc in sorted(workflows.items()):
         for name, job in ((doc or {}).get("jobs") or {}).items():
             steps = [s for s in (job or {}).get("steps") or [] if isinstance(s, dict)]
-            if not any(s.get("uses") == "./" + LAY for s in steps):
+            if not any(s.get("uses") == "./" + action for s in steps):
                 continue
             for i, step in enumerate(steps):
                 uses, given = step.get("uses", ""), step.get("with") or {}
-                if uses == "./" + LAY:
+                if uses == "./" + action:
                     break
                 spec = None
                 if uses == "./.github/actions/mirror-checkout":
                     spec = given.get("sparse")
                 elif uses.startswith("actions/checkout@"):
                     spec = given.get("sparse-checkout")
-                if spec and not _covers(spec):
+                if spec and not _covers(spec, action):
                     bad.append(f"{wf}: {name}: step {step.get('name') or step.get('id') or i} ({uses.split('@')[0]})")
     return bad
 
@@ -133,19 +134,24 @@ class CiInfraLayCheckoutSparse(unittest.TestCase):
     def test_every_sparse_checkout_before_the_lay_carries_the_action(self) -> None:
         workflows = {p.name: yaml.load(p.read_text(), Loader=yaml.BaseLoader)
                      for p in sorted((ROOT / ".github/workflows").glob("*.yml"))}
-        self.assertEqual(missing_lay_paths(workflows), [])
+        for action in (LAY, STABLE):
+            with self.subTest(action=action):
+                self.assertEqual(missing_lay_paths(workflows, action), [])
 
     def test_a_mirror_sparse_set_without_the_action_is_caught(self) -> None:
-        job = {"steps": [
-            {"uses": "./.github/actions/mirror-checkout", "with": {"sparse": "scripts/ci/x.py\n"}},
-            {"uses": "actions/checkout@abc", "with": {"sparse-checkout": "scripts/ci/x.py\n" + LAY + "\n"}},
-            {"uses": "./" + LAY},
-        ]}
-        self.assertEqual(len(missing_lay_paths({"w.yml": {"jobs": {"j": job}}})), 1)
-        job["steps"][0]["with"]["sparse"] += LAY + "\n"
-        self.assertEqual(missing_lay_paths({"w.yml": {"jobs": {"j": job}}}), [])
-        job["steps"][0]["with"]["sparse"] = ".github/actions/\n"
-        self.assertEqual(missing_lay_paths({"w.yml": {"jobs": {"j": job}}}), [])
+        for action in (LAY, STABLE):
+            with self.subTest(action=action):
+                job = {"steps": [
+                    {"uses": "./.github/actions/mirror-checkout", "with": {"sparse": "scripts/ci/x.py\n"}},
+                    {"uses": "actions/checkout@abc", "with": {"sparse-checkout": "scripts/ci/x.py\n" + action + "\n"}},
+                    {"uses": "./" + action},
+                ]}
+                workflows = {"w.yml": {"jobs": {"j": job}}}
+                self.assertEqual(len(missing_lay_paths(workflows, action)), 1)
+                job["steps"][0]["with"]["sparse"] += action + "\n"
+                self.assertEqual(missing_lay_paths(workflows, action), [])
+                job["steps"][0]["with"]["sparse"] = ".github/actions/\n"
+                self.assertEqual(missing_lay_paths(workflows, action), [])
 
 
 if __name__ == "__main__":
