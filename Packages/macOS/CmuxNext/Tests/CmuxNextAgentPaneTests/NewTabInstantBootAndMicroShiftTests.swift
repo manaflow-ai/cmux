@@ -243,6 +243,15 @@ struct NewTabInstantBootAndMicroShiftTests {
         _ = await model.respond(to: AgentPaneRequest(body: ["method": "pane.painted", "params": [:] as [String: Any]]))
         #expect(model.hasPainted)
         #expect(chatReveals == 1)
+
+        // A loading cover can register before adoption. Resetting the New Tab boot state must keep that waiter
+        // until the adopted chat paints, or the cover can remain indefinitely.
+        let pendingModel = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
+        var pendingReveals = 0
+        pendingModel.whenBootOrPainted { pendingReveals += 1 }
+        pendingModel.adoptSession("chat-2")
+        _ = await pendingModel.respond(to: AgentPaneRequest(body: ["method": "pane.painted", "params": [:] as [String: Any]]))
+        #expect(pendingReveals == 1)
     }
 
     @Test func strayBootPaintOnChatOrParkedSpareNeverMarksPaintedOrBootPainted() async {

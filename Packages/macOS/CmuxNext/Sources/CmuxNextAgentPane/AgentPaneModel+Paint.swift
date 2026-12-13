@@ -19,7 +19,6 @@ struct AgentPaneBootPaint {
 
     mutating func reset() {
         painted = false
-        waiters = []
     }
 }
 
