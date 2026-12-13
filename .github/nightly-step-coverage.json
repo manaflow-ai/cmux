@@ -1104,6 +1104,10 @@
         "Record the verified variant": {
           "plumbing": true,
           "note": "writes a marker file for the variant the steps before it verified"
+        },
+        "Empty the signed app and daemon asset download directories": {
+          "plumbing": true,
+          "note": "a persistent Mac keeps the workspace between jobs; starts the download directories empty so an earlier job's file is never verified as this run's"
         }
       },
       "verify-final-dmg-nightly": {
@@ -1143,6 +1147,10 @@
         },
         "Detach the final DMG": {
           "nightly_only": "unmounts the notarized final DMG that only a release run mounts"
+        },
+        "Empty the final DMG download directory": {
+          "plumbing": true,
+          "note": "a persistent Mac keeps the workspace between jobs; starts the download directories empty so an earlier job's file is never verified as this run's"
         }
       },
       "republish-nightly-next": {
@@ -1897,21 +1905,6 @@
           "plumbing": true,
           "note": "sets checkout authentication before reused-workspace git operations; tests/test_nightly_git_token_env.py"
         },
-        "Isolate the downloaded artifact": {
-          "plumbing": true,
-          "note": "creates a fresh artifact directory outside signing tooling; tests/test_nightly_next_one_job.py"
-        },
-        "Read the build's DMG from R2": {
-          "plumbing": true,
-          "note": "downloads the build's DMG; continue-on-error"
-        },
-        "Stage only the expected DMG": {
-          "plumbing": true,
-          "note": "copies only the expected regular non-symlink DMG into the delta workspace; tests/test_nightly_next_one_job.py exercises hostile artifact contents"
-        },
-        "Check the published feed offers deltas": {
-          "nightly_only": "reads the live nightly-next feed and fails when the published build lists no served delta (tests/test_nightly_next_delta_check.py)"
-        },
         "Refuse stray processes before secrets (deltas)": {
           "plumbing": true,
           "note": "refuse_stray_processes.py before the signing key meets the post-feed delta build; tests/test_nightly_next_one_job.py"
@@ -1919,16 +1912,10 @@
         "Build the nightly-next deltas after the feed": {
           "nightly_only": "BinaryDelta from the nearest earlier DMGs and signing with the nightly-next Sparkle key after the feed write (docs/ci/nightly-workflow-notes.md#note-31; tests/test_nightly_next_delta_check.py, tests/test_nightly_next_one_job.py)"
         },
-        "Upload the deltas and give the live item its deltas": {
-          "nightly_only": "uploads the deltas to the nightly-next R2 bucket and revises the live feed item only while it is still the newest (docs/ci/nightly-workflow-notes.md#note-31; republish-deltas-upload-next-appcasts.sh)"
-        },
         "Select Xcode for nightly-next deltas": {
           "plumbing": true
         },
         "Select the SDK of the selected Xcode": {
-          "plumbing": true
-        },
-        "Point the deltas job at the keyless prebuild": {
           "plumbing": true
         },
         "Wipe this job's credentials and temp files": {
@@ -3497,6 +3484,52 @@
       "nightly-shipping-summary": {
         "Summarize this attempt's shipping result": {
           "nightly_only": "summarizes publication outputs from the release-only publish-nightly job and its prerequisite jobs; pull requests do not publish nightly artifacts"
+        }
+      },
+      "nightly-next-deltas-prebuild": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "plumbing": true,
+          "note": "sets checkout authentication before reused-workspace git operations; tests/test_nightly_git_token_env.py"
+        },
+        "Skip when the feed already offers this build's deltas": {
+          "plumbing": true,
+          "note": "reads the live feed and skips the keyless delta build when the build already lists its deltas; tests/test_nightly_next_one_job.py"
+        },
+        "Select Xcode for nightly-next deltas": {
+          "plumbing": true
+        },
+        "Select the SDK of the selected Xcode": {
+          "plumbing": true
+        },
+        "Isolate the downloaded artifact": {
+          "plumbing": true,
+          "note": "creates a fresh artifact directory outside signing tooling; tests/test_nightly_next_one_job.py"
+        },
+        "Read the build's DMG from the feed": {
+          "plumbing": true,
+          "note": "downloads the build's DMG from the feed; continue-on-error, the artifact download is the fallback"
+        },
+        "Stage only the expected DMG": {
+          "plumbing": true,
+          "note": "copies only the expected regular non-symlink DMG into the delta workspace; tests/test_nightly_next_one_job.py exercises hostile artifact contents"
+        },
+        "Build the deltas without the key": {
+          "nightly_only": "BinaryDelta from the nearest earlier DMGs without the Sparkle key, on the nightly-only pool; the signer job only signs them (RFD 0217; tests/test_nightly_next_one_job.py)"
+        },
+        "Remove this job's checkout, DMG and deltas": {
+          "plumbing": true
+        }
+      },
+      "nightly-next-deltas-publish": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "plumbing": true,
+          "note": "sets checkout authentication before reused-workspace git operations; tests/test_nightly_git_token_env.py"
+        },
+        "Upload the deltas and give the live item its deltas": {
+          "nightly_only": "uploads the deltas to the nightly-next R2 bucket and revises the live feed item only while it is still the newest (docs/ci/nightly-workflow-notes.md#note-31; republish-deltas-upload-next-appcasts.sh)"
+        },
+        "Check the published feed offers deltas": {
+          "nightly_only": "reads the live nightly-next feed and fails when the published build lists no served delta (tests/test_nightly_next_delta_check.py)"
         }
       }
     },

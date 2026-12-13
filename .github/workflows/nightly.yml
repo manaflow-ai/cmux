@@ -7794,6 +7794,7 @@ jobs:
       actions: read
     env: *next-deltas-env
     steps:
+      - *github-token-for-git
       - *next-deltas-tooling
       - name: Download the signed deltas
         uses: *a-download
