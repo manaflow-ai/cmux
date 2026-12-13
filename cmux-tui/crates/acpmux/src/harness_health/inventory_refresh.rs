@@ -36,12 +36,8 @@ impl HealthService {
             let rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
             inventory::visible_rows(&rows)
                 .filter_map(|row| {
-                    let install = channel::Install {
-                        channel: row.channel,
-                        package: row.package.clone(),
-                        writes: None,
-                    };
-                    latest::url(&install, sources).map(|url| (url, row.channel))
+                    let lookup = latest::lookup(row, inventory::cli_family(row) == Some("codex"));
+                    latest::url(&lookup, sources).map(|url| (url, lookup.channel))
                 })
                 .collect()
         };
@@ -71,6 +67,8 @@ impl HealthService {
                 current.npm == sources.npm
                     && current.brew == sources.brew
                     && current.antigravity == sources.antigravity
+                    && current.claude == sources.claude
+                    && current.codex == sources.codex
             })
         {
             return Err(refused("harness_inventory.unavailable"));
@@ -78,16 +76,15 @@ impl HealthService {
         let checked_at = now_ms();
         let rows = self.update_rows(|rows| {
             for row in rows.iter_mut() {
-                let install = channel::Install {
-                    channel: row.channel,
-                    package: row.package.clone(),
-                    writes: None,
-                };
+                let lookup = latest::lookup(row, inventory::cli_family(row) == Some("codex"));
                 let Some(Some(latest)) =
-                    latest::url(&install, sources).and_then(|url| answers.get(&url))
+                    latest::url(&lookup, sources).and_then(|url| answers.get(&url))
                 else {
                     continue;
                 };
+                if row.latest.as_deref() != Some(latest.as_str()) {
+                    row.new_codex_models = None;
+                }
                 row.latest = Some(latest.clone());
                 row.latest_checked_at = Some(checked_at);
                 row.outdated =

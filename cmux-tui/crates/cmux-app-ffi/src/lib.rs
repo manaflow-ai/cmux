@@ -79,6 +79,8 @@
 //! gate over Sparkle's flow first; include/cmux_updater.h).
 
 /// cbindgen:ignore
+pub mod dev_build_mark;
+/// cbindgen:ignore
 pub mod files_lister;
 pub mod goo;
 /// cbindgen:ignore

@@ -686,8 +686,9 @@ job = "linux"
 # its budget), and every feat-cmux-next lane saw the red (tests/test_ci_step_table.py ControllerLandGatesTest).
 land_gate = true
 # 22 s on the pool (11-28), the main tip fetched at depth 1. A red file runs again on the base (new_red_only.sh), so the
-# step keeps room for that second run: it ran past 120 s on cmux#81354's and cmux#81601's land gates (12-12).
-timeout = 300
+# step keeps room for that second run: it ran past 120 s on cmux#81354's and cmux#81601's land gates (12-12), and past
+# 300 s on cmux#81535's pr pipeline (12-13: test_ci_owned_pool_sources.py took 141 s on the head and again on the base).
+timeout = 600
 title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
 about = "every owned-pool workflow is one the persistent-pool rescue watches or names why not, each main twin keeps its twin's runs-on and token floor, and stalled CI paths take the runner set"
 inputs = [
@@ -710,10 +711,16 @@ inputs = [
 # touched a workflow (cmux#81354, cmux#81601, 12-12), none of which added it.
 run = '''
 status=0
+unknown=0
 # Each path written out: tests/test_ci_step_table.py finds the land gate that runs tests/test_ci_runner_set.py by it.
 for t in tests/test_ci_owned_pool_sources.py tests/test_ci_runner_set.py tests/test_ci_paid_queue_pin.py; do
-  scripts/ci/new_red_only.sh "workflow runner guard $(basename "$t" .py)" -- python3 "$t" || status=1
+  scripts/ci/new_red_only.sh "workflow runner guard $(basename "$t" .py)" -- python3 "$t"
+  rc=$?
+  # 75: the base re-run ran out of time, so whether the base shares the red is unknown (new_red_only.sh printed its
+  # `ci-step: no verdict:` line). Not this change's red: the step ends with no verdict unless another file is red.
+  if (( rc == 75 )); then unknown=1; elif (( rc != 0 )); then status=1; fi
 done
+(( status == 0 && unknown == 1 )) && exit 75
 exit "$status"
 '''
 
@@ -1071,7 +1078,7 @@ exit "$rc"
 job = "linux"
 timeout = 600
 title = "daemon and acpmux protocol compat snapshots are current"
-about = "api-compat-check and api-compat-check --acpmux: every protocol break has a compat rule and spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema"
+about = "api-compat-check, --acpmux and --registry: every protocol break has a compat rule, spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema, and spec/api-registry.json's method counts and digests match each spec (#81431 left the acpmux row stale)"
 needs = ["rust"]
 inputs = [
   "cmux-tui/spec/sdk-schema.json",
@@ -1081,6 +1088,11 @@ inputs = [
   "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
   "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
   "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json",
+  "cmux-tui/spec/api-registry.json",
+  "cmux-tui/spec/resource-operations-v2.json",
+  "cmux-tui/spec/browser-host-operations.json",
+  "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json",
+  "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.compat.json",
   "cmux-tui/crates/cmux-api-compat/**",
 ]
 ignore = [
@@ -1091,6 +1103,7 @@ rc=0
 cd cmux-tui
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
+cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --registry || rc=1
 exit "$rc"
 '''
 
@@ -3360,9 +3373,10 @@ inputs = [
   "tests/test_web_lint_prepush.py",
   "tests/git_fixture_env.py",
   "tests/real_git.py",
+  "tests/unittest_shard.py",
   ".github/workflows/cmux-next-web-lint.yml",
 ]
-run = "python3 tests/test_web_lint_prepush.py"
+run = '''printf '%s\n' 1/3 2/3 3/3 | xargs -P 3 -n 1 python3 tests/test_web_lint_prepush.py --shard'''
 
 # The webviews check:* ratchets (scripts/ci/fast_gate_webviews_checks.py: surface-bypass, catalog-unused,
 # fixed-waits, design-tokens, ...) on a landing head of the affected tier. Before this they ran only in ci-web's

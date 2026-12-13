@@ -217,11 +217,15 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.p = loop.slot_paths("a")
         self.p["cache"].mkdir(parents=True)
         loop.save_state(self.p, {"slot": "a", "ready": True, "built_sha": "x", "last": {"ts": time.time()}})
-        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off", "side")}
+        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off", "side",
+                                                     "host_capacity", "windowserver_check", "always_on")}
         self.refreshed = []
         loop.trim_disk = lambda slots: {"low": False}
         loop.refresh_slot = lambda p, state, exact_tip, owner: self.refreshed.append(owner) or {"slot": state["slot"]}
         loop.web_off = lambda p, state: None
+        loop.host_capacity = lambda: {"cpu": {"startable": True, "load": [0.0], "cores": 4}}
+        loop.windowserver_check = lambda: {"ok": True}
+        loop.always_on = lambda: False
         # The slot's checkout is not here: stopping its side instance would run a script that is not.
         loop.side = lambda p, *args, **kw: types.SimpleNamespace(returncode=0, stdout="not running", stderr="")
 
@@ -275,6 +279,32 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
                                                         holder="other"))
         self.assertEqual(code, loop.EXIT_LEASED)
         self.assertIn("leased", json.loads(buf.getvalue())["error"])
+
+    def test_low_disk_lease_refusal_gives_back_the_claim(self):
+        saved = {k: getattr(loop, k) for k in ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply")}
+        try:
+            loop.slot_unmet = lambda p, state: []
+            loop.fetch_target = lambda p, args: ("sha", "branch")
+            loop.preempt_keep_warm = lambda p: None
+
+            def refused(args):
+                print(json.dumps({"ok": False, "disk_refused": True,
+                                  "error": "disk admission refused for lease: 1.0 GiB free"}))
+                return 1
+
+            loop.remote_apply = refused
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:disk", holder="x", branch="b",
+                                                            pr=None, sha=None, release=False, ttl=60))
+            out = json.loads(buf.getvalue().strip().splitlines()[-1])
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+        self.assertEqual(code, 1)
+        self.assertTrue(out["apply"]["disk_refused"])
+        self.assertIsNone(out["lease"])
+        self.assertIsNone(loop.read_lease(self.p))
 
 
 class UnreachableHost(unittest.TestCase):
