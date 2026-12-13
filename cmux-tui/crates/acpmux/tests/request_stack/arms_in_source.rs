@@ -140,8 +140,7 @@ fn method_heads(function: &str) -> Vec<String> {
         {
             continue;
         }
-        let known =
-            ["method::", "| ", "\"", "super::", "crate::", "m @ (", "m if ", "name if ", "other"];
+        let known = ["method::", "| ", "\"", "super::", "crate::", "m if ", "name if ", "other"];
         assert!(
             known.iter().any(|p| code.starts_with(p)),
             "an arm head this test cannot read (teach arms_in_source.rs): {code:?}"

@@ -330,31 +330,3 @@ fn sender_actor_metadata_uses_the_stamped_session_not_provenance_from() {
     assert_eq!(record["parent"], "root");
     assert_eq!(record["delegator"], "root");
 }
-
-#[test]
-fn workspace_roster_peer_sender_retains_only_matching_canonical_links() {
-    let stamped = json!({"fromSessionId":"mux-a", "fromHarness":"claude"});
-    let clean = json!({"sessionId":"mux-a", "name":"lane-a"});
-    let raw = json!({
-        "agent_link":"cmux://agent/claude/native-session",
-        "tab_link":"cmux://tab/tab_0123456789abcdef0123456789abcdef",
-        "other":"unrelated"
-    });
-    let mut sender = clean.clone();
-    links::copy_peer(&mut sender, &raw, Some(&stamped));
-    assert_eq!(sender["agent_link"], raw["agent_link"]);
-    assert_eq!(sender["tab_link"], raw["tab_link"]);
-    assert!(sender.get("other").is_none());
-
-    let mut sender = clean.clone();
-    links::copy_peer(
-        &mut sender,
-        &raw,
-        Some(&json!({"fromSessionId":"other","fromHarness":"claude"})),
-    );
-    assert_eq!(sender, clean);
-    let bad =
-        json!({"agent_link":"cmux://agent/codex/native-session", "tab_link":"https://example.org"});
-    links::copy_peer(&mut sender, &bad, Some(&stamped));
-    assert_eq!(sender, clean);
-}

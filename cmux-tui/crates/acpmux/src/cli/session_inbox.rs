@@ -196,11 +196,9 @@ pub fn describe(reply: &Value) -> String {
         }
         for m in messages {
             text.push_str(&format!(
-                "\n\n[{}] from {}{}{}, promptId {}:\n{}",
+                "\n\n[{}] from {}, promptId {}:\n{}",
                 s(&m["kind"]),
                 s(&m["from"]),
-                sender_link(m, "agent_link"),
-                sender_link(m, "tab_link"),
                 s(&m["promptId"]),
                 s(&m["text"])
             ));
@@ -208,11 +206,6 @@ pub fn describe(reply: &Value) -> String {
         return text;
     }
     format!("Sent into thread {} (promptId {}).", s(&reply["threadId"]), s(&reply["promptId"]))
-}
-
-/// A thread can have several senders. Show the address beside its own message.
-fn sender_link(message: &Value, key: &str) -> String {
-    message["sender"][key].as_str().map(|link| format!(" {link}")).unwrap_or_default()
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

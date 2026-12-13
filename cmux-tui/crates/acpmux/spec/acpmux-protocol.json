@@ -1874,12 +1874,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/workspace_roster",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/send_fanout",
       "params": true,
       "result": true

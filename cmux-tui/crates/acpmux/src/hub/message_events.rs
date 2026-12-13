@@ -244,18 +244,6 @@ pub(super) fn message_context(
         sender.clone()
     } else {
         let mut sender = json!({"name": name, "sessionId": sender_session, "host": host_label()});
-        // A --from label is not an address. Attach links only to the session this
-        // daemon proved, never to an author named by a different forwarder.
-        if opts
-            .provenance
-            .as_ref()
-            .and_then(|p| p.get(crate::prompt_provenance::FROM_SESSION_ID))
-            .and_then(Value::as_str)
-            == Some(sender_session.as_str())
-            && let Some(from) = resolve_exact(hub, &sender_session)
-        {
-            crate::prompt_provenance::links::attach(&mut sender, &from.meta_shared());
-        }
         if let Some(given) = crate::prompt_provenance::display_name_of(opts.provenance.as_ref()) {
             sender.set("displayName", json!(given));
         }

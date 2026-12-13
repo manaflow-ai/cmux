@@ -1106,16 +1106,6 @@ impl Hub {
         let mut extras: Vec<(&'static str, Value)> = Vec::with_capacity(24);
         extras.push(("qualifiedSessionId", Value::String(receipt.qualified_id())));
         extras.push(("sessionReceipt", receipt.to_value()));
-        // Peers need the placement to list terminal chats. Do not export any
-        // other session environment, or mistake a terminal ID for a tab ID.
-        if let Some(workspace) = m.session_env.get("CMUX_WORKSPACE_ID") {
-            extras.push(("workspaceId", json!(workspace)));
-        }
-        if let Some(tab) = m.session_env.get("CMUX_TAB_ID")
-            && let Some(link) = crate::workspace_roster::tab_link(tab)
-        {
-            extras.push(("tab_link", Value::String(link)));
-        }
         // Where its journal's own recovery at the end begins, while it ends the journal: the
         // owner restores a copy past it from there, however far `lastSeq` is (review of #37284
         // at 8b5f3063, F2: a recovery as long as the copy was past it hid the copy).
