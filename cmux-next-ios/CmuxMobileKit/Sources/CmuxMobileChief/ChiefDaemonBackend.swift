@@ -23,9 +23,9 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// next launch (``ChiefAttachmentBytes``); nil: they are kept for this run only.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
                 preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
-                keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil) {
+                keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil, bytesChannel: BytesChannel? = nil) {
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
-                    keptBytes: keptBytes, keptScope: keptScope)
+                    keptBytes: keptBytes, keptScope: keptScope, bytesChannel: bytesChannel)
         control = ChiefControl(client: client)
     }
 
@@ -65,10 +65,32 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         ChiefWire(identity: identity).chiefConversation(in: conversations)
     }
 
+    /// What every `chief` channel is opened with: the Mac sends its large lines (a page of
+    /// messages, a chunk of a photo) compressed (cmux-mobile-host `link_deflate.rs`). An older Mac
+    /// ignores it and sends text, which reads the same.
+    public static let channelArgs = ["compression": "deflate"]
+
+    /// Opens a second `chief` channel for attachment bytes (photo reads and uploads), on the
+    /// link's bulk stream. With one, a send, a reply and typing never wait behind a photo's
+    /// pieces on `client`'s channel (verified against a Mac, 2026-12-11). The owner
+    /// keeps attachments by hash per conversation, so an upload on one connection is named by a
+    /// message sent on another.
+    public typealias BytesChannel = @Sendable () async throws -> DaemonClient
+
+    /// A bytes channel on `link`'s bulk stream.
+    public static func bytesChannel(on link: any MacLink) -> BytesChannel {
+        { client(on: try await link.openChannel(service: service, args: channelArgs)) }
+    }
+
+    /// The client of a channel opened with ``channelArgs``.
+    public static func client(on channel: any LinkChannel) -> DaemonClient {
+        DaemonClient(channel: channel, compressed: true)
+    }
+
     /// Opens the `chief` channel on `link`.
     public static func open(link: any MacLink, identity: ChiefIdentity = .standard) async throws -> ChiefDaemonBackend {
-        let channel = try await link.openChannel(service: service, args: [:])
-        return ChiefDaemonBackend(client: DaemonClient(channel: channel), identity: identity)
+        let channel = try await link.openChannel(service: service, args: channelArgs)
+        return ChiefDaemonBackend(client: client(on: channel), identity: identity)
     }
 
     /// Answers the question part `partIndex` of `messageID` (`question.answer`).
@@ -224,8 +246,15 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private var connecting = false
         private var connectWaiters: [CheckedContinuation<Void, Never>] = []
 
+        /// Opens the bytes channel (``ChiefDaemonBackend/BytesChannel``); nil: bytes share `client`.
+        private let openBytes: BytesChannel?
+        /// The bytes channel being opened or open; a failed request drops it, and the next opens another.
+        private var bytesOpening: Task<DaemonClient?, Never>?
+
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
-             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil) {
+             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil,
+             bytesChannel: BytesChannel? = nil) {
+            openBytes = bytesChannel
             self.keptBytes = keptBytes
             self.keptScope = keptScope
             self.client = client
@@ -244,6 +273,32 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             try Self.data(try await client.request(cmd, params: params), cmd: cmd)
         }
 
+        /// The client attachment bytes go over: the bytes channel, opened at its first use, else
+        /// (none given, or it does not open) the conversation's own.
+        private func bytesClient() async -> DaemonClient {
+            guard let openBytes else { return client }
+            if bytesOpening == nil {
+                bytesOpening = Task { try? await openBytes() }
+            }
+            if let opened = await bytesOpening?.value { return opened }
+            bytesOpening = nil
+            return client
+        }
+
+        /// `call` over the bytes channel. A request that fails there closes it, so the next opens a new one.
+        func bytesCall(_ cmd: String, _ params: sending [String: Any]) async throws -> [String: Any] {
+            let bytes = await bytesClient()
+            do {
+                return try Self.data(try await bytes.request(cmd, params: params), cmd: cmd)
+            } catch {
+                if bytes !== client, !(error is ConversationBackendError) {
+                    bytesOpening = nil
+                    await bytes.close()
+                }
+                throw error
+            }
+        }
+
         /// ``call(_:_:)`` for a read whose reply may be large or wait behind one (a page, a
         /// file's chunk): it is given up when the channel brought nothing for the reply window,
         /// not 15 s after it was asked (`DaemonClient.requestReceiving`). The owner still sends
@@ -252,6 +307,22 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// it timed out too: 58 of 66 MB that session were replies nobody waited for (2026-12-11).
         func receive(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
             try Self.data(try await client.requestReceiving(cmd, params: params).data, cmd: cmd)
+        }
+
+        /// ``receive(_:_:)`` over the bytes channel: a chunk's reply is given up when that channel
+        /// brought nothing for the reply window. A request that fails there closes it, so the
+        /// next opens a new one.
+        func bytesReceive(_ cmd: String, _ params: sending [String: Any]) async throws -> [String: Any] {
+            let bytes = await bytesClient()
+            do {
+                return try Self.data(try await bytes.requestReceiving(cmd, params: params).data, cmd: cmd)
+            } catch {
+                if bytes !== client, !(error is ConversationBackendError) {
+                    bytesOpening = nil
+                    await bytes.close()
+                }
+                throw error
+            }
         }
 
         /// A reply line's `data` object, or the daemon's refusal as a backend error.
@@ -320,7 +391,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             if let poster {
                 begin["poster"] = ["sha256": poster.hash, "byte_count": poster.data.count, "mime_type": "image/jpeg"]
             }
-            let started = try await call("conversation-attachment-upload", begin)
+            let started = try await bytesCall("conversation-attachment-upload", begin)
             if let upload = started["upload"] as? String {
                 // The pieces the owner still needs: the original, and a declared poster.
                 let needs = started["needs"] as? [String] ?? ["original"]
@@ -329,14 +400,14 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                     var offset = 0
                     repeat {
                         let chunk = bytes.subdata(in: offset..<min(bytes.count, offset + Self.chunkBytes))
-                        _ = try await call("conversation-attachment-upload", [
+                        _ = try await bytesCall("conversation-attachment-upload", [
                             "op": "chunk", "upload": upload, "piece": piece, "offset": offset,
                             "data": chunk.base64EncodedString(),
                         ])
                         offset += chunk.count
                     } while offset < bytes.count
                 }
-                _ = try await call("conversation-attachment-upload", ["op": "commit", "upload": upload])
+                _ = try await bytesCall("conversation-attachment-upload", ["op": "commit", "upload": upload])
             }
             // A video's bytes (up to 100 MB) are not kept here: the sent row keeps its own copy, and
             // a video is read again when it is played. Its poster stays, to draw the bubble.
@@ -352,11 +423,17 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             if let width, width > 0 { part["width"] = width }
             if let height, height > 0 { part["height"] = height }
             if let durationMs = video?.durationMs, durationMs > 0 { part["duration_ms"] = durationMs }
-            // The poster the owner keeps: the first record of a hash wins, so a video it already
-            // held names that record's poster (or none), never one it did not store.
+            // The owner's record of a hash is its first upload's, and a part must name the bytes as
+            // that record does (type, size, poster, preview) or the send is refused
+            // (`attachment_mismatch`). So bytes it already held are named from the record it
+            // answered with, never from this upload's own words: a first send and one sent again
+            // from the outbox build the same part here, whatever type each called the bytes.
             let stored = started["stored"] as? [String: Any]
             if let stored {
+                if let kept = stored["mime_type"] as? String { part["mime_type"] = kept }
+                if let kept = stored["byte_count"] as? Int { part["byte_count"] = kept }
                 if let kept = stored["poster"] as? [String: Any] { part["poster"] = kept }
+                if let kept = stored["preview"] as? [String: Any] { part["preview"] = kept }
             } else if let poster {
                 part["poster"] = ["hash": poster.hash, "mime_type": "image/jpeg", "byte_count": poster.data.count]
             }
@@ -469,7 +546,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             while true {
                 // A fresh dictionary each call (it is sent to the link): the original is the owner's
                 // default, asked as before, so an older Mac reads it the same.
-                guard let chunk = try? await receive("conversation-attachment-read", Self.readParams(
+                guard let chunk = try? await bytesReceive("conversation-attachment-read", Self.readParams(
                     conversation: id, hash: hash, offset: data.count, variant: variant, length: chunk
                 )), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else {
                     if resumes { keptBytes.keepPart(data, hash: hash) }
@@ -702,8 +779,18 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         func run(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) async {
             self.continuation = continuation
             do {
+                // A conversation named at init (the link's probe, a row of Home) needs no list.
+                let named = conversationID != nil
                 let id = try await resolve()
-                try await connect(id: id, lagged: false, subscribing: true)
+                do {
+                    try await connect(id: id, lagged: false, subscribing: true)
+                } catch let refusal as ConversationBackendError {
+                    // A Mac from before a phone had its owner's rights (cmux#75488) answers for a
+                    // conversation only after its channel read the list: read it, once, and ask again.
+                    guard named else { throw refusal }
+                    _ = try await call("conversation-list")
+                    try await connect(id: id, lagged: false, subscribing: true)
+                }
             } catch {
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return
@@ -887,6 +974,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             continuation?.finish()
             continuation = nil
             await client.close()
+            if let bytes = await bytesOpening?.value { await bytes.close() }
+            bytesOpening = nil
         }
     }
 }
