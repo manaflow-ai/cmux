@@ -237,6 +237,9 @@ public final class StreamedBrowserModel: BrowserTabState {
     @ObservationIgnored var watchdogTick: @Sendable () async throws -> Void = {
         try await ContinuousClock().sleep(for: .seconds(1))
     }
+    /// What this stream last said of its host (`host.heard`); nil: nothing yet, or an older Mac.
+    /// Kept beside the watchdog, which starts over each time the page is shown.
+    @ObservationIgnored private var hostLive: Bool?
     /// The stream is being opened again after a stall: the page says so.
     @ObservationIgnored private var reconnecting = false
     /// A link came up while this stream was open or opening (``linkCameUp()``); forgotten
@@ -454,6 +457,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         self.connection = connection
         if !visible { connection.setVisible(false) }
         welcomed = false
+        hostLive = nil
         let decoder = decoder
         decoder.requestKeyframe = { [weak connection, weak self] in
             connection?.requestKeyframe()
@@ -501,6 +505,11 @@ public final class StreamedBrowserModel: BrowserTabState {
                 if !visible { openedHidden?() }
                 resumeFind()
             }
+        case "host.heard":
+            // The library: the Mac's browser host is talking, or went silent (the stall watchdog).
+            guard let live = json["live"] as? Bool else { return }
+            hostLive = live
+            watchdog.hostHeard(live, at: .now)
         case "refused", "ended":
             phase = .waiting(json["reason"] as? String ?? "The Mac ended the page")
         case "rb.text_input":
@@ -1073,6 +1082,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         } else if !watchdog.watching {
             watchdogTask?.cancel()
             watchdog.start(at: .now)
+            if let hostLive { watchdog.hostHeard(hostLive, at: .now) }
             let tick = watchdogTick
             // task-owner: the model's watchdog; cancelled when the page stops being watched
             watchdogTask = Task { [weak self] in
