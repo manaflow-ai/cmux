@@ -322,7 +322,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Take a CI pool token over the routing App (golden-shadow-token)": {
@@ -2163,7 +2163,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
@@ -2409,6 +2409,15 @@
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); no check of its own"
+        },
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Cache the iPhone host for unchanged inputs": {
+          "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -2680,6 +2689,15 @@
         }
       },
       "nightly-next-one": {
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Cache the iPhone host for unchanged inputs": {
+          "plumbing": true
+        },
         "Claim the whole Mac for signing (before the publication tooling)": {
           "nightly_only": "claims the signing Mac before any secret-backed step of the job that signs and publishes; a pull request signs nothing (the claim gate and the publication-tooling claim are tested by ci-guards.yml:workflow-guard-tests)"
         },
