@@ -413,7 +413,9 @@ fn the_seal_syncs_no_segment_the_open_wrote_back() {
     let folder_b = home.path().join("sessions").join("chat-b");
     set_mode(&folder_b, 0o500);
     let guard = Writable(folder_b);
-    let store = open(home.path(), &killed);
+    let store =
+        JournalStore::open(&config(), home.path(), Arc::new(killed.clone()), journal_config())
+            .unwrap_or_else(|e| panic!("open the store: {e:#}"));
     let (held, closed) = store.written_back();
     assert!(
         held + closed >= chats.len(),
