@@ -1,0 +1,16 @@
+{
+  "title": "Cloud pricing cards: Plus, Pro and Max prices, machine limits and machine minutes",
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "Open Cloud pricing from the real app action",
+      "cmux": ["action", "run", "palette.pro.upgrade"],
+      "wait": 3,
+      "shot": true
+    }
+  ]
+}
