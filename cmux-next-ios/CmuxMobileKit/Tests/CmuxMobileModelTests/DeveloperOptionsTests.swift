@@ -52,6 +52,17 @@ import Testing
         defaults.set("proxy", forKey: InternalSettings.workspacesIndicatorKey)
         #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == nil)
         #expect(InternalSettings.workspacesIndicators.map(\.value).contains(InternalSettings.workspacesIndicatorDefault))
+
+        // The chat's indicator: the same rule.
+        #expect(InternalSettings.chatIndicator(in: defaults, available: true) == nil)
+        defaults.set("length", forKey: InternalSettings.chatIndicatorKey)
+        #expect(InternalSettings.chatIndicator(in: defaults, available: true) == "length")
+        #expect(InternalSettings.chatIndicator(in: defaults, available: false) == nil)
+        defaults.set("app", forKey: InternalSettings.chatIndicatorKey)
+        #expect(InternalSettings.chatIndicator(in: defaults, available: true) == "app")
+        defaults.set("proxy", forKey: InternalSettings.chatIndicatorKey)
+        #expect(InternalSettings.chatIndicator(in: defaults, available: true) == nil)
+        #expect(InternalSettings.chatIndicators.map(\.value).contains(InternalSettings.chatIndicatorDefault))
     }
 
     @Test func storedKeysCoverTheDeveloperPage() {
