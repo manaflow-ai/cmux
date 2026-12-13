@@ -355,7 +355,6 @@ export function watchDockMotion(
     }
     // Else as it always played: the room takes the end height now and the rows go home from where
     // they are drawn.
-    const start = deferred?.from ?? detail.from;
     takeRoom();
     const from = top();
     const span = detail.to - start;
