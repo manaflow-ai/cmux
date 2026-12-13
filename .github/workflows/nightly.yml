@@ -2208,7 +2208,7 @@ jobs:
           key: ${{ steps.chief-cache-key.outputs.save_key }}
 
       - &mobile-host-save
-        name: Publish the iPhone host for unchanged inputs
+        name: Cache the iPhone host for unchanged inputs
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
         uses: *a-cache-save
