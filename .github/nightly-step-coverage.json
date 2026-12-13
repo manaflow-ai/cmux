@@ -3033,7 +3033,7 @@
           "nightly_only": "launches the final notarized DMG from a fresh home in the console session; only a release run has one (gate tested by tests/test_nightly_next_launch_smoke.py)"
         },
         "Bundle size budget": {
-          "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+          "nightly_only": "reports on the signed nightly DMG after the feed write, package signing, and reservation release; tests/test_nightly_next_pkg_in_one.py checks its foreground placement"
         },
         "Wait for the build commit's tree-commit marker": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
