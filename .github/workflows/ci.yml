@@ -1308,6 +1308,7 @@ jobs:
     needs: [changes]
     if: ${{ github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.reverse_test_impact == 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     continue-on-error: true
     permissions:
@@ -1583,6 +1584,7 @@ jobs:
       - web
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.static-preflight.result == 'success' && (needs.changes.outputs.macos != 'false' || needs.changes.outputs.cli == 'true') && (needs.changes.outputs.full_suite == 'true' || needs.changes.outputs.cli == 'true' || needs.changes.outputs.compile_admitted != 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -1673,6 +1675,7 @@ jobs:
     # Missing/invalid route output fails open by running the preflight.
     if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     steps:
       - name: Check routed Linux results
@@ -1835,6 +1838,7 @@ jobs:
     # selectors still keep dispatches limited to UI-touching diffs.
     if: ${{ vars.CI_UI_TESTS_ENABLED == '1' && !cancelled() && needs.changes.result == 'success' && needs.static-preflight.result == 'success' && (needs.macos-admission-gate.result == 'success' || needs.macos-admission-gate.result == 'skipped' && needs.changes.outputs.compile_admitted == 'true') && needs.changes.outputs.ui_selectors != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     # A compile wait of up to 50 minutes, then the tests.
     timeout-minutes: 150
     permissions:

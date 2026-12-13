@@ -375,6 +375,25 @@ graphql_quota_error() {
 # (scripts/ci/gh_rate_limit.py; `gh api rate_limit` costs no quota), and exits 75, not 1:
 # a rate limit is not a red, and the caller retries after the reset (2026-10-20: GraphQL
 # and its REST fallback were both spent and the refusal came about 30 minutes later).
+# LAND_ROW_WHY: the land row's newest refusal (`cmux-gh land status REF --json`: its entries' "refused", cmux-ci#1502),
+# as "STATE: CODE: WHY" for a handoff's summary line; empty when no reader, no row or no refusal. The why drops the
+# gh-quota shim's hub-wait progress and land-judge's step timings, which are never the reason.
+land_row_refusal() {
+  local reader status_json
+  reader=${GH_MERGE_GREEN_LAND_READER:-$(type -P cmux-gh || true)}
+  [ -n "$reader" ] || return 0
+  status_json=$(timeout "${GH_MERGE_GREEN_LAND_READ_TIMEOUT:-20}" "$reader" land status "$1" --json 2>/dev/null) || return 0
+  jq -r '
+    [(.entries // [])[] | select(type == "object")] as $rows
+    | ([$rows[] | select((.state // "") as $s | ["merged", "stopped", "cancelled", "forwarded"] | index($s) | not)] | last)
+      // ($rows | last) // empty
+    | select(.refused.code? or .refused.why?)
+    | "\(.state // "open"): \(.refused.code // "refused"): \((.refused.why // "")
+        | gsub("gh-quota: waiting up to [0-9]+s for the gh hub \\(pid [0-9]+\\) to judge this call; the judgment runs there, not here *"; "")
+        | gsub("land-judge \\(step\\): +[A-Za-z_]+ [0-9.]+ s \\(at [0-9.]+ s\\) *"; "")
+        | .[0:300])"' <<<"$status_json" 2>/dev/null || true
+}
+
 refuse_rate_limited() {
   local limits
   limits=$(python3 "$script_dir/ci/gh_rate_limit.py" --after-limit 2>/dev/null) || limits='the reset time is unknown'
@@ -397,6 +416,13 @@ merged_at_pinned_head() {
   local state
   state=$(gh pr view "$num" --repo "$repo" --json state,headRefOid 2>/dev/null | jq -r '.state + " " + .headRefOid') || return 1
   [ "$state" = "MERGED $sha" ]
+}
+# After a merge call with no clean answer, GitHub can still say OPEN on the first read: cmux-infra#6788 merged
+# at 06:25Z (2026-12-13) and this printed "refused". Read once more after a short wait (tests set it to 0).
+merged_at_pinned_head_after_merge() {
+  merged_at_pinned_head && return 0
+  sleep "${GH_MERGE_GREEN_MERGED_REREAD_S:-10}"
+  merged_at_pinned_head
 }
 # A PR merged at the pinned head is done: say so, exit 0, and run no further gate. 2026-12-13:
 # cmuxterm-hq#55887 merged at 00:15:36Z and `cmux-gh wait` said so, then this ran the full gate on
@@ -1800,7 +1826,8 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     # going on the executor ...") are its progress and handoff, never gh's reason: cmux#81744 refused "gh pr merge
     # refused ...: gh-quota: waiting up to 80s ..." (2026-12-12). The reason is gh's or the land's first line; only
     # when there is none, the shim's own last verdict line.
-    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -v '^gh-quota: ' | head -n 1 || true)
+    # reach's own banner ("reach: land-local -> HOST") is routing, never a reason: cmux#82037 (2026-12-13).
+    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -v '^gh-quota: ' | grep -Ev '^reach: [^ ]+ -> ' | head -n 1 || true)
     [ -n "$merge_reason" ] || merge_reason=$(grep '^gh-quota: ' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)| is chat-only ' | tail -n 1 || true)
     # The shim's handoff lines: the land took the merge and has not answered (no answer in its bound, still going
     # on the executor) or this host kept it for the daemon to forward. cmux#81676 (2026-12-12) printed "still going
@@ -1811,18 +1838,31 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     # 22:12:35Z while this printed "not merged ... refused" (2026-12-12). Read the PR before refusing:
     # merged at this head is a merge; a merge the executor still owns ends on that handoff (exit 75, no
     # verdict), never on "refused".
-    if merged_at_pinned_head; then
-      echo "note: gh pr merge gave no clean answer ($merge_reason), but $ref is merged at $sha" >&2
+    if merged_at_pinned_head_after_merge; then
+      echo "note: gh pr merge gave no clean answer (${merge_reason:-no error text}), but $ref is merged at $sha" >&2
     elif [ -n "$land_handoff" ]; then
       # Only the shim's own handoff lines are a handoff; an executor that answered with a refusal ("stopped",
       # "refused") still refuses below. No wait here: the executor owns it now and a poll would spend
       # the shared API budget; the waker line names where its answer lands.
       waker=$(grep -Eo 'cmux-gh land status [^ );]+' <<<"$merge_error" | head -n 1 || true)
+      # The row's own why: a handoff that only said "read it" left a row parked 25 min with no reason on screen
+      # (cmuxterm-hq#56154, 2026-12-13 05:10-05:35Z: refused checks_running while its merge lints ran detached).
+      # One local read of the land status (no GitHub call), bounded; nothing is printed when it cannot be read.
+      land_why=$(land_row_refusal "$ref")
       case "$land_handoff" in
         *"kept in this host"*) outcome="queued in this host's land requests at $sha, not merged yet; the daemon forwards it to the land executor (read it: ${waker:-cmux-gh land status $ref}; do not re-run)" ;;
         *) outcome="handed off to the land executor at $sha, not merged yet; it owns the merge now (read it: ${waker:-cmux-gh land status $ref}; do not re-run)" ;;
       esac
+      [ -z "$land_why" ] || outcome="$outcome; the land row's newest refusal: $land_why"
       printf 'note: %s is with the land executor: %s\n' "$ref" "$land_handoff" >&2
+      exit 75
+    elif [ -z "$merge_reason" ]; then
+      # No reason at all is no refusal: the answer was lost (the shim printed only its own progress, or reach
+      # only its banner) and the merge may still land. cmux#82037 and cmux-infra#6788 (2026-12-13) read "refused".
+      outcome="handed to the land executor; outcome pending at $sha: gh pr merge gave no answer and no reason (read it: cmux-gh land status $ref; do not re-run)"
+      land_why=$(land_row_refusal "$ref")
+      [ -z "$land_why" ] || outcome="$outcome; the land row's newest refusal: $land_why"
+      printf 'note: %s: gh pr merge ended %s with no reason; not merged on GitHub yet\n' "$ref" "unanswered" >&2
       exit 75
     else
       refuse_with_details \
