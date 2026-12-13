@@ -155,6 +155,22 @@ jobs:
             step="$PENDING"
             echo "re-attaching to pending step $step (submitted by an earlier run)"
             "$client" wait "$step" --timeout 120 2>&1 | tee "$out/step.log" || status=$?
+            # "no such step for this run": the wait fell back to the controller's GitHub route, which reads only the
+            # caller's own run's steps (github_ci_tailnet.go), and this step is an earlier run's. That is no verdict on
+            # the step: run 49053571424 cleared the pending file here and went red while step 2bb7c5d0382e was still
+            # queued and 4a0fe5ef5cb2 was running on a bench Mac. Ask its state by a plain read; queued or running keeps
+            # its place (exit 2 below), a finished step goes on to its artifact, and no answer keeps the old path.
+            if [[ $status != 0 ]] && grep -q 'no such step for this run' "$out/step.log"; then
+              state="$("$client" status "$step" 2>/dev/null | python3 -I -c '
+          import json, sys
+          try: print(json.load(sys.stdin).get("state") or "")
+          except Exception: print("")
+          ' || true)"
+              echo "pending step $step: this run may not wait on it; its state by a plain read: ${state:-no answer}"
+              case "$state" in
+                queued|running|leased|assigned) status=2 ;;
+              esac
+            fi
           else
             # --report-check keeps the queued step past this run's end (orphan_drop.go skips it); its verdict
             # lands as a check run on this commit.

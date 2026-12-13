@@ -58,6 +58,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: screen-share-remote-commands-timing

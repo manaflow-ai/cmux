@@ -184,7 +184,7 @@ if [[ -n "$partner_ip" ]]; then
   rest="$partner_ip,"
   while [[ -n "$rest" ]]; do partner_ips+=("${rest%%,*}"); rest="${rest#*,}"; done
   [[ "${#partner_ips[@]}" -le 4 && "$partner_ip" != *, ]] || { echo "partner-ip= is 1 to 4 comma-separated IPv4 addresses" >&2; exit 2; }
-  for ip in "${partner_ips[@]}"; do
+  for ip in ${partner_ips[@]+"${partner_ips[@]}"}; do
     [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "partner-ip= is 1 to 4 comma-separated IPv4 addresses" >&2; exit 2; }
   done
   partner_ip="${partner_ips[0]}"
@@ -498,7 +498,7 @@ PY
   # Each try's last line names its error (`URLError ... [Errno 65] No route to host` is macOS Local Network
   # privacy refusing this step the LAN; a refused or timed-out connect is a viewer not up yet, or an address
   # of the viewer's that its peer-serve does not listen on).
-  for ip in "${partner_ips[@]}"; do
+  for ip in ${partner_ips[@]+"${partner_ips[@]}"}; do
     echo "SSVP tcp $ip:22 $(tcp_check "$ip" 22) (this step's own socket)" | tee -a "$work/probe.txt"
     echo "SSVP route $ip $(route -n get "$ip" 2>&1 | awk '/gateway|interface/ {printf "%s ", $0}' | tr -s ' ')" \
       | tee -a "$work/probe.txt"

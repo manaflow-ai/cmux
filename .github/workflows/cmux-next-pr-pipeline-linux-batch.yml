@@ -40,6 +40,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (inputs.only == '' || inputs.only == 'linux' || startsWith(inputs.only, 'linux-')) && github.repository == 'manaflow-ai/cmux' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-pr-pipeline-linux-batch

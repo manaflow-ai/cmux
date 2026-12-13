@@ -39,6 +39,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.ref == 'refs/heads/main' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-appstore-upload

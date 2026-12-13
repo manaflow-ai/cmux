@@ -66,6 +66,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ !(github.event_name == 'push' && inputs.sha == '') && (inputs.only == '' || inputs.only == 'ladder') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: chat-size-ladder

@@ -123,6 +123,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.base_sha != '' || github.event.pull_request.head.repo.full_name == github.repository && github.event.action == 'labeled' && (github.event.label.name == 'media-tour' || github.event.label.name == 'no-media-tour')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-media

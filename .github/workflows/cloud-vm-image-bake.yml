@@ -212,6 +212,8 @@ jobs:
       relock_kernel: ${{ steps.relock.outputs.relock_kernel }}
       relock_sha: ${{ steps.relock.outputs.relock_sha }}
       relock_count: ${{ steps.relock.outputs.relock_count }}
+      relock_base_packages: ${{ steps.relock.outputs.relock_base_packages }}
+      relock_runtimes: ${{ steps.relock.outputs.relock_runtimes }}
     defaults:
       run:
         working-directory: web
@@ -902,6 +904,8 @@ jobs:
           RELOCK_KERNEL: ${{ needs.bake.outputs.relock_kernel }}
           RELOCK_SHA: ${{ needs.bake.outputs.relock_sha }}
           RELOCK_COUNT: ${{ needs.bake.outputs.relock_count }}
+          RELOCK_BASE_PACKAGES: ${{ needs.bake.outputs.relock_base_packages }}
+          RELOCK_RUNTIMES: ${{ needs.bake.outputs.relock_runtimes }}
           RELOCK_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash images/cmux-vm/relock-pr.sh
 

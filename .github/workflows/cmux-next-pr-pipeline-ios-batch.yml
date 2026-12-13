@@ -46,6 +46,7 @@ env:
 jobs:
 
   ci-infra-overlay:
+    if: ${{ ((inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux') || ((inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux' && (inputs.sha == '' || inputs.sha == github.sha) && (vars.CMUX_IOS_KIT_SIM_FLEET || 'shadow') == 'shadow' && vars.CMUX_IOS_SIM_LINUX != 'off' && vars.CMUX_FLEET_CONTROLLER != '') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-pr-pipeline-ios-batch

@@ -12,10 +12,15 @@ name: screen stream eval
 # naming its last stage (scripts/measure/budget_gate/, the shared runner; screen-share is its probe). It also publishes probe.json
 # (schema cmux.screen-share-fast/1) for the screen-share-fast goal board. It goes through the build-fleet
 # gateway runner, which only hands the step to the controller with `cmux-ci run`.
-# The daily targets are rd, webrtc and iphone-sim (the iPhone app's own viewer in a simulator: its key
-# and click to presented frame). iphone-sim runs last and builds the app, so the step's timeout is
-# 7200 s; a target that fails or is cut short leaves the earlier targets' results in results.json.
-# The gate judges rd alone and probe.json reads rd and the Apple targets, so iphone-sim only reports.
+# The default targets are rd and webrtc, the dispatcher's daily run. iphone-sim (the iPhone app's own
+# viewer in a simulator: its key and click to presented frame) is its own daily run (targets=iphone-sim).
+# It was a default target too, so a bare dispatch (no targets) asked for the simulator label on top of
+# cores-12 and screen-eval-granted, which one Mac carried: runs 48890907182, 49023778614 and 49057010969
+# (2026-12-11 to 13) waited for it until the controller failed the step ("no live worker has advertised
+# labels ... simulator"), and the rd gate never ran. A run naming iphone-sim with rd runs it last: it
+# builds the app, so the step's timeout is 7200 s; a target that fails or is cut short leaves the
+# earlier targets' results in results.json. The gate judges rd alone and probe.json reads rd and the
+# Apple targets, so iphone-sim only reports.
 
 # Daily: main's screen-stream-eval-dispatch.yml starts it (a schedule here would never fire, since
 # scheduled workflows run only from the default branch): the default targets, and an iPhone viewer run
@@ -32,7 +37,7 @@ on:
     inputs:
       targets:
         description: "targets (scripts/measure/screen-stream-eval/targets/NAME.sh)"
-        default: "rd,webrtc,iphone-sim"
+        default: "rd,webrtc"
       samples:
         description: "inputs per latency row"
         default: "200"
@@ -152,7 +157,7 @@ jobs:
       - name: eval on a fleet Mac
         id: eval
         env:
-          TARGETS: ${{ inputs.targets || 'rd,webrtc,iphone-sim' }}
+          TARGETS: ${{ inputs.targets || 'rd,webrtc' }}
           SAMPLES: ${{ inputs.samples || '200' }}
           REPEATS: ${{ inputs.repeats || '3' }}
           WORKER: ${{ inputs.worker || vars.SCREEN_STREAM_EVAL_WORKER || '' }}
@@ -329,7 +334,7 @@ jobs:
         id: gatefile
         if: always()
         env:
-          TARGETS: ${{ inputs.targets || 'rd,webrtc,iphone-sim' }}
+          TARGETS: ${{ inputs.targets || 'rd,webrtc' }}
           BUDGET: ${{ inputs.budget || '' }}
           EVAL_OUTCOME: ${{ steps.eval.outcome }}
         run: |
@@ -374,7 +379,7 @@ jobs:
   # a cancelled eval job still runs its own always() upload, which keeps gate.json.
   gate-fallback:
     needs: eval
-    if: ${{ !cancelled() && needs.eval.result != 'skipped' && needs.eval.result != 'success' && contains(format(',{0},', inputs.targets || 'rd,webrtc,iphone-sim'), ',rd,') }}
+    if: ${{ !cancelled() && needs.eval.result != 'skipped' && needs.eval.result != 'success' && contains(format(',{0},', inputs.targets || 'rd,webrtc'), ',rd,') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
