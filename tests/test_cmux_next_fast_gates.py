@@ -775,8 +775,9 @@ class WorkflowShape(unittest.TestCase):
         checkout = step_named(steps, "Checkout the base for the router and the receipt verifier (dispatch)")
         self.assertIs(checkout["with"]["persist-credentials"], False)
         self.assertEqual(checkout["with"]["ref"], "${{ steps.resolve.outputs.base }}")
-        for file in ("/scripts/ci/ci_receipt.py", "/scripts/ci/fast_check_route.py", "/scripts/ci/fast-check-inputs.json"):
-            self.assertIn(file, checkout["with"]["sparse-checkout"])
+        # All of scripts/ci, not a hand list: a list missed pr_head_ref.py and fleet_config.py, and from 12-10 every
+        # dispatch's compile route died with ModuleNotFoundError and skipped all of its compiles.
+        self.assertIn("/scripts/ci/", checkout["with"]["sparse-checkout"].split("\n"))
 
     def test_a_dispatch_routes_the_pull_requests_files_on_the_base_router(self):
         """2026-11-28 15:00-16:15Z: 35 dispatches ran the whole gates job (237 runner-minutes); 6 of the 29 pull requests
@@ -875,7 +876,7 @@ class WorkflowShape(unittest.TestCase):
             def routed(text: str) -> dict[str, str]:
                 return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
-            all_on = {"swift": "true", "rust": "true", "locks": "true"}
+            all_on = {"swift": "true", "rust": "true", "locks": "true", "ratchet_candidate": "true"}
             # The read fails on both steps: no route, so every gate runs, and every compile runs.
             self.assertEqual(run("route", fail=True), "")
             self.assertFalse(listed.exists() and listed.read_text().strip(), "an error body is not a file list")
@@ -884,6 +885,7 @@ class WorkflowShape(unittest.TestCase):
             listed.write_text('{\n\t"message": "API rate limit exceeded for installation"\n}')
             got = routed(run("compile-route", fail=False, files=[("modified", "cmux-tui/crates/x/src/lib.rs", "")]))
             self.assertEqual((got["rust"], got["swift"]), ("true", "false"))
+            self.assertEqual(got["ratchet_candidate"], "true")
             listed.write_text('{\n\t"message": "API rate limit exceeded for installation"\n}')
             self.assertLessEqual(all_on.items(), routed(run("compile-route", fail=True)).items())
             # A read cut short (page 1's rows, then a failed page) is no list either, though each row it holds is.
@@ -899,6 +901,12 @@ class WorkflowShape(unittest.TestCase):
             self.assertEqual(run("route", fail=False, files=[("modified", "docs/x.md", "")]), "fast_gates=false\n")
             got = routed(run("compile-route", fail=True))
             self.assertEqual((got["rust"], got["swift"], got["locks"]), ("false", "false", "false"))
+            self.assertEqual(got["ratchet_candidate"], "false")
+            for files in ([("renamed", "docs/x.md", "cmux-tui/crates/x/.clippy.toml")],
+                          [("modified", "scripts/cmux-next/rust_panic_ratchet.py", "")], docs * 3000):
+                with self.subTest(first=files[0], count=len(files)):
+                    listed.unlink()
+                    self.assertEqual(routed(run("compile-route", fail=False, files=files))["ratchet_candidate"], "true")
 
     def test_receipt_steps_run_only_the_base_verifier_and_only_when_named(self):
         doc = workflow()
@@ -923,8 +931,10 @@ class WorkflowShape(unittest.TestCase):
         body = verify["run"]
         # The verifier is the base commit's, copied out of git, never a file of the pull request's work tree.
         self.assertEqual(verify["env"]["BASE"], "${{ steps.resolve.outputs.base }}")
-        self.assertIn('git show "$BASE:scripts/ci/$file" > "$verifier/$file"', body)
-        self.assertIn("for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do", body)
+        # Its import closure at the base, followed from its imports (a hand list missed fleet_config.py).
+        self.assertIn('blob = subprocess.run(["git", "show", f"{base}:scripts/ci/{name}"], capture_output=True)', body)
+        self.assertIn('python3 -I - "$BASE" "$verifier" <<\'PY\'', body)
+        self.assertIn('todo, seen = ["ci_receipt.py", "cmux_next_fast_gates.py"], set()', body)
         self.assertIn('verifier="$RUNNER_TEMP/', body)
         self.assertIn('python3 -I "$verifier/ci_receipt.py" verify fast-gates', body)
         self.assertNotRegex(body, r"python3 (-I )?scripts/")
@@ -979,8 +989,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("needs.resolve.outputs.base", post["env"]["BASE"])
         self.assertEqual(post["env"]["GATES"].replace(" ", ""), "${{needs.fast-gates.result}}")
         self.assertEqual(post["env"]["RATCHET"].replace(" ", ""), "${{needs.panic-ratchet.result}}")
-        # The gates job hands post nothing but its result; its one output only says whether the ratchet runs,
-        # and comes from prepare, before any pull request code ran.
+        self.assertEqual(post["env"]["RATCHET_REQUIRED"], "${{ needs.fast-gates.outputs.ratchet }}")
         # unmergeable (true or empty) says the head did not merge cleanly into the base.
         self.assertEqual(job(doc)["outputs"], {"ratchet": "${{ steps.prepare.outputs.ratchet }}",
                                                "unmergeable": "${{ steps.prepare.outputs.unmergeable }}"})
@@ -990,6 +999,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertNotIn("outputs.", json.dumps(post["env"]).replace("needs.resolve.outputs.", "")
                          .replace("needs.resolve.outputs.fast_gates", "")
                          .replace("needs.fast-gates.outputs.unmergeable", "")
+                         .replace("needs.fast-gates.outputs.ratchet", "")
                          # Only ever turns a success into a pending no-verdict (the land tier): a forged value can
                          # withhold a pass, never give one; compile-rust's own `if` reads the same output.
                          .replace("needs.compile-route.outputs.rust", "")
@@ -1022,7 +1032,11 @@ class WorkflowShape(unittest.TestCase):
                 self.assertTrue(described.startswith("base " + "b" * 40), described)
                 self.assertEqual("stopped" in described, state == "pending", described)
 
-    def posted_state(self, body: str, gates: str, ratchet: str) -> str:
+        self.assertEqual(self.posted_state(body, "success", "skipped", required="true"), "pending")
+        self.assertEqual(self.posted_state(body, "success", "success", required="true"), "success")
+        self.assertEqual(self.posted_state(body, "failure", "skipped", required="true"), "failure")
+
+    def posted_state(self, body: str, gates: str, ratchet: str, required: str = "") -> str:
         with tempfile.TemporaryDirectory(prefix="fast-gates-state-") as tmp:
             root = Path(tmp)
             fake = root / "gh"
@@ -1030,6 +1044,7 @@ class WorkflowShape(unittest.TestCase):
             fake.chmod(0o755)
             env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "HEAD_SHA": "a" * 40, "BASE": "b" * 40,
                    "GATES": gates, "RATCHET": ratchet, "ROUTED_OUT": "false", "CONTEXT": "cmux-next/fast-gates",
+                   "RATCHET_REQUIRED": required,
                    "TARGET_URL": "https://example.invalid/run", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
                    "GITHUB_STEP_SUMMARY": str(root / "summary"), "GH_TOKEN": "job"}
             done = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True)
@@ -1113,14 +1128,23 @@ class WorkflowShape(unittest.TestCase):
     def test_the_panic_ratchet_job_reruns_the_ratchet_on_the_merge_against_the_tip(self):
         doc = workflow()
         ratchet = job(doc, "panic-ratchet")
-        self.assertEqual(ratchet["needs"], ["resolve", "fast-gates"])
-        self.assertIn("!cancelled()", ratchet["if"])
-        self.assertIn("needs.fast-gates.outputs.ratchet == 'true'", ratchet["if"])
+        self.assertEqual(ratchet["needs"], ["resolve"])
+        self.assertEqual(job(doc, "resolve")["outputs"]["ratchet_candidate"],
+                         "${{ steps.compile-route.outputs.ratchet_candidate }}")
+        for condition in ("!cancelled()", "github.event_name == 'workflow_dispatch'", "needs.resolve.result == 'success'",
+                          "needs.resolve.outputs.fast_gates != 'false'", "needs.resolve.outputs.ratchet_candidate != 'false'",
+                          "needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true'"):
+            self.assertIn(condition, ratchet["if"])
+        self.assertNotIn("needs.fast-gates", ratchet["if"])
         steps = ratchet["steps"]
         checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
         self.assertIs(checkout["with"]["persist-credentials"], False)
         merge = step_named(steps, "Merge with the base")
         self.assertIn("prepare --event workflow_dispatch", merge["run"])
+        self.assertEqual(merge["id"], "prepare")
+        self.assertIn('--output "$GITHUB_OUTPUT"', merge["run"])
+        for step in steps[steps.index(merge) + 1:]:
+            self.assertEqual(step.get("if"), "${{ steps.prepare.outputs.ratchet != 'false' }}", step["name"])
         run = step_named(steps, "Rust panic ratchet")
         self.assertIn(".github/scripts/cmux-tui-clippy-changed.py", run["run"])
         self.assertIn('--base "$BASE"', run["run"])
