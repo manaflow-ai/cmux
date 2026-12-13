@@ -76,6 +76,8 @@ pub(crate) enum ProbeOrigin {
 /// One (harness, probe kind)'s retry episode: the only place its retry state lives.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Episode {
+    /// The latest probe run in this episode. A late result from an older overlapping run is stale.
+    generation: u64,
     /// The failures this episode counted: its first, then each retry's (capped one past the tries).
     count: usize,
     /// The episode's one pending retry, while it may still run.
@@ -111,6 +113,8 @@ pub(crate) struct ProbeState {
     episodes: HashMap<(String, ProbeKind), Episode>,
     /// The last token handed out: tokens never repeat, so no ended episode's timer matches a newer.
     last_token: u64,
+    /// The latest probe run id. Unlike retry tokens, this advances for every fresh or retry run.
+    last_generation: u64,
     /// The base's `probe_errors`: each harness's latest failure or refusal, until an answer.
     errors: HashMap<String, String>,
     /// Harnesses whose chat start was refused (sign-in, auth) since their last answer.
@@ -163,7 +167,13 @@ impl ProbeState {
                 let token = self.last_token;
                 self.episodes.insert(
                     key,
-                    Episode { count: n + 1, pending: Some(token), fired: false, running },
+                    Episode {
+                        generation: episode.generation,
+                        count: n + 1,
+                        pending: Some(token),
+                        fired: false,
+                        running,
+                    },
                 );
                 AfterFailure::Retry { n, token, announce: before != self.view(harness) }
             }
@@ -172,7 +182,13 @@ impl ProbeState {
                 // The token goes in this same step: a timer still waiting finds it gone.
                 let spent = PROBE_RETRY_DELAYS.len() + 1;
                 self.episodes
-                    .insert(key, Episode { count: spent, pending: None, fired: false, running });
+                    .insert(key, Episode {
+                        generation: episode.generation,
+                        count: spent,
+                        pending: None,
+                        fired: false,
+                        running,
+                    });
                 AfterFailure::Stands { changed: before != self.view(harness) }
             }
             Next::Stand => AfterFailure::Stands { changed: before != self.view(harness) },
@@ -185,15 +201,31 @@ impl ProbeState {
     /// Checking (unless a sign-in refusal confirmed it) until this run ends. Whether the view
     /// changed.
     pub(crate) fn started(&mut self, harness: &str, kind: ProbeKind, origin: ProbeOrigin) -> bool {
+        self.started_with_generation(harness, kind, origin).0
+    }
+
+    /// Starts a probe and returns its generation so its result can be fenced against a newer
+    /// overlapping fresh probe of the same harness and kind.
+    pub(crate) fn started_with_generation(
+        &mut self,
+        harness: &str,
+        kind: ProbeKind,
+        origin: ProbeOrigin,
+    ) -> (bool, u64) {
         let before = self.view(harness);
         let episode = self.episodes.entry((harness.to_owned(), kind)).or_default();
         let own = matches!(origin, ProbeOrigin::Retry(token)
             if episode.pending == Some(token) && episode.fired);
+        self.last_generation = self.last_generation.wrapping_add(1);
+        let generation = self.last_generation;
+        let running = episode.running;
         if !own {
-            *episode = Episode { running: episode.running, ..Episode::default() };
+            *episode = Episode { generation, running, ..Episode::default() };
+        } else {
+            episode.generation = generation;
         }
         episode.running += 1;
-        before != self.view(harness)
+        (before != self.view(harness), generation)
     }
 
     /// A probe run that [`Self::started`] ended, after its result (or cancelled). Whether the view
@@ -209,8 +241,24 @@ impl ProbeState {
     /// Ends `kind`'s episode of `harness`: no count, no pending retry; its running probes stay.
     fn reset(&mut self, harness: &str, kind: ProbeKind) {
         if let Some(episode) = self.episodes.get_mut(&(harness.to_owned(), kind)) {
-            *episode = Episode { running: episode.running, ..Episode::default() };
+            *episode = Episode {
+                generation: episode.generation,
+                running: episode.running,
+                ..Episode::default()
+            };
         }
+    }
+
+    /// Applies a failure only if it belongs to the latest run of this episode.
+    pub(crate) fn failed_for_generation(
+        &mut self,
+        harness: &str,
+        kind: ProbeKind,
+        generation: u64,
+        reason: &str,
+    ) -> Option<AfterFailure> {
+        (self.episode(harness, kind).generation == generation)
+            .then(|| self.failed(harness, kind, reason))
     }
 
     /// The retry holding `token` is due: it runs (true) only while it is still its kind's pending
@@ -237,6 +285,19 @@ impl ProbeState {
         self.confirmed.remove(harness);
         self.errors.remove(harness);
         before != self.view(harness)
+    }
+
+    /// Applies an answer only if it belongs to the latest run of this episode.
+    pub(crate) fn answered_for_generation(
+        &mut self,
+        harness: &str,
+        kind: ProbeKind,
+        generation: u64,
+    ) -> bool {
+        if self.episode(harness, kind).generation != generation {
+            return false;
+        }
+        self.answered(harness, Some(kind))
     }
 
     /// A chat start of `harness` was refused (sign-in, auth): recorded as the base records it, and
@@ -381,6 +442,13 @@ pub(crate) struct ProbeRun {
     hub: Arc<Hub>,
     harness: String,
     kind: ProbeKind,
+    generation: u64,
+}
+
+impl ProbeRun {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
 }
 
 impl Drop for ProbeRun {
@@ -405,8 +473,14 @@ impl Hub {
         kind: ProbeKind,
         origin: ProbeOrigin,
     ) -> ProbeRun {
-        let changed = self.probe_state().started(harness, kind, origin);
-        let run = ProbeRun { hub: self.clone(), harness: harness.to_owned(), kind };
+        let (changed, generation) =
+            self.probe_state().started_with_generation(harness, kind, origin);
+        let run = ProbeRun {
+            hub: self.clone(),
+            harness: harness.to_owned(),
+            kind,
+            generation,
+        };
         if changed {
             self.announce_harnesses().await;
         }
@@ -418,6 +492,15 @@ impl Hub {
         self.probe_state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn probe_run_is_current(
+        &self,
+        harness: &str,
+        kind: ProbeKind,
+        generation: u64,
+    ) -> bool {
+        self.probe_state().episode(harness, kind).generation == generation
+    }
+
     /// A background probe of `harness` failed with `reason`: retried after a wait while tries
     /// remain (the harness reads as checking, its last good list still served), else recorded.
     pub(super) async fn probe_failed(
@@ -425,8 +508,9 @@ impl Hub {
         harness: &str,
         reason: String,
         kind: ProbeKind,
+        generation: u64,
     ) {
-        self.probe_failed_after(harness, reason, kind, PROBE_RETRY_DELAYS).await;
+        self.probe_failed_after(harness, reason, kind, generation, PROBE_RETRY_DELAYS).await;
     }
 
     pub(super) async fn probe_failed_after(
@@ -434,10 +518,16 @@ impl Hub {
         harness: &str,
         reason: String,
         kind: ProbeKind,
+        generation: u64,
         delays: [Duration; 2],
     ) {
         // Decided and written in one step (the guard drops at the end of this statement).
-        let after = self.probe_state().failed(harness, kind, &reason);
+        let Some(after) = self
+            .probe_state()
+            .failed_for_generation(harness, kind, generation, &reason)
+        else {
+            return;
+        };
         match after {
             AfterFailure::Stands { changed } | AfterFailure::Joined { changed } => {
                 if changed {
@@ -480,6 +570,15 @@ impl Hub {
     /// `kind`: the probe that answered (its episode ends); None: a chat started (every episode).
     pub(crate) fn probe_answered(&self, harness: &str, kind: Option<ProbeKind>) -> bool {
         self.probe_state().answered(harness, kind)
+    }
+
+    pub(crate) fn probe_answered_for_generation(
+        &self,
+        harness: &str,
+        kind: ProbeKind,
+        generation: u64,
+    ) -> bool {
+        self.probe_state().answered_for_generation(harness, kind, generation)
     }
 
     /// `harness`'s reason, whether it is a confirmed refusal, and whether it is checking.
@@ -525,7 +624,8 @@ impl Hub {
         delays: [Duration; 2],
     ) {
         self.probe_state().fire_pending(harness, kind);
-        self.probe_failed_after(harness, reason, kind, delays).await;
+        let generation = self.probe_state().episode(harness, kind).generation;
+        self.probe_failed_after(harness, reason, kind, generation, delays).await;
     }
 
     #[cfg(all(test, acpmux_tests_hub))]
