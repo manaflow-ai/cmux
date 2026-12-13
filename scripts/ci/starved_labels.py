@@ -272,11 +272,11 @@ def _carrier_state(row: Mapping[str, Any], listed: bool = False) -> str:
         return "offline"
     if row.get("unreported"):
         return "unknown"
-    # A row that counts no runner is "none" only when GitHub's own listing agrees: the dashboard read it fresh
-    # (runners_listed) and none of its runners carries the label (registered 0). Otherwise the pass counted nobody,
+    # A row that counts no runner is "none" only when GitHub's own listing agrees: the dashboard read it fresh this
+    # pass (the reading's runners_listed), and every runner of it counts on its labels. Otherwise the pass counted nobody,
     # which is unread, not empty: cmux#82464 and cmux#82480 (2026-12-13) said "no runner carries this label" of
     # glaeda-std-xcode-27.2 while dozens of runners carried it.
-    return "none" if listed and row.get("registered") == 0 else "unknown"
+    return "none" if listed else "unknown"
 
 
 def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime,
@@ -291,7 +291,7 @@ def carriers(label: str, gates: Mapping[str, Any] | None, now: dt.datetime,
       offline    carriers registered but down (offline with no gate hold), none running or held: an outage
       listening  a listener is up and idle, yet the job did not start
       none       the reading lists the label with no carrier at all, and GitHub's runner listing agrees (the reading's
-                 runners_listed, and the row's registered is 0)
+                 runners_listed)
       unknown    no fresh reading, the label or a part of it is not in it, or its minis' probes failed (also down
                  carriers beside unreported ones, and a row that counts no runner without GitHub's listing to agree)
     `gates_error` is the sweep's reason it carries no reading (the snapshot's `gates_error`: none set, or the janitor

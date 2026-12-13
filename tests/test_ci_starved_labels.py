@@ -392,38 +392,32 @@ class CarrierTests(unittest.TestCase):
         self.assertEqual(self.state(SIDE, gates(**{SIDE: gate_row(listening=1, busy=2)})), "listening")
 
     def test_a_label_github_lists_no_carrier_for_reads_none(self) -> None:
-        reading = dict(gates(**{SIDE: dict(gate_row(), registered=0)}), runners_listed=True)
-        self.assertEqual(self.state(SIDE, reading), "none")
+        self.assertEqual(self.state(SIDE, dict(gates(**{SIDE: gate_row()}), runners_listed=True)), "none")
 
     def test_a_row_counting_no_runner_without_githubs_listing_reads_unknown(self) -> None:
         # cmux#82464, cmux#82480 (2026-12-13): an all-zero glaeda-std-xcode-27.2 row while dozens carried it.
         found = starved_labels.carriers(SIDE, gates(**{SIDE: gate_row()}), NOW)
         self.assertEqual(found["state"], "unknown")
         self.assertIn("unread, not empty", found["why"])
-        # GitHub's listing unread, or a runner of it carries the label, or no registered count: never none
-        self.assertEqual(self.state(SIDE, gates(**{SIDE: dict(gate_row(), registered=0)})), "unknown")
-        self.assertEqual(self.state(SIDE, dict(gates(**{SIDE: dict(gate_row(), registered=4)}), runners_listed=True)),
-                         "unknown")
-        self.assertEqual(self.state(SIDE, dict(gates(**{SIDE: gate_row()}), runners_listed=True)), "unknown")
+        self.assertEqual(self.state(SIDE, dict(gates(**{SIDE: gate_row()}), runners_listed="yes")), "unknown")
+        # a part GitHub lists none for beside an unread one reads none (the worst part)
         entry = {"label": SIDE, "oldest_queued_minutes": 13, "queued": 1, "job_url": "u", "job": "j", "carriers": found}
         self.assertNotIn("No runner carries this label", starved_labels.issue_body(entry, iso(0)))
 
-    def test_the_janitor_keeps_registered_and_runners_listed_from_the_dashboard(self) -> None:
+    def test_the_janitor_keeps_runners_listed_from_the_dashboard(self) -> None:
         if str(ROOT / "scripts/ci") not in sys.path:
             sys.path.insert(0, str(ROOT / "scripts/ci"))
         import queue_janitor
-        raw = dict(gates(**{SIDE: dict(gate_row(), registered=0)}), version=2, runners_listed=True)
+        raw = dict(gates(**{SIDE: gate_row()}), version=2, runners_listed=True)
         reading, why = queue_janitor.fleet_gates(json.dumps(raw))
         self.assertIsNone(why)
         self.assertTrue(reading["runners_listed"])
-        self.assertEqual(reading["labels"][SIDE]["registered"], 0)
         self.assertEqual(self.state(SIDE, reading), "none")
-        bad = dict(gates(**{SIDE: dict(gate_row(), registered=-1)}), version=2, runners_listed="yes")
-        reading, why = queue_janitor.fleet_gates(json.dumps(bad))
-        self.assertIsNone(why)
-        self.assertNotIn("runners_listed", reading)
-        self.assertNotIn("registered", reading["labels"][SIDE])
-        self.assertEqual(self.state(SIDE, reading), "unknown")
+        for value in ("yes", 1, None, False):
+            reading, why = queue_janitor.fleet_gates(json.dumps(dict(raw, runners_listed=value)))
+            self.assertIsNone(why)
+            self.assertNotIn("runners_listed", reading)
+            self.assertEqual(self.state(SIDE, reading), "unknown")
 
     def test_only_unreported_carriers_read_unknown(self) -> None:
         self.assertEqual(self.state(SIDE, gates(**{SIDE: gate_row(unreported=3)})), "unknown")
