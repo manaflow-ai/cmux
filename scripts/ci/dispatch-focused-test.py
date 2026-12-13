@@ -7,6 +7,7 @@ import base64
 from contextlib import contextmanager
 import datetime as dt
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -555,6 +556,17 @@ def machine_failures(failures: list[dict]) -> str | None:
         if not isinstance(run_id, int):
             return None
         try:
+            jobs = json.loads(output(
+                "gh", "run", "view", str(run_id), "--repo", REPO, "--json", "jobs",
+                timeout=PRIOR_ATTEMPT_TIMEOUT_SECONDS,
+            )).get("jobs", [])
+            early = machine_failure.pre_test_reason(jobs)
+            if early is not None:
+                reasons.append(early)
+                continue
+        except (subprocess.SubprocessError, OSError, ValueError):
+            pass  # fall through to the log signatures
+        try:
             log = output(
                 "gh", "run", "view", str(run_id), "--repo", REPO, "--log-failed",
                 timeout=PRIOR_ATTEMPT_TIMEOUT_SECONDS,
@@ -566,6 +578,22 @@ def machine_failures(failures: list[dict]) -> str | None:
             return None
         reasons.append(found)
     return reasons[0] if reasons else None
+
+
+def workflow_declares_input(ref: str, name: str) -> bool:
+    """Whether test-e2e.yml at `ref` lists workflow_dispatch input `name`.
+
+    False when the file cannot be read: the caller then sends the old inputs.
+    """
+    try:
+        text = output(
+            "gh", "api", f"repos/{REPO}/contents/.github/workflows/{WORKFLOW}?ref={ref}",
+            "-H", "Accept: application/vnd.github.raw",
+            timeout=PRIOR_ATTEMPT_TIMEOUT_SECONDS,
+        )
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return False
+    return re.search(rf"^\s+{re.escape(name)}:\s*$", text, re.MULTILINE) is not None
 
 
 def parsed_runner(run: dict) -> str:
@@ -1116,6 +1144,7 @@ def main() -> int:
         parser.error("test_filter entries must all target cmuxTests or all target cmuxUITests")
     test_target = targets.pop()
     test_filter = ",".join(args.test_filter)
+    selected_group_key = [""]
     if args.adopt_only and (test_target != "cmuxUITests" or args.runner not in (None, "auto") or args.full_build):
         parser.error("--adopt-only takes UI selectors on the default runner, without --full-build")
     if args.adopt_main and not args.adopt_only:
@@ -1187,14 +1216,18 @@ def main() -> int:
         # test-e2e.yml groups on "e2e-<runner>-<ref>-<test_filter>". When the pool
         # is unknown, measure against the longest label in the runner dropdown.
         label = max(pools or RUNNERS, key=len)
-        group_length = len(f"e2e-{label}-{commit}-{test_filter}")
+        group_key = test_filter
+        group_length = len(f"e2e-{label}-{commit}-{group_key}")
         if scenario_b64:
             group_length += len(f"-{uuid.uuid4().hex}")  # the dispatch id scenario runs add
         if group_length > MAX_CONCURRENCY_GROUP:
-            parser.error(
-                f"these selectors make a {group_length}-character concurrency group, over "
-                f"GitHub's {MAX_CONCURRENCY_GROUP}; split them across dispatches or select the whole suite"
-            )
+            # A long selected-suite list keys the group by a short hash of itself
+            # (same list, same group, so a repeat still queues behind its twin).
+            group_key = "sel-" + hashlib.sha1(test_filter.encode()).hexdigest()[:16]
+            group_length = len(f"e2e-{label}-{commit}-{group_key}") + (group_length - len(f"e2e-{label}-{commit}-{test_filter}") if scenario_b64 else 0)
+            if group_length > MAX_CONCURRENCY_GROUP:
+                parser.error(f"the concurrency group is {group_length} characters even keyed by hash, over GitHub's {MAX_CONCURRENCY_GROUP}")
+            selected_group_key[0] = group_key
 
         if not args.force:
             # A dispatch's headBranch is the branch its workflow definition came
@@ -1356,6 +1389,15 @@ def main() -> int:
         "job_timeout": str(args.job_timeout),
         "dispatch_id": dispatch_id,
     }
+    if selected_group_key[0]:
+        if not workflow_declares_input(args.workflow_ref or DEFAULT_WORKFLOW_REF, "group_key"):
+            # Sending an input the file does not declare is an HTTP 422 (2026-12-03),
+            # and leaving it out puts the whole list in a group over GitHub's limit.
+            parser.error(
+                "the concurrency group is over GitHub's limit and the dispatched test-e2e.yml has no group_key "
+                "input; split the batch into smaller dispatches or pass --workflow-ref with a branch that has it"
+            )
+        fields["group_key"] = selected_group_key[0]
     if args.runner is not None:
         fields["runner"] = args.runner
     if scenario_b64:

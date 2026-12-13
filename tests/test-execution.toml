@@ -676,6 +676,10 @@ path = "tests/test_ci_reverse_test_impact.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_selection_fallback.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fork_runner_routing.py"
 lane = "linux-guard"
 

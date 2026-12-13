@@ -80,6 +80,13 @@ class MachineFailureTests(unittest.TestCase):
         self.assertIsNone(machine_failure.reason(PREFIX + "error: cannot find 'foo' in scope"))
         self.assertIsNone(machine_failure.reason(""))
 
+    def test_failure_before_the_test_step_is_not_a_code_failure(self):
+        jobs = [{"name": "resolve-ref / resolve", "conclusion": "failure"}]
+        self.assertIn("before any test", machine_failure.pre_test_reason(jobs))
+        jobs.append({"name": "e2e / run", "conclusion": "failure"})
+        self.assertIsNone(machine_failure.pre_test_reason(jobs))
+        self.assertIsNone(machine_failure.pre_test_reason([]))
+
 
 if __name__ == "__main__":
     unittest.main()

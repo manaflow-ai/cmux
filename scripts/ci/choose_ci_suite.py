@@ -133,6 +133,23 @@ SHARD_LAYOUT_PATHS = (
     "scripts/ci/run-app-host-unit-batches.sh",
 )
 
+# Paths whose effect no name search can map to a suite: the app project (it
+# decides which files compile into which target), a package manifest or lock
+# (it changes what every importer links), a build setting file. A diff that
+# touches one runs every unit suite, as a shard layout change does, because a
+# selection that guessed would be the thing a regression slipped past.
+UNSURE_PATH_RE = re.compile(
+    r"^(?:cmux\.xcodeproj/"
+    r"|Packages/(?:macOS|Shared)/[^/]+/Package\.(?:swift|resolved)$"
+    r"|Package\.(?:swift|resolved)$"
+    r"|[^/]+\.xcconfig$|.*/[^/]+\.xcconfig$)"
+)
+
+
+def unsure_paths(paths: Iterable[str] | None) -> list[str]:
+    """The changed paths the mapping cannot judge; an unreadable diff is not unsure here."""
+    return [path.strip() for path in paths or () if UNSURE_PATH_RE.match(path.strip())]
+
 
 def diff_needs_the_suite(paths: Iterable[str] | None) -> bool:
     """True when the diff contains changes compile admission cannot judge.
@@ -314,6 +331,35 @@ def reverse_unit_selectors(
         return chosen
     except Exception as error:  # an addition only: never the reason a run fails
         print(f"::warning::Reverse test impact selection failed: {error!r}", file=sys.stderr)
+        return []
+
+
+SWEEP_APP_FILES = 8
+
+
+def reverse_unsure_names(root: Path, paths: Iterable[str] | None, app_diff: str | None) -> list[str]:
+    """Changed names the reverse search gave up on because too many tests mention them.
+
+    A name `HOT_TEST_FILES` test files mention cannot say which suite observes
+    it, so a diff that changes one is one the mapping is unsure about: it runs
+    every unit suite rather than the few the other names reach. A name that is
+    generic vocabulary (`body`, `apply`) counts too: it hides the very change a search would have followed (replayed misses in Sources/Cloud).
+    """
+    if paths is None or app_diff is None or not app_diff.strip():
+        return []
+    try:
+        import reverse_test_impact as reverse
+
+        app_files = [path for path in paths if reverse.is_app_path(path.strip()) or path.strip().startswith("CLI/")]
+        if not app_files:
+            return []
+        if len(app_files) > SWEEP_APP_FILES:
+            # A sweep reaches behavior no name search follows (replayed misses: 11 to 29 files).
+            return [f"{len(app_files)} app files (more than {SWEEP_APP_FILES})"]
+        selection = reverse.select(reverse.read_root(root), app_diff)
+        return [f"{reverse.seed_label(seed)} ({reason})" for seed, reason in selection.dropped if reason.startswith(("hot", "generic"))]
+    except Exception as error:  # unsure means more tests, never fewer
+        print(f"::warning::Reverse test impact check failed: {error!r}", file=sys.stderr)
         return []
 
 
@@ -696,6 +742,11 @@ def main(argv: list[str]) -> int:
 
     full = wants_full_suite(args.event_name, args.pull_request_policy, labels)
     layout = shard_layout_changed(args.root, paths, diff)
+    unsure = unsure_paths(paths)
+    if unsure:
+        print(f"note: {unsure[0]} cannot be mapped to suites; running every unit suite "
+              f"(skipped none, {len(unsure)} unsure path(s)).", file=sys.stderr)
+    layout = layout or bool(unsure) and args.event_name == "pull_request"
     unit = layout or wants_unit_suite(args.event_name, args.pull_request_policy, labels, paths)
     opted_out = SUITE_OPT_OUT_LABEL in {label.strip() for label in labels or ()}
     ui_run = args.event_name == "pull_request" and not opted_out
@@ -716,6 +767,11 @@ def main(argv: list[str]) -> int:
     # explicit requests for every suite, and a shard layout change needs every
     # suite in its new order.
     asked_for_every_suite = full or layout or UNIT_SUITE_LABEL in {label.strip() for label in labels or ()}
+    hot = [] if full or args.event_name != "pull_request" else reverse_unsure_names(args.root, paths, app_diff)
+    if hot:
+        print(f"note: {len(hot)} changed name(s) too widely used to map to suites ({', '.join(hot[:3])}); "
+              "running every unit suite (skipped none).", file=sys.stderr)
+        unit = asked_for_every_suite = True
     selectors = [] if not unit or asked_for_every_suite else changed_unit_selectors(args.root, paths, diff)
     canary = False
     reached: list[str] = []

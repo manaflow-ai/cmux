@@ -62,6 +62,21 @@ TREE_PREFIXES = ("Sources", "Packages/macOS", "Packages/Shared", "cmuxTests")
 HOT_TEST_FILES = 40
 # The same cap for a helper's name further along the trail.
 HOT_HELPER_TEST_FILES = 25
+# A changed member also selects the suites that test its owner type, when that
+# type is this specific: a behavior change inside a member often reaches a
+# test through the type's other API, which never spells the member's name
+# (RestorableAgentSessionIndex.isComplete changed; the index suite asserts on
+# what snapshot() returns). A type more test files mention than this says
+# nothing about which of them the change reaches.
+OWNER_TYPE_TEST_FILES = 8
+# The repo names a suite after what it tests: Sources/RestorableAgentSession.swift,
+# `RestorableAgentSessionIndex`, `RestorableAgentSessionIndexTests`. A changed
+# type or file whose name a suite carries is that suite's subject however many
+# test files mention the type, so the mention-count caps above never apply to
+# it. A name with more suites than this on its prefix keeps only the exact
+# `<Name>Tests`.
+TYPE_NAMED_PREFIX_SUITES = 6
+MIN_TYPE_NAME_CHARS = 6
 # A name declared in this many app files (delay, tokens, isLocal) says little
 # on its own, so a test that names it must also name the owner type.
 AMBIGUOUS_APP_DECLARATIONS = 3
@@ -258,6 +273,14 @@ class TestIndex:
                 self.mentions.setdefault(word, set()).add(path)
         self._outlines: dict = {}
 
+    @property
+    def suite_names(self) -> set[str]:
+        if not hasattr(self, "_suite_names"):
+            self._suite_names = {
+                top.suite for path in self.lines for top in self.outline(path).top if top.suite
+            }
+        return self._suite_names
+
     def outline(self, path: str):
         if path not in self._outlines:
             self._outlines[path] = outline(self.lines[path])
@@ -265,7 +288,11 @@ class TestIndex:
 
 
 def reach(
-    seed: Seed, tests: TestIndex, declared: dict[str, int], skipped: list[str] | None = None
+    seed: Seed,
+    tests: TestIndex,
+    declared: dict[str, int],
+    skipped: list[str] | None = None,
+    first_cap: int = HOT_TEST_FILES,
 ) -> tuple[set[str], set[str]] | str:
     """Suites and test files one changed name reaches, or why it was dropped.
 
@@ -296,7 +323,7 @@ def reach(
             scope = set(tests.mentions.get(name, ()))
         if not scope:
             continue
-        cap = HOT_TEST_FILES if first else HOT_HELPER_TEST_FILES
+        cap = first_cap if first else HOT_HELPER_TEST_FILES
         # Text is matched as written, so a JSON key that is also a common
         # property name is still specific.
         ambiguous = not text_search and declared.get(name, 0) >= AMBIGUOUS_APP_DECLARATIONS
@@ -414,10 +441,27 @@ def select(files: dict[str, str], diff: str | None) -> Selection:
         found, untraceable = changed_seeds(path, files[path].splitlines(), hunks[path])
         seeds.extend(found)
         selection.untraceable.extend(untraceable)
-    if not seeds:
-        return selection
     tests = TestIndex(files)
     declared = declared_names(files)
+    # Suites named after a changed file or type: the convention covers what no
+    # reference search can (a suite that exercises the type through other API).
+    named = {Path(path).stem.split("+")[0] for path in selection.app_files if path.endswith(".swift")}
+    named |= {seed.owner for seed in seeds if seed.owner}
+    named |= {seed.name for seed in seeds if seed.how in ("top", "conformance", "init-or-subscript")}
+    for name in sorted(named):
+        if len(name) < MIN_TYPE_NAME_CHARS or name in GENERIC_NAMES:
+            continue
+        prefixed = {
+            suite for suite in tests.suite_names
+            if suite.startswith(name) and suite.endswith("Tests") and suite != name
+            and (suite == f"{name}Tests" or suite[len(name)].isupper())
+        }
+        if len(prefixed) > TYPE_NAMED_PREFIX_SUITES:
+            prefixed &= {f"{name}Tests"}
+        if prefixed:
+            selection.reached[Seed(name, None, "type-named")] = (prefixed, set())
+    if not seeds:
+        return selection
     seen: set[tuple[str, str | None, bool]] = set()
     for seed in seeds:
         key = (seed.name, seed.owner, seed.how == "string")
@@ -430,6 +474,16 @@ def select(files: dict[str, str], diff: str | None) -> Selection:
         elif seed.how == "string" and not result[0]:
             continue  # most changed text is not asserted on anywhere
         else:
+            selection.reached[seed] = result
+    # Owner types of the changed members, searched once each with a tight cap.
+    owners = {
+        seed.owner for seed in seeds
+        if seed.owner and seed.how in ("member", "via-private") and seed.owner not in GENERIC_NAMES
+    }
+    for owner in sorted(owners):
+        seed = Seed(owner, None, "owner-type")
+        result = reach(seed, tests, declared, first_cap=OWNER_TYPE_TEST_FILES)
+        if not isinstance(result, str) and result[0]:
             selection.reached[seed] = result
     return selection
 
