@@ -1299,14 +1299,33 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         loaded = false
     }
 
+    private var topAskWaits = false
+
+    /// The oldest row came into view: the page before it is asked for after this layout pass, if
+    /// the row is still on screen then (`collectionView(_:willDisplay:forItemAt:)`).
+    private func askEarlierIfTopStays() {
+        guard !topAskWaits else { return }
+        topAskWaits = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.topAskWaits = false
+            guard self.source.pagesHistory, self.store.hasEarlierHistory, self.steadyWaitingTurns == 0,
+                  let path = self.dataSource.indexPath(for: "session-start"),
+                  self.collectionView.indexPathsForVisibleItems.contains(path) else { return }
+            self.store.loadEarlier()
+        }
+    }
+
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         let shownID = dataSource.itemIdentifier(for: indexPath)
         // A cell made ahead (prefetched) before its row changed shows the row as it is now.
         if let id = shownID, lookup.stale.contains(id) { redraw(cell, id) }
         // The oldest turn shown came into view (the reader scrolled up, or the first page is
         // shorter than the screen): read the page before it. The list keeps the reader's rows
-        // in place as it lands (`reload`'s anchor).
-        if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory, steadyWaitingTurns == 0 { store.loadEarlier() }
+        // in place as it lands (`reload`'s anchor). Asked once the pass is over and only if the row is
+        // still on screen: an open's first layout shows the list from its top for one pass before the
+        // open puts the reader on the newest row, and that pass asked for an older page nobody saw.
+        if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory, steadyWaitingTurns == 0 { askEarlierIfTopStays() }
         // A subagent's oldest row in memory came into view: its newest page on disk comes back.
         if indexPath.item == 0, let earlier = source.earlier, earlier.canLoad() { earlier.load() }
         // A sent message's row stays hidden while its copy flies to it (`ChatSendMotion`): from the
