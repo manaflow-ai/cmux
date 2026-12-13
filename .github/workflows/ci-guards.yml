@@ -2485,6 +2485,7 @@ jobs:
           python3 tests/test_cmux_next_autofix_cli_requests.py
           python3 tests/test_cmux_next_fast_tier_seed_reserved.py
           python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+          python3 tests/test_cmux_tui_tree_loop_completion_gate.py
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
@@ -2548,6 +2549,7 @@ jobs:
           python3 tests/test_ci_r2_artifact_download_outage.py || status=1
           python3 tests/test_ci_tui_clippy_pool_r2_save.py || status=1
           python3 tests/test_cmux_tui_adopt_offline_sign.py || status=1
+          python3 tests/test_cmux_tui_tree_loop_completion_gate.py || status=1
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py || status=1
           python3 tests/test_github_refs_wasm_cache.py || status=1
           python3 tests/test_head_tier_git_reads.py || status=1
