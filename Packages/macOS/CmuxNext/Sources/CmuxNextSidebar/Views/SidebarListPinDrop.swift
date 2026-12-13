@@ -13,17 +13,12 @@ import AppKit
     static func holds(_ list: SidebarListView, _ drag: SidebarListDrag, at windowPoint: NSPoint) -> Bool {
         if drag.docItems != nil { return false } // on the document the band draws no section: the list takes every drop
         guard case .workspaces = drag.payload, let sidebar = sidebar(of: list) else { return false }
-        let previousPin = drag.pinTarget
-        let wasHeld = previousPin != nil
+        let wasHeld = drag.pinTarget != nil
         drag.pinTarget = SidebarPinDrops.pinDrop(sidebar, at: windowPoint)
         guard drag.pinTarget != nil else {
             // Back over the list: its slot opens again.
             if wasHeld { list.showDragLayout() }
             return false
-        }
-        if drag.pinTarget != previousPin {
-            drag.hasLeftOrigin = true
-            list.performReorderHaptic()
         }
         drag.lastWindowPoint = windowPoint
         let point = list.convert(windowPoint, from: nil)

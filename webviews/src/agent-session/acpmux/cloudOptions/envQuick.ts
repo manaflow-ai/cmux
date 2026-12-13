@@ -1,45 +1,273 @@
-// Cloud options > Environment variables: a quick look at, and quick setup of, the variables a new Cloud chat's
-// machine gets. They are the plain variables of the Cloud environment the chat starts in (its pick, else the
-// Default Auto runs in, cloudEnvironmentChoice.ts `autoEnvironment`), the ones Settings > Projects & Setup edits:
-// sealed in the account's vault (cmux-platform `env_vars_sealed`) and written to the machine's `machine.env` on
-// every start. A paste of `.env` text adds or replaces them; a key-shaped name (`*_API_KEY`, `*_TOKEN`) is never a
-// plain variable (the platform refuses it, cmux-platform Secrets.ts `keyShapedName`): it stays out of the save and
-// the panel sends the person to Projects & Setup, where it becomes a secret sent only to its hosts.
+// Cloud options > Environment variables: Vercel-style KEY/VALUE editor synced to the Cloud environment the chat
+// starts in (its explicit pick, else a Cloud environment matching the selected folder/repo, else the Default Auto
+// runs in). Pasting a `.env` into any Key input (or multi-line / blank Value input) fills rows immediately; Save
+// writes plain variables to `env_vars`, key-shaped credentials to write-only `set_secrets` (with well-known hosts
+// pre-filled when host-routed secrets are enabled), and removed secrets to `remove_secrets`.
 
-import type { CloudEnvironment, EnvironmentVariable } from "../../../pages/cloud/environmentModel";
-import { KEY_SHAPED, parseDotenv } from "../../../pages/shared/dotenv";
+import {
+  secretHosts,
+  secretRoutesSupported,
+  type CloudEnvironment,
+  type EnvironmentFile,
+  type EnvironmentPatch,
+  type EnvironmentVariable,
+  type SecretWrite,
+} from "../../../pages/cloud/environmentModel";
+import { KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../../../pages/shared/dotenv";
 import { AUTO_ENVIRONMENT, autoEnvironment } from "../cloudEnvironmentChoice";
+import { guessProjectRepo } from "../projectRepos";
 
 /// The platform's rule for a variable's name (environmentModel.ts `validateEnvironment`).
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/// The environment the chat starts in: its own pick when the account still has it, else the Default.
+/// Catches credentials beyond `KEY_SHAPED` suffixes (`DATABASE_URL`, `REDIS_URL`, `STRIPE_KEY`, `SENTRY_DSN`,
+/// `*_CREDENTIAL`, `*_AUTH`, `*_CERT`, `*_COOKIE`, ...) without matching unrelated words like `AUTHOR_NAME` or `KEYBOARD`.
+const SECRET_EXACT_WORDS = new Set([
+  "KEY",
+  "KEYS",
+  "PASS",
+  "PRIVATE",
+  "AUTH",
+  "DSN",
+  "COOKIE",
+  "COOKIES",
+  "SESSION",
+  "SIGNING",
+  "SALT",
+  "CERT",
+  "CERTS",
+]);
+const SECRET_PREFIX_WORDS = ["APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL"];
+const SECRET_URL_MARKERS = ["DATABASE", "DB", "POSTGRES", "MYSQL", "REDIS", "MONGO", "AMQP"];
+
+export function looksSecretEnvName(name: string): boolean {
+  const upper = name.trim().toUpperCase();
+  if (KEY_SHAPED.test(upper)) return true;
+  const words = upper.split("_");
+  if (
+    words.some((word) => SECRET_EXACT_WORDS.has(word) || SECRET_PREFIX_WORDS.some((prefix) => word.startsWith(prefix)))
+  )
+    return true;
+  return upper.endsWith("_URL") && SECRET_URL_MARKERS.some((marker) => upper.includes(marker));
+}
+
+/// Well-known secret delivery hosts (mirroring AgentPaneCloudFolderEnv.knownHosts) so pasted credentials on
+/// host-routed environments save immediately instead of requiring a trip to Settings.
+export const KNOWN_SECRET_HOSTS: Readonly<Record<string, string>> = {
+  ANTHROPIC_API_KEY: "api.anthropic.com",
+  OPENAI_API_KEY: "api.openai.com",
+  CODEX_API_KEY: "api.openai.com",
+  GITHUB_TOKEN: "api.github.com, github.com, uploads.github.com",
+  GH_TOKEN: "api.github.com, github.com, uploads.github.com",
+  GITHUB_PAT: "api.github.com, github.com, uploads.github.com",
+  OPENROUTER_API_KEY: "openrouter.ai",
+  GEMINI_API_KEY: "generativelanguage.googleapis.com",
+  GOOGLE_API_KEY: "generativelanguage.googleapis.com",
+  GOOGLE_GENERATIVE_AI_API_KEY: "generativelanguage.googleapis.com",
+  GROQ_API_KEY: "api.groq.com",
+  MISTRAL_API_KEY: "api.mistral.ai",
+  XAI_API_KEY: "api.x.ai",
+  DEEPSEEK_API_KEY: "api.deepseek.com",
+  TOGETHER_API_KEY: "api.together.xyz",
+  FIREWORKS_API_KEY: "api.fireworks.ai",
+  PERPLEXITY_API_KEY: "api.perplexity.ai",
+  CEREBRAS_API_KEY: "api.cerebras.ai",
+  HF_TOKEN: "huggingface.co",
+  HUGGING_FACE_HUB_TOKEN: "huggingface.co",
+  STRIPE_API_KEY: "api.stripe.com",
+  STRIPE_SECRET_KEY: "api.stripe.com",
+  VERCEL_TOKEN: "api.vercel.com",
+  CLOUDFLARE_API_TOKEN: "api.cloudflare.com",
+  LINEAR_API_KEY: "api.linear.app",
+  SLACK_BOT_TOKEN: "slack.com",
+  SLACK_TOKEN: "slack.com",
+  NPM_TOKEN: "registry.npmjs.org",
+  SENTRY_AUTH_TOKEN: "sentry.io",
+};
+
+/// One editable row in the popover's KEY / VALUE table.
+export type QuickEnvRow = {
+  id: string;
+  name: string;
+  value: string;
+  /** True for secrets already stored write-only on the server (empty value keeps the sealed secret). */
+  storedSecret?: boolean;
+};
+
+let nextRowSeq = 0;
+export const quickRowId = () => `envq-${++nextRowSeq}`;
+export const BLANK_ROW_ID = "envq-blank";
+
+/// The selected folder's base name (`/Users/me/cmuxterm-hq/` -> `cmuxterm-hq`).
+export function folderDisplayName(cwd: string | undefined): string | undefined {
+  if (!cwd) return undefined;
+  const trimmed = cwd.replace(/[\\/]+$/, "");
+  if (!trimmed) return undefined;
+  const last = trimmed.split(/[\\/]/).at(-1)?.trim();
+  return last || undefined;
+}
+
+/// The Cloud environment whose repo or name matches the selected folder or repo (case-insensitive; personal first).
+export function matchingFolderEnvironment(
+  environments: readonly CloudEnvironment[],
+  cwd: string | undefined,
+  repo?: string,
+): CloudEnvironment | undefined {
+  const repoLower = repo?.trim().toLowerCase();
+  if (repoLower) {
+    const byRepo = environments.filter((environment) => environment.repo?.trim().toLowerCase() === repoLower);
+    if (byRepo.length > 0) return byRepo.find((environment) => environment.scope === "personal") ?? byRepo[0];
+  }
+  const guessedRepoName = cwd ? guessProjectRepo(cwd)?.name : undefined;
+  const candidates = [folderDisplayName(cwd), guessedRepoName, repo, repo?.split("/").at(-1)]
+    .map((item) => item?.trim().toLowerCase())
+    .filter((item): item is string => !!item);
+  for (const target of candidates) {
+    const matches = environments.filter((environment) => environment.name.trim().toLowerCase() === target);
+    if (matches.length > 0) return matches.find((environment) => environment.scope === "personal") ?? matches[0];
+  }
+  return undefined;
+}
+
+/// True when an environment carries any non-default configuration that a Cloud v2 machine should apply.
+export function environmentHasConfiguration(environment: CloudEnvironment): boolean {
+  return (
+    environment.env_vars.length > 0 ||
+    environment.secrets.length > 0 ||
+    (environment.files?.length ?? 0) > 0 ||
+    Boolean(environment.setup_script?.trim()) ||
+    environment.network.mode !== "full"
+  );
+}
+
+/// Resolves the Cloud environment id to pass on a Cloud v2 chat start when none was explicitly overridden:
+/// the matching project/folder/repo environment when one exists, else the Default environment only when it
+/// carries variables, secrets, files, a setup script, or limited network access.
+export function resolveCloudEnvironmentForStart(
+  environments: readonly CloudEnvironment[],
+  cwd: string | undefined,
+  repo?: string,
+): string | undefined {
+  const matched = matchingFolderEnvironment(environments, cwd, repo);
+  if (matched) return matched.id;
+  const fallback = quickEnvironment(environments, undefined, cwd, repo);
+  return fallback && environmentHasConfiguration(fallback) ? fallback.id : undefined;
+}
+
+let cachedEnvironments: CloudEnvironment[] = [];
+let cachedEnvironmentsAt = 0;
+let environmentsInFlight: Promise<CloudEnvironment[]> | null = null;
+
+export function publishCloudEnvironments(environments: readonly CloudEnvironment[]): void {
+  cachedEnvironments = [...environments];
+  cachedEnvironmentsAt = Date.now();
+}
+
+export function cachedCloudEnvironmentForStart(cwd: string | undefined, repo?: string): string | undefined {
+  return resolveCloudEnvironmentForStart(cachedEnvironments, cwd, repo);
+}
+
+export function refreshCloudEnvironments(
+  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+  maxAgeMs = 10_000,
+): Promise<CloudEnvironment[]> {
+  if (cachedEnvironmentsAt > 0 && Date.now() - cachedEnvironmentsAt < maxAgeMs) {
+    return Promise.resolve(cachedEnvironments);
+  }
+  if (environmentsInFlight) return environmentsInFlight;
+  const req = call("cloud.environment.list", {})
+    .then((list) => {
+      if (Array.isArray(list)) publishCloudEnvironments(list as CloudEnvironment[]);
+      return cachedEnvironments;
+    })
+    .catch(() => cachedEnvironments)
+    .finally(() => {
+      if (environmentsInFlight === req) environmentsInFlight = null;
+    });
+  environmentsInFlight = req;
+  return req;
+}
+
+export function resetCloudEnvironmentCacheForTest(): void {
+  cachedEnvironments = [];
+  cachedEnvironmentsAt = 0;
+  environmentsInFlight = null;
+}
+
+/// The environment the chat starts in: its own pick when the account still has it, else an environment matching
+/// the selected folder/repo, else the Default.
 export function quickEnvironment(
   environments: readonly CloudEnvironment[],
   pick: string | undefined,
+  cwd?: string,
+  repo?: string,
 ): CloudEnvironment | undefined {
   if (pick && pick !== AUTO_ENVIRONMENT) {
     const picked = environments.find((environment) => environment.id === pick);
     if (picked) return picked;
   }
+  const matched = matchingFolderEnvironment(environments, cwd, repo);
+  if (matched) return matched;
   const auto = autoEnvironment(environments);
   return auto ? environments.find((environment) => environment.id === auto.id) : undefined;
 }
 
-/// What a paste added: the plain variables it set (in paste order), and the names that cannot be plain variables:
-/// key-shaped ones (`secret`) and ones the platform would refuse (`invalid`).
-export type QuickPaste = { set: EnvironmentVariable[]; secret: string[]; invalid: string[] };
+/// Builds editable rows from a Cloud environment (plain variables first, then stored write-only secrets).
+export function quickRowsFromEnvironment(environment: CloudEnvironment): QuickEnvRow[] {
+  return [
+    ...environment.env_vars.map((item): QuickEnvRow => ({ id: quickRowId(), name: item.name, value: item.value })),
+    ...environment.secrets.map((item): QuickEnvRow => ({
+      id: quickRowId(),
+      name: item.name,
+      value: "",
+      storedSecret: true,
+    })),
+  ];
+}
 
-/// The pairs in pasted text (`.env` lines, or one `KEY=value`), sorted into what the panel can save and what it
-/// cannot. Null when the text holds no `KEY=` line.
+/// Merges pasted `.env` pairs into the editable rows at `index` (same Vercel semantics as `EnvironmentFields`),
+/// dropping excess empty placeholder slots so the viewport stays cleanly padded.
+export function mergeQuickRows(
+  rows: readonly QuickEnvRow[],
+  index: number,
+  pairs: readonly DotenvPair[],
+  replaceAt: boolean,
+): QuickEnvRow[] {
+  const target = rows[index];
+  const canReplace = replaceAt && !target?.storedSecret;
+  const merged = mergeDotenv(
+    rows,
+    index,
+    pairs,
+    (pair): QuickEnvRow => ({ id: quickRowId(), name: pair.name, value: pair.value }),
+    canReplace,
+  );
+  return merged
+    .filter((row) => row.name !== "" || row.value !== "" || row.storedSecret === true)
+    .map((row) => (row.id === BLANK_ROW_ID ? { ...row, id: quickRowId() } : row));
+}
+
+/// What a paste added: the plain variables (`set`), key-shaped secret pairs (`secretPairs`, plus their `secret`
+/// names), and names the platform would refuse (`invalid`).
+export type QuickPaste = {
+  set: EnvironmentVariable[];
+  secretPairs: EnvironmentVariable[];
+  secret: string[];
+  invalid: string[];
+};
+
+/// The pairs in pasted text (`.env` lines, or one `KEY=value`), sorted into plain variables, key-shaped secrets,
+/// and invalid names. Null when the text holds no `KEY=` line.
 export function readQuickPaste(text: string): QuickPaste | null {
   const pairs = parseDotenv(text);
   if (!pairs) return null;
-  const paste: QuickPaste = { set: [], secret: [], invalid: [] };
+  const paste: QuickPaste = { set: [], secretPairs: [], secret: [], invalid: [] };
   for (const pair of pairs) {
     if (!NAME.test(pair.name)) paste.invalid.push(pair.name);
-    else if (KEY_SHAPED.test(pair.name)) paste.secret.push(pair.name);
-    else paste.set.push(pair);
+    else if (looksSecretEnvName(pair.name)) {
+      paste.secretPairs.push(pair);
+      paste.secret.push(pair.name);
+    } else paste.set.push(pair);
   }
   return paste;
 }
@@ -54,11 +282,248 @@ export function withPasted(
   return next.map(({ name, value }) => ({ name, value }));
 }
 
+export type QuickDraftBuild = {
+  patch: EnvironmentPatch;
+  hasChanges: boolean;
+  invalid: string[];
+  heldSecrets: string[];
+};
+
+/// Computes the `cloud.environment.update` patch from the editable KEY / VALUE rows.
+export function buildQuickDraftPatch(
+  environment: CloudEnvironment,
+  draftRows: readonly QuickEnvRow[],
+): QuickDraftBuild {
+  const routes = secretRoutesSupported(environment);
+  const invalid: string[] = [];
+  const heldSecrets: string[] = [];
+  const nonEmpty = draftRows.filter((row) => row.name.trim() !== "" || row.value !== "");
+
+  // Deduplicate by trimmed name (last row wins, matching dotenv semantics).
+  const ordered = new Map<string, QuickEnvRow>();
+  for (const row of nonEmpty) {
+    const name = row.name.trim();
+    if (!NAME.test(name)) {
+      if (name) invalid.push(name);
+      else invalid.push("(empty)");
+      continue;
+    }
+    ordered.delete(name);
+    ordered.set(name, { ...row, name });
+  }
+
+  const nextEnvVars: EnvironmentVariable[] = [];
+  const setSecrets: SecretWrite[] = [];
+  const keptSecretNames = new Set<string>();
+
+  for (const [name, row] of ordered) {
+    const isSecret = row.storedSecret === true || looksSecretEnvName(name);
+    if (isSecret) {
+      keptSecretNames.add(name);
+      if (row.storedSecret && row.value === "") continue;
+      if (row.value === "") continue;
+      const known = KNOWN_SECRET_HOSTS[name];
+      const hosts = known ? secretHosts(known) : [];
+      // Fail closed on hostless or unknown-host credentials: only write secrets when the environment supports
+      // host-routed vault grants and the credential has known pinned hosts.
+      if (routes && hosts.length > 0) setSecrets.push({ name, value: row.value, hosts });
+      else heldSecrets.push(name);
+    } else {
+      nextEnvVars.push({ name, value: row.value });
+    }
+  }
+
+  const removeSecrets = environment.secrets
+    .filter((secret) => !keptSecretNames.has(secret.name))
+    .map((secret) => secret.name);
+
+  const patch: EnvironmentPatch = {};
+  const storedVars = environment.env_vars.map(({ name, value }) => ({ name, value }));
+  if (JSON.stringify(nextEnvVars) !== JSON.stringify(storedVars)) patch.env_vars = nextEnvVars;
+  if (setSecrets.length > 0) patch.set_secrets = setSecrets;
+  if (removeSecrets.length > 0) patch.remove_secrets = removeSecrets;
+
+  return { patch, hasChanges: Object.keys(patch).length > 0, invalid, heldSecrets };
+}
+
 /// Whether the draft differs from what the environment has: Save is offered only then.
 export function quickChanged(environment: CloudEnvironment, draft: readonly EnvironmentVariable[]): boolean {
   const stored = environment.env_vars.map(({ name, value }) => ({ name, value }));
   return JSON.stringify(stored) !== JSON.stringify(draft.map(({ name, value }) => ({ name, value })));
 }
 
-/// Masks a value for the row: the same dots for every value, so its length says nothing about it.
+/// Masks a value for placeholders: fixed-length dots so length reveals nothing.
 export const MASKED_VALUE = "••••••••";
+
+/// Root directory key (rendered as `/`); nested directories are normalized relative paths like `apps/web`.
+export const ROOT_DIRECTORY = "";
+
+/// Normalizes a user-typed directory path (`./apps/web/`, `apps/web/.env` -> `apps/web`, `/` -> `""`).
+/// Returns null for invalid traversal (`..`) or control characters.
+export function normalizeDirectory(raw: string): string | null {
+  const cleaned = raw.trim().replaceAll("\\", "/");
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const code = cleaned.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
+  let stripped = cleaned
+    .replace(/^(\.\/)+/, "")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\/{2,}/g, "/");
+  if (stripped === "" || stripped === ".") return ROOT_DIRECTORY;
+  if (stripped === ".env") return ROOT_DIRECTORY;
+  if (stripped.endsWith("/.env")) stripped = stripped.slice(0, -5).replace(/\/+$/g, "");
+  if (stripped === "" || stripped === ".") return ROOT_DIRECTORY;
+  const parts = stripped.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
+  return parts.join("/");
+}
+
+/// Relative `.env` path in `environment.files` for a non-root directory (`apps/web` -> `apps/web/.env`).
+export const directoryEnvFilePath = (directory: string) => `${directory}/.env`;
+
+/// All nested directories that currently have a `<dir>/.env` file stored on this environment.
+export function nestedEnvDirectories(environment: CloudEnvironment): string[] {
+  const dirs = new Set<string>();
+  for (const file of environment.files ?? []) {
+    const normalized = file.path
+      .replaceAll("\\", "/")
+      .replace(/^(\.\/)+/, "")
+      .replace(/^\/+/, "");
+    if (!normalized.endsWith("/.env")) continue;
+    const dir = normalizeDirectory(normalized.slice(0, -5));
+    if (dir) dirs.add(dir);
+  }
+  return [...dirs].sort();
+}
+
+/// Editable rows for a directory: root (`""`) reads `env_vars` + `secrets`; a nested directory reads `<dir>/.env`.
+export function quickRowsForDirectory(environment: CloudEnvironment, directory: string): QuickEnvRow[] {
+  if (directory === ROOT_DIRECTORY) return quickRowsFromEnvironment(environment);
+  const target = directoryEnvFilePath(directory);
+  const file = (environment.files ?? []).find(
+    (entry) =>
+      entry.path
+        .replaceAll("\\", "/")
+        .replace(/^(\.\/)+/, "")
+        .replace(/^\/+/, "") === target,
+  );
+  if (!file?.content) return [];
+  const pairs = parseDotenv(file.content);
+  if (!pairs) return [];
+  return pairs.map((pair): QuickEnvRow => ({ id: quickRowId(), name: pair.name, value: pair.value }));
+}
+
+/// Serializes variables as a clean `.env` file.
+export function formatDotenv(variables: readonly EnvironmentVariable[]): string {
+  if (variables.length === 0) return "";
+  return (
+    variables
+      .map(({ name, value }) => {
+        const needsQuotes = value === "" || /[\s#"'`\\\r\n]/.test(value);
+        if (!needsQuotes) return `${name}=${value}`;
+        const escaped = value
+          .replaceAll("\\", "\\\\")
+          .replaceAll('"', '\\"')
+          .replaceAll("\n", "\\n")
+          .replaceAll("\r", "\\r");
+        return `${name}="${escaped}"`;
+      })
+      .join("\n") + "\n"
+  );
+}
+
+/// Computes the `cloud.environment.update` patch for either root (`env_vars`/`secrets`) or a nested directory (`files`).
+export function buildQuickDirectoryPatch(
+  environment: CloudEnvironment,
+  directory: string,
+  draftRows: readonly QuickEnvRow[],
+): QuickDraftBuild {
+  if (directory === ROOT_DIRECTORY) return buildQuickDraftPatch(environment, draftRows);
+  const invalid: string[] = [];
+  const nonEmpty = draftRows.filter((row) => row.name.trim() !== "" || row.value !== "");
+  const ordered = new Map<string, EnvironmentVariable>();
+  for (const row of nonEmpty) {
+    const name = row.name.trim();
+    if (!NAME.test(name)) {
+      invalid.push(name || "(empty)");
+      continue;
+    }
+    ordered.delete(name);
+    ordered.set(name, { name, value: row.value });
+  }
+  const target = directoryEnvFilePath(directory);
+  const existingFiles = (environment.files ?? []).map((file): EnvironmentFile => ({
+    path: file.path,
+    ...(file.content !== undefined ? { content: file.content } : {}),
+  }));
+  const otherFiles = existingFiles.filter(
+    (file) =>
+      file.path
+        .replaceAll("\\", "/")
+        .replace(/^(\.\/)+/, "")
+        .replace(/^\/+/, "") !== target,
+  );
+  const content = formatDotenv([...ordered.values()]);
+  const nextFiles = content ? [...otherFiles, { path: target, content }] : otherFiles;
+  const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+  const patch: EnvironmentPatch = changed ? { files: nextFiles } : {};
+  return { patch, hasChanges: changed, invalid, heldSecrets: [] };
+}
+
+/// Computes the `cloud.environment.update` patch that renames a nested `<oldDir>/.env` file to `<newDir>/.env`.
+export function buildQuickDirectoryRenamePatch(
+  environment: CloudEnvironment,
+  oldDir: string,
+  newDir: string,
+  activeDraftRows?: readonly QuickEnvRow[],
+): QuickDraftBuild {
+  if (oldDir === newDir || oldDir === ROOT_DIRECTORY || newDir === ROOT_DIRECTORY) {
+    return { patch: {}, hasChanges: false, invalid: [], heldSecrets: [] };
+  }
+  const oldPath = directoryEnvFilePath(oldDir);
+  const newPath = directoryEnvFilePath(newDir);
+  const clean = (path: string) =>
+    path
+      .replaceAll("\\", "/")
+      .replace(/^(\.\/)+/, "")
+      .replace(/^\/+/, "");
+  const existingFiles = (environment.files ?? []).map((file): EnvironmentFile => ({
+    path: file.path,
+    ...(file.content !== undefined ? { content: file.content } : {}),
+  }));
+  const invalid: string[] = [];
+  const sourceVars: EnvironmentVariable[] = [];
+  if (activeDraftRows) {
+    const ordered = new Map<string, string>();
+    for (const row of activeDraftRows) {
+      if (row.name.trim() === "" && row.value === "") continue;
+      const name = row.name.trim();
+      if (!NAME.test(name)) {
+        invalid.push(name || "(empty)");
+        continue;
+      }
+      ordered.delete(name);
+      ordered.set(name, row.value);
+    }
+    for (const [name, value] of ordered) sourceVars.push({ name, value });
+  } else {
+    for (const row of quickRowsForDirectory(environment, oldDir)) {
+      sourceVars.push({ name: row.name, value: row.value });
+    }
+  }
+  const merged = new Map<string, string>();
+  for (const row of quickRowsForDirectory(environment, newDir)) merged.set(row.name, row.value);
+  for (const item of sourceVars) {
+    merged.delete(item.name);
+    merged.set(item.name, item.value);
+  }
+  const otherFiles = existingFiles.filter((file) => {
+    const cleaned = clean(file.path);
+    return cleaned !== oldPath && cleaned !== newPath;
+  });
+  const content = formatDotenv([...merged].map(([name, value]) => ({ name, value })));
+  const nextFiles = content ? [...otherFiles, { path: newPath, content }] : otherFiles;
+  const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+  return { patch: changed ? { files: nextFiles } : {}, hasChanges: changed, invalid, heldSecrets: [] };
+}

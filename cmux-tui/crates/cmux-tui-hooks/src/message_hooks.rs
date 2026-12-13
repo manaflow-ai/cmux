@@ -88,3 +88,14 @@ pub(super) fn journal_hook_command(provider: &str, event: &str) -> String {
         shell_quote(event),
     )
 }
+
+/// Silent hook command for providers (such as Kiro CLI V3 global hooks) that
+/// read stdout into model context or treat Stop stdout as a continuation signal.
+pub(super) fn silent_hook_command(provider: &str, event: &str) -> String {
+    let fallback = if session_event(event) { SESSION_FALLBACK } else { INSTALLED_FALLBACK };
+    format!(
+        "h=${{CMUX_TUI_HOOK:-{fallback}}};\"${{h:-:}}\" {} {} >/dev/null 2>&1||:;#{COMMAND_MARKER}",
+        shell_quote(provider),
+        shell_quote(event),
+    )
+}

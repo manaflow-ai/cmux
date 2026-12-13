@@ -284,7 +284,17 @@ impl LocalStore {
         };
         let mut line = Vec::new();
         let mut timing = Timing::default();
-        for (_, path) in segments {
+        let mut last_index = None;
+        for (index, path) in segments {
+            // A segment this pass does not read lies before this one (a cold segment, which a
+            // segment whose archive failed can leave between two hot ones): its inits are not
+            // the ones the pass last kept, so the next init here is kept whole. A reader finds a
+            // left-out section in the nearest earlier init that has it; comparing across the gap
+            // would point it at the cold segment's, which may differ.
+            if last_index.is_some_and(|last: u32| index != last + 1) {
+                timing.init = Default::default();
+            }
+            last_index = Some(index);
             let file = crate::config::private_state_file(&path)?;
             let len = file.metadata()?.len();
             let tmp = write.then(|| path.with_extension("ndjson.compact"));
@@ -547,6 +557,8 @@ struct Timing {
     /// The chat's own tool calls whose live records logged no end yet: a replayed end of one is
     /// kept, as the tap keeps it (`hub/tap.rs` `note_live_tool`, `restart_resume.rs`).
     unclosed_tools: std::collections::HashSet<String>,
+    /// The sections of the last `system/init` the pass kept (`claude_stdio::logged_init`).
+    init: crate::claude_stdio::LoggedInit,
 }
 
 impl Timing {
@@ -661,6 +673,29 @@ fn leave_out_unread<'a>(
         stats.dropped += 1;
         return Some(None);
     }
+    // Claude's `system/init`, logged whole at every turn before the tap left out the sections
+    // the last one had the same (`claude_stdio::logged_init`): each repeat goes as the tap leaves
+    // it out now. A line the tap or an earlier pass trimmed keeps its note and finds no repeat
+    // again, so the pass does not grow or shrink a log twice.
+    if kind == b"claude.system.init"
+        && let Ok(mut record) = serde_json::from_slice::<EventRecord>(line)
+    {
+        let noted = record.msg.pointer("/_acpmux/sameAsLastInit").cloned();
+        let sections = timing.init.leave_out_repeats("claude.system.init", &mut record.msg);
+        timing.init.note_logged(sections);
+        if let Some(Value::Array(repeats)) = record.msg.pointer_mut("/_acpmux/sameAsLastInit")
+            && Some(&Value::Array(repeats.clone())) != noted.as_ref()
+        {
+            if let Some(Value::Array(earlier)) = noted {
+                repeats.splice(0..0, earlier);
+            }
+            if let Ok(mut out) = serde_json::to_vec(&record) {
+                out.push(b'\n');
+                stats.trimmed += 1;
+                return Some(Some(Cow::Owned(out)));
+            }
+        }
+    }
     // Codex's answer to `thread/resume`: kept without the thread it holds, as the tap now logs
     // it (`codex_app_server::logged`).
     if line.len() > LONG
@@ -675,6 +710,23 @@ fn leave_out_unread<'a>(
         out.push(b'\n');
         stats.trimmed += 1;
         return Some(Some(Cow::Owned(out)));
+    }
+    // A prompt's bodies, logged before the tap left them out (`leave_out_prompt_bodies`): the
+    // transcript takes the prompt back from the harness's echo, so the copy here is unread.
+    if line.len() > crate::claude_stdio::PROMPT_BODY_KEPT_UNDER
+        && matches!(kind, b"session/prompt" | b"claude.stdin")
+        && record_dir(line) == Some(b"out")
+        && let Ok(mut record) = serde_json::from_slice::<EventRecord>(line)
+    {
+        let before = record.msg.clone();
+        crate::claude_stdio::leave_out_prompt_bodies(&record.kind, &mut record.msg);
+        if record.msg != before
+            && let Ok(mut out) = serde_json::to_vec(&record)
+        {
+            out.push(b'\n');
+            stats.trimmed += 1;
+            return Some(Some(Cow::Owned(out)));
+        }
     }
     None
 }

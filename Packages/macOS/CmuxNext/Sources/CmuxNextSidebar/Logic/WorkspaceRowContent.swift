@@ -228,7 +228,9 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     /// The chip a row may draw: what asks for the user (needs you, failed, lost, Red CI). A finished
     /// chat says nothing in words (Leo 2026-10-21, "WHO BROUGHT BACK THE DONE AND THE TIMERS"): its
     /// unread dot is the cue. Working and idle never reach a row (`SidebarLaneStatus.chip`).
-    static func rowChip(_ state: SidebarPriorityEntry.State?) -> SidebarPriorityEntry.State? {
+    /// `memo` (`SidebarLayoutOptions.rowChips`): the rule's answer per state name, asked of Rust once and kept, so a
+    /// layout of every row asks at most once per state (eight), not once per listed row; nil asks every time.
+    static func rowChip(_ state: SidebarPriorityEntry.State?, memo: RustReplyCache<String?, Bool>? = nil) -> SidebarPriorityEntry.State? {
         struct Request: Encodable { let op = "row_chip"; var state: String? }
         struct Answer: Decodable { var state: String? }
         let name: String? = switch state {
@@ -241,7 +243,10 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
         case .idle?: "idle"
         case nil: nil
         }
-        return RowContentFFI.call(Request(state: name), as: Answer.self)?.state == nil ? nil : state
+        guard let memo else { return RowContentFFI.call(Request(state: name), as: Answer.self)?.state == nil ? nil : state }
+        // A failed call is not kept (and draws no chip, as without the memo).
+        let shows = memo.reply(name) { RowContentFFI.call(Request(state: name), as: Answer.self).map { $0.state != nil } }
+        return shows == true ? state : nil
     }
 
     /// A time today, else a short date: a fixed label needs no timer.

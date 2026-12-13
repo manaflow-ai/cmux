@@ -6,6 +6,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-04: "i want radius of tabbar tabs to be configurable + radius of panes, both need
@@ -16,7 +17,7 @@ import Testing
 /// less the padding, the tab pills; one padding (`layout.cornerPadding`) is the real gap between a
 /// card's edge and its first pill, so the nested corner shares the card's center. Each case loads a
 /// cmux.json through the app's settings path and reads what the real strip draws.
-@MainActor @Suite(.serialized, .closesItsWindows) struct ConcentricCornerSettingTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct ConcentricCornerSettingTests {
     private func load(radius: Double?, padding: Double?, style: ChromeStyle?, density: Density = .compact) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }

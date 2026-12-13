@@ -4,8 +4,13 @@
 // the backend, `locked`), and the backends through the host's harness center
 // (`cmux.chief.backend.*`: acpmux's list, add, doctor). A bring-your-own key goes to the host in
 // the one add call and to the Keychain from there; the page keeps no copy.
+import { isDefaultChoice } from "../../agent-session/acpmux/defaultChoice";
+import { BUNDLED_MODEL_CATALOG, type EffortValue } from "../../agent-session/acpmux/modelCatalogData";
+import { isPickerHarness } from "../../agent-session/acpmux/routerKinds";
+import { parseHarnessIconSpec, rememberHarnessIcons } from "../../agent-session/shared/harnessIcons";
 import type { PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
+import { chiefBackendDisplayName, chiefShortModelName } from "./chiefNames";
 import { chief as chiefRecord } from "./daemonPeople";
 import type {
   HomeChief,
@@ -142,9 +147,36 @@ function actorId(actor: unknown): string {
   return "";
 }
 
+/** Internal / transport-variant harnesses that should never be offered as Chief backends. */
+const HIDDEN_CHIEF_BACKENDS = new Set(["chief", "cloud-v2", "cmux", "codex-acp", "codex-app-server", "opencode-v2"]);
+
+const EFFORT_ORDER: readonly EffortValue[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+function sortEfforts(efforts: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const unique = efforts.filter((effort) => {
+    if (!effort || seen.has(effort)) return false;
+    seen.add(effort);
+    return true;
+  });
+  return unique.sort((a, b) => {
+    const ai = EFFORT_ORDER.indexOf(a as EffortValue);
+    const bi = EFFORT_ORDER.indexOf(b as EffortValue);
+    if (ai !== -1 && bi !== -1) return ai - bi;
+    if (ai !== -1) return -1;
+    if (bi !== -1) return 1;
+    return a.localeCompare(b);
+  });
+}
+
+function catalogForHarness(id: string) {
+  const lower = id.toLowerCase();
+  return BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === lower || entry.families.includes(lower));
+}
+
 /** `cmux.chief.backend.list` (`{harnesses: _acpmux/harnesses, models: _acpmux/models}`) as the
- * picker's rows: every chat harness acpmux lists (its default first, then by id), with its probed
- * models and each model's efforts. Terminal harnesses never run a Chief. */
+ * picker's rows: real user-facing chat harnesses (its default first, then by name), enriched with
+ * bundled catalog display names, models, and per-model effort levels. */
 export function parseBackends(answer: unknown): HomeChiefBackend[] {
   const { map, listed } = listedHarnesses(answer);
   const fields = (answer ?? {}) as { harnesses?: unknown; models?: unknown };
@@ -154,21 +186,78 @@ export function parseBackends(answer: unknown): HomeChiefBackend[] {
     if (typeof entry.harness !== "string" || !Array.isArray(entry.models)) continue;
     models.set(entry.harness, (entry.models as unknown[]).map(model));
   }
+  const icons = Object.entries(map)
+    .map(([id, entry]) => ({ id, iconSpec: parseHarnessIconSpec(entry?.iconSpec) }))
+    .filter((entry) => entry.iconSpec !== undefined);
+  if (icons.length > 0) rememberHarnessIcons(icons);
   const ids = Object.keys(map).sort((a, b) =>
     a === listed.defaultHarness ? -1 : b === listed.defaultHarness ? 1 : a < b ? -1 : a > b ? 1 : 0,
   );
   return ids
-    .filter((id) => map[id]?.kind !== "terminal")
+    .filter((id) => {
+      const entry = map[id] ?? {};
+      // The model picker's rule (`isPickerHarness`), then what a Chief cannot run on: an internal
+      // or transport-variant id, a Chief harness under another id (the brain's `harness_gate`
+      // refuses it), and an unpickable profile. No Settings > Models filter: every harness the
+      // person has shows, as in the model picker (#79893).
+      if (!isPickerHarness(entry)) return false;
+      if (HIDDEN_CHIEF_BACKENDS.has(id.toLowerCase())) return false;
+      if (entry.family === "chief") return false;
+      if (entry.pickable === false) return false;
+      return true;
+    })
     .map((id) => {
       const entry = map[id] ?? {};
+      const catalog = catalogForHarness(id);
+      const catalogModels = (catalog?.models ?? []).filter(
+        (entryModel) => entryModel.status !== "deprecated" && entryModel.status !== "disabled",
+      );
+      const catalogById = new Map(catalogModels.map((entryModel) => [entryModel.id, entryModel]));
+      const name = chiefBackendDisplayName(id, typeof entry.displayName === "string" ? entry.displayName : undefined);
+      const enrichModel = (m: HomeChiefBackend["models"][number]): HomeChiefBackend["models"][number] => {
+        const ref = catalogById.get(m.id) ?? catalogById.get(m.id.split("/").pop() ?? "");
+        const efforts = sortEfforts(m.efforts.length > 0 ? m.efforts : (ref?.efforts ?? []));
+        const defaultEffort =
+          m.defaultEffort ??
+          (ref?.defaultEffort && efforts.includes(ref.defaultEffort) ? ref.defaultEffort : undefined);
+        const label =
+          ref?.shortName ||
+          (m.name && m.name !== m.id
+            ? chiefShortModelName(m.name, name)
+            : chiefShortModelName(ref?.name ?? m.id, name));
+        return {
+          id: m.id,
+          name: label,
+          efforts,
+          ...(defaultEffort ? { defaultEffort } : {}),
+        };
+      };
       // A profile's declared models: acpmux sends each as its id (a string) or as `{id, name}`.
-      const own = Array.isArray(entry.models) ? (entry.models as unknown[]).map(model).filter((m) => m.id) : [];
-      const name = typeof entry.displayName === "string" && entry.displayName ? entry.displayName : id;
+      // Drop acpmux's placeholder "Default (Claude Code's choice)" row so only real models list.
+      const own = Array.isArray(entry.models)
+        ? (entry.models as unknown[]).map(model).filter((m) => m.id && !isDefaultChoice(m))
+        : [];
+      const probedModels = (models.get(id) ?? []).filter((m) => m.id && !isDefaultChoice(m));
+      const rawModels = own.length > 0 ? own : probedModels;
+      const resolvedModels =
+        rawModels.length > 0
+          ? rawModels.map(enrichModel)
+          : catalogModels.map((entryModel) => ({
+              id: entryModel.id,
+              name: entryModel.shortName || chiefShortModelName(entryModel.name, name),
+              efforts: sortEfforts(entryModel.efforts ?? []),
+              ...(entryModel.defaultEffort ? { defaultEffort: entryModel.defaultEffort } : {}),
+            }));
       const unavailable = typeof entry.unavailable === "string" && entry.unavailable ? entry.unavailable : undefined;
+      const defaultModel =
+        (catalog?.defaultModel && resolvedModels.some((m) => m.id === catalog.defaultModel)
+          ? catalog.defaultModel
+          : undefined) ?? resolvedModels[0]?.id;
       return {
         id,
         name,
-        models: own.length > 0 ? own : (models.get(id) ?? []),
+        models: resolvedModels,
+        ...(defaultModel ? { defaultModel } : {}),
         ...(unavailable ? { unavailable } : {}),
       };
     });
@@ -191,7 +280,18 @@ function model(entry: unknown): HomeChiefBackend["models"][number] {
   const raw = (typeof entry === "string" ? { id: entry } : (entry ?? {})) as Record<string, unknown>;
   const id = String(raw.id ?? raw.modelId ?? "");
   const efforts = Array.isArray(raw.efforts) ? raw.efforts.filter((e): e is string => typeof e === "string") : [];
-  return { id, name: typeof raw.name === "string" && raw.name ? raw.name : id, efforts };
+  const defaultEffort =
+    typeof raw.defaultEffort === "string"
+      ? raw.defaultEffort
+      : typeof raw.default_effort === "string"
+        ? raw.default_effort
+        : undefined;
+  return {
+    id,
+    name: typeof raw.name === "string" && raw.name ? raw.name : id,
+    efforts,
+    ...(defaultEffort ? { defaultEffort } : {}),
+  };
 }
 
 function parseDoctor(answer: unknown): HomeChiefDoctor {

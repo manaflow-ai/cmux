@@ -854,7 +854,12 @@ export function drawPaneComposer({
             )}
             {!harnessCard && (
               <HarnessHealthNotice
-                health={targetSignInHealth ?? harnessHealth}
+                // Keep CLI update offers in HarnessHealthNotice while sign-in prompts live in the fused composer top strip.
+                health={
+                  (targetSignInHealth ?? harnessHealth)
+                    ? { ...(targetSignInHealth ?? harnessHealth)!, auth: undefined, login: undefined }
+                    : undefined
+                }
                 harness={healthHarness}
                 name={catalog.find((entry) => entry.id === healthHarness)?.name ?? healthHarness ?? ""}
                 {...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {})}
@@ -967,7 +972,8 @@ export function drawPaneComposer({
               is what it needs (Settings > Cloud) and Dismiss. */}
             <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
               <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
-                <span role="alert">{cloudV2TurnNotice?.message}</span>{" "}
+                {/* A plan limit says what was hit in its own words (CloudLimitActions), never the server's sentence. */}
+                {!cloudV2TurnNotice?.limit && <span role="alert">{cloudV2TurnNotice?.message}</span>}{" "}
                 {cloudV2TurnNotice?.setUp && (
                   <a className="acpmux-folder-choice-button" data-action="set-up-cloud" href={settingsLink("cloud")}>
                     {t("cloudSetup.title")}
@@ -985,14 +991,10 @@ export function drawPaneComposer({
                     {t("cloudIncluded.review")}
                   </Button>
                 )}{" "}
-                {/* A plan limit: the share used, then Upgrade, Buy credits, the data-tier switch, own login (the
-                  start card's own row), with its Not now as the dismiss. */}
+                {/* A plan limit: one line here, and its dialog with the ways to pay past it (Upgrade, Buy usage
+                  credits). */}
                 {cloudV2TurnNotice?.limit ? (
-                  <CloudLimitActions
-                    limit={cloudV2TurnNotice.limit}
-                    runHereLabel=""
-                    onDismiss={dismissCloudV2TurnNotice}
-                  />
+                  <CloudLimitActions limit={cloudV2TurnNotice.limit} onDismiss={dismissCloudV2TurnNotice} />
                 ) : (
                   <Button
                     bare
@@ -1564,13 +1566,14 @@ export function drawPaneComposer({
                 // While the pane reconnects, the start and prompt wait for the link: the prompt is already
                 // drawn (startingSends.ts) and nothing is refused for the link (offlineSends.ts).
                 await untilLinked();
-                // Replying to a View Only chat takes it over first (`takeOver`); while the app running it
-                // still does, the pane asks how and the composer keeps the message. A Claude or Codex desktop
+                // Replying to a watched chat takes it over first (`takeOver`); while the app running it still
+                // does, acpmux holds the take over until it lets go (`waitWhileLive`, `hub/take_over_wait.rs`)
+                // and the composer keeps the message meanwhile, asking nothing. A Claude or Codex desktop
                 // session acpmux delivers into takes the reply where it runs (`bridgedWatch`).
                 if (
                   snapshot.summary?.watching &&
                   !snapshot.summary.bridged &&
-                  !(await directClient.current?.takeOver())
+                  !(await directClient.current?.takeOver(undefined, { waitWhileLive: true }))
                 ) {
                   throw new Error("watch.notTakenOver");
                 }
@@ -1624,7 +1627,11 @@ export function drawPaneComposer({
                 const sentTo = snapshot.sessionId;
                 const stillShown = () => directClient.current === sender && sessionIdRef.current === sentTo;
                 return deliver().catch(async (error: unknown) => {
-                  if (bridgeGone(error) && stillShown() && (await sender?.takeOver())) {
+                  if (
+                    bridgeGone(error) &&
+                    stillShown() &&
+                    (await sender?.takeOver(undefined, { waitWhileLive: true }))
+                  ) {
                     throw new Error("watch.notTakenOver");
                   }
                   throw error;
@@ -1685,6 +1692,10 @@ export function drawPaneComposer({
                 ? Promise.resolve(startingSends.remove(promptId))
                 : removeQueued(promptId);
             }}
+            readLocalQueueDraft={(promptId) =>
+              trustHeld.get(promptId) ?? startingSends.rows.find((row) => row.id === promptId)
+            }
+            onQueueRestoreUnavailable={(message) => directClient.current?.notice(message)}
             onQueueCancelEdit={async (promptId, text, attachments) => {
               const own = trustHeld.get(promptId);
               if (own) {
@@ -1692,9 +1703,14 @@ export function drawPaneComposer({
                 restoreComposerDraft(composerHandle, heldBack, own.text, own.attachments);
                 return true;
               }
-              const removed = startingSends.owns(promptId)
-                ? startingSends.remove(promptId)
-                : await removeQueued(promptId);
+              if (startingSends.owns(promptId)) {
+                const row = startingSends.rows.find((each) => each.id === promptId);
+                const removed = startingSends.remove(promptId);
+                if (removed)
+                  restoreComposerDraft(composerHandle, heldBack, row?.text ?? text, row?.attachments ?? attachments);
+                return removed;
+              }
+              const removed = await removeQueued(promptId);
               if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
               return removed;
             }}

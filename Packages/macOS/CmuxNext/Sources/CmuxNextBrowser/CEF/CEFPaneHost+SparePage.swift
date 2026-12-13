@@ -121,6 +121,10 @@ extension CEFPaneHost {
     /// could not move (it closes; the caller makes the tab's browser with `tab_add`).
     func joinSparePage(_ tab: CEFTab, anchor: Int32, activates: Bool) -> Int32? {
         guard let shim = runtime.shim, let page = runtime.spareWindow.takePage(for: tab, in: self) else { return nil }
+        // A move can expose the spare browser immediately. Configure its first
+        // frame for this pane before changing windows, so the old spare frame
+        // can never appear as a white or stale opaque placeholder.
+        tab.applyPageBackground(to: page.browser)
         if page.host !== self {
             let move = { shim.tabMoveToWindow(page.browser, anchor, -1) }
             #if DEBUG || CMUX_BENCH_HOOKS
@@ -143,7 +147,7 @@ extension CEFPaneHost {
         }
         runtime.register(tab, browser: page.browser)
         runtime.spareWindow.pageJoined(runtime: runtime)
-        if !url.isEmpty { shim.loadURL(page.browser, url) }
+        if page.ahead != nil { tab.replayEarlyEvents() }; if !url.isEmpty, url != page.ahead { shim.loadURL(page.browser, url) } // not again when the page began it before the tab took it (`CEFSpareWindow.loadAhead`): the tab replays that load's events
         return page.browser
     }
 }

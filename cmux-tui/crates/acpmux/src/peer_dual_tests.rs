@@ -215,8 +215,13 @@ async fn a_path_in_doubt_sends_on_both_and_each_event_reaches_the_hub_once() {
 
 /// Dual send starts the moment the link's path falls in doubt, not at the probe's next
 /// `DOUBT_CHECK` tick: a failover's first fresh frame waited up to that whole tick (500 ms).
-#[tokio::test]
+///
+/// In ticked time with the wall clock following it (`store::test_clock`): measured in real time,
+/// a loaded host's slow rig setup counted as lateness (284 ms in a full-suite run, 2026-12-13),
+/// while here a start at the next check reads 250 ms and a start at the doubt 0, every run.
+#[tokio::test(start_paused = true)]
 async fn dual_send_starts_when_the_doubt_does_not_at_the_next_check() {
+    crate::store::test_clock::follow_tokio();
     let ahead = 250;
     let age = crate::peer_paths::DOUBT_AFTER.as_millis() as u64 - ahead;
     let rig = rig_doubting_in(true, age).await;
@@ -228,6 +233,7 @@ async fn dual_send_starts_when_the_doubt_does_not_at_the_next_check() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let late = crate::store::now_ms().saturating_sub(doubt_at);
+    crate::store::test_clock::reset();
     assert!(late < 100, "dual send started {late} ms after the doubt (a check tick is 500 ms)");
 }
 

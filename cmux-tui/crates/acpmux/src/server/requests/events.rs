@@ -4,6 +4,22 @@
 use super::*;
 use crate::hub::page_replies;
 
+pub(super) async fn dispatch(
+    hub: &Arc<Hub>,
+    method: &str,
+    params: &Value,
+    caller: Option<&str>,
+) -> Result<Value, RpcError> {
+    // Wait without occupying a blocking thread. Queued reads of the same page can use
+    // the cached reply while the log stays unchanged.
+    let _read = if method == method::MUX_EVENTS {
+        hub.page_replies.read_slot(&page_replies::key(params)).await
+    } else {
+        None
+    };
+    crate::qos::off_worker(|| handle(hub, method, params, caller))
+}
+
 pub(super) fn handle(
     hub: &Arc<Hub>,
     m: &str,
@@ -107,15 +123,16 @@ pub(super) fn handle(
     }
     // The same ask of an unchanged log is answered as it was (`hub/page_replies.rs`): an app
     // asks for a chat's newest page again and again while nothing is appended.
-    let kept = (!since_seen
-        && caller.is_none()
-        && max_bytes.is_some_and(|b| b <= page_replies::MAX_PAGE_BYTES))
-    .then(|| hub.page_log_stamp(&s.id))
-    .flatten()
-    .map(|stamp| (page_replies::key(params), stamp));
+    let kept = (!since_seen && max_bytes.is_some_and(|b| b <= page_replies::MAX_PAGE_BYTES))
+        .then(|| hub.page_log_stamp(&s.id))
+        .flatten()
+        .map(|stamp| (page_replies::key(params), stamp));
     if let Some((key, stamp)) = &kept
         && let Some(reply) = hub.page_replies.get(&s.id, key, last, *stamp)
     {
+        if !prompt_index {
+            hub.lane_report_event_page_read(caller, &s.id, &reply);
+        }
         return Ok(reply);
     }
     // The prompt index (`Hub::prompt_index`): the newest prompts before `beforeSeq`, cut short,

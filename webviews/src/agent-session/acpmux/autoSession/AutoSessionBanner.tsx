@@ -4,6 +4,7 @@ import { Spinner } from "../conversation/icons";
 import { useT } from "../i18n";
 import { autoLine, type AutoLine, type AutoSession } from "./autoSession";
 import type { LeftoverAction, LeftoverShown } from "./leftover";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 /// How many of the kept files Show lists before "+N more": the notice sits above the transcript and
 /// must not push it off the pane.
@@ -92,7 +93,8 @@ function AutoStateLine({
                     : "auto.blocked.offline",
               )}
             </span>
-            {line.blocked === "no_machine" && (
+            {/* No New Cloud Machine while cmux Cloud is off by release flag. */}
+            {line.blocked === "no_machine" && releaseFlagOn("cloudRelease") && (
               <button type="button" className="acpmux-folder-choice-button" onClick={onSetUpCloud}>
                 {t("composer.newCloudMachine")}
               </button>

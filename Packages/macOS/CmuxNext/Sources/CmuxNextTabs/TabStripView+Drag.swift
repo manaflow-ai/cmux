@@ -42,7 +42,6 @@ extension TabStripView {
             grabY: local.y,
             lastMoveX: contentX
         )
-        drag?.haptics.update(TabDragSlot(index: index, group: displayed[index].groupID)) // the lift's slot: quiet
         self.press = nil
         setHovered(nil)
         hoverCards.dismiss(.action)
@@ -95,7 +94,6 @@ extension TabStripView {
         if moved { drag.lastMoveX = contentX }
         drag.currentIndex = index
         drag.targetGroup = group
-        drag.haptics.update(TabDragSlot(index: index, group: group))
         self.drag = drag
         if moved {
             relayout(animated: !reduceMotion)
@@ -183,8 +181,9 @@ extension TabStripView {
             } else {
                 model.send(.removeFromGroup(drag.id, index: drag.currentIndex))
             }
+        } else {
+            relayout(animated: !reduceMotion)
         }
-        relayout(animated: !reduceMotion)
     }
 
     /// Escape during an in-strip drag springs the tab back to where it started.

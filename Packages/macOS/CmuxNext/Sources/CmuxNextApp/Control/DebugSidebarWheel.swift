@@ -2,12 +2,12 @@
 import AppKit
 import CmuxNextSettings
 
-/// `debug.sidebar_wheel`: scroll events at a point over a main window,
-/// dispatched the way the window server hands them to the app (the window's
-/// `sendEvent`, then its hit test and `scrollWheel`), so a proof can page the
-/// sidebar's spaces with a mouse wheel or a trackpad gesture without
-/// fronting the app or moving the pointer. Events posted to a background
-/// app from outside never reach it.
+/// `debug.sidebar_wheel`: scroll events at a point over a main window, each sent where the app gets a real one
+/// before the reply (the application's `sendEvent`: the input dispatch context and every local event monitor, then
+/// the window's `sendEvent`, its hit test and `scrollWheel`), so a proof can page the sidebar's spaces with a wheel
+/// or a trackpad gesture without fronting the app or moving the pointer, and a bench's scroll does the work a
+/// person's does. The reply's `routes` says how they went in: `app`, or `hit` for an event with no address (the
+/// view under the point got it, inside the dispatch context). Events posted from outside never reach a background app.
 ///
 /// Params: `x`, `y` (content view points from the top left), `dy`, `dx` (lines for
 /// a wheel, points per event for a trackpad), `count` (events, default 1),
@@ -49,13 +49,10 @@ import CmuxNextSettings
                 event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
             }
             guard let nsEvent = NSEvent(cgEvent: event) else { continue }
-            // The window's own dispatch when the event names it; otherwise the
-            // view under the point, as that dispatch would pick.
-            if nsEvent.window === window {
-                window.sendEvent(nsEvent)
-                routes.insert("window")
+            if DebugNativeInput.sendScroll(nsEvent, to: window, services: services) != nil {
+                routes.insert("app")
             } else if let hit {
-                hit.scrollWheel(with: nsEvent)
+                DebugNativeInput.dispatching(nsEvent, services: services) { hit.scrollWheel(with: nsEvent) }
                 routes.insert("hit")
             } else { continue }
             sent += 1

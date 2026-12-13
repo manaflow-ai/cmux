@@ -21,7 +21,7 @@ use cmux_remote::link::FrameLink;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::cli::consent_grant::{self, MAX_REQUEST_BYTES, OwnGrantor, Target};
+use crate::consent_grant::{self, MAX_REQUEST_BYTES, OwnGrantor, Target};
 use crate::hub::Hub;
 use crate::hub_carrier::{CircuitService, HubCarrier, ServiceRefusal};
 
@@ -65,7 +65,7 @@ impl ConsentGate for ConfiguredConsentGate {
     async fn admit(&self, from: &str) -> Result<String, ServiceRefusal> {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
-        hub.mesh_book_machine_fresh(from).await.ok_or_else(|| {
+        hub.mesh_book_machine_settled(from).await.ok_or_else(|| {
             ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account yet; \
@@ -86,9 +86,9 @@ impl ConsentGate for ConfiguredConsentGate {
             let (authority, mut target) = match fixed {
                 Some((root, target)) => {
                     let legacy = root.join("daemon-home");
-                    (crate::cli::machine_consent::Authority::at(root, legacy), target)
+                    (crate::machine_consent::Authority::at(root, legacy), target)
                 }
-                None => match crate::cli::cloud_join::authority() {
+                None => match crate::cloud_join::authority() {
                     Ok(authority) => (authority, daemon_target(None, own)),
                     Err(_) => {
                         return json!({"ok": false, "reason": consent_grant::STORE,
@@ -115,12 +115,10 @@ pub fn own_grantor(hub: &Hub) -> Option<OwnGrantor> {
 /// This machine as its joined record names it: the account, the machine id, its name, its node
 /// key (`node_key`, the carrier's) and its own app key. Blocking: it reads the record.
 fn daemon_target(node_key: Option<String>, own: Option<OwnGrantor>) -> Target {
-    let record = crate::cli::cloud_join::machine_credential()
-        .ok()
-        .flatten()
-        .filter(|record| !record.revoked);
+    let record =
+        crate::cloud_join::machine_credential().ok().flatten().filter(|record| !record.revoked);
     Target {
-        account: crate::cli::cloud_join::machine_user_id(),
+        account: crate::cloud_join::machine_user_id(),
         machine_id: record.as_ref().map(|record| record.machine_id.clone()),
         node_key,
         name: record.map(|record| record.name),
@@ -138,10 +136,10 @@ async fn this_target(hub: &Hub) -> Target {
 /// Runs `work` on the account's consent authority off the async thread; None when it is
 /// unavailable.
 async fn with_authority<T: Send + 'static>(
-    work: impl FnOnce(&crate::cli::machine_consent::Authority) -> T + Send + 'static,
+    work: impl FnOnce(&crate::machine_consent::Authority) -> T + Send + 'static,
 ) -> Option<T> {
     tokio::task::spawn_blocking(move || {
-        crate::cli::cloud_join::authority().ok().map(|authority| work(&authority))
+        crate::cloud_join::authority().ok().map(|authority| work(&authority))
     })
     .await
     .ok()

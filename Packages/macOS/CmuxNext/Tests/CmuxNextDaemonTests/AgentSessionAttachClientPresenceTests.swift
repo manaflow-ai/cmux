@@ -146,6 +146,15 @@ nonisolated final class PresenceDaemon: @unchecked Sendable {  // the fd is writ
         recorded.withLock { $0 }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 
+    func waitForFrame(_ command: String, timeout: Duration = .seconds(5)) async -> [String: Any]? {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            if let frame = frames.first(where: { $0["cmd"] as? String == command }) { return frame }
+            guard ContinuousClock.now < deadline else { return nil }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     private let answers: [String: [String: any Sendable]]
 
     init(capabilities: [String], answers: [String: [String: any Sendable]] = [:]) throws {

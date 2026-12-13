@@ -27,19 +27,20 @@ swipe, edge or content back swipe, long press, pinch, interactive keyboard dismi
 bar and card swipes. Only the pairs where two recognizers can both take a touch are cells; the rest have one owner.
 
 Status: OK (right today), FIXED (wrong before, fixed; the PR or the rule named), OPEN (wrong, its PR or issue named).
-Test: the UI or unit suite that guards it. The `GestureConflictUITests` methods named in rows 1-4 are not on this tree
-(2026-12-05: a rollback removed them with `ComposerTextDragClaim` and `NavigationPopExclusion.startsOnOwnDrag`); those
-rows' statuses are unverified until they come back.
+Test: the UI or unit suite that guards it. #73277 (the 2026-11-22 rollback) removed `GestureConflictUITests` with
+`ComposerTextDragClaim` and `NavigationPopExclusion.startsOnOwnDrag`; the suite is back (2026-12-07, run on an
+iPhone 17 Pro simulator, Xcode 27.2). Rows 1, 2 and 3b fail on this tree, so they are OPEN, and their cells expect
+that failure strictly (`expectRolledBackDragClaim`): bringing the drag claim back turns them red until that call goes.
 
 | # | Surface | Region x gesture | Should | Status | Test or PR |
 |---|---|---|---|---|---|
-| 1 | Agent chat (pushed) | long draft x drag down | draft scrolls, keyboard stays | FIXED | `testChat_ComposerLongDraft_DragDown_ScrollsText` |
-| 2 | Agent chat (tab) | long draft x drag down | draft scrolls, keyboard stays | FIXED | `testWorkspaceChat_ComposerLongDraft_DragDown_ScrollsText` |
+| 1 | Agent chat (pushed) | long draft x drag down | draft scrolls, keyboard stays | OPEN (#73277 rolled back `ComposerTextDragClaim`: the drag lowers the keyboard) | `testChat_ComposerLongDraft_DragDown_ScrollsText` |
+| 2 | Agent chat (tab) | long draft x drag down | draft scrolls, keyboard stays | OPEN (#73277, as row 1) | `testWorkspaceChat_ComposerLongDraft_DragDown_ScrollsText` |
 | 3 | Agent chat | short draft x swipe down | keyboard goes down | OK | `testChat_ComposerShortDraft_SwipeDown_LowersKeyboard` |
-| 3b | Agent chat | long draft at its top x swipe down | keyboard goes down | OK | `testChat_ComposerLongDraftAtTop_SwipeDown_LowersKeyboard` |
+| 3b | Agent chat | long draft at its top x swipe down | keyboard goes down | OPEN (#73277: the first drag, which should scroll the draft, already lowers the keyboard) | `testChat_ComposerLongDraftAtTop_SwipeDown_LowersKeyboard` |
 | 4 | Terminal | long draft x drag down | draft scrolls | OK | `testTerminal_ComposerLongDraft_DragDown_ScrollsText` |
-| 5 | Terminal | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule: the back swipe never starts mid-screen) | `EdgeBackSwipe` kit tests; no UI drag on the composer text yet |
-| 6 | Agent chat (tab) | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule) | `EdgeBackSwipe` kit tests; no UI drag on the composer text yet |
+| 5 | Terminal | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule: the back swipe never starts mid-screen) | `EdgeBackSwipe` kit tests; `testTerminal_ComposerEditing_SwipeRight_StaysInWorkspace` |
+| 6 | Agent chat (tab) | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule) | `EdgeBackSwipe` kit tests; `testWorkspaceChat_ComposerEditing_SwipeRight_StaysInWorkspace` |
 | 7 | Terminal | wide output x horizontal pan | output pans, no back | FIXED (left-edge rule; in the strip the scroll waits for the back swipe) | `WorkspaceEdgeBackSwipeTests`; UI: row 8's suite |
 | 8 | Terminal | wide TUI x horizontal pan | TUI pans, no back | FIXED (left-edge rule) | `WorkspaceEdgeBackSwipeUITests.testWideTUI` |
 | 9 | Browser (native) | page x horizontal swipe | mid-screen: the page's; from the edge: page history, then the workspace | PARTIAL (left-edge rule: mid-screen is the page's and the edge is the page's own swipe; WebKit's swipe does not complete the history step yet, "Left edge") | `WorkspaceEdgeBackSwipeUITests.testWebPageWithHistory`, `testWebPage` |
@@ -90,8 +91,9 @@ rows' statuses are unverified until they come back.
 | 54 | Shell tabs | content x tab switch | tab bar only | OK | |
 | 55 | Workspace | leading edge x back | back, from every tab kind; a cancelled swipe keeps keyboard, dock and scroll | FIXED (left-edge rule) | `WorkspaceEdgeBackSwipeUITests` (every kind, light and dark) |
 | 56 | Workspace | page x sideways swipe | the tab beside it, unless something inside the page takes the drag (key row, a scroller that can still scroll, text, a wide TUI, a web page or simulator); the edge stays the back swipe's | NEW (page-swipe rule) | `ContentPagingUITests`, `ContentPagingTests`, `WorkspaceContentPagingTests` |
+| 57 | Chief (tab root) | team drawer swipe x reply swipe, send times, message box | from the edge strip (over a message too) or empty space: Teams; on a message: reply; leftward: send times; on the message box: the text's | FIXED ("Team drawer") | `ChiefTeamsSwipeUITests`, `TeamDrawerSwipeTests` |
 
-Totals: 57 cells. Rows 5-8, 12, 15, 16 and 55 are fixed by the left-edge rule (2026-12-05) and 9 in part (WebKit's
+Totals: 58 cells. Rows 5-8, 12, 15, 16 and 55 are fixed by the left-edge rule (2026-12-05) and 9 in part (WebKit's
 history step stays open); 10 is OK (modal); 11, 13, 14 and the rows of clusters B and C stay open.
 
 ## Left edge
@@ -175,6 +177,25 @@ when the swipe lands on another tab, as every tab switch lowers it (`TabSwitchKe
 swipe left and right moves one tab (`accessibilityScrollAction`) and says the tab's name and place. Reduce Motion: the
 settle is a short ease, no spring. Settings > Developer > Switches > Swipe Between Tabs (`tabs.contentPaging`, on)
 turns it off.
+
+## Team drawer
+
+Aziz, 2026-12-07: "swiping teams sidebar doesnt work when chief tab is focused". The drawer opens by a rightward swipe
+at every tab root. Chief's root is a conversation whose own rightward drag (on a message) replies, so the two share
+the swipe (`TeamDrawerSwipe` in CmuxMobileDesign, applied by `SidebarContainer`; the content names its drags through
+`TeamDrawerSwipeSharing`):
+
+1. From the leading 20 pt strip (`EdgeBackSwipe.stripWidth`, judged where the finger went down) the drawer goes
+   first: the content's drags wait for its pan to fail, so an edge swipe opens Teams even over a message.
+2. Anywhere else the content goes first: the drawer's pan waits for the reply swipe to fail. On a message it begins
+   and replies; on empty space (beside a message, an empty conversation) it fails at once and Teams opens. Its angle
+   rule is ChatKit's (18 degrees), so a slanted drag on a message is the drawer's.
+3. A drag that starts on a text field or an editing text view (the message box) is the text's.
+4. The transcript's scroll pan, which shows the send times on a leftward drag, runs beside the drawer's pan as every
+   list's does; the drawer opens only on a rightward drag, so leftward drags keep the send times.
+5. A conversation pushed over the root shares nothing: its edge swipe is the back swipe (row 27).
+
+Opening Teams, by the swipe or the button, lowers the card's keyboard: it would cover the bottom of the team list.
 
 ## Open clusters
 

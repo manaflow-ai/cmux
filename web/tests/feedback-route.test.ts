@@ -6,7 +6,7 @@ import {
   installVercelFirewallMock,
 } from "./vercel-firewall-mock";
 
-const sendEmail = mock(async () => ({ data: { id: "email-1" }, error: null }));
+const sendEmail = mock(async (_email: unknown) => ({ data: { id: "email-1" }, error: null }));
 
 installVercelFirewallMock();
 
@@ -116,7 +116,11 @@ describe("feedback route", () => {
     form.set("message", "Filename safety check.");
     form.append("attachments", new File([new Uint8Array([1, 2, 3])], "../../\u202eevil.html", { type: "video/mp4" }));
 
-    const res = await POST(new Request("https://cmux.test/api/feedback", { method: "POST", body: form }));
+    // Bun's multipart parser types a part by its filename (.html reads back text/html) where Node's keeps
+    // the part's Content-Type, so the route gets the form as sent: the test is about the route, not Bun.
+    const request = new Request("https://cmux.test/api/feedback", { method: "POST", body: form });
+    Object.defineProperty(request, "formData", { value: async () => form });
+    const res = await POST(request);
 
     expect(res.status).toBe(200);
     expect(sendEmail).toHaveBeenCalled();

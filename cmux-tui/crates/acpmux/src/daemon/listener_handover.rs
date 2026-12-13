@@ -92,7 +92,7 @@ pub(crate) struct Received {
     pub egress: Option<std::net::TcpListener>,
     pub mcp_gateway: Option<std::net::TcpListener>,
     /// The side socket, on which the old daemon sends its plain connections before it ends.
-    pub conns: Option<UnixStream>,
+    pub conns: Option<std::sync::mpsc::Receiver<HandedConn>>,
 }
 
 /// Keep copies of the listeners this daemon serves, to hand to a successor.
@@ -123,7 +123,7 @@ pub(crate) fn offer_egress(egress: BorrowedFd<'_>) {
 }
 
 /// Bind a web listener again in place of the dead one at `bound` (`server/ws_listener_health.rs`),
-/// as one step under the offer's lock, so a take-over (`hand`, `offered_tcp`) never finds the copy
+/// as one step under the offer's lock, so a take-over (`hand`, `offered_for_keeper`) never finds the copy
 /// gone and the address not yet bound again. The copies kept of the dead listener (this offer and
 /// a restart exec's, `handoff.rs`) are closed first, so the kernel socket is closed and its address
 /// free; `bind` runs; the new listener is kept in their place when there were copies (now, or at
@@ -172,9 +172,19 @@ pub(crate) fn handed_to_live() -> bool {
 
 /// A keeper (`daemon/listener_keeper.rs`) holds copies of the listeners for the next daemon.
 static KEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The keeper holds the unix listener too: the socket file is the next daemon's.
+static KEPT_UNIX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub(crate) fn mark_kept() {
+/// A keeper holds this daemon's listeners; `unix`: the unix listener among them.
+pub(crate) fn mark_kept(unix: bool) {
     KEPT.store(true, Ordering::SeqCst);
+    KEPT_UNIX.store(unix, Ordering::SeqCst);
+}
+
+/// Whether a keeper holds this daemon's unix listener for the next daemon: this one stops
+/// accepting and leaves the socket file, whose queue the keeper keeps open.
+pub(crate) fn unix_kept() -> bool {
+    KEPT_UNIX.load(Ordering::SeqCst)
 }
 
 /// Whether another process holds this daemon's listening sockets for the next daemon: a live
@@ -185,10 +195,7 @@ pub(crate) fn listeners_live_on() -> bool {
 }
 
 fn alive(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else { return false };
-    // SAFETY: signal 0 only checks that the pid exists.
-    let signalled = unsafe { libc::kill(pid, 0) == 0 };
-    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 /// The old daemon's side: send copies of its listeners to the side socket at `path`, which must
@@ -243,11 +250,15 @@ pub(crate) fn hand(
     Ok(sent)
 }
 
-/// Copies of this daemon's TCP listeners (the web listener, the egress proxy's), with the kind
-/// each goes by: what a listener keeper holds across a restart (`daemon/listener_keeper.rs`).
-pub(crate) fn offered_tcp() -> Vec<(&'static [u8; 4], OwnedFd)> {
+/// Copies of this daemon's listeners (the unix listener, the web listener, the egress proxy's),
+/// with the kind each goes by: what a listener keeper holds across a restart
+/// (`daemon/listener_keeper.rs`).
+pub(crate) fn offered_for_keeper() -> Vec<(&'static [u8; 4], OwnedFd)> {
     let mut held = Vec::new();
     let offered = OFFERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(unix) = offered.as_ref().and_then(|(unix, _)| unix.try_clone().ok()) {
+        held.push((UNIX, unix));
+    }
     if let Some(ws) = offered.as_ref().and_then(|(_, ws)| ws.as_ref()?.try_clone().ok()) {
         held.push((WS, ws));
     }
@@ -332,17 +343,18 @@ pub(crate) async fn hand_connections(parked: crate::server::conn_handover::Parke
     handed
 }
 
-/// The new daemon's side, once it serves: read the connections the old daemon sends on `side`
-/// until it closes it, and give each to `serve`. A thread of its own, so a daemon that stops
-/// meanwhile never waits for it.
-pub(crate) fn receive_connections(
-    side: UnixStream,
-    serve: impl Fn(tokio::net::UnixStream, Option<serde_json::Value>) + Send + 'static,
-) {
-    let runtime = tokio::runtime::Handle::current();
-    let _ = std::thread::Builder::new().name("conn-handover".into()).spawn(move || {
+/// A connection the previous daemon handed over, with the state its initialized client had.
+pub(crate) type HandedConn = (OwnedFd, Option<serde_json::Value>);
+
+/// The new daemon's side, from the moment the side socket is accepted: read the connections the
+/// old daemon sends on `side` until it closes it, and queue each for [`receive_connections`].
+/// The descriptors are in this process before the old daemon exits, so its exit cannot end them
+/// (a socket in flight read end of file on macOS once its sender was gone), and the new daemon's
+/// start serves them as soon as it is ready instead of reading them then.
+fn queue_connections(side: UnixStream) -> std::sync::mpsc::Receiver<HandedConn> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new().name("conn-queue".into()).spawn(move || {
         let _ = side.set_read_timeout(Some(CONNS_WITHIN));
-        let mut served = 0usize;
         while let Ok((kind, Some(fd))) = cmux_unix_socket::descriptor::receive(&side, 4) {
             let state = if kind.as_slice() == CONN_STATE {
                 match read_state(&side) {
@@ -356,6 +368,24 @@ pub(crate) fn receive_connections(
             } else {
                 continue;
             };
+            if tx.send((fd, state)).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// The new daemon's side, once it serves: give each queued connection to `serve`. A thread of its
+/// own, so a daemon that stops meanwhile never waits for it.
+pub(crate) fn receive_connections(
+    queued: std::sync::mpsc::Receiver<HandedConn>,
+    serve: impl Fn(tokio::net::UnixStream, Option<serde_json::Value>) + Send + 'static,
+) {
+    let runtime = tokio::runtime::Handle::current();
+    let _ = std::thread::Builder::new().name("conn-handover".into()).spawn(move || {
+        let mut served = 0usize;
+        while let Ok((fd, state)) = queued.recv() {
             let stream = UnixStream::from(fd);
             if stream.set_nonblocking(true).is_err() {
                 continue;
@@ -512,7 +542,7 @@ impl Side {
             let fd = fd.ok_or_else(|| io::Error::other("a handover message without a listener"))?;
             add_received(&mut received, &kind, fd);
         }
-        received.conns = Some(stream);
+        received.conns = Some(queue_connections(stream));
         Ok(received)
     }
 }

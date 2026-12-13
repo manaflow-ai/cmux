@@ -68,8 +68,8 @@ pub async fn run(protocol: &str, principal_fd: i32) -> Result<()> {
     let op = operation(input.clone())?;
     let token = required(&input, "token", 8192)?;
     let client = crate::daemon::connect_without_caller(true).await.map_err(|error| {
-        crate::cli::errors::AppError::new(
-            crate::cli::errors::Code::Runtime,
+        crate::errors::AppError::new(
+            crate::errors::Code::Runtime,
             "trigger_daemon_unavailable",
             format!("trigger-chat: daemon unavailable: {error:#}"),
         )
@@ -78,8 +78,8 @@ pub async fn run(protocol: &str, principal_fd: i32) -> Result<()> {
     })?;
     if !client.daemon_lists(crate::capabilities::TRIGGER_CHAT) {
         return Err(anyhow::Error::new(
-            crate::cli::errors::AppError::new(
-                crate::cli::errors::Code::Runtime,
+            crate::errors::AppError::new(
+                crate::errors::Code::Runtime,
                 "trigger_unsupported",
                 "trigger-chat unsupported: daemon lacks trigger-chat-v1",
             )

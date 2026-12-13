@@ -337,6 +337,24 @@ pub(super) fn attach_surface(
         "render" => true,
         other => anyhow::bail!("bad attach mode {other}"),
     };
+    let finish_startup = |spawned: std::io::Result<std::thread::JoinHandle<()>>,
+                          start,
+                          lifecycle: AttachLifecycle,
+                          changed,
+                          size_rollback| {
+        if let Err(error) = spawned {
+            lifecycle.cancel();
+            rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
+            return Err(error.into());
+        }
+        commit_client_attach_and_start_worker(
+            mux,
+            client,
+            surface_id,
+            outbound_stream.id,
+            AttachWorkerCommit { start, lifecycle, changed, size_rollback },
+        )
+    };
     if render_mode {
         require_pty(&surface)?;
         let MarkedClientAttach { lease, size_rollback, client_changed, .. } =
@@ -410,23 +428,7 @@ pub(super) fn attach_surface(
                 report_attach_overflow(&writer, surface_id, &lifecycle, &outbound_stream);
                 detach_committed_attach(&mux, client, surface_id, outbound_stream.id);
             });
-        if let Err(error) = spawned {
-            lifecycle.cancel();
-            rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
-            return Err(error.into());
-        }
-        commit_client_attach_and_start_worker(
-            mux,
-            client,
-            surface_id,
-            outbound_stream.id,
-            AttachWorkerCommit {
-                start: worker_start,
-                lifecycle,
-                changed: client_changed,
-                size_rollback,
-            },
-        )?;
+        finish_startup(spawned, worker_start, lifecycle, client_changed, size_rollback)?;
         return Ok(attach_response(mux, surface_id, client, lease));
     }
     if surface.kind() == SurfaceKind::Browser {
@@ -525,23 +527,7 @@ pub(super) fn attach_surface(
             drop(frames);
             detach_committed_attach(&mux, client, surface_id, outbound_stream.id);
         });
-        if let Err(error) = spawned {
-            lifecycle.cancel();
-            rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
-            return Err(error.into());
-        }
-        commit_client_attach_and_start_worker(
-            mux,
-            client,
-            surface_id,
-            outbound_stream.id,
-            AttachWorkerCommit {
-                start: worker_start,
-                lifecycle,
-                changed: client_changed,
-                size_rollback,
-            },
-        )?;
+        finish_startup(spawned, worker_start, lifecycle, client_changed, size_rollback)?;
         return Ok(attach_response(mux, surface_id, client, lease));
     }
     let MarkedClientAttach { lease, size_rollback, client_changed, .. } =
@@ -887,23 +873,7 @@ pub(super) fn attach_surface(
         report_attach_overflow(&writer, surface_id, &attach.lifecycle, &outbound_stream);
         detach_committed_attach(&mux, client, surface_id, outbound_stream.id);
     });
-    if let Err(error) = spawned {
-        lifecycle.cancel();
-        rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
-        return Err(error.into());
-    }
-    commit_client_attach_and_start_worker(
-        mux,
-        client,
-        surface_id,
-        outbound_stream.id,
-        AttachWorkerCommit {
-            start: worker_start,
-            lifecycle,
-            changed: client_changed,
-            size_rollback,
-        },
-    )?;
+    finish_startup(spawned, worker_start, lifecycle, client_changed, size_rollback)?;
     let mut response = attach_response(mux, surface_id, client, lease);
     if resume_asked {
         response.insert("resume", json!(if resume_missing.is_some() { "exact" } else { "gap" }));

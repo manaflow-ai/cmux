@@ -5,8 +5,6 @@ import CmuxNextDesign
 final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerDelegate {
     private weak var source: AppSceneNodeNSView?
     private let insertion = CALayer()
-    /// The trackpad tick each time the insertion line moves (`DragReorderHaptics`); -1 is the child's own slot.
-    private var haptics = DragReorderHaptics<Int>()
     private lazy var pan = NSPanGestureRecognizer(target: self, action: #selector(reorder(_:)))
 
     override init(id: String, node: AppSceneNode) {
@@ -59,14 +57,10 @@ final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerD
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         insertion.isHidden = true
-        if sender.state == .began { haptics.reset() }
-        if sender.state == .began || sender.state == .changed, source != nil, bounds.contains(sender.location(in: self)) {
-            haptics.update(place?.index ?? -1)
-        }
         switch sender.state {
         case .began, .changed:
             if let place {
-                insertion.backgroundColor = NSColor.controlAccentColor.cgColor
+                insertion.backgroundColor = performWithTheme { Palette.textPrimary }.cgColor // the theme's ink, not the system accent
                 insertion.frame = CGRect(x: 0, y: max(0, min(bounds.height - 1, place.edge)), width: bounds.width, height: 1)
                 insertion.isHidden = false
             }
