@@ -1278,7 +1278,7 @@ class FeatWorkflowTests(unittest.TestCase):
         # (a dispatchable job holding a credential names an environment); it is '' on a pull_request event, and the
         # hand-off runs only on one: its `if` starts with that condition, joined by && alone, so the expression
         # never names an environment. Any other environment fails here.
-        routing_only = ("${{ !contains(fromJSON('[\"pull_request\"]'), github.event_name) "
+        routing_only = ("${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) "
                         "&& 'ci-routing-agent' || '' }}")
         if "environment" in hand_off:
             self.assertEqual(hand_off["environment"], routing_only)

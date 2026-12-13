@@ -19,7 +19,7 @@ OWNED_ROUTE = re.compile(r"LINUX_RUNNER|RUNNER_POOLS|cmux-need-|cmux-fleet|CI_TR
 NO_CACHE = "${{ !startsWith(github.workspace, '/home/runner/work/') }}"
 # RFD 0148 row 19: setup-bun's built-in cache also saves only on base branches.
 BASE_ONLY = ("github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && "
-             "contains(fromJSON('[\"refs/heads/main\",\"refs/heads/feat-cmux-next\",\"refs/heads/nightly-next\"]'), github.ref)")
+             "github.event_name != 'merge_group' && contains(fromJSON('[\"refs/heads/main\",\"refs/heads/feat-cmux-next\",\"refs/heads/nightly-next\"]'), github.ref)")
 NO_CACHE_BASE_ONLY = "${{ !startsWith(github.workspace, '/home/runner/work/') || !(" + BASE_ONLY + ") }}"
 
 
