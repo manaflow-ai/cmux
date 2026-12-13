@@ -401,7 +401,7 @@ final class TabContentCache {
     /// has no entry (yet) or `tab` has one: `tab` then makes its own.
     func moveBrowser(_ key: String, to tab: TabModel) -> Bool {
         guard browsers[tab.id] == nil, let entry = browsers.removeValue(forKey: key) else { return false } // its entry moves also while its page is pending (a cold Chromium, its first frame): release ends that wait
-        release(key, displacing: false)
+        browserRouting.move(key, to: tab.id); release(key, displacing: false) // the stand-in's machine binding goes with its page
         mount(entry, as: tab.id)
         goneTabs.track(tab.id, in: browserTabs.daemon(for: tab).store) { [weak self] in self?.release($0) }
         _ = tracked(entry, tab)

@@ -264,6 +264,15 @@ public final class RemoteLocalhostService {
         bind(key, binding: expected.binding)
     }
 
+    /// A stand-in tab's page moves to its daemon tab (`TabContentCache.moveBrowser`): the machine the stand-in took
+    /// for that page (``adoptPage(_:key:)``) moves with it, so the daemon's tab never loads this Mac's localhost.
+    /// Nothing when the stand-in has no binding or the daemon's tab has its own.
+    package func moveBinding(from old: String, to new: String) {
+        guard old != new, boundTabs[new] == nil, let binding = boundTabs.removeValue(forKey: old) else { return }
+        boundOrder.removeAll { $0 == old }
+        bind(new, binding: binding)
+    }
+
     /// Tab `key` takes daemon `machine`'s localhost, kept across relaunches.
     func bind(_ key: String, binding: SignInBinding) {
         if boundTabs.updateValue(binding, forKey: key) == nil { boundOrder.append(key) }

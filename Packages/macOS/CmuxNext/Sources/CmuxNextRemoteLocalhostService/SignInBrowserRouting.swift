@@ -74,4 +74,9 @@ package final class SignInBrowserRouting {
     package func adopt(_ page: any BrowserTab, for key: String) {
         localhost?.adoptPage(page, key: key)
     }
+
+    /// A stand-in's page moved to tab `new`: its machine binding goes with it.
+    package func move(_ key: String, to new: String) {
+        localhost?.moveBinding(from: key, to: new)
+    }
 }
