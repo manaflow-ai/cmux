@@ -275,6 +275,20 @@ impl ProbeState {
         }
     }
 
+    /// A retry was selected but its probe could not be scheduled (for example launches are
+    /// disabled or the harness disappeared). Clear only that token so it cannot leave the picker
+    /// in Checking forever; a later fresh read may start a new episode.
+    pub(crate) fn cancel_retry(&mut self, harness: &str, kind: ProbeKind, token: u64) -> bool {
+        let before = self.view(harness);
+        if let Some(episode) = self.episodes.get_mut(&(harness.to_owned(), kind))
+            && episode.pending == Some(token)
+        {
+            episode.pending = None;
+            episode.fired = false;
+        }
+        before != self.view(harness)
+    }
+
     /// `harness` answered (a probe listed, a chat started): its reason goes, as on the base, and
     /// its episode, any pending retry and its confirmation end. Whether the view changed.
     /// `kind`: the probe that answered, which ends only its own episode; None: a chat started,
@@ -553,6 +567,15 @@ impl Hub {
         }
     }
 
+    /// A retry token could not be scheduled because its launch target disappeared or probing was
+    /// disabled. Remove it and announce the resulting Unavailable/ready view instead of leaving
+    /// a permanent Checking state.
+    pub(super) async fn cancel_probe_retry(&self, harness: &str, kind: ProbeKind, token: u64) {
+        if self.probe_state().cancel_retry(harness, kind, token) {
+            self.announce_harnesses().await;
+        }
+    }
+
     /// A chat start of `harness` was refused (sign-in, auth): recorded at once and confirmed, so no
     /// later probe failure or timeout turns it into checking; only an answer clears it.
     pub(super) async fn record_start_refusal(&self, harness: &str, error: String) {
@@ -693,6 +716,19 @@ mod tests {
         assert_eq!(state.base_errors()["codex"], "spawn failed", "recorded as the base does");
         assert!(state.fire("codex", ProbeKind::Acp, token), "the queued retry still runs");
         assert!(!state.fire("codex", ProbeKind::Acp, token), "once");
+    }
+
+    #[test]
+    fn cancelling_an_unscheduled_retry_ends_checking_without_losing_the_reason() {
+        let mut state = ProbeState::default();
+        let token = match state.failed("codex", ProbeKind::Acp, "timed out") {
+            AfterFailure::Retry { token, .. } => token,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(state.view("codex"), (None, false, true));
+        assert!(state.cancel_retry("codex", ProbeKind::Acp, token));
+        assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
+        assert!(!state.fire("codex", ProbeKind::Acp, token));
     }
 
     /// Exhaustion invalidates the pending retry in the same step: a timer from before it does

@@ -81,3 +81,28 @@ test("a confirmed chat-start auth error stays unavailable, live and stored", () 
   expect(stored?.unavailable).toBe("Authentication required");
   expect(stored?.checking).toBeUndefined();
 });
+
+test("an older catalog response cannot overwrite newer memory or storage", () => {
+  const items = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+  } as unknown as Storage;
+  const cache = new HarnessCatalogCache(() => storage);
+  const older = cache.beginFetch();
+  const newer = cache.beginFetch();
+  const current = [{ id: "codex", name: "Codex", models: [{ id: "new", name: "New" }] }];
+  expect(cache.merge(current, 2, newer)).toEqual(current);
+
+  const returned = cache.merge(
+    [
+      { id: "codex", name: "Codex", models: [{ id: "old", name: "Old" }] },
+      { id: "folder", name: "Folder", models: [], folder: { folder: "/project" } },
+    ] as never,
+    1,
+    older,
+  );
+  expect(returned).toEqual([...current, { id: "folder", name: "Folder", models: [], folder: { folder: "/project" } }]);
+  expect(cache.read()?.catalog).toEqual(current);
+  expect(JSON.parse(items.get("cmux.acpmux.harnessCatalog.v2")!).catalog).toEqual(current);
+});

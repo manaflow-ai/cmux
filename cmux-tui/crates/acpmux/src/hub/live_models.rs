@@ -306,26 +306,59 @@ impl Hub {
         // launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; live model probes skipped");
+            if let Some(token) = retry {
+                if let Some(only) = only.as_ref() {
+                    for name in only {
+                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token)
+                            .await;
+                    }
+                }
+            }
             return;
         }
         // Nor for a capture fixture (`harness_fixture.rs`): its harnesses run nothing,
         // and finding the CLIs would read this host's PATH.
         if crate::harness_fixture::active().is_some() {
+            if let Some(token) = retry {
+                if let Some(only) = only.as_ref() {
+                    for name in only {
+                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token)
+                            .await;
+                    }
+                }
+            }
             return;
         }
         self.wait_startup().await;
         let cfg = Arc::new(self.config.read().await.clone());
-        let handles: Vec<_> = cfg
+        let scheduled: Vec<_> = cfg
             .harnesses
             .iter()
             .filter(|(name, _)| {
                 self.probes(name) && only.as_ref().is_none_or(|o| o.contains(*name))
             })
             .filter_map(|(name, profile)| Some((name.clone(), live_cli(name, profile)?)))
+            .collect::<Vec<_>>();
+        if let Some(token) = retry {
+            if let Some(only) = only.as_ref() {
+                for name in only {
+                    if !scheduled.iter().any(|(scheduled, _)| scheduled == name) {
+                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token)
+                            .await;
+                    }
+                }
+            }
+        }
+        let handles: Vec<_> = scheduled
+            .into_iter()
             .map(|(name, cli)| {
                 let hub = self.clone();
                 let cfg = cfg.clone();
                 tokio::spawn(async move {
+                    hub.live_ages
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .started(&name, std::time::Instant::now());
                     // ProbeStarted, whichever entry point began it (`probe_retry.rs`).
                     let origin = retry.map_or(
                         super::probe_retry::ProbeOrigin::Fresh,
@@ -427,10 +460,6 @@ impl Hub {
         // MDM's off as the list starts: its one read, taken first (review 120 of #23322).
         let latch = self.off_latch();
         let program = target.argv.first().map(std::path::PathBuf::from);
-        self.live_ages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .started(&target.harness, std::time::Instant::now());
         // The cache clock and the program's identity before the CLI is asked: a refresh, a
         // profile change or an update while it runs leaves what it read stale (`model_lists`).
         let written = self.model_lists.stamp();

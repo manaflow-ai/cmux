@@ -334,6 +334,14 @@ impl Hub {
         // A probe starts the agent: none while launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; model probes skipped");
+            if let Some(token) = retry {
+                if let Some(only) = only.as_ref() {
+                    for name in only {
+                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token)
+                            .await;
+                    }
+                }
+            }
             return;
         }
         let picked = |n: &str| only.as_ref().is_none_or(|o| o.contains(n));
@@ -352,6 +360,16 @@ impl Hub {
                 .map(|(n, p)| (n.clone(), p.clone()))
                 .collect()
         };
+        if let Some(token) = retry {
+            if let Some(only) = only.as_ref() {
+                for name in only {
+                    if !agents.iter().any(|(scheduled, _)| scheduled == name) {
+                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Acp, token)
+                            .await;
+                    }
+                }
+            }
+        }
         // Claude Code's and Codex's own lists, beside the ACP probes.
         let mut handles = Vec::new();
         if with_live {

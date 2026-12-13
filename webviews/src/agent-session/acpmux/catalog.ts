@@ -45,7 +45,13 @@ const CATALOG_KEY = "cmux.acpmux.harnessCatalog.v2";
 export class HarnessCatalogCache {
   private memory: { catalog: HarnessCatalog; at: number } | undefined;
   private loaded = false;
+  private fetchGeneration = 0;
   constructor(private readonly storage: () => Storage | undefined = defaultStorage) {}
+
+  beginFetch(): number {
+    this.fetchGeneration += 1;
+    return this.fetchGeneration;
+  }
 
   read(): { catalog: HarnessCatalog; at: number } | undefined {
     if (this.loaded) return this.memory;
@@ -65,9 +71,14 @@ export class HarnessCatalogCache {
 
   /// `fresh` with each harness's cached models where `fresh` has none yet; stored for next time.
   /// A folder's profiles pass through but are never stored: they belong to one chat's folder.
-  merge(fresh: HarnessCatalog, at: number): HarnessCatalog {
-    const cached = new Map((this.read()?.catalog ?? []).map((entry) => [entry.id, entry]));
+  merge(fresh: HarnessCatalog, at: number, generation = this.fetchGeneration): HarnessCatalog {
     const profiles = fresh.filter((entry) => entry.folder);
+    if (generation < this.fetchGeneration) {
+      const current = this.read()?.catalog ?? [];
+      return profiles.length > 0 ? [...current, ...profiles] : current;
+    }
+    this.fetchGeneration = generation;
+    const cached = new Map((this.read()?.catalog ?? []).map((entry) => [entry.id, entry]));
     const merged = fresh
       .filter((entry) => !entry.folder)
       .map((entry) =>
@@ -217,9 +228,10 @@ export function useHarnessCatalog(
   const query = useQuery({
     queryKey: harnessCatalogKey(source?.id ?? 0, cwd),
     queryFn: async ({ signal }) => {
+      const generation = cache.beginFetch();
       const entries = await source!.client.harnesses(cwd);
       // The socket request can still answer after cancellation. Keep it out of the shared cache.
-      return signal.aborted ? entries : cache.merge(entries, Date.now());
+      return signal.aborted ? entries : cache.merge(entries, Date.now(), generation);
     },
     enabled: source !== undefined,
     staleTime: HARNESS_CATALOG_STALE_MS,
@@ -236,6 +248,7 @@ export function useHarnessCatalog(
   // Until this client's fetch lands, a catalog the host pushed wins over the cached one.
   else if (query.dataUpdatedAt === 0 && snapshotCatalog.length > 0) catalog = snapshotCatalog;
   else catalog = query.data ?? cached();
+  if (query.isFetching) catalog = unknownUntilFetched(catalog);
   return useMemo(
     () =>
       catalog.some((entry) => entry.folder && !profileCovers(entry.folder.folder, cwd))

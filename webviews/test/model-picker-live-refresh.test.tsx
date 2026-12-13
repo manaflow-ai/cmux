@@ -130,6 +130,49 @@ test("a model notice during the first read wins even when the older reply arrive
   queryClient.clear();
 });
 
+test("a probe failure is shown as checking while a catalog refresh is in flight", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, HarnessCatalogCache, useHarnessCatalog } =
+    await import("../src/agent-session/acpmux/catalog");
+  const stale = [
+    {
+      id: "codex",
+      name: "Codex",
+      models: [{ id: "gpt-5", name: "GPT-5" }],
+      unavailable: "timed out",
+      probeFailed: true,
+    },
+  ];
+  let finish!: (entries: typeof stale) => void;
+  const pending = new Promise<typeof stale>((resolve) => {
+    finish = resolve;
+  });
+  const client = { harnesses: async () => pending };
+  const queryClient = createPaneQueryClient();
+  queryClient.setQueryData(harnessCatalogKey(1), stale, { updatedAt: 0 });
+  const cache = new HarnessCatalogCache(() => undefined);
+  function Pane() {
+    const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
+    return <span>{catalog[0]?.checking ? "checking" : (catalog[0]?.unavailable ?? "ready")}</span>;
+  }
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    );
+  });
+  expect(host.textContent).toBe("checking");
+
+  await act(async () => {
+    finish([{ id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }] }]);
+    await pending;
+  });
+  expect(host.textContent).toBe("ready");
+});
+
 test("Refresh models re-probes the agents and the open picker lists the new model; a host without models.catalog is not an error", async () => {
   const { createRoot } = await import("react-dom/client");
   const { useState } = await import("react");
