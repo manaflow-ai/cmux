@@ -137,7 +137,8 @@ test("pending annotations keep one running number across sends and reset when ci
   trackSentAnnotations("numbered-chat", [second]);
   expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([3]);
   markAnnotationAnswered(1, "pending-1");
-  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([2]);
+  expect(numberedAnnotations([second, third], "numbered-chat").map((item) => item.number)).toEqual([2, 3]);
+  expect(annotationsBlock([third], "numbered-chat")).toContain('"index":3');
   markAnnotationAnswered(2, "pending-2");
   expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([1]);
   resetAnnotationStore();

@@ -100,6 +100,20 @@ test("single annotations sent one by one read Annotation 1, 2, 3, and the next a
   expect([a, b, c].map((sent) => bubbleLabel(chat, [sent]))).toEqual(["Annotation 1", "Annotation 2", "Annotation 3"]);
 });
 
+test("a draft already on screen updates when a reply cites the pending annotations", async () => {
+  const container = installDom();
+  const chat = "open-draft";
+  trackSentAnnotations(chat, [note("first"), note("second")]);
+  root = createRoot(container);
+  await act(async () => root!.render(<AnnotationChip annotations={[note("draft")]} sessionId={chat} />));
+  const label = () => container.querySelector(".cv-annotation-chip__label")?.textContent;
+  expect(label()).toBe("Annotation 3");
+  await act(async () => markAnnotationAnswered(1, "first"));
+  expect(label()).toBe("Annotation 3");
+  await act(async () => markAnnotationAnswered(2, "second"));
+  expect(label()).toBe("Annotation 1");
+});
+
 test("rendered citations reset the next number and each click finds its own source", async () => {
   const container = installDom();
   const chat = "citation-chat";
@@ -121,7 +135,7 @@ test("rendered citations reset the next number and each click finds its own sour
     root!.render(items.map((item, index) => <AnnotationRef key={item.id} index={index + 1} id={item.id} />));
   });
   expect(numberedAnnotations([note("next")], chat)[0]?.number).toBe(1);
-  trackSentAnnotations(chat, [note("next")]);
+  await act(async () => trackSentAnnotations(chat, [note("next")]));
   for (const button of container.querySelectorAll<HTMLElement>(".cv-annotation-ref")) button.click();
   expect(targets).toEqual(["first", "second", "third"]);
 });

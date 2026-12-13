@@ -19,6 +19,7 @@ import {
   removeAnnotation,
   clearAnnotations,
   annotationTag,
+  numberedAnnotations,
   useAnnotationNumberVersion,
   type ResponseAnnotation,
 } from "./annotationModel";
@@ -28,7 +29,7 @@ import { annotationChipLabel, annotationListPlacement, POPOVER_WIDTH } from "./a
 import { useKeptHover } from "./useKeptHover";
 
 export function AnnotationChip({
-  annotations,
+  annotations: items,
   sessionId,
   readOnly = false,
 }: {
@@ -42,6 +43,7 @@ export function AnnotationChip({
   const [chip, setChip] = useState<HTMLDivElement | null>(null);
   const { open, show, hideSoon, keep, close, card } = useKeptHover(chip);
   const editable = !readOnly && sessionId !== undefined;
+  const annotations = editable ? numberedAnnotations(items, sessionId) : items;
   const count = annotations.length;
   const label = annotationChipLabel(t, annotations);
 

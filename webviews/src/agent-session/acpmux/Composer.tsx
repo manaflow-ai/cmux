@@ -218,7 +218,6 @@ import { withOutcomeAsk } from "./outcomeAsk";
 import {
   annotationDraft as readAnnotationDraft,
   clearAnnotations,
-  numberedAnnotations,
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
@@ -3709,10 +3708,7 @@ function ComposerFrame({
         attachError={attachError ?? (heldForHost ? t("composer.sendingWhenReady") : undefined)}
         trailingChips={
           annotationDraft.annotations.length && sessionId ? (
-            <AnnotationChip
-              annotations={numberedAnnotations(annotationDraft.annotations, sessionId)}
-              sessionId={sessionId}
-            />
+            <AnnotationChip annotations={annotationDraft.annotations} sessionId={sessionId} />
           ) : undefined
         }
         codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}

@@ -712,7 +712,7 @@ const sentByNumber = new Map<number, ResponseAnnotation>();
 let lastSent: readonly ResponseAnnotation[] = [];
 let sentVersion = 0;
 const sentListeners = new Set<() => void>();
-const pendingSent = new Map<string, ResponseAnnotation[]>();
+const pendingSent = new Map<string, (ResponseAnnotation & { number: number })[]>();
 let pendingVersion = 0;
 const pendingListeners = new Set<() => void>();
 
@@ -731,8 +731,8 @@ export function numberedAnnotations(
   extend = true,
 ): (ResponseAnnotation & { number: number })[] {
   const pending = pendingSent.get(sessionKey(session)) ?? [];
-  const numbers = new Map(pending.map((annotation, index) => [annotation.id, index + 1]));
-  let next = extend ? pending.length + 1 : 1;
+  const numbers = new Map(pending.map((annotation) => [annotation.id, annotation.number]));
+  let next = extend ? (pending.at(-1)?.number ?? 0) + 1 : 1;
   return annotations.map((annotation) => ({
     ...annotation,
     number: extend
@@ -777,15 +777,13 @@ export function trackSentAnnotations(session: string | undefined, annotations: r
   const key = sessionKey(session);
   const current = pendingSent.get(key) ?? [];
   const ids = new Set(current.map((annotation) => annotation.id));
-  const added = annotations.filter((annotation) => !ids.has(annotation.id));
-  added.forEach((annotation, index) => {
-    const number = current.length + index + 1;
-    sentById.set(annotation.id, { annotation, index: number });
-    sentByNumber.set(number, annotation);
-  });
-  rememberSentAnnotations(annotations);
+  const added = numberedAnnotations(
+    annotations.filter((annotation) => !ids.has(annotation.id)),
+    session,
+  );
   if (!added.length) return;
   pendingSent.set(key, [...current, ...added]);
+  rememberSentAnnotations(added);
   emitPending();
 }
 
