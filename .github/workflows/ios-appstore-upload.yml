@@ -181,7 +181,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
-      - name: Retry the checkout, so the Lay below never writes into a stale directory
+      - name: Retry the checkout, so the Lay below never lands in a stale directory
         id: checkout-retry
         if: steps.checkout-first.outcome == 'failure'
         continue-on-error: true
