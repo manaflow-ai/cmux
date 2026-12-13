@@ -302,7 +302,7 @@ jobs:
         timeout-minutes: 1
         env:
           # Issue reporting must not spend the shared repository token when a pool App has headroom.
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: ${{ secrets['CI_POOL_TOKEN_1'] }} ${{ secrets['CI_POOL_TOKEN_2'] }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
       - name: Keep one issue open and warn
