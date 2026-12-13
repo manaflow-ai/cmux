@@ -87,6 +87,9 @@ impl Hub {
         notice: crate::peer::PeerNotice,
     ) {
         use crate::peer::PeerNotice;
+        // A whole list from the peer: its rows are in memory again (`peer_cold.rs`), once
+        // they are in (a save before then would find none).
+        let lists = matches!(notice, PeerNotice::Sessions(_));
         // A changed row can take a closed row away only when the row held for it is closed (it
         // is purged or runs again); a live or new one cannot, so the count, a walk over every
         // row of the peer, is skipped for those: nearly every change during a busy turn.
@@ -104,6 +107,9 @@ impl Hub {
         };
         let before = watched.then(|| self.held_closed_peer_rows(peer));
         self.apply_peer_notice_rows(peer, generation, notice);
+        if lists {
+            self.peer_warmed(peer);
+        }
         let Some(before) = before else { return };
         if before >= CLOSED_KEPT
             && self.held_closed_peer_rows(peer) < CLOSED_KEPT

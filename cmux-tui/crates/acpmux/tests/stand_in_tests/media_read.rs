@@ -6,7 +6,6 @@
 // Unix only: the reader opens through `openat`.
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

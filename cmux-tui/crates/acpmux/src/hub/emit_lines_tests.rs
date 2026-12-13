@@ -5,7 +5,7 @@ use super::*;
 use crate::store::{LocalStore, META_SCHEMA, SessionMeta};
 
 fn hub(sessions: &Path) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -67,6 +67,16 @@ fn append_raw(sessions: &Path, id: &str, lines: &[String]) {
     for line in lines {
         std::io::Write::write_all(&mut file, line.as_bytes()).unwrap();
     }
+}
+
+fn fork_meta(id: &str, source: &str, through_seq: u64) -> SessionMeta {
+    let mut meta: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA, "id": id, "name": id, "harness": "fake", "cwd": "/w",
+        "status": "idle", "createdAt": 1, "updatedAt": 1,
+    }))
+    .unwrap();
+    meta.history_from = Some(crate::store::HistoryRef { session: source.into(), through_seq });
+    meta
 }
 
 #[test]
@@ -163,6 +173,48 @@ fn raw_lines_are_the_bytes_a_parse_of_every_record_writes() {
             );
         }
     }
+}
+
+#[test]
+fn a_reference_fork_packs_like_the_legacy_parsed_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hub = hub(tmp.path());
+    let source = chat(&hub, "source");
+    hub.append(&source, "in", "agent_message_chunk", json!({"text": "first"}));
+    append_raw(
+        tmp.path(),
+        "source",
+        &["  {\"at\":2,\"seq\":2,\"kind\":\"agent_message_chunk\",\"dir\":\"in\",\"msg\":{\"b\":1,\"a\":2}}\n".into()],
+    );
+
+    let fork_meta = fork_meta("fork", "source", 2);
+    hub.store.save(&fork_meta).unwrap();
+    hub.store
+        .append(
+            "fork",
+            &crate::store::EventRecord {
+                seq: 3,
+                at: 3,
+                dir: "in".into(),
+                kind: "user_message".into(),
+                msg: json!({"text": "own"}),
+                host_seq: None,
+            },
+        )
+        .unwrap();
+    append_raw(
+        tmp.path(),
+        "fork",
+        &["{\"kind\":\"agent_message_chunk\",\"seq\":4,\"at\":4,\"dir\":\"in\",\"msg\":{\"b\":2,\"a\":1}}\n".into()],
+    );
+    let fork = hub.make_session(fork_meta);
+    hub.sessions.lock().unwrap().insert("fork".into(), fork.clone());
+
+    let mut packed = Vec::new();
+    let (last, digest) = hub.emit_lines(&fork, 0, 4, &mut packed).unwrap();
+    let (expected, expected_last, expected_digest) = parsed_emit(&hub, &fork, 0, 4);
+    assert_eq!(packed, expected);
+    assert_eq!((last, digest), (expected_last, expected_digest));
 }
 
 #[test]

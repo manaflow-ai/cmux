@@ -97,7 +97,10 @@ fn a_codex_login_names_its_plan_and_email_from_the_id_token() {
     let dir = std::env::temp_dir().join(format!("acpmux-accounts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let claims = json!({"email": "alex@example.com",
-                        "https://api.openai.com/auth": {"chatgpt_plan_type": "pro"}});
+                        "https://api.openai.com/auth": {"chatgpt_plan_type": "pro",
+                            "chatgpt_account_id": "acct-1",
+                            "organizations": [{"title": "Other", "is_default": false},
+                                              {"title": "Acme", "is_default": true}]}});
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string());
     let auth = json!({"tokens": {"id_token": format!("h.{payload}.s"), "refresh_token": "x"}});
     std::fs::write(dir.join("auth.json"), auth.to_string()).unwrap();
@@ -105,9 +108,51 @@ fn a_codex_login_names_its_plan_and_email_from_the_id_token() {
     assert!(login.signed_in);
     assert_eq!(login.plan.as_deref(), Some("pro"));
     assert_eq!(login.email.as_deref(), Some("alex@example.com"));
+    assert_eq!(login.org.as_deref(), Some("Acme"));
+    assert_eq!(login.org_id.as_deref(), Some("acct-1"));
     std::fs::write(dir.join("auth.json"), "{}").unwrap();
     assert!(!codex_login(&dir).signed_in, "an empty login file is not a login");
     std::fs::remove_file(dir.join("auth.json")).unwrap();
     assert!(!codex_login(&dir).signed_in);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_claude_login_names_its_org_and_a_personal_one_reads_personal() {
+    let dir = std::env::temp_dir().join(format!("acpmux-accounts-org-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |org: &str| {
+        let account = json!({"oauthAccount": {"emailAddress": "alex@example.com",
+            "organizationName": org, "organizationUuid": "org-1"}});
+        std::fs::write(dir.join(".claude.json"), account.to_string()).unwrap();
+    };
+    write("Acme Inc");
+    let login = claude_login(Some(&dir));
+    assert_eq!(login.org.as_deref(), Some("Acme Inc"));
+    assert_eq!(login.org_id.as_deref(), Some("org-1"));
+    write("alex@example.com's Organization");
+    assert_eq!(claude_login(Some(&dir)).org.as_deref(), Some("Personal"));
+    write("Alex\u{2019}s Organization");
+    assert_eq!(claude_login(Some(&dir)).org.as_deref(), Some("Personal"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn disabled_codex_login_is_not_reported_as_default() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("routes");
+    let state = root.path().join("state");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+
+    let mut codex = routes::find(Some(&dir), routes::CODEX_LOGIN_ROUTE_ID).unwrap().file;
+    codex.disabled = true;
+    routes::add(Some(&dir), routes::CODEX_LOGIN_ROUTE_ID, &codex, true).unwrap();
+
+    let accounts = list(Some(&dir), &state, &routes::Bindings::default());
+    let row =
+        accounts.iter().find(|a| a["id"] == routes::CODEX_LOGIN_ROUTE_ID).expect("codex-login row");
+    assert_eq!(row["enabled"], false);
+    assert_eq!(row["default"], false);
+    assert!(default_families_for(Some(&dir), &state, routes::CODEX_LOGIN_ROUTE_ID).is_empty());
 }

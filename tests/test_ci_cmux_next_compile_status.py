@@ -1006,10 +1006,10 @@ def literal(values: list[str] | None) -> int | None:
 
 def outer_bound(prefix: list[str]) -> int | None:
     """N when the words before curl run it under a fixed total bound: `timeout [options] N curl` or perl's alarm,
-    `perl -e 'alarm shift; exec @ARGV' N curl` (macOS ships perl, not `timeout`)."""
+    `perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' N curl` (macOS ships perl, not `timeout`)."""
     if len(prefix) >= 2 and re.fullmatch(r"\d+s?", prefix[-1]):
         seconds = int(prefix[-1].rstrip("s"))
-        if prefix[-4:-1] == ["perl", "-e", "alarm shift; exec @ARGV"]:
+        if prefix[-4:-1] in (["perl", "-e", "alarm shift; exec @ARGV"], ["perl", "-e", '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)']):
             return seconds
         if "timeout" in prefix:
             k = len(prefix) - 1 - prefix[::-1].index("timeout")
@@ -1130,7 +1130,7 @@ class UnboundedRetryDetector(unittest.TestCase):
                 ('curl --max-time 20 --retry 3 --retry-max-time 200 https://gh-events.cmux.com/a\n', False),
                 ('curl --max-time 20 --retry 3 --retry-max-time 600 https://gh-events.cmux.com/a\n', True),  # over 5 min
                 ('curl --retry 3 --retry-max-time 300 "$u"\n', True),  # one attempt may hang: no --max-time
-                ("perl -e 'alarm shift; exec @ARGV' 120 curl --retry 3 \"$u\"\n", False),
+                ("perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 120 curl --retry 3 \"$u\"\n", False),
                 ('curl --retry 0 "$u"\n', False),
                 ('curl -sS --retry-all-errors "$url"\n', False),  # no --retry: curl retries nothing
                 ('# curl --retry 5 in a comment\n', False),
@@ -1267,7 +1267,7 @@ class RetryAfterBound(unittest.TestCase):
 
     def test_an_outer_bound_holds_with_retry_after(self):
         flags = ("--max-time", "1", "--retry", "5", "--retry-delay", "1", "--retry-all-errors")
-        for outer in (["timeout", "3"], ["perl", "-e", "alarm shift; exec @ARGV", "3"]):
+        for outer in (["timeout", "3"], ["perl", "-e", '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)', "3"]):
             with self.subTest(outer=outer[0]):
                 self.assertEqual(retry_bound(" ".join(outer[:2] + [f"'{outer[2]}'"] + outer[3:]
                                                       if outer[0] == "perl" else outer) + " curl " + " ".join(flags)), 3)
