@@ -93,11 +93,12 @@ impl Fixture {
 
     fn run(&self, argv: &[String]) -> std::result::Result<(), String> {
         // bounded_ok keeps only the last stderr line. Preserve the complete SSH
-        // warning for classification while retaining its timeout/group cleanup.
+        // warning for classification while retaining its timeout/group cleanup. The
+        // remote's stdout goes there too: a locked account's shell says so on stdout.
         let stderr = self._dir.path().join("ssh.stderr");
         let mut command = Command::new("sh");
         command
-            .args(["-c", "exec \"$@\" 2>\"$SSH_POLICY_STDERR\"", "ssh-policy-test"])
+            .args(["-c", "exec \"$@\" >\"$SSH_POLICY_STDERR\" 2>&1", "ssh-policy-test"])
             .arg(&self.ssh)
             .arg("-F")
             .arg(&self.client)
@@ -120,8 +121,13 @@ impl Fixture {
 
 fn passed_host_key_check(result: std::result::Result<(), String>) {
     // Some fleet accounts are locked for direct SSH login. Authentication rejection
-    // still proves the host-key check completed; no account changes are needed.
+    // still proves the host-key check completed; no account changes are needed. So
+    // does a login the account's shell then refuses (nologin, as a CI worker's
+    // service account has): ssh got past the host key and the key to start it.
     if let Err(stderr) = result {
+        if stderr.contains("This account is currently not available.") {
+            return;
+        }
         assert_eq!(SshFailure::of(&stderr), SshFailure::KeyRejected, "{stderr}");
     }
 }
