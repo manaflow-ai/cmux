@@ -265,7 +265,7 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
             if line.strip().startswith("sudo") or " sudo " in line.split("#", 1)[0]:
                 self.fail(f"a sudo the cmux-has-netem VM would ask a password for: {line.strip()}")
         self.assertIn("scripts/as-root.sh --net python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py", workflow)
-        self.assertIn('"$as_root" apt-get update', workflow)
+        self.assertIn('"$as_root" env -u BASH_ENV bash scripts/ci/apt-retry.sh ', workflow)
 
     def test_as_root_runs_the_command_with_its_status(self):
         import subprocess, tempfile

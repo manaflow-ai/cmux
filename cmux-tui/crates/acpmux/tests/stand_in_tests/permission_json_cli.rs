@@ -17,7 +17,7 @@ impl Fixture {
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         let fixture = Self(dir);
-        fs::create_dir(fixture.0.join("work")).unwrap();
+        crate::daemon_env::make_chat_folder(&fixture.0);
         let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
         fs::write(
             fixture.0.join("config.json"),
@@ -42,7 +42,7 @@ impl Fixture {
             .env("ACPMUX_HOME", &self.0)
             .env("ACPMUX_SOCKET", self.0.join("s.sock"))
             .env("ACPMUX_LOGIN_ENV", "0")
-            .current_dir(self.0.join("work"))
+            .current_dir(crate::daemon_env::chat_folder(&self.0))
             .output()
             .unwrap()
     }

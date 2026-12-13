@@ -260,6 +260,17 @@ struct TabOverview<Source: TabsDataSource>: View {
     private var edges: (top: CGFloat, bottom: CGFloat) { (layout.topEdgeBand, layout.bottomEdgeBand) }
 
     var body: some View {
+        if TabsKitRest.freezesOverview {
+            RestFreeze(frozen: !isVisible) { liveBody }
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
+        #if DEBUG
+        let _ = TabsKitBodyProbe.note("TabOverview")
+        #endif
         let tabs = source.tabs
         ZStack(alignment: .topLeading) {
             LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewBottom], startPoint: .top, endPoint: .bottom)
