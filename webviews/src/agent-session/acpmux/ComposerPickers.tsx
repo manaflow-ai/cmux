@@ -69,6 +69,7 @@ import {
 } from "./harnessSetup";
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
+import { callNative } from "./callNative";
 import { postNative } from "./native";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
@@ -881,16 +882,18 @@ export function ComposerPickers({
   const setUpPick = (pick: SetupRequest) => {
     const { notInstalled, login, ...picked } = pick;
     const install = notInstalled ? INSTALL_COMMANDS[pick.harness] : undefined;
-    // No command installs it here: the Harnesses page offers its setup.
-    if (notInstalled && !install) {
-      onAddAgent?.();
-      return;
-    }
     const entry = pickerCatalog?.harnesses.find(
       (candidate) => (candidate.acpmuxHarness ?? candidate.id) === pick.harness,
     );
+    // No command installs it here: open the Harnesses page, else its setup docs page.
+    if (notInstalled && !install) {
+      if (onAddAgent) onAddAgent();
+      else if (entry?.docsUrl)
+        void postNative("tab.open", { kind: "browser", text: entry.docsUrl, keep: true }).catch(() => undefined);
+      return;
+    }
     startHarnessSetup(picked, {
-      native: postNative,
+      native: callNative,
       ...(setupCwd ? { cwd: setupCwd } : {}),
       ...(install ? { install } : {}),
       ...(login ? { login } : {}),

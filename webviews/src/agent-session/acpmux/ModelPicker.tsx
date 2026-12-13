@@ -798,7 +798,7 @@ export function ModelPicker(given: ModelPickerProps) {
     });
     return true;
   };
-  /// Install for a missing harness: the composer's in-place setup with no model (a pick of none).
+  /// Install for a missing or broken harness: the composer's in-place setup with no model (a pick of none).
   const installHere = useCallback(
     (owner: HarnessChoice) =>
       pickerState(owner) === undefined && onSetUpPick
@@ -807,7 +807,7 @@ export function ModelPicker(given: ModelPickerProps) {
               harness: owner.acpmuxHarness ?? owner.id,
               name: owner.name,
               model: "",
-              notInstalled: owner.notInstalled === true,
+              notInstalled: true,
             })
         : undefined,
     [pickerState, onSetUpPick],
@@ -833,7 +833,6 @@ export function ModelPicker(given: ModelPickerProps) {
   const starredText = t("picker.starred");
   const addHarnessText = props.addAgentLabel ?? t("modelPicker.addHarness");
   const fastText = t("picker.fastOn");
-  const unavailableText = t("picker.unavailable");
   const notInstalledText = t("harnesses.notInstalled");
   const signInNoteFor = useCallback(
     (entry: HarnessChoice) =>
@@ -1548,6 +1547,7 @@ export function ModelPicker(given: ModelPickerProps) {
       // launch setup can still start from its tab.
       const unavailable = staleHere(entry) && !(forkHarnesses && entry.ids.includes(harness ?? ""));
       const unavailableHere = unavailable && !missing && !signInNote && !launchSuffix(entry.id);
+      const setUpAction = installHere(entry) ?? onAddAgent;
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
       // The level a new chat of this harness starts on: the one picked last on it (acpmux's saved
       // default, start_defaults.rs), else the catalog's.
@@ -1566,12 +1566,12 @@ export function ModelPicker(given: ModelPickerProps) {
         more: more.map(tabRow),
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
-        ...(unavailableHere ? { note: unavailableText } : {}),
-        ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
+        ...(missing ? { note: notInstalledText, notInstalled: true } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models
         // (cmux#68911: a started chat had no Install at all, only "Not installed").
-        ...(missing && (installHere(entry) ?? onAddAgent) ? { setUp: (installHere(entry) ?? onAddAgent)! } : {}),
+        // A probe-failed harness also offers Install/reinstall instead of a dead-end "Unavailable".
+        ...((missing || unavailableHere) && setUpAction ? { setUp: setUpAction } : {}),
         ...(signInNote ? { note: signInNote } : {}),
         ...(pickerState(entry) === "unsupported" ? { cloudSoon: true } : {}),
         ...(locked ? { locked: true, cloudReason: signInNote } : {}),
@@ -1704,7 +1704,7 @@ export function ModelPicker(given: ModelPickerProps) {
     props.profiles,
     signedOut,
     claudeConnect,
-    unavailableText,
+    notInstalledText,
   ]);
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
   /// A searched row with effort or fast mode lands as one combo. Returns true when the pick sets its
@@ -2060,9 +2060,7 @@ export function ModelPicker(given: ModelPickerProps) {
       ? t("picker.enableHarness")
       : entry.folder?.state === "needs-trust"
         ? t("picker.needsTrust")
-        : entry.folder?.state === "error"
-          ? unavailableText
-          : undefined;
+        : undefined;
   const signInNote = selected && signInNoteFor(selected);
   const signInAction = selected ? signInActionFor(selected) : undefined;
   const selectedOther = selected !== undefined && !selected.ids.includes(harness ?? "");
@@ -2614,20 +2612,34 @@ export function ModelPicker(given: ModelPickerProps) {
                       </span>
                     </Button>
                   )}
-                {selected && !searching && !starredView && missingHere(selected) ? (
-                  <>
-                    <div className={emptyNote}>{t("harnesses.notInstalledNamed", { agent: selected.name })}</div>
-                    {onAddAgent && (
-                      <Button
-                        bare
-                        type="button"
-                        className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
-                        onClick={addHarness}
-                      >
-                        <span className="acpmux-menu-label flex-1 truncate">{t("harnesses.install")}</span>
-                      </Button>
-                    )}
-                  </>
+                {selected &&
+                !searching &&
+                !starredView &&
+                (missingHere(selected) ||
+                  (staleHere(selected) && !signInNote && !launchSuffix(selected.id) && !!(installHere(selected) ?? onAddAgent))) ? (
+                  (() => {
+                    const installSelected = installHere(selected) ?? onAddAgent;
+                    return (
+                      <>
+                        {missingHere(selected) && (
+                          <div className={emptyNote}>{t("harnesses.notInstalledNamed", { agent: selected.name })}</div>
+                        )}
+                        {installSelected && (
+                          <Button
+                            bare
+                            type="button"
+                            className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
+                            onClick={() => {
+                              close();
+                              installSelected();
+                            }}
+                          >
+                            <span className="acpmux-menu-label flex-1 truncate">{t("harnesses.install")}</span>
+                          </Button>
+                        )}
+                      </>
+                    );
+                  })()
                 ) : selected && !searching && !starredView && signInNote && !cloudDisconnected(selected) ? (
                   <>
                     {pickerState(selected) !== "unsupported" && (
@@ -2684,7 +2696,7 @@ export function ModelPicker(given: ModelPickerProps) {
                   <div className={emptyNote}>
                     {selected.folder?.state === "needs-trust"
                       ? t("picker.trustFirst")
-                      : (selected.folder?.diagnostic ?? unavailableText)}
+                      : (selected.folder?.diagnostic ?? t("picker.noModels"))}
                   </div>
                 ) : selectedOther && selected.folder?.state === "needs-enable" ? (
                   <Button
@@ -2762,7 +2774,6 @@ export function ModelPicker(given: ModelPickerProps) {
                               : undefined
                           }
                           {...(model.included ? { note: model.included } : {})}
-                          unavailable={model.unavailable ? unavailableText : undefined}
                           reason={model.unavailable}
                           update={
                             releaseUpdate ? (
