@@ -162,6 +162,15 @@ class UnreadRead(Exception):
     """
 
 
+class StillRunning(Exception):
+    """A red whose run is being rerun: the failed job's newer attempt has not finished, so the head has no verdict on
+    it yet. hq#56109 at 58d69e85 (2026-12-13): run 49073128893's attempt 1 failed 'polling-guard' at 05:46Z, attempt
+    2 started at 06:06Z, last_real_jobs kept only the running attempt 2, and judge() said "no failed job found", an
+    exit 1 the land queue records as the PR's own red. Not a Refused, so only main() catches it: exit 3, a wait, which
+    land-judge reads as a retry (classifier_rate_limited), never as red_not_excused. Detector:
+    tests/test_base_red_rerun_running.py."""
+
+
 class BrokerRefusedRead(Exception):
     """A read the lane-gh broker refused for its shape, as rate_limit_aware re-raises it so the comparison cannot
     swallow it: UnreadRead's reason exactly. Before it, the refusal was an Unread, so main() exited 3 and land-judge
@@ -7117,6 +7126,7 @@ DERIVED_STATUSES = {
                                           r"probed\))?$"),
 }
 PENDING_CHECK = ("queued", "in_progress", "waiting", "requested", "pending")
+RUNNING_KEY = ("running-jobs",)  # head_jobs' SEEN: the jobs of the asked runs still running (StillRunning)
 
 
 def read_in_full(pages: object, key: str, what: str) -> list[dict]:
@@ -7422,6 +7432,11 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
         # cancelled: #40963 review F1, a cancelled run whose jobs all passed still read "no failed job found"), and of
         # a run with a cancelled or stale job beside its failures; a run of plain failures reads no run list.
         run_jobs = last_real_jobs(repo, run, github)
+        # A job still running (a rerun's newer attempt, StillRunning): judge() says "still running" when nothing
+        # else on the head is red, never "no failed job found".
+        seen.setdefault(RUNNING_KEY, []).extend(
+            f"'{job.get('name', '')}' (job {job.get('id')}, attempt {job.get('run_attempt') or 1}, {job.get('status')})"
+            for job in run_jobs if job.get("status") in PENDING_CHECK)
         every_job = run_jobs  # validate_run_rollup's RUN_JOBS: the cancelled needs passed over below still count
         superseded = (superseding_run(repo, sha, run, github, seen)
                       if not any(job.get("conclusion") in VERDICT_REDS for job in run_jobs)
@@ -11810,6 +11825,10 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
     jobs = head_jobs(repo, sha, runs, checks, github, base=base, excused=audit, suites=suites, ignored=audit,
                      seen=run_reads, evidence=evidence, rollup_jobs=rollup_jobs)
     if not jobs and not audit:
+        if running := run_reads.get(RUNNING_KEY):
+            # A rerun of the red is still going (StillRunning): no verdict yet, so neither excused nor the PR's own.
+            raise StillRunning(f"run {', '.join(map(str, runs))} has no finished failed job; still running: "
+                               f"{', '.join(running[:5])}; judge it again when it completes")
         # A red run or check with no failed job to show has nothing the base can excuse.
         raise Refused("no failed job found on the head to compare with the base")
     # The shared generated-files check is judged after its host (generated_stale_host).
@@ -12357,6 +12376,10 @@ def main(argv: list[str] | None = None) -> int:
         # a tool error (broker_refused) naming the fix in these words, never as a quota or a red.
         print(f"not judged, tool error: {error}", file=sys.stderr)
         return 4
+    except StillRunning as error:
+        # Not "not excused": the red's rerun has not finished. Exit 3, a retry in land-judge, never a strike.
+        print(f"not judged: still running: {error}", file=sys.stderr)
+        return 3
     except unread_classes() as error:
         # Not "not excused": nothing was read, so nothing was judged. land-judge reads 3 as a retry
         # (classifier_rate_limited), never as the red_not_excused strike an exit 1 would record.

@@ -336,9 +336,10 @@ jobs:
           # checkout sparse removes unrelated app/web history and makes the checkout proportional to what it builds.
           # The helper crates also compile in files outside their trees (include_str!, build.rs reads):
           # tests/test_nightly_pr_build.py lists them and fails when one is not in this set.
-          # `.gitignore` (no leading slash) checks out every .gitignore: Cargo (gix) reads a skip-worktree one from the
-          # object store, which a blobless checkout may lack, and stops with "Failed to update the excludes stack"
-          # (tests/test_nightly_helpers_gitignore_on_disk.py).
+          # `.gitignore` (no leading slash) checks out every .gitignore: Cargo's package walk reads the ones above
+          # a crate when it meets the untracked target/. Left out, they are skip-worktree with no blob, and Cargo
+          # fails "Failed to update the excludes stack" (run 49069400446, a runner image with git 2.43, which has no
+          # GIT_NO_LAZY_FETCH, so sparse-gitignore-blobs.sh read them as present). Checked out, any git fetches them.
           sparse-checkout: |
             /.cargo/
             /.github/actions/runner-cargo-home/
