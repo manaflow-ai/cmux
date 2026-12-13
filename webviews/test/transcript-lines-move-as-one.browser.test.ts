@@ -26,13 +26,14 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
   const webviews = path.resolve(import.meta.dir, "..");
 
   const SESSION = "0190a000-0000-7000-8000-0000000000d8";
+  let working = false;
   const summary = () => ({
     sessionId: SESSION,
     cwd: "/home/dev/sun",
     title: "Dock",
     harness: "claude",
     family: "claude",
-    status: "idle",
+    status: working ? "working" : "idle",
     steering: true,
     queuePaused: false,
     queued: 0,
@@ -58,8 +59,9 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
     method: "session/update",
     params: { sessionId: "agent-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
   });
-  /// A long first turn and a short second one, both `hoursAgo` old.
-  const history = (hoursAgo: number) => {
+  /// A long first turn and a short second one, both `hoursAgo` old; `tools`: the second ends on tool calls,
+  /// `running`: it is still working.
+  const history = (hoursAgo: number, tools = false, running = false) => {
     events = [];
     behind = hoursAgo * 36e5;
     record("mux", "user_message", { text: "Fill the view", promptId: "p-0" });
@@ -70,7 +72,44 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
     record("mux", "user_message", { text: "Earlier question", promptId: "p-1" });
     record("mux", "turn_started", {});
     record("in", "agent_message_chunk", chunk("Earlier answer."));
-    record("mux", "turn_result", { status: "completed" });
+    if (tools) {
+      // The turn ends on tool calls with output, the last one at the bottom of the view.
+      for (let index = 0; index < 4; index++) {
+        const toolCallId = `tool-${index}`;
+        record("in", "tool_call", {
+          method: "session/update",
+          params: {
+            sessionId: "agent-1",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId,
+              title: `rg -n 'paint' src/pane-${index}`,
+              kind: "execute",
+              status: "in_progress",
+              rawInput: { command: `rg -n 'paint' src/pane-${index}` },
+            },
+          },
+        });
+        const output = Array.from(
+          { length: 14 },
+          (_, line) => `src/pane-${index}/view.ts:${line + 1}: paint line ${line}`,
+        );
+        record("in", "tool_call_update", {
+          method: "session/update",
+          params: {
+            sessionId: "agent-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              status: "completed",
+              content: [{ type: "content", content: { type: "text", text: output.join("\n") } }],
+              rawOutput: { exit_code: 0 },
+            },
+          },
+        });
+      }
+    }
+    if (!running) record("mux", "turn_result", { status: "completed" });
     behind = 0;
     opened = events.length;
   };
@@ -228,6 +267,14 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
         mutations = 0;
         frame["dbg.viewStyle"] = scroller.style.cssText.length;
         frame["dbg.listScroll"] = scroller.scrollTop;
+        // A disclosure's header (a tool call's), judged: the reader's click holds it where it is.
+        const heads = scroller.querySelectorAll<HTMLElement>(".cv-tool.is-toggle");
+        heads.forEach((head, index) => {
+          const rect = head.getBoundingClientRect();
+          if (rect.height > 0.5) frame[`head:${index}`] = rect.top;
+        });
+        // The list's own scroll offset, judged, while a disclosure opens: a jump down and back is a split.
+        if ((window as unknown as { __judgeScroll?: boolean }).__judgeScroll) frame["list.scroll"] = scroller.scrollTop;
         frame["dbg.listScrollHeight"] = scroller.scrollHeight;
         const view = scroller.getBoundingClientRect();
         for (const row of scroller.querySelectorAll<HTMLElement>(".acpmux-thread > .acpmux-row, [data-row-id]")) {
@@ -404,6 +451,47 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
         } finally {
           readThrough = undefined;
           await page.close();
+        }
+      });
+  // ask-ae2b2a8a50: at the bottom of a chat, opening a tool call's output jumped the view down and snapped it
+  // back. The header the reader clicked stays where it is while its output opens under it
+  // (conversation/useAnchoredCollapse.ts), with no jump of the scroll offset, open and closed again, idle
+  // and while the turn is still working.
+  for (const [name] of engines)
+    for (const [list, hash] of Object.entries(LISTS))
+      test(`${name}, ${list} list: opening and closing a tool call at the bottom moves nothing but its output`, async () => {
+        const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
+        await installPaintedFrames(page);
+        const results: (Awaited<ReturnType<typeof judge>> & { drift: number })[] = [];
+        for (const state of ["idle", "working"] as const) {
+          working = state === "working";
+          history(0, true, working);
+          await open(page, hash);
+          await page.evaluate(() => {
+            (window as unknown as { __judgeScroll?: boolean }).__judgeScroll = true;
+          });
+          const head = page.locator(".acpmux-scroll .cv-tool.is-toggle").last();
+          await head.waitFor();
+          for (const step of ["open", "close"] as const) {
+            const before = (await head.boundingBox())!.y;
+            await probe(page);
+            await head.click();
+            // fixed-wait: the fold plays and the rows settle.
+            await page.waitForTimeout(900);
+            const result = await judge(page, `${name}/${list}/${state}/${step}`);
+            const after = (await head.boundingBox())!.y;
+            console.log(
+              `MOVES_AS_ONE_HEAD ${JSON.stringify({ label: `${name}/${list}/${state}/${step}`, before, after })}`,
+            );
+            results.push({ ...result, drift: Math.abs(after - before) });
+          }
+        }
+        working = false;
+        await page.close();
+        for (const result of results) {
+          expect(result.frames).toBeGreaterThan(20);
+          expect(result.splits).toEqual([]);
+          expect(result.drift).toBeLessThan(1);
         }
       });
 });
