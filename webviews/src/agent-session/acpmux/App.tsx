@@ -2278,7 +2278,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   // A page without a session checks its own selected target (NewTabScreen), never a guessed one.
   const [authRouteVersion, setAuthRouteVersion] = useState(0);
-  const setChatRoute = useCallback(async (sessionId: string, routeId: string) => {
+  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
     await client.setChatRoute(sessionId, routeId);
@@ -2712,8 +2712,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Show Verbose Transcript (palette): this chat to Verbose and back.
   useVerboseToggleCommand(shownSessionId);
   const chatPresentation = presentationOfDetail(chatDetail);
-  // Normal (default) draws no thoughts; Thinking and Verbose do (thoughts.ts `withoutThoughts`).
-  const chatThoughts = showsThoughts(chatDetail);
+  // Normal (default) draws no thoughts for most harnesses; Thinking, Verbose, and Gemini /
+  // Antigravity sessions keep thoughts so tool calls do not strip them (thoughts.ts).
+  const listedSession = shownSessionId
+    ? snapshot.sessions.find((entry) => entry.sessionId === shownSessionId)
+    : undefined;
+  const configModel = snapshot.summary?.configOptions?.find(
+    (opt) => opt.category === "model" || opt.id === "model",
+  )?.currentValue;
+  const chatThoughts = showsThoughts(chatDetail, {
+    family: snapshot.summary?.family,
+    harness: snapshot.summary?.harness ?? snapshot.summary?.sessionStart?.harness ?? listedSession?.harness,
+    model:
+      snapshot.summary?.model ??
+      snapshot.summary?.confirmedModel ??
+      snapshot.summary?.sessionStart?.model ??
+      configModel ??
+      listedSession?.model,
+  });
   // Verbose draws each hook's run (conversation/hookRun.ts); the other levels leave them out.
   const chatHooks = showsHooks(chatDetail);
   // Leo's alternate -ing verbs need the explicit Rotate setting; otherwise this context stays
@@ -2862,6 +2878,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     readSubagentLog,
     connected,
   );
+  const selectedSubagent = subagentView ? freshAgents.find((agent) => agent.id === subagentView) : undefined;
+  const childThoughts =
+    selectedSubagent && (selectedSubagent.harness || selectedSubagent.model || selectedSubagent.spawnModel)
+      ? showsThoughts(chatDetail, {
+          harness:
+            selectedSubagent.harness ??
+            snapshot.summary?.harness ??
+            snapshot.summary?.sessionStart?.harness ??
+            listedSession?.harness,
+          model: selectedSubagent.model ?? selectedSubagent.spawnModel,
+        })
+      : chatThoughts;
   const childRows = useMemo(() => {
     if (workflowTranscript.rows) return workflowTranscript.rows;
     if (!subagentView) return undefined;
@@ -12908,8 +12936,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     newTabGeneration,
     setNewTabAppGone,
     newTabAdoptions,
-    setupContinuation,
-    setHarnessesOpen,
     handleCmuxCommand,
     importFile,
     importError,
