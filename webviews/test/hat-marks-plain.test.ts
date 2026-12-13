@@ -46,7 +46,9 @@ await requireBrowserLane("hat-marks-plain.test.ts", async () => {
         const found = await page.evaluate(() => {
           const head = document.querySelector(".acpmux-running-tray__head")!;
           return {
-            marks: head.querySelectorAll(".acpmux-running-tray__stack-mark, .acpmux-hat-deck__face").length,
+            marks: head.querySelectorAll(
+              ".acpmux-running-tray__stack-mark, .acpmux-hat-deck__face, .acpmux-running-tray__kind > [data-icon]",
+            ).length,
             badged: head.querySelectorAll(".cv-sender-icon[data-badged], .cv-sender-icon").length,
           };
         });
