@@ -432,7 +432,7 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertIn("rc_dry", (doc.get("on", doc.get(True))["workflow_dispatch"].get("inputs") or {}))
         bare = [n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-                if ("'refs/heads/rc-dry/'" in line and "inputs.rc_dry == 'intel'" not in line)
+                if ("'refs/heads/rc-dry/'" in line and not re.search(r"inputs\.rc_dry (?:==|!=) 'intel'", line))
                 or ("refs/heads/rc-dry/*" in line and "RC_DRY" not in line)]
         self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
 
