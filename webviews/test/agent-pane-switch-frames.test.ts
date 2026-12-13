@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
+import { installFeelProbe, record } from "./feel/probe";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -94,7 +95,13 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
       method: "session/update",
       params: {
         sessionId: finished.listed.sessionId,
-        update: { sessionUpdate: "tool_call", toolCallId: file, title: `Read ${file}`, kind: "read", status: "completed" },
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: file,
+          title: `Read ${file}`,
+          kind: "read",
+          status: "completed",
+        },
       },
     },
   }));
@@ -103,7 +110,7 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
     event.seq = index + 1;
     event.at = START + index * 1000;
   });
-  const chats = new Map([A, B, finished].map((entry) => [entry.listed.sessionId, entry]));
+  const chats = new Map([A, B].map((entry) => [entry.listed.sessionId, entry]));
 
   let attaches = 0;
   let malformedAttachFor: string | undefined;
@@ -298,8 +305,10 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
 
   test("a cached finished chat paints its tool calls folded before attach completes", async () => {
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
+    chats.set(finished.listed.sessionId, finished);
     try {
       await installRenderedFrames(page);
+      await installFeelProbe(page);
       await page.goto(url(A.listed.sessionId));
       await page.getByText("Retry added.").waitFor();
       const frames = await page.evaluate(
@@ -349,10 +358,16 @@ await requireBrowserLane("agent-pane-switch-frames.test.ts", async () => {
       expect(before.length).toBeGreaterThan(0);
       expect(exposed).toEqual([]);
       const fold = page.locator("button.cv-worked").last();
-      await fold.click();
-      await page.locator(".cv-tool").first().waitFor();
+      const trace = await record(page, { states: { tool: { selector: ".cv-tool" } } }, async () => {
+        await fold.click();
+        await page.locator(".cv-tool").first().waitFor();
+      });
+      const click = trace.events.find((event) => event.type === "click")!;
+      const firstTool = trace.frames.find((frame) => frame.states.tool)!;
+      console.log(`cached-finished: click to first tool ${Math.round(firstTool.t - click.t)} ms`);
       expect(await fold.getAttribute("aria-expanded")).toBe("true");
     } finally {
+      chats.delete(finished.listed.sessionId);
       await page.close();
     }
   });
