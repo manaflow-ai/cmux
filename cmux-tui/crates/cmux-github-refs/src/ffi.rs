@@ -209,3 +209,55 @@ pub unsafe extern "C" fn gr_import(ptr: *const u8, len: usize) {
         store.take_dirty();
     });
 }
+
+/// The agent references in `text` (agent_refs::scan_agent_refs), as four u32s each at
+/// `gr_out32_ptr`: start, end, the slug's start and the kind (1 helper, 2 session, 3 bg). Returns
+/// how many.
+///
+/// # Safety
+/// UTF-16 text the page wrote.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gr_agent_refs(ptr: *const u16, len: usize) -> usize {
+    // SAFETY: the page wrote it.
+    let text = unsafe { utf16(ptr, len) };
+    let spans = crate::agent_refs::scan_agent_refs(text);
+    let mut out = OUT32.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    out.clear();
+    for span in &spans {
+        let at = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        out.extend_from_slice(&[
+            at(span.start),
+            at(span.end),
+            at(span.slug_start),
+            span.kind as u32,
+        ]);
+    }
+    spans.len()
+}
+
+/// 1 when the hex run at `start..end` of `text` is written as a commit (agent_refs::commit_context), else 0.
+///
+/// # Safety
+/// UTF-16 text the page wrote.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gr_commit_context(
+    ptr: *const u16,
+    len: usize,
+    start: u32,
+    end: u32,
+) -> u32 {
+    // SAFETY: the page wrote it.
+    let text = unsafe { utf16(ptr, len) };
+    u32::from(crate::agent_refs::commit_context(text, start as usize, end as usize))
+}
+
+/// The slug of a name (agent_refs::slug), UTF-8 at `gr_out_ptr`.
+///
+/// # Safety
+/// A UTF-8 string the page wrote.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gr_slug(ptr: *const u8, len: usize) -> usize {
+    // SAFETY: the page wrote it.
+    let name = unsafe { utf8(ptr, len) };
+    answer(crate::agent_refs::slug(name).into_bytes())
+}
