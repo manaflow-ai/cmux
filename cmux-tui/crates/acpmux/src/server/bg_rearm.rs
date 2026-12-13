@@ -87,6 +87,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
                         None,
                         call,
                         crate::session_budget::TaskClass::Task,
+                        None,
                     )
                     .await?;
                 // The row of the task it was came with the chat's log: it ends here and gives its

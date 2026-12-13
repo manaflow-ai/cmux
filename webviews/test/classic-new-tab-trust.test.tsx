@@ -292,7 +292,7 @@ test("a start refused after a while keeps the New Tab page until then, and gives
   expect(started).toEqual([folder, folder]);
 }, 60_000);
 
-// Leo, 2026-11-17, on the chat view a refused start from New Tab left: "this is an old ass deprecated
+// Leo, 2026-11-17, on the chat view a refused start from New Tab left: "this is an old bad deprecated
 // view. this should not have been shown." The page comes back instead, with the reason and Retry.
 test("a start refused for another reason comes back to the page with the prompt, and Retry starts the chat in the folder", async () => {
   const folder = "/Users/sample/busy-project";

@@ -1,0 +1,21 @@
+{
+  "id": "window-home-not-a-workspace",
+  "title": "A window's own Home on the Mac (a workspace titled Chief holding Home's page first, the Mac's WorkspaceModel.isWindowHome) is never a Workspaces row or search result on the phone, pinned or not, as the store's home workspace (kind home) never is; the other rows keep their order and pins, and the Chief tab still opens Chief",
+  "source": [
+    "regression:window-home-not-a-workspace",
+    "aziz:2026-12-10-chief-not-a-workspace"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/WindowHomeWorkspaceTests",
+    "CmuxMobileLiveTests/HomeWorkspaceTests"
+  ],
+  "ui": [
+    "WindowHomeNotAWorkspaceUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceProjection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+WindowHome.swift",
+    "cmux-next-ios/UITests/WindowHomeNotAWorkspaceUITests.swift"
+  ]
+}

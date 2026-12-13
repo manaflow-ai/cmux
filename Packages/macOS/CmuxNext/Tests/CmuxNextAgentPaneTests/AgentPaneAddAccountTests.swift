@@ -144,7 +144,7 @@ struct AgentPaneAddAccountTests {
         let reply = await request.reply(in: model, keys: keys)
         let error = try #require(reply["error"] as? [String: Any])
         #expect(error["code"] as? String == "account.failed")
-        #expect(error["message"] as? String == AgentPaneAddAccount.notAToken)
+        #expect(error["userMessage"] as? String == AgentPaneAddAccount.notAToken)
         #expect(keys.stored.isEmpty)
     }
 
@@ -163,8 +163,58 @@ struct AgentPaneAddAccountTests {
         let reply = await request.reply(in: model, keys: keys)
         let error = try #require(reply["error"] as? [String: Any])
         #expect(error["code"] as? String == "account.failed")
-        #expect(error["message"] as? String == "too many Claude tokens")
+        // The page shows a refusal's `userMessage` (AgentPaneReply.failure, global.d.ts NativeReply).
+        #expect(error["userMessage"] as? String == "too many Claude tokens")
         #expect(keys.deleted == ["keychain:test/claude-token-1"])
+    }
+
+    // A request that reaches the relay but whose response is lost or unreadable may already
+    // have committed the account. Only a matching JSON-RPC refusal permits credential deletion.
+    @Test(arguments: ["claude-token", "direct-api-key"], ["refused", "lost", "oversized"])
+    func credentialCleanupDependsOnAnExplicitRefusal(kind: String, outcome: String) async throws {
+        let token = kind == "claude-token"
+        let method = token ? "_acpmux/connections/claude_token.add" : "_acpmux/route/add"
+        let response: String
+        switch outcome {
+        case "refused":
+            response = #"{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"account refused"}}"#
+        case "oversized":
+            response = String(repeating: "x", count: (1 << 20) + 1)
+        default:
+            // The relay reads the add request, writes a blank line (ignored), then closes.
+            response = ""
+        }
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("u-\(UUID().uuidString).sock").path
+        let relay = try OneShotRelay(path: socket, replies: [
+            #"{"jsonrpc":"2.0","id":1,"result":{"_meta":{"acpmux":{"origin":"local"}}}}"#,
+            response,
+        ])
+        defer { relay.stop() }
+        let model = AgentPaneModel(host: AccountNoHost(), sessionId: "session-1")
+        model.transport.acpmuxSocket = socket
+        model.transport.gestures.record(click: true)
+        let keys = MemoryKeys()
+        let request = try #require(AgentPaneAddAccount(params: [
+            "id": "work", "kind": kind, "family": token ? "claude" : "codex",
+            "secret": token ? "sk-ant-oat01-abc" : "sk-proj-abc",
+        ]))
+        let reply = await request.reply(in: model, keys: keys)
+        let error = try #require(reply["error"] as? [String: Any])
+        let calls = relay.requests.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        let add = try #require(calls.first { $0["method"] as? String == method })
+        let params = try #require(add["params"] as? [String: Any])
+        let reference = "keychain:test/claude-token-1"
+        #expect(params["secret"] as? String == reference)
+        #expect(keys.stored[reference] != nil)
+        if outcome == "refused" {
+            #expect(error["userMessage"] as? String == "account refused")
+            #expect(keys.deleted == [reference])
+        } else {
+            if outcome == "oversized" {
+                #expect(error["userMessage"] as? String == "\(method) reply too large")
+            }
+            #expect(keys.deleted.isEmpty)
+        }
     }
 
     @Test func aSetupTokenForAnotherFamilyIsRefused() async throws {
@@ -176,5 +226,38 @@ struct AgentPaneAddAccountTests {
         let reply = await request.reply(in: model, keys: keys)
         #expect((reply["error"] as? [String: Any])?["code"] as? String == "account.failed")
         #expect(keys.stored.isEmpty)
+    }
+
+    // An API key is pasted as the key itself: into the Keychain, and the route gets only its reference.
+    @Test func anApiKeyIsStoredAndTheRouteGetsItsReference() async throws {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("k-\(UUID().uuidString).sock").path
+        let relay = try OneShotRelay(path: socket, replies: [
+            #"{"jsonrpc":"2.0","id":1,"result":{"_meta":{"acpmux":{"origin":"local"}}}}"#,
+            #"{"jsonrpc":"2.0","id":2,"result":{"id":"codex-key","kind":"direct-api-key"}}"#,
+        ])
+        defer { relay.stop() }
+        let model = AgentPaneModel(host: AccountNoHost(), sessionId: "session-1")
+        model.transport.acpmuxSocket = socket
+        model.transport.gestures.record(click: true)
+        let keys = MemoryKeys()
+        let request = try #require(AgentPaneAddAccount(params: ["id": "codex-key", "kind": "direct-api-key",
+                                                                "family": "codex", "name": "Work key",
+                                                                "secret": " sk-proj-abc\n"]))
+        let reply = await request.reply(in: model, keys: keys)
+        #expect(reply["error"] == nil)
+        #expect(keys.stored == ["keychain:test/claude-token-1": "sk-proj-abc"])
+        let calls = relay.requests.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        let add = try #require(calls.first { $0["method"] as? String == "_acpmux/route/add" })
+        let params = try #require(add["params"] as? [String: Any])
+        #expect(params["secret"] as? String == "keychain:test/claude-token-1")
+        #expect(params["provider"] as? String == "openai")
+        #expect(params["servesCloud"] as? Bool == false)
+        #expect(!relay.requests.joined().contains("sk-proj"))
+    }
+
+    @Test func aKeyReferenceGoesThroughAsWritten() async throws {
+        #expect(AgentPaneAddAccount.isReference("keychain:cmux/openai"))
+        #expect(AgentPaneAddAccount.isReference("env:OPENAI_API_KEY"))
+        #expect(!AgentPaneAddAccount.isReference("sk-proj-abc"))
     }
 }

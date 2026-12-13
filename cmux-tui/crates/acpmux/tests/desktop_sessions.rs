@@ -1,7 +1,7 @@
 //! Desktop sessions against a real daemon with its default settings (`src/hub/desktop_bridge.rs`;
 //! Leo, 2026-12-01: "acpmux/cmux should be able to see the desktop sessoins"): a live Claude
 //! desktop session, known only from the registry entry and transcript Claude Code wrote, is a
-//! row of `acpmux ls` under its own name, marked view only, with no setting turned on; with
+//! row of `acpmux ls` under its own name with no setting turned on; with
 //! `agents.desktopSessions.enabled` false it is not listed.
 #![cfg(unix)]
 
@@ -23,6 +23,10 @@ const NAME: &str = "desktop-zoe";
 /// A state folder and a home whose Claude store holds one live desktop session (this test
 /// process stands in for the app's Claude Code) with a one-line transcript.
 fn stage(tag: &str) -> daemon_env::Scratch {
+    stage_entrypoint(tag, "claude-desktop")
+}
+
+fn stage_entrypoint(tag: &str, entrypoint: &str) -> daemon_env::Scratch {
     // Short: the socket path must stay under the macOS limit.
     let dir = daemon_env::Scratch::new(&format!("amx-dsk-{tag}"));
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -44,7 +48,7 @@ fn stage(tag: &str) -> daemon_env::Scratch {
     let pid = std::process::id();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     let entry = json!({
-        "pid": pid, "sessionId": SESSION, "cwd": cwd, "entrypoint": "claude-desktop",
+        "pid": pid, "sessionId": SESSION, "cwd": cwd, "entrypoint": entrypoint,
         "kind": "interactive", "name": NAME, "version": "2.1.310", "status": "idle",
         "messagingSocketPath": work.join("inbox.sock").display().to_string(),
         "startedAt": u64::try_from(now.as_millis()).unwrap(),
@@ -102,7 +106,7 @@ fn stop(dir: &Path) {
 }
 
 #[test]
-fn a_live_claude_desktop_session_is_listed_view_only_with_no_setting() {
+fn a_live_claude_desktop_session_is_listed_with_no_setting() {
     let dir = stage("on");
     start(&dir);
     // Listed once the daemon's start settled.
@@ -117,7 +121,7 @@ fn a_live_claude_desktop_session_is_listed_view_only_with_no_setting() {
     };
     let shown = row.to_string();
     assert!(shown.contains("claude-desktop"), "the row names the app: {shown}");
-    assert!(shown.contains("view-only"), "the row says it is view only: {shown}");
+    assert!(!shown.contains("view-only"), "default peer delivery is enabled: {shown}");
     assert!(shown.contains(SESSION), "the row is the app's conversation: {shown}");
     // Nothing was written into the app's store: the entry, and no key or token beside it.
     let sessions = daemon_env::home(&dir).join(".claude/sessions");
@@ -126,29 +130,6 @@ fn a_live_claude_desktop_session_is_listed_view_only_with_no_setting() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(entries, vec![format!("{}.json", std::process::id())]);
-    // A send is queued by the outbox and never delivered: nothing reaches the app's session, and
-    // its transcript stays as the app wrote it.
-    let sent = cli(&dir, &["send", "--no-wait", NAME, "are you there?"]);
-    assert!(sent.status.success(), "{}", text(&sent));
-    let out = String::from_utf8_lossy(&sent.stdout).into_owned();
-    let delivery = out
-        .split_whitespace()
-        .find_map(|word| word.strip_prefix("id="))
-        .unwrap_or_else(|| panic!("no delivery id: {out}"))
-        .to_owned();
-    let mut last = Value::Null;
-    for _ in 0..50 {
-        let status = cli(&dir, &["--json", "send", "--status", &delivery]);
-        last = serde_json::from_slice(&status.stdout).unwrap_or(Value::Null);
-        assert_ne!(last["status"], "delivered", "a view-only row took a prompt: {last}");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    println!("the send to a view-only row, 5 s on: {last}");
-    let transcript = daemon_env::home(&dir)
-        .join(".claude/projects")
-        .join(dir.join("w").display().to_string().replace(['/', '.'], "-"))
-        .join(format!("{SESSION}.jsonl"));
-    assert_eq!(fs::read_to_string(&transcript).unwrap().lines().count(), 1, "the transcript grew");
     stop(&dir);
 }
 
@@ -185,4 +166,38 @@ fn the_setting_turned_off_lists_no_desktop_session() {
         std::thread::sleep(Duration::from_millis(500));
     }
     stop(&dir);
+}
+
+#[test]
+fn entrypoint_changes_refresh_unchanged_session_folders_while_listing_stays_on() {
+    // Repeat with fresh daemons so each change starts from a stable, complete scan. There is no
+    // registry write after startup: only the settings notification can invalidate the cache.
+    for attempt in 0..3 {
+        let dir = stage_entrypoint(&format!("refresh-{attempt}"), "cli");
+        let sessions = daemon_env::home(&dir).join(".claude/sessions");
+        let modified = fs::metadata(&sessions).unwrap().modified().unwrap();
+        let settings = daemon_env::home(&dir).join(".config/cmux");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("cmux-next.json"), "{}").unwrap();
+        start(&dir);
+        std::thread::sleep(Duration::from_secs(6));
+        let (rows, all) = listed(&dir);
+        assert!(rows.is_empty(), "CLI session is excluded by default: {all}");
+        fs::write(
+            settings.join("cmux-next.json"),
+            r#"{"agents":{"desktopBridge":{"entrypoints":["cli"]}}}"#,
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let (rows, all) = listed(&dir);
+            if !rows.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "settings did not refresh the live scan: {all}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(fs::metadata(&sessions).unwrap().modified().unwrap(), modified);
+        stop(&dir);
+    }
 }

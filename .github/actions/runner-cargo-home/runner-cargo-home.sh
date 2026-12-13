@@ -18,6 +18,24 @@
 # Linux pool slots share one crate cache across uids) gets one too. Other
 # ephemeral and single-runner hosts, and a job that sets CARGO_HOME itself to
 # anything but $HOME/.cargo, keep their CARGO_HOME.
+#
+# Sibling runners are found two ways: .runner markers beside this runner's
+# directory (the Macs' layout), and on Linux any other live Runner.Listener that
+# runs as this user with this HOME. The owned elastic hosts (ovh-N-el-wK,
+# hetzner-N-el-wK) run 20-30 slots as user runner, HOME /home/runner, each with
+# its work folder at /cache/work/elastic/wK/work and its runner directory
+# elsewhere, so no marker sat beside another and every slot printed "does not
+# share its HOME" while all of them built from one ~/.cargo/registry/src. Another
+# slot's rust-cache post step, its "Strip the workspace's own output" step
+# (rm -rf the registry's src) or its R2 registry restore (which replaces the
+# registry) then removed a crate's source directory under a running build, and
+# cargo failed canonicalizing that package root after rustc finished:
+# "could not parse/generate dep info at: .../target/debug/deps/syn-*.d ... No such
+# file or directory" (nightly App Store shelf, jobs 143643045587 on ovh-3-el-w7
+# at 17:12:14Z, when the syn it had compiled since 17:11:54Z finished, its sources
+# removed at 17:12:10Z by ovh-3-el-w14's strip; and 143699857213 on ovh-1-el-w11
+# at 19:10:32Z, during ovh-1-el-w3's rust-cache post step; 2026-12-02). 19 of 35
+# failed cargo jobs sampled on elastic slots on 2026-12-01/02 failed this way.
 set -euo pipefail
 
 : "${GITHUB_ENV:?GITHUB_ENV is required}"
@@ -67,9 +85,25 @@ runners=0
 for marker in "$(dirname "$runner_root")"/*/.runner; do
   [[ -f "$marker" ]] && runners=$((runners + 1))
 done
+# Linux: the live runner listeners (one per running runner instance, busy or idle, this one's own among them) that
+# run as this user with this HOME (the header above: the elastic slots). /proc/PID belongs to the process's user,
+# who can read its environ. Builtins for the walk (a busy host runs thousands of processes); tr only for a listener.
+# On a Mac, or in a container whose /proc holds no listener, this counts none and the markers decide.
+listeners=0
+for proc in /proc/[0-9]*; do
+  comm=""
+  { read -r comm < "$proc/comm"; } 2>/dev/null || true
+  [[ "$comm" == Runner.Listener && -O "$proc" ]] || continue
+  listener_home="$( { tr '\0' '\n' < "$proc/environ"; } 2>/dev/null | sed -n 's/^HOME=//p' | head -n 1 || true)"
+  if [[ -n "$listener_home" && "${listener_home%/}" == "${HOME%/}" ]]; then
+    listeners=$((listeners + 1))
+  fi
+done
 why=""
 if [[ "$runners" -ge 2 && -f "$runner_root/.runner" ]]; then
   why="$runners runner instances share $HOME"
+elif [[ "$listeners" -ge 2 ]]; then
+  why="$listeners live runner instances run as $(id -un) with HOME $HOME"
 else
   # A host's registry this user cannot write: the Linux pool slots bind one crate cache
   # under every slot's ~/.cargo/registry/cache, and a crate another slot's uid fetched (or

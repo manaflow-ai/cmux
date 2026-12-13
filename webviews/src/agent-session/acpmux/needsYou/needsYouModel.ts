@@ -85,8 +85,8 @@ export function sideQuestionPrompt(item: NeedsYouItem, question: string): string
   return lines.join("\n");
 }
 
-/// A permission's answer's letter, as the permission card's (permissions/prompt.ts
-/// PERMISSION_LETTERS): y allows once, n denies. A question's choices and a held pair's Resume
+/// A permission's answer's letter in the needs-you list: y allows once, n denies (the permission
+/// card itself takes no letters since Unified C2). A question's choices and a held pair's Resume
 /// have none; the list offers no lasting allow, so it has no a.
 export function answerKey(item: NeedsYouItem, choice: NeedsYouAnswer): "y" | "n" | undefined {
   if (!item.permissionId || item.question || item.kind === "held") return undefined;

@@ -1,0 +1,20 @@
+{
+  "id": "browser-keybar-leaves-with-its-tab",
+  "title": "The Mac's browser streamed into a tab with its keyboard and key bar up, then another tab by every route (a swipe back and forward, a chip near and to the agent chat two away, a grid pick, the quick slide's dock, a new browser tab, Back to Workspaces): the key bar and the keyboard go with the browser tab, the terminal's composer takes typing with no key bar over it, a browser beside the terminal on screen never raises its keyboard when its page focuses a field, and a terminal's keyboard does not follow it onto the browser",
+  "source": ["regression:browser-keybar-leaves-with-its-tab"],
+  "kit": ["CmuxMobileBrowserStreamTests/StreamFocusTests"],
+  "ui": ["TerminalTabDockUITests"],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabSwitchKeyboard.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/QuickSlide.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/StripLanding.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamKeyBar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserBottomRow.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+TerminalTabs.swift",
+    "cmux-next-ios/UITests/TerminalTabDockUITests.swift"
+  ]
+}

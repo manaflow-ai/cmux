@@ -2,8 +2,8 @@
 ///
 /// The step used to swap two buttons, `PrimaryCapsule("Continue")` and
 /// `TextCTA("Not now")`, when the active space's online Mac appeared. That flip
-/// lands when the team's Mac list answers, which on a loaded phone is seconds
-/// after the page opens, right when the user taps: the finger stayed on a
+/// lands when a Mac allows this iPhone, which can be seconds after the page
+/// opens, right when the user taps: the finger stayed on a
 /// button that had been removed, and the tap was lost. Now there is one button
 /// with one identity; only its label and emphasis follow the state, so a press
 /// survives the flip.
@@ -14,9 +14,9 @@
 /// to the next step either way.
 public struct PairMacCallToAction: Equatable, Sendable, Identifiable {
     public enum Emphasis: Equatable, Sendable {
-        /// The accent capsule: a Mac is online.
+        /// The accent capsule: a Mac allowed this iPhone.
         case primary
-        /// Plain text: still waiting for a Mac.
+        /// Plain text: still waiting for a Mac to allow this iPhone.
         case text
     }
 
@@ -31,9 +31,10 @@ public struct PairMacCallToAction: Equatable, Sendable, Identifiable {
     public let title: String
     public let emphasis: Emphasis
 
-    public init(macOnline: Bool) {
-        title = macOnline ? "Continue" : "Not now"
-        emphasis = macOnline ? .primary : .text
+    /// `macReady`: a Mac in the chosen space allowed this iPhone (`MacApproval`).
+    public init(macReady: Bool) {
+        title = macReady ? "Continue" : "Not now"
+        emphasis = macReady ? .primary : .text
     }
 
     public var id: String { Self.accessibilityIdentifier }

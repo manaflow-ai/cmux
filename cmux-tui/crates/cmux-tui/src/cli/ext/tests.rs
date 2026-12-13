@@ -1409,6 +1409,31 @@ fn fetch_commit_pins_ignore_shadowing_remote_branches_and_tags() {
     assert!(source::fetch(&url, &[missing], Some("widgets/hello"), &clone).is_err());
 }
 
+/// A repository that moves a tag (cmux's `nightly` moves every night) must not break the next
+/// add: the cache clone takes the tag where it is now (base red: `git fetch --tags` refused with
+/// "would clobber existing tag", so every add from that repository failed after the first).
+#[test]
+fn a_second_add_follows_a_tag_the_repository_moved() {
+    let root = tempfile::tempdir().unwrap();
+    let upstream = extension_repo(root.path());
+    let url = upstream.to_string_lossy().into_owned();
+    let clone = root.path().join("clone");
+    git_in(&upstream, &["tag", "nightly"]);
+    let first = source::fetch(&url, &["nightly".into()], Some("widgets/hello"), &clone).unwrap();
+
+    std::fs::write(upstream.join("widgets/hello/README.md"), "tonight").unwrap();
+    git_in(&upstream, &["add", "-A"]);
+    git_in(&upstream, &["commit", "--quiet", "-m", "tonight"]);
+    git_in(&upstream, &["tag", "--force", "nightly"]);
+    let moved = git_in(&upstream, &["rev-parse", "HEAD"]);
+
+    let again = source::fetch(&url, &["nightly".into()], Some("widgets/hello"), &clone).unwrap();
+    assert_ne!(again.commit, first.commit);
+    assert_eq!(again.commit, moved);
+    // Another branch's add from the same clone works too.
+    assert!(source::fetch(&url, &[], Some("widgets/hello"), &clone).is_ok());
+}
+
 #[test]
 fn fetch_clones_checks_out_the_named_folder_and_updates_on_a_second_add() {
     let root = tempfile::tempdir().unwrap();

@@ -47,14 +47,9 @@ fn workspace_rail_at(n: usize) -> FrameWork {
     work
 }
 
-/// Baseline: the rail draws only the rows in view, but steps over every workspace to find them
-/// (`viewport.body_y` per row) each frame.
+/// The rail walks only the workspaces in view (`Viewport::body_items`), so a frame costs the
+/// same at 10,000 workspaces as at 100.
 #[test]
-fn the_workspace_rail_is_a_known_whole_list_walk() {
-    contract(
-        "cmux-tui workspace rail",
-        Expect::Grows("fix in lane visible-only-ios-rust-lists, then flip to Expect::Flat"),
-        workspace_rail_at,
-    )
-    .unwrap();
+fn the_workspace_rail_walks_only_the_rows_in_view() {
+    contract("cmux-tui workspace rail", Expect::Flat, workspace_rail_at).unwrap();
 }

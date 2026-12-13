@@ -185,14 +185,24 @@ Where things are:
   skips a pinned docs-only PR in any repo (`docs_only`); for any other stuck or irrelevant check, merge
   past it with `LAND_JUDGE_OVERRIDE="<reason>" gh pr merge N --squash --match-head-commit <full head sha>`.
   The override is logged and stays pinned; never `--admin`. `MERGE_HOLD_OVERRIDE` is the same switch
-  under its old name.
+  under its old name. Never use it to merge past the merged compile gate below: no verdict there is no merge.
 - **Into `feat-cmux-next`, merge it yourself** with a squash pinned to the head
   (`gh pr merge N --squash --match-head-commit <full head sha>`). The `ready-to-land` label is only a
   fallback hand-off for a PR its owner can't land: a label older than the head's last push doesn't count.
   `ci.yml`'s `ci-status` does not run here; a red `risk evidence` or `merge freeze` keeps the PR out. A
   freeze can open after that check ran, so right before you merge, run
   `scripts/ci/merge_freeze.py check --repo manaflow-ai/cmux --pr N --base feat-cmux-next` and merge only
-  on exit 0 (1 is frozen, 2 is unknown, which counts as frozen). Don't wait for, rerun or fix base reds in
+  on exit 0 (1 is frozen, 2 is unknown, which counts as frozen). Then compile the merge commit with the
+  current tip: `python3 scripts/ci/merged_compile_gate.py --repo manaflow-ai/cmux --pr N --head <full head sha>
+  --base feat-cmux-next` (the build fleet, about 13 min, up to about 80 min with its own retries: run it in
+  the background; it skips a PR with no Swift or Rust compile input).
+  Merge on exit 0; 1 is a merge commit that does not compile, 3 is stale (the tip changed compile inputs, or
+  this PR's files during the compile: run it again), 75 is no verdict after the gate's own retries (it runs
+  a fleet job with no verdict, or a merge commit it could not make or push, again, 3 tries in all): don't
+  merge, run it again later and report the fault with `cmux-ci-feedback`; never override it (#76452, #76597
+  and #76603 did, 2026-12-07). #73209 and #73303
+  were each green on their own base and together broke the build (2026-12-03). Don't wait for, rerun or fix
+  base reds in
   your PR; a red it causes keeps it out until you fix it. Don't merge with `gh-merge-green` here
   (`--revert` still works), and never with `--admin`.
 - **Into `main`, a PR merges on green CI of its own diff, with no review SHIP** (Leo, 2026-12-01: "we dont

@@ -319,6 +319,35 @@ pub fn mirrored_packages(lock: &str, tag: &str) -> Vec<MirroredPackage> {
         .collect()
 }
 
+/// The `.zig-cache/o/<hash>` entries (relative, no trailing slash) whose executable zig could not
+/// spawn: `failed to spawn and capture stdio from ./.zig-cache/o/<hash>/translate-c: InvalidExe`.
+/// An entry holding a half-written binary fails every rerun the same way until it is dropped.
+pub fn invalid_exe_cache_entries(stderr: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in stderr.lines() {
+        let Some(rest) = line.trim().strip_prefix("error: failed to spawn and capture stdio from ")
+        else {
+            continue;
+        };
+        if !rest.trim_end().ends_with(": InvalidExe") {
+            continue;
+        }
+        let path = rest.trim_start_matches("./");
+        let mut parts = path.split('/');
+        if let (Some(".zig-cache"), Some("o"), Some(hash), Some(_exe)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+            && !hash.is_empty()
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let entry = format!(".zig-cache/o/{hash}");
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
 /// Whether Zig may fetch only from our mirror: `CMUX_ZIG_MIRROR_ONLY` (1 or 0),
 /// else on in CI (`CI=true`), off elsewhere.
 pub fn mirror_only(setting: Option<&str>, ci: Option<&str>) -> bool {
@@ -347,6 +376,62 @@ pub fn zig_env_global_cache(output: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// The file in a host cache entry that holds its full key (checked on every hit).
+pub const VT_CACHE_KEY_FILE: &str = "key";
+/// How many libghostty-vt builds the host cache keeps (about 36 MB each), newest used first.
+/// The shared store's lane for libghostty-vt entries (`CMUX_ARTIFACT_LANE` of `cmux-artifact`).
+pub const VT_SHARED_LANE: &str = "ghostty-vt";
+
+/// The shared store's command (`CMUX_GHOSTTY_VT_SHARED`): none when it is `0` or `off`, the
+/// setting when it names a program, else `cmux-artifact` when that is on PATH.
+pub fn vt_shared_tool(setting: Option<&str>) -> Option<String> {
+    match setting.map(str::trim) {
+        Some("" | "0" | "off") => None,
+        Some(tool) => Some(tool.to_owned()),
+        None => {
+            let path = std::env::var_os("PATH")?;
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("cmux-artifact"))
+                .find(|candidate| candidate.is_file())
+                .map(|found| found.to_string_lossy().into_owned())
+        }
+    }
+}
+
+pub const VT_CACHE_KEEP: usize = 6;
+
+/// The host cache folder for finished libghostty-vt builds: CMUX_GHOSTTY_VT_CACHE when set to a path,
+/// none when it is empty, `0` or `off`, else `~/.cache/ghostty-vt-prefix`.
+pub fn vt_cache_root(setting: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+    match setting.map(str::trim) {
+        Some("" | "0" | "off") => None,
+        Some(path) => Some(PathBuf::from(path)),
+        None => {
+            home.filter(|h| !h.is_empty()).map(|h| Path::new(h).join(".cache/ghostty-vt-prefix"))
+        }
+    }
+}
+
+/// Everything a libghostty-vt `zig build` output depends on: the source tree, the zig version, the
+/// Rust target and zig's arguments (optimize mode, target, CPU, version string), but not the
+/// checkout's path, so two worktrees of one ghostty-next commit share an entry.
+pub fn vt_cache_key(tree: &str, zig_version: &str, target: &str, zig_args: &[String]) -> String {
+    format!(
+        "v1\ntree={tree}\nzig={zig_version}\ntarget={target}\nargs={}\n",
+        zig_args.join("\u{1f}")
+    )
+}
+
+/// The entry's folder name: FNV-1a 64 of the key (the full key is checked inside the entry).
+pub fn vt_cache_dir_name(key: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
 }
 
 #[cfg(test)]
