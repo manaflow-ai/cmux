@@ -31,7 +31,6 @@ import CmuxTerminal
         "\u{1B}[O",                             // focus out
         "\u{1B}]11;rgb:1e1e/1e1e/1e1e\u{1B}\\", // OSC 11 (ST)
         "\u{1B}]10;rgb:ffff/ffff/ffff\u{07}",   // OSC 10 (BEL)
-        "\u{9D}10;rgb:ffff/ffff/ffff\u{9C}",     // C1 OSC 10 (C1 ST)
         "\u{1B}P>|ghostty 1.3\u{1B}\\",         // XTVERSION
         "\u{1B}P1$r0m\u{1B}\\",                 // DECRQSS
         "\u{1B}_Gi=1;OK\u{1B}\\",               // Kitty graphics
@@ -87,6 +86,13 @@ import CmuxTerminal
 
     @Test func dropsIncompleteRecognizedStringOnFlush() {
         #expect(filteredAcrossWrites(["\u{1B}]10;rgb:ffff/ffff/ffff"]) == "")
+    }
+
+    @Test func dropsC1TerminatedReply() {
+        var filter = TerminalMirrorReplyFilter()
+        let reply = Data([0x9D] + Array("10;rgb:ffff/ffff/ffff".utf8) + [0x9C])
+        #expect(filter.append(reply).isEmpty)
+        #expect(filter.flush().isEmpty)
     }
 
     @Test func dropsC1TerminatedRepliesSplitAcrossWrites() {
