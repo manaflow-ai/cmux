@@ -129,6 +129,7 @@ class CloudFirstSendTest(unittest.TestCase):
                         element(5, "AXRow", f"Use {folder / dirname}")]
             rows = [element(1, "AXButton", "Computer: " + ("Cloud" if state["cloud"] else "This Mac")),
                     element(2, "AXButton", "Folder"), element(6, "AXTextArea", "Type a question")]
+            rows[0]["description"] = "private account"
             if state["folder"]:
                 rows.append(element(7, "AXStaticText", dirname))
             if state["page"] == "reply":
@@ -247,6 +248,8 @@ class CloudFirstSendTest(unittest.TestCase):
             self.assertTrue(proof["folder_before_disconnect"])
             self.assertTrue(proof["folder_readback"])
         else:
+            self.assertEqual(proof["initial_run_picker"], "Computer: This Mac")
+            self.assertNotIn("private account", str(receipt))
             for field in ("setup_s", "new_tab_s", "runs_on_s", "reply_s", "new_tab_to_reply_s",
                           "cloud_selection_to_send_s"):
                 self.assertGreaterEqual(proof[field], 0)
@@ -276,6 +279,28 @@ class ReadTest(unittest.TestCase):
                 patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
             rb.click_control(1, 7, "Cloud")
         self.assertEqual(fake.calls[-1], ("click", {"pid": 1, "window_id": 7, "element_token": "latest:4"}))
+
+    def test_markdown_value_and_description_keep_their_own_click_target(self):
+        for row in ('- [4] AXRow "Location" = "Cloud"', '- [4] AXRow (Cloud)'):
+            fake = FakeCua({"elements_complete": False, "truncated": False, "snapshot_id": "current",
+                            "tree_markdown": '- [3] AXRow "AutoCloud"\n' + row})
+            with self.subTest(row=row), patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)), \
+                    patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
+                rb.click_control(1, 7, "Cloud")
+                self.assertEqual(fake.calls[-1], ("click", {"pid": 1, "window_id": 7, "element_token": "current:4"}))
+
+    def test_missing_control_uses_the_walk_not_the_structured_element_subset(self):
+        for metadata, error in [({"truncated": False, "nodes_pending": 0}, rb.ProductFailure),
+                                ({"truncated": True}, rb.RigFailure), ({"nodes_pending": 2}, rb.RigFailure),
+                                ({"tree_markdown": ""}, rb.RigFailure)]:
+            fake = FakeCua({"elements_complete": False, "elements": [{"role": "AXButton", "label": "This Mac"}],
+                            "tree_markdown": '- [1] AXButton "This Mac"\n- AXStaticText "private account"', **metadata})
+            with self.subTest(metadata=metadata), patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)), \
+                    patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
+                with self.assertRaises(error) as failure:
+                    rb.click_control(1, 7, "Cloud")
+                self.assertNotIn("private account", str(failure.exception))
+                self.assertEqual([tool for tool, _ in fake.calls], ["get_window_state"])
 
     def test_missing_control_requires_a_complete_read_and_no_visible_match(self):
         for label, cut, error in [("Cloud", False, rb.RigFailure), ("This Mac", True, rb.RigFailure),
@@ -497,6 +522,10 @@ class ReadTest(unittest.TestCase):
         self.assertIn('CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"', script)
         self.assertIn('mkdir -m 700 "$CMUX_NEXT_STATE_ROOT"', script)
         self.assertIn('--bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
+
+    def test_the_copy_bundles_the_cloud_release_flag(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn("--bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true", script)
 
     def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
