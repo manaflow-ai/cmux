@@ -3,7 +3,7 @@
 // placed height belongs to the state it was drawn in: (id, rev, width, state signature). The
 // estimate reads the same state signature as the DOM."). The transcript places a row at a drawn
 // height, and reuses a remembered estimate, only while this string is the one it was taken with
-// (VirtualTranscript.tsx `DrawnHeight.open`, model.ts `RowHeights`): a height drawn with a run, a
+// (TranscriptView.tsx `DrawnHeight.open`, model.ts `RowHeights`): a height drawn with a run, a
 // group, a call, a thought, a card or a message open never places the row once the reader closed it
 // (or the other way), which left a hole between activity rows (Leo, 2026-11-17: "why is there this
 // big gap when i have stuff expanded").

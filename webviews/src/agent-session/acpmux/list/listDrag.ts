@@ -1,7 +1,7 @@
 // Which way a pressed drag takes the view, heard from the press and its moves before any scroll
 // event comes: the browser sends the input first, and a reply's chunk that commits in between must
 // not put a view the reader is taking up back at the end (the shipped list's rule,
-// VirtualTranscript.tsx `reader`: "the browser can deliver input before its scroll event").
+// TranscriptView.tsx `reader`: "the browser can deliver input before its scroll event").
 //
 // A mouse dragged up takes the view up (the scrollbar's thumb). A finger drawn down the page does
 // too: the page follows the finger. The other way takes the view down.

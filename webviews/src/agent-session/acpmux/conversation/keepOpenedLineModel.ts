@@ -18,7 +18,7 @@ const ATTRIBUTES = ["data-tool-id", "data-tool-group", "data-tool-run"] as const
 
 export type OpenedLine = { selector: string; top: number };
 
-/// What a regroup hold asks the transcript for (VirtualTranscript.tsx `holdAsked`): keep the line at
+/// What a regroup hold asks the transcript for (TranscriptView.tsx `holdAsked`): keep the line at
 /// `top`, where it was drawn before the regroup, not where the regroup drew it.
 export type RegroupHold = { regroup: true; top: number };
 

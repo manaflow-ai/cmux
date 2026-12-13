@@ -45,7 +45,7 @@ function useScrollFades(follow: boolean) {
   }, []);
   // The running line's count names a call (FindReveal `toolId`, WorkingFor.tsx): the transcript
   // scrolls its row in, and the box scrolls the call in, a third down, as Find does a match. A text
-  // match scrolls itself in through the boxes around it (VirtualTranscript.tsx `scrollRangeInBoxes`).
+  // match scrolls itself in through the boxes around it (TranscriptView.tsx `scrollRangeInBoxes`).
   const toolId = useContext(FindReveal)?.toolId;
   useLayoutEffect(() => {
     const node = box.current;

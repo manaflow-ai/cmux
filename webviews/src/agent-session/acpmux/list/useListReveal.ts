@@ -1,6 +1,6 @@
 // What brings a row into the anchored list's view from code: Find in Chat's current match and a row
 // reveal (a `?message=` link, the running line's count, the unread line's return). The rules are the
-// shipped list's (VirtualTranscript.tsx `findTargetMoves`, `revealMoves`): a new target goes a third
+// shipped list's (TranscriptView.tsx `findTargetMoves`, `revealMoves`): a new target goes a third
 // down the view unless it is whole in view already, what holds it opens, and the view stays there.
 // Every move is the engine's (`scrollToRow`, `stay`, `showPart`).
 

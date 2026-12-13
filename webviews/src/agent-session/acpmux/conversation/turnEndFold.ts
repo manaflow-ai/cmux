@@ -274,7 +274,7 @@ function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly Acp
 /// say whether a running turn still runs, so the attach that reveals its end is none the reader
 /// watches (Leo, 2026-11-22: "the crazy [very] stupid folding animations somehow replay even though
 /// these messages had already been seen by me"). The transcript draws that end in place, like a turn
-/// that ended while the page was away (VirtualTranscript.tsx `turnEnds`).
+/// that ended while the page was away (TranscriptView.tsx `turnEnds`).
 export function drawsCopy(
   snapshot: Pick<AcpmuxSnapshot, "chatAttached" | "drewKeptTail" | "connection" | "peerCopy">,
 ): boolean {
@@ -327,7 +327,7 @@ export type TurnEndFold = {
   /// Ends the fold's `turn-end` declaration (motionContract.ts) so the judge stops excusing it.
   release?: () => void;
   /// Runs once when the fold settles (timer, later fold, unmount): the transcript re-places its
-  /// mounted rows (VirtualTranscript.tsx `settleMotion`).
+  /// mounted rows (TranscriptView.tsx `settleMotion`).
   ended?: () => void;
   /// Settled (`settleTurnEnd`): copies gone, no pass draws one again.
   done?: boolean;

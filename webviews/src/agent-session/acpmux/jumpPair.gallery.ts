@@ -1,5 +1,5 @@
 // l10n-allow-file: sample transcript and comparison notes, not shipped UI.
-// The jump pair's look (jumpPair.experiment.ts, jumpPair.css, VirtualTranscript.tsx `JumpToLatest`
+// The jump pair's look (jumpPair.experiment.ts, jumpPair.css, TranscriptView.tsx `JumpToLatest`
 // and `JumpUp`). Leo, 2026-11-12, on the fisheye disc over the transcript: "I feel like this jump to
 // top button is a little bit strange-looking, no? Like, did we redesign that [stuff] yet?"
 // Only one of the two shows at a time (Leo, 2026-11-12: the two stacked are "maybe a bit extra?"):

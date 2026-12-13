@@ -3,7 +3,7 @@
 // two commands under "Ran 2 commands" and wrote a short reply after them, scrolled to its end.
 // Opening the group there grows down, as Codex opens a call at the end of a chat (Lucas, 2026-11-06,
 // Codex parity): the line and the text above it stay where the reader clicked, what opens goes under
-// the composer, and the view stops following (VirtualTranscript.tsx `beginBottomStackFold`). This
+// the composer, and the view stops following (TranscriptView.tsx `beginBottomStackFold`). This
 // replaces the bottom pin on open (Leo, 2026-11-02). Anywhere else the line also stays put and its
 // body grows down (transcript-expand-at-bottom.test.ts). Closing at the very bottom still pulls the
 // text above down and leaves no blank room under the rows (Leo, 2026-11-03: "it's weird to collapse
