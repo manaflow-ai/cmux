@@ -71,10 +71,17 @@ class CrashReportTest(unittest.TestCase):
     def test_the_step_and_the_workflows_script_ask_for_it_and_cannot_fail_on_it(self) -> None:
         step = tomllib.loads((ROOT / "ci/steps.toml").read_text())["step"]["ios-kit"]
         self.assertIn("scripts/ci/ios_kit_crash_report.py", step["inputs"])
-        for text in (step["run"], (ROOT / "scripts/ci/ios-kit-sim-mac-test.sh").read_text()):
+        # The workflow's script is one of scripts/ci, which CI's test jobs lay from ci-infra/stable over the tree
+        # (changed-tests.yml, RFD 0284): until that copy has the call, the script here may not, so only a call that
+        # is there is checked. The step table is the tree's own.
+        script = (ROOT / "scripts/ci/ios-kit-sim-mac-test.sh").read_text()
+        for text, required in ((step["run"], True), (script, False)):
             calls = [line for line in text.splitlines() if "ios_kit_crash_report.py" in line and "python3" in line]
-            self.assertEqual(len(calls), 1)
-            self.assertTrue(calls[0].rstrip().endswith("|| true"), "the report never changes the step's result")
+            self.assertLessEqual(len(calls), 1)
+            if required:
+                self.assertEqual(len(calls), 1)
+            for call in calls:
+                self.assertTrue(call.rstrip().endswith("|| true"), "the report never changes the step's result")
             # `grep -q` in a pipe fails the pipe under pipefail when it exits early: nothing was printed (3b61cfc6f1c1).
             self.assertNotIn("grep -Eq 'Crash: ", text)
 
