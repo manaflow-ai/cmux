@@ -64,8 +64,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-sim-screenshot-loop
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The first push of each 30-minute window runs the loop; the window's other pushes skip it, no runner taken.
   coalesce:

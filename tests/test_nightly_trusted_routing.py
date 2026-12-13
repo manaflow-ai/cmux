@@ -1066,7 +1066,9 @@ class ManualSourceAdmission(unittest.TestCase):
         publish_fence = next(step for step in publish if step.get('name') == 'Confirm the manual source reservation before publishing')
         self.assertIn("steps.source.outputs.source == 'own'", publish_fence['if'])
         self.assertEqual(publish_fence['env']['BUILD_SHA'], '${{ steps.source.outputs.build_sha }}')
-        self.assertEqual(publish_fence['env']['EXPECTED_BUILD_SHA'], sign_fence['env']['BUILD_SHA'])
+        # The signed build's sha goes in under an OWN_ name: publish reads the own build only as OWN_*
+        # (tests/test_nightly_next_recovery.py, every build detail from the selected source).
+        self.assertEqual(publish_fence['env']['OWN_BUILD_SHA'], sign_fence['env']['BUILD_SHA'])
         for steps, fence, phase in (
             (sign, sign_fence, 'signing'), (publish, publish_fence, 'publication'),
         ):
@@ -1078,7 +1080,7 @@ class ManualSourceAdmission(unittest.TestCase):
         for fence in (sign_fence, publish_fence):
             self.assertIn('acquire --public-owner-status --wait-seconds 0', fence['run'])
             self.assertNotIn('adopt ', fence['run'])
-        self.assertLess(publish_fence['run'].index('test "$BUILD_SHA" = "$EXPECTED_BUILD_SHA"'),
+        self.assertLess(publish_fence['run'].index('test "$BUILD_SHA" = "$OWN_BUILD_SHA"'),
                         publish_fence['run'].index('acquire --'))
         release = jobs['release-manual-nightly-next-source']
         self.assertIn('build-sign-notarize-nightly', release['needs'])

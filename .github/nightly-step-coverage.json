@@ -313,7 +313,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Take a CI pool token over the routing App (golden-shadow-token)": {
@@ -2098,7 +2098,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
@@ -2350,7 +2350,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
@@ -2648,7 +2648,7 @@
         "Restore the published iPhone host": {
           "plumbing": true
         },
-        "Publish the iPhone host for unchanged inputs": {
+        "Cache the iPhone host for unchanged inputs": {
           "plumbing": true
         },
         "Claim the whole Mac for signing (before the publication tooling)": {
