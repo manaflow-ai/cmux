@@ -13,9 +13,9 @@ public extension SidebarContainerView {
                           frosted: Bool, leading: Bool, reshape: @escaping @MainActor () -> Void) {
         flush.apply(content: content, radius: radius, isDark: isDark, tokens: tokens, page: page, shade: shade,
                     in: root, frosted: frosted)
-        guard !CornerFlush.current.isOn || page else { return }
+        let morphAllowed = !CornerFlush.current.isOn || page
         let (alpha, morph) = cornerMorphShade(Metrics.mainPaneChromeShade(isDark: isDark, tokens: tokens, frosted: frosted), isDark: isDark, in: shade,
-                                              enabled: radius > 0 && !Metrics.floatingPanes, reshape: reshape)
+                                              enabled: morphAllowed && radius > 0 && !Metrics.floatingPanes, reshape: reshape)
         shade.updateMorph(morph, leading: leading, alpha: alpha)
     }
 
@@ -32,6 +32,7 @@ public extension SidebarContainerView {
         // cut straight through the joins, so it steps aside (`updateResizeLine`).
         if cornerMorphHidesLine != (result.morph != nil) {
             cornerMorphHidesLine = result.morph != nil
+            handle.lineSuppressed = cornerMorphHidesLine
             if cornerMorphHidesLine { handle.lineMinY = .greatestFiniteMagnitude } else if !Metrics.mainPaneCurved { handle.lineMinY = 0 }
         }
         return result

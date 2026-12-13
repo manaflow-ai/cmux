@@ -54,6 +54,18 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
         }
     }
 
+    /// The corner morph owns the sidebar edge where its shell or selected-row join lands.
+    /// Keep this separate from `lineMinY`: configured resting borders otherwise bypass the
+    /// curved-card line start and continue through the join.
+    var lineSuppressed = false {
+        didSet {
+            guard lineSuppressed != oldValue else { return }
+            needsLayout = true
+            updateLine()
+            updateLineFrame()
+        }
+    }
+
     /// The line's frame after layout, exposed for geometry tests without exposing its layer.
     var drawnLineFrame: CGRect { line.frame }
 
@@ -62,7 +74,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
 
     func resolvedLineFrame(restingWidth: CGFloat) -> CGRect {
         let width = restingWidth > 0 ? restingWidth : Metrics.lineWidth(Metrics.dividerThickness)
-        let minY = restingWidth > 0 ? 0 : min(max(0, lineMinY), bounds.height)
+        let minY = lineSuppressed ? bounds.height : (restingWidth > 0 ? 0 : min(max(0, lineMinY), bounds.height))
         return CGRect(x: edgeOffset - width / 2, y: minY, width: width, height: bounds.height - minY)
     }
 
@@ -72,7 +84,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     /// (``glow``) marks the hover. The hit area and the resize cursor stay.
     /// In the rounded shell (`CornerFlush.isShellActive`) no line or glow is drawn.
     var isLineVisible: Bool {
-        guard !CornerFlush.isShellActive else { return false }
+        guard !CornerFlush.isShellActive, !lineSuppressed else { return false }
         return restingLineWidth > 0 || ((isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam)
     }
 
