@@ -149,7 +149,8 @@ test("newer pages consume omitted non-person prompts only until the retained tai
   mixed[0]!.others = true;
   mixed[3]!.others = true;
   const prior = boundNewerPrompts(mixed.slice(2), 3);
-  const left = boundNewerPrompts([...mixed.slice(0, 2), ...prior.prompts], 3, prior);
+  const left = boundNewerPrompts([...mixed.slice(0, 2), ...prior.prompts], 4, prior);
+  expect(left.prompts).toEqual(prior.prompts);
   expect(left.promptTotal).toBe(7);
   expect(left.omittedOthers).toBe(2);
   advanceNewerPrompts(left, mixed[1]!.seq, mixed.slice(0, 2));

@@ -1036,7 +1036,7 @@ test("jumpWindow handles far unloaded person steers, keeps withdrawnSteerIds acr
     };
     internal.firstSeq = 12_000;
     internal.newerLeft = { after: 12_005, live: 12_005, prompts: [], promptTotal: 5_000, omittedOthers: 2_000 };
-    expect(internal.jumpWindow(allEvents, 105)).toBe(true);
+    expect(internal.jumpWindow(turnRecords(sessionId, 0, 1), 1)).toBe(true);
     const jumped = latestSnapshot.laterPrompts ?? PromptHeads.EMPTY;
     expect(PromptHeads.total(jumped)).toBe(5_004);
     expect(PromptHeads.total(PromptHeads.persons(jumped))).toBe(3_004);

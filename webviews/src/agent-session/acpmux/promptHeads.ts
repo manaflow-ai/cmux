@@ -383,7 +383,11 @@ export const PromptHeads = {
     const start = Math.max(0, heads.length - max);
     let omittedOthers = heads.omittedOthers ?? 0;
     if (heads.others) for (let index = 0; index < start; index += 1) omittedOthers += heads.others[index]!;
-    return withPrefix(spliced(heads, start, heads.length, new Map(), []), logicalLength(heads) - heads.length + start, omittedOthers);
+    return withPrefix(
+      spliced(heads, start, heads.length, new Map(), []),
+      logicalLength(heads) - heads.length + start,
+      omittedOthers,
+    );
   },
   /// Where the prompt at `seq` is, or -1.
   indexOfSeq(heads: PromptHeads, seq: number): number {

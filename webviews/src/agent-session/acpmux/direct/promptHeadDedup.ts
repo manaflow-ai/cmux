@@ -10,7 +10,8 @@ export type NewerPrompts = {
 
 export function boundNewerPrompts(prompts: InternalPromptHead[], limit: number, prior?: NewerPrompts): NewerPrompts {
   const omitted = prior ? prior.promptTotal - prior.prompts.length : 0;
-  const cut = Math.max(0, prompts.length - limit);
+  const tailLimit = prior && omitted > 0 ? Math.min(limit, prior.prompts.length) : limit;
+  const cut = Math.max(0, prompts.length - tailLimit);
   let omittedOthers = prior?.omittedOthers ?? 0;
   for (let index = 0; index < cut; index += 1) if (prompts[index]!.others) omittedOthers += 1;
   return { prompts: cut ? prompts.slice(cut) : prompts, promptTotal: omitted + prompts.length, omittedOthers };
