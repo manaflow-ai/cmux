@@ -156,6 +156,7 @@ impl WorkspaceDeltaRing {
     /// [`Self::record`] while the cursor at seq `pinned` (the oldest a held list snapshot gave)
     /// must stay answerable: the seqs past it stay in the ring beyond its capacity, up to the
     /// pinned capacity.
+    #[cfg(test)]
     pub(crate) fn record_pinned(
         &mut self,
         entries: &[(u64, u64)],
