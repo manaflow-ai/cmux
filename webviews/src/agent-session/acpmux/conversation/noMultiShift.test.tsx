@@ -174,7 +174,7 @@ describe("disclosure collapse single-step motion", () => {
 });
 
 describe("VirtualTranscript multi-shift handoff and dock guards", () => {
-  const source = readFileSync(new URL("../VirtualTranscript.tsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../TranscriptView.tsx", import.meta.url), "utf8");
 
   test("startBottomStack cancels active rowFlip and rowFlip effect yields to bottomStackFold", () => {
     const startBlock = source.slice(

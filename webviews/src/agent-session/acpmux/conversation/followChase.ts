@@ -215,7 +215,7 @@ export type FollowChase = {
   /// ARRIVAL_FRAME_LINES (`alongsideMove`). Kept until replaced; ended animations move nothing.
   alongside(animations: ReadonlySet<Animation> | undefined): void;
   /// `rested` runs each time the chase comes to rest from a move (home, or `stop`), never while held: the
-  /// transcript places its mounted rows then (VirtualTranscript.tsx `settleMotion`). May run inside a
+  /// transcript places its mounted rows then (TranscriptView.tsx `settleMotion`). May run inside a
   /// commit, so it must not render.
   onRest(rested: (() => void) | undefined): void;
 };

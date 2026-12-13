@@ -19,9 +19,9 @@ import { heightLeftAbove, rowsReplaced } from "../conversation/newerReserve";
 import { type OlderReserve, olderReserve, roomWithLeftAbove } from "../conversation/olderReserve";
 import type { AcpmuxRow } from "../model";
 
-/// Rows this many views high keep the room whatever the view (VirtualTranscript.tsx `OLDER_KEEP_ROOM_VIEWPORTS`).
+/// Rows this many views high keep the room whatever the view (TranscriptView.tsx `OLDER_KEEP_ROOM_VIEWPORTS`).
 export const OLDER_KEEP_ROOM_VIEWPORTS = 3;
-/// A view this many views under the loaded rows' top keeps the room (VirtualTranscript.tsx `OLDER_LATE_VIEWPORTS`).
+/// A view this many views under the loaded rows' top keeps the room (TranscriptView.tsx `OLDER_LATE_VIEWPORTS`).
 export const OLDER_LATE_VIEWPORTS = 1;
 
 type Tops = { topAt(index: number): number };

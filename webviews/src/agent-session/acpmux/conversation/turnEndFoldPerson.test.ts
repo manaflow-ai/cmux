@@ -67,7 +67,7 @@ test("a fold plays only under the person's newest message: never across one, nev
   expect(foldCrossesPerson(capture(drawn("run", 40, { gone: true }), drawn("answer", 80)))).toBe(false);
 });
 
-// The same read off rows as the transcript draws them (VirtualTranscript.tsx `acpmux-row
+// The same read off rows as the transcript draws them (TranscriptView.tsx `acpmux-row
 // acpmux-<kind>`, with `acpmux-row--line` on another agent's message): a steered turn's end plays the
 // crossing fold, its copies fading over the crossing fade before anything moves; `snap` plays nothing;
 // the same turn without the steer folds on the house look.

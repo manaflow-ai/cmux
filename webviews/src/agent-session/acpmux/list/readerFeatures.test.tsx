@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixtures.
-// The reader's features on both lists: the shipped transcript (VirtualTranscript.tsx `TranscriptView`)
+// The reader's features on both lists: the shipped transcript (TranscriptView.tsx `TranscriptView`)
 // and the anchored list (list/AnchoredList.tsx, behind its flag). Each test mounts a live chat's
 // transcript on one list and expects the same behaviour: Find in Chat's reveal, a row reveal, the keys
 // on a focused row, Jump up, "New since you looked", and the pointed turn.

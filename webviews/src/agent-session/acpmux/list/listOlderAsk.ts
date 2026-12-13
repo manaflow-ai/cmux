@@ -1,7 +1,7 @@
 // The anchored list's ask for older history: how near the first loaded row the view asks, and when an
 // ask is made again. The engine (listEngine.ts) hands it the view after each pass; it reads no DOM.
 //
-// The rules are the shipped list's (VirtualTranscript.tsx `checkOlder`, `onWheel`):
+// The rules are the shipped list's (TranscriptView.tsx `checkOlder`, `onWheel`):
 //   once per page    an ask is good for the first row and the oldest record held; a page moves one
 //   ahead of a flick the reach is the fixed viewports, or as far as the reader goes at their speed
 //                    while a page is read (conversation/olderAhead.ts), whichever is more

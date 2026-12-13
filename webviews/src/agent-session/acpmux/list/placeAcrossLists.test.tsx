@@ -4,7 +4,7 @@
 // list a chat is drawn with reloads each open chat from one list to the other, and the reader stays
 // at the row they were at.
 //
-// The place's form is the shipped list's (VirtualTranscript.tsx `anchorHere`): the last row whose
+// The place's form is the shipped list's (TranscriptView.tsx `anchorHere`): the last row whose
 // place in the rows starts at or over the scroll offset, and the offset less that place. The view's
 // top edge lies the thread's top padding over it. Both lists tell that form, and both open at the
 // row's place plus the offset.

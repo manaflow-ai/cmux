@@ -44,7 +44,7 @@ export const TRANSCRIPT_OVERLAYS = {
 } as const satisfies Record<string, TranscriptOverlay>;
 
 /// Where the top zones start, px from the stage's top: the transcript's clear line (under the
-/// header and the tab row, VirtualTranscript.tsx `clearTop`).
+/// header and the tab row, TranscriptView.tsx `clearTop`).
 export function topZoneOffset({
   clearTop,
   floor = 0,
