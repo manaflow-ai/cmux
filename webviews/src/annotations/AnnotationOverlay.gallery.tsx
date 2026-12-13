@@ -112,8 +112,6 @@ function OverlayStage({ editing, comment, files, scroll }: Props) {
         height: scroll ? "100vh" : "100%",
         padding: "32px",
         font: "var(--text-content)/var(--text-content--line-height) -apple-system, sans-serif",
-        // Tall enough that a marker, which sits above its last line, clears the line above it.
-        lineHeight: "34px",
         color: "var(--agent-text)",
       }}
     >

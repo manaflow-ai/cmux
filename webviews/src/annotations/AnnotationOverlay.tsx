@@ -152,6 +152,34 @@ function anchorable(doc: Document, scroller: Element | null | undefined): Elemen
   return box;
 }
 
+/** A marker sits on its words' last line and rises into the line above it. Where that line has text under
+ *  the marker, the marker moves right of the text instead of covering its glyphs; with no room to the
+ *  right, or no text above, it stays at the words' end. `y` is the marker's centre, `limit` the most x a
+ *  marker may have. */
+function clearOfLineAbove(range: Range, y: number, x: number, limit: number): number {
+  const node = range.commonAncestorContainer;
+  const doc = node.ownerDocument;
+  const view = doc?.defaultView;
+  let block = node instanceof Element ? node : node.parentElement;
+  while (block?.parentElement && view?.getComputedStyle(block).display.startsWith("inline"))
+    block = block.parentElement;
+  if (!doc || !block) return x;
+  const all = doc.createRange();
+  all.selectNodeContents(block);
+  const lines = Array.from(all.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
+  let next = x;
+  for (let pass = 0; pass <= lines.length; pass++) {
+    // Only lines that start above the words' own line: the marker's bottom edge is that line's top.
+    const hit = lines.find(
+      (rect) =>
+        rect.top < y + HALF - 1 && rect.bottom > y - HALF + 1 && rect.left < next + HALF && rect.right > next - HALF,
+    );
+    if (!hit) return next > limit ? x : next;
+    next = hit.right + HALF + 2;
+  }
+  return x;
+}
+
 function placeMarkers<A extends OverlayAnnotation>(
   doc: Document,
   annotations: readonly A[],
@@ -175,7 +203,8 @@ function placeMarkers<A extends OverlayAnnotation>(
       let box = scrollers.get(scroller);
       if (!box) scrollers.set(scroller, (box = scroller.getBoundingClientRect()));
       const right = Math.min(width, box.left + scroller.clientLeft + scroller.clientWidth);
-      const x = Math.min(right - HALF, Math.max(...rects.map((rect) => rect.right)));
+      const end = Math.min(right - HALF, Math.max(...rects.map((rect) => rect.right)));
+      const x = clearOfLineAbove(range, top, end, right - HALF);
       const shown = inBand && top >= clip.top && top <= clip.bottom;
       const origin = {
         x: box.left + scroller.clientLeft - scroller.scrollLeft,
@@ -742,8 +771,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     };
   }, [attaches]);
 
-  // Place: 8 px above the selection (and above its marker when the editor would cover it), flipped
-  // below when one line has no room, inside the surface's band. The side comes from the one-line
+  // Place: 8 px below the selection, where the words' own reply is not; above it (and above its marker
+  // when the editor would cover it) only when one line has no room below, inside the surface's band. The side comes from the one-line
   // height, so a line typed grows the editor away from the selection and never flips it (Lucas,
   // 2026-12-06: "adding a single line completely layout shifts").
   const bounds = surface.bounds(doc, marker.range.startContainer);
@@ -762,9 +791,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // never back into the band.
   const placedOnce = useRef<{ below: boolean; nudge: number } | undefined>(undefined);
   if (!origin) placedOnce.current = undefined;
-  const below =
-    placedOnce.current?.below ??
-    (spanTop - GAP - oneLine < clip.top + GAP && spanBottom + GAP + oneLine <= clip.bottom - GAP);
+  const below = placedOnce.current?.below ?? spanBottom + GAP + oneLine <= clip.bottom - GAP;
   const free = below ? spanBottom + GAP : spanTop - GAP - height;
   const nudge =
     placedOnce.current?.nudge ?? Math.max(clip.top + GAP, Math.min(free, clip.bottom - GAP - height)) - free;
