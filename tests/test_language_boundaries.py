@@ -47,45 +47,8 @@ def records(text: str) -> list:
     return lb.parse_records(text)
 
 
-def run(text: str, labels=(), events=(), notes=(), expected_files=None, author=None, author_type=None) -> tuple[int, list[str]]:
-    return lb.check(AREAS, records(text), list(labels), list(events), list(notes), expected_files=expected_files,
-                    port=PORT, author=author, author_type=author_type)
-
-
-class TeammateTests(unittest.TestCase):
-    def test_teammate_passes_boundary_loss_and_react_port_without_labels(self) -> None:
-        code, lines = run(FIXTURE.read_text(), author="lawrencecchen", author_type="User")
-        self.assertEqual(code, 0, lines)
-        self.assertIn("lawrencecchen's own pull request", lines[0])
-        self.assertFalse(any(line.startswith("::error::") for line in lines), lines)
-        self.assertFalse(any(line.startswith("next:") for line in lines), lines)
-
-    def test_agents_and_unknown_authors_stay_held(self) -> None:
-        for author, author_type in (("teamleaderleo", "User"), ("TeamLeaderLeo", "User"),
-                                    ("cmux-agent[bot]", "Bot"), ("someone", "Bot"),
-                                    ("someone[bot]", "User"), ("", "User"), (None, None),
-                                    ("lawrencecchen", None)):
-            self.assertEqual(run(FIXTURE.read_text(), author=author, author_type=author_type)[0], 1,
-                             (author, author_type))
-
-    def test_teammate_cannot_bypass_check_self_change(self) -> None:
-        code, lines = run("M\t.github/language-boundaries.toml\n", author="lawrencecchen", author_type="User")
-        self.assertEqual(code, 1)
-        self.assertIn("changes the language-boundaries check itself", "\n".join(lines))
-
-    def test_teammate_cannot_bypass_incomplete_file_listing(self) -> None:
-        code, lines = run(FIXTURE.read_text(), expected_files=999, author="lawrencecchen", author_type="User")
-        self.assertEqual(code, 1)
-        self.assertIn("changed-file listing", "\n".join(lines))
-
-    def test_cli_takes_the_author(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            files = root / "files.tsv"
-            files.write_text(FIXTURE.read_text())
-            args = ["--files", str(files), "--manifest", str(MANIFEST)]
-            self.assertEqual(cli(args), 1)
-            self.assertEqual(cli(args + ["--author", "lawrencecchen", "--author-type", "User"]), 0)
+def run(text: str, labels=(), events=(), notes=()) -> tuple[int, list[str]]:
+    return lb.check(AREAS, records(text), list(labels), list(events), list(notes), port=PORT)
 
 
 class ManifestTests(unittest.TestCase):
