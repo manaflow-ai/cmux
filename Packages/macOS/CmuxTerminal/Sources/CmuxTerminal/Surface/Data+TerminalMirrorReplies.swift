@@ -12,76 +12,129 @@ public import Foundation
 /// Dropped: device attributes (`CSI … c`), status reports (`CSI … n`), cursor
 /// reports (`CSI row ; col R`, `CSI ? … R`), mode reports (`CSI … $ y`),
 /// window reports (`CSI … t`), Kitty keyboard flags (`CSI ? … u`), focus
-/// reports (`CSI I`, `CSI O`), and every terminated OSC, DCS and APC string.
-/// Keys, pastes and mouse reports pass through; Ghostty sends a modified F3 as
-/// `CSI 13 ; m ~`, so no key it encodes looks like a cursor report. Unterminated
-/// strings (Alt+] typed alone) pass through. A bracketed paste (`CSI 200 ~` … `CSI 201 ~`) passes through whole, so pasted
-/// text that looks like a reply stays in the paste.
-extension Data {
+/// reports (`CSI I`, `CSI O`), and recognized emulator OSC, DCS and APC
+/// replies. Keys, pastes and mouse reports pass through; Ghostty sends a
+/// modified F3 as `CSI 13 ; m ~`, so no key it encodes looks like a cursor
+/// report. User control strings that are not recognized replies pass through.
+public struct TerminalMirrorReplyFilter: Sendable {
     private static let escape: UInt8 = 0x1B
+    private static let csi: UInt8 = 0x9B
+    private static let osc: UInt8 = 0x9D
+    private static let dcs: UInt8 = 0x90
+    private static let apc: UInt8 = 0x9F
+    private static let pasteStart = Array("200~".utf8)
+    private static let pasteEndMarker = Array("\u{1B}[201~".utf8)
 
-    /// These emulator-written bytes without the mirror's own replies.
-    public var removingTerminalMirrorReplies: Data {
-        let bytes = [UInt8](self)
+    private var pending = Data()
+
+    public init() {}
+
+    /// Removes recognized emulator replies while retaining a partial sequence
+    /// for the next Ghostty I/O callback.
+    public mutating func append(_ input: Data) -> Data {
+        pending.append(input)
+        return consumePending()
+    }
+
+    /// Flushes an incomplete sequence as user input when the mirror closes.
+    public mutating func flush() -> Data {
+        defer { pending.removeAll(keepingCapacity: true) }
+        return pending
+    }
+
+    /// Discards an incomplete sequence when the mirror is detached or reset.
+    public mutating func discard() {
+        pending.removeAll(keepingCapacity: true)
+    }
+
+    private mutating func consumePending() -> Data {
+        let bytes = [UInt8](pending)
         var output = Data()
         output.reserveCapacity(bytes.count)
         var index = 0
-        // Set once a string scan finds no terminator: none exists past that
-        // point, so later `ESC ]` prefixes in the same write skip the rescan.
-        var stringsUnterminated = false
-        while index < bytes.count {
-            guard bytes[index] == Self.escape, index + 1 < bytes.count else {
+
+        parseLoop: while index < bytes.count {
+            guard bytes[index] == Self.escape || Self.isC1Introducer(bytes[index]) else {
                 output.append(bytes[index])
                 index += 1
                 continue
             }
-            switch bytes[index + 1] {
-            case UInt8(ascii: "["):
-                guard let final = Self.csiFinalIndex(bytes, from: index + 2) else {
-                    output.append(bytes[index])
-                    index += 1
-                    continue
-                }
-                if bytes[(index + 2)...final].elementsEqual(Self.pasteStart) {
-                    let end = Self.pasteEnd(bytes, from: final + 1)
-                    output.append(contentsOf: bytes[index..<end])
+
+            if bytes[index] == Self.escape {
+                guard index + 1 < bytes.count else { break }
+                switch bytes[index + 1] {
+                case UInt8(ascii: "["):
+                    guard let end = Self.consumeCSI(bytes, from: index + 2, output: &output, start: index) else {
+                        break parseLoop
+                    }
                     index = end
-                    continue
-                }
-                if !Self.isReplyCSI(final: bytes[final], body: bytes[(index + 2)..<final]) {
-                    output.append(contentsOf: bytes[index...final])
-                }
-                index = final + 1
-            case UInt8(ascii: "]"), UInt8(ascii: "P"), UInt8(ascii: "_"):
-                guard !stringsUnterminated, let end = Self.stringEnd(bytes, from: index + 2) else {
-                    stringsUnterminated = true
+                case UInt8(ascii: "]"), UInt8(ascii: "P"), UInt8(ascii: "_"):
+                    guard let end = Self.consumeString(bytes, from: index + 2, output: &output, start: index) else {
+                        break parseLoop
+                    }
+                    index = end
+                default:
                     output.append(bytes[index])
                     index += 1
-                    continue
+                }
+            } else if bytes[index] == Self.csi {
+                guard let end = Self.consumeCSI(bytes, from: index + 1, output: &output, start: index) else {
+                    break
                 }
                 index = end
-            default:
-                output.append(bytes[index])
-                index += 1
+            } else {
+                guard let end = Self.consumeString(bytes, from: index + 1, output: &output, start: index) else {
+                    break
+                }
+                index = end
             }
         }
+
+        pending = index < bytes.count ? Data(bytes[index...]) : Data()
         return output
     }
 
-    private static let pasteStart = Array("200~".utf8)
-    private static let pasteEndMarker = Array("\u{1B}[201~".utf8)
-
-    /// Index just past the bracketed paste's `ESC [ 201 ~`, or the end of the
-    /// bytes when the paste continues in a later write.
-    private static func pasteEnd(_ bytes: [UInt8], from start: Int) -> Int {
-        var cursor = start
-        while cursor + pasteEndMarker.count <= bytes.count {
-            if bytes[cursor..<(cursor + pasteEndMarker.count)].elementsEqual(pasteEndMarker) {
-                return cursor + pasteEndMarker.count
-            }
-            cursor += 1
+    private static func consumeCSI(_ bytes: [UInt8], from bodyStart: Int, output: inout Data, start: Int) -> Int? {
+        guard let final = csiFinalIndex(bytes, from: bodyStart) else {
+            return nil
         }
-        return bytes.count
+        if bytes[bodyStart..<final].elementsEqual(pasteStart) {
+            guard let end = pasteEnd(bytes, from: final + 1) else { return nil }
+            output.append(contentsOf: bytes[start..<end])
+            return end
+        }
+        if !isReplyCSI(final: bytes[final], body: bytes[bodyStart..<final]) {
+            output.append(contentsOf: bytes[start...final])
+        }
+        return final + 1
+    }
+
+    private static func consumeString(_ bytes: [UInt8], from bodyStart: Int, output: inout Data, start: Int) -> Int? {
+        guard stringKind(bytes, from: bodyStart) != nil else {
+            output.append(bytes[start])
+            return start + 1
+        }
+        guard let end = stringEnd(bytes, from: bodyStart) else { return nil }
+        return end
+    }
+
+    private enum StringKind {
+        case osc10, osc11, xtversion, decrqss, kittyGraphics
+    }
+
+    private static func stringKind(_ bytes: [UInt8], from start: Int) -> StringKind? {
+        if hasPrefix(bytes, from: start, pattern: Array("10;".utf8)) { return .osc10 }
+        if hasPrefix(bytes, from: start, pattern: Array("11;".utf8)) { return .osc11 }
+        if hasPrefix(bytes, from: start, pattern: Array(">|".utf8)) { return .xtversion }
+        if hasPrefix(bytes, from: start, pattern: Array("1$r".utf8)) { return .decrqss }
+        if hasPrefix(bytes, from: start, pattern: Array("G".utf8)) { return .kittyGraphics }
+        return nil
+    }
+
+    private static func hasPrefix(_ bytes: [UInt8], from start: Int, pattern: [UInt8]) -> Bool {
+        let available = bytes.count - start
+        let count = min(available, pattern.count)
+        return count > 0 && bytes[start..<(start + count)].elementsEqual(pattern[..<count])
     }
 
     private static func isReplyCSI(final: UInt8, body: ArraySlice<UInt8>) -> Bool {
@@ -116,7 +169,22 @@ extension Data {
         return nil
     }
 
-    /// Index just past the OSC/DCS/APC terminator (BEL or ESC \), or nil when
+    private static func isC1Introducer(_ byte: UInt8) -> Bool {
+        byte == csi || byte == osc || byte == dcs || byte == apc
+    }
+
+    private static func pasteEnd(_ bytes: [UInt8], from start: Int) -> Int? {
+        var cursor = start
+        while cursor + pasteEndMarker.count <= bytes.count {
+            if bytes[cursor..<(cursor + pasteEndMarker.count)].elementsEqual(pasteEndMarker) {
+                return cursor + pasteEndMarker.count
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    /// Index just past the OSC/DCS/APC terminator (BEL or ESC \\), or nil when
     /// the string is unterminated.
     private static func stringEnd(_ bytes: [UInt8], from start: Int) -> Int? {
         var cursor = start
@@ -128,5 +196,15 @@ extension Data {
             cursor += 1
         }
         return nil
+    }
+}
+
+extension Data {
+    /// These emulator-written bytes without the mirror's own replies.
+    public var removingTerminalMirrorReplies: Data {
+        var filter = TerminalMirrorReplyFilter()
+        var output = filter.append(self)
+        output.append(filter.flush())
+        return output
     }
 }

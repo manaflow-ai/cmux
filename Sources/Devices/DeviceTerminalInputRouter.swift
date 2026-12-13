@@ -31,6 +31,7 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
     private var drainTask: Task<Void, Never>?
     private var invalidated = false
     private var enabled = true
+    private var replyFilter = TerminalMirrorReplyFilter()
     private let pendingByteLimit = 256 * 1024
     private let send: @Sendable (Data) async throws -> Void
     private let onFailure: @Sendable (any Error) -> Void
@@ -49,10 +50,10 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
     /// the host terminal already answered those queries and owns focus.
     func enqueue(_ input: TerminalManualInput) {
         guard case .bytes(let written) = input else { return }
-        let data = written.removingTerminalMirrorReplies
-        guard !data.isEmpty else { return }
         queue.async { [self] in
             guard !invalidated, enabled else { return }
+            let data = replyFilter.append(written)
+            guard !data.isEmpty else { return }
             guard pending.count + data.count <= pendingByteLimit else {
                 onFailure(InputError.queueFull)
                 return
@@ -70,6 +71,7 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
             self.enabled = enabled
             if !enabled {
                 pending.removeAll()
+                replyFilter.discard()
                 drainTask?.cancel()
             }
         }
@@ -79,6 +81,7 @@ final class DeviceTerminalInputRouter: @unchecked Sendable {
         queue.async { [self] in
             invalidated = true
             pending.removeAll()
+            replyFilter.discard()
             drainTask?.cancel()
             drainTask = nil
         }

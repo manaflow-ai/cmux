@@ -7,6 +7,16 @@ import CmuxTerminal
         String(decoding: Data(text.utf8).removingTerminalMirrorReplies, as: UTF8.self)
     }
 
+    private func filteredAcrossWrites(_ writes: [String]) -> String {
+        var filter = TerminalMirrorReplyFilter()
+        var output = Data()
+        for write in writes {
+            output.append(filter.append(Data(write.utf8)))
+        }
+        output.append(filter.flush())
+        return String(decoding: output, as: UTF8.self)
+    }
+
     @Test(arguments: [
         "\u{1B}[?62;22c",                       // DA1
         "\u{1B}[>1;10;0c",                      // DA2
@@ -61,5 +71,16 @@ import CmuxTerminal
     @Test func filtersRepliesAfterABracketedPasteEnds() {
         let write = "\u{1B}[200~\u{1B}[I\u{1B}[201~\u{1B}[I\u{1B}[?62;22cz"
         #expect(filtered(write) == "\u{1B}[200~\u{1B}[I\u{1B}[201~z")
+    }
+
+    @Test func filtersRepliesSplitAcrossGhosttyWrites() {
+        #expect(filteredAcrossWrites(["a\u{1B}[?62;22", "c", "b"]) == "ab")
+        #expect(filteredAcrossWrites(["\u{1B}]11;rgb:1/2", "/3\u{07}z"]) == "z")
+        #expect(filteredAcrossWrites(["\u{1B}[200~paste", " text", "\u{1B}[201~\u{1B}[I"]) == "\u{1B}[200~paste text\u{1B}[201~")
+    }
+
+    @Test func keepsUserControlStringsThatAreNotKnownReplies() {
+        #expect(filteredAcrossWrites(["\u{1B}]", "typed text"]) == "\u{1B}]typed text")
+        #expect(filteredAcrossWrites(["\u{1B}]12;", "typed\u{07}"]) == "\u{1B}]12;typed\u{07}")
     }
 }
