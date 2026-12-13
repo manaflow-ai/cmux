@@ -2317,7 +2317,8 @@ jobs:
             echo "::warning::no previous tip to compare with; nothing to check"
             exit 0
           fi
-          python3 scripts/ci/generated_files_guard.py check --repo . --base "$base_ref" --head HEAD
+          python3 scripts/ci/generated_files_guard.py check --repo . --base "$base_ref" --head HEAD \
+            --trusted-overlay-root scripts/ci
 
   # A red own-change check (the size cap, the crash ratchet) or static check (page strings among them) on a pull
   # request into feat-cmux-next gets the same "red: <check>" comment as a red web check (chief 2026-10-12): ci.yml calls
