@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49171924800",
+  "recorded_at": "2026-12-13T22:44:20Z",
+  "reason": "cmux-tui 1a4bc00de45b changes the image's cmux-tui (pinned 326fa4d48e23)",
+  "dry_run": false,
+  "cmux_tui": "1a4bc00de45b6b5fdba6ca647418787fb5bd9ce5",
+  "fixes": [
+    {
+      "sha": "1a4bc00de45b6b5fdba6ca647418787fb5bd9ce5",
+      "mergedAt": "2026-12-13T14:04:03-08:00",
+      "subject": "Enable automatic Cloud placement — remove labs.autoCloud gate (#79993)"
+    },
+    {
+      "sha": "f5e1267c9f8d2f735c1fbfa60b912bf7f68533ef",
+      "mergedAt": "2026-12-13T22:03:40Z",
+      "subject": "acpmux: desktop app chats are listed by default (Claude and Codex desktop) (#72165)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T22:44:20Z",
+    "snapshot_id": "sh-71db61a1a36340e9bc66e4e1827d3d39",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49171924800): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1958049fc398cdb2f9f8ac8223dac98451d7c89b",
+    "image": "cloud-native-auto-1a4bc00d-49171924800-1",
+    "revision": "ci-49171924800-1",
+    "at": "2026-12-13T22:44:20Z"
+  },
+  "rolled_back": false
+}
