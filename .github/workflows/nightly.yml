@@ -5102,7 +5102,6 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             .gitmodules
-            scripts/ci/language_boundaries.py
             scripts/ci/macos_matrix_gate.py
             scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
