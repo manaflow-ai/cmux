@@ -110,6 +110,7 @@ extension CEFSparePageSuites.CEFSparePageTests {
 nonisolated enum SpareSpy {
     nonisolated(unsafe) static var added: [(anchor: Int32, url: String, activate: Int32, browser: Int32)] = []
     nonisolated(unsafe) static var moved: [(browser: Int32, anchor: Int32)] = []
+    nonisolated(unsafe) static var backgroundsBeforeMove: Set<Int32> = []
     nonisolated(unsafe) static var activated: [Int32] = []
     nonisolated(unsafe) static var closed: [Int32] = []
     nonisolated(unsafe) static var loads: [(browser: Int32, url: String)] = []
@@ -160,6 +161,7 @@ nonisolated enum SpareSpy {
     static func clearRecords() {
         added = []
         moved = []
+        backgroundsBeforeMove = []
         activated = []
         closed = []
         loads = []
@@ -199,6 +201,12 @@ nonisolated enum SpareSpy {
             SpareSpy.log.append("move \(browser)")
             guard SpareSpy.moveAnswer == 1 else { return 0 }
             SpareSpy.windows[browser] = SpareSpy.windows[anchor] ?? 0
+            return 1
+        }
+        let background: @convention(c) (Int32, UInt32) -> Int32 = { browser, _ in
+            if !SpareSpy.moved.contains(where: { $0.browser == browser }) {
+                SpareSpy.backgroundsBeforeMove.insert(browser)
+            }
             return 1
         }
         let tabWindowID: @convention(c) (Int32) -> Int32 = { browser in SpareSpy.windows[browser] ?? 0 }
@@ -246,6 +254,7 @@ nonisolated enum SpareSpy {
             case "cmux_shim_create_window": unsafeBitCast(createWindow, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_add": unsafeBitCast(tabAdd, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_move_to_window": unsafeBitCast(tabMove, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_browser_set_background_color": unsafeBitCast(background, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_window_id": unsafeBitCast(tabWindowID, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_activate": unsafeBitCast(tabActivate, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_close": unsafeBitCast(close, to: UnsafeMutableRawPointer.self)
