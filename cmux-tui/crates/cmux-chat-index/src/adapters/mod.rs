@@ -105,7 +105,38 @@ pub(crate) fn read_file(
     path: &Path,
     prev: Option<&FileState>,
 ) -> io::Result<FileRead> {
+    read_file_with_event(kind, path, prev, false)
+}
+
+/// An explicit file event is authoritative even when the filesystem's timestamp did not
+/// advance. Keep incremental append state, but refold equal-size rewrites past the head print.
+pub(crate) fn read_changed_file(
+    kind: AdapterKind,
+    path: &Path,
+    prev: Option<&FileState>,
+) -> io::Result<FileRead> {
+    read_file_with_event(kind, path, prev, true)
+}
+
+fn read_file_with_event(
+    kind: AdapterKind,
+    path: &Path,
+    prev: Option<&FileState>,
+    changed: bool,
+) -> io::Result<FileRead> {
     let stamp = FileStamp::of(&fs::metadata(path)?);
+    let changed_prev = if changed {
+        prev.cloned().map(|mut prev| {
+            prev.kept = None;
+            if stamp.size <= prev.stamp.size {
+                prev.head = None;
+            }
+            prev
+        })
+    } else {
+        None
+    };
+    let prev = if changed { changed_prev.as_ref() } else { prev };
     let side = match read_inputs(kind, path) {
         ReadInputs::Unknown => None,
         ReadInputs::File => Some(None),
