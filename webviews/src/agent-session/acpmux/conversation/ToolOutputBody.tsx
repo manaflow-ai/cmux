@@ -135,7 +135,7 @@ export const ToolOutput = memo(function ToolOutput({
           <MonoOutput
             text={raw.shown ?? ""}
             cut={raw.cut}
-            preview={preview.attribute}
+            preview={previewAttribute}
             lang={result.lang}
             viewport={viewport}
             shaped={shaped}
