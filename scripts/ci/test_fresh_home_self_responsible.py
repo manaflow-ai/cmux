@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""fresh_home_launch_smoke.self_responsible: the app is launched as its own macOS responsible process, in place.
+"""fresh_home_launch_smoke.self_responsible: the app is launched as its own macOS responsible process, in place
+(the fresh-home smoke, and relaunch_restore_check.launch, which launch_tti_check --launch exec also uses).
 
 A runner's job tree is attributed to the launcher it runs under; a plain spawn handed the app that attribution and,
 on a Mac whose policy state for the launcher went stale, NSApplication's init waited seconds in the kernel on every
@@ -52,6 +53,30 @@ class SelfResponsible(unittest.TestCase):
         self.assertEqual(args, ["a", "b", "c"])
         if sys.platform == "darwin" and responsible:
             self.assertEqual(int(responsible), process.pid)
+
+    def test_relaunch_and_tti_launches_go_through_it(self):
+        import tempfile
+        import relaunch_restore_check as rr
+        seen = []
+
+        class Fake:
+            pid = 4242
+
+        def popen(argv, **_):
+            seen.append(argv)
+            return Fake()
+
+        with tempfile.TemporaryDirectory() as home, \
+                unittest.mock.patch.object(M, "bundle_info", return_value=("x", "cmux")), \
+                unittest.mock.patch.object(M.sys, "platform", "darwin"), \
+                unittest.mock.patch.object(rr.subprocess, "Popen", popen):
+            _, marks_read, _ = rr.launch(M.Path(home) / "cmux.app", {"HOME": home}, M.Path(home) / "out.log")
+            os.close(marks_read)
+            rr.MARKS_FDS.pop(Fake.pid, None)
+            wanted = M.self_responsible([os.path.join(home, "cmux.app", "Contents", "MacOS", "cmux"),
+                                         "-ApplePersistenceIgnoreState", "YES"])
+        self.assertEqual(seen, [wanted])
+        self.assertEqual(seen[0][0], sys.executable)
 
     def test_unchanged_off_macos(self):
         argv = ["/bin/true", "x"]

@@ -443,13 +443,14 @@ def read_ended(fd: int | None) -> str:
 
 
 def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, int]:
-    """The app with the run's environment and a fresh launch-marks pipe, as fresh_home_launch_smoke.run starts it."""
+    """The app with the run's environment and a fresh launch-marks pipe, as fresh_home_launch_smoke.run starts it: as its own
+    responsible process (smoke.self_responsible), never the CI launcher's, whose stale policy state stalls NSApplication init."""
     import fresh_home_launch_smoke as smoke
     marks_read, marks_write = os.pipe()
     env = {**env, "CMUX_NEXT_LAUNCH_MARKS_FD": str(marks_write)}
     _, executable = smoke.bundle_info(app)
     with open(out_log, "ab") as handle:
-        process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"],
+        process = subprocess.Popen(smoke.self_responsible([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"]),
                                    env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=handle,
                                    stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
     os.close(marks_write)

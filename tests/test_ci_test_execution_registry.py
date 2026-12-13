@@ -453,10 +453,12 @@ class RegistryBlastRadiusTests(unittest.TestCase):
         end = block.index("      - name:", start + 1)
         step = block[start:end]
 
-        self.assertIn(
+        # cmux#76071 cuts the dead merge_group trigger (RFD 0217 R27), so the step may or may not still read
+        # github.event.merge_group.base_ref; either way the pull request's base ref comes first.
+        self.assertTrue(any(line in step for line in (
             "CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || '' }}",
-            step,
-        )
+            "CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || '' }}",
+        )), step)
         self.assertNotIn("github.event.pull_request.base.sha", step)
         self.assertIn(
             'git fetch --no-recurse-submodules --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"',

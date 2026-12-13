@@ -846,8 +846,8 @@ def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> No
         case.assertEqual(retry.get("if"), CHECKOUT_FAILED)
     for checkout in checkouts:
         # .github/actions/ci-infra-lay rides along once the job lays ci-stable itself (RFD 0284, #81601's batches).
-    case.assertEqual([p for p in checkout["with"]["sparse-checkout"].split() if p.strip("/") != ".github/actions/ci-infra-lay"],
-                     ["scripts/ci"])
+        lay = ".github/actions/ci-infra-lay"
+        case.assertEqual([p for p in checkout["with"]["sparse-checkout"].split() if p.strip("/") != lay], ["scripts/ci"])
         case.assertIs(checkout["with"]["persist-credentials"], False)
 
 
