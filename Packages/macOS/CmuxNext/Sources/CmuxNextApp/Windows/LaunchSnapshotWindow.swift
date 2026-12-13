@@ -28,7 +28,7 @@ struct LaunchSnapshotWindow {
         let saved = WindowRegistry(records: document.windows)
         guard let front = saved.frontOpen(where: manager.hasMirroredWorkspace),
               let record = document.windows.first(where: { $0.id == front }), let window = saved.window(front) else { return false }
-        manager.launchWindowID = front
+        manager.deferLaunchPresentation = false; manager.launchWindowID = front
         manager.state(for: front).adopt(record)
         manager.launchFocus = LaunchFocusChoice(shownAtLaunch: manager.state(for: front).workspaceID)
         manager.registry.provisional[front] = window.workspaceIDs
@@ -47,7 +47,7 @@ struct LaunchSnapshotWindow {
         let workspaces = store.workspaces.map(\.id)
         guard !workspaces.isEmpty, !manager.incognitoLedger.hasLeftovers else { return false }
         let id = UUID().uuidString.lowercased()
-        manager.launchWindowID = id
+        manager.deferLaunchPresentation = false; manager.launchWindowID = id
         manager.registry.provisional[id] = workspaces
         let last = manager.services.daemon.launchSnapshotWindows
         manager.makeController(for: WindowRegistry.Window(id: id, frame: last?.lastFrame?.rect, display: last?.lastDisplay))

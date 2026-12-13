@@ -196,14 +196,10 @@ final class WindowManager {
     /// Opens one window at once (launch snapshot or connecting state), then restores saved windows once loaded.
     func restoreWhenLoaded() {
         registry.isLaunching = !restored
-        if controllers.isEmpty {
-            if LaunchSnapshotWindow(manager: self).show() {
-                deferLaunchPresentation = false
-            } else {
-                let id = UUID().uuidString.lowercased(); launchWindowID = id
-                makeController(for: WindowRegistry.Window(id: id, frame: services.daemon.launchSnapshotWindows?.lastFrame?.rect,
-                                                          display: services.daemon.launchSnapshotWindows?.lastDisplay))
-            }
+        if controllers.isEmpty, !LaunchSnapshotWindow(manager: self).show() {
+            let id = UUID().uuidString.lowercased(); launchWindowID = id
+            makeController(for: WindowRegistry.Window(id: id, frame: services.daemon.launchSnapshotWindows?.lastFrame?.rect,
+                                                      display: services.daemon.launchSnapshotWindows?.lastDisplay))
         }
         let store = services.daemon.store; DebugTimings.markLaunch("window.restore_wait_start") // the wait on the daemon's first tree
         store.whenLoaded { [weak self] in // in the turn the tree applies, not a main-queue job later (DaemonStore.whenLoaded)
