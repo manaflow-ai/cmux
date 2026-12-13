@@ -75,6 +75,11 @@ on:
       - "schemas/type-scale/type-scale.json"
       # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
       - "schemas/design-scale/design-scale.json"
+      # What the build's generators declare they read (`// web-bundle-inputs:`, web-bundle-key.py
+      # build_generators): the GitHub references wasm's crate and toolchain, the design roles.
+      - "cmux-tui/crates/cmux-github-refs/**"
+      - "cmux-tui/rust-toolchain.toml"
+      - "schemas/design-roles/design-roles.json"
       # The motion scale gen-design-scale.mjs reads (web-bundle-key.py INPUTS).
       - "schemas/motion-scale/motion-scale.json"
       # The theme slots the slot registry imports (src/slots/registry.ts).
@@ -176,6 +181,9 @@ jobs:
             /*
             !/*/
             /.github/actions/cache-restore/
+            # "Set up cmux-tui Rust for the GitHub references wasm" runs this action, which runs runner-cargo-home.sh.
+            /.github/actions/setup-cmux-tui-rust/
+            /.github/actions/runner-cargo-home/
             /webviews/
             /scripts/
             /schemas/
@@ -471,6 +479,13 @@ jobs:
           key: ${{ steps.compiler-cache.outputs.key }}
           restore-keys: ${{ steps.compiler-cache.outputs.seeds }}
 
+      # gen-github-refs-wasm.mjs builds cmux-tui crate cmux-github-refs for wasm32 (githubRefsStore.ts's wasm).
+      - name: Set up cmux-tui Rust for the GitHub references wasm
+        if: steps.key.outputs.published != 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: wasm32-unknown-unknown
+
       - name: Build the web bundles
         if: steps.key.outputs.published != 'true'
         env:
@@ -590,8 +605,8 @@ jobs:
             /scripts/ci/cargo-mem-jobs.sh
             /scripts/ci/cargo-giant-lock.sh
             /.gitmodules
-
             .github/actions/ci-infra-lay
+
       - uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -705,8 +720,8 @@ jobs:
             /webviews/src/web-abi.json
             /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
             /.gitmodules
-
             .github/actions/ci-infra-lay
+
       - name: Download the archive
         if: needs.build.outputs.published != 'true'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

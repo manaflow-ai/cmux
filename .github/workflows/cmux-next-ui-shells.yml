@@ -87,6 +87,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.ui-shells-scenes/.github/actions/ci-infra-lay
         with:
           path: ".ui-shells-scenes/scripts/ci"
@@ -133,6 +134,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -210,6 +212,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

@@ -84,7 +84,7 @@ jobs:
           TOKEN: ${{ github.token }}
           SPARSE: |
             /scripts/ci/
-            .github/actions/ci-infra-lay
+            /.github/actions/ci-infra-lay/
         # Same as cmux-next-fast-gates.yml's resolve job: a pool VM fetches unfiltered from its local git mirror
         # (actions/checkout's blob:none made git copy ~3 GB of promisor objects, 60-75 s a checkout on 2026-11-25).
         run: |
