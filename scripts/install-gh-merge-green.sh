@@ -164,7 +164,7 @@ run_tests() { # SNAPSHOT
 }
 
 no_build_host() { # this host runs no builds or test suites: host-baseline's CMUX_LOCAL_HEAVY_CHECKS=0, or ws-sync's
-  # host_policy saying no-build (exit 3). cmux26 and cmux34 have no build-role file, so only these name them.
+  # host_policy saying no-build (exit 3). Agent hosts have no build-role file, so only these name them.
   [ "${CMUX_LOCAL_HEAVY_CHECKS:-}" = 0 ] && return 0
   local policy="${CMUX_HOST_POLICY:-$HOME/.local/share/ws-sync/deploy/tools/host_policy.py}" rc=0
   [ -f "$policy" ] || return 1

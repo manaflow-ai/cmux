@@ -308,7 +308,7 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
 
     def failing_gh(self):
-        """A gh whose release download fails the way an anonymous read did on cmux26 on 2026-12-13."""
+        """A gh whose release download fails the way an anonymous read did on an agent host on 2026-12-13."""
         gh = self.root / "fakebin" / "gh"
         gh.parent.mkdir(exist_ok=True)
         gh.write_text('#!/bin/sh\necho "$*" >> "$(dirname "$0")/gh-calls"\n'
@@ -328,7 +328,7 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         self.env["CMUX_HOST_POLICY"] = str(policy)
 
     def test_a_failed_bundle_download_prints_ghs_error(self):
-        """2026-12-13 on cmux26 the refusal said only 'cannot download release'; gh's reason (an anonymous API rate
+        """2026-12-13 on an agent host the refusal said only 'cannot download release'; gh's reason (an anonymous API rate
         limit) went to /dev/null, so nobody could see why without rerunning gh by hand."""
         self.failing_gh()
         self.env["GH_MERGE_GREEN_INSTALL_FROM"] = "bundle"
@@ -339,7 +339,7 @@ class InstallGhMergeGreenTests(unittest.TestCase):
 
     def test_installs_from_a_worktree_of_a_bare_mirror(self):
         """wt lanes are worktrees of a bare mirror (~/Projects/.wt-mirrors.noindex/OWNER/REPO.git). 2026-12-13 on
-        cmux26 `install --repo LANE` resolved to the mirror's parent folder and refused: origin is not github.com."""
+        an agent host `install --repo LANE` resolved to the mirror's parent folder and refused: origin is not github.com."""
         mirror = self.root / "mirrors" / "cmux.git"
         self.run_ok("git", "clone", "--quiet", "--bare", str(self.origin), str(mirror))
         self.run_ok("git", "-C", str(mirror), "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
@@ -352,7 +352,7 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         self.assertEqual(self.gh_merge_green("x#20").stdout, "v1 x#20\n")
 
     def test_a_no_build_host_installs_the_release_bundle_and_runs_no_tests(self):
-        """cmux26 and cmux34 run no builds or test suites (host-baseline sets CMUX_LOCAL_HEAVY_CHECKS=0; ws-sync's
+        """Agent hosts run no builds or test suites (host-baseline sets CMUX_LOCAL_HEAVY_CHECKS=0; ws-sync's
         host_policy says no-build), yet with no build-role file the installer took the git route and ran
         DEFAULT_TESTS there. Either signal sends the install to the release bundle; the failing gh proves the
         bundle route was taken and nothing ran."""
