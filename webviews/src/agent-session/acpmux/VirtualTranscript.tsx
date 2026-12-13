@@ -2050,7 +2050,8 @@ function TranscriptView({
       const ownClock = ownClockMoved();
       const asks = asksFolding();
       const transaction = rows && transactionOn(rows) ? threadTransaction(rows) : undefined;
-      const sendMotion = performance.now() < sendRiseUntil.current || Boolean(transaction?.active() || transaction?.expecting());
+      const sendMotion =
+        performance.now() < sendRiseUntil.current || Boolean(transaction?.active() || transaction?.expecting());
       if (growthFrames.holdResize(!ownClock && !asks && !sendMotion)) return;
       // A growth that already landed (its room still deferred, waiting for the idle lane) claims no new edit: taken here, the room read the field at the new line's height, the rows glided there, and the edit's growth then rode them up by the same line again, a line over the composer until a later glide brought them back (list/listDockMotion.ts; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
       const growthMoving = !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
