@@ -24,6 +24,7 @@ extension LiveCoordinator {
 
     /// Connects a new Mac session to the coordinator.
     func wire(_ session: MacSession) {
+        session.acpmux.heldSendMailbox = self
         session.link.onSignal = { [weak self, weak session] signal in
             guard let self, let session, !session.macID.isEmpty else { return }
             switch signal {
@@ -1063,6 +1064,7 @@ extension LiveCoordinator {
         let protocolVersion = object?["link"] as? Int ?? 1
         let capabilities = Set(object?["capabilities"] as? [String] ?? [])
         if store.macCapabilities[macID] != capabilities { store.macCapabilities[macID] = capabilities }
+        Self.noteMailboxSends(macID: macID, capabilities: capabilities)
         // The Mac is up and said what it serves: Chief info's Computer card reads its Cloud directory again.
         ChiefComputer.shared.macChanged()
         log.info("Mac host: \(object?["hostd"] as? String ?? "before 0.2", privacy: .public), link protocol \(protocolVersion, privacy: .public)")
