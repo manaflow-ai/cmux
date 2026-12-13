@@ -48,8 +48,15 @@ import Testing
 
     @Test func theMacsBluetoothOffComesBeforeThePermission() {
         #expect(Self.status(.needsSetup(BluetoothStrings.permission), mac: false).next == .macBluetoothOff)
-        // The driver's "can't act as a keyboard" with the Mac's Bluetooth unknown most likely means it is off.
-        #expect(Self.status(.unavailable(BluetoothStrings.unavailable), mac: nil).next == .macBluetoothOff)
+        // The helper's own "Bluetooth is off" is the step even when the Mac's power can't be read (macOS 27 has no
+        // ControllerPowerState), before the permission.
+        #expect(Self.status(.unavailable(BluetoothStrings.macBluetoothOff), mac: nil).next == .macBluetoothOff)
+        #expect(BluetoothIPhoneDriver.readiness(for: BluetoothHostError(code: "bluetooth_off", message: "off"))
+            == .unavailable(BluetoothStrings.macBluetoothOff))
+        #expect(BluetoothHostError.parse("bluetooth_off: this Mac's Bluetooth is off").code == "bluetooth_off")
+        // Regression, 2026-12-12: Bluetooth on, its power unreadable, the helper unable to start: never "Turn on
+        // Bluetooth"; the helper's own sentence.
+        #expect(Self.status(.unavailable(BluetoothStrings.unavailable), mac: nil).next == .unavailable(BluetoothStrings.unavailable))
         #expect(Self.status(.unavailable(BluetoothStrings.unavailable), mac: true).next == .unavailable(BluetoothStrings.unavailable))
     }
 

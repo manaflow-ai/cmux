@@ -63,6 +63,7 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
     static func readiness(for error: BluetoothHostError) -> IPhoneDriverReadiness {
         switch error.code {
         case "permission": .needsSetup(BluetoothStrings.permission)
+        case "bluetooth_off": .unavailable(BluetoothStrings.macBluetoothOff)
         case BluetoothHostError.outdated: .unavailable(BluetoothStrings.helperOutdated)
         case BluetoothHostError.unavailable, "unknown_method", "worker_unavailable", "origin.forbidden":
             .unavailable(BluetoothStrings.helperOff)
@@ -222,6 +223,9 @@ enum BluetoothStrings {
     }
     static var permission: String {
         t("phone.bluetooth.permission", "Allow cmux to use Bluetooth (Settings > iPhone Use).")
+    }
+    static var macBluetoothOff: String {
+        t("phone.bluetooth.macBluetoothOff", "Turn on Bluetooth on this Mac.")
     }
     static var helperOff: String {
         t("phone.bluetooth.helperOff", "Allow cmux to use Bluetooth (Settings > iPhone Use).")

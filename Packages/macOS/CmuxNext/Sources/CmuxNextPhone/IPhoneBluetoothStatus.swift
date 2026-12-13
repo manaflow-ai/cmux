@@ -91,12 +91,13 @@ public struct IPhoneBluetoothStatus: Sendable, Hashable {
         default: break
         }
         if facts.trusted == false { return status(.trust) }
-        if facts.macBluetoothOn == false { return status(.macBluetoothOff) }
+        if facts.macBluetoothOn == false || facts.readiness == .unavailable(BluetoothStrings.macBluetoothOff) {
+            return status(.macBluetoothOff)
+        }
         switch facts.readiness {
         case .needsSetup(BluetoothStrings.permission)?, .unavailable(BluetoothStrings.helperOff)?: return status(.allowBluetooth)
         case .needsSetup(BluetoothStrings.pair)?: return status(.pair)
         case .needsSetup(let step)?: return status(.unavailable(step))
-        case .unavailable(BluetoothStrings.unavailable)? where facts.macBluetoothOn == nil: return status(.macBluetoothOff)
         case .unavailable(let why)?: return status(.unavailable(why))
         case .ready?, nil: return status(.checking)
         }

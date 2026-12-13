@@ -43,7 +43,7 @@ public struct BluetoothHostError: Error, Sendable, Hashable, CustomStringConvert
     /// code reads as ``unavailable``.
     public static func parse(_ text: String) -> BluetoothHostError {
         let text = HostRefusalText.body(text)
-        let codes = [outdated, "bluetooth_unavailable", "bluetooth_not_connected", "capture_no_frame", "permission", "bad_request",
+        let codes = [outdated, "bluetooth_unavailable", "bluetooth_off", "bluetooth_not_connected", "capture_no_frame", "permission", "bad_request",
                      "failed", "worker_unavailable", "unknown_method", "origin.forbidden"]
         for code in codes {
             if let range = text.range(of: code + ": ") {

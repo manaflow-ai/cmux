@@ -45,6 +45,7 @@ const POWER_POLL: Duration = Duration::from_millis(100);
 /// CBManagerState.
 const STATE_UNSUPPORTED: isize = 2;
 const STATE_UNAUTHORIZED: isize = 3;
+const STATE_POWERED_OFF: isize = 4;
 const STATE_POWERED_ON: isize = 5;
 
 unsafe extern "C" {
@@ -248,6 +249,14 @@ impl MacBluetooth {
             .unwrap_or(Err(StartError::Unavailable))
     }
 
+    /// Forgets the manager; the next start makes a new one (a new bluetoothd session).
+    fn drop_manager(&self) {
+        let state = Arc::clone(&self.state);
+        let _ = self.queue.sync(move || {
+            lock(&state).manager = None;
+        });
+    }
+
     fn manager_state(&self) -> isize {
         let state = Arc::clone(&self.state);
         self.queue
@@ -391,15 +400,25 @@ impl Backend for MacBluetooth {
         }
         let mut current = self.manager_state();
         for _ in 0..POWER_TRIES {
-            if matches!(current, STATE_POWERED_ON | STATE_UNSUPPORTED | STATE_UNAUTHORIZED) {
+            if matches!(
+                current,
+                STATE_POWERED_ON | STATE_POWERED_OFF | STATE_UNSUPPORTED | STATE_UNAUTHORIZED
+            ) {
                 break;
             }
             std::thread::sleep(POWER_POLL);
             current = self.manager_state();
         }
+        if current != STATE_POWERED_ON {
+            // A manager that did not power on keeps the state bluetoothd gave its session (a
+            // session opened before the person allowed Bluetooth stays refused, 2026-12-12): the
+            // next start opens a new one, so allowing Bluetooth or turning it on needs no restart.
+            self.drop_manager();
+        }
         match current {
             STATE_POWERED_ON => {}
             STATE_UNAUTHORIZED => return Err(StartError::Unauthorized),
+            STATE_POWERED_OFF => return Err(StartError::PoweredOff),
             _ => return Err(StartError::Unavailable),
         }
         let record = record.to_vec();

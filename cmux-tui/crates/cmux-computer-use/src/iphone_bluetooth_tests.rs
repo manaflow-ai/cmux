@@ -74,6 +74,7 @@ fn start_publishes_the_record_once() {
 fn start_refusals_carry_the_swift_codes() {
     for (error, want) in [
         (StartError::Unavailable, "bluetooth_unavailable"),
+        (StartError::PoweredOff, "bluetooth_off"),
         (StartError::Unauthorized, "permission"),
         (StartError::Refused, "failed"),
     ] {

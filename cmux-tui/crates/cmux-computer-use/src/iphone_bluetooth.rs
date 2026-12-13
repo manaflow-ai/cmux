@@ -51,6 +51,8 @@ const CONNECT_POLL: Duration = Duration::from_millis(100);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Unavailable,
+    /// This Mac's Bluetooth is off.
+    BluetoothOff,
     /// The grant that is missing ("Bluetooth").
     Permission(String),
     NotConnected,
@@ -63,6 +65,7 @@ impl Failure {
     pub fn code(&self) -> &'static str {
         match self {
             Failure::Unavailable => "bluetooth_unavailable",
+            Failure::BluetoothOff => "bluetooth_off",
             Failure::Permission(_) => "permission",
             Failure::NotConnected => "bluetooth_not_connected",
             Failure::NoFrame => "capture_no_frame",
@@ -76,6 +79,7 @@ impl Failure {
             Failure::Unavailable => {
                 "this Mac's Bluetooth cannot act as a keyboard and pointer".into()
             }
+            Failure::BluetoothOff => "this Mac's Bluetooth is off".into(),
             Failure::Permission(what) => {
                 format!("{what} permission is not granted to cmux Computer Use")
             }
@@ -203,8 +207,11 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
 /// Why the HID link did not start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartError {
-    /// No classic manager (an OS without the private API), or Bluetooth is off.
+    /// No classic manager (an OS without the private API), or it never powered on.
     Unavailable,
+    /// The manager says this Mac's Bluetooth is off (the only answer that may say so: the app can't
+    /// read the power state itself on every macOS).
+    PoweredOff,
     /// This process may not use Bluetooth (the person has not allowed it, or turned it off).
     Unauthorized,
     /// bluetoothd refused the record.
@@ -273,6 +280,7 @@ impl Session {
                 if !self.started {
                     backend.start(&record).map_err(|error| match error {
                         StartError::Unavailable => Failure::Unavailable,
+                        StartError::PoweredOff => Failure::BluetoothOff,
                         StartError::Unauthorized => Failure::Permission("Bluetooth".into()),
                         StartError::Refused => {
                             Failure::Failed("bluetoothd refused the HID record".into())
