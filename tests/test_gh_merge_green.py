@@ -3476,7 +3476,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
     # cmuxterm-hq#56454 at 853a6e92 (2026-12-13 13:24Z, 13:36Z, 13:46Z): `cmux-gh wait --until landable` passed, then the
     # judge refused on its own detached lint run in other words (a note line, an elided sha, `verdict by HH:MM:SSZ`), so
     # the merge stopped at once each time; the verdict came back clean 72 s later. Same wait, other wording.
-    JUDGE_LINT_RUN = ("  land-judge (note): waiting on merge lints (Go compile on the merge, Skills: pkill by name and fleet rules, "
+    JUDGE_LINT_RUN = ("  land-judge (note): waiting on merge lints (Go compile on the merge, Skills: signal-by-name and fleet rules, "
                       "Skills: subprocess with no timeout): the judge's own detached lint run on datapacket-1, not a GitHub check "
                       "(pid 21865, 0 s old, verdict by 13:27:57Z at the latest; such runs here take about 196 s)\n"
                       "  land-judge: refused [checks_running]: [never-without-ci] checks still running at 853a6e\u2026; next: "
