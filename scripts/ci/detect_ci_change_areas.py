@@ -232,6 +232,8 @@ _NON_RUNNING_FILES = frozenset({
     ".github/language-boundaries.toml",
     # The nightly macOS VM matrix's pool by runner label (#73944): nightly_runner_preflight.py reads it.
     ".github/macos-vm-pool.json",
+    # The branch whose required checks the drift test reads (required_status_checks.py); never run.
+    ".github/required-checks-branch",
     ".github/mobile-worker-prod-deploy/request",
     ".github/nightly-known-bad.json",
     # The NIGHTLY's gate list (#71944): tests/test_nightly_next_gates.py reads it against
