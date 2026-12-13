@@ -1984,7 +1984,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks", "wire-manifest-current"}  # wire-manifest-current: the manifest snapshot tests on the PR that changes a protocol (#81431 merged a stale spec/wire/acpmux.json); #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
@@ -2280,6 +2280,24 @@ class SetupTest(unittest.TestCase):
 
 class PipelineTest(unittest.TestCase):
     """pr-pipeline.yml runs the table's linux job through ci/run; pr-router.yml starts it from the table."""
+
+    def test_a_step_that_builds_a_ghostty_vt_crate_needs_zig(self) -> None:
+        # ghostty-vt-sys builds libghostty-vt from the ghostty-next submodule with Zig, and only the zig tool
+        # initializes that submodule. wire-lockstep-peers tested cmux-remote with needs = ["rust"] and passed only
+        # while a zig step shared its shard; in a shard without one the post-merge batch went red on
+        # "ghostty-next is missing build.zig" (2026-12-13).
+        crates = set()
+        for manifest in (ROOT / "cmux-tui" / "crates").glob("*/Cargo.toml"):
+            text = manifest.read_text()
+            if re.search(r"^ghostty-vt(-sys)?\s*(=|\.)", text, re.M) and "name = \"ghostty-vt" not in text:
+                crates.add(re.search(r'^name = "([^"]+)"', text, re.M).group(1))
+        self.assertIn("cmux-remote", crates)
+        missing = []
+        for name, step in ci_steps.load().steps.items():
+            built = set(re.findall(r"cargo (?:\+\S+ )?(?:test|build|run|nextest run|clippy)\b[^\n]*?-p ([\w-]+)", step.run))
+            if built & crates and "zig" not in step.needs:
+                missing.append(f"{name}: builds {sorted(built & crates)}")
+        self.assertEqual(missing, [], "needs zig (and so the ghostty-next submodule)")
 
     def test_a_change_to_the_pipeline_routes_every_step(self) -> None:
         t = table('[step.a]\njob = "linux"\ninputs = ["web/**"]\nrun = "true"')
