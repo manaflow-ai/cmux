@@ -3,8 +3,8 @@ import { type AcpmuxRow, transcriptColumn } from "../model";
 import { tryChipHost } from "../chips/host";
 import { PrefixFold } from "../conversation/prefixFlatMap";
 
-/// Where Session Info goes (Settings `agentPane.display.sessionInfo.placement`): `inline` (the default)
-/// draws it as a band atop the transcript, `overlay` floats in the chat's right gutter, `push` always moves the chat aside,
+/// Where Session Info goes (Settings `agentPane.display.sessionInfo.placement`): `overlay` (the default)
+/// floats in the chat's right gutter, `inline` draws it as a band atop the transcript, `push` always moves the chat aside,
 /// the transcript, in the chat's own flow: no side panel, no glass, no cut (Leo, 2026-11-19: "you guys
 /// should be customizing the tabs/sidebars a lot deeper too. prob likewise the session info").
 export type SessionInfoPlacement = "push" | "overlay" | "inline";

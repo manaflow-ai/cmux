@@ -64,6 +64,7 @@ PENDING = {
     "nightly.yml:retry-nightly-next": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:route-visual-gate-nightly": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:runner-preflight": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:prepare-live-code-variant": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:sign-live-code-variant": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:visual-gate-nightly-verdict": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:wake-nightly-next-tick": "not converted yet: a github.com fetch on an owned label",

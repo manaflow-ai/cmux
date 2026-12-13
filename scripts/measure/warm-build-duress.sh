@@ -14,7 +14,7 @@ live_soak_secs=120
 live_samples=20
 live_soak_ticked=1
 offline_turns=120
-out="${FAST_CHECKS_OUT:-${TMPDIR:-/tmp}/warm-build-duress.$$}"
+out="${FAST_CHECKS_OUT:-}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -47,7 +47,12 @@ case "$mode" in live|offline|all) ;; *) echo "warm-build-duress: mode must be li
 case "$live_soak_secs:$live_samples:$offline_turns" in *[!0-9:]*|*::*|:*) echo "warm-build-duress: numeric options must be nonnegative integers" >&2; exit 2 ;; esac
 
 root="$(git rev-parse --show-toplevel)"
-mkdir -p "$out"
+# With no --out, measure_out_dir makes a mktemp folder: a name with $$ in the shared temp folder is guessable
+# (tests/test_ci_noclobber_sweep.py). The folder is the run's report, so no EXIT trap removes it; out-dir.sh is the
+# one helper that keeps such a folder (scripts/measure/tests/mktemp-trap.test.py).
+# shellcheck source=scripts/measure/out-dir.sh
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"
+out="$(measure_out_dir warm-build-duress.sh "$out")" || exit 2
 overall=0
 
 run_live() {

@@ -1,6 +1,7 @@
 import CmuxAgentQuestion
 import CmuxMobileDiff
 import CmuxMobileMarkdown
+import CmuxMobileModel
 import Foundation
 
 /// One cell of the agent chat transcript: the session line, a prompt bubble, one block
@@ -125,6 +126,9 @@ struct ChatTurnRows: Sendable {
     var rows: [ChatRow]
     /// A new value for every build: equal generations are the same rows.
     var generation: Int
+    /// The turn's edited-files card is not known yet (`ChatDiffCache` is working it out): the
+    /// turn is built again, with or without the card, once it is.
+    var waitsForDiff = false
 }
 
 /// Builds the transcript's rows from the store's turns, keeping each turn's rows until
@@ -181,6 +185,14 @@ final class ChatTranscriptBuilder {
     private var senderTones: [String: Int] = [:]
     /// Turns built (tests: one per changed turn, not one per turn per update).
     private(set) var turnBuilds = 0
+    #if DEBUG
+    /// The turns built since this was set to an empty list (the reload check's log); nil: not kept.
+    var debugBuilt: [String]?
+    /// The reload check builds a turn again from nothing: its kept rows go.
+    func debugForget(_ turnID: String) { memos[turnID] = nil }
+    /// The next `buildTail` is given one wrong fact about the turns before the last (the check must report it).
+    var debugPlantContext = false
+    #endif
     /// Rows made for built turns (tests: a token makes the rows it changed, not its turn's).
     private(set) var rowsMade = 0
 
@@ -192,12 +204,26 @@ final class ChatTranscriptBuilder {
     /// Lines the last parse of `messageID` read (tests: a token re-parses the tail only).
     func lastParsedLines(_ messageID: String) -> Int? { parses[messageID]?.lastParsedLines }
 
+    /// `buildTail` is asked for (`ChatTranscriptList.reloadsTail`): each build keeps what it needs.
+    var keepsTail = false
+    /// The last build, for `buildTail`: its turns, and what every turn before the last was built with.
+    private var tailTurns: [AgentTurn] = []
+    private var tailValid = false
+    private var tailStamp = 0
+    private var tailEarlierHistory = false
+    private var tailStartLabels: [String: String] = [:]
+    private var tailDiffVersion = 0
+    /// Whether the turn before the last ended on its action row.
+    private var tailFollowsActions = false
+
+    /// `stamp`: a number that changes whenever what `folds` answers does (nil: no `buildTail` follows).
     func build(turns: [AgentTurn], pendingPermission: PermissionRecord?, askOpen: Bool, permissionBarHidden: Bool,
-               earlierHistory: Bool = false, startLabels: [String: String] = [:],
+               earlierHistory: Bool = false, startLabels: [String: String] = [:], stamp: Int? = nil,
                folds: (String) -> Bool? = { _ in nil }) -> [ChatTurnRows] {
         var out: [ChatTurnRows] = []
         out.reserveCapacity(turns.count)
         var followsActions = false
+        var followsActionsAtLast = false
         let choicesFor = permissionBarHidden ? pendingPermission?.request.id : nil
         assignSenderTones(turns)
         // The last turn that completed: every failed turn before it recovered.
@@ -218,17 +244,8 @@ final class ChatTranscriptBuilder {
                                           nextPrompt: isLast ? nil : Self.reply(turns[index + 1].prompt),
                                           senderTones: turnTones(turn), folds: turnFolds, recovered: index < lastCompleted,
                                           startLabel: startLabels[turn.id])
-            let rows: ChatTurnRows
-            if let memo = memos[turn.id], memo.context == context, memo.turn == turn,
-               !memo.waitsForDiff || memo.diffVersion == diffs.version {
-                rows = memo.rows
-            } else {
-                let built = buildTurn(turn, context: context)
-                generation += 1
-                turnBuilds += 1
-                rows = ChatTurnRows(turnID: turn.id, rows: built.rows, generation: generation)
-                memos[turn.id] = Memo(turn: turn, context: context, rows: rows, waitsForDiff: built.waitsForDiff, diffVersion: diffs.version)
-            }
+            if isLast { followsActionsAtLast = followsActions }
+            let rows = memoRows(of: turn, context: context)
             followsActions = rows.rows.last?.isActions ?? false
             out.append(rows)
         }
@@ -237,7 +254,87 @@ final class ChatTranscriptBuilder {
             memos = memos.filter { live.contains($0.key) }
             blockRows = blockRows.filter { live.contains($0.value.turnID) }
         }
+        if keepsTail, let stamp {
+            tailTurns = turns
+            tailStamp = stamp
+            tailEarlierHistory = earlierHistory
+            tailStartLabels = startLabels
+            tailDiffVersion = diffs.version
+            tailFollowsActions = followsActionsAtLast
+            tailValid = true
+        } else if tailValid {
+            tailValid = false
+            tailTurns = []
+        }
         return out
+    }
+
+    /// A turn's rows: those of its last build while the turn and what it is built with are the same.
+    private func memoRows(of turn: AgentTurn, context: ChatTurnContext) -> ChatTurnRows {
+        if let memo = memos[turn.id], memo.context == context, memo.turn == turn,
+           !memo.waitsForDiff || memo.diffVersion == diffs.version {
+            return memo.rows
+        }
+        let built = buildTurn(turn, context: context)
+        generation += 1
+        turnBuilds += 1
+        #if DEBUG
+        debugBuilt?.append(turn.id)
+        #endif
+        let rows = ChatTurnRows(turnID: turn.id, rows: built.rows, generation: generation, waitsForDiff: built.waitsForDiff)
+        memos[turn.id] = Memo(turn: turn, context: context, rows: rows, waitsForDiff: built.waitsForDiff, diffVersion: diffs.version)
+        return rows
+    }
+
+    /// The diff cache changed since the last whole build: `buildTail` gives nil (the bench counts these).
+    var diffMovedSinceTail: Bool { keepsTail && tailValid && tailDiffVersion != diffs.version }
+
+    /// `build` for turns that differ from the last build's in their last turn alone: that turn's
+    /// rows, built as `build` builds them, with no other turn looked at. Nil when anything `build`
+    /// gives another turn may have changed (a turn before the last, the number of turns, the last
+    /// one's prompt or whether it completed, a disclosure, a diff, a new sender, the history's
+    /// start): the caller then builds them all.
+    ///
+    /// `turns` are the store's and `last` is the last of them as shown (`ChatStreamPace.presentLast`).
+    /// `sameTurns`: the caller knows no turn changed since the last build, so the turns before the
+    /// last are not compared with it.
+    func buildTail(turns: [AgentTurn], last: AgentTurn, pendingPermission: PermissionRecord?, askOpen: Bool, permissionBarHidden: Bool,
+                   earlierHistory: Bool, startLabels: [String: String], stamp: Int, sameTurns: Bool,
+                   folds: (String) -> Bool?) -> ChatTurnRows? {
+        let index = turns.count - 1
+        guard keepsTail, tailValid, index >= 0, tailTurns.count == turns.count, tailStamp == stamp, tailEarlierHistory == earlierHistory,
+              tailDiffVersion == diffs.version, tailStartLabels == startLabels, tailTurns[index].id == last.id,
+              tailTurns[index].prompt == last.prompt, (tailTurns[index].status == .completed) == (last.status == .completed) else { return nil }
+        if !sameTurns {
+            for before in 0..<index where turns[before] != tailTurns[before] { return nil }
+        }
+        // A session the chat has not heard from yet: every turn's tones are assigned again.
+        for message in Self.incomingMessages(last) {
+            if let id = message.senderID, senderFirstSeen[id] == nil { return nil }
+        }
+        var turnFolds: [String: Bool] = [:]
+        if mode == .chat, last.status != .running {
+            for key in MacTurnFold.keys(last) { turnFolds[key] = folds(key) }
+        }
+        if mode == .chat, last.backgroundEnd != nil {
+            let key = ChatRow.BackgroundLine.key(turnID: last.id)
+            turnFolds[key] = folds(key)
+        }
+        #if DEBUG
+        let follows = debugPlantContext ? !tailFollowsActions : tailFollowsActions
+        debugPlantContext = false
+        #else
+        let follows = tailFollowsActions
+        #endif
+        // The last turn's context as `build` makes it: no next prompt, and no later turn completed.
+        let context = ChatTurnContext(isFirst: index == 0, isLast: true, earlierHistory: index == 0 && earlierHistory,
+                                      followsActions: follows, askOpen: askOpen,
+                                      choicesFor: permissionBarHidden ? pendingPermission?.request.id : nil,
+                                      nextPrompt: nil, senderTones: turnTones(last), folds: turnFolds, recovered: false,
+                                      startLabel: startLabels[last.id])
+        let rows = memoRows(of: last, context: context)
+        tailTurns[index] = last
+        return rows
     }
 
     /// A prompt that answers a card: nil when it is blank (a turn a notice or another agent
@@ -292,6 +389,32 @@ final class ChatTranscriptBuilder {
         }
         return out
     }
+
+    /// `devswitch.chat.editedCard` `reserved` (`CMUX_MOBILE_CHAT_EDITED_CARD` says it for one DEBUG launch).
+    static var reservesEditedCard: Bool {
+        #if DEBUG
+        if let bench = benchEditedCard { return bench == "reserved" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.editedCard")) == "reserved"
+    }
+    #if DEBUG
+    private static let benchEditedCard = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_EDITED_CARD"]
+    #endif
+
+    /// The turn's edited-files card before its diff is made: one file per path in first-edit order
+    /// (`AgentTurn.diffFiles`'s order), no lines. Its height is the finished card's; the counts are
+    /// not drawn (`ChatNativeWidgets.editedFiles`).
+    static func pendingChanges(_ turn: AgentTurn) -> DiffChangeSet? {
+        var seen = Set<String>()
+        var files: [DiffFile] = []
+        for edit in turn.edits where seen.insert(edit.path).inserted {
+            files.append(DiffFile(path: edit.path, status: edit.oldText == nil ? .added : .modified, lines: [], hasFullContext: false))
+        }
+        return files.isEmpty ? nil : DiffChangeSet(id: "turn-\(turn.id)", title: "Changes", subtitle: pendingSubtitle, files: files)
+    }
+
+    /// What marks a card made by `pendingChanges` (a change set's subtitle is not drawn on the card).
+    nonisolated static let pendingSubtitle = "This turn (diff pending)"
 
     private func buildTurn(_ turn: AgentTurn, context: ChatTurnContext) -> (rows: [ChatRow], waitsForDiff: Bool) {
         var rows: [ChatRow] = []
@@ -494,6 +617,11 @@ final class ChatTranscriptBuilder {
                 break
             case .none:
                 waits = true
+                // `devswitch.chat.editedCard` `reserved`: the card stands where it will, at its height
+                // (one line per file, which the edits' paths say), until the diff lands in place.
+                if Self.reservesEditedCard, let pending = Self.pendingChanges(turn) {
+                    add("f-\(turnID)", .editedFiles(pending), gap: nextGap + 4)
+                }
             }
         }
         // The turn's footer, as the Mac's (turns.ts `isEmptyFooter`): a turn that said nothing and ran
@@ -535,8 +663,11 @@ final class ChatTranscriptBuilder {
 /// Which transcript rows UIKit draws (`ChatNativeLayout`); the rest stay SwiftUI.
 enum ChatNativeEligibility {
     /// A kind with a native layout (math blocks need the web renderer).
-    static func isCandidate(_ kind: ChatRow.Kind) -> Bool {
+    static func isCandidate(_ kind: ChatRow.Kind, more: Bool = false) -> Bool {
         switch kind {
+        // `devswitch.chat.nativeKinds` at `more`: the person's own steered message, as their prompt
+        // (another agent's is a card).
+        case .steer(let message): more && message.incoming == nil
         case .sessionStart, .prompt, .thought, .tool, .toolGroup, .edit, .editedFiles, .actions, .worked: true
         case .block(_, let block): if case .math = block.kind { false } else { true }
         default: false
@@ -548,9 +679,9 @@ enum ChatNativeEligibility {
     /// row, group or thought shows its SwiftUI view. `isOpen` reads a disclosure by key.
     /// `isSettling`: a disclosure the person just tapped, opening or closing (`ChatDisclosures.settle`):
     /// its row is SwiftUI until the animation completes.
-    static func drawsNatively(_ row: ChatRow, accessibilitySize: Bool, wrapCode: Bool = false, isOpen: (String) -> Bool?,
+    static func drawsNatively(_ row: ChatRow, accessibilitySize: Bool, wrapCode: Bool = false, more: Bool = false, isOpen: (String) -> Bool?,
                               isSettling: (String) -> Bool = { _ in false }) -> Bool {
-        guard !accessibilitySize, isCandidate(row.kind) else { return false }
+        guard !accessibilitySize, isCandidate(row.kind, more: more) else { return false }
         switch row.kind {
         case .tool(let call) where isSettling("tool-\(call.id)"): return false
         case .toolGroup(let calls, _) where isSettling("group-\(calls.first?.id ?? "")"): return false

@@ -150,6 +150,40 @@ export const rowsAcross = (geometry: LayoutGeometry, from: number, to: number): 
   last: Math.min(geometry.count, geometry.upperBoundTop(to)),
 });
 
+/// The extra rows to keep mounted around a natively scrolling view. A viewport of trail prevents a
+/// direction reversal from exposing the bare background; the lead grows with the last genuine scroll
+/// delta so a fling has rows ready before React commits the next visible range.
+export function scrollWarmWindow(
+  geometry: LayoutGeometry,
+  top: number,
+  height: number,
+  delta = 0,
+  mounted?: RowWindow,
+): RowWindow {
+  if (geometry.count === 0 || height <= 0) {
+    return mounted && mounted.first === 0 && mounted.last === 0 ? mounted : { first: 0, last: 0 };
+  }
+  const lead = Math.min(LEAD_MAX * height, Math.abs(delta) * LEAD_EVENTS);
+  const above = height + (delta < 0 ? lead : 0);
+  const below = height + (delta > 0 ? lead : 0);
+  const want = rowsAcross(geometry, top - above, top + height + below);
+  if (!mounted) return want;
+
+  const must = rowsAcross(geometry, top - WINDOW_MUST * height, top + (1 + WINDOW_MUST) * height);
+  const had = {
+    first: Math.min(mounted.first, geometry.count),
+    last: Math.min(mounted.last, geometry.count),
+  };
+  const apart = had.last <= must.first || had.first >= must.last;
+  let first = apart ? must.first : Math.min(had.first, must.first);
+  let last = apart ? must.last : Math.max(had.last, must.last);
+  if (first > want.first) first = Math.max(want.first, first - 3);
+  if (last < want.last) last = Math.min(want.last, last + 3);
+  if (first < want.first) first = Math.min(want.first, first + 3);
+  if (last > want.last) last = Math.max(want.last, last - 3);
+  return mounted && mounted.first === first && mounted.last === last ? mounted : { first, last };
+}
+
 /**
  * The rows to mount for a view at `top` (the geometry's offsets) of `height`, from the rows `mounted`
  * now. The window grows toward the view and a margin each side (further ahead of a view moving

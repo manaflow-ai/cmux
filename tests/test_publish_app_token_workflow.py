@@ -51,7 +51,14 @@ APP_TOKEN_EXEMPT = {
         "the acked twin of promote-nightly-next: same own App token, same APP_TOKEN hand-off"
     ),
     "sign-live-code-variant": (
-        "signs and notarizes the live code variant and uploads it to R2 with the nightly-next R2 keys; "
+        "signs and notarizes the live code variant; it writes nothing to a release and sends no github.token"
+    ),
+    "upload-live-code-modules": (
+        "uploads the live code module outputs to R2 with the nightly-next R2 keys; "
+        "it writes nothing to a release and sends no github.token"
+    ),
+    "publish-live-code-variant": (
+        "uploads the notarized live code variant to R2 with the nightly-next R2 keys; "
         "it writes nothing to a release and sends no github.token"
     ),
     "restore-historical-notes": (
@@ -78,6 +85,15 @@ APP_TOKEN_EXEMPT = {
     "release-unadopted-nightly-next-source": (
         "releases that R2 reservation with the nightly-next R2 keys when the signer did not adopt it; "
         "it writes nothing to a release"
+    ),
+    "admit-manual-nightly-next-source": (
+        "the manual twin of admit-nightly-next-source (#77825): same reserve step under release-next with the "
+        "nightly-next R2 keys, for a manual publish that signs and publishes in separate jobs; it writes nothing "
+        "to a release"
+    ),
+    "release-manual-nightly-next-source": (
+        "releases the manual reservation with the nightly-next R2 keys after split publication "
+        "(nightly_next_signer_admission.py release); it writes nothing to a release"
     ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
