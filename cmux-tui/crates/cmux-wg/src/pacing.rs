@@ -251,6 +251,9 @@ struct Connection {
     snd_max: Option<u32>,
     /// `snd_emitted` when an outage ended ([`Connection::mark_recovery`]).
     recover_to: Option<u32>,
+    /// Counted resends the peer has not acknowledged: the highest end, when the first was
+    /// made, and how many ([`Connection::spurious_resends`]).
+    resent_mark: Option<(u32, Instant, u64)>,
     snd_una: Option<u32>,
     /// The window the peer advertised with its latest `snd_una`.
     una_window: Option<u16>,
@@ -293,6 +296,7 @@ impl Connection {
             next_free: now,
             snd_emitted: None,
             recover_to: None,
+            resent_mark: None,
             snd_max: None,
             snd_una: None,
             una_window: None,
@@ -404,6 +408,7 @@ impl Connection {
     fn restart(&mut self) {
         self.snd_emitted = None;
         self.recover_to = None;
+        self.resent_mark = None;
         self.snd_max = None;
         self.snd_una = None;
         self.una_window = None;
