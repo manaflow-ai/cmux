@@ -3498,6 +3498,18 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertIsNone(merged)
         self.assertEqual(self.merge_calls(queries), 3, queries)
 
+    # cmuxterm-hq#56610 at da8fd214 (2026-12-13 16:57-17:32Z): every try was refused on the judge's own detached lint
+    # run, because the verdict is kept by (head, base) and main moved between tries, so each try started a new run
+    # (verdict-by-merge/35f1fef1...json came back clean at 17:20Z; that run started at 17:17Z). gh-merge-green
+    # stopped after its third try, 1241 s in; the same head merged on the next run's second try. A running judge lint
+    # is waited out on every try within --wait, not only on the first two.
+    def test_a_judge_lint_run_refused_on_three_tries_as_the_base_moves_still_merges(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.JUDGE_LINT_RUN, merge_error_times=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 4, queries)
+
     def test_checks_running_for_a_github_check_tries_the_merge_once(self):
         result, merged, queries = self.run_case(
             lint_conclusion="success", base_lint=None, head_red=(),
