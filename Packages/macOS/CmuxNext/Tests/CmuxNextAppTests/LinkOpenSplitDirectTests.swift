@@ -149,7 +149,7 @@ import Testing
     /// An older daemon (no `frontend-browser-tab-split-v1`) keeps the make-and-move path: the tab is
     /// asked of the source pane with no `split`, which that daemon would ignore.
     @Test(.timeLimit(.minutes(1))) func withoutTheCapabilityTheTabIsMadeInTheSourceAndMoved() async throws {
-        let (services, pane, _) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
+        let (services, pane, creates) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
         defer { pane.teardown() }
         #expect(!PaneBrowserTabOpener(controller: pane).opensInSplit)
         services.linkOpener.placement = { .splitRight }
