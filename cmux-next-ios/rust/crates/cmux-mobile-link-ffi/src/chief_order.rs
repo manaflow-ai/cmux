@@ -65,9 +65,13 @@ impl Order {
         if rev == cursor.saturating_add(1) {
             return Step::Apply;
         }
-        // Red: today's rule, whichever channel brought it (a gap reads the conversation again).
-        let _ = (shown, now_ms);
-        Step::Resync
+        if !shown {
+            return Step::Resync;
+        }
+        if self.held.insert(rev) && self.since_ms.is_none() {
+            self.since_ms = Some(now_ms);
+        }
+        Step::Hold
     }
 
     fn next(&mut self, cursor: u64, now_ms: u64) -> Option<u64> {
