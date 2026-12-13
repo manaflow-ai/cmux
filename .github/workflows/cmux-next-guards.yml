@@ -802,10 +802,13 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: ".guard-base/scripts/ci"
+      # The copied tests go over the base's tests/, as the head's go over tests/: laid over scripts/ci, a base
+      # re-run (base verdicts unread, HTTP 403) ran the base's own tests against the head's ci-stable copies, and
+      # 57 steps were called new reds on runs whose changes held no test (runs 49159009303, 49160336776).
       - name: Lay ci-stable copied tests
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: ".guard-base/scripts/ci"
+          path: ".guard-base/tests"
           what: tests
       # A pull request routes release-notary by its paths like the other groups (classify_feat,
       # RELEASE_NOTARY_INPUTS). A push runs every routed group, release-notary included, so every guard step a pull
