@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49130204640",
+  "recorded_at": "2026-12-13T16:03:05Z",
+  "reason": "cmux-tui 64cfe1d2529a changes the image's cmux-tui (pinned f8f8b860ac74)",
+  "dry_run": false,
+  "cmux_tui": "64cfe1d2529a5f02aefd215a9f7e88fda5de8981",
+  "fixes": [
+    {
+      "sha": "66d8c8cf5c8cc29b874abb5f465c059af5c8b88b",
+      "mergedAt": "2026-12-13T07:23:38-08:00",
+      "subject": "acpmux: a check with fetching off keeps the saved newest version (base red after #81234) (#82347)"
+    },
+    {
+      "sha": "1e1394fca2a57ed0aabbae2fc41e9cb5df327eec",
+      "mergedAt": "2026-12-13T07:22:17-08:00",
+      "subject": "cmux-tui: the Windows check builds again (unix-only process_owner, rusqlite everywhere, agent-session reads, Wine AF_UNIX) (#82238)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T16:03:05Z",
+    "snapshot_id": "sh-2468eb7b3f284cd490d953c73457ff7e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49130204640): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "74158a104b8248740ee7dcb2e8fe28587a607cb7",
+    "image": "cloud-native-auto-64cfe1d2-49130204640-1",
+    "revision": "ci-49130204640-1",
+    "at": "2026-12-13T16:03:05Z"
+  },
+  "rolled_back": false
+}
