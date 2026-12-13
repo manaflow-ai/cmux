@@ -49,7 +49,13 @@ function RenderInline({ call, card, preview }: { call: RenderCall; card?: string
       )}
       {!left && endpoint && (
         <section ref={viewport} className="cv-scroll-box" aria-label={title}>
-          <RenderPageFrame frame={frame} endpoint={endpoint} title={title} height={height} onLeave={() => setLeft(true)} />
+          <RenderPageFrame
+            frame={frame}
+            endpoint={endpoint}
+            title={title}
+            height={height}
+            onLeave={() => setLeft(true)}
+          />
         </section>
       )}
     </div>

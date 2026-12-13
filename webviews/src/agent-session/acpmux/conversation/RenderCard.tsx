@@ -7,7 +7,7 @@
 // once it loads and reports its height; the card grows to it, up to a cap a reader can lift.
 // Nothing runs until the reader presses Run: a fence is text the reader may only want to read. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
 import { ArtifactContext } from "./artifactPreview";
@@ -26,7 +26,7 @@ export function RenderPageFrame({
   height,
   onLeave,
 }: {
-  frame: React.Ref<HTMLIFrameElement>;
+  frame: Ref<HTMLIFrameElement>;
   endpoint: string;
   title: string;
   height: number;

@@ -561,7 +561,12 @@ test("file-backed renders wait for Run and load the selected file instead of sta
 test("scripted render calls wait for Run even in the native Chromium pane", async () => {
   const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
   for (const html of ["<script>void 0</script>", '<button onclick="void 0">Test</button>']) {
-    const tool = { id: "active", title: "mcp__cmux__render", status: "completed", inputSummary: JSON.stringify({ html }) };
+    const tool = {
+      id: "active",
+      title: "mcp__cmux__render",
+      status: "completed" as const,
+      inputSummary: JSON.stringify({ html }),
+    };
     act(() => root!.render(<RenderInlineToolCall tool={tool} />));
     expect(host.querySelector("iframe")).toBeNull();
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Run"]')!.click());
