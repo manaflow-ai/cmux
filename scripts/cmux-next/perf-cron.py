@@ -6393,6 +6393,14 @@ def report(o, t=None):
         part, _, part_dir = spec.partition("=")
         part_dir = linux_result_dir(part_dir, part, o.result)
         path = os.path.join(part_dir, "result.json")
+        if cur and part in PART_BY_NAME and late_no_host(cur, part):
+            try:
+                with open(path) as f:
+                    late_done = json.load(f).get("state") == "done"
+            except (OSError, ValueError, AttributeError):
+                late_done = False
+            if late_done and reopen_late_no_host(cur, part):  # it ran after all (late_no_host)
+                changed = True
         if part in PART_BY_NAME and not (cur and part in cur["parts_todo"]) and store_side(state, part, part_dir, o.run_url, t):
             changed = True
             continue
@@ -7074,10 +7082,30 @@ def result_refusal(state, value):
                 f"{iso(ended)}, before the measurement in flight started ({iso(started)}); dropped")
     if value.get("step_id") and value["step_id"] in {(e or {}).get("step_id") for e in (cur.get("parts") or {}).values()}:
         return f"the controller's result of step {value['step_id']} was stored already; dropped"
-    if value["sha"] != cur.get("sha") or value["part"] not in (cur.get("parts_todo") or []):
+    if value["sha"] != cur.get("sha") or (value["part"] not in (cur.get("parts_todo") or [])
+                                          and not late_no_host(cur, value["part"])):
         return (f"the controller's {value['part']} result for {value['sha'][:12]} is not for the measurement in "
                 f"flight ({str(cur.get('sha') or 'none')[:12]}); dropped")
     return None
+
+
+def late_no_host(cur, part):
+    """Whether PART is a Mac part the measurement in flight ended as no_host (no_host_for_tip) (pure). The controller
+    keeps a batch it was asked for after the cron gives up on its host, and may run it elsewhere: 2026-12-13, tip
+    01b3712c's Mac parts were ended as no_host at 12:37Z, the batch ran on cmux18-bench from 13:20Z to 17:55Z, and
+    every result was dropped as not to do, so tabs-keep-speed read no row since 12-08 while its part ran green. Such
+    a result measured the part after all; result_refusal keeps it and the report stores it (reopen_late_no_host).
+    Detector: LateNoHostResultTests in tests/test_perf_cron.py."""
+    e = ((cur or {}).get("parts") or {}).get(part)
+    return not is_linux_part(part) and isinstance(e, dict) and e.get("state") == "no_host"
+
+
+def reopen_late_no_host(cur, part):
+    """Put a late no_host PART back into the measurement's parts_todo so its result is stored; whether it did."""
+    if not late_no_host(cur, part) or part in cur.get("parts_todo", []):
+        return False
+    cur.setdefault("parts_todo", []).append(part)
+    return True
 
 
 def result_plan(o, state, t):
