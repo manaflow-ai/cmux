@@ -593,13 +593,13 @@ jobs:
     steps:
       - name: Job clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      # The fleet route needs only scripts/ci and the lay action; a fork's Mac runs select-ci-xcode.sh and swift test
+      # The fleet route uses a sparse checkout; a fork's Mac runs select-ci-xcode.sh and swift test
       # on the whole tree (`/*`), never an empty branch that leaves only the lay action
       # (tests/test_swift_linux_packages_checkout.py).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: "${{ env.VIA_STEP == '1' && '/scripts/ci/' || '/*' }}\n/scripts/select-ci-xcode.sh\n/.github/actions/ci-infra-lay/"
+          sparse-checkout: "${{ env.VIA_STEP == '1' && '/scripts/ci/' || '/*' }}\n/scripts/select-ci-xcode.sh\n/.github/actions/ci-infra-lay/\n/.github/actions/cache-restore/\n/.github/actions/setup-cmux-tui-rust/\n/.github/actions/runner-cargo-home/"
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:

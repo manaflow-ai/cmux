@@ -692,7 +692,13 @@ async fn a_command_that_hides_its_exit_runs_and_its_end_says_so() {
 #[tokio::test]
 async fn a_task_that_dies_tells_its_chat_how_it_died() {
     let mut r = rig(PermissionPolicy::ApproveAll).await;
-    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    // A runner of this test alone: the binary under its own path keys a supervisor of its own
+    // (`bg_supervisor::socket_for`). The rigs of this process share one home, so under the shared
+    // path the runner killed below would be the supervisor of every other test's tasks, which
+    // would all end lost at once.
+    let runner = r.dir.join("acpmux-runner-of-dead-tasks");
+    std::os::unix::fs::symlink(crate::daemon_env::bg_runner(), &runner).unwrap();
+    r.hub.set_bg_runner(runner, acpmux::bg_run::SEGMENT);
     let id = new_session(&mut r.c, "dead-tasks").await;
     let dir = acpmux::config::home().join("bg").join(&id);
     let start = |description: &str| {
@@ -715,7 +721,8 @@ async fn a_task_that_dies_tells_its_chat_how_it_died() {
     let expected = format!("Background command killed: killed task (signal {})", libc::SIGKILL);
     assert!(end.contains(&expected), "{end}");
 
-    // The lost task's runner is its parent; kill it, then its orphaned sleep.
+    // The lost task's runner (this test's own supervisor) is its parent; kill it, then its
+    // orphaned sleep.
     let task = pid(&lost);
     let ppid = std::process::Command::new("ps")
         .args(["-o", "ppid=", "-p", &task.to_string()])
