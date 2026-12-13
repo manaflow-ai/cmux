@@ -327,23 +327,23 @@ extension MacLink {
 }
 
 /// Whether the Workspaces list and the open chats are read on the link's lanes of their own
-/// (PROTOCOL.md "Lanes", `list` and `chat`): `devswitch.link.laneRouting` = `on`. Off unless set:
-/// the list's pages then stay on the input lane and the chats on the one ordinary channel, as
+/// (PROTOCOL.md "Lanes", `list` and `chat`): on unless `devswitch.link.laneRouting` = `off`. Off,
+/// the list's pages stay on the input lane and the chats on the one ordinary channel, as
 /// before the lanes. Read when a channel opens; a channel keeps the lane it opened on.
 public enum LaneRouting {
     public static let key = "devswitch.link.laneRouting"
-    public static var isOn: Bool { UserDefaults.standard.string(forKey: key) == "on" }
+    public static var isOn: Bool { UserDefaults.standard.string(forKey: key) != "off" }
 }
 
 /// Where a file's bytes travel (PROTOCOL.md "Lanes", `body`): an attachment on its way up and a
-/// file preview on its way down. With `devswitch.link.bodyRouting` = `on` their channels open
+/// file preview on its way down. Unless `devswitch.link.bodyRouting` = `off` their channels open
 /// on the lane for large bodies, the last in the tunnel's order: behind keystrokes, the tab on
 /// screen, the Workspaces list and the other chats, and never on the input lane or the tab on
-/// screen's. Off unless set: an ordinary channel on the main stream, as before. A link or a Mac
+/// screen's. Off: an ordinary channel on the main stream, as before. A link or a Mac
 /// without the lane opens an ordinary channel either way. Read when a channel opens.
 public enum BodyRouting {
     public static let key = "devswitch.link.bodyRouting"
-    public static var isOn: Bool { UserDefaults.standard.string(forKey: key) == "on" }
+    public static var isOn: Bool { UserDefaults.standard.string(forKey: key) != "off" }
 
     /// Opens `service`'s channel for a file's bytes on `link`.
     public static func open(on link: any MacLink, service: String, args: [String: String],

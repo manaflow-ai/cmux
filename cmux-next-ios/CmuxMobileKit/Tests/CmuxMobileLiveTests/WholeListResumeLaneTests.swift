@@ -423,7 +423,7 @@ import Testing
         let laneChannel = Channel(id: 3, daemon: daemon)
         let link = Link(lane: laneChannel)
         let bound = DaemonClient(channel: boundChannel, orderedEvents: true, compressed: true)
-        let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone", liveness: nil)
+        let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone", liveness: nil, ownLane: false)
         let reply = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json(["known": [String: Any]()]),
                                                       pages: true, snapshots: true, first: first, macID: "mac") {
             try await lane.request($0)
@@ -469,7 +469,7 @@ import Testing
             laneChannel.refuses = true
             let link = Link(lane: refused ? laneChannel : nil)
             let bound = DaemonClient(channel: boundChannel, orderedEvents: true, compressed: true)
-            let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone", liveness: nil)
+            let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone", liveness: nil, ownLane: false)
             let reply = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json([:]), pages: true,
                                                           snapshots: true, first: first, macID: "mac") {
                 try await lane.request($0)
