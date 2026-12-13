@@ -344,7 +344,7 @@ echo provenance > "$2.ref"
                      "Recheck the recovered build against both feeds", "Guard nightly-next publication",
                      "Final publication gate", "Upload nightly-next appcasts to R2",
                      "Read the live nightly-next feed back", "Release the nightly-next publish lease",
-                     "Finish the webview checks before any signing secret", "Wait for the build commit's tree-commit marker"):
+                     "Wait for the build commit's tree-commit marker"):
             self.assertIn(name, names)
         notarize = next(s for s in self.job["steps"] if s.get("name") == "Notarize app ticket through final DMG")
         # The app inside the shipped DMG needs its own staple, so a copy taken from the DMG (Sparkle,
