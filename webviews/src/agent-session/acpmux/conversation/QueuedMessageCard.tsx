@@ -35,7 +35,7 @@ import { withoutVideoFrames } from "../composer/videoPrompt";
 /// What the ⋯ menu does (App.tsx, through TurnActions `queuedMessages`); each is false once the
 /// message started. `edit`, `sideChat`, `position` and `move` serve the person's own queue rows.
 export type QueuedMessageActionsValue = {
-  steer: (promptId: string) => Promise<boolean>;
+  steer: (promptId: string, stopActive?: boolean) => Promise<boolean>;
   edit: (promptId: string, text: string, images: readonly QueuedPromptImage[]) => Promise<boolean>;
   remove: (promptId: string) => Promise<boolean>;
   sideChat?: (promptId: string, text: string) => Promise<boolean>;

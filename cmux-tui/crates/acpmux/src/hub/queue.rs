@@ -955,6 +955,19 @@ impl Hub {
         if p.steer_on_start {
             queued.set("steerOnStart", json!(true));
         }
+        // Antigravity takes this prompt in a later turn. Its transcript can still show
+        // where the person submitted it, amidst the running turn's output.
+        if !claimed_turn
+            && !p.steer_on_start
+            && !awaiting_owner
+            && super::queue_origin::of(p.provenance, p.agent)
+                == super::queue_origin::QueueOrigin::Person
+            && session.read_meta(|m| m.harness == "antigravity")
+            // An open or released person hold may combine its prompts into one turn.
+            && session.person_hold.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+        {
+            queued.set("inlineQueued", json!(true));
+        }
         // It waits for the owner (`queue_approve.rs`); a restart keeps it waiting.
         if awaiting_owner {
             queued.set("awaitingOwner", json!(true));

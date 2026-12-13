@@ -1,6 +1,7 @@
 //! v1 event semantics seeded from `acpmux/src/rows/fold.rs`.
 use super::{
     BodyField, Error, MAX_KEY_BYTES, OwnedRow, State,
+    inline_queue::QueuedBody,
     input::{self, Meta, Output},
     kinds,
 };
@@ -31,7 +32,10 @@ struct Message<'a> {
     turn_id: Cow<'a, str>,
     #[serde(borrow)]
     prompt_id: Cow<'a, str>,
+    #[serde(borrow)]
+    joined_prompt_id: Cow<'a, str>,
     steer: bool,
+    inline_queued: bool,
     #[serde(rename = "_meta", borrow)]
     meta: Meta<'a>,
     #[serde(borrow)]
@@ -160,6 +164,14 @@ struct Line<'a> {
     place: u64,
     span: u64,
 }
+fn queued_body<'a>(msg: &Message<'a>, raw: &'a RawValue) -> QueuedBody<'a> {
+    QueuedBody {
+        text: msg.text,
+        images: msg.images,
+        said: serde_json::from_str(raw.get()).unwrap_or_default(),
+    }
+}
+
 fn mux(
     state: &mut State,
     kind: &str,
@@ -176,11 +188,15 @@ fn mux(
             state.settle_prompt(super::prompt_hash(&msg.prompt_id), true, out);
         }
         "queued" => {
+            if msg.inline_queued || state.inline_queue_active(&msg.prompt_id) {
+                state.inline_queue_add(&msg.prompt_id, queued_body(msg, line.raw), out)?;
+            }
             let text_len = msg.text.map(input::decoded_len).transpose()?.unwrap_or(0);
             state.queue_add(&msg.prompt_id, state.at_ms, false, place, span, text_len, out);
             // An inbox digest's record holds the queue's order with it in it.
             state.queue_order(msg.order, out);
         }
+        "queue_updated" => state.inline_queue_edit(&msg.prompt_id, queued_body(msg, line.raw), out),
         "queue_order" => {
             if msg.next {
                 state.interrupt(&msg.prompt_id);
@@ -196,10 +212,19 @@ fn mux(
                 state.queue_set_all_held(false, out);
             }
         }
-        "dequeued" => state.queue_remove(&msg.prompt_id, out),
+        "dequeued" => {
+            state.queue_remove(&msg.prompt_id, out);
+            if !msg.joined_prompt_id.is_empty() {
+                // A prompt can arrive as a person hold folds. The lead's canonical body
+                // includes the joined text, so use that bubble for the entire batch.
+                state.inline_queue_withdraw(&msg.prompt_id, out);
+                state.inline_queue_withdraw(&msg.joined_prompt_id, out);
+            }
+        }
         "queue_removed" | "queue_declined" | "prompt_refused" => {
             state.withdrawn(&msg.prompt_id, out);
             state.queue_remove(&msg.prompt_id, out);
+            state.inline_queue_withdraw(&msg.prompt_id, out);
         }
         "steer_read" => state.steer_read(&msg.prompt_id, out)?,
         "user_message" => {
@@ -242,8 +267,10 @@ fn mux(
             super::bounded(&msg.turn_id)?;
             state.turn_key = msg.turn_id.to_string();
             state.turn_started(out);
+            state.inline_queue_finish(&msg.prompt_id, "started", out);
         }
         "turn_result" => {
+            state.inline_queue_finish(&msg.prompt_id, "failed", out);
             if !msg.turn_id.is_empty()
                 && !state.turn_key.is_empty()
                 && msg.turn_id != state.turn_key

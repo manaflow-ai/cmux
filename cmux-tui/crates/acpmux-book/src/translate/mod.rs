@@ -11,6 +11,7 @@ mod cards;
 #[cfg(test)]
 mod cards_tests;
 mod checkpoint;
+mod inline_queue;
 pub use checkpoint::Saved;
 mod claude;
 mod codex;
@@ -1298,6 +1299,7 @@ impl State {
     }
     fn settle_prompt(&mut self, hash: u64, hidden: bool, out: &mut input::Output<'_>) {
         if let Some(mut prompt) = self.prompts.remove(&hash) {
+            let hidden = hidden || prompt.row.fields.contains_key("inlineQueue");
             prompt.row.open = false;
             prompt.row.fields.remove("steerPromptId");
             if hidden || !prompt.has_body {
@@ -1493,8 +1495,12 @@ impl State {
             self.finish(out);
             self.finish_steers(Some(hash), out);
         }
-        let prior = self.prompts.remove(&hash);
+        let inline_delivery = !steer && self.inline_queue_starting(hash, out);
+        let prior = if inline_delivery { None } else { self.prompts.remove(&hash) };
         let mut row = if let Some(p) = prior { p.row } else { self.row(RowKind::User, out)? };
+        if inline_delivery {
+            row.fields.insert("inlineQueueDelivery".into(), "true".into());
+        }
         if row.field("state", "sent") {
             self.cut_fields = self.cut_fields.saturating_add(1);
         }
@@ -1567,7 +1573,7 @@ impl State {
         } else {
             row.open = false;
             out.row(&row);
-            if !prompt_key.is_empty() && body.is_some() {
+            if !inline_delivery && !prompt_key.is_empty() && body.is_some() {
                 self.settled_prompt(hash);
             }
             // Its claim may come next; only a row whose every body is this line's can take it.
@@ -1912,7 +1918,13 @@ impl State {
             group.fields.insert("status".into(), "\"stopped\"".into());
         }
         self.finish(out);
-        let keys: Vec<_> = self.prompts.keys().copied().collect();
+        // The harness may exit while acpmux's queue survives for its next start.
+        let keys: Vec<_> = self
+            .prompts
+            .iter()
+            .filter(|(_, p)| !p.row.fields.contains_key("inlineQueue"))
+            .map(|(hash, _)| *hash)
+            .collect();
         for key in keys {
             self.settle_prompt(key, false, out);
         }

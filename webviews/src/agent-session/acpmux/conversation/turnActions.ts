@@ -116,6 +116,7 @@ export type TurnActions = {
   /// What another agent's waiting message's ⋯ menu does (conversation/QueuedMessageCard.tsx);
   /// undefined while the chat is not connected.
   queuedMessages?: () => QueuedMessageActionsValue | undefined;
+  queueRunning?: boolean;
   /// The X beside an unread steer: takes it back into the composer (PendingSteer.tsx `takeBackSteer`).
   unsteer?: (row: AcpmuxRow) => Promise<TakeBack>;
   /// The changes view's hunk decisions; a card's Undo requests its turn's hunks through it so the view shows them too.

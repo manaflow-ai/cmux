@@ -42,7 +42,7 @@ const inTranscript = (entry: QueuedEntry) => isAgentEntry(entry) || isHeldEntry(
 /// steer rows, with none of the person's actions (ComposerQueue.tsx `SystemNotes`).
 export const isSystemEntry = (entry: QueuedEntry) => entry.system !== undefined || entry.retry !== undefined;
 
-const notOwn = (entry: QueuedEntry) => inTranscript(entry) || isSystemEntry(entry);
+const notOwn = (entry: QueuedEntry) => entry.inlineQueued === true || inTranscript(entry) || isSystemEntry(entry);
 
 /// The person's own queued prompts, in the queue's order: the composer's queue rows.
 export function ownQueue(queue: AcpmuxSnapshot["queue"]): AcpmuxSnapshot["queue"] {

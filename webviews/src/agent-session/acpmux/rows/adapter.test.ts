@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { chatRowsFeed } from "../../../../test/support/chatRowsFeed";
 import { ChatAdapter } from "./adapter";
+import { continuesTurn, opensTurn } from "../turnStart";
 import { ChatRowsHost, type ChatRowsPost } from "./host";
 import { ChatRowStore } from "./store";
 import type { ChatRow } from "./wire";
@@ -141,4 +142,31 @@ test("a tool call's times are the daemon's: started when its row is born, ended 
   });
   expect(tool().startedAt).toBe(6000);
   expect(tool().endedAt).toBe(7000);
+});
+
+test("an inline queue prompt keeps one visible bubble and its own execution turn", async () => {
+  const promptId = "queued-prompt";
+  const anchor = row(2, {
+    kind: "user",
+    body: { text: "follow up", inlineQueue: "started", promptId },
+  });
+  const execution = row(4, {
+    kind: "user",
+    body: { text: "follow up", inlineQueueDelivery: true, promptId },
+  });
+  const { snapshot } = await chat([row(1), anchor, row(3), execution]);
+  const adapter = new ChatAdapter({ sessionId: "s1" });
+
+  const all = adapter.adapt(snapshot()).rows;
+  expect(all.map((item) => item.id)).toEqual(["row-1", "row-2", "row-3", "row-4"]);
+  expect(all[1]!.inlineQueue).toBe("started");
+  expect(continuesTurn(all[1]!)).toBe(true);
+  expect(all[3]!.incoming?.kind).toBe("hidden");
+  expect(all[3]!.carries).toBe(all[1]!.id);
+  expect(opensTurn(all[3]!)).toBe(true);
+
+  const tail = await chat([row(3), execution]);
+  const executionWithoutAnchor = adapter.adapt(tail.snapshot()).rows[1]!;
+  expect(executionWithoutAnchor.incoming).toBeUndefined();
+  expect(opensTurn(executionWithoutAnchor)).toBe(true);
 });

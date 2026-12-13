@@ -4480,6 +4480,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         restartChat,
         answerBlock: answerBlocked,
         queuedMessageActionsRef,
+        queueRunning: snapshot.isWorking === true,
         turnForkable,
         forkAny,
         stablePromptSeqs,
@@ -4522,6 +4523,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       showCall,
       chatSignIns,
       snapshot.sessionId,
+      snapshot.isWorking,
       turnForkable,
       forkSeq,
       forkAny,
@@ -8166,7 +8168,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const queueApproval = snapshot.queueApproval === true;
   const queuedMessageActions = useMemo<QueuedMessageActionsValue>(
     () => ({
-      steer: (promptId) => editQueued(promptId, { op: "send_now" }),
+      steer: (promptId, stopActive) => editQueued(promptId, { op: stopActive ? "steer" : "send_now" }),
       remove: removeQueued,
       edit: async (promptId, text, images) => {
         const attachments = await queuedAttachments(images, readQueuedImage);

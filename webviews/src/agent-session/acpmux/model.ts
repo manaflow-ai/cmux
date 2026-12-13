@@ -395,6 +395,8 @@ export type PromptDelivery = {
 /// 2026-10-21: a queued row showed only its text).
 export type QueuedPrompt = {
   id: string;
+  /// The visible transcript already has the queue entry at its submission position.
+  inlineQueued?: true;
   prompt: string;
   next?: boolean;
   sending?: boolean;
@@ -911,6 +913,8 @@ export type AcpmuxRow = {
   foldedPrompt?: AcpmuxRow;
   /// A prompt queued behind a harness switch (its id there), which offers Cancel (harnessSwitch.ts).
   queued?: string;
+  /// An Antigravity queue submission stays at its journal position as its turn starts.
+  inlineQueue?: "queued" | "starting" | "started" | "failed";
   /// A prompt sent into a running turn: `waiting` until the agent reads it (when its current step ends),
   /// then `landed`.
   steer?: "waiting" | "landed";

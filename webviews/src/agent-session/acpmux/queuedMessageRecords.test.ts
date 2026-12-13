@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { mergeQueue, queuedMessage } from "./direct";
+import type { AcpmuxRow } from "./model";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -33,8 +34,14 @@ type Daemon = {
   emit: (target: string, step: unknown, at?: number) => void;
   touch: (target: string, fields: Record<string, unknown>, moved?: boolean) => void;
 };
-type Entry = { id: string; prompt: string; next?: boolean; message?: { name?: string; text?: string } };
-type Shown = { summary?: unknown; queue?: Entry[] };
+type Entry = {
+  id: string;
+  prompt: string;
+  next?: boolean;
+  inlineQueued?: true;
+  message?: { name?: string; text?: string };
+};
+type Shown = { summary?: unknown; queue?: Entry[]; rows?: readonly AcpmuxRow[] };
 
 const blocks = (text: string) => [{ type: "text", text }];
 
@@ -131,6 +138,72 @@ async function pane() {
 }
 
 const senders = (shown: Shown) => (shown.queue ?? []).map((entry) => [entry.id, entry.message?.name ?? null]);
+
+test("inline Antigravity prompts keep their enqueue order when another prompt runs first", async () => {
+  const { daemon, view, until, id, close } = await pane();
+  const mux = (kind: string, msg: Record<string, unknown>) => daemon.emit(id, { mux: kind, msg });
+  const start = (promptId: string, text: string) =>
+    mux("user_message", { promptId, turnId: `t-${promptId}`, text, prompt: blocks(text) });
+  const queue = (promptId: string, text: string) =>
+    mux("queued", { promptId, turnId: `t-${promptId}`, text, prompt: blocks(text), inlineQueued: true });
+  const tool = (name: string) =>
+    daemon.emit(id, {
+      update: { sessionUpdate: "tool_call", toolCallId: name, kind: "execute", status: "in_progress", title: name },
+    });
+  const rows = () => view.shown.rows ?? [];
+  const submission = (promptId: string) => rows().find((row) => row.promptId === promptId && row.inlineQueue);
+  const toolRow = (name: string) => rows().findIndex((row) => row.items?.some((item) => item.tool?.title === name));
+  try {
+    start("run", "Start running");
+    tool("before queue");
+    queue("first", "Queued first");
+    tool("after queue");
+    queue("second", "Queued second");
+    await until(() => submission("second")?.inlineQueue === "queued");
+    expect(view.shown.queue).toMatchObject([
+      { id: "first", inlineQueued: true },
+      { id: "second", inlineQueued: true },
+    ]);
+    const before = toolRow("before queue");
+    const after = toolRow("after queue");
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect(rows().indexOf(submission("first")!)).toBeGreaterThan(before);
+    expect(rows().indexOf(submission("first")!)).toBeLessThan(after);
+    expect(rows().indexOf(submission("second")!)).toBeGreaterThan(after);
+    const second = submission("second")!;
+
+    mux("queue_updated", {
+      promptId: "second",
+      turnId: "t-second",
+      text: "Edited second",
+      prompt: blocks("Edited second"),
+    });
+    mux("queue_order", { promptId: "second", order: ["second", "first"], next: true });
+    await until(() => view.shown.queue?.[0]?.id === "second");
+    expect(submission("second")).toMatchObject({
+      id: second.id,
+      at: second.at,
+      text: "Edited second",
+      inlineQueue: "queued",
+    });
+
+    mux("turn_result", { turnId: "t-run", status: "cancelled" });
+    mux("dequeued", { promptId: "second", turnId: "t-second" });
+    start("second", "Edited second");
+    await until(() => submission("second")?.inlineQueue === "starting");
+    mux("turn_started", { promptId: "second", turnId: "t-second" });
+    await until(() => submission("second")?.inlineQueue === "started");
+    expect(submission("second")).toMatchObject({ id: second.id, at: second.at });
+    expect(rows().filter((row) => row.text === "Edited second")).toHaveLength(1);
+    expect(rows().find((row) => row.carries === second.id)).toMatchObject({ turnId: "t-second", text: "" });
+
+    mux("queue_removed", { promptId: "first", turnId: "t-first" });
+    await until(() => !submission("first"));
+    expect(submission("second")?.inlineQueue).toBe("started");
+  } finally {
+    close();
+  }
+});
 
 test("a queued agent's message keeps its sender on every rebuild of its row, and through an edit", async () => {
   const { daemon, view, until, id, close } = await pane();
