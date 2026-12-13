@@ -10,8 +10,9 @@
 //! can say nothing about them. Nothing opens while the person does not attend the sender.
 //!
 //! - Not http or https, or no host: refused.
-//! - A loopback name (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, a v4-mapped loopback, and
-//!   the unspecified `0.0.0.0` and `::`, which a dev server prints for itself) that cannot reach
+//! - A loopback name (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, a v4-mapped loopback, an
+//!   IP address in a form other than the plain one, `0.0.0.0/8` and the unspecified `::`, which a
+//!   dev server prints for itself) that cannot reach
 //!   the sender's computer (no loopback forward, or remote localhost off): refused with `update`,
 //!   because the page must never load this Mac's own loopback.
 //! - A terminal that opened [`OPEN_LIMIT`] pages in the app's window: held.
@@ -192,20 +193,41 @@ pub fn decide(request: &Request) -> Decision {
 }
 
 /// A loopback or unspecified host, from its literal text only (no DNS: a name's owner controls
-/// what it resolves to). `127.0.0.1.nip.io` is not one.
+/// what it resolves to). `127.0.0.1.nip.io` is not one. A host that a browser reads as an IP
+/// address in a form other than the plain one (`127.1`, `2130706433`, `0x7f.0.0.1`, a zone id in
+/// `[::1%lo0]`) counts as one: the browser may load it from this Mac's loopback.
 pub fn is_loopback_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     if host == "localhost" || host.ends_with(".localhost") {
         return true;
     }
-    let bare = host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(&host);
-    match bare.parse::<IpAddr>() {
-        Ok(IpAddr::V4(v4)) => v4.is_loopback() || v4 == Ipv4Addr::UNSPECIFIED,
-        Ok(IpAddr::V6(v6)) => {
-            v6.is_loopback()
-                || v6 == Ipv6Addr::UNSPECIFIED
-                || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
-        }
-        Err(_) => false,
+    if let Some(bare) = host.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        return bare.parse::<Ipv6Addr>().map_or(true, is_loopback_v6);
     }
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => is_loopback_v4(v4),
+        Ok(IpAddr::V6(v6)) => is_loopback_v6(v6),
+        Err(_) => ends_in_a_number(&host),
+    }
+}
+
+/// `127.0.0.0/8`, and `0.0.0.0/8`, which reaches this Mac's own loopback.
+fn is_loopback_v4(v4: Ipv4Addr) -> bool {
+    v4.is_loopback() || v4.octets()[0] == 0
+}
+
+fn is_loopback_v6(v6: Ipv6Addr) -> bool {
+    v6.is_loopback()
+        || v6 == Ipv6Addr::UNSPECIFIED
+        || v6.to_ipv4_mapped().is_some_and(is_loopback_v4)
+}
+
+/// The URL Standard's "ends in a number": its last label is decimal digits or `0x` hex, so a
+/// browser parses the host as an IPv4 address (or refuses it), never as a name.
+fn ends_in_a_number(host: &str) -> bool {
+    let last = host.rsplit('.').next().unwrap_or(host);
+    if !last.is_empty() && last.bytes().all(|byte| byte.is_ascii_digit()) {
+        return true;
+    }
+    last.strip_prefix("0x").is_some_and(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
