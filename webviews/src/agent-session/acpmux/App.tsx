@@ -160,7 +160,12 @@ import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
-import { activeNewTabBoot, dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
+import {
+  activeNewTabBoot,
+  dismissNewTabBoot,
+  markDocumentBecameChat,
+  newTabBootOutlivesPage,
+} from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
@@ -10354,7 +10359,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       !newTab.app &&
       !newTab.clock &&
       shownTemplate(newTab) !== "classic";
-    if (chatViewIsKnown && !rendersMinimalNewTab && activeNewTabBoot() !== undefined) {
+    if (
+      activeNewTabBoot() !== undefined &&
+      newTabBootOutlivesPage({
+        showsWhatItIs,
+        rendersMinimalNewTab,
+        loadsChat: chatViewIsKnown,
+      })
+    ) {
       focusChatComposerAfterBoot.current = true;
       dismissNewTabBoot();
       const handle = composerHandle.current;
@@ -10362,8 +10374,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         focusChatComposerAfterBoot.current = false;
         handle.focus();
       }
-    } else if (!rendersMinimalNewTab && showsWhatItIs) {
-      dismissNewTabBoot();
     }
   }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen, replaying, snapshot.sessionId]);
   // The extension picked to draw over the composer (`tabs.newTabApp`), until it could not show.
