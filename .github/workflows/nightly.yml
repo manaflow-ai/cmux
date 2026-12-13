@@ -2034,11 +2034,21 @@ jobs:
         name: Stand in for the acpmux companion while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/inline-07-stand-in-for-the-acpmux-compan.sh
+      - &tree-read-pool
+        name: Select the GitHub App pool for cmux-tui tree reads
+        if: github.repository == 'manaflow-ai/cmux' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+        run: python3 scripts/ci/ci_pool_tokens.py
       - &x20
         name: Prefetch the cmux-tui client while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env:
+          CMUX_TUI_TREE_READ_TOKEN: &tree-read-token ${{ env.CI_POOL_GH_TOKEN }}
+          CMUX_TUI_TREE_READ_SPARES: &tree-read-spares ${{ env.CI_POOL_GH_TOKEN_SPARES }}
           PREFETCH_GH_TOKEN: ${{ github.token }}
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
@@ -2470,6 +2480,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: ${{ steps.tree-dispatch-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CMUX_TUI_TREE_READ_TOKEN: *tree-read-token
+          CMUX_TUI_TREE_READ_SPARES: *tree-read-spares
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
@@ -2866,6 +2878,7 @@ jobs:
           NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
         run: bash scripts/ci/nightly-steps/resolve-tree-pending.sh
 
+      - *tree-read-pool
       - name: Resolve cmux-tui client commit
         id: resolve
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && steps.pending.outputs.tree_pending != 'true'
@@ -2876,6 +2889,8 @@ jobs:
           TRACK: *same-decide-track-4
           NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
           GH_TOKEN: ${{ github.token }}
+          CMUX_TUI_TREE_READ_TOKEN: *tree-read-token
+          CMUX_TUI_TREE_READ_SPARES: *tree-read-spares
         run: bash scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
 
       # Why: 2026-12-12-resolve-nightly-cmux-tui-client.md
@@ -4436,6 +4451,7 @@ jobs:
         if: *shared-if-12
         env:
           NIGHTLY_BUILD: *same-nightly-build-42
+          CMUX_FINAL_DMG_KEEP_MOUNT: "1"
         run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg.sh
 
       # Why: 2026-11-26-verify-final-dmg-nightly-2.md
@@ -4470,6 +4486,9 @@ jobs:
           BUDGET_VARIANT: &same-budget-variant-75 ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh
+      - name: Detach the final DMG
+        if: always()
+        run: bash .publish-tooling/scripts/ci/nightly-steps/final-dmg-mount.sh detach
 
       - name: Upload tested DMG digests
         id: upload-tested-dmg-digests
@@ -7084,7 +7103,9 @@ jobs:
   nightly-next-one:
     # Why: 2026-11-28-nightly-next-one-comments.md
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build, nightly-next-prebuild]
-    if: "!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
+    # The selected producer may be skipped or fail when the signer must compile its own fallback. `always()` and
+    # non-cancelled result checks keep the signer runnable instead of GitHub's implicit success() skipping it.
+    if: "always() && !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true') && needs.nightly-next-build.result != 'cancelled' && needs.nightly-next-prebuild.result != 'cancelled'"
     environment: ${{ needs.decide.outputs.environment }}
     # Why: concurrency.md
     concurrency:
@@ -7420,6 +7441,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
       - *x18
       - *x19
+      - *tree-read-pool
       - *x20
       - *x21
       - *x22
@@ -7636,7 +7658,7 @@ jobs:
         env:
           CMUX_STAPLE_APP_IN_DMG: "true"
           CMUX_FINAL_DMG_KEEP_MOUNT: "1"
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg && bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg.sh"
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-start
       - name: Check whether this attempt skipped the macOS matrix DMG wait
         id: matrix-dmg-consumer
         if: ${{ !env.LEFT_SLOT }}
@@ -7649,7 +7671,7 @@ jobs:
           if python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" artifact-consumer-skipped --job 'macos-matrix-nightly dmg wait'; then
             echo 'skipped=true' >> "$GITHUB_OUTPUT"
           fi
-      # macos-matrix-nightly checks it while this job goes on.
+      # macos-matrix-nightly checks it while this job goes on (and the verify above runs during the upload).
       - name: Hand the final DMG to the macOS matrix job
         if: ${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}
         id: final-dmg-matrix-upload
@@ -7666,6 +7688,9 @@ jobs:
         if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
         uses: *a-upload
         with: *w-fdmg
+      - name: Finish verifying the final DMG
+        if: ${{ !env.LEFT_SLOT }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-join
       - name: Launch smoke from a fresh home
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
@@ -8038,6 +8063,7 @@ jobs:
       - *pb4
       - *x18
       - *x19
+      - *tree-read-pool
       - *x20
       - *x21
       - *x22
@@ -8087,19 +8113,6 @@ jobs:
           # Why: 2026-12-11-build-clean-env.md
           CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
-      # Why: 2026-12-12-nightly-next-prebuild.md
-      - name: Seed the direct LAN handoff
-        if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          ARTIFACT_ID: '1'
-          ARTIFACT_PROVIDER_DIGEST: ${{ steps.prebuild-pack.outputs.sha256 }}
-          EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
-          CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
-          CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
-          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
-          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
@@ -8149,12 +8162,26 @@ jobs:
 
   # Why: 2026-12-08-nightly-next-build-off-signer.md
   # Why: 2026-12-11-the-build-half-of-the-signer.md
+      # Seed after upload so the LAN key uses the same artifact identity the signer receives. If both uploads fail,
+      # both sides fall back to the archive digest and the placeholder artifact id.
+      - name: Seed the direct LAN handoff
+        if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          ARTIFACT_ID: ${{ steps.up_app.outputs.artifact-id || steps.up_app_retry.outputs.artifact-id || '1' }}
+          ARTIFACT_PROVIDER_DIGEST: ${{ steps.up_app.outputs.artifact-digest || steps.up_app_retry.outputs.artifact-digest || steps.prebuild-pack.outputs.sha256 }}
+          EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
+          CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
+          CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
+          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
+          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
   nightly-next-build:
     environment: *routing-agent-environment
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
     if: "!cancelled() && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     continue-on-error: true
-    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -8289,6 +8316,7 @@ jobs:
       - *one-compile-deps
       - *x18
       - *x19
+      - *tree-read-pool
       - *x20
       - *x21
       - *x22
