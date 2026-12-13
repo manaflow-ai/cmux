@@ -2658,18 +2658,19 @@ function Columns({
                     </div>
                   )}
 
-                  <DrivenList
-                    ref={holdModelsList}
-                    onListCommand={modelListCommand}
-                    kind="listbox"
-                    label={t("picker.model")}
-                    className="acpmux-cols-list"
-                    data-cmux-card-scroll=""
-                    data-cmux-scroll-only=""
-                    onScroll={(event) => markFades(event.currentTarget)}
-                    data-col-focus={col === 1 ? "" : undefined}
-                    data-locked={locked ? "" : undefined}
-                  >
+                  <div className="acpmux-cols-models">
+                    <DrivenList
+                      ref={holdModelsList}
+                      onListCommand={modelListCommand}
+                      kind="listbox"
+                      label={t("picker.model")}
+                      className="acpmux-cols-list"
+                      data-cmux-card-scroll=""
+                      data-cmux-scroll-only=""
+                      onScroll={(event) => markFades(event.currentTarget)}
+                      data-col-focus={col === 1 ? "" : undefined}
+                      data-locked={locked ? "" : undefined}
+                    >
                     {/* A Cloud Connect row leads with the action and shows a reason when the picker has one. */}
                     {!query && shown?.logIn && (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
                       <DrivenRow
@@ -2779,6 +2780,7 @@ function Columns({
                         <span className="acpmux-cols-name">{t("picker.noMatches")}</span>
                       </div>
                     )}
+                    </DrivenList>
                     <hr className="acpmux-cols-sep" />
                     <div
                       className="acpmux-cols-profile-foot"
@@ -2859,7 +2861,7 @@ function Columns({
                         </span>
                       )}
                     </div>
-                  </DrivenList>
+                  </div>
                 </div>
 
                 {/* The effort column always heads with Reasoning (Lucas 2026-11-12), in the search row: the line under that row
