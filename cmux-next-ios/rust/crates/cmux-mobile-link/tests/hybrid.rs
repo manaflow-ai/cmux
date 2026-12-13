@@ -548,7 +548,7 @@ async fn a_still_page_gets_one_keyframe_per_request_after_video_moved_onto_the_m
 /// Here a keyframe passes in the tunnel right before the switch, every time.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_still_pages_switch_keyframe_rejected_right_after_a_pass_is_asked_again() {
-    let mut pair = hybrid(options(true), options(true)).await;
+    let pair = hybrid(options(true), options(true)).await;
     let input = input(&pair.phone);
     let mut video = input.subscribe().await;
     let (stop_tx, stop) = watch::channel(false);
