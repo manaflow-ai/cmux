@@ -939,6 +939,8 @@ mod journal_store;
 #[cfg(test)]
 pub(crate) use journal_store::open_with_journal;
 #[cfg(test)]
+pub(crate) use journal_store::take_phases;
+#[cfg(test)]
 pub(crate) use journal_store::{CHECKPOINT_BYTES, DISK_RESERVE, set_test_free};
 mod log_sync;
 mod segment_writer;

@@ -120,16 +120,30 @@ fn run(writers: usize, shared: bool) -> Run {
             let (store, text) = (stores[w].clone(), text.clone());
             std::thread::spawn(move || {
                 let id = format!("w-{w:02}");
+                crate::store::take_phases();
                 for seq in 1..=PER_WRITER {
                     store.append(&id, &record(seq, &text)).unwrap();
                 }
+                crate::store::take_phases()
             })
         })
         .collect();
+    let mut sum = [0u64; 8];
     for t in threads {
-        t.join().unwrap();
+        let p = t.join().unwrap();
+        for i in 0..8 {
+            sum[i] += p[i];
+        }
     }
     let took = started.elapsed().as_secs_f64();
+    let per: Vec<String> = sum
+        .iter()
+        .map(|ns| format!("{:.0}", *ns as f64 / (writers as f64 * PER_WRITER as f64)))
+        .collect();
+    eprintln!(
+        "PHASES shared={shared} writers={writers} ns/append chat,rw,reserve,line,jappend,order_wait,order_body,touched: {}",
+        per.join(",")
+    );
     stop.store(true, Ordering::Relaxed);
     let lat = reader.join().unwrap();
     for (w, store) in stores.iter().take(writers).enumerate() {

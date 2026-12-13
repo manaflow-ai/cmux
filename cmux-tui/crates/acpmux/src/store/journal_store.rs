@@ -752,15 +752,20 @@ impl Store for JournalStore {
         let class = if kind == RecordClass::Acked { Class::Ack } else { Class::Stream };
         let payload = encode_log(id, line.as_bytes());
         let inner = &self.inner;
+        let mut t = std::time::Instant::now();
         let _chat = inner.chat(id).lock_or_recover();
+        phase(0, &mut t);
         let _appending = inner.appending.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        phase(1, &mut t);
         // A full disk: refused before anything is written ([`space`]).
         inner.space.refuse()?;
         // The record's room in the journal's queue, held until its append: refused here, before
         // the log write, never after it unless the writer stops in between.
         let room = inner.journal.reserve(payload.len()).map_err(JournalStore::journal_error)?;
+        phase(2, &mut t);
         // Refused once the store is sealed (the seal waits out this append: `Inner::quiet`).
         inner.local.append_line(id, line.as_bytes())?;
+        phase(3, &mut t);
         #[cfg(test)]
         pause_after_log_write();
         // Refused only if the writer stopped since the reservation: the line is in the log
@@ -772,6 +777,7 @@ impl Store for JournalStore {
             room.append(KIND_LOG, class, &payload)
         }
         .map_err(JournalStore::journal_error)?;
+        phase(4, &mut t);
         // Raised, never lowered: another chat's append may have taken a later LSN and noted it
         // first.
         match kind {
@@ -784,6 +790,7 @@ impl Store for JournalStore {
             RecordClass::Stream => {}
         }
         let mut order = inner.order.lock_or_recover();
+        phase(5, &mut t);
         if !order.dirty.contains(id) {
             order.dirty.insert(id.to_owned());
         }
@@ -803,10 +810,12 @@ impl Store for JournalStore {
         order.bytes = order.bytes.saturating_add(u64::try_from(payload.len()).unwrap_or(u64::MAX));
         let full = order.bytes > CHECKPOINT_BYTES && !order.frozen;
         drop(order);
+        phase(6, &mut t);
         if full {
             inner.want_checkpoint();
         }
         inner.touched();
+        phase(7, &mut t);
         Ok(())
     }
     /// The chat's log and metadata durable on disk: its overlay image written to `session.json`
@@ -1476,4 +1485,16 @@ impl Store for JournalStore {
     fn usage_tracker_dir(&self) -> Option<PathBuf> {
         Store::usage_tracker_dir(&self.inner.local)
     }
+}
+
+thread_local! { static PHASES: std::cell::RefCell<[u64; 8]> = const { std::cell::RefCell::new([0; 8]) }; }
+fn phase(i: usize, t: &mut std::time::Instant) {
+    let now = std::time::Instant::now();
+    let ns = u64::try_from(now.duration_since(*t).as_nanos()).unwrap_or(u64::MAX);
+    PHASES.with(|p| p.borrow_mut()[i] += ns);
+    *t = now;
+}
+/// Experiment: this thread's append phase totals, reset.
+pub(crate) fn take_phases() -> [u64; 8] {
+    PHASES.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
