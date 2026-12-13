@@ -30,4 +30,24 @@ struct LaunchWindowContentFirstTests {
 
         #expect(presented.installed == [true], "the launch window was ordered in before its content: a frame of backdrop alone")
     }
+
+    @Test func aLaunchWithoutStageZeroWaitsForAuthoritativeRestore() {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        services.windows.deferLaunchPresentation = true
+        services.windows.launchWindowID = "deferred-launch"
+        let presented = Presented()
+        services.windows.onPresent = { controller in
+            presented.installed.append(controller.content != nil || controller.connectingView != nil)
+        }
+
+        let launch = services.windows.makeController(for: WindowRegistry.Window(id: "deferred-launch"))
+        defer { launch.window?.close() }
+        #expect(presented.installed.isEmpty, "the provisional launch controller was presented before restore applied the saved registry")
+
+        services.windows.presentDeferredLaunchWindowIfNeeded()
+        #expect(presented.installed == [true], "the deferred launch window was not presented with its content installed")
+    }
 }
