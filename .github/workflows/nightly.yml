@@ -9262,7 +9262,7 @@ jobs:
     # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
     # (tests/test_supplychain_security.py).
     environment:
-      name: *routing-agent-environment
+      name: ci-routing-agent
       deployment: false
     permissions:
       contents: read
