@@ -19,7 +19,7 @@ final class RemoteLayerStatusView: NSView {
     private let symbol = NSImageView()
     private let spinner = StatusIndicatorView.spinner()
     private let title = NSTextField(labelWithString: "")
-    let detail = NSTextField(wrappingLabelWithString: "")
+    let detail = SpokenLabel(wrappingLabelWithString: "")
     private let primary = NSButton(title: "", target: nil, action: nil)
     private let banner = NSTextField(labelWithString: "")
     /// The Preview strip, along the pane's top over the helper's picture: cmux's own view, which the helper cannot
@@ -213,7 +213,7 @@ final class RemoteLayerStatusView: NSView {
         }
         title.stringValue = text
         detail.stringValue = Self.keepingCommandsWhole(detailText)
-        detail.setAccessibilityValue(detailText)
+        detail.spoken = detailText
         detail.isHidden = detailText.isEmpty
         primary.title = label ?? ""
         primary.isHidden = label == nil
@@ -250,4 +250,12 @@ final class RemoteLayerStatusView: NSView {
             self?.onChoose?(url)
         }
     }
+}
+
+/// A label that draws its text with the characters that keep a command on one line, but is read aloud as the plain
+/// text (a text field's accessibility value is its drawn string, and a value set on it is not kept).
+final class SpokenLabel: NSTextField {
+    var spoken: String?
+
+    override func accessibilityValue() -> String? { spoken ?? super.accessibilityValue() }
 }

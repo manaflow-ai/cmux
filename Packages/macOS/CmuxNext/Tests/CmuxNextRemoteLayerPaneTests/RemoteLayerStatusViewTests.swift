@@ -15,7 +15,7 @@ struct RemoteLayerStatusViewTests {
         let shown = status.detail.stringValue
         #expect(!shown.contains("codesign --sign -"))
         #expect(shown.replacingOccurrences(of: "\u{2060}", with: "").replacingOccurrences(of: "\u{00A0}", with: " ") == RemoteLayerStrings.notSignedDetail)
-        #expect(status.detail.accessibilityValue() as? String == RemoteLayerStrings.notSignedDetail)
+        #expect(status.detail.accessibilityValue() == RemoteLayerStrings.notSignedDetail)
         let storage = NSTextStorage(attributedString: status.detail.attributedStringValue)
         let layout = NSLayoutManager()
         let container = NSTextContainer(size: NSSize(width: status.detail.frame.width, height: .greatestFiniteMagnitude))
