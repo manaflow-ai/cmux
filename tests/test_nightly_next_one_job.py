@@ -312,12 +312,45 @@ echo provenance > "$2.ref"
             self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
             self.assertIn("!env.LEFT_SLOT", condition)
 
+    def test_signer_shadow_comparison_handles_unfinished_jobs_under_bash_errexit(self) -> None:
+        compare = next(step for step in self.job["steps"]
+                       if step.get("name") == "Compare the signer shadow with the live signed app")
+        self.assertTrue(compare["continue-on-error"])
+        self.assertEqual(compare["timeout-minutes"], 2)
+        action = yaml.safe_load((ROOT / compare["uses"] / "action.yml").read_text())
+        body = next(step["run"] for step in action["runs"]["steps"] if "inputs.mode == 'compare'" in step["if"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            client = root / "client"
+            client.write_text('#!/bin/bash\necho "$@" > args\nexit "$WAIT_EXIT"\n')
+            client.chmod(0o755)
+            (root / "signer-shadow.json").write_text('{"id":"shadow-id"}\n')
+            (root / "scripts").mkdir()
+            (root / "scripts/signed-app-manifest.py").write_text(
+                'import os, sys\nprint("compared", sys.argv[1])\nsys.exit(int(os.environ["COMPARE_EXIT"]))\n'
+            )
+            env = dict(os.environ, RUNNER_TEMP=tmp, LIVE_APP=tmp, CMUX_CI_CLIENT=str(client),
+                       GITHUB_STEP_SUMMARY=str(root / "summary"), DEADLINE=compare["with"]["deadline"])
+            for wait, manifest, expected, message in (
+                (2, 0, 0, "not finished"), (3, 0, 0, "controller unreachable"),
+                (1, 0, 1, "shadow step shadow-id failed"), (0, 0, 0, "compared compare"),
+                (0, 1, 1, "parity MISMATCH"),
+            ):
+                with self.subTest(wait=wait, manifest=manifest):
+                    result = subprocess.run(["bash", "-eo", "pipefail", "-c", body], cwd=root,
+                                            env=dict(env, WAIT_EXIT=str(wait), COMPARE_EXIT=str(manifest)),
+                                            text=True, capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertIn("wait shadow-id --deadline 5s --full-log", (root / "args").read_text())
+                    self.assertIn(message, result.stdout)
+                    self.assertEqual("compared compare" in result.stdout, wait == 0)
+
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
-            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
-            # never a shared 'cmux15' one, so no run queues behind one Mac.
+            # Without a selected signer, use the run ID so unrelated runs each have their own slot.
+            # See docs/ci/nightly-workflow-notes.md#note-33.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
                      "((vars.NIGHTLY_NEXT_SLOTS == '2' || "
                      "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "
@@ -381,7 +414,6 @@ echo provenance > "$2.ref"
         self.assertEqual(notarize["env"]["CMUX_NOTARY_PENDING_ON_TIMEOUT"], "false")
 
     def test_it_joins_the_acpmux_build_before_release(self) -> None:
-        # The signer compiles nothing; nightly-next-build, which builds its app, joins acpmux.
         steps = self.jobs["nightly-next-build"].get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
         join = names.index("Finish building in-tree acpmux for the compilation cache")
@@ -870,10 +902,14 @@ echo provenance > "$2.ref"
         split_restore = next(s for s in split if s.get("name") == "Cache Zig packages")
         self.assertEqual(split_restore["with"], steps[restore]["with"])
         self.assertEqual(one_line(split_restore["if"]), "inputs.nightly_next_unsigned_run == ''")
-        # The signer takes nightly-next-build's app and installs no compilation dependencies; the builder does.
+        # The standalone runner installs the same dependencies as the builder, only on a miss.
         build_steps = self.jobs["nightly-next-build"]["steps"]
         build_names = [str(s.get("name") or "") for s in build_steps]
-        self.assertNotIn("Install compilation dependencies", names)
+        install = steps[names.index("Install compilation dependencies")]
+        self.assertEqual(install, build_steps[build_names.index("Install compilation dependencies")])
+        self.assertEqual(install["if"], steps[names.index("Build nightly app (Release)")]["if"])
+        stop = next(i for i, name in enumerate(names) if name.startswith("Stop when no prebuilt app arrived"))
+        self.assertLess(stop, steps.index(install))
         deps = one_line(build_steps[build_names.index("Install compilation dependencies")]["run"])
         self.assertEqual(deps, "bash scripts/ci/nightly-steps/one-job-compile-deps.sh")
         script = (ROOT / "scripts/ci/nightly-steps/one-job-compile-deps.sh").read_text(encoding="utf-8")
