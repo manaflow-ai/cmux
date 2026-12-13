@@ -21,7 +21,7 @@ test("a box that stops and moves on the same way is a restart", () => {
   expect(split?.kind).toBe("restart");
 });
 
-test("a render sooner than half a display frame is judged on its share of the slack", () => {
+test("a render sooner than a display frame is judged on its share of the slack", () => {
   // WebKit, the rows under an opened "Worked for": an ease-out of 2.6, 3.5 px a frame, then a render 3 ms
   // after the last that moved 0.3 px, then 1.1 px in the next 15 ms. Frame by frame it read as a stop and
   // a restart; in time it is one glide.
@@ -80,4 +80,24 @@ test("a short render's rounding under the slack never turns a motion back", () =
   const head = [424, 423.5, 536.54, 550.92, 555.08, 555.93, 556, 556, 556, 556, 556, 556];
   const times = [4042, 4050, 4077, 4096, 4116, 4136, 4155, 4175, 4195, 4214, 4233, 4242];
   expect(splitsOf("head:6", head, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times)).toEqual([]);
+});
+
+test("a short render's eased step carries the glide", () => {
+  // WebKit, a closed tool call's header easing in: 0.45 px in an 8 ms render, then 0.65 px in 21 ms.
+  const head = [-61.5, -61.5, -61.5, 19.61, 29.59, 33.16, 33.61, 34.26, 34.4, 34.48, 34.5, 34.5, 34.5];
+  const times = [10359, 10385, 10416, 10464, 10492, 10521, 10529, 10550, 10561, 10576, 10592, 10608, 10626];
+  expect(splitsOf("head:0", head).map((split) => split.kind)).toEqual(["restart"]);
+  expect(splitsOf("head:0", head, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times)).toEqual([]);
+});
+
+test("a motion drawn after the next change began is that change's", () => {
+  // WebKit, two lines typed 400 ms apart, drawn 93 ms apart by a renderer running behind.
+  const top = [529.25, 507.75, 506.5, 506.5, 506.5, 506.5, 484.19, 483.75, 483.75, 483.75, 483.75, 483.75];
+  const times = [11192, 11229, 11254, 11279, 11284, 11300, 11347, 11640, 11670, 11672, 11687, 11703];
+  const changes = [2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3];
+  expect(splitsOf("composer.top", top, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times)).toHaveLength(1);
+  expect(splitsOf("composer.top", top, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times, changes)).toEqual([]);
+  // A change's own motion that stops and goes on is still a restart.
+  const same = changes.map(() => 2);
+  expect(splitsOf("composer.top", top, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times, same)).toHaveLength(1);
 });

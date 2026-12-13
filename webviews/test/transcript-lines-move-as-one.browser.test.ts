@@ -225,7 +225,11 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
       // (a late header's tile drew 15.9 px a frame early, then held: support/renderedFrames.ts).
       w.__stop = window.cmuxFrameSnapshots<Record<string, number>>(
         (time) => {
-          const frame: Record<string, number> = { "dbg.t": time };
+          // The changes the test made by this frame (`nextChange`): the judge's burst ends at each.
+          const frame: Record<string, number> = {
+            "dbg.t": time,
+            "dbg.change": (window as unknown as { __change?: number }).__change ?? 0,
+          };
           const thread = document.querySelector<HTMLElement>(".acpmux-thread");
           if (thread) {
             const style = getComputedStyle(thread);
@@ -300,6 +304,12 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
         },
       );
     });
+  /// Marks the start of the test's next change: frames drawn from here on are its motion (`splitsOf`).
+  const nextChange = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { __change?: number };
+      w.__change = (w.__change ?? 0) + 1;
+    });
   /// Stops sampling and judges the frames: each box's track, frame by frame (absent: undefined).
   const judge = async (page: Page, label: string) => {
     const log = await page.evaluate(() => {
@@ -316,7 +326,7 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
         log.map((frame) => frame[name]),
       );
     const judged = new Map([...tracks].filter(([name]) => !name.startsWith("dbg.")));
-    const verdict = judgeOneMotion(judged as Map<string, number[]>, tracks.get("dbg.t"));
+    const verdict = judgeOneMotion(judged as Map<string, number[]>, tracks.get("dbg.t"), tracks.get("dbg.change"));
     // Each split's account: its track and the field's and list's numbers around the frame it split at.
     const round = (value: number | undefined) => (value === undefined ? null : Math.round(value * 100) / 100);
     const who = await page.evaluate(() => (window as unknown as { __who?: Record<string, number> }).__who ?? {});
@@ -411,12 +421,14 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
         await page.locator(".acpmux-composer-box .ProseMirror").first().click();
         await probe(page);
         for (const line of ["One", "Two", "Three"]) {
+          await nextChange(page);
           await page.keyboard.press("Shift+Enter");
           await page.keyboard.type(line, { delay: 5 });
           // fixed-wait: a person's pace between lines.
           await page.waitForTimeout(400);
         }
         for (const line of ["Three", "Two", "One"]) {
+          await nextChange(page);
           for (let k = 0; k <= line.length; k++) await page.keyboard.press("Backspace");
           // fixed-wait: a person's pace between lines.
           await page.waitForTimeout(400);

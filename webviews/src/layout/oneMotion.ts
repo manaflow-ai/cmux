@@ -18,11 +18,6 @@ export const ONE_MOTION_SLACK_PX = 0.5;
 export const ONE_MOTION_QUIET_FRAMES = 4;
 /** A display frame at 60 Hz (ms). */
 export const ONE_MOTION_DISPLAY_FRAME_MS = 1000 / 60;
-/** Half a display frame at 60 Hz (ms). A render that comes sooner than this after the last is no frame a
- *  person sees (WebKit's headless renders run off a timer and drew one 3 ms after the last): a timed
- *  motion moves only that much of a frame's way in it. A frame's own jitter (16.6 ms, 16.8 ms) is far
- *  above it and keeps the whole slack. */
-export const ONE_MOTION_SHORT_FRAME_MS = ONE_MOTION_DISPLAY_FRAME_MS / 2;
 
 export type SplitKind = "reversal" | "restart";
 
@@ -48,14 +43,16 @@ const round = (value: number) => Math.round(value * 10) / 10;
  * or starts again after a still frame, is a split. A restart after a stop shorter than `quiet` is a split
  * too: the eye sees the stop.
  *
- * `times`, when given, are the frames' times (ms): a render sooner than half a display frame after the
- * last carries a burst on its way with a step over its share of `slack` (`ONE_MOTION_SHORT_FRAME_MS`),
+ * `times`, when given, are the frames' times (ms): a render sooner than a display frame after the last
+ * carries a burst on its way with a step over its share of `slack` (its time over a display frame's),
  * though never starts or turns one. A glide easing out at 1.1 px a frame moved 0.3 px in a 3 ms render,
- * and judged on the whole slack that render read as a stop (a restart the eye never saw: WebKit, the rows
- * under an opened "Worked for"). Every other frame keeps the whole slack. A stop that held still for
+ * and 0.45 px in an 8 ms one; judged on the whole slack each read as a stop (a restart the eye never saw:
+ * WebKit, the rows under an opened "Worked for", a closed tool call's headers). A stop that held still for
  * `quiet` display frames' time ends the burst too, however few renders drew it: WebKit's headless renderer
  * drew nothing for 526 ms between two lines typed 400 ms apart, and the eye sees that one long frame as the
- * rest between two changes, not a restart.
+ * rest between two changes, not a restart. `changes`, when given, count the changes the test made by each
+ * frame: a frame drawn after a new one began starts a new burst, however soon it comes (WebKit's renderer,
+ * running 400 ms behind under load, drew two lines typed 400 ms apart 93 ms apart).
  */
 export function splitsOf(
   label: string,
@@ -63,6 +60,7 @@ export function splitsOf(
   slack = ONE_MOTION_SLACK_PX,
   quiet = ONE_MOTION_QUIET_FRAMES,
   times?: readonly (number | undefined)[],
+  changes?: readonly (number | undefined)[],
 ): SplitMotion[] {
   const splits: SplitMotion[] = [];
   let way = 0; // the burst's way: -1, 0 (no burst), 1
@@ -80,11 +78,19 @@ export function splitsOf(
       anchor = now;
       continue;
     }
+    // A frame drawn after the next change began (`changes`, a count the test raises before each
+    // change) starts a new burst: that motion is the next change's, however soon it comes.
+    const change = changes?.[frame];
+    if (change !== undefined && changes?.[frame - 1] !== undefined && change !== changes[frame - 1]) {
+      way = 0;
+      still = quiet;
+      stillMs = 0;
+    }
     const step = now - was;
     const at = times?.[frame];
     const before = times?.[frame - 1];
     const gap = at === undefined || before === undefined ? undefined : Math.max(0, at - before);
-    const share = gap === undefined ? 1 : Math.min(1, gap / ONE_MOTION_SHORT_FRAME_MS);
+    const share = gap === undefined ? 1 : Math.min(1, gap / ONE_MOTION_DISPLAY_FRAME_MS);
     // A short render's step under the slack only carries a burst on its way: it never starts a burst or
     // turns one back (a 0.5 px rounding in an 8 ms render read as a reversal: WebKit, a group's header).
     const carries = way !== 0 && Math.sign(step) === way && still === 0 && Math.abs(step) > slack * share;
@@ -113,15 +119,16 @@ export function splitsOf(
 }
 
 /** Judges every track: `tracks` maps a box's name to where it was drawn on each frame; `times`, the
- *  frames' times (ms), if known (`splitsOf`). */
+ *  frames' times (ms), and `changes`, the changes made by each frame, if known (`splitsOf`). */
 export function judgeOneMotion(
   tracks: ReadonlyMap<string, readonly number[]>,
   times?: readonly (number | undefined)[],
+  changes?: readonly (number | undefined)[],
 ): OneMotionVerdict {
   const splits: SplitMotion[] = [];
   let split = 0;
   for (const [label, track] of tracks) {
-    const found = splitsOf(label, track, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times);
+    const found = splitsOf(label, track, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times, changes);
     if (found.length === 0) continue;
     split += 1;
     splits.push(found[0]!);
