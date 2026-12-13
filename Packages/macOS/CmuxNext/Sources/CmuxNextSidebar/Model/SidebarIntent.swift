@@ -117,3 +117,17 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     /// Edit mode's Add Items: the App opens App Store Features (its Sidebar cards; the Sidebar filter comes with #22903).
     case addItems
 }
+
+extension SidebarIntent {
+    /// Whether the intent can change the sidebar's row structure or layout.
+    var changesSidebarStructure: Bool {
+        switch self {
+        case .reorder, .move, .reorderGroup, .createGroup, .ungroup, .setGroupPinned,
+             .closeGroup, .openGroup, .toggleCollapse, .close, .setPinned, .newWorkspace,
+             .layout, .dropOnLayoutSection, .toggleLayoutSection:
+            true
+        default:
+            false
+        }
+    }
+}
