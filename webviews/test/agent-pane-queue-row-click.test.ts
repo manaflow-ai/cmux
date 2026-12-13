@@ -313,31 +313,27 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
 
   for (const engine of ["chromium", "webkit"] as const) {
     describe(`queued row (${engine})`, () => {
-      test("rests as one muted line: no header, no number, actions hidden until the row is hovered or focused", async () => {
+      test("rests in the transcript with full text: no header or number, actions hidden until hovered or focused", async () => {
         const page = await openChat(true, undefined, [], engine);
         await caughtUp(page, "the cwd fix.");
         // The pointer starts off the queue.
         await page.mouse.move(4, 4);
         expect(await page.locator(".acpmux-queue-header").count()).toBe(0);
         expect(await page.locator(".acpmux-queued-mark").count()).toBe(0);
-        expect(await page.locator(".acpmux-composer-queue").getAttribute("aria-label")).toBe("Queued prompts (2)");
+        expect(await page.locator(".acpmux-transcript-queue").getAttribute("aria-label")).toBe("Queued prompts (2)");
         const text = page.locator(`${ROW} .acpmux-queued-text`);
         const line = await text.evaluate((el) => {
-          const clamp = el.querySelector(".acpmux-queued-clamp") as HTMLElement;
-          const style = getComputedStyle(clamp);
-          const mask = style.maskImage || style.webkitMaskImage;
+          const style = getComputedStyle(el);
           return {
             nowrap: style.whiteSpace,
             overflow: style.textOverflow,
-            mask,
+            text: el.textContent,
             height: el.getBoundingClientRect().height,
           };
         });
-        expect(line.nowrap).toBe("nowrap");
-        // A cut line ends in the reveal fade, not an ellipsis (.ui-reveal-text, ui/motion/motion.css; Leo,
-        // 2026-11-24, #54401: "show the whole line before ellipsis-ing").
+        expect(line.nowrap).toBe("pre-wrap");
         expect(line.overflow).toBe("clip");
-        expect(line.mask).toContain("linear-gradient");
+        expect(line.text).toContain("also man what happened with the space thing");
         expect(await opacity(page, `${ROW} .acpmux-queued-actions`)).toBe(0);
         await hoverRow(page, ROW);
         expect(await opacity(page, `${ROW} .acpmux-queued-actions`)).toBe(1);
@@ -354,7 +350,7 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
 
       // Leo, 2026-11-12: "if i click into the app or click into you for the workspace like focus
       // anything the composer just the window the pane it should fade away".
-      test("a clicked or opened row's actions fade when the pointer leaves, and a keyed row's when another pane takes the keyboard", async () => {
+      test("a clicked transcript row keeps its full text, and actions fade when the pointer leaves", async () => {
         const page = await openChat(true, undefined, [], engine);
         await caughtUp(page, "the cwd fix.");
         const hidden = () =>
@@ -362,11 +358,13 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
             (sel) => Number(getComputedStyle(document.querySelector(sel)!).opacity) === 0,
             `${ROW} .acpmux-queued-actions`,
           );
-        // A click opens the row to its whole text and may leave focus on it; neither holds the actions.
+        // Transcript rows are already whole and are not composer toggle buttons. A click must not
+        // collapse or move the prompt.
         await hoverRow(page, ROW);
         await page.mouse.down();
         await page.mouse.up();
-        expect(await page.locator(`${ROW} .acpmux-queued-text`).getAttribute("aria-expanded")).toBe("true");
+        expect(await page.locator(`${ROW} .acpmux-queued-text`).getAttribute("aria-expanded")).toBeNull();
+        expect(await page.locator(`${ROW} .acpmux-queued-text`).textContent()).toContain("also man what happened");
         await page.mouse.move(4, 4);
         await hidden();
         // Reached by key they show; the window's blur (another pane or app has the keyboard) fades them,
