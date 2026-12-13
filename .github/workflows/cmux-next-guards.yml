@@ -823,12 +823,14 @@ jobs:
         timeout-minutes: 5
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
-          path: .guard-base/scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+          path: ".guard-base/scripts/ci"
+      # The copied tests go over the base's tests/, as the head's go over tests/: laid over scripts/ci, a base
+      # re-run (base verdicts unread, HTTP 403) ran the base's own tests against the head's ci-stable copies, and
+      # 57 steps were called new reds on runs whose changes held no test (runs 49159009303, 49160336776).
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          path: .guard-base/tests
+          path: ".guard-base/tests"
           what: tests
           pin: ${{ steps.ci-infra-scripts-2.outputs.ref }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
