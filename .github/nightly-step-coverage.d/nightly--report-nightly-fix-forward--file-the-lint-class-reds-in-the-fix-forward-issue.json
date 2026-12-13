@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "report-nightly-fix-forward",
+  "step": "File the lint-class reds in the fix-forward issue",
+  "nightly_only": "opens, updates or closes the nightly fix-forward issue with the run's token; its logic is unit-tested in tests/test_nightly_lint_fix_forward.py"
+}

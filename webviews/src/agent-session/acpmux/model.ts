@@ -396,6 +396,8 @@ export type PromptDelivery = {
 export type QueuedPrompt = {
   id: string;
   prompt: string;
+  /// Only the queue listing's one-line preview has arrived for this prompt.
+  previewOnly?: true;
   next?: boolean;
   sending?: boolean;
   images?: QueuedPromptImage[];

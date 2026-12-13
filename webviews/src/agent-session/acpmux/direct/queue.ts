@@ -381,7 +381,12 @@ export function mergeQueue(
       const had = known.get(id);
       // A held prompt keeps its record's content whatever the list's preview says (THE RULE, Hold).
       const heldRecord = had?.awaitingOwner === true && had.revision !== undefined && entry?.awaitingOwner !== false;
-      const whole = had !== undefined && (heldRecord || oneLine(had.prompt).startsWith(preview.replace(/…$/, "")));
+      const previousLine = had && oneLine(had.prompt);
+      const whole =
+        had !== undefined &&
+        (heldRecord ||
+          previousLine === preview ||
+          (preview.endsWith("…") && previousLine?.startsWith(preview.slice(0, -1)) === true));
       // acpmux lists its images (after a reload or a restart too); one that lists none (an older
       // acpmux) keeps those the pane had.
       const listedImages = Array.isArray(entry?.images)
@@ -471,7 +476,7 @@ export function mergeQueue(
           ? undefined
           : "subagentRetry" in (entry ?? {})
             ? withRecovered(listedRetry(entry.subagentRetry), had?.retry)
-            : whole && (preview.endsWith("…") || oneLine(had.prompt) === preview)
+            : whole && (preview.endsWith("…") || previousLine === preview)
               ? had.retry
               : undefined,
         // A guest's prompt that waits for the owner (acpmux lists `awaitingOwner`; an older one, none).
@@ -500,7 +505,8 @@ export function mergeQueue(
             : keepStopHold(classified, had);
       // An entry the list left as it was stays the same object: the transcript keys a waiting message's
       // card by its entry (queuedMessages.ts), so an unchanged one draws nothing again.
-      return had && sameQueuedEntry(had, next) ? had : next;
+      const drawn: QueuedPrompt = whole && !had.previewOnly ? next : { ...next, previewOnly: true };
+      return had && sameQueuedEntry(had, drawn) ? had : drawn;
     });
   // The chat's own change carries its whole queue each time (a step, its usage): the same entries
   // give the same list back, so nothing that reads the queue sees a change.
@@ -515,6 +521,7 @@ function sameQueuedEntry(a: QueuedPrompt, b: QueuedPrompt): boolean {
   return (
     a.id === b.id &&
     a.prompt === b.prompt &&
+    a.previewOnly === b.previewOnly &&
     a.next === b.next &&
     a.sending === b.sending &&
     a.heldByStop === b.heldByStop &&
