@@ -19,6 +19,8 @@ struct WindowRecordSaves {
     var tickets: [CommandTicket] = []
     /// The task draining saves, so the quit flush can await it.
     var drain: Task<Void, Never>?
+    /// Drains started (`WindowRecordSaveAfterCommitTests`): each builds every window's records on the main actor.
+    var started = 0
 }
 
 /// Writes the window records in the daemon's `personal` projection (state-ownership.md 3): tab per
@@ -41,6 +43,7 @@ final class WindowRecordSaver {
     /// The deadline of a focused-pane save whose window shows no commit (occluded, unlit).
     private let afterCommitTimer = DemandTimer(owner: "WindowRecordSaver.afterCommit")
     static let afterCommitDeadline: Duration = .milliseconds(100)
+    private let afterTurn = AfterTurnCommit(owner: "WindowRecordSaver.afterTurn", deadline: WindowRecordSaver.afterCommitDeadline) // a save starts after its turn's commit
     /// Coalesced saves of the window records.
     var saves = WindowRecordSaves()
     /// The daemon's window records of this install (`window-records-v1`).
@@ -72,30 +75,27 @@ final class WindowRecordSaver {
 
     /// A selection, focus, membership or sidebar change: save on the next turn.
     func stateDidChange(_ state: WindowState) {
-        guard let manager = owner else { return }
-        guard manager.restored, !manager.isTerminating else { return }
+        guard let manager = owner, manager.restored, !manager.isTerminating else { return }
         layoutCache.note()
         requestSave()
     }
 
     /// A frame change: save once it has settled for 500 ms.
-    func geometryDidChange(_ state: WindowState) {
+    func geometryDidChange(_ state: WindowState, moved: Bool = true) {
         guard let manager = owner else { return }
+        if moved, !manager.restored, state.id == manager.launchWindowID { manager.launchFrameGuard.noteGeometryChanged() }
         guard manager.restored, !manager.isTerminating else { return }
-        layoutCache.note()
-        geometryTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.requestSave() }
+        layoutCache.note(); geometryTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.requestSave() }
     }
 
     func scheduleSave() {
-        guard let manager = owner else { return }
-        guard let any = manager.states.values.first else { return }
+        guard let any = owner?.states.values.first else { return }
         stateDidChange(any)
     }
 
     /// Records the window's focused pane when it changed (the focus coordinator settled), and saves.
     func focusDidSettle(_ state: WindowState, pane: String?) {
-        guard let manager = owner else { return }
-        guard state.savedFocusedPane != pane else { return }
+        guard let manager = owner, state.savedFocusedPane != pane else { return }
         state.savedFocusedPane = pane
         guard manager.restored, !manager.isTerminating else { return }
         // The move's frame first (speed-of-sound-DESIGN.md 3.2): the save builds every window's
@@ -121,18 +121,21 @@ final class WindowRecordSaver {
         saves.requested = true
         saves.tickets += focusTickets
         focusTickets = []
-        scheduleDrain()
+        scheduleDrain(now: true) // its commit ran
     }
 
-    private func requestSave() {
+    /// Asks for a save of every window's records (`stateDidChange`, a settled geometry, the quit flush).
+    func requestSave(now: Bool = false) {
         launchRecord.schedule(); launchImages.windowsChanged()
         saves.requested = true
         if let ticket = services?.daemon.openTicket() { saves.tickets.append(ticket) }
-        scheduleDrain()
+        scheduleDrain(now: now)
     }
 
-    private func scheduleDrain() {
-        guard saves.requested, !saves.inFlight, !saves.scheduled else { return }
+    private func scheduleDrain(now: Bool = false) { // after this turn's commit; `now`: the quit flush, a focus save whose commit ran
+        if now { afterTurn.cancel() }
+        guard saves.requested, !saves.inFlight, !saves.scheduled, !afterTurn.isWaiting else { return }
+        guard now else { return afterTurn.wait { [weak self] in self?.scheduleDrain(now: true) } }
         saves.scheduled = true
         // Not part of any action's scope: a projection write keeps a fresh
         // mutation id (its CAS retries must not replay an earlier write).
@@ -145,12 +148,12 @@ final class WindowRecordSaver {
     /// Writes the records once more after any write in flight, so an older one cannot land after it (quit).
     func flushSaves() async {
         commitShowedFocus()
-        requestSave()
+        requestSave(now: true)
         await saves.drain?.value
     }
 
     private func drainSaves() async {
-        saves.scheduled = false
+        saves.scheduled = false; saves.started += 1
         guard !saves.inFlight else { return }
         guard let services else { saves.requested = false; return }
         saves.inFlight = true
@@ -199,8 +202,7 @@ final class WindowRecordSaver {
                     document.lastDisplay = front.display
                 }
             }
-            await mirror(records)
-            return nil
+            return await mirror(records) // a record the daemon refused fails the save (`WindowRecordMirror`)
         } catch {
             services.daemon.logger.error("window state save failed: \(String(describing: error), privacy: .public)")
             return error
@@ -208,12 +210,13 @@ final class WindowRecordSaver {
     }
 
     /// Mirrors the windows into the daemon's window records (`WindowRecordMirror`).
-    private func mirror(_ records: [WindowRecord]) async {
-        guard let services else { return }
+    private func mirror(_ records: [WindowRecord]) async -> (any Error)? {
+        guard let services else { return nil }
         let daemon = services.daemon
         guard daemon.supports(DaemonCapability.windowRecords.rawValue), let connection = daemon.connection,
-              let install = try? await services.cloud.installID() else { return }
-        await recordMirror.sync(records, installID: install, client: connection.state) { message in
+              let install = try? await services.cloud.installID() else { return nil }
+        let patches = daemon.supports(DaemonCapability.windowRecordPatch.rawValue)
+        return await recordMirror.sync(records, installID: install, client: connection.state, patches: patches) { message in
             daemon.logger.error("\(message, privacy: .public)")
         }
     }
@@ -241,8 +244,7 @@ final class WindowRecordSaver {
 
     /// The pane last focused in each workspace the window lists (focus memory, the shown one's pane).
     private func focusedPanes(window: WindowRegistry.Window) -> [String: String] {
-        guard let manager = owner else { return [:] }
-        guard let state = manager.states[window.id] else { return [:] }
+        guard let state = owner?.states[window.id] else { return [:] }
         let focus = state.focus.state
         var panes = state.focus.rememberedPanes()
         if let workspace = focus.topology.workspace, let pane = focus.pane { panes[workspace] = pane }
@@ -253,9 +255,7 @@ final class WindowRecordSaver {
     /// Remembered tab per pane across the window's workspaces, kept between saves (`TabSelectionRecord`): a save
     /// after a switch reads no pane.
     private func selectedTabs(window: WindowRegistry.Window, in registry: WindowRegistry) -> [String: String] {
-        guard let manager = owner else { return [:] }
-        guard let services else { return [:] }
-        guard let memory = manager.states[window.id]?.selection else { return [:] }
+        guard let services, let memory = owner?.states[window.id]?.selection else { return [:] }
         return selectedTabsCache[window.id, default: TabSelectionRecord()].tabs(
             of: memory, workspaces: window.workspaceIDs, stores: services.machines.daemons.map(\.store),
             workspace: { services.workspace(id: $0) },
@@ -270,19 +270,14 @@ extension AppServices {
         get async { await daemon.connection?.endpoint?.socketPath }
     }
 
+    private func orderedNormalControllers() -> [WindowController] {
+        let recency = Dictionary(windows.registry.value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        return windows.controllers.filter { !windows.isIncognito(window: $0.state.id) }.sorted { (recency[$0.state.id] ?? recency.count) < (recency[$1.state.id] ?? recency.count) }
+    }
+
     func launchRecordSnapshot(images: [String: LaunchRecordImage], socketPath: String) -> LaunchRecordSnapshot {
-        let manager = windows
-        let front = manager.active
-        let controllers = manager.controllers.filter { !manager.isIncognito(window: $0.state.id) }
-        let ordered = controllers.filter { $0 === front } + controllers.filter { $0 !== front }
-        let shown = Set(ordered.flatMap { $0.mountedContents.filter { !$0.isParked }.map { $0.workspace.id } })
-        var seen = Set<String>()
-        let sidebars = ordered.flatMap { controller in
-            let model = controller.sidebar.model
-            let sidebar = SidebarSnapshot(model)
-            return sidebar.sections.flatMap(\.nodes).flatMap { $0.workspace.map { [$0] } ?? $0.group?.workspaces ?? [] }
-        }.filter { !shown.contains($0.id) && seen.insert($0.id).inserted }
-            .map { LaunchRecordSidebarSnapshot(id: $0.id, title: $0.title, iconKey: $0.icon ?? "") }
+        let ordered = orderedNormalControllers()
+        // The windows only, no row of any sidebar: the record's size follows the windows on screen (`LaunchRecordSnapshot`).
         let windows = ordered.compactMap { controller -> LaunchRecordWindowSnapshot? in
             guard let window = controller.window else { return nil }
             let tabs = controller.mountedContents.filter { !$0.isParked }.flatMap { content in
@@ -291,15 +286,13 @@ extension AppServices {
             return WindowLaunchImages.snapshot(id: controller.state.id, window: window, background: controller.themeScope.tokens.surfaceBackground,
                 image: images[controller.state.id], workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs)
         }
-        return LaunchRecordSnapshot(windows: windows, sidebarRows: sidebars, sessionSocketPath: socketPath)
+        return LaunchRecordSnapshot(windows: windows, sessionSocketPath: socketPath)
     }
 
     /// The layout cache for every window but incognito ones, front first (LayoutCacheWriter): gathered on main, encoded off it.
     /// TODO: each pane's kind, scroll, terminal grid and chat anchor; the sidebar's scroll; pictures.
     func layoutCacheJSON() -> (@Sendable () -> String?)? {
-        let manager = windows, front = manager.active
-        let controllers = manager.controllers.filter { !manager.isIncognito(window: $0.state.id) }
-        let layouts = (controllers.filter { $0 === front } + controllers.filter { $0 !== front }).compactMap { controller -> LayoutCacheWindow? in
+        let layouts = orderedNormalControllers().compactMap { controller -> LayoutCacheWindow? in
             guard let window = controller.window else { return nil }
             let color = controller.themeScope.tokens.surfaceBackground, content = controller.content
             let panes = content?.layoutModel.layoutCacheNode { id in

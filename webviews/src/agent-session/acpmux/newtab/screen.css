@@ -1481,13 +1481,12 @@
    shell command). It takes no room from the title: the row's end, after any shortcut. */
 .nt-row-return{margin-left:auto}
 .nt-row-shortcut + .nt-row-return{margin-left:var(--ds-space-1)}
-/* Signed out (NewTabScreen `signedOut`): the cause in one line, then its two fixes as quiet text
-   buttons (the trust ask's), wrapping under the text on a narrow pane. */
-.nt-signed-out { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--grid-gap); row-gap: var(--grid-half-step); }
-.nt-signed-out-text { flex: 1 1 220px; min-width: 0; }
-.nt-signed-out-text strong { color: var(--agent-text); font-weight: 600; }
-.nt-signed-out-actions { display: flex; flex: none; gap: var(--grid-half-step); }
-.nt-signed-out .acpmux-trust-ask-action { height: var(--grid-pill); font-size: var(--text-detail); }
+/* Signed out (NewTabScreen `signedOut`): fused 38 px top strip inside `.nt-box`. Keep `.nt-composer`
+   and `.nt-above` (folder strip) anchored at their resting Y position with zero negative-margin pull,
+   so toggling the strip never jumps the folder bar upward by 38 px. */
+.nt-box > .acpmux-unsigned-top-strip.nt-signed-out {
+  margin: 0;
+}
 
 /* HOME-CARDS: appearance.homeCardStyle (CmuxNextDesign HomeCardStyle; theme.ts sets data-home-cards). Absent, the
    default `standard`, keeps every card above as it is. The cards: the recent chats' cards (.nt-card, never the
@@ -1689,6 +1688,18 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
   height: var(--acpmux-composer-control);
   margin: var(--uc-bar-top) 0 0;
 }
+/* A quiet row that its last step still leaves too long for the room between + and the mic (barWrap.ts) takes a
+   line of its own under them, so nothing spills out of the card (Leo, 2026-12-08: "new tab page's composer gets
+   messed up with its attachments and the permissions icon moving off"). Its shield's glyph stands on +'s centre,
+   as the chat's quiet row puts it under its box; its model ends at the bar's inset, as the mic's column does. */
+:root .nt-screen .nt-input[data-split][data-row-wrap] {
+  grid-template-rows: auto calc(var(--uc-bar-top) + var(--acpmux-composer-control)) var(--uc-bar-h);
+  grid-template-areas: "field field field" "plus . pick" "chips chips chips";
+}
+:root .nt-screen .nt-input[data-split][data-row-wrap] > .nt-foot {
+  margin-inline: calc(var(--uc-bar-inline) + var(--acpmux-composer-control) / 2 - var(--uc-chip-pad) - var(--acpmux-shield-box) / 2)
+    var(--uc-bar-inline);
+}
 :root .nt-screen .nt-foot > * { flex: 1; min-width: 0; }
 :root .nt-screen .nt-foot .acpmux-composer-foot {
   margin: 0;
@@ -1839,7 +1850,7 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
   font-weight: var(--uc-name-weight);
   color: var(--uc-soft);
 }
-:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button .acpmux-model-detail {
+:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button .acpmux-model-detail:not([data-auth-warn]) {
   font-weight: 400;
   color: var(--uc-muted);
 }
@@ -1983,123 +1994,4 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-dictation-wave > [data-bar
 }
 html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starting"], [data-state="listening"], [data-state="finalizing"]) > svg {
   opacity: 0;
-}
-
-/* Split-only surface launcher dock under the New Tab composer (Unified Segmented Dock) */
-.nt-surface-row {
-  display: flex;
-  justify-content: center;
-  width: 100%;
-  margin-top: 14px;
-  user-select: none;
-}
-.nt-surface-dock {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  max-width: 100%;
-  padding: 3px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-text, currentColor) 4%, var(--cmux-surface-solid, transparent));
-  box-shadow:
-    inset 0 0 0 0.5px color-mix(in srgb, var(--agent-text, currentColor) 11%, transparent),
-    0 1px 4px rgb(0 0 0 / 0.12),
-    0 4px 12px -4px rgb(0 0 0 / 0.16);
-}
-.nt-surface-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 11px 0 9px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: color-mix(in srgb, var(--agent-text, currentColor) 66%, transparent);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: default;
-  touch-action: manipulation;
-  transition: background-color 90ms ease-out, color 90ms ease-out, transform 100ms ease-out;
-}
-.nt-surface-pill:active {
-  background: color-mix(in srgb, var(--agent-text, currentColor) 14%, transparent);
-}
-.nt-surface-ico {
-  flex: none;
-  color: color-mix(in srgb, var(--agent-text, currentColor) 52%, transparent);
-  transition: color 90ms ease-out;
-}
-@media (hover: hover) and (pointer: fine) {
-  .nt-surface-pill:hover {
-    background: color-mix(in srgb, var(--agent-text, currentColor) 9%, transparent);
-    color: var(--agent-text, currentColor);
-  }
-  .nt-surface-pill:hover .nt-surface-ico {
-    color: var(--agent-text, currentColor);
-  }
-}
-.nt-surface-pill:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--agent-text, currentColor) 40%, transparent);
-  outline-offset: 1px;
-}
-.nt-surface-sep {
-  width: 0.5px;
-  height: 12px;
-  margin: 0 1px;
-  background: color-mix(in srgb, var(--agent-text, currentColor) 13%, transparent);
-  transition: opacity var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
-}
-.nt-surface-pill:hover + .nt-surface-sep,
-.nt-surface-sep:has(+ .nt-surface-pill:hover) {
-  opacity: 0;
-}
-.nt-surface-more {
-  position: relative;
-  display: inline-flex;
-}
-.nt-surface-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: var(--layer-dropdown, 100);
-  min-width: 168px;
-  padding: 5px;
-  border-radius: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.nt-surface-menu-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: color-mix(in srgb, var(--agent-text, currentColor) 82%, transparent);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: default;
-  transition: background-color 90ms ease-out, color 90ms ease-out;
-}
-@media (hover: hover) and (pointer: fine) {
-  .nt-surface-menu-item:hover {
-    background: color-mix(in srgb, var(--agent-text, currentColor) 10%, transparent);
-    color: var(--agent-text, currentColor);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .nt-surface-pill,
-  .nt-surface-ico,
-  .nt-surface-sep,
-  .nt-surface-menu-item {
-    transition: none;
-  }
 }

@@ -156,6 +156,8 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         "move-chat",
         "rename-chat",
         "preview",
+        "wait-ci",
+        "worktree",
         "message-agent",
         "folders",
         "browser",

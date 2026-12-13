@@ -87,7 +87,12 @@ fn main() -> std::process::ExitCode {
         mux_commit: option_env!("CMUX_MUX_BUILD_COMMIT"),
         ghostty_commit: option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
         build_sha: option_env!("CMUX_BUILD_SHA"),
+        distribution: option_env!("CMUX_TUI_DISTRIBUTION_VERSION"),
+        npm_bootstrap: option_env!("CMUX_TUI_NPM_BOOTSTRAP_VERSION"),
     });
+    // acpmux's build id, here and not in the library: acpmux-build-id's build script reruns on
+    // every commit, and a crate that depends on it recompiles with it (acpmux-build-id docs).
+    acpmux::hub::install_build(acpmux_build_id::build());
     cmux_tui_core::server::install_identify(identify::identify);
     cmux_tui::main()
 }

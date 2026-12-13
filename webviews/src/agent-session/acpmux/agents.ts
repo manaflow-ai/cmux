@@ -20,6 +20,7 @@ const KNOWN: Record<string, string> = {
   aider: "Aider",
   deepseek: "DeepSeek",
   openclaw: "OpenClaw",
+  kiro: "Kiro",
   // acpmux's built-in Chief harness (`cmux chief acp`): the person's chat with their Chief.
   chief: "Chief",
 };

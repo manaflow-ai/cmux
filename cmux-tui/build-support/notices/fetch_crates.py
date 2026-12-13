@@ -13,15 +13,17 @@ DIR/git/checkouts/<repo>-<url digest>/<rev[:7]>, a checkout of the exact
 revision. Directories that already exist are kept. Run rust_notices.py with
 CARGO_HOME=DIR so that it reads these sources and nothing else.
 
-Where a crates.io crate comes from, in order: (1) the cache directory, counted
-as local_verified only when the .crate kept beside it still hashes to the lock
-checksum (a directory with no such file is not trusted: it is read again);
+Where a crates.io crate comes from, in order: (1) a local .crate whose bytes
+hash to the lock checksum, counted as local_verified, extracting locally if
+the source directory was pruned (a directory without verified archive bytes
+is checked against the source cache again);
 (2) the optional source cache, CMUX_SOURCE_CACHE_URL/sha256/<lock checksum>
 (the checksum is the content address; the bytes are checked before use), counted
 as cas_read; (3) static.crates.io, counted as crates_io and logged per crate.
 A git package comes from, in order: (1) the cache directory, counted as
 local_verified only when its HEAD is the lock's revision and every file
-re-hashes to that commit's tree (git status after a fresh read-tree); (2) the
+re-hashes to that commit's tree (git status after a fresh read-tree), or a fresh
+verified checkout can be recovered from retained local Git objects; (2) the
 source cache, CMUX_SOURCE_CACHE_URL/git/<rev>/<WHOLE_TREE_DIGEST>.pack, a pack
 of the commit and its whole tree (git index-pack checks every object, the
 checkout must reach the revision), counted as cas_read; (3) a --depth 1 fetch of
@@ -45,6 +47,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import python_floor  # noqa: F401  first: one clear line under a python3 older than 3.11.4
 import tomllib
@@ -65,6 +68,17 @@ ATTEMPTS = 4  # one network hiccup must not fail a nightly; waits 2, 4, 8 s
 # reads are latency-bound: 8 workers took 68.7 s for 951 crates against 29.3 s from crates.io.
 WORKERS = 32
 CONNECTIONS = threading.local()  # one kept-alive connection to the source cache per worker
+
+
+def registry_dir() -> str:
+    """The registry source directory, overridable for Cargo's own CARGO_HOME layout."""
+    return os.environ.get("CMUX_CARGO_REGISTRY_DIR", REGISTRY_DIR)
+
+
+def source_cache_read_log(key: str, hit: bool, detail: str = "") -> None:
+    """Emit one stable, countable line for each source-cache read attempt."""
+    suffix = f" detail={detail}" if detail else ""
+    print(f"source cache read: key={key} hit={'true' if hit else 'false'}{suffix}", flush=True)
 
 
 def transient(error: BaseException) -> bool:
@@ -88,7 +102,7 @@ def retry(what: str, call):
 
 
 def crate_dir(cache: Path, package: dict) -> Path:
-    return cache / "registry" / "src" / REGISTRY_DIR / f"{package['name']}-{package['version']}"
+    return cache / "registry" / "src" / registry_dir() / f"{package['name']}-{package['version']}"
 
 
 def git_dir(cache: Path, source: str) -> tuple[Path, str, str]:
@@ -105,7 +119,7 @@ def count(source: str) -> None:
 
 
 def kept_crate(cache: Path, package: dict) -> Path:
-    return cache / "registry" / "cache" / REGISTRY_DIR / f"{package['name']}-{package['version']}.crate"
+    return cache / "registry" / "cache" / registry_dir() / f"{package['name']}-{package['version']}.crate"
 
 
 def source_cache_get(base: str, path: str) -> bytes | None:
@@ -149,16 +163,20 @@ def read_source_cache(package: dict) -> bytes | None:
     checksum = package.get("checksum") or ""
     if not base or len(checksum) != 64 or any(c not in "0123456789abcdef" for c in checksum):
         return None
+    key = f"sha256:{checksum}"
     data = source_cache_get(base, f"sha256/{checksum}")
     if data is None:
+        source_cache_read_log(key, False)
         return None
     if hashlib.sha256(data).hexdigest() != checksum:
+        source_cache_read_log(key, False, "digest-mismatch")
         print(f"fetch_crates: {package['name']} {package['version']}: the source cache's bytes do not hash to {checksum}; ignored", file=sys.stderr)
         return None
+    source_cache_read_log(key, True)
     return data
 
 
-def extract_crate(cache: Path, package: dict, data: bytes) -> None:
+def extract_crate(cache: Path, package: dict, data: bytes, *, persist_archive: bool = True) -> None:
     name, version = package["name"], package["version"]
     dest = crate_dir(cache, package)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -171,6 +189,8 @@ def extract_crate(cache: Path, package: dict, data: bytes) -> None:
     shutil.rmtree(dest, ignore_errors=True)
     (partial / f"{name}-{version}").rename(dest)
     partial.rmdir()
+    if not persist_archive:
+        return  # the verified local archive already exists; keep its inode and mtime
     kept = kept_crate(cache, package)
     kept.parent.mkdir(parents=True, exist_ok=True)
     tmp = kept.with_name(kept.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
@@ -182,11 +202,20 @@ def fetch_crate(cache: Path, package: dict) -> None:
     dest = crate_dir(cache, package)
     name, version = package["name"], package["version"]
     checksum = package.get("checksum")
-    if dest.is_dir():
-        kept = kept_crate(cache, package)
-        if kept.is_file() and hashlib.sha256(kept.read_bytes()).hexdigest() == checksum:
+    kept = kept_crate(cache, package)
+    if kept.is_file():
+        try:
+            local_data = kept.read_bytes()
+        except OSError:
+            local_data = None
+        if local_data is not None and hashlib.sha256(local_data).hexdigest() == checksum:
+            if not dest.is_dir():
+                # Cargo can prune extracted sources without deleting its .crate
+                # archives. Recover the verified bytes without a CAS/registry GET.
+                extract_crate(cache, package, local_data, persist_archive=False)
             count("local_verified")
             return
+    if dest.is_dir():
         data = read_source_cache(package)
         if data is None:
             count("local_unverified")  # a directory made before the .crate was kept, no source cache to check it against
@@ -214,14 +243,14 @@ def fetch_crate(cache: Path, package: dict) -> None:
     count("crates_io")
 
 
-def kept_checkout_verified(dest: Path, rev: str) -> bool:
+def kept_checkout_verified(dest: Path, rev: str, *, env: dict[str, str] | None = None) -> bool:
     """Whether a kept checkout is REV with every file as REV has it. read-tree drops the index's stat data, so status
     re-hashes each file against the commit's tree instead of trusting timestamps."""
     git = ["git", "-C", str(dest)]
-    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    if head != rev or subprocess.run([*git, "read-tree", "HEAD"], capture_output=True).returncode != 0:
+    head = subprocess.run([*git, "rev-parse", "HEAD"], env=env, capture_output=True, text=True).stdout.strip()
+    if head != rev or subprocess.run([*git, "read-tree", "HEAD"], env=env, capture_output=True).returncode != 0:
         return False
-    status = subprocess.run([*git, "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True)
+    status = subprocess.run([*git, "status", "--porcelain", "--untracked-files=all"], env=env, capture_output=True, text=True)
     return status.returncode == 0 and status.stdout == ""
 
 
@@ -231,11 +260,14 @@ def read_git_source_cache(partial: Path, url: str, rev: str) -> bool:
     base = os.environ.get("CMUX_SOURCE_CACHE_URL", "").rstrip("/")
     if not base or not re.fullmatch(r"[0-9a-f]{40}", rev):
         return False
+    key = f"git:{rev}:{WHOLE_TREE_DIGEST}"
     data = source_cache_get(base, f"git/{rev}/{WHOLE_TREE_DIGEST}.pack")
     if data is None:
+        source_cache_read_log(key, False)
         return False
     git = ["git", "-C", str(partial)]
     if subprocess.run([*git, "index-pack", "--stdin"], input=data, capture_output=True).returncode != 0:
+        source_cache_read_log(key, False, "invalid-pack")
         print(f"fetch_crates: {url} {rev}: the source cache's pack does not read as git objects; ignored", file=sys.stderr)
         return False
     # The pack holds this commit and not its parents, as a --depth 1 fetch does.
@@ -243,9 +275,57 @@ def read_git_source_cache(partial: Path, url: str, rev: str) -> bool:
     # git 2.56 exits 0 from a checkout that could not read a blob (it prints an error and leaves the file out), so
     # the checkout counts only when every file re-hashes to the revision's tree.
     if subprocess.run([*git, "checkout", "-q", rev], capture_output=True).returncode != 0 or not kept_checkout_verified(partial, rev):
+        source_cache_read_log(key, False, "missing-revision-objects")
         print(f"fetch_crates: {url} {rev}: the source cache's pack lacks objects of the revision; ignored", file=sys.stderr)
         return False
+    source_cache_read_log(key, True)
     return True
+
+
+def recover_git_from_local(cache: Path, dest: Path, url: str, rev: str) -> bool:
+    """Recover an exact checkout from retained local Git objects before any remote read."""
+    if not re.fullmatch(r"[0-9a-f]{40}", rev):
+        return False
+    partial = dest.with_name(dest.name + ".partial")
+    candidates = [dest, partial]
+    repo = url.rstrip("/").removesuffix(".git").rsplit("/", 1)[-1]
+    db = cache / "git" / "db"
+    try:
+        if db.is_dir():
+            candidates.extend(p for p in sorted(db.iterdir()) if p.name.startswith(repo + "-"))
+    except OSError:
+        pass
+    # Never let a partial-clone object's lazy fetch or URL rewrite turn local recovery into remote I/O.
+    env = {**os.environ, "GIT_ALLOW_PROTOCOL": "file", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
+    for candidate in candidates:
+        try:
+            usable = candidate.is_dir() and ((candidate / ".git").exists() or (candidate / "HEAD").is_file())
+        except OSError:
+            continue
+        if not usable:
+            continue
+        if subprocess.run(["git", "-C", str(candidate), "cat-file", "-e", rev + "^{commit}"],
+                          env=env, capture_output=True).returncode != 0:
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".git-local-", dir=dest.parent) as directory:
+            stage = Path(directory)
+            git = ["git", "-C", str(stage)]
+            if subprocess.run([*git, "init", "-q"], env=env, capture_output=True).returncode != 0:
+                continue
+            if subprocess.run([*git, "fetch", "-q", "--depth", "1", "--no-tags", "--no-recurse-submodules",
+                               "--", str(candidate.resolve()), rev], env=env, capture_output=True).returncode != 0:
+                continue
+            if subprocess.run([*git, "checkout", "-q", "FETCH_HEAD"], env=env, capture_output=True).returncode != 0:
+                continue
+            if not kept_checkout_verified(stage, rev, env=env):
+                continue
+            # Replace the old checkout only after verifying the newly materialized tree.
+            shutil.rmtree(dest, ignore_errors=True)
+            stage.rename(dest)
+            shutil.rmtree(partial, ignore_errors=True)
+            return True
+    return False
 
 
 def fetch_git(cache: Path, source: str) -> None:
@@ -256,6 +336,10 @@ def fetch_git(cache: Path, source: str) -> None:
         if kept_checkout_verified(dest, rev):
             count("local_verified")
             return
+    if recover_git_from_local(cache, dest, url, rev):
+        count("local_verified")
+        return
+    if dest.is_dir():
         shutil.rmtree(dest)
     partial = dest.with_name(dest.name + ".partial")
 

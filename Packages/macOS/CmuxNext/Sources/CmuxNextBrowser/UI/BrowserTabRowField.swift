@@ -15,7 +15,7 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     /// The chrome is a New Tab page's row (``NewTabOmnibarRow``): it keeps room for the pinned extensions it cannot run.
     var isNewTabRow = false
     /// The row is a pane's own field for tabs with none (a terminal, a chat): it shows no toolbar buttons.
-    private var fieldOnly = false
+    private(set) var fieldOnly = false
     /// The pane's offer; nil: the pane has no row for the field.
     private var offer: PaneTabRowFieldOffer?
     /// The pane whose offer the field holds.
@@ -141,13 +141,13 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
                           trailingInset: row?.trailingInset, dims: row?.dims ?? false)
         guard now != applied else { return }
         applied = now
-        placeNavigation()
-        // A fade that hides the group ends it itself (``changeNavigation(animated:_:)``). The pane's offer can come
-        // right after a morph started the fade: hiding the group here cut it.
-        let group = chrome.hosted.navigation
-        let fades = group.layer?.animationKeys()?.contains { $0.hasPrefix("navigation.slide.") } ?? false
-        if navigationShows || !fades { group.isHidden = !navigationShows }
+        // Changing the row's placement leaves navigation visibility to installNavigation and changeNavigation.
+        // The pane can offer a row during a morph, while the navigation group is still fading out.
         applyFill()
+        chrome.syncToolbarChromeTheme(animated: false)
+        chrome.updateColors()
+        OmnibarStyle.refreshToolbarButtonCorners(in: chrome)
+        chrome.addressBar.pill.refresh(animated: false)
         chrome.density.reapply()
         chrome.needsLayout = true
         // A New Tab page places its row at the row's height, which follows where the field sits.

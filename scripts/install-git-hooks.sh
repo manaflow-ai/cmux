@@ -201,6 +201,15 @@ install -m 0644 scripts/ci/github_release_download.py "$TRUSTED_HOOK_DIR/github_
 # ...and the HTTP transport that fallback imports from beside itself.
 install -m 0644 scripts/ci/deadline_http.py "$TRUSTED_HOOK_DIR/deadline_http.py"
 install -m 0644 scripts/ci/base_merge_warning.py "$TRUSTED_HOOK_DIR/base_merge_warning.py"
+# ...and the bounded-run helper it imports from beside itself (the ci-infra overlay's copy does; a fixture
+# tree that copies only the hook's own files has none to install).
+if [[ -f scripts/ci/ci_process_tree.py ]]; then
+    install -m 0644 scripts/ci/ci_process_tree.py "$TRUSTED_HOOK_DIR/ci_process_tree.py"
+fi
+# ...and the Swift build-break lint its typecheck phase runs (a tree from before the lint has none to install).
+if [[ -f scripts/ci/swift_build_break_lint.py ]]; then
+    install -m 0644 scripts/ci/swift_build_break_lint.py "$TRUSTED_HOOK_DIR/swift_build_break_lint.py"
+fi
 # ...and the workflow job-bounds reader its JOB_BOUNDS_CHECK loads from beside itself.
 install -m 0644 scripts/ci/workflow_job_bounds.py "$TRUSTED_HOOK_DIR/workflow_job_bounds.py"
 # ...and the reusable-workflow permission reader its REUSABLE_PERMS_CHECK loads from beside itself.
@@ -340,6 +349,7 @@ install -m 0755 scripts/merge-baseline.py "$MERGE_DRIVER_DIR/merge-baseline.py"
 install -m 0755 scripts/merge-daemon-capabilities.py "$MERGE_DRIVER_DIR/merge-daemon-capabilities.py"
 install -m 0755 scripts/merge-insertions.py "$MERGE_DRIVER_DIR/merge-insertions.py"
 install -m 0755 scripts/merge-cargo-lock.py "$MERGE_DRIVER_DIR/merge-cargo-lock.py"
+install -m 0755 scripts/merge-workflow-overlay-if.py "$MERGE_DRIVER_DIR/merge-workflow-overlay-if.py"
 install -m 0644 scripts/ci/merge_main_resolver.py "$MERGE_DRIVER_DIR/ci/merge_main_resolver.py"
 install -m 0755 scripts/normalize-pbxproj.py "$MERGE_DRIVER_DIR/normalize-pbxproj.py"
 printf -v XCSTRINGS_DRIVER '/bin/bash %q %q %%O %%A %%B %%P %%L' \
@@ -356,6 +366,8 @@ printf -v CARGO_LOCK_DRIVER '/bin/bash %q %q %%O %%A %%B %%P' \
     "$TRUSTED_HOOK_DIR/merge_python.sh" "$MERGE_DRIVER_DIR/merge-cargo-lock.py"
 printf -v GENERATED_DRIVER '/bin/bash %q %q --generated %%O %%A %%B %%P %%L' \
     "$TRUSTED_HOOK_DIR/merge_python.sh" "$MERGE_DRIVER_DIR/merge-insertions.py"
+printf -v OVERLAY_IF_DRIVER '/bin/bash %q %q %%O %%A %%B %%P %%L' \
+    "$TRUSTED_HOOK_DIR/merge_python.sh" "$MERGE_DRIVER_DIR/merge-workflow-overlay-if.py"
 git config merge.xcstrings-v2.name "Xcode string catalog (trusted key-wise three-way merge)"
 git config merge.xcstrings-v2.driver "$XCSTRINGS_DRIVER"
 # Neutralize the checkout-relative command installed by older setup versions.
@@ -393,6 +405,11 @@ echo "==> generated file merge driver installed (merge.cmux-generated-v1.driver)
 git config merge.cmux-export-v1.name "Mac-only generated export (trusted three-way merge, union of insertions)"
 git config merge.cmux-export-v1.driver "$INSERTIONS_DRIVER"
 echo "==> export merge driver installed (merge.cmux-export-v1.driver)."
+# The generated ci-infra-overlay `if` of each workflow (tests/test_ci_infra_overlay_steps.py --write): merged
+# with that line set aside, so a base change to it never stops a pull request (cmux#79390).
+git config merge.cmux-overlay-if-v1.name "Workflow (three-way, the generated ci-infra-overlay if set aside)"
+git config merge.cmux-overlay-if-v1.driver "$OVERLAY_IF_DRIVER"
+echo "==> workflow overlay-if merge driver installed (merge.cmux-overlay-if-v1.driver)."
 
 # Last, so a failure here never leaves the hooks half installed: remove every checks copy nobody holds. Only an
 # install removes copies, and installs run one at a time (the install lock), so each tree has one remover: not

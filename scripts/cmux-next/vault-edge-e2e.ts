@@ -198,6 +198,30 @@ class Failed extends Error {}
 // The vault's Freestyle switch is on (cmux-vault#47, CMUX-1201): it makes no new edge rules, so there is no grant to prove.
 class Skipped extends Failed {}
 
+type PlatformResponse = { status: number; json: any }
+
+function responseCode({ json }: PlatformResponse): string | undefined {
+  return [json?.code, json?.error?.code, json?.value?.error?.code]
+    .find((value) => typeof value === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value))
+}
+
+export async function ensureWorkspaceWithVmRetry(
+  request: (timeoutMs: number) => Promise<PlatformResponse>,
+  pause: (ms: number) => Promise<void>,
+): Promise<{ response: PlatformResponse; attempts: number }> {
+  let response = await request(180_000)
+  let attempts = 1
+  // The platform binds the workspace before reconciling its grants. A retry of that same workspace
+  // can find the VM once it is visible. Keep every other refusal and bound the extra time.
+  for (const delay of [5_000, 10_000]) {
+    if (response.status !== 503 || responseCode(response) !== "vault.vm_unresolved") break
+    await pause(delay)
+    attempts++
+    response = await request(30_000)
+  }
+  return { response, attempts }
+}
+
 export async function main(opts: Options): Promise<number> {
   const backend = BACKENDS[opts.backend]
   const secrets: string[] = []
@@ -249,10 +273,12 @@ export async function main(opts: Options): Promise<number> {
     const json = (await res.json().catch(() => ({}))) as any
     return { status: res.status, json }
   }
-  const codeOf = (r: { status: number; json: any }) => {
-    const c = [r.json?.code, r.json?.error?.code, r.json?.value?.error?.code].find((x) => typeof x === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(x))
+  const codeOf = (r: PlatformResponse) => {
+    const c = responseCode(r)
+    // The platform's message names why (vault.grant_refused: the vault's own reason, which never holds a value); without
+    // it run 47391992704 showed only the code. The note goes through redact and is capped at 200 chars.
     const m = [r.json?.message, r.json?.error?.message, r.json?.value?.error?.message].find((x) => typeof x === "string" && x.trim().length > 0)
-    const detail = m ? `: ${redact(m.replace(/\s+/g, " ").trim(), secrets).slice(0, 200)}` : ""
+    const detail = m && r.status >= 400 ? `: ${redact(m.replace(/\s+/g, " ").trim(), secrets).slice(0, 200)}` : ""
     return `HTTP ${r.status}${c ? ` ${c}` : ""}${detail}`
   }
   const stackHeaders = { "x-stack-project-id": DEV_STACK_PROJECT, "x-stack-publishable-client-key": DEV_STACK_CLIENT_KEY, "x-stack-access-type": "client" }
@@ -307,14 +333,19 @@ export async function main(opts: Options): Promise<number> {
   }
   const workspace = `vault-edge-e2e-${opts.runId}`
   let ensureAttempted = false
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
   const ensure = async (environment: string) => {
     ensureAttempted = true
-    const r = await platform("POST", `/v1/workspaces/${workspace}/machine`, { clientKey: workspace, environment }, 180_000)
-    if (typeof r.json?.machine?.id === "string" && r.json.machine.id) {
-      machine = r.json.machine.id
-      if (typeof r.json?.team === "string" && r.json.team) team = r.json.team
-      evidence.machine = machine
-    }
+    const { response: r, attempts } = await ensureWorkspaceWithVmRetry(async (timeoutMs) => {
+      const result = await platform("POST", `/v1/workspaces/${workspace}/machine`, { clientKey: workspace, environment }, timeoutMs)
+      if (typeof result.json?.machine?.id === "string" && result.json.machine.id) {
+        machine = result.json.machine.id
+        if (typeof result.json?.team === "string" && result.json.team) team = result.json.team
+        evidence.machine = machine
+      }
+      return result
+    }, sleep)
+    if (attempts > 1) say(`workspace ensure retried VM resolution (${attempts} attempts)`)
     if (r.status !== 200 || typeof r.json?.machine?.id !== "string") {
       const why = codeOf(r)
       if (/vault\.grant_refused/.test(why) && /switched off/.test(why)) throw new Skipped(`workspace ensure: ${why}`)
@@ -326,7 +357,6 @@ export async function main(opts: Options): Promise<number> {
     say(`ensure ${environment}: machine ${r.json.machine.id}, created ${r.json.created}`)
     return r.json
   }
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
   let failed = false
   let skipped = false

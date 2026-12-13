@@ -131,8 +131,9 @@ def manifest_reach(manifest: Path) -> list[Path]:
 
 def check_workflow(failures: list[str]) -> None:
     wf = WORKFLOW.read_text()
+    # The Linux package workflow uses ensure-swift on plain cmux-linux runners since the fleet migration in #77235.
     for needed in ("shell: bash", "scripts/ci/swift-linux-packages.txt", "bash scripts/ci/package-test-lane.sh suite \"$dir\" \"$targets\"",
-                   "public.ecr.aws/docker/library/swift:6.2-noble@sha256:", "'cmux-linux'"):
+                   "bash scripts/ci/ensure-swift.sh", "'cmux-linux'"):
         if needed not in wf:
             failures.append(f"{WORKFLOW.name} lacks {needed!r}: it must run every listed package through the lane on Linux")
     # The listed group's fleet client reads the display list from this checkout with git; in the root container

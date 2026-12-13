@@ -1,3 +1,5 @@
+import Foundation
+
 /// The harness and model picked last (Leo 2026-10-11), for every folder and for the folder each was
 /// picked in. The app keeps them because an agent page's own storage ends with the launch (its web
 /// view's store is not persistent): the page sends each pick (`newTab.remember`) and the New Tab
@@ -50,17 +52,51 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
     /// page's own copy ends with the launch, so a Cloud chat after a relaunch or an update started in
     /// the machine's default (Auto) instead of the person's last pick (Bypass permissions).
     public var newChatModes: [String: [String: String]]?
+    /// The GitHub repositories the person added as a project (Add project… → GitHub) or picked again, newest
+    /// first: the folder menu's recent list holds them (the page's addedRepos.ts, cmux#53226). The page's own copy
+    /// ends with the launch, so a repository added before a relaunch or an update was gone from the menu.
+    public var addedRepos: [AddedRepo]?
+
+    /// A GitHub repository added as a project: `owner/name`, whether it is private, and when it was last
+    /// added or picked (page milliseconds since 1970).
+    public nonisolated struct AddedRepo: Codable, Sendable, Equatable {
+        public var fullName: String
+        public var isPrivate: Bool
+        public var at: Double
+
+        public init(fullName: String, isPrivate: Bool, at: Double) {
+            self.fullName = fullName
+            self.isPrivate = isPrivate
+            self.at = at
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case fullName
+            case isPrivate = "private"
+            case at
+        }
+
+        /// `{fullName, private, at}` from the page; nil for anything else.
+        public init?(_ value: Any?) {
+            guard let object = value as? [String: Any],
+                  let fullName = object["fullName"] as? String, fullName.count <= 256,
+                  fullName.range(of: #"^[^/\s]+/[^/\s]+$"#, options: .regularExpression) != nil,
+                  let at = (object["at"] as? NSNumber)?.doubleValue, at.isFinite else { return nil }
+            self.init(fullName: fullName, isPrivate: object["private"] as? Bool == true, at: at)
+        }
+    }
 
     public init(global: Pick? = nil, folders: [FolderPick] = [], cloud: Pick? = nil, harnesses: [Pick] = [],
-                newChatModes: [String: [String: String]]? = nil) {
+                newChatModes: [String: [String: String]]? = nil, addedRepos: [AddedRepo]? = nil) {
         self.global = global
         self.folders = folders
         self.cloud = cloud
         self.harnesses = harnesses
         self.newChatModes = newChatModes
+        self.addedRepos = addedRepos
     }
 
-    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses, newChatModes }
+    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses, newChatModes, addedRepos }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,6 +105,26 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         cloud = try container.decodeIfPresent(Pick.self, forKey: .cloud)
         harnesses = try container.decodeIfPresent([Pick].self, forKey: .harnesses) ?? []
         newChatModes = try container.decodeIfPresent([String: [String: String]].self, forKey: .newChatModes)
+        addedRepos = try? container.decodeIfPresent([AddedRepo].self, forKey: .addedRepos)
+    }
+
+    /// The added repositories kept (the page keeps as many); the least recently used goes first.
+    public static let maxAddedRepos = 50
+
+    /// Records `repo` as the newest added repository (one per name, any case). False when nothing changed.
+    public mutating func record(_ repo: AddedRepo) -> Bool {
+        let key = repo.fullName.lowercased()
+        var repos = addedRepos ?? []
+        if let index = repos.firstIndex(where: { $0.fullName.lowercased() == key }) {
+            // An older add arriving late (another page's) never moves a newer one back.
+            guard repos[index].at < repo.at else { return false }
+            repos[index] = repo
+        } else {
+            repos.append(repo)
+        }
+        repos.sort { $0.at > $1.at }
+        addedRepos = Array(repos.prefix(Self.maxAddedRepos))
+        return true
     }
 
     /// The agents kept per mode bucket (the page keeps as many).
@@ -131,6 +187,8 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     public var folder: String?
     /// Integrate a harness was dismissed on the page, for every later page (`harnessHint: "dismissed"`).
     public var dismissesHarnessHint = false
+    /// Post-onboarding one-time inline agent setup was shown or dismissed (`postOnboardingAgents: "dismissed"`).
+    public var dismissesPostOnboardingAgents = false
     /// The person picked a project (or kept the page's) and sent a prompt there (`started`): later
     /// New Tab pages default to it (Leo 2026-10-21). Agents', CLI and socket chats never send it.
     public var started: String?
@@ -149,6 +207,9 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// A permission mode picked (or one the agent refused, `forget`) for a new chat (`newChatMode`):
     /// the mode the next new chat in its bucket starts in (``AgentPaneLastPicks/newChatModes``).
     public var newChatMode: NewChatMode?
+    /// A GitHub repository added as a project or picked again in the folder menu (`addedRepo`): kept for the
+    /// menu's recent list past the launch (``AgentPaneLastPicks/addedRepos``).
+    public var addedRepo: AgentPaneLastPicks.AddedRepo?
 
     public nonisolated struct NewChatMode: Sendable, Equatable {
         /// `cloud` (Cloud and Auto) or `local` (This Mac).

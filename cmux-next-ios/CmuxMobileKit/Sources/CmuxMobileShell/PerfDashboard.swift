@@ -101,7 +101,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
     <option value="30">30 s</option><option value="60" selected>60 s</option><option value="180">3 min</option>
     <option value="600">10 min</option><option value="0">Until stopped</option>
   </select>
-  <label>Scroll for me <select id="scroll"><option value="0">No</option><option value="1">Skim</option><option value="hard">Hard (flings, turns, crawls)</option></select></label>
+  <label>Scroll for me <select id="scroll"><option value="0">No</option><option value="1">Skim</option><option value="hard">Hard (flings, turns, crawls)</option><option value="knob">By the scroll indicator (drags, jumps)</option></select></label>
   <label><input type="checkbox" id="whole"> Every workspace at once (no pages)</label>
   <label>Tabs a workspace <select id="tabs"><option value="1">1</option><option value="4">4, in two panes</option></select></label>
   <button class="primary" id="start">Start</button>
@@ -117,6 +117,9 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <div class="tiles" id="tiles"></div>
 <div class="charts" id="charts"></div>
 
+<h2>Workspaces list loads <span class="sub" style="font-weight:400">each Mac's last list loads, from the launch (or the return to the front) to the moment "Updating…" goes: the link, the daemon channel, the setup with the first page, the rest of the pages, applying the rows, the order and pins read after; with the bytes on the wire and after inflate, and what the phone and Mac agreed on</span></h2>
+<div class="scroll" id="listloads"><div class="empty">No list load yet. Open Workspaces, or relaunch the app.</div></div>
+
 <h2>Bench runs</h2>
 <div class="scroll" id="runs"></div>
 
@@ -125,7 +128,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <div class="scroll" id="diskspeed"><div class="empty">Not run yet. It takes a few seconds and does not touch the list.</div></div>
 <div class="scroll" id="diskcache" style="margin-top:10px" hidden></div>
 
-<h2>What held the main thread <span class="sub" style="font-weight:400">every hold of 12 ms and over (a single late frame too) since the monitor started or the bench run began, added up by the app's innermost function on the stack; the most time first</span></h2>
+<h2>What held the main thread <span class="sub" style="font-weight:400">every hold of 12 ms and over (a single late frame too) since the monitor started or the bench run began, its time shared among the stacks taken through it (one every 4 ms) and added up by the app's innermost function on each; the most time first</span></h2>
 <div class="scroll" id="causes"></div>
 
 <h2>Events <span class="sub" style="font-weight:400">stalls over 25 ms, what the main thread was running when held over 25 ms (stack, innermost first), layout shifts, the list's pages (wall: the scroll reached the end of the rows held before the next page came; top: a status bar tap from another page), memory jumps and warnings, bench starts and stops; newest first</span></h2>
@@ -360,7 +363,7 @@ function drawCauses() {
   const causes = S.causes || [];
   if (!causes.length) { $("causes").innerHTML = `<div class="empty">Nothing has held it yet.</div>`; return; }
   const all = causes.reduce((sum, c) => sum + c.totalMs, 0);
-  $("causes").innerHTML = `<table><thead><tr><th>Cause</th><th class="n">Times</th><th class="n">Total</th><th class="n">Share</th><th class="n">Longest</th><th>Stack of its longest hold, innermost first</th></tr></thead><tbody>`
+  $("causes").innerHTML = `<table><thead><tr><th>Cause</th><th class="n">Times</th><th class="n">Total</th><th class="n">Share</th><th class="n">Longest</th><th>Stack of its longest part of a hold, innermost first</th></tr></thead><tbody>`
     + causes.map((c) => `<tr><td>${esc(c.cause)}</td><td class="n">${fmt(c.count)}</td><td class="n">${fmt(c.totalMs, 1)} ms</td><td class="n">${fmt(all ? 100 * c.totalMs / all : 0)}%</td>
       <td class="n">${fmt(c.maxMs, 1)} ms</td><td class="sub">${esc(c.stack)}</td></tr>`).join("") + "</tbody></table>";
 }
@@ -561,7 +564,30 @@ function simulate() {
   if (demoMode === "hover") { S.hover = S.samples[165]; draw(); }
 }
 
-if (demo) { simulate(); } else { poll(); setInterval(poll, 1000); }
+const PHASE_COLORS = { connect: "#7a5af8", channel: "#9e77ed", setup: "#2e90fa", pages: "#f79009", apply: "#12b76a", reads: "#ee46bc", updating: "#98a2b3" };
+const kb = (b) => b == null ? "–" : fmt(b / 1024, b < 10240 ? 1 : 0) + " KB";
+function drawListLoads(loads) {
+  if (!loads || !loads.length) return;
+  const rows = loads.slice(-12).reverse();
+  const longest = Math.max(1, ...rows.map((l) => (l.phasesEnd || 0)));
+  let html = `<table><thead><tr><th>When</th><th>Mac</th><th>Kind</th><th>Network / path</th><th class="n">Rows</th><th class="n">Pages</th><th class="n">Wire</th><th class="n">Text</th><th>Agreed</th><th class="n">Total</th><th>Phases</th></tr></thead><tbody>`;
+  for (const l of rows) {
+    const phases = l.phases || [];
+    const end = phases.length ? phases[phases.length - 1].endMs : 0;
+    const bars = phases.map((p) => `<span title="${esc(p.name)} ${fmt(p.endMs - p.startMs)} ms" style="display:inline-block;height:12px;width:${Math.max(1, (p.endMs - p.startMs) / Math.max(end, 1) * 260)}px;background:${PHASE_COLORS[p.name] || "#888"}"></span>`).join("");
+    const legend = phases.map((p) => `${esc(p.name)} ${fmt(p.endMs - p.startMs)}`).join(" · ");
+    const caps = (l.capabilities || []).map((c) => c.replace("list-workspaces-", "").replace("-v1", "")).join(", ") || "none";
+    html += `<tr><td>${new Date((l.startedAt + 978307200) * 1000).toLocaleTimeString("en-GB")}</td><td>${esc(String(l.macID).slice(0, 8))}</td><td>${esc(l.kind)} (${esc(l.attempt)})</td><td>${esc(l.network || "?")} / ${esc(l.path || "?")}</td><td class="n num">${fmt(l.rows)}</td><td class="n num">${fmt(l.pageCount)}</td><td class="n num">${kb(l.wireBytes)}</td><td class="n num">${kb(l.bytes)}</td><td>${esc(caps)}</td><td class="n num">${fmt(end)} ms</td><td><div>${bars}</div><div class="sub">${legend}; page waits ${fmt(l.pageWaitMs)} ms, transfer ${fmt(l.pageTransferMs)} ms${l.outcome !== "complete" ? "; " + esc(l.outcome) + (l.reason ? " (" + esc(l.reason) + ")" : "") : ""}</div></td></tr>`;
+  }
+  $("listloads").innerHTML = html + "</tbody></table>";
+}
+async function pollListLoads() {
+  try {
+    const r = await fetch("/api/listloads", { cache: "no-store" });
+    if (r.ok) drawListLoads(await r.json());
+  } catch (e) {}
+}
+if (demo) { simulate(); } else { poll(); setInterval(poll, 1000); pollListLoads(); setInterval(pollListLoads, 2000); }
 </script>
 </body>
 </html>

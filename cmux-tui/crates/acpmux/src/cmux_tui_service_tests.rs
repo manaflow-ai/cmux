@@ -193,10 +193,10 @@ fn no_configured_daemon_admits_nothing() {
 #[test]
 fn a_joined_machine_needs_control_consent() {
     let refused = admit(Some("127.0.0.1:7781"), &consent(true, "none"), 7781).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::machine_record::CONSENT_REQUIRED);
     // An unreadable consent status counts as required and not granted.
     let refused = admit(Some("127.0.0.1:7781"), &json!({}), 7781).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::machine_record::CONSENT_REQUIRED);
     let address = admit(Some("127.0.0.1:7781"), &consent(true, "granted"), 7781).unwrap();
     assert_eq!(address, "127.0.0.1:7781".parse().unwrap());
 }
@@ -231,7 +231,7 @@ fn ssh_is_reached_only_when_its_owner_turned_it_on() {
     assert!(admit_with(None, true, &consent(false, "none"), 22).is_ok());
     // A joined machine still needs control consent for ssh.
     let refused = admit_with(None, true, &consent(true, "none"), 22).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::machine_record::CONSENT_REQUIRED);
     assert!(admit_with(None, true, &consent(true, "granted"), 22).is_ok());
 }
 

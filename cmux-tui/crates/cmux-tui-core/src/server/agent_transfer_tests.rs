@@ -344,7 +344,7 @@ fn a_mac_receive_forwards_web_control_rooted_at_the_given_folder() {
 
 /// A Cloud machine that has run no chat has no acpmux up: a chat moved to it (Move to Cloud of a
 /// running turn) starts it once, as a first chat would, instead of the move stopping there with
-/// "this daemon has no acpmux or host to move chats with". Nothing else a move sends starts it.
+/// "this daemon has no acpmux or host to move chats with". A finish or write never starts it.
 #[test]
 fn a_receive_on_a_machine_whose_acpmux_is_down_starts_it_once() {
     use std::sync::atomic::AtomicUsize;
@@ -367,6 +367,33 @@ fn a_receive_on_a_machine_whose_acpmux_is_down_starts_it_once() {
     assert_eq!(starts.load(Ordering::SeqCst), 1);
     // Up now: the next receive connects without starting it again.
     ok_data(&receive(&mut client, &home.text("work/project")));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+/// A Mac whose acpmux is down (a side copy or fresh install that never started it) starts it once
+/// when the person moves a chat to Cloud: the source's info and begin open the move, as a receive
+/// does on the Cloud side, instead of refusing "this daemon has no acpmux or host".
+#[test]
+fn a_move_from_a_machine_whose_acpmux_is_down_starts_it_once() {
+    use std::sync::atomic::AtomicUsize;
+    let fake = FakeAcpmux::start("xsrcstart");
+    let home = Home::new("srcstart");
+    let mux = transfer_mux(&fake, "atx-srcstart", &home, false);
+    let surface = agent_tab(&mux, Some(SESSION));
+    let down = home.path.join("acpmux.sock");
+    mux.set_acpmux_socket(Some(down.clone()));
+    let starts = Arc::new(AtomicUsize::new(0));
+    let (counted, target) = (starts.clone(), fake.socket.clone());
+    mux.set_acpmux_starter(Some(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        std::os::unix::fs::symlink(&target, &down).map_err(|e| e.to_string())
+    })));
+    let mut client = Client::connect(&mux, "xsrcstart");
+    ok_data(&client.request(json!({"cmd":"agent-transfer-begin","surface":surface})));
+    skip_begin(&fake);
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    // Up now: the next begin connects without starting it again.
+    let _ = client.request(json!({"cmd":"agent-transfer-begin","surface":surface}));
     assert_eq!(starts.load(Ordering::SeqCst), 1);
 }
 

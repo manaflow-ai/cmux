@@ -174,7 +174,6 @@ final class RemoteTerminalService {
         let name = ref.map(machineName) ?? tab.displayTitle
         let daemon = ref.flatMap { services.machines.daemon(session: $0.sessionID) }
         view.onConnect = daemon.flatMap { connector(for: $0) }
-        if let cloud = daemon.flatMap({ services.machines.session($0.machineID) }), cloud.machine.status == .paused { services.agentTabs.cloudMachines.intent(cloud.machineID, signal: "terminal") }
         let state: RemoteTerminalPlaceholderView.State = switch daemon?.store.connectionState {
         case nil: .unknown
         case .connecting?, .connected?: .reconnecting
@@ -189,10 +188,6 @@ final class RemoteTerminalService {
         if let ssh = machines.sshSession(daemon.machineID) {
             let service = services.ssh
             return { service.reconnect(ssh) }
-        }
-        // A paused Cloud machine (idle auto-pause) resumes on Connect.
-        if let cloud = machines.session(daemon.machineID) {
-            return { cloud.machine.status == .paused ? cloud.attach(origin: .user) : cloud.connect(origin: .user) }
         }
         if let server = machines.server(daemon.machineID) { return { server.connect() } }
         return nil

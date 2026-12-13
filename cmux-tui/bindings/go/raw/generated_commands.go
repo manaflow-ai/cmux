@@ -17208,10 +17208,11 @@ type ListWorkspaceGroupsResult = JSONValue
 
 // ListWorkspacesRequest is the exact list-workspaces wire payload.
 type ListWorkspacesRequest struct {
-	After Presence[uint64]              `json:"-"`
-	Known Presence[ListWorkspacesKnown] `json:"-"`
-	Limit Presence[uint64]              `json:"-"`
-	Since Presence[ListWorkspacesSince] `json:"-"`
+	After    Presence[uint64]                 `json:"-"`
+	Known    Presence[ListWorkspacesKnown]    `json:"-"`
+	Limit    Presence[uint64]                 `json:"-"`
+	Since    Presence[ListWorkspacesSince]    `json:"-"`
+	Snapshot Presence[ListWorkspacesSnapshot] `json:"-"`
 }
 
 func (value ListWorkspacesRequest) MarshalJSON() ([]byte, error) {
@@ -17272,6 +17273,18 @@ func (value ListWorkspacesRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["since"] = encodedField
 	}
+	if value.Snapshot.IsAbsent() {
+		delete(object, "snapshot")
+	} else if value.Snapshot.IsNull() {
+		object["snapshot"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Snapshot.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListWorkspacesRequest.Snapshot: %w", err)
+		}
+		object["snapshot"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -17280,10 +17293,11 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ListWorkspacesRequest: expected object")
 	}
 	var fields struct {
-		After Presence[uint64]              `json:"after"`
-		Known Presence[ListWorkspacesKnown] `json:"known"`
-		Limit Presence[uint64]              `json:"limit"`
-		Since Presence[ListWorkspacesSince] `json:"since"`
+		After    Presence[uint64]                 `json:"after"`
+		Known    Presence[ListWorkspacesKnown]    `json:"known"`
+		Limit    Presence[uint64]                 `json:"limit"`
+		Since    Presence[ListWorkspacesSince]    `json:"since"`
+		Snapshot Presence[ListWorkspacesSnapshot] `json:"snapshot"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ListWorkspacesRequest: %w", err)
@@ -17294,6 +17308,7 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 	decoded.Known = fields.Known
 	decoded.Limit = fields.Limit
 	decoded.Since = fields.Since
+	decoded.Snapshot = fields.Snapshot
 	*value = ListWorkspacesRequest(decoded)
 	return nil
 }
@@ -19509,6 +19524,7 @@ type MoveTabToSplitRequest struct {
 	Edge      string                 `json:"edge"`
 	KeepFocus *bool                  `json:"keep_focus,omitempty"`
 	Pane      ID                     `json:"pane"`
+	PaneID    Presence[string]       `json:"-"`
 	Ratio     Presence[float32]      `json:"-"`
 	Respawn   Presence[SplitRespawn] `json:"-"`
 	// Atomic split sizing policy applied in the same layout commit (even or halve).
@@ -19526,6 +19542,18 @@ func (value MoveTabToSplitRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.PaneID.IsAbsent() {
+		delete(object, "pane_id")
+	} else if value.PaneID.IsNull() {
+		object["pane_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PaneID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabToSplitRequest.PaneID: %w", err)
+		}
+		object["pane_id"] = encodedField
 	}
 	if value.Ratio.IsAbsent() {
 		delete(object, "ratio")
@@ -19586,6 +19614,7 @@ func (value *MoveTabToSplitRequest) UnmarshalJSON(data []byte) error {
 		Edge        *string                     `json:"edge"`
 		KeepFocus   optionalNonNullJSON[bool]   `json:"keep_focus"`
 		Pane        *ID                         `json:"pane"`
+		PaneID      Presence[string]            `json:"pane_id"`
 		Ratio       Presence[float32]           `json:"ratio"`
 		Respawn     Presence[SplitRespawn]      `json:"respawn"`
 		Sizing      Presence[SplitSizingPolicy] `json:"sizing"`
@@ -19611,6 +19640,7 @@ func (value *MoveTabToSplitRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode MoveTabToSplitRequest: required field pane is missing or null")
 	}
 	decoded.Pane = *fields.Pane
+	decoded.PaneID = fields.PaneID
 	decoded.Ratio = fields.Ratio
 	decoded.Respawn = fields.Respawn
 	decoded.Sizing = fields.Sizing
@@ -19627,6 +19657,7 @@ type MoveTabToSplitResult = JSONValue
 
 type MoveTabToSplitOptions struct {
 	KeepFocus *bool                  `json:"keep_focus,omitempty"`
+	PaneID    Presence[string]       `json:"-"`
 	Ratio     Presence[float32]      `json:"-"`
 	Respawn   Presence[SplitRespawn] `json:"-"`
 	// Atomic split sizing policy applied in the same layout commit (even or halve).
@@ -19643,6 +19674,18 @@ func (value MoveTabToSplitOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.PaneID.IsAbsent() {
+		delete(object, "pane_id")
+	} else if value.PaneID.IsNull() {
+		object["pane_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PaneID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabToSplitOptions.PaneID: %w", err)
+		}
+		object["pane_id"] = encodedField
 	}
 	if value.Ratio.IsAbsent() {
 		delete(object, "ratio")
@@ -19701,6 +19744,7 @@ func (value *MoveTabToSplitOptions) UnmarshalJSON(data []byte) error {
 	}
 	var fields struct {
 		KeepFocus   optionalNonNullJSON[bool]   `json:"keep_focus"`
+		PaneID      Presence[string]            `json:"pane_id"`
 		Ratio       Presence[float32]           `json:"ratio"`
 		Respawn     Presence[SplitRespawn]      `json:"respawn"`
 		Sizing      Presence[SplitSizingPolicy] `json:"sizing"`
@@ -19717,6 +19761,7 @@ func (value *MoveTabToSplitOptions) UnmarshalJSON(data []byte) error {
 	if fields.KeepFocus.set {
 		decoded.KeepFocus = &fields.KeepFocus.value
 	}
+	decoded.PaneID = fields.PaneID
 	decoded.Ratio = fields.Ratio
 	decoded.Respawn = fields.Respawn
 	decoded.Sizing = fields.Sizing
@@ -33768,13 +33813,14 @@ type ShellStopResult = JSONValue
 
 // ShutdownDaemonRequest is the exact shutdown-daemon wire payload.
 type ShutdownDaemonRequest struct {
-	EndTerminals *bool          `json:"end_terminals,omitempty"`
-	Force        *bool          `json:"force,omitempty"`
-	Generation   string         `json:"generation"`
-	IfIdle       *bool          `json:"if_idle,omitempty"`
-	KeepLayout   *bool          `json:"keep_layout,omitempty"`
-	PID          uint32         `json:"pid"`
-	Restart      Presence[bool] `json:"-"`
+	EndTerminals   *bool            `json:"end_terminals,omitempty"`
+	Force          *bool            `json:"force,omitempty"`
+	Generation     string           `json:"generation"`
+	HandListenerTo Presence[string] `json:"-"`
+	IfIdle         *bool            `json:"if_idle,omitempty"`
+	KeepLayout     *bool            `json:"keep_layout,omitempty"`
+	PID            uint32           `json:"pid"`
+	Restart        Presence[bool]   `json:"-"`
 }
 
 func (value ShutdownDaemonRequest) MarshalJSON() ([]byte, error) {
@@ -33786,6 +33832,18 @@ func (value ShutdownDaemonRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.HandListenerTo.IsAbsent() {
+		delete(object, "hand_listener_to")
+	} else if value.HandListenerTo.IsNull() {
+		object["hand_listener_to"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.HandListenerTo.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ShutdownDaemonRequest.HandListenerTo: %w", err)
+		}
+		object["hand_listener_to"] = encodedField
 	}
 	if value.Restart.IsAbsent() {
 		delete(object, "restart")
@@ -33807,13 +33865,14 @@ func (value *ShutdownDaemonRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ShutdownDaemonRequest: expected object")
 	}
 	var fields struct {
-		EndTerminals optionalNonNullJSON[bool] `json:"end_terminals"`
-		Force        optionalNonNullJSON[bool] `json:"force"`
-		Generation   *string                   `json:"generation"`
-		IfIdle       optionalNonNullJSON[bool] `json:"if_idle"`
-		KeepLayout   optionalNonNullJSON[bool] `json:"keep_layout"`
-		PID          *uint32                   `json:"pid"`
-		Restart      Presence[bool]            `json:"restart"`
+		EndTerminals   optionalNonNullJSON[bool] `json:"end_terminals"`
+		Force          optionalNonNullJSON[bool] `json:"force"`
+		Generation     *string                   `json:"generation"`
+		HandListenerTo Presence[string]          `json:"hand_listener_to"`
+		IfIdle         optionalNonNullJSON[bool] `json:"if_idle"`
+		KeepLayout     optionalNonNullJSON[bool] `json:"keep_layout"`
+		PID            *uint32                   `json:"pid"`
+		Restart        Presence[bool]            `json:"restart"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ShutdownDaemonRequest: %w", err)
@@ -33836,6 +33895,7 @@ func (value *ShutdownDaemonRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ShutdownDaemonRequest: required field generation is missing or null")
 	}
 	decoded.Generation = *fields.Generation
+	decoded.HandListenerTo = fields.HandListenerTo
 	if fields.IfIdle.null {
 		return fmt.Errorf("decode ShutdownDaemonRequest: non-nullable field if_idle is null")
 	}
@@ -33858,11 +33918,12 @@ func (value *ShutdownDaemonRequest) UnmarshalJSON(data []byte) error {
 }
 
 type ShutdownDaemonOptions struct {
-	EndTerminals *bool          `json:"end_terminals,omitempty"`
-	Force        *bool          `json:"force,omitempty"`
-	IfIdle       *bool          `json:"if_idle,omitempty"`
-	KeepLayout   *bool          `json:"keep_layout,omitempty"`
-	Restart      Presence[bool] `json:"-"`
+	EndTerminals   *bool            `json:"end_terminals,omitempty"`
+	Force          *bool            `json:"force,omitempty"`
+	HandListenerTo Presence[string] `json:"-"`
+	IfIdle         *bool            `json:"if_idle,omitempty"`
+	KeepLayout     *bool            `json:"keep_layout,omitempty"`
+	Restart        Presence[bool]   `json:"-"`
 }
 
 func (value ShutdownDaemonOptions) MarshalJSON() ([]byte, error) {
@@ -33874,6 +33935,18 @@ func (value ShutdownDaemonOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.HandListenerTo.IsAbsent() {
+		delete(object, "hand_listener_to")
+	} else if value.HandListenerTo.IsNull() {
+		object["hand_listener_to"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.HandListenerTo.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ShutdownDaemonOptions.HandListenerTo: %w", err)
+		}
+		object["hand_listener_to"] = encodedField
 	}
 	if value.Restart.IsAbsent() {
 		delete(object, "restart")
@@ -33895,11 +33968,12 @@ func (value *ShutdownDaemonOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ShutdownDaemonOptions: expected object")
 	}
 	var fields struct {
-		EndTerminals optionalNonNullJSON[bool] `json:"end_terminals"`
-		Force        optionalNonNullJSON[bool] `json:"force"`
-		IfIdle       optionalNonNullJSON[bool] `json:"if_idle"`
-		KeepLayout   optionalNonNullJSON[bool] `json:"keep_layout"`
-		Restart      Presence[bool]            `json:"restart"`
+		EndTerminals   optionalNonNullJSON[bool] `json:"end_terminals"`
+		Force          optionalNonNullJSON[bool] `json:"force"`
+		HandListenerTo Presence[string]          `json:"hand_listener_to"`
+		IfIdle         optionalNonNullJSON[bool] `json:"if_idle"`
+		KeepLayout     optionalNonNullJSON[bool] `json:"keep_layout"`
+		Restart        Presence[bool]            `json:"restart"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ShutdownDaemonOptions: %w", err)
@@ -33918,6 +33992,7 @@ func (value *ShutdownDaemonOptions) UnmarshalJSON(data []byte) error {
 	if fields.Force.set {
 		decoded.Force = &fields.Force.value
 	}
+	decoded.HandListenerTo = fields.HandListenerTo
 	if fields.IfIdle.null {
 		return fmt.Errorf("decode ShutdownDaemonOptions: non-nullable field if_idle is null")
 	}

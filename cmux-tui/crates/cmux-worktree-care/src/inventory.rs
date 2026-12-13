@@ -209,10 +209,49 @@ fn linked_git_dir(folder: &Path) -> Option<PathBuf> {
     Some(if named.is_absolute() { named } else { folder.join(named) })
 }
 
+/// The common git folder of a checkout whose `.git` is a folder or a linked worktree's `.git`
+/// file, read from the files git itself reads (`.git`, a `gitdir:` line, the git folder's
+/// `commondir`): no process. `None` when the layout is anything else (a bare repository, a
+/// `.git` that is neither), which [`common_dir`] hands to git. A fork of the daemon takes every
+/// allocator lock in it, so one run of git per candidate folder of a scan stalled every thread
+/// that allocated meanwhile.
+pub(crate) fn common_dir_from_files(folder: &Path) -> Option<PathBuf> {
+    use std::io::Read as _;
+    let dot_git = folder.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    let git_dir = if meta.is_dir() {
+        dot_git
+    } else if meta.is_file() {
+        linked_git_dir(folder)?
+    } else {
+        return None;
+    };
+    let git_dir = std::fs::canonicalize(git_dir).ok()?;
+    // A linked worktree's git folder names the common one (relative to itself); the main one has
+    // no such file.
+    let mut text = String::new();
+    match std::fs::File::open(git_dir.join("commondir")) {
+        Ok(file) => {
+            file.take(4096).read_to_string(&mut text).ok()?;
+            let named = PathBuf::from(text.lines().next()?.trim());
+            let common = if named.is_absolute() { named } else { git_dir.join(named) };
+            std::fs::canonicalize(common).ok()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // The common folder holds the object store; anything else is not one to guess at.
+            git_dir.join("objects").is_dir().then_some(git_dir)
+        }
+        Err(_) => None,
+    }
+}
+
 /// The common git folder of the repository `folder` is in.
 pub(crate) fn common_dir(folder: &Path) -> Option<PathBuf> {
     if !folder.is_dir() {
         return None;
+    }
+    if let Some(common) = common_dir_from_files(folder) {
+        return Some(common);
     }
     let out =
         git::try_line(folder, &[], &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;

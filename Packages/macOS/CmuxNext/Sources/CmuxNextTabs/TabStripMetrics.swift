@@ -81,30 +81,17 @@ public struct TabStripMetrics: Equatable, Sendable {
     /// Every pill's corner radius (`Metrics.tabCornerRadius`): concentric with the card
     /// corner the strip sits in; the strip's + and a tab's hover card share it.
     public var cornerRadius: CGFloat
-    /// The x's hover and pressed plate's corner: Helium's 4 pt (``BrowserChromeTuning/HeliumClose``), unless the density's
-    /// `closeCorner` is tuned or set.
+    /// The x's hover and pressed plate's corner: the button's proportional continuous corner
+    /// (`Metrics.buttonCornerRadius(proportionalTo:)`, matching workspace row close buttons), unless tuned or set.
     public var closeCornerRadius: CGFloat
-    /// The side of the x's hover plate: Helium's 14 pt square on a tab under 32 pt, its 24 pt Spacious button from 32 pt
-    /// (``BrowserChromeTuning/HeliumClose/plateSide(row:)``), centered on the x; never wider than the x's square when a
-    /// tuned or set close size makes the square the larger.
+    /// The side of the x's hover plate: matches `closeButtonSize` (the workspace row control square).
     public var closePlateSide: CGFloat
 
-    /// The side of the x's ink box (``closeGlyphSize``): the stroke's round caps reach to it, so the path's ends sit
-    /// inside it (``closeGlyphPathInset``).
-    public var closeGlyphInk: CGFloat { closeGlyphSize }
-
-    /// The x's stroke: Helium's close_weight500_custom icon, 2.25 of its 24 unit grid on 13.42 of ink, the same share of
-    /// the ink at every density.
-    public var closeGlyphLineWidth: CGFloat { closeGlyphSize * 2.25 / 13.42 }
-
-    /// How far inside the ink box the x's two lines end, so their round caps meet the box's corners.
-    public var closeGlyphPathInset: CGFloat { closeGlyphLineWidth / 2 * 0.5.squareRoot() }
-
-    /// Where a click or hover counts as on the x drawn at `drawn` (its slot): at least Apple's 20 x 20 pt target around it
-    /// (Lawrence 2026-10-20), as the 16 pt square with 2 pt of slack was before the x took Helium's 14. Not the whole
-    /// plate, so a click beside the x still mutes or selects (the audio badge sits ``titleCloseSpacing`` before it).
+    /// Where a click or hover counts as on the x drawn at `drawn`: the button square itself when at least
+    /// Apple's 20 x 20 pt target (matching `SidebarIconButton`), expanded symmetrically to 20 x 20 pt on
+    /// smaller densities.
     public func closeHitRect(_ drawn: CGRect) -> CGRect {
-        drawn.insetBy(dx: -max(2, (20 - drawn.width) / 2), dy: -max(2, (20 - drawn.height) / 2))
+        drawn.insetBy(dx: -max(0, (20 - drawn.width) / 2), dy: -max(0, (20 - drawn.height) / 2))
     }
 
     public func nestedCornerRadius(_ rect: CGRect, in pill: CGRect) -> CGFloat {
@@ -120,7 +107,7 @@ public struct TabStripMetrics: Equatable, Sendable {
     /// Horizontal padding inside the pill.
     public var groupChipPadding: CGFloat
     public var groupChipHeight: CGFloat
-    /// Diameter of the chip of an unnamed, expanded group.
+    /// Side of the rounded square chip of an unnamed, expanded group.
     public var groupChipDotSize: CGFloat
     /// Longer names are faded out.
     public var groupChipMaxNameWidth: CGFloat
@@ -258,13 +245,20 @@ public struct TabStripMetrics: Equatable, Sendable {
         // `appearance.tabShape` rounded: a capsule, half the tab's height (block keeps the tab's corner).
         cornerRadius = DesignSettings.shared.tabShape.fillCornerRadius(Metrics.tabCornerRadius, height: Metrics.tabHeight,
                                                                        tabHeight: Metrics.tabHeight)
-        // Helium's plate around the x's square; a tuned or set square larger than it is its own plate.
-        closePlateSide = max(closeButtonSize, BrowserChromeTuning.HeliumClose.plateSide(row: tabHeight))
-        closeCornerRadius = BrowserChromeTuning.value(.closeCorner)
+        // Match the sidebar workspace row's close button: the button square is the hover plate, with its proportional corner.
+        closePlateSide = closeButtonSize
+        if BrowserChromeTuning.override(.closeCorner) != nil || Metrics.densityToken("tabCloseCornerRadius") != nil {
+            closeCornerRadius = BrowserChromeTuning.value(.closeCorner)
+        } else {
+            closeCornerRadius = Metrics.buttonCornerRadius(proportionalTo: closePlateSide)
+        }
         groupChipOuterInset = Metrics.space1
         groupChipPadding = TabTunables.groupChipPadding.value
         groupChipHeight = max(Metrics.space6, Metrics.tabHeight - 2 * Metrics.space2)
-        groupChipDotSize = Metrics.space5 - Metrics.space1
+        // Even integer side (~60% of tab height across all densities: 14 / 16 / 18 / 20 / 22 pt) so the
+        // unnamed group chip reads as a clean rounded square with exact integer margins above and below.
+        let squareSide = min(groupChipHeight, Metrics.space6 + Metrics.space1)
+        groupChipDotSize = max(Metrics.space5, (squareSide / 2).rounded() * 2)
         groupChipMaxNameWidth = (Metrics.tabMaxWidth / 2).rounded()
         groupChipCountSpacing = Metrics.space2
         groupUnderlineHeight = TabTunables.groupUnderlineHeight.value
@@ -279,6 +273,13 @@ public struct TabStripMetrics: Equatable, Sendable {
 
     /// Token-derived metrics for the current density.
     public static var standard: TabStripMetrics { TabStripMetrics() }
+
+    /// Corner radius of an unnamed expanded group chip (a rounded square, never a circle).
+    /// Follows Helium's 8-on-28 proportional square curve and respects smaller user corner radii.
+    public static func groupSquareCornerRadius(side: CGFloat) -> CGFloat {
+        let cap = ((side * 8 / 28) * 2).rounded() / 2
+        return min(Metrics.buttonCornerRadius(proportionalTo: side), cap)
+    }
 }
 
 extension TabStripMetrics {

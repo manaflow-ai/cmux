@@ -180,6 +180,9 @@ class _Reader:
         self.lines = _split_lines(text)
         self.index = 0
         self.name = name
+        # YAML anchors seen so far (`&name` on a value), so `*name` aliases and `<<: *name` merge keys read
+        # the block they point at: a caller whose `permissions:` is an alias still has its grant judged.
+        self.anchors: dict = {}
 
     # -- cursor helpers -------------------------------------------------------------
 
@@ -225,7 +228,12 @@ class _Reader:
             if split is None:
                 continue
             key, rest = split
-            mapping[key] = self._parse_value(rest, indent)
+            value = self._parse_value(rest, indent)
+            if key == "<<" and isinstance(value, dict):
+                for merged_key, merged_value in value.items():
+                    mapping.setdefault(merged_key, merged_value)
+                continue
+            mapping[key] = value
 
     def parse_sequence(self, indent: int) -> list[str]:
         """Opaque sequence: returns the first line of every item, nothing nested."""
@@ -247,6 +255,16 @@ class _Reader:
 
     def _parse_value(self, rest: str, indent: int) -> Union[None, str, dict, list, BlockScalar]:
         value = _strip_inline_comment(rest)
+        anchor = re.match(r"&([^\s\[\]{},]+)\s*", value)
+        if anchor:
+            parsed = self._parse_value(value[anchor.end():], indent)
+            self.anchors[anchor.group(1)] = parsed
+            return parsed
+        alias = re.fullmatch(r"\*([^\s\[\]{},]+)", value)
+        if alias and alias.group(1) in self.anchors:
+            # An anchor this reader never kept (inside an opaque sequence) stays the alias text: a permissions
+            # block written that way still fails normalize_permissions as unsupported, never as a guess.
+            return self.anchors[alias.group(1)]
         if value == "":
             nxt = self._skip_insignificant()
             if nxt is not None and nxt.indent > indent:

@@ -216,7 +216,11 @@ class GalleryHealthBaseReds(unittest.TestCase):
         job = workflow["jobs"]["base-gallery"]
         self.assertIn("github.event_name == 'pull_request'", job["if"])
         self.assertIn("head.repo.full_name == github.repository", job["if"])
-        self.assertNotIn("needs", job, "it runs beside the shards, not before them")
+        # It runs beside the shards, not before them: it waits only for the ci-infra overlay job (#79672), which
+        # the shards' plan waits for too, so it never delays a shard.
+        self.assertIn(job.get("needs"), (None, "ci-infra-overlay", ["ci-infra-overlay"]),
+                      "it runs beside the shards, not before them")
+        self.assertIn(workflow["jobs"]["plan"].get("needs"), ("ci-infra-overlay", ["ci-infra-overlay"]))
         self.assertEqual(workflow["jobs"]["health"]["needs"], "plan", "the shards wait only for their plan")
         runs_on = "\n".join(workflow_jobs.runs_on_cells(job) or ["<unresolved matrix>"])
         self.assertTrue(runs_on.endswith("'cmux-linux' }}"), runs_on)
@@ -658,11 +662,11 @@ class GalleryHealthPathRouting(unittest.TestCase):
         # A string catalog gen-strings.mjs compiles and an asset no import traces reach no entry, but they
         # change what pages show, so they render every entry; a placed asset renders only its entries.
         paths = routed_paths()
-        placed = "webviews/src/agent-session/acpmux/mascots/ChiefMascotFox.png"
+        placed = "webviews/src/agent-session/acpmux/art/Placed.png"
         touched = {"all": False, "entries": ["a"], "reasons": {"a": [placed]}}
         for path in ("webviews/src/agent-session/acpmux/Localizable.xcstrings",
                      "webviews/src/pages/import-history/Localizable.xcstrings",
-                     "webviews/src/agent-session/acpmux/mascots/ChiefMascotOwl.png"):
+                     "webviews/src/agent-session/acpmux/art/Untraced.png"):
             self.assertEqual(unplaced_tool.unplaced(paths, [path], touched), [path])
         self.assertEqual(unplaced_tool.unplaced(paths, [placed], touched), [])
 

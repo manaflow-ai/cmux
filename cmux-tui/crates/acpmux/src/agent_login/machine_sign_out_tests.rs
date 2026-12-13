@@ -197,3 +197,40 @@ async fn opencode_takes_its_key_entries_off_and_keeps_other_providers() {
     assert!(again.removed.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Settings > Models names a Google sign-in by its account: Antigravity's token names it
+/// (`id_token_email`), Gemini CLI's `google_accounts.json` too. No email, no name.
+#[test]
+fn google_sign_ins_name_their_account() {
+    let root = dir("google-email");
+    let home = root.join("home");
+    let store = root.join("acp-home");
+    std::fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
+    std::fs::create_dir_all(&store).unwrap();
+    let mut agy = cli("agy", "GEMINI_HOME", &store);
+    agy.env.insert("HOME".into(), home.display().to_string());
+    assert_eq!(agy.stored_sign_in_email(Agent::Antigravity), None);
+    std::fs::write(
+        home.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+        r#"{"token":{"access_token":"x"},"auth_method":"oauth","id_token_email":" ada@example.com "}"#,
+    )
+    .unwrap();
+    assert_eq!(agy.stored_sign_in_email(Agent::Antigravity).as_deref(), Some("ada@example.com"));
+
+    let gemini_home = root.join("gemini-home");
+    std::fs::create_dir_all(gemini_home.join(".gemini")).unwrap();
+    let gemini = cli("gemini", "GEMINI_CLI_HOME", &gemini_home);
+    std::fs::write(
+        gemini_home.join(".gemini/google_accounts.json"),
+        r#"{"active":"not-an-email","old":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(gemini.stored_sign_in_email(Agent::Gemini), None);
+    std::fs::write(
+        gemini_home.join(".gemini/google_accounts.json"),
+        r#"{"active":"bo@example.com","old":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(gemini.stored_sign_in_email(Agent::Gemini).as_deref(), Some("bo@example.com"));
+    assert_eq!(gemini.stored_sign_in_email(Agent::Codex), None);
+}

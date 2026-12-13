@@ -214,6 +214,23 @@ fn a_switch_never_swallows_the_global_output_flag() {
     assert_eq!(command, strings(&["move", "a", "--cwd", "/srv/w", "--to", "here"]));
 }
 
+/// `--force` is kept for the Cloud v2 bridge (bring back over a changed folder) and is
+/// acpmux's `--interrupt`, once, on a move to another machine.
+#[test]
+fn force_is_kept_and_reaches_acpmux_as_interrupt() {
+    let forced = request(&["move", "chat", "--force", "--to", "gcp-3"]).unwrap();
+    assert_eq!(forced.options, strings(&["--force"]));
+    assert_eq!(
+        acpmux_words(forced),
+        strings(&["session", "move", "chat", "--machine", "gcp-3", "--interrupt", "--json"])
+    );
+    let both = request(&["move", "chat", "--force", "--interrupt", "--to", "gcp-3"]).unwrap();
+    assert_eq!(
+        acpmux_words(both),
+        strings(&["session", "move", "chat", "--machine", "gcp-3", "--interrupt", "--json"])
+    );
+}
+
 #[test]
 fn via_is_read_and_never_reaches_acpmux() {
     let request =
@@ -223,10 +240,27 @@ fn via_is_read_and_never_reaches_acpmux() {
         acpmux_words(request),
         strings(&["session", "move", "chat", "--machine", "gcp-3", "--dry-run", "--json"])
     );
-    let inline = request_of_via(&["move", "chat", "--via=app", "--to", "cloud"]);
-    assert_eq!(handoff::via_of(&inline).unwrap(), handoff::Via::App);
 }
 
-fn request_of_via(words: &[&str]) -> Vec<String> {
-    request(words).unwrap().options
+/// Leo, 2026-12-08: `cmux chat move SESSION --on cloud --wait` answered "moving to cloud" in
+/// 1.5 s. `chat move` is now this verb, whose app move answers once the chat has landed.
+#[test]
+fn chat_move_is_this_move_and_waits_for_it_to_land() {
+    assert_eq!(verb_of(&strings(&["chat", "move", "s-1"])).map(|(verb, _)| verb), Some(Verb::Move));
+    assert_eq!(verb_of(&strings(&["chat", "send", "s-1"])), None);
+    let read = |words: &[&str], own: Option<&str>| {
+        let words = chat_move_words(&strings(words), own.map(str::to_owned));
+        let global = super::super::parse_globals(&strings(&["move"])).expect("globals").0;
+        parse_request(Verb::Move, &global, &words).map_err(|error| error.0)
+    };
+    let cloud = read(&["s-1", "--on", "cloud", "--wait", "--reason", "Mac sleeps"], None).unwrap();
+    assert_eq!(cloud.sessions, strings(&["s-1"]));
+    assert_eq!(cloud.machine, "cloud");
+    // --wait is no --after-turn here: the app's move refuses that, and always waits anyway.
+    assert!(cloud.options.is_empty(), "{:?}", cloud.options);
+    let local = read(&["--on=local", "s-1", "--reason=back"], None).unwrap();
+    assert_eq!((local.sessions, local.machine.as_str()), (strings(&["s-1"]), "local"));
+    let own = read(&["--on", "cloud", "--wait"], Some("01a2-own")).unwrap();
+    assert_eq!(own.sessions, strings(&["01a2-own"]));
+    assert!(read(&["--on", "cloud"], None).is_err(), "no SESSION and no own chat");
 }

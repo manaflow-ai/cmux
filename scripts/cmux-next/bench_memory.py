@@ -621,8 +621,9 @@ def exe_path(pid: int) -> str | None:
 def bundle_processes(table, bundle: str, exe_of=exe_path) -> dict[int, tuple[str, str]]:
     """{pid: (kind, command)} for every process of the bundle in `table` ((pid, ppid, command) rows):
     a command that starts with the bundle path; else an executable inside the bundle (a bare argv[0]),
-    named by that path; else a bare-named cmux-tui or holder process whose `--owner ...@<pid>` or
-    parent is one of these (repeated, so a host of the holder counts too)."""
+    named by that path; else a bare-named cmux-tui or holder process whose `--owner ...@<pid>` (a
+    host's; a holder's mark has no pid) or parent is one of these (repeated, so a host of the holder
+    counts too)."""
     found: dict[int, tuple[str, str]] = {}
     bare = []
     for pid, ppid, cmd in table:

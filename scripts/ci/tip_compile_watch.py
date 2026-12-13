@@ -44,12 +44,22 @@ MARKER = "<!-- tip-compile-watch:{sha} -->"
 PR_IN_SUBJECT = re.compile(r"\(#(\d+)\)\s*$")
 
 GREEN, RED, NO_VERDICT = "green", "red", "no-verdict"
+# rustc's E0463 (can't find crate for `x`) and E0460 (found possibly newer version of crate `x`) are a target
+# directory whose artifacts do not match: one the seed restore left half-written when its step was killed at its
+# bound, or mixed builds. Never a source error a merge made: a crate the code names but does not depend on is E0432 or
+# E0433. 2026-12-06/07: 6 of the 7 feat-cmux-next tip compile reds were these (runs 47713183681, 47754395166,
+# 47787930244, 47801629777, 47832965190, 47854416097, each after "Seed the target from the base's clippy build has
+# timed out after 8 minutes"), and each was bisected in that same target to an innocent merge.
+STALE_TARGET = re.compile(r"^error\[E046[03]\]: ", re.M)
 
 
 def classify(rc: int, text: str) -> str:
-    """green on exit 0; red only when rustc itself reported an error; anything else is no verdict."""
+    """green on exit 0; red only when rustc itself reported an error in a target whose artifacts match; anything
+    else (a killed compiler, a stale or half-written target) is no verdict."""
     if rc == 0:
         return GREEN
+    if STALE_TARGET.search(text):
+        return NO_VERDICT
     return RED if RED_MARK.search(text) else NO_VERDICT
 
 

@@ -14,14 +14,38 @@
 //   perf.dashboard.port   optional (default 17350 over http, 443 over https)
 // One launch, nothing stored: the launch environment's CMUX_MOBILE_PERF_DASHBOARD=HOST[:PORT].
 // A host ending in `.ts.net` is reached over https (`tailscale serve`); any other over plain http, which
-// the app's `NSAllowsLocalNetworking` allows for IP addresses, `.local` and unqualified names.
-// The collector is `scripts/perf-dashboard.py`. Only numbers, the names above and the build's label
-// leave the phone.
+// the app's `NSAllowsLocalNetworking` allows for private IP addresses, `.local` and unqualified names.
+// A tailnet address (100.64.0.0/10) is none of those: App Transport Security refuses URLSession's
+// plain http to it (NSURLErrorDomain -1022, both of Aziz's iPhones, 2026-12-06), so the post to one
+// goes over a plain TCP connection (`PerfDashboardPlainPost`), which that policy does not cover.
+// Both go through the egress gate (docs/privacy.md, "Egress gate"). The gate already passes IP literals,
+// `.local`, `.ts.net` and unqualified names; a collector at a public DNS name passes because the person named it
+// (`CmuxEgress.allowNamed`, which lets that host through for the rest of the process, as for any setting).
+// The collector is `scripts/perf-dashboard.py`. Only numbers, the names above, the build's label, one of
+// a few fixed words for the list on screen (`PerfScreenProbe`) and, for each time the main thread was
+// held, the names of the functions it was running (`PerfStallSampler`: the app's and the system's code
+// symbols, or a system library's name and a place in it, never an argument or a value) leave the phone.
+//
+// Each sample also carries, beside `frames`:
+//   "ledger"  what the main thread did between frames (`PerfFrameLedger.summary`): its CPU time a
+//             frame, and the frames late by its doing. `frames.hitchMsPerS` counts a link called at
+//             30 Hz on a still screen as late; `ledger.lateMs` does not.
+//   "holds"   every hold of the main thread of 12 ms or more in the second, added up
+//   "causes"  the same time by the app's innermost function on the stack, "roots" by its outermost
+//   "stalls"  the second's longest holds of `PerfDashboardCore.stallBar` or more, each with its stacks
+//   "screen"  chat | workspaces | chief | other
+// The stall sampler signals the main thread while it is held. To send samples without it (to measure
+// its cost, or should it ever disturb the app): the switch `perf.dashboard.stalls` at `off`
+// (`cmux-dev://switch?name=perf.dashboard.stalls&value=off`; any other value, or none, is on), or for
+// one launch CMUX_MOBILE_PERF_DASHBOARD_STALLS=0. CMUX_MOBILE_PERF_INDUCE holds the main thread on
+// request (`PerfInduce`).
 #if os(iOS) && DEBUG
+import CmuxEgress
 import CmuxMobileDesign
 import CmuxMobileModel
 import Darwin
 import Foundation
+import Network
 import os
 import UIKit
 
@@ -44,6 +68,20 @@ public final class PerfDashboardSampler {
     private var defaultsObserver: NSObjectProtocol?
     private var mainThreadPort: thread_act_t?
     private var deviceReadAt: CFTimeInterval = 0
+    private var meter: PerfFrameMeter?
+    private let screen = PerfScreenProbe()
+    private var screenNow = PerfScreenProbe.other
+    private var holdToken: Int?
+    /// `CMUX_MOBILE_PERF_DASHBOARD_STALLS=0` in the launch environment, or the switch
+    /// `perf.dashboard.stalls` at `off`: samples go out without the stall sampler.
+    static let stallsVariable = "CMUX_MOBILE_PERF_DASHBOARD_STALLS"
+    static let stallsSwitch = "perf.dashboard.stalls"
+    private var stallsOn = true
+
+    static func stallsWanted(in defaults: UserDefaults = .standard,
+                             environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment[stallsVariable] != "0" && defaults.string(forKey: DevSwitches.key(stallsSwitch)) != "off"
+    }
 
     private init() {}
 
@@ -94,9 +132,11 @@ public final class PerfDashboardSampler {
 
     private func reconfigure() {
         let wanted = Self.ingestURL()
-        guard wanted != endpoint else { return }
+        let stalls = Self.stallsWanted()
+        guard wanted != endpoint || (wanted != nil && stalls != stallsOn) else { return }
         stop()
         endpoint = wanted
+        stallsOn = stalls
         if let wanted { start(wanted) }
     }
 
@@ -114,10 +154,21 @@ public final class PerfDashboardSampler {
         self.core = core
         deviceReadAt = 0
 
+        let meter = PerfFrameMeter()
+        meter.start()
+        self.meter = meter
         frameToken = FrameClock.shared.subscribe { [weak self] tick in
-            core.frame(timestamp: tick.timestamp, nominal: tick.nominal)
+            core.frame(timestamp: tick.timestamp, nominal: tick.nominal, reading: meter.tick())
             self?.readDeviceState(at: tick.timestamp, into: core)
         }
+        // What the main thread was running each time it was held (`PerfStallSampler`), beside the
+        // monitor's own reading of the same holds when Settings > Developer > Performance is on.
+        if stallsOn {
+            holdToken = PerfStallSampler.shared.listen { [weak self] hold in
+                core.hold(hold, tracking: RunLoop.current.currentMode == .tracking, screen: self?.screenNow ?? PerfScreenProbe.other)
+            }
+        }
+        PerfInduce.scheduleIfRequested { core.event("perf.induce", $0) }
 
         let center = NotificationCenter.default
         observers = [
@@ -168,6 +219,10 @@ public final class PerfDashboardSampler {
         timer = nil
         if let frameToken { FrameClock.shared.unsubscribe(frameToken) }
         frameToken = nil
+        if let holdToken { PerfStallSampler.shared.unlisten(holdToken) }
+        holdToken = nil
+        meter?.stop()
+        meter = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         core?.shutdown()
@@ -175,7 +230,7 @@ public final class PerfDashboardSampler {
         log.notice("perf dashboard: stopped")
     }
 
-    /// Battery and foreground state, read on the main thread about once a second.
+    /// Battery and foreground state and the list on screen, read on the main thread about once a second.
     private func readDeviceState(at timestamp: CFTimeInterval, into core: PerfDashboardCore) {
         guard timestamp - deviceReadAt >= 1 else { return }
         deviceReadAt = timestamp
@@ -183,6 +238,10 @@ public final class PerfDashboardSampler {
         let charging = device.batteryState == .charging || device.batteryState == .full
         core.device(battery: Double(device.batteryLevel), charging: charging,
                     active: UIApplication.shared.applicationState == .active)
+        if let meter {
+            screenNow = meter.counted { screen.read() }
+            core.screen(screenNow, meterMs: meter.takeSelfMs())
+        }
     }
 
     /// What the dashboard labels the session with: hardware model, iOS and the build. No device name.
@@ -207,6 +266,68 @@ public final class PerfDashboardSampler {
     }
 }
 
+/// A failed post's reason as the log says it: "NSURLErrorDomain -1022".
+struct PerfDashboardPostError: Error, CustomStringConvertible {
+    var domain: String
+    var code: Int
+    var description: String { "\(domain) \(code)" }
+}
+
+/// One `POST` over a plain TCP connection, for a collector at a tailnet address: URLSession's plain
+/// http to 100.64.0.0/10 is refused by App Transport Security, which Network.framework is not under.
+enum PerfDashboardPlainPost {
+    /// The egress gate's name for this client.
+    static let site = "CmuxMobileShell.PerfDashboardPlainPost"
+
+    /// An IPv4 literal in 100.64.0.0/10 (Tailscale's range).
+    static func isTailnetAddress(_ host: String) -> Bool {
+        let fields = host.split(separator: ".", omittingEmptySubsequences: false)
+        let parts = fields.compactMap { UInt8($0) }
+        return fields.count == 4 && parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
+    }
+
+    /// Sends `body` to `url` and calls `done` once, on `queue`, with the answer's status (nil: none
+    /// came in 5 s) and the connection's error.
+    static func send(_ body: Data, to url: URL, on queue: DispatchQueue, done: @escaping @Sendable (Int?, (any Error)?) -> Void) {
+        guard let host = url.host, let port = NWEndpoint.Port(rawValue: UInt16(clamping: url.port ?? 80)) else {
+            queue.async { done(nil, nil) }
+            return
+        }
+        let connection = CmuxEgress.connection(host: NWEndpoint.Host(host), port: port, using: .tcp, site: site)
+        let called = OSAllocatedUnfairLock(initialState: false)
+        let finish: @Sendable (Int?, (any Error)?) -> Void = { status, error in
+            let first = called.withLock { was -> Bool in
+                defer { was = true }
+                return !was
+            }
+            guard first else { return }
+            connection.cancel()
+            done(status, error)
+        }
+        let path = url.path.isEmpty ? "/" : url.path
+        let head = "POST \(path) HTTP/1.1\r\nHost: \(host):\(port.rawValue)\r\nContent-Type: application/json\r\n"
+            + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .failed(let error), .waiting(let error): finish(nil, error)
+            case .cancelled: finish(nil, nil)
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { error in
+            if let error { finish(nil, error) }
+        })
+        // The status line, "HTTP/1.1 200 OK".
+        connection.receive(minimumIncompleteLength: 12, maximumLength: 4096) { data, _, _, error in
+            let line = data.map { String(decoding: $0.prefix(16), as: UTF8.self) } ?? ""
+            let fields = line.split(separator: " ")
+            finish(line.hasPrefix("HTTP/") && fields.count > 1 ? Int(fields[1]) : nil, error)
+        }
+        queue.asyncAfter(deadline: .now() + 5) { finish(nil, PerfDashboardPostError(domain: "timeout", code: 5)) }
+    }
+}
+
 /// The sampler's shared state and its once-a-second work. Every thread reaches the state through one
 /// lock; `sample()` and the upload run on `queue`, never on the main thread.
 final class PerfDashboardCore: Sendable {
@@ -219,6 +340,13 @@ final class PerfDashboardCore: Sendable {
     struct State: Sendable {
         // Written by the main thread's display link.
         var intervals: [Double] = []
+        /// The frames that came with a reading of the main thread (`PerfFrameMeter`).
+        var ledger: [PerfFrameLedger.Frame] = []
+        var screen = ""
+        var meterMs: Double = 0
+        /// The second's holds of the main thread: all of them added up, and the longest kept whole.
+        var holds = HoldSums()
+        var stalls: [Stall] = []
         var lastFrame: CFTimeInterval?
         var expected: Double = 1.0 / 60
         var battery: Double = -1
@@ -240,8 +368,56 @@ final class PerfDashboardCore: Sendable {
         var stopped = false
     }
 
+    /// One hold kept whole for the collector: when it ended, how long, how much of it the thread
+    /// ran, the stacks taken, where the app was, and its causes and roots with their stacks.
+    struct Stall: Sendable {
+        var hold: PerfStallSampler.Hold
+        var tracking: Bool
+        var screen: String
+    }
+
+    /// A second's holds added up.
+    struct HoldSums: Sendable {
+        var count = 0
+        var ms: Double = 0
+        var cpuMs: Double = 0
+        var maxMs: Double = 0
+        var over25 = 0
+        var over50 = 0
+        var over100 = 0
+        var over250 = 0
+        var noStack = 0
+        /// Holds left out of everything above: the sampler's own thread did not run for `watcherGap`
+        /// or longer in them, so the app was suspended (or the system ran neither thread).
+        var notRun = 0
+        /// By cause: its time, how much of that the thread ran (the hold's own share, by time), and the holds.
+        var causes: [String: (ms: Double, cpu: Double, count: Int)] = [:]
+        var roots: [String: Double] = [:]
+    }
+
+    /// A hold this long goes to the collector whole, with its stacks: a frame and a half at 60 Hz.
+    static let stallBar: Double = 25
+    /// The sampler's own thread wakes every few milliseconds while the main thread is held. A hold
+    /// in which it did not run for this long (ms) is not the main thread's work: the app was in
+    /// the background, suspended, or the system gave the process no core. It is counted, not kept.
+    static let watcherGap: Double = 150
+    /// Holds kept whole from one second (the longest), the causes of one (the largest), and the
+    /// length of one stack as text (its innermost frames, then the app's own up to the one that
+    /// began the work): a second's stalls stay near 20 KB at the most.
+    static let stallsKept = 4
+    static let partsKept = 2
+    static let stackLength = 2400
+    static let causesKept = 8
+    static let rootsKept = 4
+    static let causeNames = 48
+
     /// One window's worth of what the other threads wrote.
     private struct Window: Sendable {
+        var ledger: [PerfFrameLedger.Frame]
+        var screen: String
+        var meterMs: Double
+        var holds: HoldSums
+        var stalls: [Stall]
         var intervals: [Double]
         var expected: Double
         var battery: Double
@@ -259,17 +435,27 @@ final class PerfDashboardCore: Sendable {
     static let maxEvents = 32
     static let maxPending = 300
     static let maxBatch = 60
+    /// A post's samples add up to this many bytes at the most (after the first): seconds full of
+    /// stalls, queued while the collector was away, still fit the collector's limit for one body.
+    static let maxBatchBytes = 512 * 1024
 
+    /// The egress gate's name for this client.
+    static let site = "CmuxMobileShell.PerfDashboardCore"
     let queue = DispatchQueue(label: "dev.cmux.mobile.perf-dashboard", qos: .utility)
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "perf-dashboard")
     private let endpoint: URL
     private let mainThread: thread_act_t
     private let deviceJSON: Data
     private let session: URLSession
+    /// Posts go over a plain TCP connection, not URLSession (a tailnet address; a test can ask for it).
+    private let plainSocket: Bool
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(endpoint: URL, mainThread: thread_act_t, device: [String: String]) {
+    init(endpoint: URL, mainThread: thread_act_t, device: [String: String], plainSocket: Bool? = nil) {
         self.endpoint = endpoint
+        // The person named the collector (a switch or the launch environment): a public DNS name passes the gate.
+        CmuxEgress.allowNamed(endpoint)
+        self.plainSocket = plainSocket ?? PerfDashboardPlainPost.isTailnetAddress(endpoint.host ?? "")
         self.mainThread = mainThread
         deviceJSON = (try? JSONSerialization.data(withJSONObject: device)) ?? Data("{}".utf8)
         let configuration = URLSessionConfiguration.ephemeral
@@ -279,13 +465,14 @@ final class PerfDashboardCore: Sendable {
         configuration.httpMaximumConnectionsPerHost = 1
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration)
+        session = CmuxEgress.session(site: Self.site, configuration: configuration)
     }
 
-    /// Ends the session on the queue, behind any sample that is running. Called from the main thread
-    /// it could end the session between a sample's start and its post: a task made on an ended session
-    /// raises an Objective-C exception, which ends the app (turning the switch off, or changing the
-    /// host, about one second in a thousand).
+    /// Ends the session on the queue, behind any sample that is running, so no post starts on an
+    /// ended session (the switch off, or the host changed, while a tick is between its start and its
+    /// post). URLSession has raised "Task created in a session that has been invalidated" for that;
+    /// on the iOS 27.2 simulator it does not (the task just fails, 2026-12-06), so this is a guard,
+    /// not the fix of a crash that was reproduced.
     func shutdown() {
         queue.async { [self] in
             state.withLock { $0.stopped = true }
@@ -305,13 +492,62 @@ final class PerfDashboardCore: Sendable {
         return nil
     }
 
-    func frame(timestamp: CFTimeInterval, nominal: CFTimeInterval) {
+    func frame(timestamp: CFTimeInterval, nominal: CFTimeInterval, reading: PerfFrameMeter.Reading? = nil) {
         state.withLock { state in
             if nominal > 0.001 { state.expected = nominal }
             if let last = state.lastFrame, timestamp > last, state.intervals.count < 1024 {
                 state.intervals.append(timestamp - last)
+                // The first tick after a pause has no frame before it: its reading spans the pause.
+                if let reading {
+                    state.ledger.append(PerfFrameLedger.Frame(interval: timestamp - last, nominal: nominal, cpuMs: reading.cpuMs,
+                                                              busyMs: reading.busyMs, tracking: reading.tracking))
+                }
             }
             state.lastFrame = timestamp
+        }
+    }
+
+    /// The list on screen (`PerfScreenProbe`), and what the meter's own reads cost the main thread (ms).
+    func screen(_ label: String, meterMs: Double) {
+        state.withLock { state in
+            state.screen = label
+            state.meterMs += meterMs
+        }
+    }
+
+    /// One hold of the main thread (`PerfStallSampler`): added to the second's sums, and kept whole
+    /// when it is among the second's longest of `stallBar` or more.
+    func hold(_ hold: PerfStallSampler.Hold, tracking: Bool, screen: String) {
+        state.withLock { state in
+            guard hold.gapMs < Self.watcherGap else {
+                state.holds.notRun += 1
+                return
+            }
+            state.holds.count += 1
+            state.holds.ms += hold.ms
+            state.holds.cpuMs += hold.cpuMs
+            state.holds.maxMs = max(state.holds.maxMs, hold.ms)
+            if hold.ms >= 25 { state.holds.over25 += 1 }
+            if hold.ms >= 50 { state.holds.over50 += 1 }
+            if hold.ms >= 100 { state.holds.over100 += 1 }
+            if hold.ms >= 250 { state.holds.over250 += 1 }
+            if hold.stacks == 0 { state.holds.noStack += 1 }
+            let ran = hold.ms > 0 ? min(1, hold.cpuMs / hold.ms) : 0
+            for part in hold.parts {
+                let key = state.holds.causes[part.cause] != nil || state.holds.causes.count < Self.causeNames ? part.cause : "other causes"
+                let before = state.holds.causes[key] ?? (ms: 0, cpu: 0, count: 0)
+                state.holds.causes[key] = (ms: before.ms + part.ms, cpu: before.cpu + part.ms * ran, count: before.count + 1)
+            }
+            for part in hold.roots {
+                let key = state.holds.roots[part.cause] != nil || state.holds.roots.count < Self.causeNames ? part.cause : "other roots"
+                state.holds.roots[key, default: 0] += part.ms
+            }
+            guard hold.ms >= Self.stallBar else { return }
+            state.stalls.append(Stall(hold: hold, tracking: tracking, screen: screen))
+            if state.stalls.count > Self.stallsKept {
+                state.stalls.sort { $0.hold.ms > $1.hold.ms }
+                state.stalls.removeLast(state.stalls.count - Self.stallsKept)
+            }
         }
     }
 
@@ -332,6 +568,23 @@ final class PerfDashboardCore: Sendable {
         state.withLock { state in
             if state.gauges[key] != nil || state.gauges.count < Self.maxNames { state.gauges[key] = value }
         }
+    }
+
+    /// The frame interval the display link kept in this window: `nominal` (what the link said the
+    /// next frame was due in), unless the ticks came at a steady whole multiple of it. On a screen
+    /// where nothing moves, iOS calls the link at 30 Hz while it still names a 60 Hz target: an
+    /// iPhone 16 Plus reported 239 idle seconds as "30 fps of 60, 30 dropped, 500 ms late a second,
+    /// longest frame 33.3 ms" with its main thread at 1 to 4 percent (2026-12-07). Those are not
+    /// drops: no frame was late, the link was called half as often. A window counts as a steady
+    /// slower cadence when nine in ten of its gaps are within a tenth of its median gap and the
+    /// median is two or more frames; a window with real hitches in it keeps the nominal interval.
+    static func cadence(of intervals: [Double], nominal: Double) -> Double {
+        guard nominal > 0.001, intervals.count >= 8 else { return nominal }
+        let median = intervals.sorted()[intervals.count / 2]
+        let multiple = (median / nominal).rounded()
+        guard multiple >= 2, abs(median - multiple * nominal) < nominal * 0.2 else { return nominal }
+        let steady = intervals.filter { abs($0 - median) < median * 0.1 }.count
+        return steady * 10 >= intervals.count * 9 ? median : nominal
     }
 
     func count(_ name: String, _ by: Double) {
@@ -366,12 +619,17 @@ final class PerfDashboardCore: Sendable {
         let window: Window = state.withLock { state in
             let elapsed = state.lastSampleAt.map { Double(now &- $0) / 1_000_000_000 } ?? 1
             let window = Window(
+                ledger: state.ledger, screen: state.screen, meterMs: state.meterMs, holds: state.holds, stalls: state.stalls,
                 intervals: state.intervals, expected: state.expected, battery: state.battery,
                 charging: state.charging, active: state.active, gauges: state.gauges, counts: state.counts,
                 events: state.events, memoryWarnings: state.memoryWarnings, elapsed: max(0.001, elapsed),
                 mainCPUBefore: state.lastMainCPU
             )
             state.intervals.removeAll(keepingCapacity: true)
+            state.ledger.removeAll(keepingCapacity: true)
+            state.meterMs = 0
+            state.holds = HoldSums()
+            state.stalls.removeAll(keepingCapacity: true)
             state.gauges.removeAll(keepingCapacity: true)
             state.counts.removeAll(keepingCapacity: true)
             state.events.removeAll(keepingCapacity: true)
@@ -382,7 +640,8 @@ final class PerfDashboardCore: Sendable {
 
         // Frames: the gaps between display-link ticks on the main run loop (common modes), summed with
         // the same math as the frame log (a hitch is a gap over 1.5 frames; hitch time is the time late).
-        let stats = FrameIntervalStats(label: "perf", intervals: window.intervals, expected: window.expected)
+        let expected = Self.cadence(of: window.intervals, nominal: window.expected)
+        let stats = FrameIntervalStats(label: "perf", intervals: window.intervals, expected: expected)
         var stall50 = 0
         var stall250 = 0
         for interval in window.intervals {
@@ -411,7 +670,7 @@ final class PerfDashboardCore: Sendable {
             ] as [String: Any],
             "frames": [
                 "fps": round2(Double(stats.frames) / window.elapsed),
-                "targetFps": round2(window.expected > 0 ? 1 / window.expected : 0),
+                "targetFps": round2(expected > 0 ? 1 / expected : 0),
                 "dropped": stats.droppedFrames,
                 "hitchMsPerS": round2(stats.hitchMsPerSecond),
                 "longestMs": round2(stats.maxMs),
@@ -423,7 +682,66 @@ final class PerfDashboardCore: Sendable {
             "battery": round2(window.battery),
             "charging": window.charging,
         ]
-        if !window.gauges.isEmpty { sample["gauges"] = window.gauges.mapValues(round2) }
+        if !window.ledger.isEmpty {
+            var ledger = PerfFrameLedger.summary(window.ledger).mapValues(round2)
+            ledger["meterMs"] = round2(window.meterMs)
+            sample["ledger"] = ledger
+        }
+        if !window.screen.isEmpty { sample["screen"] = window.screen }
+        if window.holds.count > 0 || window.holds.notRun > 0 {
+            let holds = window.holds
+            sample["holds"] = [
+                "n": Double(holds.count), "ms": round2(holds.ms), "cpuMs": round2(holds.cpuMs), "maxMs": round2(holds.maxMs),
+                "n25": Double(holds.over25), "n50": Double(holds.over50), "n100": Double(holds.over100), "n250": Double(holds.over250),
+                "noStack": Double(holds.noStack), "notRun": Double(holds.notRun),
+            ] as [String: Double]
+            var causes: [[String: Any]] = []
+            let byTime = holds.causes.sorted { first, second in
+                first.value.ms != second.value.ms ? first.value.ms > second.value.ms : first.key < second.key
+            }
+            for cause in byTime.prefix(Self.causesKept) {
+                causes.append(["c": String(cause.key.prefix(160)), "ms": round2(cause.value.ms), "cpu": round2(cause.value.cpu), "n": cause.value.count])
+            }
+            sample["causes"] = causes
+            var roots: [[String: Any]] = []
+            let rootsByTime = holds.roots.sorted { first, second in
+                first.value != second.value ? first.value > second.value : first.key < second.key
+            }
+            for root in rootsByTime.prefix(Self.rootsKept) {
+                roots.append(["c": String(root.key.prefix(160)), "ms": round2(root.value)])
+            }
+            sample["roots"] = roots
+        }
+        if !window.stalls.isEmpty {
+            var stalls: [[String: Any]] = []
+            for stall in window.stalls.sorted(by: { $0.hold.endedAt < $1.hold.endedAt }) {
+                var parts: [[String: Any]] = []
+                for part in stall.hold.parts.prefix(Self.partsKept) {
+                    let stack = String(part.stack.prefix(Self.stackLength))
+                    parts.append(["c": String(part.cause.prefix(160)), "ms": round2(part.ms), "stack": stack])
+                }
+                var roots: [[String: Any]] = []
+                for part in stall.hold.roots.prefix(Self.partsKept) {
+                    roots.append(["c": String(part.cause.prefix(160)), "ms": round2(part.ms)])
+                }
+                var one: [String: Any] = [:]
+                one["t"] = (stall.hold.endedAt * 1000).rounded() / 1000
+                one["ms"] = round2(stall.hold.ms)
+                one["cpuMs"] = round2(stall.hold.cpuMs)
+                one["stacks"] = stall.hold.stacks
+                one["gapMs"] = round2(stall.hold.gapMs)
+                one["tracking"] = stall.tracking
+                one["screen"] = stall.screen
+                one["parts"] = parts
+                one["roots"] = roots
+                stalls.append(one)
+            }
+            sample["stalls"] = stalls
+        }
+        // Trial build only: which arm this second ran in (the chat-zero fixes that were on, a bit each).
+        var gauges = window.gauges.mapValues(round2)
+        gauges["zero.fixes"] = Double(ZeroTrial.fixesOn())
+        sample["gauges"] = gauges
         if !window.counts.isEmpty { sample["counts"] = window.counts.mapValues(round2) }
         if !window.events.isEmpty {
             sample["events"] = window.events.map { event -> [String: Any] in
@@ -450,7 +768,13 @@ final class PerfDashboardCore: Sendable {
                 state.inFlight = max(0, state.inFlight - over)
             }
             guard !state.stopped, state.inFlight == 0, now >= state.retryAfter else { return [] }
-            let batch = Array(state.pending.prefix(Self.maxBatch))
+            var batch: [Data] = []
+            var bytes = 0
+            for sample in state.pending.prefix(Self.maxBatch) {
+                if !batch.isEmpty, bytes + sample.count > Self.maxBatchBytes { break }
+                batch.append(sample)
+                bytes += sample.count
+            }
             state.inFlight = batch.count
             return batch
         }
@@ -463,15 +787,10 @@ final class PerfDashboardCore: Sendable {
             body.append(sample)
         }
         body.append(Data("]}".utf8))
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
         let lock = state
         let log = log
         let target = endpoint.absoluteString
-        session.dataTask(with: request) { _, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode
+        let done: @Sendable (Int?, (any Error)?) -> Void = { status, error in
             let ok = status.map { (200..<300).contains($0) } ?? false
             let finished = DispatchTime.now().uptimeNanoseconds
             // The first failure and the first success after failures are said once each, so a
@@ -492,12 +811,22 @@ final class PerfDashboardCore: Sendable {
                 return (!ok && before == 0 && !state.stopped, ok && before > 0)
             }
             if firstFailure {
-                let code = (error as NSError?)?.code ?? 0
-                let domain = (error as NSError?)?.domain ?? "http"
-                log.error("perf dashboard: post to \(target, privacy: .public) failed (\(domain, privacy: .public) \(code), status \(status ?? 0)); retrying with a back-off")
+                let text = error.map { String(describing: $0) } ?? "no error"
+                log.error("perf dashboard: post to \(target, privacy: .public) failed (\(text, privacy: .public), status \(status ?? 0)); retrying with a back-off")
             } else if recovered {
                 log.notice("perf dashboard: posts to \(target, privacy: .public) go through again")
             }
+        }
+        if plainSocket {
+            PerfDashboardPlainPost.send(body, to: endpoint, on: queue, done: done)
+            return
+        }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        session.dataTask(with: request) { _, response, error in
+            done((response as? HTTPURLResponse)?.statusCode, error.map { $0 as NSError }.map { PerfDashboardPostError(domain: $0.domain, code: $0.code) })
         }.resume()
     }
 
