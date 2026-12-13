@@ -276,6 +276,12 @@ public final class ChiefSession {
     /// Mac, with no link: before, a relaunch without the Mac showed a grey placeholder for a
     /// picture whose bytes were on disk, until the Mac's page came (real pair, 2026-12-13).
     private func showKeptPictures() {
+        store.keptAttachmentData = { [weak self] attachment in
+            // A video's own bytes are never kept; its poster is the page's to bring.
+            guard let self, attachment.id.hasPrefix("att:"), attachment.video == nil,
+                  let scope = ChiefAttachmentBytes.scope(accountID: self.transcripts?.account, macID: self.macID) else { return nil }
+            return self.keptBytes.data(String(attachment.id.dropFirst(4)), scope: scope)
+        }
     }
 
     /// Sign-out: every kept Chief conversation leaves this phone, and this session's store stops
