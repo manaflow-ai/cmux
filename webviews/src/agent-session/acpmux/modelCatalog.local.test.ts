@@ -220,7 +220,7 @@ test("a live Fast option fills an omitted model capability without overriding an
       {
         id: "custom-harness",
         name: "Custom",
-        family: "custom",
+        family: "codex",
         models: [
           { id: "live-custom", name: "Live custom", efforts: ["low"] },
           { id: "declared-no-fast", name: "Declared no Fast", efforts: ["low"], fast: false },
