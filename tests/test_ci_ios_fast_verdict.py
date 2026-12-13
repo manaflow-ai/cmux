@@ -888,9 +888,20 @@ class WorkflowTest(unittest.TestCase):
                     if "ios_fast_verdict.py status" in str(step.get("run") or ""):
                         posts.append((path.name, step))
         self.assertGreaterEqual({name for name, _ in posts}, {"ios-fast-verdict-dispatch.yml", "pr-router.yml"})
+        # The route's own post carries pr_router.ios_status, which reads CI_IOS_FAST_VERDICT itself (checked below);
+        # every other post reads the switch through IOS_FAST_ENABLED.
+        routed = "${{ steps.route.outputs.ios_status }}"
         for workflow, post in posts:
-            self.assertIn("IOS_FAST_ENABLED", post.get("env") or {},
+            env = post.get("env") or {}
+            if env.get("STATE") == routed:
+                continue
+            self.assertIn("IOS_FAST_ENABLED", env,
                           f"{workflow}: a step posting cmux/ios-fast must read vars.CI_IOS_FAST_VERDICT")
+        with mock.patch.dict(os.environ, {"CI_IOS_FAST_VERDICT": "0"}):
+            import pr_router
+            self.assertFalse(pr_router.ios_verdict_on())
+        posts = [(w, s) for w, s in posts if (s.get("env") or {}).get("STATE") != routed]
+        for workflow, post in posts:
             enabled = gh_expr.condition(post["env"]["IOS_FAST_ENABLED"])
             run = post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status", "echo")
             for value, want in (("0", "success iOS fast verdict is off (CI_IOS_FAST_VERDICT=0)"),
