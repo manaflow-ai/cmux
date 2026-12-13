@@ -48,6 +48,9 @@ public final class ConversationViewController: UIViewController {
     /// scheduled message sent now. False holds the send; `retry` sends it after all.
     /// Chief asks for AI sharing consent here (App Review 5.1.2(i), ChiefAIConsent).
     public var sendGate: ((_ retry: @escaping () -> Void) -> Bool)?
+    /// A send the store has no room for (``ConversationStore/sendRefusal(mediaBytes:)``): the
+    /// message stays in the composer (a recording in its review) and the host says why.
+    public var onSendRefused: ((ConversationSendRefusal) -> Void)?
     /// Room a host keeps under the header for its own pinned row (Chief's
     /// question bar, upstream request U8), as Messages pins a business
     /// chat's request under its navigation bar: the transcript starts this
