@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49150373272",
+  "recorded_at": "2026-12-13T19:12:23Z",
+  "reason": "cmux-tui 6c7684ad06da changes the image's cmux-tui (pinned f980d5a73c27)",
+  "dry_run": false,
+  "cmux_tui": "6c7684ad06da33c5fccc6e566ebbe96b9bbd8136",
+  "fixes": [
+    {
+      "sha": "6c7684ad06da33c5fccc6e566ebbe96b9bbd8136",
+      "mergedAt": "2026-12-13T10:42:36-08:00",
+      "subject": "fix(acpmux): the store-pressure clock and the store's file identity go through home_fs (#82421)"
+    },
+    {
+      "sha": "89f9f391b318d6dc093ec693645d4cbe327ca2d9",
+      "mergedAt": "2026-12-13T18:34:03Z",
+      "subject": "[ask-5205f1ae69] Move live Claude MCP servers onto the tool hub (#68463)"
+    },
+    {
+      "sha": "6ba570f429647be63fee7d8c6c5746b145784901",
+      "mergedAt": "2026-12-13T10:31:14-08:00",
+      "subject": "cmux-next iOS link: lane routing, stages 3, 4, 4c, 4b and 5 (flags off by default) (#82204)"
+    },
+    {
+      "sha": "39fb4f5b0fef092547a31f76177656f9ff129a31",
+      "mergedAt": "2026-12-13T10:29:17-08:00",
+      "subject": "acpmux: a wake starts the retry clock over; a refused host key never takes the cold park (#82436)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T19:12:23Z",
+    "snapshot_id": "sh-045216d2bfa448cd86dea0e182d68208",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49150373272): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "78d80213709bac2b87e26664a7ed4e4039ffc50e",
+    "image": "cloud-native-auto-6c7684ad-49150373272-1",
+    "revision": "ci-49150373272-1",
+    "at": "2026-12-13T19:12:23Z"
+  },
+  "rolled_back": false
+}
