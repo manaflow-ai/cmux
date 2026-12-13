@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "inferenceConsent.quotas" : {
+      "comment" : "In the warning sheet for turning zero data retention off: the included usage of the two modes side by side ({zdr} and {shared} are whole numbers).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用枠：データ保持なしでは月に約 {zdr} 回、データ共有では月に約 {shared} 回のエージェントへの依頼。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Included usage: about {zdr} agent prompts a month with zero data retention, about {shared} with data sharing."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

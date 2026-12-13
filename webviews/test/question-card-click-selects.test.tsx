@@ -230,3 +230,24 @@ test("multi-select is unchanged: clicks toggle, a double-click sends nothing, Su
   await click(submit(container));
   expect(replies.length).toBe(1);
 });
+
+test("typing in Type your answer clears row 1 highlight and marks the typed row highlighted and chosen", async () => {
+  const { container } = await renderCard(askSingle);
+  const first = row(container, "Passkeys");
+  expect(first.hasAttribute("data-highlighted")).toBe(true);
+  await click(container.querySelector<HTMLElement>(".acpmux-question-other-choice")!);
+  expect(first.hasAttribute("data-highlighted")).toBe(false);
+  const other = container.querySelector<HTMLElement>(".acpmux-question-other")!;
+  expect(other.hasAttribute("data-highlighted")).toBe(true);
+  expect(other.querySelector(".acpmux-question-number")?.hasAttribute("data-chosen")).toBe(false);
+
+  const field = other.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    const setValue = Object.getOwnPropertyDescriptor(dom!.window.HTMLTextAreaElement.prototype, "value")!.set!;
+    setValue.call(field, "why is this happening");
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  expect(first.hasAttribute("data-highlighted")).toBe(false);
+  expect(other.hasAttribute("data-highlighted")).toBe(true);
+  expect(other.querySelector(".acpmux-question-number")?.hasAttribute("data-chosen")).toBe(true);
+});

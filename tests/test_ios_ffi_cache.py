@@ -21,6 +21,7 @@ import io
 import tarfile
 import threading
 import time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # tests/git_fixture_env.py turns off git's background maintenance in the temp repos; loaded by path for python3 -I.
 _git_fixture_env = importlib.util.spec_from_file_location(
@@ -130,6 +131,23 @@ class FFICacheTest(FFIRepoCase):
         self.assertEqual((self.checkout / XCF / "ios-arm64-simulator/F.framework/F").read_text(), "built")
         self.assertEqual((self.checkout / SWIFT).read_text(), "// generated built\n")
         self.assertTrue((entry / "used").exists())
+
+    def test_a_simulator_only_build_is_never_stored(self):
+        # build-xcframework.sh --simulator-only (the ios fast verdict's Mac fallback) builds one slice under the same
+        # input key as the full framework; stored, a worker, the fleet store or the R2 seed would hand it to a reader
+        # that needs the device slice too.
+        key = self.key()
+        self.build()
+        write(self.checkout / XCF / "simulator-only", "ios-arm64-simulator only\n")
+        p = self.probe_and_store()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("not stored, a simulator-only build", p.stdout)
+        self.assertFalse((self.cache / "ios-ffi" / key).exists())
+        # The full build of the same inputs is stored as before.
+        (self.checkout / XCF / "simulator-only").unlink()
+        p = self.probe_and_store()
+        self.assertIn("stored", p.stdout, p.stdout + p.stderr)
+        self.assertTrue((self.cache / "ios-ffi" / key / "manifest.json").is_file())
 
     def test_key_follows_inputs_and_toolchain_only(self):
         key = self.key()
@@ -331,10 +349,15 @@ class FFICacheTest(FFIRepoCase):
         end = text.index('note "- FFI: ', start)
         return text[start:text.index("\n", end) + 1]
 
-    def run_block(self, helper_body, build_body='mkdir -p "$(dirname "$0")/../../CmuxMobileKit/Frameworks"; echo built >> "$OUT"'):
-        """The script's FFI section in a fake checkout: a stub helper and a stub build script."""
+    def run_block(self, helper_body=None, build_body='mkdir -p "$(dirname "$0")/../../CmuxMobileKit/Frameworks"; echo built >> "$OUT"'):
+        """Run the FFI section with a stub build and an optional stub cache helper."""
         fake = pathlib.Path(tempfile.mkdtemp(dir=self.tmp, prefix="fake."))
-        write(fake / "scripts/ci/ios_ffi_cache.py", helper_body)
+        helper = fake / "scripts/ci/ios_ffi_cache.py"
+        if helper_body is None:
+            helper.parent.mkdir(parents=True)
+            helper.symlink_to(HELPER)  # The real helper resolves its imports next to its source.
+        else:
+            write(helper, helper_body)
         write(fake / "cmux-next-ios/rust/scripts/build-xcframework.sh", build_body + "\n")
         work = fake / ".build/ios-sim"
         work.mkdir(parents=True)
@@ -405,13 +428,12 @@ class FFICacheTest(FFIRepoCase):
         self.assertIn("HOW=built", p.stdout)
 
     def test_warm_build_runs_in_a_slot_and_its_failure_fails_the_step(self):
-        helper = HELPER.read_text()
         build = 'mkdir -p "$(dirname "$0")/../../CmuxMobileKit/Frameworks"; echo "built in $CARGO_TARGET_DIR" >> "$OUT"'
-        p, calls, summary = self.run_block(helper, build)
+        p, calls, summary = self.run_block(build_body=build)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("built in %s" % (self.cache / "ios-ffi-target/0"), calls)
         self.assertIn("ios-ffi target: slot 0 (cold)", summary)
-        p, calls, summary = self.run_block(helper, build_body="exit 5")
+        p, calls, summary = self.run_block(build_body="exit 5")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("CmuxMobileLinkFFI.xcframework build failed", p.stderr)
 

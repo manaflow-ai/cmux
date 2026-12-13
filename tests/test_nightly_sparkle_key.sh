@@ -51,6 +51,8 @@ fi
 # only the scripts nightly.yml actually runs, and each one that signs must use it.
 step_scripts=()
 while IFS= read -r name; do
+  # Step scripts that exist only in cmux-infra (overlaid at CI time) are absent from a raw cmux checkout.
+  [ -f "$ROOT_DIR/scripts/ci/nightly-steps/$name" ] || continue
   step_scripts+=("$ROOT_DIR/scripts/ci/nightly-steps/$name")
 done < <(grep -oE 'scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh' "$WORKFLOW" | sed 's#.*/##' | sort -u)
 for script in "${step_scripts[@]}"; do
@@ -72,7 +74,8 @@ if [ "$helper_calls" -lt 3 ]; then
 fi
 
 DELTAS="$ROOT_DIR/scripts/ci/generate-nightly-deltas.sh"
-if ! grep -Fq 'scripts/ci/generate-nightly-deltas.sh' "$WORKFLOW" || ! grep -Fq 'drop-previous-nightlies-with-other-sparkle-key.sh" "$previous" "$SPARKLE_PUBLIC_KEY"' "$DELTAS"; then
+# The delta step's run block moved to scripts/ci/nightly-steps (#79079): the workflow or a step script it runs counts.
+if ! grep -Fqs 'scripts/ci/generate-nightly-deltas.sh' "$WORKFLOW" "${step_scripts[@]}" || ! grep -Fq 'drop-previous-nightlies-with-other-sparkle-key.sh" "$previous" "$SPARKLE_PUBLIC_KEY"' "$DELTAS"; then
   echo "FAIL: the post-publication delta step must drop previous nightlies signed for another key before building deltas"
   exit 1
 fi

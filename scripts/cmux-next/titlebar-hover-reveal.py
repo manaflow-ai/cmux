@@ -194,10 +194,18 @@ try:
         return wx + x, wy + y
 
     # Real moves when posting works: the cursor arrives where the event put it. Else the CuaDriver warp, read back.
+    # Test posting with a point away from where the cursor sits: the park above already put it on `start`, so a posted
+    # move to `start` "landed" without moving anything, the walk took real-events mode, and every later posted path
+    # left the cursor parked (step 93b89aef, 2026-11-30: head missed 10 of 11 stops at (960, 412)).
     start = screen(content_x, content_y)
-    probe("move", *start)
+    trial = screen(content_x - 80, content_y + 40)
+    probe("move", *trial)
     time.sleep(0.2)
-    real, at = landed(start)
+    real, at = landed(trial)
+    if real:
+        probe("move", *start)
+        time.sleep(0.2)
+        real, at = landed(start)
     warped = False
     why = f"posted move: cursor at {at}"
     if not real and session is not None:

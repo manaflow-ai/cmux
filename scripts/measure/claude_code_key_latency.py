@@ -25,6 +25,16 @@ import urllib.request
 from pathlib import Path
 
 here, out, work, keylat, claude, route, rounds, per_round, gap_ms, turns, duress_list, claude_version, dmg = sys.argv[1:14]
+SAMPLE = len(sys.argv) > 14 and sys.argv[14] == "1"
+# chatperf=1: the chat page's own capture (`agent.chat.perf`, webviews chatPerfCapture.ts) runs while the composer's
+# keys are typed under a streaming duress: each key's Event Timing phases joined to the long animation frames they
+# waited behind and painted in, from inside Chromium, where `sample` sees only stacks (ask-1105ee4cc6 p5).
+CHATPERF = len(sys.argv) > 15 and sys.argv[15] == "1"
+CHATPERF_SECONDS = 60
+# tunable=KEY[,KEY]: Debug Settings toggles turned on for this launch, through an override file of this run's own that
+# the app is pointed at (CMUX_NEXT_DEBUG_TUNABLES_FILE), so a setting that is off by default has a row beside the
+# default's on the same Mac. Nothing is written to the build's own file, and the build's default is not changed.
+TUNABLES = [key for key in (sys.argv[16] if len(sys.argv) > 16 else "").split(",") if key]
 sys.path.insert(0, os.path.join(here, "scripts", "ci"))
 import fresh_home_launch_smoke as smoke  # noqa: E402
 
@@ -244,7 +254,53 @@ class Cmux:
         try:
             return json.loads(text)["sessionId"], ""
         except (ValueError, KeyError, TypeError):
-            return None, f"acpmux exit {code}: {(err or text).strip()[-250:]}"
+            # The whole refusal: its head names what the agent said (the last 250 characters dropped it, d124a081).
+            return None, f"acpmux exit {code}: {(err or text).strip()[:1500]}"
+
+    def daemon(self) -> dict:
+        """The serving daemon as `daemon status` reads it: pid, handoffs (restarts in place), exe."""
+        try:
+            status = json.loads(self.acp("--json", "daemon", "status", timeout=30)[1])
+        except ValueError:
+            return {}
+        return {key: status.get(key) for key in ("pid", "handoffs", "exe", "build")} if isinstance(status, dict) else {}
+
+    def with_route(self) -> None:
+        """Put the route in the daemon's own environment. A restart in place (the same pid execs the build again)
+        keeps the environment the app gave that daemon, not this CLI's; then only a stop and a start from this CLI
+        make a daemon whose environment is this one."""
+        before = self.daemon()
+        code, text, err = self.acp("daemon", "restart", timeout=90)
+        if code != 0:
+            code, text, err = self.acp("daemon", "start", timeout=90)
+        after = self.daemon()
+        say(f"acpmux daemon with the route: exit {code} {(err or text).strip()[-200:]}; before {json.dumps(before)} "
+            f"after {json.dumps(after)}")
+        if code == 0 and before.get("pid") and before.get("pid") == after.get("pid"):
+            self.fresh_daemon("the restart kept pid " + str(after.get("pid")))
+
+    def fresh_daemon(self, why: str) -> None:
+        stop = self.acp("daemon", "stop", "--end-agents", timeout=120)
+        start = self.acp("daemon", "start", timeout=90)
+        say(f"acpmux daemon stopped and started from this CLI ({why}): stop exit {stop[0]}, start exit {start[0]} "
+            f"{(start[2] or start[1]).strip()[-200:]}; now {json.dumps(self.daemon())}")
+
+    def why_refused(self) -> None:
+        """What the daemon logged about a refused chat: the lines that name a sign-in, a login or the agent's exit."""
+        home = Path(self.env["HOME"])
+        logs = [Path(self.env["ACPMUX_HOME"]) / "daemon.log"] if self.env.get("ACPMUX_HOME") else []
+        logs += [home / ".acpmux" / "daemon.log", *home.glob("*/daemon.log"), *home.glob(".*/daemon.log"),
+                 *home.glob("Library/Application Support/*/daemon.log"), *home.glob("Library/Application Support/*/*/daemon.log")]
+        words = ("sign", "logged in", "login", "auth", "exited", "anthropic", "claude")
+        for log in dict.fromkeys(logs):
+            try:
+                lines = log.read_text(errors="replace").splitlines()
+            except OSError:
+                continue
+            hits = [line for line in lines if any(word in line.lower() for word in words)]
+            say(f"daemon log {log}: {len(lines)} lines, {len(hits)} on sign-in")
+            for line in hits[-25:]:
+                say(f"daemon log: {line[:400]}")
 
     def show(self, session: str) -> str | None:
         opened = action(self.socket, "agent.openSessionWorkspace", session=session)
@@ -253,6 +309,10 @@ class Cmux:
             say(f"agent.openSessionWorkspace {session}: {json.dumps(opened)[:300]}")
             return None
         shown = action(self.socket, "goToWorkspace", focus=True, workspace=workspace)
+        # The open answers the chat's tab (AgentSessionOpenAnswer `tab`), at the top or in the action's result.
+        answer = opened if isinstance(opened, dict) else {}
+        inner = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        CHAT_TAB["id"] = answer.get("tab") or inner.get("tab") or created(opened, "tab_")
         say(f"cmux chat {session} in {workspace}: {json.dumps(shown)[:200]}")
         return workspace
 
@@ -262,6 +322,8 @@ class Cmux:
 
 
 HISTORY_SESSION: dict = {}
+CHAT_TAB: dict = {}  # the shown chat's tab id (agent.openSessionWorkspace's created tab), for chatperf=1
+SOCKET: dict = {}
 APP_ENV: dict = {}
 
 
@@ -275,19 +337,141 @@ def prepare(env):
     (home / ".claude").mkdir(parents=True, exist_ok=True)
     (home / "project").mkdir(parents=True, exist_ok=True)
     os.symlink(claude, home / ".local" / "bin" / "claude")
+    # The route where Claude Code itself reads it, so the chat's agent has it whatever environment its daemon kept
+    # (step d124a081: the chat ended "not signed in" and the route saw no request from it), and the first-run pages
+    # answered ahead as the terminal rows' homes have them.
+    (home / ".claude" / "settings.json").write_text(json.dumps({"env": ROUTE_ENV}))
+    (home / ".claude" / ".claude.json").write_text(json.dumps({
+        "hasCompletedOnboarding": True, "theme": "dark",
+        "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
+        "projects": {os.path.realpath(home / "project"): {"hasTrustDialogAccepted": True,
+                                                         "hasCompletedProjectOnboarding": True}}}))
+    if TUNABLES:
+        overrides = home / "keylat-debug-tunables.json"
+        overrides.write_text(json.dumps({"version": 1, "values": {key: True for key in TUNABLES}}, sort_keys=True))
+        env["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = str(overrides)
     if "long-stream" in duress_list.split(","):
         HISTORY_SESSION["id"] = history(str(home / ".claude"), os.path.realpath(home / "project"))
     APP_ENV.update(env)
 
 
+def start_samples(part: str, app_pid: int) -> list[tuple[str, subprocess.Popen]]:
+    """`sample` (30 s, 1 ms) of the app, its Chromium helpers (the chat page may draw in Chromium: its
+    renderer and GPU process) and each WebContent process, started as the keys start (sample=1)."""
+    found = subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split()
+    targets = [("app", app_pid)] + [(f"webcontent-{pid}", int(pid)) for pid in found]
+    # By `--type=`, not the helper's name: the GPU process may run from the plain Helper app (cef-helper-check.py),
+    # and a name match left it out (step b68c33ea sampled four renderers and no GPU process).
+    for row in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,args="], capture_output=True, text=True).stdout.splitlines():
+        pid, ppid, args = (row.split(None, 2) + ["", "", ""])[:3]
+        kind = next((k for k, flag in (("renderer", "--type=renderer"), ("gpu", "--type=gpu-process")) if flag in args), None)
+        if kind and ppid == str(app_pid):
+            targets.append((f"{kind}-{pid}", int(pid)))
+    started = []
+    for name, pid in targets:
+        path = str(Path(out) / f"sample-{part}-{name}.txt")
+        started.append((path, subprocess.Popen(["/usr/bin/sample", str(pid), "30", "1", "-mayDie", "-file", path],
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+    say(f"sampling {part}: {', '.join(f'{n} {p}' for n, p in targets)}")
+    return started
+
+
+# Leaf frames of a waiting thread: `sample`'s top-of-stack list is mostly these, and they name no cost.
+SAMPLE_WAITS = ("mach_msg2_trap", "__workq_kernreturn", "__psynch_cvwait", "kevent", "semaphore_wait_trap", "poll  (",
+                "read  (", "__select", "__semwait_signal", "__psynch_mutexwait", "__ulock_wait")
+
+
+def report_samples(started: list[tuple[str, subprocess.Popen]]):
+    """Prints each sample's busiest leaf frames that are not a wait (its 'Sort by top of stack' list less
+    SAMPLE_WAITS): the work each process did while the keys were typed."""
+    for path, process in started:
+        try:
+            process.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            process.kill()
+        try:
+            text = Path(path).read_text(errors="replace")
+        except OSError:
+            print(f"KEYLAT-SAMPLE {Path(path).name}: no report", flush=True)
+            continue
+        tail = text.split("Sort by top of stack", 1)
+        rows = tail[1].split("Binary Images", 1)[0].splitlines()[1:] if len(tail) > 1 else []
+        lines = [line.strip() for line in rows if line.strip() and not any(w in line for w in SAMPLE_WAITS)]
+        for line in lines[:20]:
+            print(f"KEYLAT-SAMPLE {Path(path).name}: {line[:220]}", flush=True)
+
+
+def start_chatperf(part: str):
+    """`agent.chat.perf` on the shown chat's tab for CHATPERF_SECONDS, in a thread, as the keys start (chatperf=1)."""
+    import threading
+    tab, sock = CHAT_TAB.get("id"), SOCKET.get("path")
+    if not tab or not sock:
+        print(f"KEYLAT-CHATPERF {part}: no chat tab to capture ({tab=})", flush=True)
+        return None
+    got: dict = {}
+
+    def capture():
+        got["report"] = rpc(sock, "agent.chat.perf", {"tab": tab, "seconds": CHATPERF_SECONDS},
+                            timeout=CHATPERF_SECONDS + 30)
+    thread = threading.Thread(target=capture, daemon=True)
+    thread.start()
+    say(f"chat perf {part}: tab {tab} for {CHATPERF_SECONDS} s")
+    return part, thread, got
+
+
+def report_chatperf(started):
+    """Prints the capture's key phases (p50/p95 of each), the stalled-key count each phase explains, and every
+    stalled key with what held it; the whole report goes to chatperf-<part>.json."""
+    if not started:
+        return
+    part, thread, got = started
+    thread.join(timeout=CHATPERF_SECONDS + 40)
+    report = got.get("report") or {"error": "no reply"}
+    (Path(out) / f"chatperf-{part}.json").write_text(json.dumps(report, indent=2, sort_keys=True))
+    if not isinstance(report, dict) or report.get("error"):
+        print(f"KEYLAT-CHATPERF {part}: {json.dumps(report)[:300]}", flush=True)
+        return
+    phases = report.get("key_phases") or {}
+    print(f"KEYLAT-CHATPERF {part} keys {phases.get('count')} stalled(>={phases.get('stalled_ms')}ms) "
+          f"{phases.get('stalled_count')} explains {json.dumps(phases.get('explains'))} "
+          f"keydown {json.dumps(report.get('keydown'))}", flush=True)
+    for phase, got_phase in (phases.get("phases") or {}).items():
+        print(f"KEYLAT-CHATPERF {part} phase {phase} p50 {got_phase.get('p50_ms')} p95 {got_phase.get('p95_ms')}", flush=True)
+    for key in phases.get("stalled") or []:
+        print(f"KEYLAT-CHATPERF {part} stalled {json.dumps(key, sort_keys=True)[:900]}", flush=True)
+    print(f"KEYLAT-CHATPERF {part} long_tasks {json.dumps(report.get('long_tasks'))[:900]}", flush=True)
+
+
 def run_keys(part: str, specs: list[str], duress: str, want_streams: int) -> int:
     before = route_state()
+    sampled = []
+    composer_typed = duress != "idle" and any(spec.startswith("cmux-composer") for spec in specs)
+    if SAMPLE and composer_typed:
+        sampled = start_samples(part, int(next(s for s in specs if s.startswith("cmux-composer")).split("|")[1]))
+    chatperf = start_chatperf(part) if CHATPERF and composer_typed else None
     done = subprocess.run([keylat, str(Path(out) / f"keylat-{part}.json"), str(Path(out) / "shots"), rounds, per_round,
                            gap_ms, *specs], timeout=1500)
+    report_samples(sampled)
+    report_chatperf(chatperf)
     after = route_state()
     live = "n/a" if duress == "idle" else f"{after.get('streams_live')} of {want_streams}"
     print(f"KEYLAT-DURESS {duress} {part} streams {live} chunks {before.get('chunks')} -> {after.get('chunks')}", flush=True)
     return done.returncode
+
+
+def report_tunables(socket_path, app_pid: int):
+    """What shows that the override file reached this launch: Chromium's own launch switches as the app reports them
+    (`debug.cef`) and as its child processes carry them. A key read per use adds no switch: its row says so, and its
+    arm stands on the measured difference alone."""
+    try:
+        switches = (rpc(socket_path, "debug.cef") or {}).get("launch_switches")
+    except Exception as error:  # noqa: BLE001 - a build without the call still measures
+        switches = f"debug.cef: {error}"
+    rows = subprocess.run(["ps", "-A", "-o", "ppid=,args="], capture_output=True, text=True).stdout.splitlines()
+    carried = sorted({word for row in rows if row.split(None, 1)[:1] == [str(app_pid)] for word in row.split()
+                      if word in ("--disable-gpu-vsync", "--disable-frame-rate-limit")})
+    print(f"KEYLAT tunables {','.join(TUNABLES)} on; launch switches {json.dumps(switches)[:300]}; "
+          f"child processes carry {carried}", flush=True)
 
 
 def journey(process, socket_path, env, app, run_out, report):
@@ -297,14 +481,14 @@ def journey(process, socket_path, env, app, run_out, report):
     print(f"KEYLAT version cmux {info.get('CFBundleShortVersionString')} ({info.get('CFBundleVersion')}) "
           f"{info.get('CFBundleIdentifier')}", flush=True)
     cmux = Cmux(process, socket_path, APP_ENV or env, app)
+    SOCKET["path"] = socket_path
+    if TUNABLES:
+        report_tunables(socket_path, cmux.pid)
     say(f"acpmux {cmux.acpmux}; harnesses {cmux.acp('--json', 'harness', 'ls', timeout=60)[1][:400] if cmux.acpmux else ''}")
     if cmux.acpmux:
         # The daemon the app started does not carry the route (a new chat ended "The agent is not signed in" on
         # cmux12, step d881b809): restart it from this CLI, whose environment does, as local_chat_first_reply.py does.
-        code, text, err = cmux.acp("daemon", "restart", timeout=90)
-        if code != 0:
-            code, text, err = cmux.acp("daemon", "start", timeout=90)
-        say(f"acpmux daemon with the route: exit {code} {(err or text).strip()[-200:]}")
+        cmux.with_route()
     codes = {}
     for duress in duress_list.split(","):
         suffix = SUFFIX[duress]
@@ -314,6 +498,15 @@ def journey(process, socket_path, env, app, run_out, report):
         # Part 1: Claude Code in Terminal.app and the cmux composer, in turn, under the same duress.
         specs, want = [], 0
         session, why = cmux.chat(duress) if cmux.acpmux else (None, "the app bundle has no acpmux")
+        if not session and "signed in" in why:
+            # Say what refused it, then once more on a daemon started from this CLI: which try works names the cause.
+            say(f"{composer} first try refused: {why}")
+            cmux.why_refused()
+            cmux.fresh_daemon("the chat was refused as not signed in")
+            session, why = cmux.chat(duress)
+            say(f"{composer} second try: {'session ' + session if session else why}")
+            if not session:
+                cmux.why_refused()
         if session and cmux.show(session):
             time.sleep(8)  # harness: the chat page loads and its composer takes the caret
             if streams:

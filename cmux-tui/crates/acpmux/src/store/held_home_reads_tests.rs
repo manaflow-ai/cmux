@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! The lint for existence and metadata checks in the store (#41721 review F1: "Use the held-handle
 //! check on every platform, and add a lint that nothing in store/ calls the path-based form.").
 //!
@@ -150,12 +151,12 @@ fn load_items(
 
 /// The crate's `src` folder.
 fn crate_src() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")
+    PathBuf::from(crate::manifest_dir()).join("src")
 }
 
 /// The store's sources: `src/store.rs` and its modules, with their module paths.
 fn store_sources() -> Vec<(String, Vec<String>, syn::File)> {
-    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let crate_dir = PathBuf::from(crate::manifest_dir());
     let src = crate_src();
     let mut out = Vec::new();
     load(&src.join("store.rs"), &src.join("store"), vec!["crate".into(), "store".into()], &mut out);
@@ -1179,7 +1180,7 @@ fn the_lint_finds_each_shape_of_a_check_by_path() {
                 std::fs::symlink_metadata(self.cold_path(id)).is_ok()
             }
         }
-        #[cfg(all(test, unix))]
+        #[cfg(all(test, acpmux_tests_rest, unix))]
         mod tests {
             fn t(p: &std::path::Path) -> bool { p.exists() }
         }
@@ -1910,7 +1911,7 @@ fn the_lint_scopes_a_binding_where_rust_does() {
 /// review F1: `exists_nofollow`'s Windows arm read by path with no check).
 #[test]
 fn every_home_fs_operation_checks_the_held_home_on_every_platform() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/home_fs.rs");
+    let path = PathBuf::from(crate::manifest_dir()).join("src/home_fs.rs");
     let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let red = unheld_arms(&file);
     assert!(

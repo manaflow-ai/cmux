@@ -170,7 +170,18 @@ async fn resolve_v4(name: &str, port: u16) -> Option<SocketAddr> {
     tokio::time::timeout(RESOLVE_BOUND, lookup).await.ok()?.ok()?.ok().and_then(first_direct)
 }
 
+/// The resolver's lookup kept to IPv4 (Windows: no libc `getaddrinfo`, and no musl quirk).
+#[cfg(not(unix))]
+fn lookup_v4(name: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    if name.contains('\0') {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok((name, port).to_socket_addrs()?.filter(SocketAddr::is_ipv4).collect())
+}
+
 /// `getaddrinfo(name, port)` asking for IPv4 stream addresses only.
+#[cfg(unix)]
 fn lookup_v4(name: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     use std::ffi::CString;
     let host = CString::new(name).map_err(|_| std::io::ErrorKind::InvalidInput)?;
@@ -344,11 +355,12 @@ impl HubCarrier {
                 // handshake admits only the keys the hub names, as on the relay.
                 let Some(incoming) = carrier.direct.incoming() else {
                     // Not registered yet: no admitted keys to check a handshake against.
+                    tracing::info!("hub carrier direct: closed {from}: not registered yet");
                     continue;
                 };
                 let Ok(permit) = room.clone().try_acquire_owned() else {
                     tracing::warn!(
-                        "hub carrier direct: {MAX_INCOMING} connections open; closed one"
+                        "hub carrier direct: {MAX_INCOMING} connections open; closed {from}"
                     );
                     continue;
                 };
@@ -362,7 +374,12 @@ impl HubCarrier {
                     let mut name = format!("hub carrier direct from {from}");
                     if let Some(nonce) = super::punch::preamble_accepted(&tcp).await {
                         use super::punch::Claimed;
-                        let Some(claimed) = punches.direct.punch.claimed(nonce) else { return };
+                        let Some(claimed) = punches.direct.punch.claimed(nonce) else {
+                            tracing::info!(
+                                "hub carrier direct: closed {from}: its punch claim is not one of ours"
+                            );
+                            return;
+                        };
                         if tcp.write_all(&super::punch::claim_preamble(nonce)).await.is_err() {
                             return;
                         }
@@ -391,6 +408,6 @@ pub(crate) fn scope() -> &'static cmux_scope::Scope {
     SCOPE.get_or_init(|| cmux_scope::Scope::new("hub carrier direct links"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_direct_tests.rs"]
 mod tests;

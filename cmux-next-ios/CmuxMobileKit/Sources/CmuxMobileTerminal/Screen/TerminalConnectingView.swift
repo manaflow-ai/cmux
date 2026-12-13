@@ -3,13 +3,14 @@ import CmuxMobileDesign
 import SwiftUI
 import UIKit
 
-/// What a terminal page shows over its surface until the Mac's terminal is
+/// What a terminal page shows in place of its rows until the Mac's terminal is
 /// attached: the page as last seen on this phone, as it was (never dimmed,
 /// never covered), or, for a terminal never opened on this phone, a skeleton
 /// of terminal lines with the shimmer (SPEC 7.1). Never made-up output, and
 /// never a status pill over the content: the connection's state is one quiet
-/// line by the composer, and only after ``QuietStatusGate/threshold``
-/// (``TerminalModel/connectionLine``).
+/// line in the page's top toast, and only after ``LinkNoticeGrace/delay``
+/// (``TerminalModel/connectionLine``). It lies under the page's key row and
+/// composer (``TerminalPageCover``), never over them.
 ///
 /// Leo, 2026-11-12, on LTE: "wack reconnection state / just show the cache".
 public struct TerminalConnectingView: View {
@@ -21,43 +22,30 @@ public struct TerminalConnectingView: View {
     /// Whether a page with no frame draws the skeleton (a warm surface that
     /// keeps its own live rows draws nothing over them).
     let showsPlaceholder: Bool
-    /// The Mac's screen as text, as its `tabs` service last pushed it: drawn dimmed where
-    /// there is no frame, for a tab not opened on this phone yet. Real rows, not live yet.
-    let screenText: String?
-
-    /// How far above this view's bottom edge the page's rows end now (the composer's top as it
-    /// rests, keyboard up or down): the cover ends there (``coverBottom(height:rowsLift:)``). Nil:
-    /// the view does not know (a grid card), and draws to its bottom.
-    let rowsLift: CGFloat?
+    /// The page's side insets (iPhone Duo's Workspaces list and side strip): the skeleton's lines
+    /// sit between them, where the rows will be. A last frame is the whole page and ignores them.
+    let leading: CGFloat
+    let trailing: CGFloat
 
     public init(topInset: CGFloat = 0, lastFrame: UIImage? = nil, showsPlaceholder: Bool = true,
-                screenText: String? = nil, rowsLift: CGFloat? = nil) {
+                leading: CGFloat = 0, trailing: CGFloat = 0) {
         self.topInset = topInset
         self.lastFrame = lastFrame
         self.showsPlaceholder = showsPlaceholder
-        self.screenText = screenText
-        self.rowsLift = rowsLift
+        self.leading = leading
+        self.trailing = trailing
     }
 
     /// What the view draws: the cached frame wins; the skeleton only with no
     /// cache at all.
     enum Content: Equatable {
         case lastFrame
-        case screenText
         case skeleton
         case nothing
     }
 
-    /// Where a cover with no kept frame (the Mac's screen text or the skeleton) ends: the
-    /// composer's top as it rests (`rowsLift` above the view's bottom), never below it.
-    static func coverBottom(height: CGFloat, rowsLift: CGFloat?) -> CGFloat {
-        max(0, height - max(0, rowsLift ?? 0))
-    }
-
-    static func content(hasLastFrame: Bool, showsPlaceholder: Bool, hasScreenText: Bool = false) -> Content {
+    static func content(hasLastFrame: Bool, showsPlaceholder: Bool) -> Content {
         if hasLastFrame { return .lastFrame }
-        // Only where the skeleton would be: a warm surface keeps its own live rows.
-        if hasScreenText, showsPlaceholder { return .screenText }
         return showsPlaceholder ? .skeleton : .nothing
     }
 
@@ -68,15 +56,14 @@ public struct TerminalConnectingView: View {
     private var skeleton: some View {
         GeometryReader { proxy in
             VStack(alignment: .leading, spacing: 10) {
-                // visible-only: seven fixed skeleton bars, all on screen at once
-                ForEach(Self.lines.indices, id: \.self) { index in
-                    let fraction = Self.lines[index]
+                ForEach(Array(Self.lines.enumerated()), id: \.offset) { _, fraction in
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(Color.white.opacity(0.08))
-                        .frame(width: (proxy.size.width - 24) * fraction, height: 12)
+                        .frame(width: max(0, proxy.size.width - 24 - leading - trailing) * fraction, height: 12)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 12 + leading)
+            .padding(.trailing, 12 + trailing)
             .padding(.top, topInset + 16)
             .cmuxMobileShimmer()
         }
@@ -85,156 +72,84 @@ public struct TerminalConnectingView: View {
 
     public var body: some View {
         ZStack(alignment: .top) {
-            switch Self.content(hasLastFrame: lastFrame != nil, showsPlaceholder: showsPlaceholder,
-                                hasScreenText: screenText?.isEmpty == false) {
+            switch Self.content(hasLastFrame: lastFrame != nil, showsPlaceholder: showsPlaceholder) {
             case .lastFrame:
                 if let lastFrame {
                     GeometryReader { proxy in
-                        // As it was taken, top-anchored; it ends at the composer's top (never
-                        // under the composer bar, as the other covers).
                         Image(uiImage: lastFrame)
                             .resizable()
                             .interpolation(.medium)
                             .frame(width: proxy.size.width,
                                    height: proxy.size.width * lastFrame.size.height / max(1, lastFrame.size.width))
-                            .frame(width: proxy.size.width, height: Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift), alignment: .top)
-                            .clipped()
                             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                            .clipped()
                     }
                     .accessibilityHidden(true)
-                    // R1: the page drawn from this phone's own frame cache (LaunchMarks.firstContent).
-                    .onAppear { LaunchMarks.shared.firstContent("terminal", cached: true) }
                 }
-            case .screenText:
-                GeometryReader { proxy in
-                    // Ends at the composer's top, as the skeleton and a kept frame do: the Mac's
-                    // rows never run on under the composer bar (Aziz, 2026-11-26: "the loading
-                    // terminal placeholder shouldnt leak under the composer bar").
-                    let bottom = Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift)
-                    TerminalCardScreenText(text: screenText ?? "", topInset: topInset, width: proxy.size.width,
-                                           visibleHeight: rowsLift == nil ? nil : bottom)
-                        .opacity(0.55)
-                        .frame(width: proxy.size.width, height: bottom, alignment: .top)
-                        .clipped()
-                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
-                }
-                .accessibilityHidden(true)
             case .skeleton:
-                GeometryReader { proxy in
-                    skeleton
-                        .frame(width: proxy.size.width, height: Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift), alignment: .top)
-                        .clipped()
-                }
-                .accessibilityHidden(true)
+                skeleton
             case .nothing:
                 EmptyView()
             }
         }
         .allowsHitTesting(false)
+        #if DEBUG
+        // An element of its own while it is up, so a UI test can tell a page still waiting from an
+        // attached one (TerminalAttachUITests); its children are all hidden.
+        .accessibilityElement(children: .ignore)
+        #endif
         .accessibilityIdentifier("terminal.connecting")
         .environment(\.colorScheme, .dark)
     }
 }
 
-/// The bound on a terminal page's connecting cover. A page whose Mac's rows never came drew the
-/// skeleton's gray bars for good (Aziz's TestFlight build, 2026-11-25). Now the cover is a
-/// skeleton only for ``bound``: past it, or at once when the session gave up or the Mac is
-/// offline, the page says what is going on in words with Retry, and tries the attach again by
-/// itself after each of ``retryDelays`` (the last one repeating) while the cover is up.
-enum TerminalLoadWatch {
-    /// How long the skeleton shows before the page says it is still connecting.
-    static let bound: Duration = .seconds(8)
-    /// The waits between the page's own retries of the attach, the first after ``bound``.
-    static let retryDelays: [Duration] = [.seconds(8), .seconds(15), .seconds(30), .seconds(60)]
-
-    /// The wait before the page's `attempt`th own retry (0 is the first).
-    static func retryDelay(_ attempt: Int) -> Duration {
-        retryDelays[min(max(0, attempt), retryDelays.count - 1)]
-    }
-
-    /// What the cover draws.
-    enum Stage: Equatable {
-        /// The skeleton (or the Mac's screen text): the rows are on their way.
-        case loading
-        /// Words and Retry, no gray bars (``TerminalLoadStalledPanel/notice(_:)``).
-        case stalled
-    }
-
-    static func stage(_ state: TerminalConnectionState, waited: Duration) -> Stage {
-        switch state {
-        case .attached:
-            return .loading
-        case .failed, .offline:
-            return .stalled
-        case .connecting, .reattaching:
-            guard waited >= bound else { return .loading }
-            return .stalled
-        }
-    }
+/// Where the page's cover goes: under the status bar area (the skeleton's first line).
+@MainActor @Observable final class TerminalCoverLayout {
+    var topInset: CGFloat = 0
 }
 
-/// The connecting cover past ``TerminalLoadWatch/bound``: what is going on and Retry, centered
-/// on the page, in place of the skeleton.
-public struct TerminalLoadStalledPanel: View {
-    let state: TerminalConnectionState
-    /// The link's own status line for the Mac (``TerminalModel/linkStatus``): a network that
-    /// blocks the link says so there, and that is the reason shown, over the generic words.
-    let linkStatus: String?
-    let retry: @MainActor () async -> Void
+/// The page's cover (``TerminalConnectingView``) as the controller places it: in the page,
+/// over the rows and under the dock, so the key row and the composer are there in their full
+/// form from the first frame in every state of the link (cold launch, connecting, offline,
+/// reattaching, attached). Over the whole page, a kept frame (a page-size still whose rows end
+/// at the composer's top, the terminal background below them) hid both on every launch until
+/// the attach drew the live rows (Aziz, 2026-12-03: "the composer bar doesn't appear after
+/// launch ... the composer bar must always exist in its entire form").
+struct TerminalPageCover: View {
+    let model: TerminalModel
+    let layout: TerminalCoverLayout
 
-    public init(state: TerminalConnectionState, linkStatus: String? = nil, retry: @escaping @MainActor () async -> Void) {
-        self.state = state
-        self.linkStatus = linkStatus
-        self.retry = retry
+    /// What the cover draws in a state: the kept frame whenever the page has one (until the
+    /// live rows are drawn, `TerminalModel.liveOutputDrawn`), else the skeleton while a page
+    /// never opened here connects; a warm surface (reattaching, its Mac offline) keeps its own
+    /// rows under nothing.
+    enum Shown: Equatable {
+        case frame
+        case skeleton
+        case nothing
     }
 
-    /// What the panel says: what is going on, and what Retry does about it (nil: attached).
-    static func notice(_ state: TerminalConnectionState, linkStatus: String? = nil) -> (title: String, detail: String)? {
-        func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }
-        // "Offline" alone repeats the title: the generic reason stays.
-        let status = linkStatus.flatMap { $0.isEmpty || $0 == "Offline" ? nil : $0 }
-        switch state {
-        case .failed:
-            return ("Can't reach this terminal", status ?? "Check that the Mac is on and cmux is open.")
-        case .offline:
-            return (state.quietLine ?? "Your Mac is offline", status ?? "The terminal opens when it is back.")
-        case .connecting(let mac), .reattaching(let mac):
-            return ("Still connecting to \(named(mac))", "Trying again.")
-        case .attached:
-            return nil
-        }
+    static func shown(_ state: TerminalConnectionState, hasFrame: Bool) -> Shown {
+        if hasFrame { return .frame }
+        if state.keepsWarmFrame || state.isAttached { return .nothing }
+        return .skeleton
     }
 
-    /// Whether the panel draws Retry: for every state it can show in (Leo, 2026-11-27:
-    /// "Hidden-error changes keep Retry tested."; held by `HiddenWordsKeepRetryTests`).
-    static func offersRetry(_ state: TerminalConnectionState) -> Bool { !state.isAttached }
-
-    public var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "terminal")
-                .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.6))
-                .accessibilityHidden(true)
-            if let notice = Self.notice(state, linkStatus: linkStatus) {
-                Text(verbatim: notice.title)
-                    .font(.headline)
-                    .foregroundStyle(Color.white)
-                    .multilineTextAlignment(.center)
-                Text(verbatim: notice.detail)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.white.opacity(0.7))
-                    .multilineTextAlignment(.center)
-            }
-            if Self.offersRetry(state) {
-                RetryButton(action: retry)
-                    .accessibilityIdentifier("terminal.connecting.retry")
-            }
+    var body: some View {
+        // One view from connecting to live (R2-5): a tab back from the warm set or a cold
+        // restore shows its last frame at once; once attached the frame stays until the live
+        // rows are drawn, then goes in one frame: a cut, never a fade over live rows at other
+        // positions (R3-4).
+        switch Self.shown(model.connectionState, hasFrame: model.coldFrame != nil) {
+        case .frame, .skeleton:
+            TerminalConnectingView(topInset: layout.topInset, lastFrame: model.coldFrame,
+                                   showsPlaceholder: !model.connectionState.keepsWarmFrame)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea()
+                .transition(.identity)
+        case .nothing:
+            Color.clear
         }
-        .padding(.horizontal, 32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("terminal.connecting.stalled")
-        .environment(\.colorScheme, .dark)
     }
 }
 #endif

@@ -34,16 +34,28 @@ const replacements: Record<string, unknown> = {
   },
   // Kept, so a test that changes the transcript's height can tell the pane it resized.
   ResizeObserver: class {
-    constructor(private readonly callback: () => void) {
+    private readonly targets = new Set<Element>();
+    constructor(private readonly callback: (entries: { target: Element; contentRect: { height: number } }[]) => void) {
       resizeObservers.add(this);
     }
-    observe() {}
-    unobserve() {}
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
     disconnect() {
+      this.targets.clear();
       resizeObservers.delete(this);
     }
+    /// The pane resized: a report with an entry for each transcript scroller this observes, as a
+    /// browser's has (the rows kept their size). A callback always gets its entries.
     fire() {
-      this.callback();
+      this.callback(
+        [...this.targets]
+          .filter((target) => target.classList.contains("acpmux-scroll"))
+          .map((target) => ({ target, contentRect: { height: target.clientHeight } })),
+      );
     }
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -115,7 +127,9 @@ const framesAfterScroll = async () => {
 /// The rail's ticks drawn (support/railFrame.ts), then the frames in which it places its list at the band.
 const railFrame = async () => {
   await drawRailTicks();
-  await act(async () => void (await framesAfterScroll()));
+  await act(async () => {
+    await framesAfterScroll();
+  });
 };
 const withRail = async (acted: PromiseLike<unknown>) => {
   await acted;

@@ -10,6 +10,12 @@ class (the fetch script); this test holds all of them: for each job, a run step 
 repository path needs that path inside the checkout's patterns. A spec that is a `${{ }}` expression, or one a
 later step widens (`git sparse-checkout set|add`, a write to .git/info/sparse-checkout, prefetch-sparse-checkout.sh),
 is not known here, so the job is left out from that point.
+
+A local composite action (`uses: ./.github/actions/X`) counts too: a file its action.yml reaches outside its own
+directory (`$GITHUB_ACTION_PATH/../../../PATH`, `${{ github.action_path }}/../../../PATH`) has to be in the checkout,
+unless its step is continue-on-error or tests the file first (`-f "$...`). #37466 had setup-cmux-tui-rust run
+scripts/ci/keep-job-zig-first.sh, which the web bundle publish's cas job never checked out: every run on a runner
+without ~/.cargo/bin on PATH failed with exit 127 (job 144694430485).
 """
 
 from __future__ import annotations
@@ -70,7 +76,34 @@ def started_paths(run: str) -> list[str]:
     return found
 
 
-def gaps(workflow: dict) -> list[str]:
+ACTION_REF = re.compile(
+    r"(?:\$GITHUB_ACTION_PATH|\$\{GITHUB_ACTION_PATH\}|\$\{\{\s*github\.action_path\s*\}\})/\.\./\.\./\.\./([\w./-]+)"
+)
+
+
+def action_needs(action: str, root: Path = ROOT, seen: tuple[str, ...] = ()) -> list[str]:
+    """Repository files a local composite action (and the local actions it uses) needs outside its directory."""
+    import yaml
+
+    path = root / action / "action.yml"
+    if action in seen or not path.exists():
+        return []
+    found = []
+    for step in ((yaml.safe_load(path.read_text()) or {}).get("runs") or {}).get("steps") or []:
+        uses = str(step.get("uses", ""))
+        if uses.startswith("./"):
+            inner = uses[2:].rstrip("/")
+            found += [f"{inner}/action.yml"] + action_needs(inner, root, seen + (action,))
+        if str(step.get("continue-on-error", "")).lower() == "true":
+            continue
+        text = "\n".join([str(step.get("run", ""))] + [str(v) for v in (step.get("env") or {}).values()])
+        if re.search(r'-f\s+"\$', text):
+            continue
+        found += [m.rstrip(".") for m in ACTION_REF.findall(text)]
+    return found
+
+
+def gaps(workflow: dict, root: Path = ROOT) -> list[str]:
     bad = []
     for name, job in ((workflow or {}).get("jobs") or {}).items():
         spec = None
@@ -86,6 +119,11 @@ def gaps(workflow: dict) -> list[str]:
                     cone = str(w.get("sparse-checkout-cone-mode", True)).lower() != "false"
                     if spec is not None and "${{" in str(spec):
                         spec = None
+                continue
+            if spec is not None and uses.startswith("./.github/actions/"):
+                for rel in action_needs(uses[2:].rstrip("/"), root):
+                    if not _checkout_has(spec, cone, rel):
+                        bad.append(f"job {name} step {step.get('name') or uses!r}: {rel} (used by {uses})")
                 continue
             run = step.get("run")
             if spec is None or not run or step.get("working-directory"):
@@ -117,6 +155,33 @@ class SparseCheckoutsCarryWhatTheyRun(unittest.TestCase):
         self.assertEqual(gaps(wf), ["job g step '?': scripts/ci/ios_sim_run.py"])
         wf["jobs"]["g"]["steps"][0]["with"]["sparse-checkout"] += "scripts/ci/ios_sim_run.py\n"
         self.assertEqual(gaps(wf), [])
+
+    def test_a_local_actions_outside_file_is_caught(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            act = Path(tmp) / ".github/actions/rust"
+            act.mkdir(parents=True)
+            act.joinpath("action.yml").write_text(
+                "runs:\n  using: composite\n  steps:\n"
+                "    - shell: bash\n      env:\n"
+                "        K: ${{ github.action_path }}/../../../scripts/ci/keep.sh\n"
+                '      run: bash "$K"\n'
+                "    - shell: bash\n      run: |\n"
+                '        s="$GITHUB_ACTION_PATH/../../../scripts/ci/opt.sh"\n'
+                '        [[ ! -f "$s" ]] || bash "$s"\n'
+                "    - shell: bash\n      continue-on-error: true\n"
+                '      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/soft.sh"\n'
+            )
+            wf = {"jobs": {"cas": {"steps": [
+                {"uses": "actions/checkout@x", "with": {"sparse-checkout": "/.github/actions/rust/\n",
+                                                       "sparse-checkout-cone-mode": False}},
+                {"uses": "./.github/actions/rust"},
+            ]}}}
+            self.assertEqual(gaps(wf, Path(tmp)),
+                             ["job cas step './.github/actions/rust': scripts/ci/keep.sh (used by ./.github/actions/rust)"])
+            wf["jobs"]["cas"]["steps"][0]["with"]["sparse-checkout"] += "/scripts/ci/keep.sh\n"
+            self.assertEqual(gaps(wf, Path(tmp)), [])
 
     def test_full_checkouts_and_other_paths_pass(self):
         wf = {"jobs": {"a": {"steps": [{"uses": "actions/checkout@x"}, {"run": "python3 scripts/x.py"}]},

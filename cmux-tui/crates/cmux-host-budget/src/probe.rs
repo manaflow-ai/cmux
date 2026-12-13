@@ -126,6 +126,16 @@ pub fn parse_meminfo_swap_used(text: &str) -> Option<f64> {
     Some(((total - kb("SwapFree:")?) / total).clamp(0.0, 1.0))
 }
 
+/// `/proc/meminfo`: swap in use, SwapTotal - SwapFree, in bytes; none when either is missing.
+pub fn parse_meminfo_swap_used_bytes(text: &str) -> Option<u64> {
+    let kb = |key: &str| {
+        text.lines().find_map(|l| {
+            l.strip_prefix(key)?.trim().trim_end_matches("kB").trim().parse::<u64>().ok()
+        })
+    };
+    Some(kb("SwapTotal:")?.saturating_sub(kb("SwapFree:")?).saturating_mul(1024))
+}
+
 /// `/proc/stat`'s aggregate `cpu` line as (all jiffies, idle jiffies). Idle counts
 /// `idle` and `iowait`; `guest` and `guest_nice` are already inside `user` and `nice`.
 pub fn parse_proc_stat_cpu(text: &str) -> Option<(u64, u64)> {
@@ -211,15 +221,11 @@ mod platform {
     use std::ffi::{CStr, CString};
 
     pub(super) fn sample(logical_cpus: u32) -> Sample {
-        let mut load = [0f64; 3];
-        // SAFETY: `load` has room for the 3 values asked for.
-        let load1 = (unsafe { libc::getloadavg(load.as_mut_ptr(), 3) } >= 1).then_some(load[0]);
         // The core counts never change while the daemon runs.
         static CORES: std::sync::OnceLock<(Option<u32>, Option<u32>)> = std::sync::OnceLock::new();
         let (performance_cores, physical_cores) =
             *CORES.get_or_init(|| (perf_level_cores(), count(c"hw.physicalcpu")));
         Sample {
-            load1,
             performance_cores,
             physical_cores,
             logical_cpus,
@@ -229,6 +235,7 @@ mod platform {
             available_ram_fraction: sysctl_i32(c"kern.memorystatus_level")
                 .map(|p| f64::from(p) / 100.0),
             swapout_bytes: swapout_bytes(),
+            swap_used_bytes: swap_used_bytes(),
             cpu_busy: cpu_busy_since_last(),
             thermal_pressure_level: thermal_level(),
             hid_idle_seconds: hid_idle(),
@@ -412,6 +419,24 @@ mod platform {
         Some(String::from_utf8_lossy(bytes.get(..end).unwrap_or(bytes)).into_owned())
     }
 
+    /// `vm.swapusage`'s used bytes.
+    fn swap_used_bytes() -> Option<u64> {
+        // SAFETY: an all-zero xsw_usage is a valid value of this plain C struct.
+        let mut usage: libc::xsw_usage = unsafe { std::mem::zeroed() };
+        let mut size = size_of::<libc::xsw_usage>();
+        // SAFETY: the name is NUL-terminated and `usage`/`size` describe valid storage.
+        let ok = unsafe {
+            libc::sysctlbyname(
+                c"vm.swapusage".as_ptr(),
+                (&raw mut usage).cast(),
+                &raw mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0;
+        (ok && size == size_of::<libc::xsw_usage>()).then_some(usage.xsu_used)
+    }
+
     /// `vm_stat`'s Swapouts (pages) in bytes.
     fn swapout_bytes() -> Option<u64> {
         // One send right for the daemon's life, not one per sample.
@@ -450,7 +475,6 @@ mod platform {
             .filter(|_| page > 0)
             .map(|pages| pages.saturating_mul(page as u64));
         Sample {
-            load1: read("/proc/loadavg").and_then(|s| super::parse_loadavg(&s)),
             performance_cores: None,
             physical_cores: None,
             logical_cpus,
@@ -460,6 +484,8 @@ mod platform {
             available_ram_fraction: read("/proc/meminfo")
                 .and_then(|s| super::parse_meminfo_available(&s)),
             swapout_bytes,
+            swap_used_bytes: read("/proc/meminfo")
+                .and_then(|s| super::parse_meminfo_swap_used_bytes(&s)),
             cpu_busy: read("/proc/stat")
                 .and_then(|s| super::parse_proc_stat_cpu(&s))
                 .and_then(busy_since_last),

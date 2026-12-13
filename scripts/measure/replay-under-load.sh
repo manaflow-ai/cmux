@@ -28,6 +28,10 @@
 # threads over those CPUs, sampled from /proc while the replay ran), stressors, commit, host. Exit 0 with a reading,
 # 1 when the bench failed (the document then has `error`), 2 on bad arguments.
 set -uo pipefail
+# realpath -m is GNU-only: macOS's realpath takes only -q, so a Mac fleet step died at its first path flag
+# (2026-11-30, step 5ca89cc230ba3684342d935c: "realpath: illegal option -- m"). Python's realpath resolves a
+# path that need not exist, as -m does, on both.
+realpath_m() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 root="$(git rev-parse --show-toplevel)"
 out="$root/artifacts/replay-under-load/reading.json"
 cores=""
@@ -39,12 +43,12 @@ while [ $# -gt 0 ]; do
   case "$1" in
     # Paths are resolved here, from the caller's directory: the run cds into webviews/ below, where a relative
     # --out landed in webviews/ instead (run 46146790475 wrote no artifacts/vfp95/run.json).
-    --out) out="$(realpath -m "$2")"; shift 2 ;;
+    --out) out="$(realpath_m "$2")"; shift 2 ;;
     --cores) cores="$2"; shift 2 ;;
     --load-qos) load_qos="$2"; shift 2 ;;
-    --log) bench_args+=("$1" "$(realpath -m "$2")"); shift 2 ;;
+    --log) bench_args+=("$1" "$(realpath_m "$2")"); shift 2 ;;
     --seconds|--rate|--warm|--painter|--history-rows|--hidden-page) bench_args+=("$1" "$2"); shift 2 ;;
-    --trace) trace="$(realpath -m "$2")"; bench_args+=("$1" "$trace"); shift 2 ;;
+    --trace) trace="$(realpath_m "$2")"; bench_args+=("$1" "$trace"); shift 2 ;;
     --profile) bench_args+=("$1"); profile=1; shift ;;
     # The bench's RENDERS=1 counts (which renders took a new snapshot, which memo missed) as a flag: a fleet step's
     # env allowlist refuses RENDERS, so a Mac run could not ask for them (2026-11-30).
@@ -117,6 +121,15 @@ cd "$root/webviews" || exit 1
 # The pages' generated/strings.json files are gitignored and written only by the install's best-effort postinstall,
 # so a kept node_modules (the timer's every run after the first) builds without them. Write them every run.
 bun scripts/pages/gen-strings.mjs >"$work/strings.log" 2>&1 || { tail -20 "$work/strings.log" >&2; exit 1; }
+# The bench launches what the tests launch (webviews/bench/browsers.ts, since #70812): the pinned chrome-headless-shell
+# at CMUX_CHROME_HEADLESS_SHELL, else the system Chrome. A fresh Linux pool worker has neither, so the perf-vm-replay
+# fleet job failed at launch ("Chromium distribution 'chrome' is not found at /opt/google/chrome/chrome") and
+# published no number. Fetch them here and export the shell's path, as scripts/ci/web-bisect-probe.sh does.
+if [ -z "$darwin" ] && [ -z "${CMUX_CHROME_HEADLESS_SHELL:-}" ]; then
+  chrome_out="$(bash ../scripts/ci/ensure-system-chrome.sh 2>"$work/chrome.log")" || { tail -20 "$work/chrome.log" >&2; exit 1; }
+  shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
+  [ -n "$shell_line" ] && export CMUX_CHROME_HEADLESS_SHELL="${shell_line#CMUX_CHROME_HEADLESS_SHELL=}"
+fi
 
 # The class the load runs in (--load-qos); empty for default.
 load_wrap=()

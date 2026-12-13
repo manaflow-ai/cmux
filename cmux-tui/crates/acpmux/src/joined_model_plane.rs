@@ -51,7 +51,7 @@ pub(crate) struct Join {
 impl Join {
     /// The join of a record's `hub_origin`; None for a malformed, non-https or IP-literal origin.
     pub(crate) fn of(hub_origin: &str) -> Option<Join> {
-        let origin = crate::cli::cloud_join::hub_origin(hub_origin).ok()?;
+        let origin = crate::cloud_join::hub_origin(hub_origin).ok()?;
         HostPattern::parse(origin.strip_prefix("https://")?)?;
         Some(Join { origin })
     }
@@ -91,7 +91,7 @@ pub(crate) fn state() -> Result<Option<Join>, String> {
         )
     })?;
     let credential = Zeroizing::new(
-        crate::cli::cloud_join::read_join_credential(join.origin())
+        crate::cloud_join::read_join_credential(join.origin())
             .map_err(|error| format!("{error:#}"))?,
     );
     drop(credential);
@@ -207,7 +207,7 @@ fn read_now() -> Read {
         return Read::NotJoined;
     }
     let Some(join) = Join::of(&record.hub_origin) else { return Read::NotJoined };
-    match crate::cli::cloud_join::read_join_credential(join.origin()) {
+    match crate::cloud_join::read_join_credential(join.origin()) {
         Ok(value) => Read::Joined(join, Zeroizing::new(value)),
         Err(_) => Read::Unread,
     }
@@ -268,8 +268,7 @@ pub(crate) fn secret_for_proxy() -> Option<Secret> {
 pub fn github_machine() -> Option<cmux_host::github_cli_joined::JoinedMachine> {
     let record = crate::machine_record::load().ok()??;
     let join = Join::of(&record.hub_origin)?;
-    let credential =
-        Zeroizing::new(crate::cli::cloud_join::read_join_credential(join.origin()).ok()?);
+    let credential = Zeroizing::new(crate::cloud_join::read_join_credential(join.origin()).ok()?);
     Some(cmux_host::github_cli_joined::JoinedMachine {
         hub_origin: join.origin().to_owned(),
         credential,
@@ -310,6 +309,35 @@ pub(crate) fn may_opt_in(env: &BTreeMap<String, String>, env_name: &str, agent: 
     let home = var("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
     let inputs = Inputs { root: Path::new("/"), home: &home, var: &var, broker: false };
     opted_in(&inputs, env_name, agent)
+}
+
+/// `acpmux harness route ID`'s answer: `team` when a session of `agent` (`claude`, `codex`)
+/// here takes the team's model route, so it needs no sign-in of its own: the launch's choice
+/// ([`may_opt_in`] with no profile env) is `team` and this machine is a cmux Cloud machine or
+/// has a usable join ([`now`]). Else `own`.
+pub(crate) fn route_word(agent: &str) -> &'static str {
+    let var = |k: &str| {
+        crate::login_env::var(k).or_else(|| std::env::var(k).ok()).filter(|v| !v.is_empty())
+    };
+    let home = var("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
+    let inputs = Inputs { root: Path::new("/"), home: &home, var: &var, broker: false };
+    if takes_team_route(&inputs, agent, || now().is_some()) { "team" } else { "own" }
+}
+
+/// [`route_word`] over `inputs`: the agent's pin or recorded choice is `team` and the machine is
+/// a cmux Cloud machine (under `inputs.root`) or `joined` says it has a usable join.
+pub(crate) fn takes_team_route(
+    inputs: &Inputs<'_>,
+    agent: &str,
+    joined: impl FnOnce() -> bool,
+) -> bool {
+    let env_name = match agent {
+        "claude" => "CMUX_CLAUDE_AUTH",
+        "codex" => "CMUX_CODEX_AUTH",
+        _ => return false,
+    };
+    opted_in(inputs, env_name, agent)
+        && (crate::codex_cloud_auth::owner_cloud_image_at(inputs.root) || joined())
 }
 
 /// The header's value as the agent holds it: the placeholder the proxy fills.
@@ -363,6 +391,6 @@ pub(crate) fn apply_codex(argv: &mut Vec<String>, join: &Join) {
     argv.splice(at..at, codex_args(join));
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "joined_model_plane_tests.rs"]
 mod tests;

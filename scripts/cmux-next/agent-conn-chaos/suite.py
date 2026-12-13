@@ -84,6 +84,10 @@ FAULT_AT_S = 8.0
 COUNT, RATE = 240, 4.0  # a 60 s reply: every fault lands mid-turn and the turn outlives it
 
 
+class SetupFailure(RuntimeError):
+    """The suite could not prepare the app and its agent harness."""
+
+
 def log(msg: str):
     print(f"conn-chaos: {msg}", file=sys.stderr, flush=True)
 
@@ -95,25 +99,40 @@ class Run:
         self.root = tempfile.mkdtemp(prefix="agent-conn-chaos-")
         self.agent_log = os.path.join(self.root, "agent.ndjson")
         self.acpmux_home = os.path.join(self.root, "acpmux")
-        self.env = {"ACPMUX_HOME": self.acpmux_home}
+        # CMUX_DEV_KEEP_HELPERS=1: a tagged DEV build starts `cmux-tui __dev-reaper`, which SIGTERMs the daemon and
+        # every agent host once the app's process is gone (DevBuildReaper.swift). A shipped app starts none, so with
+        # the reaper on, the app-kill and update cases measured the reaper cutting the turn, not the app's recovery.
+        self.env = {"ACPMUX_HOME": self.acpmux_home, "CMUX_DEV_KEEP_HELPERS": "1"}
         self.config = {}
         self.scratch = None
         self.generation = 0
-        self.launch()
+        try:
+            self.launch()
+        except Exception:
+            self.close()
+            raise
 
     def launch(self):
         self.pid, self.sock, self.scratch = bm.launch(self.bundle, self.config, self.env, scratch=self.scratch)
         self.app = bm.App(self.bundle, self.sock)
         args = shlex.quote(AGENT) + " " + shlex.quote(self.agent_log)
-        for _ in range(5):
+        try:
+            daemon_socket = bm.FakeChats.acpmux_socket(self.bundle, home=self.acpmux_home)
+        except (SystemExit, OSError) as error:
+            raise SetupFailure(f"app acpmux daemon did not become ready: {error}") from error
+        added = {}
+        for attempt in range(5):
             added = self.app.run("agent.harness.add", id=bm.FAKE_AGENT_ID, name="Conn chaos", command=sys.executable,
                                  args=args, protocol="acp", replace="true")
-            if "timeout" not in str(added.get("code") or added.get("error") or ""):
+            error_text = str(added.get("message") or added.get("error") or added.get("code") or "")
+            if not error_text:
                 break
-            time.sleep(5)  # test script: the app is still starting (bench_memory.FakeChats)
-        if added.get("error") or added.get("code"):
-            raise SystemExit(f"conn-chaos: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.cli_env = bm.acpmux_cli_env(bm.FakeChats.acpmux_socket(self.bundle, home=self.acpmux_home), home=self.acpmux_home)
+            daemon_unavailable = "timeout" in error_text.lower() or "unavailable" in error_text.lower()
+            daemon_unavailable = daemon_unavailable or "daemon is not running" in error_text.lower()
+            if not daemon_unavailable or attempt == 4:
+                raise SetupFailure(f"agent.harness.add: {error_text}")
+            time.sleep(5)  # test script: the app's daemon can finish attaching after its socket listens
+        self.cli_env = bm.acpmux_cli_env(daemon_socket, home=self.acpmux_home)
 
     def pane(self, action: str, timeout: float = 30, **params) -> dict:
         result = bp.rpc(self.sock, "debug.agent_pane", dict(params, action=action), timeout=timeout)
@@ -126,11 +145,60 @@ class Run:
         except OSError:
             return []
 
+    def daemon_log_size(self) -> dict[str, int]:
+        sizes = {}
+        for folder, _dirs, files in os.walk(self.acpmux_home):
+            for name in files:
+                if name.endswith(".log"):
+                    path = os.path.join(folder, name)
+                    try:
+                        sizes[path] = os.path.getsize(path)
+                    except OSError:
+                        pass
+        return sizes
+
+    def daemon_log_since(self, before: dict[str, int], lines: int = 60) -> list[str]:
+        """What this run's daemon logged since `before` (daemon_log_size): the evidence of a failed case."""
+        out: list[str] = []
+        for path, size in sorted(self.daemon_log_size().items()):
+            start = before.get(path, 0)
+            if size <= start:
+                continue
+            try:
+                with open(path, "rb") as handle:
+                    handle.seek(start)
+                    text = handle.read(400_000).decode("utf-8", "replace")
+            except OSError:
+                continue
+            out += [f"{os.path.basename(path)}: {line}" for line in text.splitlines() if line.strip()]
+        # Every line about the daemon's own life whole (who stopped it, what it kept), then the tail.
+        life = [line[:1500] for line in out if LIFE.search(line)]
+        return life[-80:] + ["(tail)"] + [line[:300] for line in out[-lines:]]
+
+    def processes(self) -> list[str]:
+        """This run's bundle processes now (pid, parent, command): who is who when a log names a pid."""
+        return [f"{pid} {ppid} {cmd[:260]}" for pid, ppid, cmd in bm.process_table() if bm.in_bundle(cmd, self.bundle) is not None]
+
+    def app_log(self, seconds: int) -> list[str]:
+        """What the app logged about its acpmux daemon in the last `seconds` (the unified log)."""
+        try:
+            got = subprocess.run(
+                ["/usr/bin/log", "show", "--last", f"{seconds}s", "--style", "compact", "--info", "--predicate",
+                 'subsystem == "com.cmuxterm.app.next" AND category == "agent-pane.acpmux"'],
+                capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return [f"log show: {error}"]
+        return [line[:700] for line in got.stdout.splitlines() if line.strip()][-120:]
+
     def close(self):
         bm.end_bundle(self.bundle)
         if self.scratch:
             shutil.rmtree(self.scratch, ignore_errors=True)
         shutil.rmtree(self.root, ignore_errors=True)
+
+
+LIFE = re.compile(r"stopping|stopped|SIGTERM|SIGKILL|owner app|orphan|restart|handoff|hand(ed|ing) |adopt|cut \d+ turn|kept|acpmux ready|"
+                  r"agent stopped .*hosted|agent host|exec in place", re.I)
 
 
 class Watch(threading.Thread):
@@ -165,7 +233,8 @@ class Watch(threading.Thread):
         for text in texts:
             hit = next((p.pattern for p in FORBIDDEN if p.search(text)), None) or ("Retry" if RETRY.search(text) else None)
             if hit:
-                self.seen.append({"at": at, "pattern": hit, "text": text[:160]})
+                self.seen.append({"at": at, "pattern": hit, "text": text[:160], "connection": state.get("connection"),
+                                  "working": state.get("isWorking")})
 
     def connected_since(self, start: float) -> float | None:
         """The first moment at or after `start` the shown chat was this session's and its link was up (link_up)."""
@@ -252,10 +321,20 @@ def inject(run: Run, case: str, watch: Watch, ping: str) -> dict:
     info: dict = {}
 
     def ping_on_page():
-        sent = run.pane("send_prompt", timeout=40, text=ping)
-        info["ping_sent_via"] = "page composer, link down"
-        if sent.get("error"):
-            info["ping_error"] = str(sent["error"])[:300]
+        # compose_send is the composer's own send (typing and Return): it holds a prompt for a link that is
+        # down and queues one behind a running turn. send_prompt is the bare chat.send and does neither.
+        # A page that was just relaunched may not show its composer yet: ask again for up to 40 s.
+        info["ping_sent_via"] = "page composer (compose_send), link down"
+        until = time.monotonic() + 40
+        while True:
+            sent = run.pane("compose_send", timeout=40, text=ping)
+            if sent.get("sent") is True:
+                info.pop("ping_error", None)
+                return
+            info["ping_error"] = str(sent.get("error") or f"composer kept the prompt: {sent.get('blocked')}")[:300]
+            if time.monotonic() >= until:
+                return
+            time.sleep(1)  # test script: the relaunched page's composer is not up yet
 
     if case in ("update-midturn", "app-sigkill"):
         watch.paused.set()
@@ -332,6 +411,8 @@ def run_case(run: Run, case: str) -> dict:
     nonce = uuid.uuid4().hex[:10]
     ping = f"chaos-ping: {nonce}"
     result: dict = {"case": case, "bound_s": BOUND[case], "failures": []}
+    logged = run.daemon_log_size()
+    before_processes, app_pid_before, case_started = run.processes(), run.pid, time.monotonic()
     session = load.new_session(run.app.cli_path, run.cli_env, f"chaos {case}")
     if not session or not load.open_workspace(run.app, session):
         result["failures"].append("could not open a chat on the test agent")
@@ -348,6 +429,12 @@ def run_case(run: Run, case: str) -> dict:
     fault_start = time.monotonic()
     try:
         info = inject(run, case, watch, ping)
+    except SetupFailure as error:
+        watch.stop.set()
+        watch.join(5)
+        result["status"] = "setup"
+        result["failures"].append(f"setup: {error!r}"[:400])
+        return result
     except Exception as error:  # a fault the harness could not inject is a harness failure, reported as one
         info = {"fault_end": time.monotonic(), "harness_error": repr(error)[:300]}
         result["failures"].append(f"harness: {error!r}"[:300])
@@ -414,10 +501,19 @@ def run_case(run: Run, case: str) -> dict:
     if state.get("missingSession") or state.get("unavailable"):
         result["failures"].append(f"chat unavailable: {state.get('missingSession') or state.get('unavailable')}")
     result["samples"] = len(watch.samples)
+    if result["failures"]:
+        result["daemon_log"] = run.daemon_log_since(logged)
+        result["processes_before"] = before_processes
+        result["processes_after"] = run.processes()
+        result["app_pid_before"] = app_pid_before
+        result["app_log"] = run.app_log(int(time.monotonic() - case_started) + 5)
+        result["agent_log"] = [e for e in entries if e.get("tag") == tag or tag in str(e.get("text", "")) or e.get("text") == ping]
     return result
 
 
 def verdict(result: dict) -> str:
+    if result.get("status") == "setup":
+        return "setup"
     if result.get("status") == "not-run":
         return "not-run"
     failed = bool(result["failures"])
@@ -456,24 +552,36 @@ def main(argv=None):
             raise SystemExit(f"conn-chaos: unknown case {case} (known: {', '.join(CASES)})")
     signal.signal(signal.SIGTERM, bm.interrupted)
     bp.wipe_state(args.app)
-    run = Run(args)
     results = []
+    run = None
     try:
+        run = Run(args)
+    except SetupFailure as error:
         for case in cases:
-            log(f"case {case}")
-            try:
-                result = run_case(run, case)
-            except Exception as error:
-                result = {"case": case, "failures": [f"harness: {error!r}"[:400]]}
-            result["verdict"] = verdict(result)
-            if result["case"] in XFAIL:
-                result["xfail_until"] = XFAIL[result["case"]]
+            result = {"case": case, "status": "setup", "bound_s": BOUND[case],
+                      "failures": [f"setup: {error}"], "verdict": "setup"}
             results.append(result)
-            waits = f" waits_on={XFAIL[case]}" if case in XFAIL else ""
-            print(f"AGENT-CONN-CHAOS case={case} verdict={result['verdict'].upper()}{waits} recovery_s={result.get('recovery_s')} "
-                  f"bound_s={result.get('bound_s')} failures={json.dumps(result['failures'])}", flush=True)
-    finally:
-        run.close()
+            print(f"AGENT-CONN-CHAOS case={case} verdict=SETUP recovery_s=None bound_s={BOUND[case]} "
+                  f"failures={json.dumps(result['failures'])}", flush=True)
+    else:
+        try:
+            for case in cases:
+                log(f"case {case}")
+                try:
+                    result = run_case(run, case)
+                except SetupFailure as error:
+                    result = {"case": case, "status": "setup", "failures": [f"setup: {error}"[:400]]}
+                except Exception as error:
+                    result = {"case": case, "failures": [f"harness: {error!r}"[:400]]}
+                result["verdict"] = verdict(result)
+                if result["case"] in XFAIL:
+                    result["xfail_until"] = XFAIL[result["case"]]
+                results.append(result)
+                waits = f" waits_on={XFAIL[case]}" if case in XFAIL else ""
+                print(f"AGENT-CONN-CHAOS case={case} verdict={result['verdict'].upper()}{waits} recovery_s={result.get('recovery_s')} "
+                      f"bound_s={result.get('bound_s')} failures={json.dumps(result['failures'])}", flush=True)
+        finally:
+            run.close()
     print("AGENT-CONN-CHAOS-TABLE-BEGIN")
     print("| case | verdict | recovery s | bound s | failures |\n|---|---|---|---|---|")
     for r in results:
@@ -483,7 +591,7 @@ def main(argv=None):
     if args.out:
         with open(args.out, "w") as handle:
             json.dump({"app": args.app, "results": results}, handle, indent=1)
-    bad = [r for r in results if r["verdict"] in ("fail", "xpass")]
+    bad = [r for r in results if r["verdict"] in ("fail", "setup", "xpass")]
     return 1 if bad or not results else 0
 
 

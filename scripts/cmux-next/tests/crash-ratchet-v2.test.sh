@@ -271,7 +271,8 @@ reset
 
 # 14. async_closure_default_arg (cx-bsue, Swift 6.3.3 weak-symbol context size mismatch): an
 #    async closure literal as a parameter default counts; a stored property with an async
-#    closure value and a non-async default do not.
+#    closure value and a non-async default do not, nor does the next parameter's sync
+#    default after an async parameter with none (SettingsBillingUsage.init, 2026-12-01).
 cat > "$app/Sources/M/A.swift" <<'SWIFT'
 init(sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {}
 func f(isOnline: @escaping @Sendable () async -> Bool = { true },
@@ -282,6 +283,8 @@ if out="$(ratchet)"; then fail "async closure defaults passed: $out"; fi
 cat > "$app/Sources/M/A.swift" <<'SWIFT'
 var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 func g(done: @escaping () -> Void = {}) {}
+init(cli: @escaping @MainActor () async -> URL?, planName: @escaping @MainActor (String) -> String? = { _ in nil },
+     run: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data) = Runner.run) {}
 SWIFT
 out="$(ratchet)" || fail "a stored async closure or a sync default counted: $out"
 reset

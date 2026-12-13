@@ -158,7 +158,7 @@ if "remote-probe" in command:
 /// Writes an executable without this process holding a write descriptor
 /// for it: a sibling test's fork would inherit one and executing the script
 /// would fail with ETXTBSY. A short-lived `sh` writes it instead.
-fn write_executable(path: &Path, contents: &[u8]) {
+pub(crate) fn write_executable(path: &Path, contents: &[u8]) {
     use std::io::Write as _;
     let mut child = std::process::Command::new("/bin/sh")
         .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
@@ -270,6 +270,37 @@ async fn auth_clock_records_master_authentication_time() {
     // Reusing the live master authenticates nothing more.
     share.client_arguments(&fake.target()).await.unwrap();
     assert_eq!(clock.excluded(Instant::now() + Duration::from_secs(5)), spent);
+}
+
+#[test]
+fn auth_clock_counts_overlapping_targets_once() {
+    let clock = SshAuthClock::default();
+    let target_a = SshTarget {
+        ssh_binary: "ssh".into(),
+        destination: "a".into(),
+        port: None,
+        extra_args: Vec::new(),
+    };
+    let target_b = SshTarget { destination: "b".into(), ..target_a.clone() };
+    let start = Instant::now();
+    let end = start + Duration::from_secs(10);
+    let mut states = clock.state.lock().unwrap();
+    states.insert(
+        target_a.clone(),
+        AuthClockState {
+            intervals: vec![(start, start + Duration::from_secs(7))],
+            ..AuthClockState::default()
+        },
+    );
+    states.insert(
+        target_b.clone(),
+        AuthClockState {
+            intervals: vec![(start + Duration::from_secs(3), end)],
+            ..AuthClockState::default()
+        },
+    );
+    drop(states);
+    assert_eq!(clock.excluded_for_targets(&[target_a, target_b], end), Duration::from_secs(10));
 }
 
 #[tokio::test]
@@ -451,7 +482,7 @@ async fn unavailable_socket_is_retried_once_on_reconnect() {
     assert!(share.client_arguments(&target).await.unwrap().is_empty());
     assert!(share.client_arguments(&target).await.unwrap().is_empty());
     assert_eq!(fake.authentications(), 1, "no repeated prompts within one connect");
-    share.retry_unavailable();
+    share.retry_unavailable(std::slice::from_ref(&target)).await;
     let (first, second) =
         tokio::join!(share.client_arguments(&target), share.client_arguments(&target));
     let first = first.unwrap();

@@ -17,6 +17,13 @@ import types
 import unittest
 from pathlib import Path
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -51,6 +58,7 @@ def row(name, status="idle", sid=None, updated=1, createdAt=None, **tags):
 ANY = lambda r: (0, 1)  # noqa: E731  every lane committed in the area (the role tests' premise)
 NONE = lambda r: None  # noqa: E731  commits read, nobody's in the area
 ROLE = "committed in the area last (1970-01-01)"
+GONE = "no live lane owns it (owns= tag)"
 
 
 class Holder(unittest.TestCase):
@@ -67,8 +75,8 @@ class Holder(unittest.TestCase):
         self.assertEqual(live.cell_lanes(cell), ["tabs-refine", "tab-strip-*"])
         rows = [row("h1/tab-strip-old", "closed", updated=9), row("h2/tab-strip-pins", updated=3),
                 row("h3/tabs-refine", "ready", updated=5), row("h4/sidebar-x", updated=99)]
-        self.assertEqual(live.holder(cell, rows, "", worked=ANY), ("h3/tabs-refine", f"a lane of tabs-refine,tab-strip-*, {ROLE}"))
-        # a name alone holds nothing: no commits read, or none in the area, and the push goes down the chain
+        # a lane name filling the glob, with or without commits in the area, holds nothing: only an owns= tag does
+        self.assertEqual(live.holder(cell, rows, "", worked=ANY)[0], None)
         self.assertEqual(live.holder(cell, rows, "")[0], None)
         self.assertEqual(live.holder(cell, rows, "", worked=NONE)[0], None)
 
@@ -76,7 +84,7 @@ class Holder(unittest.TestCase):
         # 2026-11-23: `lanes *sidebar*` sent every sidebar push to finish-cmux-52161-sidebar, a one-PR finisher.
         cell = "sidebar lanes: lanes *sidebar* (coordinator rule 2026-11-23)"
         rows = [row("g9/finish-cmux-52161-sidebar", "running", updated=99), row("g12/sidebar-running-tree", updated=3)]
-        self.assertEqual(live.holder(cell, rows, "", worked=ANY), ("g12/sidebar-running-tree", f"a lane of *sidebar*, {ROLE}"))
+        self.assertIsNone(live.holder(cell, rows, "", worked=ANY)[0])
         only = [row("g9/finish-cmux-52161-sidebar", "running"), row("c/coord", owns="coordinator")]
         self.assertEqual(live.holder(cell, only, "", worked=ANY)[0], "c/coord")
         self.assertFalse(live.FINISHER.match("sidebar-finish-pass"))
@@ -89,10 +97,10 @@ class Holder(unittest.TestCase):
         cell = "sidebar lanes: lanes *sidebar* (coordinator rule 2026-11-23)"
         rows = [row("g7/rex-sidebar-look", "running", updated=99), row("g9/finish-cmux-52161-sidebar", updated=98),
                 row("g3/sidebar-owner", updated=2)]
-        self.assertEqual(live.holder(cell, rows, "", worked=ANY), ("g3/sidebar-owner", f"a lane of *sidebar*, {ROLE}"))
+        self.assertIsNone(live.holder(cell, rows, "", worked=ANY)[0])
         rows = rows[:2] + [row("c/coord", owns="coordinator")]
         who, how = live.holder(cell, rows, "", worked=NONE)
-        self.assertEqual((who, how), ("c/coord", "no live lane of *sidebar* committed in it; the coordinator"))
+        self.assertEqual((who, how), ("c/coord", f"{GONE}; the coordinator"))
         self.assertTrue(live.is_fallback(how))
         tagged = rows + [row("g7/rex-sidebar-look-2", owns="PL-sidebar")]
         self.assertEqual(hold("PL-sidebar, else lanes *sidebar*", tagged, "")[0], "g7/rex-sidebar-look-2")
@@ -138,24 +146,14 @@ class Holder(unittest.TestCase):
                    "gcp-codex-swarm-07/feed-design-feed-style-281116-bdb0": (1_795_850_000, 1_795_872_000)}
         return rows, lambda r: commits.get(r["name"])
 
-    def test_the_1128_sidebar_pushes_go_to_the_lane_that_committed_there_never_a_name_or_the_pusher(self):
+    def test_the_1128_sidebar_pushes_go_to_the_coordinator_never_a_name_a_commit_or_the_pusher(self):
         rows, worked = self._sidebar_listing()
-        # Before, the name glob alone made the bench lane holder of every one of them; with no commits read (no
-        # agent-link key) a name still holds nothing now: the coordinator hears it.
+        # No row carries an owns= tag, so nobody holds the area: not the bench lane by its name, not a committer
+        # (even with the commits read), not the pusher. The coordinator is the fallback.
         for head, pusher, branch in self.MISROUTES_1128:
-            self.assertEqual(live.holder(self.SIDEBAR_CELL, rows, "", "Sidebar", pusher, branch)[0], "c/coord", head)
-        for head, pusher, branch in self.MISROUTES_1128:
-            who, how = live.holder(self.SIDEBAR_CELL, rows, "", "Sidebar", pusher, branch, worked)
-            self.assertNotEqual(who, self.BENCH, head)
-            self.assertNotEqual(who, pusher, head)
-            self.assertFalse(live.is_self(how), head)
-            # the newest committer that is not the pusher (nor a PR finisher): another pusher still working there
-            self.assertIn(who, {p for _, p, _ in self.MISROUTES_1128}, head)
-            self.assertTrue(how.startswith("committed in the area last ("), how)
-        quiet = [r for r in rows if r["name"] in (self.BENCH, "fs-agent-lane-22/dsa-macos-sidebar-settings", "c/coord")]
-        for head, pusher, branch in self.MISROUTES_1128:
-            who, how = live.holder(self.SIDEBAR_CELL, quiet, "", "Sidebar", pusher, branch, worked)
-            self.assertEqual((who, how), ("c/coord", "no live lane of *sidebar* committed in it; the coordinator"), head)
+            for read in (None, worked):
+                who, how = live.holder(self.SIDEBAR_CELL, rows, "", "Sidebar", pusher, branch, read)
+                self.assertEqual((who, how), ("c/coord", f"{GONE}; the coordinator"), head)
 
     def test_an_owns_tag_still_outranks_the_committers_and_a_young_session_never_holds_by_commits(self):
         rows, worked = self._sidebar_listing()
@@ -172,7 +170,7 @@ class Holder(unittest.TestCase):
         cell = "PL-acpmux (session cmux-4f)"
         rows = [row("h1/cmux-4f", "running"), row("c/coord", owns="coordinator")]
         self.assertEqual(live.holder(cell, rows, "", None, "h1/cmux-4f")[0], "c/coord")
-        self.assertEqual(live.holder(cell, rows[1:], "", None, "c/coord"), (None, "cmux-4f gone; no live lead or coordinator"))
+        self.assertEqual(live.holder(cell, rows[1:], "", None, "c/coord"), (None, f"{GONE}; no live lead or coordinator"))
 
     def test_an_agent_id_is_the_keyed_hash_acpmux_mints(self):
         # opaque_agent_id_tests.rs: Key(b"0123456789abcdef").id("Lane-Host", "claude", "s1") == aid-6ca1e7736f56c73fb9b8
@@ -315,26 +313,26 @@ class Holder(unittest.TestCase):
             ("gcp-agent-lane-17/moved-goal-next-code-shrinks-a-2-2", "lane/layout-scroll-to-rust"),
         ]
         lane_rows = [row(p, "running", updated=5) for p, _ in pushers]
-        # by branch: lane/layout-scroll-to-rust holds it itself, the stale tag notwithstanding
+        # a branch or session name filling the role's globs holds nothing: the tag holder (stale or not) does
         p, b = pushers[3]
-        self.assertEqual(hold(cell, [stale, coord, *lane_rows], "", area, p, b), (p, "the pushing lane, a lane of motion-*,layout-*"))
-        # by session name
+        self.assertEqual(hold(cell, [stale, coord, *lane_rows], "", area, p, b)[0], stale["name"])
         mine = "h/layout-scroll-to-rust"
-        self.assertEqual(hold(cell, [stale, coord], "", area, mine, "lane/other")[0], mine)
+        self.assertEqual(hold(cell, [stale, coord], "", area, mine, "lane/other")[0], stale["name"])
+        self.assertEqual(hold(cell, [coord], "", area, mine, "lane/other")[0], "c/coord")
         # by its own tag
         tagged = row("h/keeper", "running", owns="PL-motion-core")
         self.assertEqual(hold(cell, [stale, tagged], "", area, "h/keeper", "lane/x"),
                          ("h/keeper", "the pushing lane, holds owns=PL-motion-core"))
         self.assertTrue(live.is_self(hold(cell, [tagged], "", area, "h/keeper")[1]))
-        # a pusher outside the row: with the stale tag removed and no lane of the role, the coordinator, unheld
+        # a pusher outside the row: with the stale tag removed, the coordinator, unheld
         for p, b in pushers[:3]:
             who, how = live.holder(cell, [coord, *lane_rows], "", area, p, b)
-            self.assertEqual((who, how), ("c/coord", "no live lane of motion-*,layout-*; the coordinator"), p)
+            self.assertEqual((who, how), ("c/coord", f"{GONE}; the coordinator"), p)
             self.assertTrue(live.is_fallback(how))
-        # ... and a live lane of the role that committed in it when there is one
+        # a live lane of the role that committed in it still holds nothing
         motion = row("h9/motion-spring-tune", "running", updated=1)
         did = lambda r: (0, 1) if r["name"] == motion["name"] else None  # noqa: E731
-        self.assertEqual(live.holder(cell, [coord, motion, *lane_rows], "", area, *pushers[2], did)[0], "h9/motion-spring-tune")
+        self.assertEqual(live.holder(cell, [coord, motion, *lane_rows], "", area, *pushers[2], did)[0], "c/coord")
         self.assertEqual(live.holder(cell, [coord, motion, *lane_rows], "", area, *pushers[2])[0], "c/coord")
         # a local bare-named row is the pusher's own row
         local = row("ask-x", "ready", owns="PL-motion-core")
@@ -351,19 +349,17 @@ class Holder(unittest.TestCase):
     def test_a_role_with_no_live_lane_falls_to_the_coordinator(self):
         rows = [row("h1/tabs-refine", "closed"), row("c/coord", owns="coordinator")]
         found = live.holder("Aziz (human); lanes ios-*", rows, "")
-        self.assertEqual(found, ("c/coord", "no live lane of ios-*; the coordinator"))
+        self.assertEqual(found, ("c/coord", f"{GONE}; the coordinator"))
         self.assertTrue(live.is_fallback(found[1]))
 
-    def test_the_named_session_while_it_is_live(self):
-        self.assertEqual(live.holder(CELL, [row("host-a/cmux-4f", "running")], ""), ("host-a/cmux-4f", "named"))
+    def test_the_session_a_cell_names_holds_nothing_without_a_tag(self):
+        self.assertIsNone(live.holder(CELL, [row("host-a/cmux-4f", "running")], "")[0])
 
-    def test_a_gone_session_falls_to_its_successor_chain(self):
+    def test_a_successor_chain_holds_nothing_without_a_tag(self):
         rows = [row("host-a/cmux-4f", "closed", sid="A"),
                 row("host-c/cmux-4f-2", "closed", sid="B", succeeds="A"),
                 row("host-c/cmux-4f-3", "ready", sid="C", succeeds="B")]
-        self.assertEqual(live.holder(CELL, rows, ""), ("host-c/cmux-4f-3", "successor of cmux-4f"))
-        failover = [row("host-a/cmux-4f", "closed", failover="host-d/acpmux-next"), row("host-d/acpmux-next")]
-        self.assertEqual(live.holder(CELL, failover, "")[0], "host-d/acpmux-next")
+        self.assertIsNone(live.holder(CELL, rows, "")[0])
 
     def test_a_successor_loop_ends(self):
         rows = [row("x/cmux-4f", "closed", sid="A", failover="x/b"), row("x/b", "closed", sid="B", failover="x/cmux-4f")]
@@ -374,9 +370,9 @@ class Holder(unittest.TestCase):
         self.assertEqual(live.holder(CELL, gone + [row("h/perf", owns="PL-lead")], "")[0], "h/perf")
         who, how = live.holder(CELL, gone + [row("host-a/coordinator", "running")], "host-a/coordinator")
         self.assertEqual(who, "host-a/coordinator")
-        self.assertIn("cmux-4f gone; the coordinator", how)
+        self.assertIn(f"{GONE}; the coordinator", how)
         self.assertEqual(live.holder(CELL, gone, "host-a/coordinator"),
-                         (None, "cmux-4f gone; no live lead or coordinator"))
+                         (None, f"{GONE}; no live lead or coordinator"))
 
     def test_a_stale_row_is_not_live(self):
         self.assertFalse(live.is_live({"name": "a/b", "status": "idle", "stale": True}))
@@ -504,13 +500,9 @@ class Route(unittest.TestCase):
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
             lines = guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator")
         self.assertEqual(len(lines), 1, lines)
-        self.assertIn("acpmux daemon is held by host-a/coordinator (cmux-4f gone; the coordinator)", lines[0])
-        # The coordinator stands in: one notice an area a UTC day, asking for a holder, not one per push.
-        (to, area, key, text), = sent
-        self.assertEqual((to, area), ("host-a/coordinator", "acpmux daemon"))
-        self.assertRegex(key, r"^day \d{4}-\d\d-\d\d$")
-        self.assertIn("has no live holder", text)
-        self.assertIn("cmux-tui/crates/acpmux/src/lib.rs", text)
+        self.assertIn("acpmux daemon has no live holder (no live lane owns it (owns= tag); the coordinator); you own this push, nobody told", lines[0])
+        # No live holder: the coordinator standing in hears nothing, the pushing lane owns its push.
+        self.assertEqual(sent, [])
         # A session tagged with the area's name holds it too (guardrails passes the area to holder()).
         sent.clear()
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
@@ -562,14 +554,59 @@ class Route(unittest.TestCase):
         git("add", "-A")
         git("commit", "-qm", "change")
         own = types.SimpleNamespace(base=base, head=git("rev-parse", "HEAD"))
-        rows = [row("gcp-agent-lane-19/ask-cbefa8bcf5-3", "ready", owns="PL-motion-core"), row("c/coord", "running")]
+        rows = [row("h19/ask-stale-tag", "ready", owns="PL-motion-core"), row("c/coord", "running"),
+                row("g17/moved-goal-next-code-shrinks-a-2-2", "running", owns="PL-motion-core")]
         sent = []
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
             lines = route(guardrails, repo, [own], (rows, None), "c/coord", "g17/moved-goal-next-code-shrinks-a-2-2")
         self.assertEqual(sent, [])
         self.assertEqual(lines, ["owner: Layout motion (springs, panes, display link) is held by "
-                                 "g17/moved-goal-next-code-shrinks-a-2-2 (the pushing lane, a lane of motion-*,layout-*); "
+                                 "g17/moved-goal-next-code-shrinks-a-2-2 (the pushing lane, holds owns=PL-motion-core); "
                                  "you hold it, nobody told"])
+
+    def test_the_2026_12_06_misroutes_reach_the_owns_holder_never_the_name_or_committer(self):
+        """Notices 5a8a42654342 (server/requests/events.rs) and 739bae7165ed (consent_grant.rs) went to
+        acpmux-hook-providers-p3, a lane whose owns= tag covers neither file, because it matched the acpmux-* lanes
+        glob and had committed in the crate. With no tag on the area the coordinator stands in and no lane is told."""
+        guardrails = _load("cmux_next_guardrails_owner_live_1206", "scripts/cmux-next/guardrails.py")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name)
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        owners = repo / "plans/cmux-next/OWNERS.md"
+        owners.parent.mkdir(parents=True)
+        owners.write_text("| Area | Paths | Owner | Read first |\n|---|---|---|---|\n"
+                          "| acpmux daemon | `cmux-tui/crates/acpmux/` | PL-acpmux, else lanes acpmux-* | [a.md](a.md) |\n")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        p3 = row("h/acpmux-hook-providers-p3", "running", updated=99, owns="hook-providers")
+        coord = row("c/coord", "running", owns="coordinator")
+        for name in ("cmux-tui/crates/acpmux/src/server/requests/events.rs", "cmux-tui/crates/acpmux/src/consent_grant.rs"):
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("// change\n")
+            git("add", "-A")
+            git("commit", "-qm", name)
+            own = types.SimpleNamespace(base=base, head=git("rev-parse", "HEAD"), before=())
+            sent = []
+            with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
+                lines = route(guardrails, repo, [own], ([p3, coord], None), "c/coord", "h/other-lane")
+            self.assertEqual(sent, [], name)
+            self.assertNotIn("acpmux-hook-providers-p3", " ".join(lines), name)
+            self.assertIn("has no live holder", lines[0], name)
+            # a lane whose tag names the area does hold it
+            keeper = row("h/acpmux-keeper", "running", owns="acpmux-daemon")
+            with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
+                route(guardrails, repo, [own], ([p3, coord, keeper], None), "c/coord", "h/other-lane")
+            self.assertEqual([to for to, *_ in sent], ["h/acpmux-keeper"], name)
 
     def test_a_base_merge_carries_no_owned_files(self):
         """2026-11-25: lane/port-46285 (webviews only) merged feat-cmux-next, whose new commit touched
@@ -605,7 +642,7 @@ class Route(unittest.TestCase):
         git("merge", "-q", "--no-edit", "main")
         head = git("rev-parse", "HEAD")
         own = types.SimpleNamespace(base=old_remote, head=head, before=())
-        rows = [row("host-a/ios-terminal-first-composer", "running")]
+        rows = [row("host-a/ios-terminal-first-composer", "running", owns="ios-tabs")]
         sent = []
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
             lines = route(guardrails, repo, [own], (rows, None), "host-a/coordinator")
@@ -651,7 +688,7 @@ class Route(unittest.TestCase):
         git("update-ref", guardrails.UPSTREAM, "HEAD")
         git("checkout", "-q", "lane/mobile")
         own = types.SimpleNamespace(base=base, head=head, before=())
-        rows = [row("host-a/design-transcript-motion", "running"), row("host-b/motion-springs", "running")]
+        rows = [row("host-a/design-transcript-motion", "running"), row("host-b/motion-springs", "running", owns="layout-motion")]
         sent = []
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
             guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator", worked=ANY)
@@ -665,7 +702,8 @@ class Route(unittest.TestCase):
         sent.clear()
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
             guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator", worked=ANY)
-        self.assertEqual([to for to, *_ in sent], ["host-c/mobile-bandwidth-steps"])
+        # the row's `lanes` text no longer picks anyone: the tag holder still hears it
+        self.assertEqual([to for to, *_ in sent], ["host-b/motion-springs"])
 
     def test_a_github_update_branch_merge_carries_no_owned_files(self):
         """2026-11-26: lane/updater-restore-adopt at a2b890f491d4 told the sidebar lane it changed

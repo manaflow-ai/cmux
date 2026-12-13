@@ -338,7 +338,7 @@
   gap: var(--ds-space-fixed-1);
   padding: 0 var(--ds-space-fixed-1);
   border: 1px solid var(--page-separator);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   font-size: var(--text-caption);
   color: var(--page-text-2);
 }
@@ -566,7 +566,7 @@
 .tasks-progress {
   flex: 1;
   min-width: 0;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
 }
 
 .tasks-progress .track {

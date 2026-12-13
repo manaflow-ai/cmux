@@ -101,16 +101,16 @@ nonisolated enum HomeGroupActionsRules {
 
     /// The member of `participants` that `text` names: by id, else by name (any case).
     static func member(_ text: String, in participants: [Participant]) -> ParticipantID? {
-        named("inbox.group_actions_member", NamedRequest(text: text, contacts: [], participants: participants, me: nil))
+        namedRule("inbox.group_actions_member", NamedRequest(text: text, contacts: [], participants: participants, me: nil))
     }
 
     /// The contact `text` names, else an active person or Chief (not me) of `participants`.
     static func contact(_ text: String, contacts: [Contact], participants: [Participant], me: ParticipantID?) -> ParticipantID? {
-        named("inbox.group_actions_contact",
+        namedRule("inbox.group_actions_contact",
               NamedRequest(text: text, contacts: contacts, participants: participants, me: me?.rawValue))
     }
 
-    private static func named(_ op: String, _ request: NamedRequest) -> ParticipantID? {
+    private static func namedRule(_ op: String, _ request: NamedRequest) -> ParticipantID? {
         do {
             let id: String? = try HomeRules.call(op, request)
             return id.map(ParticipantID.init(rawValue:))
@@ -118,5 +118,72 @@ nonisolated enum HomeGroupActionsRules {
             assertionFailure("\(error)")
             return nil
         }
+    }
+}
+
+/// The `compose.group.*` ops (cmux-tui/crates/cmux-home-rules/src/compose/group.rs) that decide
+/// ``HomeGroupActions``' changes: the checks before an op, the people a list names, and what an
+/// op's result comes to. Swift runs the ops and words the outcome.
+extension HomeGroupActionsRules {
+    /// A `compose.group.*` request: the book (rows, me, contacts) and what the op reads.
+    nonisolated struct Request: Encodable {
+        var rows: [HomeComposeRules.Row]
+        var me: String?
+        var contacts: [HomeComposeRules.Contact]?
+        var conversation: String?
+        var change: String?
+        var text: String?
+        var person: String?
+        var people: [String]?
+        var waiting: Bool?
+        var canMute: Bool?
+        var list: String?
+        var purpose: String?
+        var lookups: [String: String?]?
+        var replies: String?
+    }
+
+    /// `group.gate`: run (a send's trimmed text; a removal of me is a leave; an unlisted new group
+    /// goes unopened), or stop with an outcome.
+    nonisolated struct Gate: Decodable {
+        var kind: String
+        var text: String?
+        var leave: Bool?
+        var unlisted: Bool?
+        var outcome: HomeComposeRules.Outcome?
+
+        static let refused = Gate(kind: "stop", outcome: .refused)
+    }
+
+    /// `group.namedPeople`: look up an email, run with these people, or stop.
+    nonisolated struct NamedStep: Decodable {
+        var kind: String
+        var email: String?
+        var people: [String]?
+        var naming: String?
+        var outcome: HomeComposeRules.Outcome?
+
+        static let refused = NamedStep(kind: "refused", outcome: .refused)
+    }
+
+    /// `group.removeNamed`: the member's id, or the outcome that stops it.
+    nonisolated struct RemoveNamed: Decodable {
+        var person: String?
+        var outcome: HomeComposeRules.Outcome?
+    }
+
+    private nonisolated struct Settle: Encodable {
+        var change: String
+        var outcome: HomeComposeRules.Outcome
+    }
+
+    /// Runs `compose.group.NAME` on `request`, with `fallback` on a failure (see ``HomeComposeRules/call(_:_:fallback:)``).
+    nonisolated static func group<Out: Decodable>(_ name: String, _ request: Request, fallback: @autoclosure () -> Out) -> Out {
+        HomeComposeRules().call("group.\(name)", request, fallback: fallback())
+    }
+
+    /// `group.settle`: a send offline is queued, a leave done is left; the rest as they came.
+    nonisolated static func settle(_ change: String, _ outcome: HomeComposeRules.Outcome) -> HomeGroupOutcome {
+        HomeComposeRules().call("group.settle", Settle(change: change, outcome: outcome), fallback: outcome).groupOutcome
     }
 }

@@ -46,6 +46,8 @@ struct State {
 }
 
 fn state() -> &'static State {
+    // test-hook-allow: holds no hook; the daemon's registry of hub clients (QuietClient) a VM pause
+    // quiets, each registered by its own HttpHub and dropped with it (Weak)
     static STATE: OnceLock<State> = OnceLock::new();
     STATE.get_or_init(|| State {
         quiet: watch::channel(false).0,
@@ -89,6 +91,13 @@ pub(crate) fn enter() -> usize {
 /// Whether the machine is pausing (between [`enter`] and its resume).
 pub(crate) fn quiet() -> bool {
     *state().quiet.borrow()
+}
+
+#[cfg(all(test, feature = "hub-carrier"))]
+pub(crate) fn end_for_test() {
+    let state = state();
+    *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    state.quiet.send_replace(false);
 }
 
 /// Waits until [`enter`].
@@ -148,7 +157,7 @@ fn watch_resume() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 

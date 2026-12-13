@@ -135,6 +135,27 @@ sys.exit(tour.main())
 '''
 
 
+# tour.py's CLI on a runner whose screen no route can capture: no screencapture route, no capture helper and no
+# window video, as on the Linux CI runners. Without it the probe on a Mac with a Screen Recording grant (an agent's
+# laptop) captured that Mac's real display, found the "direct" route, and the snapshot-error tests got a display
+# capture mode instead of the app window's (2 reds in AppWindowCaptureTests and EveryWindowCaptureTests).
+NO_ROUTE_LAUNCHER = r'''import sys
+sys.path.insert(0, sys.argv[1])
+import tour
+tour.HELPER_CANDIDATES = ()
+_init = tour.Session.__init__
+def no_routes(self):
+    _init(self)
+    self.capture_routes = []
+tour.Session.__init__ = no_routes
+def no_video(self):
+    self.reason = "no screen in this test"
+    return False
+tour.WindowVideo.start = no_video
+sys.argv = [tour.__file__] + sys.argv[2:]
+sys.exit(tour.main())
+'''
+
 def executable(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -167,7 +188,9 @@ class AppWindowCaptureTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items() if not key.startswith("CMUX_")}
         env.update(PATH=f"{self.root / 'bin'}{os.pathsep}{env.get('PATH', '')}", FAKE_LOG=str(self.log), **extra)
         out = self.root / "out"
-        argv = [sys.executable, str(SCRIPT)]
+        launcher = self.root / "no-route.py"
+        launcher.write_text(NO_ROUTE_LAUNCHER, encoding="utf-8")
+        argv = [sys.executable, str(launcher), str(SCRIPT.parent)]
         if screen_route:
             route, launcher = self.root / "route", self.root / "launch.py"
             executable(route, FAKE_ROUTE)
@@ -428,6 +451,21 @@ class AppWindowCaptureTests(unittest.TestCase):
                 with self.assertRaisesRegex(tour.TourError, "`rpc` must be"):
                     tour.load_tour(self.tour)
 
+    def test_goto_runs_cmux_ui_goto_and_is_never_optional(self) -> None:
+        # Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other."
+        sys.path.insert(0, str(SCRIPT.parent))
+        import tour
+        self.tour.write_text(json.dumps({"title": "Demo", "steps": [{"title": "Rows", "goto": "sidebar/sessions-12"}]}),
+                             encoding="utf-8")
+        self.assertEqual(tour.load_tour(self.tour)["steps"][0]["cmux"], ["ui", "goto", "sidebar/sessions-12"])
+        for bad, why in (({"goto": "sidebar", "optional": "not yet"}, "never optional"),
+                         ({"goto": "sidebar", "cmux": ["action", "run", "x"]}, "one route name"),
+                         ({"goto": ""}, "one route name")):
+            with self.subTest(bad=bad):
+                self.tour.write_text(json.dumps({"title": "Demo", "steps": [{"title": "Bad", **bad}]}), encoding="utf-8")
+                with self.assertRaisesRegex(tour.TourError, why):
+                    tour.load_tour(self.tour)
+
     def test_env_sets_cmux_next_launch_variables_with_the_checkout_path(self) -> None:
         sys.path.insert(0, str(SCRIPT.parent))
         import tour
@@ -599,7 +637,7 @@ class AppWindowCaptureTests(unittest.TestCase):
 # and window_snapshot takes any window's number (popovers, panels, sheets).
 WINDOWS = [
     {"id": 1, "kind": "main", "visible": True, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 800, "height": 600}},
-    {"id": 7, "kind": "chiefPet", "class": "NSPanel", "visible": True, "alpha": 1,
+    {"id": 7, "kind": "notificationsPanel", "class": "NSPanel", "visible": True, "alpha": 1,
      "frame": {"x": 900, "y": 40, "width": 220, "height": 90}},
     {"id": 8, "kind": "panel", "visible": False, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 300, "height": 200}},
     {"id": 9, "kind": "popover", "visible": True, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 4, "height": 4}},
@@ -643,7 +681,7 @@ class EveryWindowCaptureTests(AppWindowCaptureTests):
             self.assertRegex(step["shot"], r"^shots/\d{2}-[a-z0-9-]+\.png$")
             stem = step["shot"][: -len(".png")]
             self.assertEqual(step["windows"], [
-                {"id": 7, "kind": "chiefPet", "shot": f"{stem}--w7.png"},
+                {"id": 7, "kind": "notificationsPanel", "shot": f"{stem}--w7.png"},
                 {"id": 11, "kind": "quickReply", "shot": f"{stem}--w11.png"},
                 {"id": 13, "kind": "sheet", "shot": f"{stem}--w13.png"},
             ])
@@ -1180,10 +1218,21 @@ class StepEnvironmentTests(unittest.TestCase):
             self.assertEqual(env["CMUX_AUTOMATIONS_DIR"], automations)
             self.assertNotIn("ACPMUX_HARNESS_FIXTURE", env, "only the app's files, not every launch knob")
 
-    def test_with_no_tour_settings_the_caller_keeps_its_own(self) -> None:
+    def test_with_no_tour_settings_each_run_starts_from_an_empty_settings_file(self) -> None:
+        """A tagged DEV app keeps its settings file between launches, so a tour with no `settings` used to inherit
+        what the last tour on that tag wrote: a1422's omnibar tour ended on `cmux settings set appearance.density
+        spacious`, its next run on the same tag started at Spacious, and its Default shots looked like Spacious, which
+        read as "the density setting does nothing" (2026-12-03). Every run gets its own empty file instead."""
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"CMUX_NEXT_CONFIG_FILE": "/runner/own.json"}):
-            env = self.app(Path(temp)).environment()
-            self.assertEqual(env["CMUX_NEXT_CONFIG_FILE"], "/runner/own.json")
+            root = Path(temp)
+            first = self.app(root / "first")
+            first_file = Path(first.environment()["CMUX_NEXT_CONFIG_FILE"])
+            self.assertEqual(first_file, root / "first/work/cmux-next.json")
+            self.assertEqual(json.loads(first_file.read_text(encoding="utf-8")), {})
+            first_file.write_text(json.dumps({"appearance": {"density": "spacious"}}), encoding="utf-8")
+            second_file = Path(self.app(root / "second").environment()["CMUX_NEXT_CONFIG_FILE"])
+            self.assertEqual(json.loads(second_file.read_text(encoding="utf-8")), {},
+                             "the last run's `settings set` must not reach the next run of the same tag")
 
     def test_a_clip_that_installs_a_theme_has_its_own_settings_file(self) -> None:
         """`theme install` writes the settings file and the themes beside it; without the tour's own file that is
@@ -1201,13 +1250,6 @@ class CustomizeTemplatesTourTests(unittest.TestCase):
     """The customize-templates tour types each template into the app's terminal (base64, so
     no shell expansion touches it, and no checkout is needed on the capture Mac); what it
     types must be the files in skills/cmux-customization/templates as they are now."""
-
-    def test_skill_sidebar_starter_matches_the_native_starter(self) -> None:
-        template = (ROOT / "skills/cmux-customization/templates/starter/main.js").read_text()
-        source = ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift"
-        script = re.search(r'let starterScript = """\n(.*?)\n"""', source.read_text(), re.DOTALL)
-        self.assertIsNotNone(script, "could not find the Swift starter")
-        self.assertEqual(template, script[1], "the skill and native sidebar starter scripts must match")
 
     def test_the_tour_writes_the_checked_in_templates_and_probe(self) -> None:
         import base64

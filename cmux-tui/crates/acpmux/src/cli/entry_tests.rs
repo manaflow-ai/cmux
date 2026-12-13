@@ -146,6 +146,42 @@ fn a_one_shot_call_runs_on_one_worker_not_one_per_core() {
     assert_eq!(workers_of(&["forum-mcp"]), Some(MCP_WORKERS));
 }
 
+/// The client bound kind each command line runs with (`one_shot_kind`), parsed as `main` does.
+fn kind_of(args: &[&str]) -> Option<crate::client_deadline::Kind> {
+    let args = os(args);
+    std::thread::Builder::new()
+        .stack_size(WORKER_STACK_BYTES)
+        .spawn(move || {
+            use clap::Parser as _;
+            let mut argv = vec![OsString::from("acpmux")];
+            argv.extend(args.iter().cloned());
+            let cli = Cli::try_parse_from(argv).unwrap();
+            cli.command.map(flatten).as_ref().and_then(crate::cli::one_shot::one_shot_kind)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// A `gh-read` a script runs never stands as the waiter that SIGTERMs a stalled daemon: it is
+/// bounded like a write, so past the bound it reports the daemon not answering instead
+/// (`daemon/connect.rs` `wait_on_holder`). 2026-12-06: one did, and every GUI chat dropped.
+#[test]
+fn a_github_call_never_replaces_a_stalled_daemon() {
+    use crate::client_deadline::Kind;
+    assert_eq!(kind_of(&["gh-read", "repos/o/r/pulls/1"]), Some(Kind::Write));
+    let fresh = ["gh-read", "repos/o/r/actions/runs/1", "--fresh", "30"];
+    assert_eq!(kind_of(&fresh), Some(Kind::Write));
+    let json = ["--json", "gh-read", "repos/o/r/pulls/1", "--fresh", "0"];
+    assert_eq!(kind_of(&json), Some(Kind::Write));
+    // Unchanged: reads stay reads, and a start or the terminal UI stays unbounded.
+    assert_eq!(kind_of(&["ls"]), Some(Kind::Read));
+    assert_eq!(kind_of(&["send", "worker", "hello"]), Some(Kind::Write));
+    for args in [&["daemon", "run"][..], &[], &["--json"], &["attach", "worker"]] {
+        assert_eq!(kind_of(args), None, "{args:?}");
+    }
+}
+
 #[test]
 fn the_small_runtime_has_its_workers_and_not_one_per_core() {
     let small = runtime(&os(&["forum-mcp"])).unwrap();
@@ -155,4 +191,30 @@ fn the_small_runtime_has_its_workers_and_not_one_per_core() {
     if std::thread::available_parallelism().unwrap().get() > MCP_WORKERS {
         assert!(default.metrics().num_workers() > MCP_WORKERS);
     }
+}
+
+/// `acpmux sessions ls`, `session list`, `agent ls`, `agents ls` and a bare `sessions` are `ls`
+/// with their filters kept (ask-cbd4994acf); a session verb or `sessions NAME` is left alone.
+#[test]
+fn a_session_list_under_a_group_word_is_ls() {
+    let rewrite = |args: &[&str]| {
+        let mut argv: Vec<OsString> =
+            std::iter::once("acpmux").chain(args.iter().copied()).map(Into::into).collect();
+        let at = command_index(&argv);
+        let changed = list_group_is_ls(&mut argv, at);
+        let words: Vec<String> =
+            argv.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        (changed, words.join(" "))
+    };
+    assert_eq!(rewrite(&["sessions", "ls"]), (true, "ls".into()));
+    assert_eq!(rewrite(&["session", "list", "--all"]), (true, "list --all".into()));
+    assert_eq!(rewrite(&["agent", "ls", "lane"]), (true, "ls lane".into()));
+    assert_eq!(rewrite(&["agents", "ls"]), (true, "ls".into()));
+    assert_eq!(rewrite(&["--json", "sessions", "ls"]), (true, "--json ls".into()));
+    assert_eq!(rewrite(&["sessions"]), (true, "ls".into()));
+    assert_eq!(rewrite(&["sessions", "--all"]), (true, "ls --all".into()));
+    assert_eq!(rewrite(&["session", "stop", "lane"]), (false, "session stop lane".into()));
+    assert_eq!(rewrite(&["session"]), (false, "session".into()));
+    assert_eq!(rewrite(&["chats", "ls"]), (false, "chats ls".into()));
+    assert_eq!(rewrite(&["ls", "session"]), (false, "ls session".into()));
 }

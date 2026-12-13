@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery design fixtures for the native sidebar's scroll edge fade, not shipped UI.
-// Leo, 2026-11-22: "and i see a hard line break at the bottom here shit doesn't fade properly
+// Leo, 2026-11-22: "and i see a hard line break at the bottom here stuff doesn't fade properly
 // doesn't show enough sidebar properly gradually there's simultaneously a fade AND a hard break
 // ideally lessen the hard break."
 // The native mask (CmuxNextDesign/ScrollEdgeFade.swift) was a 4-stop linear alpha ramp, 22 pt at
@@ -69,7 +69,7 @@ const specs: Record<EdgeFadeVariant, { curve: Curve; top: number; bottom: number
 const titles = [
   "Sidebar edge fade: eased bottom",
   "Fix flaky reconnect after sleep",
-  "Resume swarm lane after VM restart on huge-blue",
+  "Resume swarm lane after VM restart on build-box",
   "Land project caps sticky header",
   "Profile scroll jank in long chats",
   "Review Lawrence's daemon PR",

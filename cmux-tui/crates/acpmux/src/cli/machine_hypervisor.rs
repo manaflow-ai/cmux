@@ -4,13 +4,13 @@
 use crate::cli::command_host::{
     HypervisorCmd, HypervisorDriverKind, HypervisorOpts, HypervisorSourceKind,
 };
-use crate::cli::output::print_json;
 use crate::hypervisor::HypervisorDriver;
 use crate::hypervisor::hub::{HubSource, JoinedHub};
 use crate::hypervisor::libvirt::{LibvirtConfig, LibvirtDriver, ProcessRunner};
 use crate::hypervisor::pods::PodsDriver;
 use crate::hypervisor::serve::{HostAgent, action_line};
 use crate::hypervisor::source::{Command, CommandSource, SpoolSource};
+use crate::output::print_json;
 use anyhow::{Context, Result};
 use std::io::Read;
 use std::path::PathBuf;
@@ -164,7 +164,7 @@ fn run_blocking(cmd: HypervisorCmd, json_out: bool) -> Result<()> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;

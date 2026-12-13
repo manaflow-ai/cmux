@@ -44,11 +44,10 @@ extension AgentPaneImageCopies {
         item.setString(file.lastPathComponent, forType: .string)
         if let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image), let data {
             item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
-            let tiff = type == .tiff ? data : NSImage(data: data)?.tiffRepresentation
-            if type != .tiff, let tiff { item.setData(tiff, forType: .tiff) }
-            if type != .png, let tiff, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                item.setData(png, forType: .png)
-            }
+            // The TIFF and PNG are made when a reader asks (``AgentPaneLazyTIFF``): decoding and
+            // re-encoding a large picture here held the main thread at every Copy Image (ask-80aba21356).
+            let lazy = [NSPasteboard.PasteboardType.tiff, .png].filter { $0.rawValue != type.identifier }
+            if !lazy.isEmpty { item.setDataProvider(AgentPaneLazyTIFF(source: data), forTypes: lazy) }
         }
         return item
     }
@@ -98,5 +97,35 @@ extension AgentPaneImageCopies {
             .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).part")
         try FileManager.default.copyItem(at: file, to: staged)
         return staged
+    }
+}
+
+/// An image's TIFF and PNG, made from its own bytes only when a pasteboard reader asks for `.tiff`
+/// or `.png` (apps that read only TIFF or only PNG: older Cocoa apps, Preview's New from Clipboard,
+/// a JPEG pasted where PNG is read); Finder, Messages, Mail and Slack take the file URL or the
+/// image's own type and never pay for the decode.
+nonisolated final class AgentPaneLazyTIFF: NSObject, NSPasteboardItemDataProvider, Sendable {
+    let source: Data
+
+    init(source: Data) {
+        self.source = source
+    }
+
+    /// The TIFF of ``source``; nil when it is not a picture NSImage reads.
+    func tiff() -> Data? {
+        NSImage(data: source)?.tiffRepresentation
+    }
+
+    /// The PNG of ``source``; nil when it is not a picture NSImage reads.
+    func png() -> Data? {
+        tiff().flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        switch type {
+        case .tiff: if let tiff = tiff() { item.setData(tiff, forType: .tiff) }
+        case .png: if let png = png() { item.setData(png, forType: .png) }
+        default: break
+        }
     }
 }

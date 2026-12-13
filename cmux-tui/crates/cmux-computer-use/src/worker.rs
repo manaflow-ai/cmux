@@ -445,6 +445,7 @@ fn spotlight(controls: &Controls, session: &str) -> bool {
         return false;
     }
     let key = format!("spotlight:{session}");
+    controls.show_cursor.set_target_window(&key, None);
     controls.show_cursor.show(crate::cursor::CursorEvent::Move { session: key.clone(), label, at });
     let show_cursor = Arc::clone(&controls.show_cursor);
     let _ = std::thread::Builder::new().name("cmux-cu-spotlight".into()).spawn(move || {
@@ -478,7 +479,10 @@ fn control(
                 "forget" if !app.is_empty() => sessions.update_saved(|s| s.forget(app)),
                 "always" if !app.is_empty() => sessions.update_saved(|s| s.set_always(app)),
                 "never" if !app.is_empty() => sessions.update_saved(|s| s.set_never(app)),
-                "revoke_sessions" => engine.revoke_sessions(),
+                "revoke_sessions" => {
+                    engine.revoke_sessions();
+                    controls.activity.clear();
+                }
                 "list" => emit(
                     out,
                     &json!({"type": "approvals", "id": message.get("id"), "saved": sessions.saved()}),

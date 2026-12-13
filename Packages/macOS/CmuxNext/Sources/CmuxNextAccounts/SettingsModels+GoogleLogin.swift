@@ -1,6 +1,7 @@
 public import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextPages
+import CmuxNextSettings
 import CmuxNextWakeups
 public import Foundation
 
@@ -49,9 +50,8 @@ extension SettingsModels {
         let account = cloudClaudeAccount?()
         guard cloudClaudeAccount == nil || account != nil else { return }
         let prepare = prepareCloudClaudeLogin
-        let initial: CloudClaudeMachine? = prepare == nil
-            ? (cloudClaudeLogin?(requestedMachine, environment, name).flatMap { if case .ready(let m) = $0 { return m } else { return nil } })
-            : nil
+        let initial: CloudClaudeMachine?
+        if prepare == nil, case .ready(let m) = cloudClaudeLogin?(requestedMachine, environment, name) { initial = m } else { initial = nil }
         setGoogleLogin(agent, initial, prepare == nil ? "approving" : "preparing",
                        requestedMachine: requestedMachine, requestedEnvironment: environment, requestedName: name)
         cloudGoogleLoginTasks[agent] = Task { [weak self] in
@@ -66,7 +66,7 @@ extension SettingsModels {
                     guard let machine else { return setGoogleLogin(agent, nil, "idle") }
                     setGoogleLogin(agent, machine, "approving")
                 }
-                guard let machine else { throw SettingsCloudClaudeLogin.startFailure }
+                guard let machine else { throw PageError.unavailable("Google sign-in could not start") }
                 let data = try await machine.request("start", ["agent": agent])
                 guard cloudClaudeAccount?() == account else { throw CancellationError() }
                 let started = try JSONValue.parse(data)

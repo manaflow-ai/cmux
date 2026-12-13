@@ -8,6 +8,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-05: "i think default roundness is too round now btw" / "maybe default roundness
@@ -18,7 +19,7 @@ import Testing
 /// keeps that radius: the default is the omnibar's corner, not a rounder one the omnibar nests in.
 /// A sidebar workspace row (and the pinned rows and group headers that share its fill) has the tab
 /// pill's radius at every setting: one token, read by both.
-@MainActor @Suite(.serialized, .closesItsWindows) struct DefaultCornerRadiusTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct DefaultCornerRadiusTests {
     private func load(radius: Double?, padding: Double?, style: ChromeStyle? = nil, density: Density = .compact) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }

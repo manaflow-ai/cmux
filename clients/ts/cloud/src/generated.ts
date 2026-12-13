@@ -95,6 +95,11 @@ export type AvatarRef = {
   readonly bytes: number
 }
 
+export type BoardMember = {
+  readonly user: UserId
+  readonly name?: string
+}
+
 export type Body = {
   readonly type: "agent_prompt"
   readonly instructions: string
@@ -467,48 +472,6 @@ export type CloudRetentionSettings = {
   readonly archive_days: number
 }
 
-export type CloudSessionActivity = "working" | "needs_attention" | "idle"
-
-/** The chat's acpmux session id, or the workspace's id on its VM. */
-export type CloudSessionId = string
-
-export type CloudSessionKind = "workspace" | "chat"
-
-export type CloudSessionMachineState = "running" | "asleep" | "waking" | "unresponsive" | "gone"
-
-export type CloudSessionScope = "mine" | "team" | "following"
-
-export type CloudSessionView = {
-  readonly key: string
-  readonly team: TeamId
-  readonly vm: CloudSessionVm
-  readonly session: CloudSessionId
-  readonly kind: CloudSessionKind
-  readonly workspace?: CloudSessionId
-  readonly title: string
-  readonly harness?: string
-  readonly owner: UserId
-  readonly owner_name: string | null
-  readonly assignee: UserId
-  readonly assignee_name: string | null
-  readonly machine_state: CloudSessionMachineState
-  readonly activity: CloudSessionActivity
-  readonly last_activity_at: number
-  readonly created_at: number
-  readonly archived: boolean
-  readonly followers: ReadonlyArray<UserId>
-  readonly follower_count: number
-  readonly following: boolean
-  readonly assigned_to_you: boolean
-  readonly viewers: ReadonlyArray<UserId>
-  readonly can_reassign: boolean
-  readonly can_archive: boolean
-  readonly link: string
-}
-
-/** The Cloud machine the session runs on. */
-export type CloudSessionVm = string
-
 export type CloudSnapshot = {
   readonly id: SnapshotId
   readonly machine: MachineId
@@ -573,6 +536,22 @@ export type CloudUsageCurrent = {
     readonly last4?: string | null
   }
   readonly stripe_mode: "test" | "live"
+  readonly plan?: CloudUsagePlan | null
+}
+
+export type CloudUsagePlan = {
+  readonly plan_id: string
+  readonly kind: "monthly" | "pass"
+  readonly included_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly released_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly next_release_at: number | null
+  readonly used_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly remaining_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly percent: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_vcpu_hour_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly ends_at: number | null
 }
 
 export type CloudVmNetwork = {
@@ -1297,7 +1276,7 @@ export type PolicyChange = {
 }
 
 /** A team policy key (spec/enterprise.md 4.2). */
-export type PolicyKey = "github.repoScope" | "github.requireOrgAdmin" | "github.repoAllowList" | "github.allowWorkflows" | "integrations.allowedProviders" | "mcp.server" | "mcp.remoteTransport" | "apps.install" | "apps.allowedTiers" | "apps.allowList" | "apps.forcedInstalls" | "computerUse.allowed" | "browserAutomation.rawCdp" | "cloud.sandboxes" | "cloud.connectServices" | "cloud.idlePause" | "cloud.providers" | "cloud.regions" | "cloud.egress" | "agents.harnesses" | "agents.models" | "projection.folders" | "projection.readOnly" | "projection.syncBack" | "sandbox.local" | "telemetry.level" | "updates.channel" | "updates.minimumVersion" | "retention.cuaEventsDays" | "retention.cuaFramesDays" | "retention.transcriptDays" | "retention.auditDays" | "sso.enforce" | "sso.enforceForOwners" | "sso.allowGuests" | "sso.sessionMaxAgeHours" | "sso.idleTimeoutHours" | "agents.allowedClasses" | "device.settings"
+export type PolicyKey = "github.repoScope" | "github.requireOrgAdmin" | "github.repoAllowList" | "github.allowWorkflows" | "github.allowPersonalLoginProxy" | "integrations.allowedProviders" | "mcp.server" | "mcp.remoteTransport" | "apps.install" | "apps.allowedTiers" | "apps.allowList" | "apps.forcedInstalls" | "computerUse.allowed" | "browserAutomation.rawCdp" | "cloud.sandboxes" | "cloud.connectServices" | "cloud.idlePause" | "cloud.providers" | "cloud.regions" | "cloud.egress" | "agents.harnesses" | "agents.models" | "projection.folders" | "projection.readOnly" | "projection.syncBack" | "sandbox.local" | "telemetry.level" | "updates.channel" | "updates.minimumVersion" | "retention.cuaEventsDays" | "retention.cuaFramesDays" | "retention.transcriptDays" | "retention.auditDays" | "sso.enforce" | "sso.enforceForOwners" | "sso.allowGuests" | "sso.sessionMaxAgeHours" | "sso.idleTimeoutHours" | "agents.allowedClasses" | "device.settings"
 
 export type PolicyMode = "enforced" | "default"
 
@@ -1570,6 +1549,7 @@ export type TeamIntegrationPolicy = {
     readonly require_org_admin: boolean
     readonly repo_allowlist: ReadonlyArray<RepoPattern> | null
     readonly allow_workflows?: boolean
+    readonly allow_personal_login_proxy?: boolean
   }
   readonly source: "default" | "admin" | "sso" | "mdm" | "team_policy"
   readonly locked: boolean
@@ -1617,6 +1597,10 @@ export type TeamPolicyValues = {
     readonly mode: PolicyMode
   }
   readonly "github.allowWorkflows"?: {
+    readonly value: boolean
+    readonly mode: PolicyMode
+  }
+  readonly "github.allowPersonalLoginProxy"?: {
     readonly value: boolean
     readonly mode: PolicyMode
   }
@@ -2367,6 +2351,17 @@ export interface CloudOps {
     }
     readonly result: {
       readonly machine: CloudMachine
+    }
+  }
+  /** The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role. */
+  readonly "cloud.machine.board": {
+    readonly params: Readonly<Record<string, never>>
+    readonly result: {
+      readonly machines: ReadonlyArray<unknown>
+      readonly usage: unknown
+      readonly audit: ReadonlyArray<unknown>
+      readonly members: ReadonlyArray<BoardMember> | null
+      readonly self: UserId
     }
   }
   /** How `cmux link` reaches a machine (contract 1.7). Give exactly one of machine and host. Peer data comes in every bound state; a paused machine is state paused, not an error. cloud.machine.not_bound while it provisions. A read never mints a credential: the dial token comes from cloud.machine.link_token. vm_kind is the caller's kind on this machine (owner for its creator on any team, never an agent token; every other member is team). */
@@ -3681,6 +3676,7 @@ export interface CloudOps {
         readonly require_org_admin?: boolean
         readonly repo_allowlist?: ReadonlyArray<RepoPattern> | null
         readonly allow_workflows?: boolean
+        readonly allow_personal_login_proxy?: boolean
       }
     }
     readonly result: TeamIntegrationPolicy
@@ -4441,95 +4437,6 @@ export interface CloudOps {
       readonly revision: string
     }
   }
-  /** Archive (or restore) a Cloud workspace or chat on the team's list (its assignee, its owner, or a team owner or admin). Archived sessions show only under Archived. */
-  readonly "team.cloud.session.archive": {
-    readonly params: {
-      readonly vm: CloudSessionVm
-      readonly session: CloudSessionId
-      readonly archived: boolean
-    }
-    readonly result: CloudSessionView
-  }
-  /** Follow (or stop following) a teammate's Cloud workspace or chat: it shows under Following in your sidebar. A session assigned to you cannot be followed. */
-  readonly "team.cloud.session.follow": {
-    readonly params: {
-      readonly vm: CloudSessionVm
-      readonly session: CloudSessionId
-      readonly follow: boolean
-    }
-    readonly result: CloudSessionView
-  }
-  /** One Cloud workspace or chat of the team, for a member opening its link. A person outside the team is refused auth.forbidden (or team.not_member); a closed or removed one is selector.not_found. */
-  readonly "team.cloud.session.get": {
-    readonly params: {
-      readonly vm: CloudSessionVm
-      readonly session: CloudSessionId
-    }
-    readonly result: {
-      readonly session: CloudSessionView
-    }
-  }
-  /** The team's Cloud workspaces and chats, most recently active first: yours (mine), everyone's (team, optionally by one member) or the ones you follow (following); archived only with archived=true. */
-  readonly "team.cloud.session.list": {
-    readonly params: {
-      readonly scope?: CloudSessionScope
-      readonly by?: UserId
-      readonly archived?: boolean
-      readonly cursor?: string
-      readonly limit?: number
-    }
-    readonly result: {
-      readonly team: TeamId
-      readonly sessions: ReadonlyArray<CloudSessionView>
-      readonly next_cursor: string | null
-    }
-  }
-  /** Publish one of your Cloud workspaces or chats to your team (title, machine state, activity). The first publish makes you its owner and assignee; later ones by its owner or assignee update it. A publish never changes the assignee, followers or archived. */
-  readonly "team.cloud.session.publish": {
-    readonly params: {
-      readonly vm: CloudSessionVm
-      readonly session: CloudSessionId
-      readonly kind: CloudSessionKind
-      readonly title: string
-      readonly workspace?: CloudSessionId
-      readonly harness?: string
-      readonly machine_state: CloudSessionMachineState
-      readonly activity: CloudSessionActivity
-      readonly last_activity_at: number
-    }
-    readonly result: CloudSessionView
-  }
-  /** Reassign a Cloud workspace or chat to another member of the team (its assignee, its owner, or a team owner or admin). Followers keep following; the previous assignee follows it; turns still spend the owner's plan. */
-  readonly "team.cloud.session.reassign": {
-    readonly params: {
-      readonly vm: CloudSessionVm
-      readonly session: CloudSessionId
-      readonly to: UserId
-    }
-    readonly result: CloudSessionView
-  }
-  /** Take a closed Cloud workspace or chat off the team's list (its owner or assignee, or a team owner or admin). Its followers stop following it. */
-  readonly "team.cloud.session.remove": {
-    readonly params: {
-      readonly vm: CloudSessionVm
-      readonly session: CloudSessionId
-    }
-    readonly result: {
-      readonly removed: boolean
-    }
-  }
-  /** Say you have a Cloud workspace or chat open (or closed it). Teammates see you among its viewers for 90 s after the last call; the app repeats it every 60 s while it shows. */
-  readonly "team.cloud.session.viewing": {
-    readonly params: {
-      readonly vm: CloudSessionVm
-      readonly session: CloudSessionId
-      readonly viewing: boolean
-    }
-    readonly result: {
-      readonly viewing: boolean
-      readonly viewers: ReadonlyArray<UserId>
-    }
-  }
   /** Per managed device: the last status report and whether it is compliant (applied the current policy version, no MDM conflicts). Owners and admins; readable by a customer dashboard through an admin's session or install token. */
   readonly "team.device.compliance": {
     readonly params: Readonly<Record<string, never>>
@@ -4946,6 +4853,7 @@ export const cloudOpMeta = {
   "cloud.environment.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.environment.set": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
   "cloud.machine.archive_delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
+  "cloud.machine.board": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.connect_info": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
   "cloud.machine.create": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.machine.delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
@@ -5120,14 +5028,6 @@ export const cloudOpMeta = {
   "team.ai_limit.member.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "money" },
   "team.ai_limit.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "money" },
   "team.audit.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
-  "team.cloud.session.archive": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team.cloud.session.follow": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "team.cloud.session.get": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
-  "team.cloud.session.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
-  "team.cloud.session.publish": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "team.cloud.session.reassign": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team.cloud.session.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team.cloud.session.viewing": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
   "team.device.compliance": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
   "team.device.enroll": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
   "team.device.policy": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },

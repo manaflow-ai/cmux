@@ -2,9 +2,9 @@
 //! socket, give it back with `--drop`. Behind `CMUX_APP_TRY_TIP=1` (a new verb, default off).
 //!
 //! Leo (2026-11-29): "we should be aebl to have a few copies of cmux at latest tip where you can just try
-//! random shit out and you can literally just have that there and it just loads and it just works." And: "like
+//! random stuff out and you can literally just have that there and it just loads and it just works." And: "like
 //! some persistent simulator in which changes can just ship onto them asap isntead of blah blah then you get to
-//! start it angain then you get to NAH FUCK THAT".
+//! start it angain then you get to NAH THAT".
 //!
 //! The pool is a folder (`pool.json` under one file lock, `leases.jsonl`, `updates.jsonl`) on a preview Mac.
 //! Each slot is a side instance `tip-K` (scripts/cmux-next/side-instance.sh, a copy of the NIGHTLY with its own
@@ -203,8 +203,12 @@ impl Pool {
                 .ok_or_else(|| format!("no copy {name} in the pool"));
         }
         let leased: Vec<usize> = (0..self.slots.len())
-            .filter(|&index| self.slots[index].state == State::Leased)
-            .filter(|&index| holder.is_none() || self.slots[index].holder.as_deref() == holder)
+            .filter(|&index| {
+                self.slots.get(index).is_some_and(|slot| {
+                    slot.state == State::Leased
+                        && (holder.is_none() || slot.holder.as_deref() == holder)
+                })
+            })
             .collect();
         match leased.as_slice() {
             [one] => Ok(*one),
@@ -216,22 +220,26 @@ impl Pool {
     /// Idle slots that do not carry the newest publication.
     pub(super) fn behind(&self) -> Vec<usize> {
         let Some((newest, _, _)) = &self.newest else { return Vec::new() };
-        (0..self.slots.len())
-            .filter(|&index| {
-                let slot = &self.slots[index];
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
                 slot.state == State::Idle && slot.publication.is_none_or(|at| at < *newest)
             })
+            .map(|(index, _)| index)
             .collect()
     }
 
     /// Leases older than [`LEASE_MAX_SECS`]: their holder is gone.
     pub(super) fn abandoned(&self, now: u64) -> Vec<usize> {
-        (0..self.slots.len())
-            .filter(|&index| {
-                let slot = &self.slots[index];
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
                 slot.state == State::Leased
                     && slot.leased_at.is_some_and(|at| now.saturating_sub(at) > LEASE_MAX_SECS)
             })
+            .map(|(index, _)| index)
             .collect()
     }
 }
@@ -402,16 +410,7 @@ impl Store {
     }
 
     fn lock(&self) -> Result<cmux_file_lock::FileLock, String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(self.root.join("lock"))
-            .map_err(|e| e.to_string())?;
-        cmux_file_lock::FileLock::take(file, cmux_file_lock::Kind::Exclusive)
-            .map_err(|e| e.to_string())
+        super::live::store_lock(&self.root)
     }
 
     pub(super) fn read(&self) -> Result<Pool, String> {
@@ -476,7 +475,7 @@ pub(super) fn lease(
     let mut probe_ms = 0;
     let mut skipped = Vec::new();
     loop {
-        let Some(index) = pool.pick() else {
+        let Some(slot) = pool.pick().and_then(|index| pool.slots.get_mut(index)) else {
             let idle = pool.slots.iter().filter(|slot| slot.state == State::Idle).count();
             return Err(format!(
                 "no idle tip copy is ready ({} slots, {idle} idle{}); is the keeper running? `cmux app try tip --keep`",
@@ -489,16 +488,15 @@ pub(super) fn lease(
             ));
         };
         let probe = Instant::now();
-        let socket = pool.slots[index].socket.clone().unwrap_or_default();
+        let socket = slot.socket.clone().unwrap_or_default();
         let ok = host.answers(&socket);
         probe_ms += ms(probe);
         if !ok {
             // A copy that stopped answering goes back to the keeper.
-            skipped.push(pool.slots[index].name.clone());
-            pool.slots[index].state = State::Missing;
+            skipped.push(slot.name.clone());
+            slot.state = State::Missing;
             continue;
         }
-        let slot = &mut pool.slots[index];
         slot.state = State::Leased;
         slot.holder = holder.clone();
         slot.leased_at = Some(now());
@@ -528,7 +526,7 @@ pub(super) fn drop_slot(store: &Store, named: Option<&str>) -> Result<Value, Str
     let _lock = store.lock()?;
     let mut pool = store.read()?;
     let index = pool.to_drop(named, None)?;
-    let slot = &mut pool.slots[index];
+    let slot = pool.slots.get_mut(index).ok_or_else(|| format!("no copy {index} in the pool"))?;
     slot.state = State::Dirty;
     slot.holder = None;
     slot.leased_at = None;
@@ -548,7 +546,9 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
         let mut pool = store.read()?;
         pool.sized(size);
         for index in pool.abandoned(now()) {
-            pool.slots[index].state = State::Dirty;
+            if let Some(slot) = pool.slots.get_mut(index) {
+                slot.state = State::Dirty;
+            }
         }
         for slot in &mut pool.slots {
             if slot.state == State::Idle && !host.running(&slot.name) {
@@ -668,7 +668,7 @@ fn human_status(value: &Value) -> String {
             "{}  {}  {}  launches {}  live swaps {}{}",
             slot.get("name").and_then(Value::as_str).unwrap_or("?"),
             slot.get("state").and_then(Value::as_str).unwrap_or("?"),
-            &commit[..commit.len().min(10)],
+            commit.get(..10).unwrap_or(commit),
             slot.get("launches").and_then(Value::as_u64).unwrap_or(0),
             slot.get("live_swaps").and_then(Value::as_u64).unwrap_or(0),
             slot.get("holder")
@@ -719,6 +719,7 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
     let Some(root) = Store::default_root() else {
         return super::failure("try.no_state", "no HOME for the tip pool", global.output);
     };
+    cmux_host::updater::channel::persist_ratchet_at(root.join("pq-ratchet.json"));
     let store = Store { root };
     let host = || -> Result<SideHost, String> {
         let engine = engine().ok_or_else(|| {
@@ -756,15 +757,15 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
             match action {
                 Action::Lease { .. } => println!(
                     "{} at {} ({} ms)\n  cmux --app-socket {} ...\n  give it back: cmux app try tip --drop {}",
-                    value["copy"].as_str().unwrap_or("?"),
-                    value["commit"].as_str().unwrap_or("?"),
+                    value.get("copy").and_then(Value::as_str).unwrap_or("?"),
+                    value.get("commit").and_then(Value::as_str).unwrap_or("?"),
                     value.pointer("/lease/phases_ms/total").unwrap_or(&Value::Null),
-                    value["socket"].as_str().unwrap_or("?"),
-                    value["copy"].as_str().unwrap_or("?"),
+                    value.get("socket").and_then(Value::as_str).unwrap_or("?"),
+                    value.get("copy").and_then(Value::as_str).unwrap_or("?"),
                 ),
                 Action::Drop { .. } => println!(
                     "{} given back; the keeper resets it",
-                    value["copy"].as_str().unwrap_or("?")
+                    value.get("copy").and_then(Value::as_str).unwrap_or("?")
                 ),
                 Action::Status => println!("{}", human_status(&value)),
                 Action::Keep { .. } => println!("{value}"),
