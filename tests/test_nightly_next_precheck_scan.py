@@ -24,9 +24,15 @@ import threading
 import unittest
 from pathlib import Path
 
+import importlib.util
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+# Every git this file runs (the 200-commit fixture source, its clones, the step's own git) starts no detached
+# `git maintenance run --auto`: one still writing in the source broke setUp's clone (docs: temp-repo-git-maintenance).
+_FIXTURE = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().with_name("git_fixture_env.py"))
+_FIXTURE.loader.exec_module(importlib.util.module_from_spec(_FIXTURE))
 SCAN = ROOT / "scripts" / "ci" / "nightly_next_precheck_scan.py"
 TICK = ROOT / ".github" / "workflows" / "nightly-next-tick.yml"
 STEP = "Request nightly-next promotion on main"
