@@ -42,6 +42,35 @@ extension AgentPaneView {
         return panes(in: root).first { $0.dictationKey.pageWindow($0) === keyWindow }
     }
 
+    func performToggleDictation(from event: NSEvent?, byPerson: Bool) {
+        model.hostTouch.mark("dictation")
+        if model.composer.dictationSource == .macos { focusChat() }
+        if !dictation.phase.isStartable {
+            dictation.toggle(from: event)
+            return
+        }
+        if model.composer.dictationSource == .cmux {
+            dictation.toggle(from: event)
+            return
+        }
+        let person = byPerson && (event ?? NSApp.currentEvent).map { AgentPanePersonInput.isPerson($0, sources: eventSources) } == true
+        guard person else {
+            if pageEvents?.publish(.dictationHandoff(failure: AgentPaneDictationHandoff.code(.notPersons))) != true { NSSound.beep() }
+            return
+        }
+        let setting = model.composer
+        // task-owner: one-shot user-triggered dictation handoff; weak self avoids retaining a closed pane.
+        Task { [weak self] in
+            guard let self else { return }
+            switch await model.dictationHandoff.handOff(setting) {
+            case nil: return
+            case .ownDictation: dictation.toggle(from: nil)
+            case let failure?:
+                if pageEvents?.publish(.dictationHandoff(failure: AgentPaneDictationHandoff.code(failure))) != true { NSSound.beep() }
+            }
+        }
+    }
+
     private static func panes(in view: NSView) -> [AgentPaneView] {
         if let pane = view as? AgentPaneView { return [pane] }
         return view.subviews.flatMap { panes(in: $0) }

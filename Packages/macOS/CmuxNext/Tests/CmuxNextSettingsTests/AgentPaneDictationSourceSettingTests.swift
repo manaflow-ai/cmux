@@ -40,7 +40,7 @@ struct AgentPaneDictationSourceSettingTests {
         }
     }
 
-    @Test(arguments: ["ctrl+opt+space", "cmd+shift+d", "Option+Space", "ctrl+f5", ""])
+    @Test(arguments: ["ctrl+opt+space", "fn+space", "cmd+shift+d", "Option+Space", "ctrl+f5", ""])
     func aChordIsKept(_ chord: String) {
         let root = JSONValue.object(["agentPane": .object(["dictationShortcut": .string(chord)])])
         let snapshot = CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: [])
