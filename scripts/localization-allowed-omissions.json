@@ -8711,6 +8711,62 @@
       }
     }
   },
+  "sidebar.drawer.filter.agents": {
+    "source": "Agents",
+    "identityLocales": {
+      "fr": {
+        "reason": "Agents is the standard French plural noun.",
+        "values": [
+          "Agents"
+        ]
+      }
+    }
+  },
+  "sidebar.drawer.filter.terminals": {
+    "source": "Terminals",
+    "identityLocales": {
+      "de": {
+        "reason": "Terminals is the standard German plural noun.",
+        "values": [
+          "Terminals"
+        ]
+      }
+    }
+  },
+  "sidebar.drawer.section.terminals": {
+    "source": "Terminals",
+    "identityLocales": {
+      "de": {
+        "reason": "Terminals is the standard German plural noun.",
+        "values": [
+          "Terminals"
+        ]
+      }
+    }
+  },
+  "sidebar.drawer.kind.terminal": {
+    "source": "Terminal",
+    "identityLocales": {
+      "de": {
+        "reason": "Terminal is the standard German noun.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "fr": {
+        "reason": "Terminal is the standard French noun.",
+        "values": [
+          "Terminal"
+        ]
+      },
+      "es": {
+        "reason": "Terminal is the standard Spanish noun.",
+        "values": [
+          "Terminal"
+        ]
+      }
+    }
+  },
   "codeBoxes.label": {
     "source": "Code",
     "identityLocales": {

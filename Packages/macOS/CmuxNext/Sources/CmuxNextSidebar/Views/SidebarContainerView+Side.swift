@@ -20,13 +20,19 @@ extension SidebarContainerView {
         return visualPaneReach + (handle.restingLineWidth > 0 ? handle.lineWidth / 2 : 0)
     }
 
+    /// Shifts `panel`'s real Auto Layout pin horizontally while the swipe-in drawer is opening or open
+    /// so `panel` stays flush beside `drawerView` with zero overlap and is never reset by AppKit layout.
+    func setDrawerPanelShift(_ shift: CGFloat) {
+        sidePins[.left]?.first?.constant = side == .left ? shift : 0
+        sidePins[.right]?.first?.constant = side == .right ? -shift : 0
+    }
+
     /// Swaps the pins to `side` without animating.
     func applySide() {
         for (pinSide, constraints) in sidePins where pinSide != side { NSLayoutConstraint.deactivate(constraints) }
         NSLayoutConstraint.activate(sidePins[side] ?? [])
         setClipReach(paneReach, collapsed: isPanelCollapsed, animated: false)
-        mountHandle()
-        needsLayout = true
+        mountHandle(); drawer.syncSide(); needsLayout = true
     }
 
     /// The resize band for the current tokens: the pane dividers' hit width, at least

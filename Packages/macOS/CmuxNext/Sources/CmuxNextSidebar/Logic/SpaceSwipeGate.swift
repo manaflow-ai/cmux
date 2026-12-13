@@ -12,7 +12,8 @@ nonisolated struct SpaceSwipeGate: Sendable {
         switch phase {
         case .ended, .momentum:
             defer { paging = false }
-            return paging && phase == .ended ? .ended : nil
+            // A momentum event while paging means the gesture's end event was lost: end the page there.
+            return paging ? .ended : nil
         case .began, .changed:
             if phase == .began { paging = false }
             guard paging || horizontal else { return nil }
