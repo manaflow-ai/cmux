@@ -10,7 +10,8 @@ public import AppKit
 /// loading mark. The agent page's own copy, drawn once the host's cover gave up
 /// (webviews `paneMarkGeometry.ts`), reads ``defaultSide`` and ``defaultOpacity`` from this file.
 @MainActor
-public enum PaneLoadingMark {
+public struct PaneLoadingMark {
+    public init() {}
     /// The mark's side in points.
     public static let defaultSide: CGFloat = 16
     /// The mark's opacity over its ink: present, never louder than the pane under it.
