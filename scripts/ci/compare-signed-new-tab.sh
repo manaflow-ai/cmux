@@ -15,8 +15,14 @@ stage() {
   local build="$1" sha="$2" source="$3" dir="$root/$1" app bundle version commit assessment
   echo "Verifying $build"
   mkdir -p "$dir/m"
-  curl -fsSL --retry 2 --max-time 150 --proto '=https' --proto-redir '=https' -o "$dir/app.dmg" \
-    "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$build.dmg"
+  local file="cmux-nightly-next-macos-arm64-$build.dmg"
+  # GitHub retained the same immutable candidate (asset 875628982). The
+  # control is older than the retained window. Always check the pinned digest.
+  if [[ "$build" != 4913430302601 ]] || ! curl -fsSL --max-time 90 --proto '=https' --proto-redir '=https' \
+      -o "$dir/app.dmg" "https://github.com/manaflow-ai/cmux/releases/download/nightly-next/$file"; then
+    curl -fsSL --retry 1 --max-time 150 --proto '=https' --proto-redir '=https' -o "$dir/app.dmg" \
+      "https://files-next.cmux.com/nightly-next/$file"
+  fi
   printf '%s  %s\n' "$sha" "$dir/app.dmg" | shasum -a 256 -c -
   xcrun stapler validate "$dir/app.dmg"
   hdiutil attach "$dir/app.dmg" -readonly -nobrowse -mountpoint "$dir/m"
