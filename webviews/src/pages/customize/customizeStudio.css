@@ -60,7 +60,6 @@
   background: var(--ds-surface-card);
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
 .studio-button:disabled {
   opacity: 0.45;
@@ -85,7 +84,6 @@
   border-radius: 999px;
   background: var(--ds-surface-inset);
   position: relative;
-  cursor: pointer;
   transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 .studio-switch::after {
@@ -399,7 +397,6 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 .studio-card-selected {
   border-color: var(--ds-color-accent);
@@ -454,7 +451,6 @@
   color: var(--cmux-text-secondary);
   font: inherit;
   white-space: nowrap;
-  cursor: pointer;
 }
 .studio-segment[aria-pressed="true"] {
   background: var(--ds-surface-card);
@@ -485,7 +481,6 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 .studio-row:hover,
 li[data-peeked] > .studio-row {
@@ -539,7 +534,6 @@ li[data-peeked] > .studio-row {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 .studio-person .mini-cmux {
   grid-row: 1 / span 2;
@@ -612,7 +606,6 @@ li[data-peeked] > .studio-row {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 .studio-setup-row:hover,
 .studio-setup-row[aria-pressed="true"] {
@@ -645,7 +638,6 @@ li[data-peeked] > .studio-row {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
   transition: border-color var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 /* On is the switch's job; the tile only leans toward the accent, so eight tiles on are not eight
