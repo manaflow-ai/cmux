@@ -1764,3 +1764,66 @@ test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and 
   expect(row1.hasAttribute("data-annotation-only")).toBe(true);
   expect(row1.querySelector(".acpmux-queued-annotations .cv-annotation-chip")).not.toBeNull();
 });
+
+test("Stop & send disables immediately while in flight, prevents double-send, and re-enables on refusal", async () => {
+  const host = installDom();
+  const target = document.createElement("div");
+  document.body.appendChild(target);
+  let resolveEdit: ((ok: boolean) => void) | undefined;
+  let calls = 0;
+  await act(async () => {
+    root = createRoot(host);
+    root.render(
+      <ComposerQueue
+        queue={[{ id: "q-stop", prompt: "Stop and run this now" }]}
+        chat="c"
+        running
+        canSteer={false}
+        transcriptTarget={target}
+        t={t}
+        onChange={async () => {
+          calls += 1;
+          return await new Promise<boolean>((done) => (resolveEdit = done));
+        }}
+        onCancelEdit={async () => true}
+        onRemove={async () => true}
+      />,
+    );
+  });
+  const row = target.querySelector<HTMLElement>('[data-prompt-id="q-stop"]')!;
+  const stopBtn = () => row.querySelector<HTMLButtonElement>('[data-action="steer"]');
+  const editBtn = () => row.querySelector<HTMLButtonElement>('[data-action="cancel-edit"]');
+  const delBtn = () => row.querySelector<HTMLButtonElement>('[data-action="delete"]');
+  expect(stopBtn()!.disabled).toBe(false);
+  expect(stopBtn()!.dataset.pendingState).toBe("queued");
+
+  await act(async () => stopBtn()!.click());
+  expect(calls).toBe(1);
+  expect(stopBtn()!.disabled).toBe(true);
+  expect(stopBtn()!.dataset.pendingState).toBe("sending");
+  expect(stopBtn()!.getAttribute("aria-busy")).toBe("true");
+  expect(editBtn()!.disabled).toBe(true);
+  expect(delBtn()!.disabled).toBe(true);
+
+  // Clicking again while in flight does not double-send.
+  await act(async () => stopBtn()!.click());
+  expect(calls).toBe(1);
+
+  // Refusal re-enables immediately so the user can retry.
+  await act(async () => {
+    resolveEdit!(false);
+    await Promise.resolve();
+  });
+  expect(stopBtn()!.disabled).toBe(false);
+  expect(stopBtn()!.dataset.pendingState).toBe("queued");
+  expect(editBtn()!.disabled).toBe(false);
+
+  // Acceptance hides Stop & send immediately.
+  await act(async () => stopBtn()!.click());
+  expect(calls).toBe(2);
+  await act(async () => {
+    resolveEdit!(true);
+    await Promise.resolve();
+  });
+  expect(stopBtn()).toBeNull();
+});

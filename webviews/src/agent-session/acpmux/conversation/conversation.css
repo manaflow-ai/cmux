@@ -8865,6 +8865,10 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
   align-items: center;
   gap: var(--ds-space-fixed-1);
 }
+.cv-user__send-now.cv-user__stop-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 /* A waiting steer's Send now and X are drawn while it waits, with no hover fade and no dimming while
    one is asked: they never blink as the turn runs or as the X's take-back is answered (Leo,
    2026-10-29: "it blinks with the send now text"). */
