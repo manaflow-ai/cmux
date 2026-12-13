@@ -17,18 +17,24 @@ impl Hub {
         let peers_read = self.peer_read_gen().await;
         // Disk reads and PATH discovery run outside the async executor. An
         // invalid/missing file never replaces the last accepted configuration.
+        // Nor does one the daemon would refuse to start with (`config/start_check.rs`): the next
+        // restart would leave the daemon down, so the refusal is said now, to whoever reloaded.
         let mut next = tokio::task::spawn_blocking(move || {
             std::fs::metadata(&path)?;
-            crate::config::Config::load_from_with(&path, &sources)
+            let next = crate::config::Config::load_from_with(&path, &sources)?;
+            next.start_refusal()
+                .map_err(|e| e.context("the acpmux daemon would refuse to start with it"))?;
+            anyhow::Ok(next)
         })
         .await
         .map_err(|e| RpcError::internal(e.to_string()))?
-        .map_err(|e| RpcError::invalid_params(format!("reload config: {e}")))?;
+        // With every cause (`{:#}`): the refusal's reason is the innermost one.
+        .map_err(|e| RpcError::invalid_params(format!("reload config: {e:#}")))?;
         let (harnesses, default_harness, retained) = {
             let mut current = self.config.write().await;
             let mut retained = Vec::new();
             for session in self.sessions.lock().unwrap().values() {
-                let name = session.meta().harness;
+                let name = session.read_meta(|m| m.harness.clone());
                 if !next.harnesses.contains_key(&name)
                     && let Some(old) = current.harnesses.get(&name)
                 {
@@ -47,13 +53,117 @@ impl Hub {
                 .map(|(n, reason)| (n.clone(), reason.clone()))
                 .collect();
             // Keep cached models until fresh probes finish, invalidating only
-            // changed/removed profiles. Listeners, peers, store and policy stay put.
-            self.known_models
-                .lock()
-                .unwrap()
-                .retain(|name, _| current.harnesses.get(name) == next.harnesses.get(name));
-            current.harnesses = next.harnesses;
-            current.default_harness = next.default_harness;
+            // changed/removed profiles (`model_lists`): their ACP list, read under another
+            // profile, is dropped, and their live list turns stale until its probe answers.
+            // Listeners, peers, store and policy stay put.
+            for name in current.harnesses.keys() {
+                if current.harnesses.get(name) != next.harnesses.get(name) {
+                    self.model_lists.profile_changed(name);
+                }
+            }
+            // Every field of `Config` is named here, with no `..`: a field added to it does not
+            // build until it is copied below or listed as kept until a restart, with why. A
+            // field in neither is how `remoteDaemon` stayed at its start value, and
+            // `acpmux config --set remote_daemon=...` did nothing until a restart (cmux#43305
+            // review, P1-F1). A binding named here and not copied is an unused variable.
+            let crate::config::Config {
+                harnesses,
+                default_harness,
+                defaults,
+                session,
+                presets,
+                discovered,
+                auto_fallback,
+                auto_default,
+                auto_prefer,
+                unavailable,
+                profile_meta,
+                profile_diagnostics,
+                shadowed_config,
+                pool,
+                web_roots,
+                vm_host,
+                auto_cloud_enroll,
+                peers,
+                web_asking_modes,
+                agent_start_timeout_ms,
+                uploads_max_age_days,
+                silent_turn_ms,
+                queue_max_prompts,
+                queue_max_bytes,
+                stalled_turn_ms,
+                stalled_turn_end_ms,
+                usage_warnings,
+                auto_evacuate,
+                default_permission_mode,
+                remote_daemon,
+                remote_pipe,
+                lane_gh_broker,
+                lane_gh_carrier,
+                lane_gh_fallback,
+                direct_port,
+                iroh_direct,
+                notify_command,
+                disk_low_bytes,
+                agent_inbox,
+                person_hold,
+                page_rule,
+                hold_agent_starts_to_starter,
+                auto_resume_delays_ms,
+                capacity_fallback_after,
+                auto_resume_disk_free_bytes,
+                login_env_allow,
+                machine_wake,
+                peer_wake,
+                btw,
+                titles,
+                context_overrides,
+                send_relay,
+                send_hop,
+                new_relay,
+                artifacts,
+                composer_max_rows,
+                tui,
+                // Kept until a restart: each is read once, when the daemon starts what it
+                // configures (`daemon.rs`), or is this run's own state.
+                acpmux_v2: _,      // the v2 surfaces are registered at start
+                artifacts_sync: _, // its sync task starts with the daemon
+                memory: _,         // its sync task starts with the daemon
+                write_journal: _,  // the replica and journal open at start
+                store: _,          // the open store
+                // The bound listener, its port and token stay; the hosts and origins it admits
+                // follow the file at once (`server::configured_policy`, `acpmux web --tailnet`).
+                websocket,
+                transport: _, // WireGuard and the hub carrier start with the daemon
+                // Started at start, then owned by join and leave; only `controlFrom` follows the file
+                // (below), read per message by `MeshControlHook::current_allowed`.
+                mesh_relay,
+                hub_by_name: _, // each peer's hub slot takes it when the daemon starts
+                // The daemon's default policy is its own setter's (`_acpmux/start_mode`), not
+                // the file's: an agent can write the file.
+                permission_policy: _,
+                path: _,               // where this daemon reads, the same file
+                profile_sources: _,    // the profile sources it reads, the same ones
+                folder_gate: _,        // the folder profile records it reads
+                file_missing: _,       // whether the start found a file (`policy_source.rs`)
+                cloud_host: _,         // a fact of the machine
+                web_unbound: _,        // this run's listener
+                dev_origins: _,        // this run's flags
+                web_token_override: _, // this run's flags
+                saved: _,              // what this process last wrote (`save_merge.rs`)
+                mcp_store,
+            } = next;
+            if let (Some(now), Some(next)) = (current.websocket.as_mut(), websocket) {
+                now.allowed_origins = next.allowed_origins;
+                now.allowed_hosts = next.allowed_hosts;
+            }
+            if let (Some(now), Some(next)) = (current.mesh_relay.as_mut(), mesh_relay) {
+                now.control_from = next.control_from;
+            }
+            current.harnesses = harnesses;
+            // A profile that is new or changed back is served its disk list, if any.
+            self.serve_acp_cache(&current.harnesses);
+            current.default_harness = default_harness;
             // A harness's own start mode (`permissionMode`) changing is a start-mode change too.
             let modes_of =
                 |d: &std::collections::BTreeMap<String, crate::config::SessionDefaults>| {
@@ -61,41 +171,98 @@ impl Hub {
                         .filter_map(|(k, v)| Some((k.clone(), v.permission_mode.clone()?)))
                         .collect::<Vec<_>>()
                 };
-            let harness_modes_changed = modes_of(&current.defaults) != modes_of(&next.defaults);
-            current.defaults = next.defaults;
-            current.session = next.session;
-            current.presets = next.presets;
-            current.discovered = next.discovered;
-            current.auto_fallback = next.auto_fallback;
-            current.auto_default = next.auto_default;
-            current.auto_prefer = next.auto_prefer;
-            current.unavailable = next.unavailable;
-            current.profile_meta = next.profile_meta;
-            current.profile_diagnostics = next.profile_diagnostics;
-            current.shadowed_config = next.shadowed_config;
-            current.pool = next.pool;
-            current.web_roots = next.web_roots;
-            current.vm_host = next.vm_host;
+            let harness_modes_changed = modes_of(&current.defaults) != modes_of(&defaults);
+            current.defaults = defaults;
+            current.session = session;
+            current.presets = presets;
+            current.discovered = discovered;
+            current.auto_fallback = auto_fallback;
+            current.auto_default = auto_default;
+            current.auto_prefer = auto_prefer;
+            current.unavailable = unavailable;
+            current.profile_meta = profile_meta;
+            current.profile_diagnostics = profile_diagnostics;
+            current.shadowed_config = shadowed_config;
+            current.pool = pool;
+            current.web_roots = web_roots;
+            current.vm_host = vm_host;
+            current.auto_cloud_enroll = auto_cloud_enroll;
             // The peers stay put, but a saved peer's VM boundary follows the file at once: a
             // `false` there is the caller taking it back (`vm_boundary.rs`).
             // So does whether this Mac lends it GitHub (`github_broker.rs`).
-            self.reload_saved_peers(&mut current, &next.peers, peers_read);
-            current.web_asking_modes = next.web_asking_modes;
+            self.reload_saved_peers(&mut current, &peers, peers_read);
+            current.web_asking_modes = web_asking_modes;
             // The start budget applies from the next start, like a restart would.
-            current.agent_start_timeout_ms = next.agent_start_timeout_ms;
-            current.uploads_max_age_days = next.uploads_max_age_days;
-            current.silent_turn_ms = next.silent_turn_ms;
+            current.agent_start_timeout_ms = agent_start_timeout_ms;
+            current.uploads_max_age_days = uploads_max_age_days;
+            current.silent_turn_ms = silent_turn_ms;
             // The next prompt that would wait is held to the new queue limits.
-            current.queue_max_prompts = next.queue_max_prompts;
-            current.queue_max_bytes = next.queue_max_bytes;
-            current.stalled_turn_ms = next.stalled_turn_ms;
-            current.stalled_turn_end_ms = next.stalled_turn_end_ms;
+            current.queue_max_prompts = queue_max_prompts;
+            current.queue_max_bytes = queue_max_bytes;
+            current.stalled_turn_ms = stalled_turn_ms;
+            current.stalled_turn_end_ms = stalled_turn_end_ms;
+            // The next circuit asking for the cmux-tui remote daemon reads it
+            // (`cmux_tui_service.rs`): `acpmux config --set remote_daemon=...` serves it at once.
+            current.remote_daemon = remote_daemon;
+            // And `remote_pipe.ssh` (sshd beside it), read by the same gate.
+            current.remote_pipe = remote_pipe;
+            // The next broker stream reads it (`hub_carrier_broker.rs`).
+            current.lane_gh_broker = lane_gh_broker;
+            // The daemon starts the carrier forward once, at its start (`server/machine_enroll.rs`);
+            // a restart applies a change.
+            current.lane_gh_carrier = lane_gh_carrier;
+            // The broker.sock fallback starts with the carrier too; a restart applies a change.
+            current.lane_gh_fallback = lane_gh_fallback;
+            // The carrier binds its direct port at its start (`hub_carrier_direct.rs`); a
+            // restart applies a change.
+            current.direct_port = direct_port;
+            // The iroh endpoint too (`hub_carrier_iroh.rs`).
+            current.iroh_direct = iroh_direct;
+            // Each of these is read where it is used, so the next use follows the file.
+            current.notify_command = notify_command;
+            current.disk_low_bytes = disk_low_bytes;
+            current.agent_inbox = agent_inbox;
+            // The next person's prompt to an idle chat reads it (`person_hold.rs`).
+            current.person_hold = person_hold;
+            // The next message to a coordinator's inbox reads it (`inbox_page_rule.rs`).
+            let names = super::inbox::page_rule::session_names(page_rule.as_ref());
+            *self.page_rule_sessions.lock().unwrap_or_else(|e| e.into_inner()) = names;
+            current.page_rule = page_rule;
+            current.mcp_store = mcp_store;
+            current.hold_agent_starts_to_starter = hold_agent_starts_to_starter;
+            current.auto_resume_delays_ms = auto_resume_delays_ms;
+            self.auto_resume_disabled.store(
+                current.auto_resume_delays_ms.as_deref().is_some_and(<[_]>::is_empty),
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            current.capacity_fallback_after = capacity_fallback_after;
+            // The disk waiter reads it at each re-check (`auto_resume/disk_wait.rs`).
+            current.auto_resume_disk_free_bytes = auto_resume_disk_free_bytes;
+            current.machine_wake = machine_wake;
+            // The next wake of any peer runs the new command (`Peer::wake`).
+            *self.peer_wake.lock().unwrap_or_else(|e| e.into_inner()) =
+                peer_wake.as_ref().map(|w| w.argv.clone());
+            current.peer_wake = peer_wake;
+            current.btw = btw;
+            current.titles = titles;
+            current.context_overrides = context_overrides;
+            current.send_relay = send_relay;
+            current.send_hop = send_hop;
+            current.new_relay = new_relay;
+            current.artifacts = artifacts;
+            current.composer_max_rows = composer_max_rows;
+            current.tui = tui;
+            // The next agent started gets the new login variables (`login_env.rs`).
+            crate::login_env::set_extra_allow(login_env_allow.clone());
+            current.login_env_allow = login_env_allow;
             // The next summary read warns by the new thresholds (`usage_warnings.rs`).
-            *self.usage_limits.lock().unwrap_or_else(|e| e.into_inner()) =
-                next.usage_warnings.limits();
-            current.usage_warnings = next.usage_warnings;
-            let start_changed = current.default_permission_mode != next.default_permission_mode;
-            current.default_permission_mode = next.default_permission_mode;
+            *self.usage_limits.lock().unwrap_or_else(|e| e.into_inner()) = usage_warnings.limits();
+            current.usage_warnings = usage_warnings;
+            // On starts its timer below (`start_auto_evacuate`); its next tick reads the new
+            // setting, and off ends it there (`auto_evacuate.rs`).
+            current.auto_evacuate = auto_evacuate;
+            let start_changed = current.default_permission_mode != default_permission_mode;
+            current.default_permission_mode = default_permission_mode;
             if start_changed || harness_modes_changed {
                 self.start_mode_changed();
             }
@@ -106,8 +273,11 @@ impl Hub {
                 retained,
             )
         };
+        self.start_auto_evacuate().await;
+        // Enrollment turned on since: its timer starts (`owner_return.rs`).
+        self.start_owner_return().await;
         // Every row, closed ones too, reads the new usage warning thresholds.
-        self.events.changed();
+        self.events.changed(None);
         // A new `stalledTurnEndMs` moves the stalled turns' deadlines (`stalled_turn.rs`).
         self.idle_wake.notify_one();
         // Pooled sessions started under the old catalog are never served.
@@ -121,97 +291,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::{Config, ProfileSources, SessionResourceConfig, StoreMode};
-
-    #[tokio::test]
-    async fn reloaded_session_limits_survive_a_later_daemon_config_save() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("config.json");
-        let config = Config {
-            path: Some(path.clone()),
-            profile_sources: ProfileSources::none(),
-            ..Config::default()
-        };
-        config.save().unwrap();
-        let mut config = config;
-        config.store.mode = StoreMode::Memory;
-        let store = crate::store::open(&config.store, root.path()).unwrap();
-        let hub = Hub::new(config, store);
-        // Reload may discover installed profiles, but this test starts none.
-        *hub.probe_only.lock().unwrap() = Some(Default::default());
-
-        for expected in [
-            SessionResourceConfig {
-                memory_mb: Some(6144),
-                swap_mb: Some(2048),
-                tasks_max: Some(8192),
-                sessions_tasks_max: Some(131_072),
-                cpu_class: Some(crate::cpu_class::CpuClass::Normal),
-            },
-            SessionResourceConfig::default(),
-        ] {
-            let mut changed = Config::load_from_with(&path, &ProfileSources::none()).unwrap();
-            changed.session = expected.clone();
-            changed.save().unwrap();
-
-            hub.reload_catalog().await.unwrap();
-            let current = hub.config.read().await;
-            assert_eq!(current.session, expected);
-            current.save().unwrap();
-            drop(current);
-
-            let saved: Config = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!(saved.session, expected, "daemon save must retain the reloaded limits");
-        }
-    }
-
-    /// Edited `usageWarnings` thresholds apply at the next reload: summaries warn by them, and a
-    /// later daemon save keeps them in the file.
-    #[tokio::test]
-    async fn reloaded_usage_warnings_apply_and_survive_a_later_daemon_config_save() {
-        use crate::config::{UsageLimits, UsageWarningsConfig};
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("config.json");
-        let config = Config {
-            path: Some(path.clone()),
-            profile_sources: ProfileSources::none(),
-            ..Config::default()
-        };
-        config.save().unwrap();
-        let mut config = config;
-        config.store.mode = StoreMode::Memory;
-        let store = crate::store::open(&config.store, root.path()).unwrap();
-        let hub = Hub::new(config, store);
-        *hub.probe_only.lock().unwrap() = Some(Default::default());
-        assert_eq!(*hub.usage_limits.lock().unwrap(), UsageLimits::default());
-
-        for expected in [
-            UsageWarningsConfig {
-                context_tokens: Some(1_000_000),
-                subagents_per_hour: Some(0),
-                autocompact_cap: Some(false),
-            },
-            UsageWarningsConfig::default(),
-        ] {
-            let mut changed = Config::load_from_with(&path, &ProfileSources::none()).unwrap();
-            changed.usage_warnings = expected.clone();
-            changed.save().unwrap();
-
-            hub.reload_catalog().await.unwrap();
-            assert_eq!(*hub.usage_limits.lock().unwrap(), expected.limits());
-            let current = hub.config.read().await;
-            assert_eq!(current.usage_warnings, expected);
-            current.save().unwrap();
-            drop(current);
-
-            let saved: Config = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!(
-                saved.usage_warnings, expected,
-                "daemon save must retain the reloaded thresholds"
-            );
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "catalog_reload_tests.rs"]
+mod tests;

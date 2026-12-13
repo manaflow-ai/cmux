@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (prompts, subagent tasks and replies), not shipped UI.
 // Four background agents at once, each in its own state, in the running tray (SubagentTray.tsx,
 // AgentLine.tsx). Leo, 2026-11-03, watching Claude Code Desktop run background agents in parallel:
-// "yo wtf i want this kind of feature in cmux-next too", then, on keeping them out of the
+// "yo i want this kind of feature in cmux-next too", then, on keeping them out of the
 // transcript: "Tray only, richer". Each running line says its title, its state (one that stopped to
 // wait on background work of its own says so), its time and what it did last; the agents that ended
 // leave their quiet line in the transcript. The `?mock` daemon's `mock-parallel-agents` chat
@@ -14,6 +14,7 @@ import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
 import { SUBAGENTS, type Subagent } from "./subagentFold";
 import { trayLatestLook } from "./trayLatest.experiment";
+import { RUNNING_TRAY_LINE } from "./subagentSelectors";
 
 const agent = (slug: string, task: string, minutes: number, fields: Partial<Subagent> = {}): Subagent => ({
   id: `agent-${slug}`,
@@ -37,18 +38,19 @@ const REPORT = [
   "**Fix:** reuse the first upload's artifact in `publish`.",
 ].join("\n");
 
+// What ended lingers in the hat only for its grace (trayLinger.ts): these ended just now.
 const FOUR: Subagent[] = [
   agent("cache", "Measure the build cache", 9, { action: "Read warm-sources.json" }),
   agent("signing", "Time the signing step", 9, {
     state: "completed",
-    endedAt: minutesAgo(1.5),
+    endedAt: minutesAgo(0.2),
     lastMessage: "Started the notarization run; I'll report when it settles.",
     reaction: { turn: "bg-signing", weight: "silent", interim: true },
   }),
-  agent("publish", "Check the publish step", 9, { state: "completed", endedAt: minutesAgo(3), result: REPORT }),
+  agent("publish", "Check the publish step", 9, { state: "completed", endedAt: minutesAgo(0.3), result: REPORT }),
   agent("compile", "Profile the Release compile", 9, {
     state: "failed",
-    endedAt: minutesAgo(5),
+    endedAt: minutesAgo(0.4),
     retryable: true,
     error: "Agent terminated early due to an API error. The request timed out after 600s.",
   }),
@@ -69,7 +71,7 @@ const expanded = async (ctx: PlayContext) => {
   const head = ctx.document.querySelector<HTMLElement>(".acpmux-running-tray__head");
   if (head && head.getAttribute("aria-expanded") !== "true")
     await ctx.click({ selector: ".acpmux-running-tray__head" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-running-tray .acpmux-agent-line"));
+  await ctx.waitFor(() => ctx.document.querySelector(RUNNING_TRAY_LINE));
 };
 
 export default agentPaneEntry({
@@ -91,7 +93,7 @@ export default agentPaneEntry({
   },
   variants: {
     "four-agents": {
-      note: "The pick. Two run (one stopped to wait on its own background work), one finished, one failed: each line is one row, its title, what it did last muted after it, then its state, time and Stop in their columns. The failed line leads, so the list's cap never hides it; the ended ones leave their quiet lines in the transcript.",
+      note: "The pick. Two run (one stopped to wait on its own background work), one finished, one failed: each line is one row, its title, what it did last muted after it, then its state, time and Stop in their columns. The failed one leaves the hat at once (its failed line stays in the transcript); the ended ones leave their quiet lines in the transcript.",
       play: expanded,
       snapshot: scene(FOUR),
     },

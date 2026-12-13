@@ -1,9 +1,10 @@
 import AppKit
 @testable import CmuxNextTerminal
+import CmuxNextWakeupsTestSupport
 import Testing
 
-/// A new terminal builds no Restart, Retry or "Sized for" button: each is a rounded NSButton whose
-/// bezel is sized and laid out through SwiftUI, measured in every split's first frame
+/// A new terminal builds no Restart or Retry button or dimensions chip: a rounded NSButton's bezel is
+/// sized and laid out through SwiftUI, measured in every split's first frame
 /// (app-eff/split-close-cost). Each is built the first time it shows, and then shows as before.
 @MainActor @Suite struct TerminalHostLazyOverlaysTests {
     static func buttons(in host: NSView) -> [NSButton] {
@@ -37,29 +38,38 @@ import Testing
         #expect(restart.first?.isHidden == true, "the action went away")
     }
 
-    @Test func retryShowsOnlyForAFailedAttach() {
-        let host = TerminalHostView()
+    /// A failed attach shows no Retry button (Leo, 2026-11-22: a vacuous "try again" is just done): the view
+    /// re-attaches by itself while it shows.
+    @Test func aFailedAttachShowsNoRetryButton() async throws {
+        let clock = ManualClock()
+        let host = TerminalHostView(clock: clock)
         host.showStatus(.disconnected(.connectionLost, reconnecting: true))
         host.showStatus(.disconnected(.turnedOffByOrganization, reconnecting: false))
         #expect(Self.buttons(in: host).isEmpty)
-        host.showStatus(.disconnected(.attachFailed, reconnecting: false))
-        let retry = Self.buttons(in: host).compactMap { $0 as? TerminalRetryButton }
-        #expect(retry.count == 1)
-        #expect(retry.first?.isHidden == false)
         host.showStatus(.connected)
-        #expect(retry.first?.isHidden == true)
+        host.showStatus(.disconnected(.attachFailed, reconnecting: false))
+        clock.advance(by: .seconds(TerminalStatusBanner.disconnectedRevealDelay))
+        for _ in 0..<200 where host.statusLabelWaits { await Task.yield() }
+        #expect(Self.buttons(in: host).isEmpty)
     }
 
+    /// The dimensions chip is one view, itself the button (no NSButton bezel to size), built the first
+    /// time a notice shows and kept: it reads the grid and says the long form in its tooltip.
     @Test func sizedForBuildsTheChipWhenItShows() {
         let host = TerminalHostView()
         let notice = TerminalSizedFor(deviceName: "Maya's iPhone", deviceKind: "iphone", sameDevice: false,
-                                      grid: TerminalGridSize(columns: 54, rows: 44))
+                                      grid: TerminalGridSize(columns: 54, rows: 44), symbol: "iphone")
         host.showSizedFor(notice)
         #expect(host.sizedForText == "Sized for Maya's iPhone · 54×44")
-        #expect(Self.buttons(in: host).count == 1)
+        #expect(host.sizedForDimensions == "54×44")
+        #expect(Self.buttons(in: host).isEmpty, "the chip is no NSButton")
+        let chip = host.connectedDevicesAnchor
+        #expect(chip?.toolTip == "Sized for Maya's iPhone · 54×44")
+        #expect(chip?.accessibilityRole() == .button)
         host.showSizedFor(nil)
         #expect(host.sizedForText == nil)
+        #expect(host.connectedDevicesAnchor == nil)
         host.showSizedFor(notice)
-        #expect(Self.buttons(in: host).count == 1, "built once")
+        #expect(host.connectedDevicesAnchor === chip, "built once")
     }
 }

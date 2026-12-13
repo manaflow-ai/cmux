@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -20,7 +21,7 @@ struct PanesScreen: View {
         content
             .navigationTitle("Panes")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
+            .navigationBarOwned(.visible)
             .toolbar { toolbar }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .overlay(alignment: .bottom) { toast }
@@ -90,6 +91,11 @@ struct PanesScreen: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+        } else if source.awaitsMacList {
+            // The Mac's list is on its way: loading, never "No Panes Yet".
+            CmuxSpinner(label: Text("Loading panes from \(source.macName)…"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("panes.loading")
         } else {
             ContentUnavailableView("No Panes Yet", systemImage: "rectangle.split.2x1",
                                    description: Text("\(source.macName) hasn't listed this workspace's panes."))
@@ -216,7 +222,7 @@ struct PanesScreen: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .accessibilityIdentifier("panes.tab.\(tab.id)")
         .accessibilityHint("Opens the tab")
         .contextMenu { tabMenu(tab, in: pane, layout: layout) }
@@ -315,12 +321,12 @@ struct PanesScreen: View {
         Group {
             if let title = source.pendingTabTitle {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
+                    CmuxSpinner().controlSize(.small)
                     Text(WorkspaceScreen.openingText(title))
                 }
             } else if let text = source.toastText {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
+                    ToastSymbolImage(source.toastSymbol)
                     Text(text).fixedSize(horizontal: false, vertical: true)
                 }
                 .onTapGesture { source.clearNotice() }

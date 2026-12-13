@@ -10,10 +10,6 @@ public nonisolated enum TerminalSnapshotPhase: Sendable, Equatable {
     /// A READY cut exactly at the owner's resize: the surface reflows and
     /// keeps its own history when it matches the owner's check (S2c).
     case readyLocalHistory(TerminalLocalHistory)
-    /// The owner's Kitty image replay of the last READY's cut (S3k), applied
-    /// on the surface's trusted replay path, never as PTY output.
-    /// `skipped`: images the owner left out (its per-READY cap).
-    case images(skipped: Int)
 }
 
 extension TerminalSnapshotPhase {
@@ -21,7 +17,7 @@ extension TerminalSnapshotPhase {
     var isReady: Bool {
         switch self {
         case .ready, .readyLocalHistory: true
-        case .history, .images: false
+        case .history: false
         }
     }
 }
@@ -52,13 +48,23 @@ extension TerminalSession {
     /// The linked libghostty restores local-history READYs
     /// (`ghostty_surface_restore_snapshot_local_history`, GhosttyNextKit pin).
     public nonisolated static let restoresLocalHistory = true
-
-    /// The linked libghostty applies Kitty image replays
-    /// (`ghostty_surface_apply_kitty_replay`, GhosttyNextKit pin).
-    public nonisolated static let appliesKittyReplay = true
 }
 
 extension TerminalSession {
+    /// Locks the live mirror to the owner's grid in stream order: the lock
+    /// is queued on the output lane behind every chunk received before this
+    /// event, so Ghostty reflows the same screen the owner reflowed. Every
+    /// `.resize` applies; the event is the PTY's size at this point in the
+    /// stream.
+    func applyCanonicalGrid(_ grid: TerminalGridSize) async {
+        if canonicalGrid != grid {
+            echo?.gridChanged()
+            digestRepair.gridChanged()
+        }
+        canonicalGrid = grid
+        surfaceView.applyAnnouncedGrid(grid)
+    }
+
     /// Restores GHOSTSNP bytes on the live surface's output lane, in stream
     /// order behind earlier output and the grid lock of the preceding
     /// `.resize` (a READY keeps that lock's generation and takes its size).
@@ -73,6 +79,9 @@ extension TerminalSession {
             // GhosttyNextKit 68ac618db), keeping the program's overrides.
             lane.restoreSnapshot(data, phase: GHOSTTY_SURFACE_SNAPSHOT_READY)
             await lane.drained()
+            // Restored or not: a repair's READY that fails to restore must also end in one give-up, not a repair
+            // every 5 s for the session.
+            digestRepair.readyRestored()
             return lane.lastReadyRestored
         case .history:
             await lane.waitForCapacity()
@@ -80,11 +89,6 @@ extension TerminalSession {
             return true
         case .readyLocalHistory(let local):
             return await restoreLocalHistory(data, local, on: lane)
-        case .images(let skipped):
-            await lane.waitForCapacity()
-            surfaceView.lane?.applyKittyReplay(data)
-            noteSkippedImages(skipped)
-            return true
         }
     }
 
@@ -94,9 +98,11 @@ extension TerminalSession {
     /// fresh READY + history; on an error the IO asks as well.
     private func restoreLocalHistory(_ data: Data, _ local: TerminalLocalHistory, on lane: TerminalOutputLane) async -> Bool {
         lane.restoreLocalHistory(data, expectedRows: local.historyRows, digest: local.digest)
+        digestRepair.gridChanged() // the restore is the grid change: it reflows to the owner's new grid
         surfaceView.applyAnnouncedGrid(TerminalGridSize(columns: local.columns, rows: local.rows), restored: true)
         await lane.drained()
         let result = lane.lastLocalHistoryResult
+        digestRepair.readyRestored()
         guard result == Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_RESTORED.rawValue) else {
             noteLocalHistoryMismatch()
             return result == Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_MISMATCH.rawValue)

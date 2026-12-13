@@ -27,6 +27,9 @@ public final class FrameClient {
     /// Visible motion (springs, autoscroll); false for batch work such as
     /// the daemon store drain, which the busy watchdog must not excuse.
     public let isAnimation: Bool
+    /// Whether a synthesized frame from the scheduler's stall deadline may finish this client. Clients waiting for a
+    /// display frame use `false` so recovery ticks do not stand in for a frame that was never shown.
+    public let receivesStallTicks: Bool
     /// The client's priority class: ``MainWorkClass/frame`` (every frame, unbudgeted) unless the
     /// client was made with ``init(owner:budgeted:on:onFrame:)``.
     public let workClass: MainWorkClass
@@ -34,6 +37,9 @@ public final class FrameClient {
     /// Ends the client's work at its final state in one go (``FrameScheduler`` calls it for an
     /// animation in a window out of sight). Nil: the client is dropped with no more ticks.
     let settleNow: (@MainActor () -> Void)?
+    /// Told when its window closed and the scheduler let the client go with no tick (``FrameScheduler/invalidate()``):
+    /// a one-tick wait ends its work then instead of waiting for a frame that never comes.
+    let droppedNow: (@MainActor () -> Void)?
     private let resolve: @MainActor () -> FrameScheduler
     private weak var scheduler: FrameScheduler?
     public private(set) var isActive = false
@@ -41,12 +47,17 @@ public final class FrameClient {
     /// `onFrame` returns true to keep ticking. The client ticks on the
     /// scheduler `resolve` returns when it activates.
     /// `settle` ends the work at its final state in one go when its window goes out of sight (nil:
-    /// the client just stops; its owner activates it again when needed).
-    public init(owner: String, isAnimation: Bool = true, scheduler resolve: @escaping @MainActor () -> FrameScheduler,
-                settle: (@MainActor () -> Void)? = nil, onFrame: @escaping @MainActor (FrameTick) -> Bool) {
+    /// the client just stops; its owner activates it again when needed). `dropped` runs when its window closes while it
+    /// is active.
+    public init(owner: String, isAnimation: Bool = true, receivesStallTicks: Bool = true,
+                scheduler resolve: @escaping @MainActor () -> FrameScheduler,
+                settle: (@MainActor () -> Void)? = nil, dropped: (@MainActor () -> Void)? = nil,
+                onFrame: @escaping @MainActor (FrameTick) -> Bool) {
         self.owner = owner
         self.isAnimation = isAnimation
+        self.receivesStallTicks = receivesStallTicks
         self.settleNow = settle
+        self.droppedNow = dropped
         self.workClass = .frame
         self.resolve = resolve
         self.onFrame = onFrame
@@ -62,7 +73,9 @@ public final class FrameClient {
                 onFrame: @escaping @MainActor (FrameTick, MainFrameBudget) -> Bool) {
         self.owner = owner
         self.isAnimation = false
+        self.receivesStallTicks = true
         self.settleNow = nil
+        self.droppedNow = nil
         self.workClass = workClass.workClass
         let frames = work.frames, budget = work.budget
         self.resolve = { frames }
@@ -76,9 +89,11 @@ public final class FrameClient {
 
     /// A client of a fixed scheduler (``FrameScheduler/app`` once that scheduler is gone,
     /// as for a view client without a window).
-    public convenience init(owner: String, isAnimation: Bool = true, on scheduler: FrameScheduler,
+    public convenience init(owner: String, isAnimation: Bool = true, receivesStallTicks: Bool = true,
+                            on scheduler: FrameScheduler,
                             onFrame: @escaping @MainActor (FrameTick) -> Bool) {
-        self.init(owner: owner, isAnimation: isAnimation, scheduler: { [weak scheduler] in scheduler ?? .app }, onFrame: onFrame)
+        self.init(owner: owner, isAnimation: isAnimation, receivesStallTicks: receivesStallTicks,
+                  scheduler: { [weak scheduler] in scheduler ?? .app }, onFrame: onFrame)
     }
 
     /// Starts ticking (no effect while active).

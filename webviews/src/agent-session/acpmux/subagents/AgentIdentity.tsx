@@ -1,37 +1,22 @@
 import type { CSSProperties, ReactNode } from "react";
 import { AgentMark } from "../../shared/AgentMark";
 import { Icon } from "../icons/Icon";
-import { harnessFamily } from "./agentRuns";
+import { SenderIcon } from "./SenderIcon";
+import { useSenderIconLook } from "./senderIconLook";
 
-/// The type label is already established by a list heading or a harness mark. Keep it out of
-/// every row so the mark carries the identity instead of repeating "Subagent".
-export function isRepeatedAgentKind(kind: string | undefined): boolean {
-  return !!kind && /^(?:sub[ -]?agent|sub[ -]?session|agent)$/iu.test(kind.trim());
-}
-
-/// A subagent's own mark when no harness is known: never the chat bubble (`agent.session`) its
-/// parent chat and every session list draw (Leo, 2026-10-28: "Shouldn't the subagent icon be
-/// different?").
-export const SUBAGENT_FALLBACK = "task.ai";
-
-/// The harness mark a subagent's row draws: only one of another model family than its chat's (a
-/// Codex subagent under Claude). One of the chat's own family draws the subagent mark in its own
-/// tone instead, so a list of them tells apart, never the same Claude mark on every line (Leo,
-/// 2026-11-04: "didn't we see better stacked subagents or whatever earlier idk these all being
-/// claude"; 2026-10-29: "one of these is Codex, one of these is Claude").
-export function foreignHarness(harness: string | undefined, chatHarness: string | undefined): string | undefined {
-  if (!harness) return undefined;
-  return chatHarness && harnessFamily(harness) === harnessFamily(chatHarness) ? undefined : harness;
-}
-
-/// One identity mark shared by agent and session lists. A missing harness keeps the same icon slot,
-/// but the stable tone makes two unknown harnesses distinguishable.
+/// One identity mark shared by agent and session lists: the sender icon (SenderIcon.tsx), the
+/// family's mark with the session's badge in its stable tone. With the badge off (Sender Badge:
+/// None) it is the mark as before: the harness's, else its family's, else the fallback glyph in its
+/// tone. A missing harness keeps the same icon slot, and the tone tells two unknown harnesses apart.
 export function AgentIdentity({
   harness,
   tone,
   size = 14,
   fallback = "agent.session",
   fallbackNode,
+  glyphSize,
+  plain = false,
+  blankUnknown = false,
   className,
   style,
 }: {
@@ -40,9 +25,42 @@ export function AgentIdentity({
   size?: number;
   fallback?: string;
   fallbackNode?: ReactNode;
+  /// A badged sender's stroke glyph size (SenderIcon.tsx `glyphSize`).
+  glyphSize?: number;
+  /// The mark alone whatever the Sender Badge setting: no session badge over it (the composer hat;
+  /// Leo 2026-11-23 on the hat's rows, a colored badge on every Claude mark: "weird and bad and unncessary"). The tone still colors a fallback glyph.
+  plain?: boolean;
+  /// No glyph at all while the harness is unknown (the composer hat, before a chat's harness has
+  /// come): its slot stays, empty, rather than a generic sparkle that names nothing (Leo, 2026-11-27:
+  /// "there was a really dumb looking symbol in the top left of the composer hat when i loaded into
+  /// this chat").
+  blankUnknown?: boolean;
   className?: string;
   style?: CSSProperties;
 }) {
+  const look = useSenderIconLook();
+  if (blankUnknown && !harness)
+    return (
+      <span
+        className={className}
+        style={{ display: "inline-block", width: size, height: size, flex: "none", ...style }}
+        data-agent-mark="unknown"
+        aria-hidden="true"
+      />
+    );
+  if (!plain && look.badge !== "none" && tone !== undefined)
+    return (
+      <SenderIcon
+        harness={harness}
+        tone={tone}
+        size={size}
+        fallback={fallback}
+        fallbackNode={fallbackNode}
+        glyphSize={glyphSize}
+        className={className}
+        style={style}
+      />
+    );
   // Keep the full id subscribed: a profile icon may arrive after this row mounts.
   const family = harness?.split(/[-_/]/)[0];
   const glyph = (

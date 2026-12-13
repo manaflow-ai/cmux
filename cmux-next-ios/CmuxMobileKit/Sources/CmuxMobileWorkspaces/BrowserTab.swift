@@ -1,9 +1,13 @@
 #if os(iOS)
+import enum CmuxMobileModel.MacSignInAnswer
+import enum CmuxMobileModel.MacSignInTransfer
+import enum CmuxMobileModel.UserFacingError
 import Observation
 import SwiftUI
 import UIKit
 import WebKit
 import CmuxMobileBrowserStream
+import CmuxMobileDesign
 import CmuxTabsKit
 
 /// One browser tab's `WKWebView` and the state the tab toolbar shows. The
@@ -21,6 +25,8 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var isLoading = false
     public private(set) var progress: Double = 1
     public private(set) var snapshot: UIImage?
+    /// The pages that show the web view (`SharedContentHomes`).
+    @ObservationIgnored var pageHomes = SharedContentHomes<UIView>()
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
     /// an address only the Mac can open, or a host this iPhone could not reach.
     public private(set) var problem: Problem?
@@ -42,11 +48,54 @@ public final class BrowserTabModel: BrowserTabState {
     /// Whether the page's port already forwards to this tab's Mac (its redirects and
     /// same-port links need no new port).
     @ObservationIgnored var loopbackIsOpen: (@MainActor (URL) -> Bool)?
-    /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this Mac.").
-    @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> String?)?
+    /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this
+    /// Mac."), and whether it said nothing listens there (the dev server isn't running).
+    @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> (detail: String, serverDown: Bool)?)?
+    /// A page that can't load here: true when the tab goes back to its Mac's page
+    /// instead (then no problem shows; `NativeBrowserTabs` moves it after this turn).
+    @ObservationIgnored var cantLoadHere: (@MainActor () -> Bool)?
+    /// A page committed in this web view: it shows something of its own now.
+    @ObservationIgnored var pageShown: (@MainActor () -> Void)?
+    /// Reads an HTML file on the tab's Mac (`file:///…/report.html`) over the link (nil:
+    /// such a page is the Mac's only).
+    @ObservationIgnored var readMacHTML: (@MainActor (URL) async throws -> String)?
+    /// The Mac file this page shows (its address bar reads it, not `about:blank`).
+    @ObservationIgnored private(set) var macFile: URL?
+    @ObservationIgnored private var macFileRead: Task<Void, Never>?
     /// Opened on the iPhone from a Mac's page: the Mac's own addresses (`localhost`)
     /// are not loaded here, and an unreachable host says so.
     @ObservationIgnored private var guardian: MacAddressGuard?
+    /// The work a page from the Mac waits for before it loads (asking the person, then setting
+    /// the Mac's sign-in in this tab's data store), and the load it belongs to: any newer load,
+    /// Mirror from Mac or the tab closing cancels it, so a late answer never loads an old page.
+    @ObservationIgnored private var preparing: Task<Void, Never>?
+    @ObservationIgnored private var loadGeneration: UInt64 = 0
+    /// "Use your sign-in from <Mac>?" while this page waits for the person's answer
+    /// (`NativeBrowserPage` shows it as an alert while the tab is the one on screen).
+    public private(set) var signInPrompt: SignInPrompt?
+    @ObservationIgnored private var signInAnswer: CheckedContinuation<SignInPromptResult, Never>?
+    /// One line for the workspace toast about this page's sign-in (the Mac's switch is off),
+    /// said once when the tab is on screen (`NativeBrowserPage`).
+    public internal(set) var signInNotice: String?
+
+    /// A page waiting for the person's answer: the site it opens and the Mac that would hand
+    /// over its sign-in.
+    public struct SignInPrompt: Equatable, Identifiable, Sendable {
+        public let id = UUID()
+        /// The page's host as the alert names it (`github.com`).
+        public var site: String
+        public var macID: String
+    }
+
+    /// How a prompt ended.
+    enum SignInPromptResult: Equatable {
+        /// The person chose in the alert.
+        case answered(MacSignInAnswer)
+        /// The Mac's choice changed elsewhere (another page's alert, Settings) to `always` or `never`.
+        case decided(MacSignInTransfer)
+        /// The page moved on (another load, Mirror from Mac, the tab closed).
+        case cancelled
+    }
 
     public struct Problem: Equatable {
         public var url: URL
@@ -59,6 +108,9 @@ public final class BrowserTabModel: BrowserTabState {
         public var message: String
         /// What the card says instead of its usual explanation.
         public var detail: String?
+        /// The Mac refused the page's connection in its own words (`detail`): nothing
+        /// listens on that `localhost` port on the Mac (its dev server isn't running).
+        public var macRefused = false
     }
 
     /// Whether a Mac `localhost:<port>` page may load here.
@@ -69,9 +121,12 @@ public final class BrowserTabModel: BrowserTabState {
         case macOnly(detail: String?)
     }
 
-    public init(url: URL?, guardsMacAddresses: Bool = false) {
+    /// `dataStore`: the web data store the page uses (a Mac's pages use that Mac's own,
+    /// `MacSignIns.dataStore(for:)`); nil: the app's default store.
+    public init(url: URL?, guardsMacAddresses: Bool = false, dataStore: WKWebsiteDataStore? = nil) {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
+        if let dataStore { configuration.websiteDataStore = dataStore }
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 874), configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -90,7 +145,15 @@ public final class BrowserTabModel: BrowserTabState {
     /// Loads an address; on a page opened from the Mac, one only the Mac can open
     /// shows why instead.
     public func load(_ target: URL) {
+        cancelPreparing()
         let reach = PhoneReach(target)
+        macFileRead?.cancel()
+        macFileRead = nil
+        if guardian != nil, BrowserPagePlacement.isMacHTMLFile(target), let read = readMacHTML {
+            loadMacFile(target, read: read)
+            return
+        }
+        macFile = nil
         if guardian != nil, reach == .macOnly {
             refuse(target)
             return
@@ -109,24 +172,114 @@ public final class BrowserTabModel: BrowserTabState {
         webView.load(URLRequest(url: target))
     }
 
+    /// An HTML file on the Mac: its bytes come over the link and load here as a page
+    /// (relative images and scripts beside it stay on the Mac; a self-contained report shows whole).
+    private func loadMacFile(_ target: URL, read: @escaping @MainActor (URL) async throws -> String) {
+        problem = nil
+        macFile = target
+        url = target
+        urlChanged?(target)
+        isLoading = true
+        progress = 0.1
+        // task-owner: this tab's one Mac file read; the next load cancels it
+        macFileRead = Task { [weak self] in
+            do {
+                let html = try await read(target)
+                guard let self, !Task.isCancelled, self.macFile == target else { return }
+                self.webView.loadHTMLString(html, baseURL: nil)
+            } catch is CancellationError {
+            } catch {
+                guard let self, !Task.isCancelled, self.macFile == target else { return }
+                self.isLoading = false
+                self.progress = 1
+                let name = target.lastPathComponent
+                let reason = error is MacHTMLUnavailable ? "" : UserFacingError.message(error, fallback: "")
+                self.refuse(target, detail: reason.isEmpty
+                    ? String(localized: "This iPhone couldn't read \(name) from the Mac. The mirrored page can show it.")
+                    : String(localized: "This iPhone couldn't read \(name) from the Mac: \(reason) The mirrored page can show it."))
+            }
+        }
+    }
+
     func refuse(_ target: URL, detail: String? = nil) {
         url = target
+        if cantLoadHere?() == true { return }
         problem = Problem(url: target, isMacOnly: true, isPrivateNetwork: false, message: "", detail: detail)
     }
 
     func unreachable(_ target: URL, _ error: any Error) {
         let code = (error as NSError).code
         url = target
+        if cantLoadHere?() == true { return }
+        let refusal = PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil
         problem = Problem(url: target, isMacOnly: false, isPrivateNetwork: PhoneReach(target) == .privateNetwork,
                           isInsecure: (error as NSError).domain == NSURLErrorDomain && code == NSURLErrorAppTransportSecurityRequiresSecureConnection,
-                          message: error.localizedDescription,
-                          detail: PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil)
+                          message: UserFacingError.message(error, fallback: "This page couldn't load."),
+                          detail: refusal?.detail, macRefused: refusal?.serverDown == true)
     }
 
     public func clearProblem() { problem = nil }
 
+    /// Loads `target` once `prepare` is done (the person answered, the Mac's sign-in is set).
+    /// The address bar shows it at once; a newer load or ``pause()`` drops the wait.
+    func load(_ target: URL, after prepare: @escaping @MainActor () async -> Void) {
+        cancelPreparing()
+        let generation = loadGeneration
+        webView.stopLoading()
+        problem = nil
+        macFile = nil
+        url = target
+        urlChanged?(target)
+        // task-owner: this tab's one waiting load; the next load or pause() cancels it (it holds the tab weakly)
+        preparing = Task { @MainActor [weak self] in
+            await prepare()
+            guard let self, !Task.isCancelled, self.loadGeneration == generation else { return }
+            self.preparing = nil
+            self.load(target)
+        }
+    }
+
+    /// Whether the page waits for its sign-in before it loads.
+    var isPreparing: Bool { preparing != nil }
+
+    private func cancelPreparing() {
+        loadGeneration &+= 1
+        preparing?.cancel()
+        preparing = nil
+        finishSignInPrompt(.cancelled)
+    }
+
+    /// Asks the person (the alert) and waits for the answer, or for the page to move on.
+    func askSignIn(site: String, macID: String) async -> SignInPromptResult {
+        finishSignInPrompt(.cancelled)
+        let prompt = SignInPrompt(site: site, macID: macID)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { return continuation.resume(returning: .cancelled) }
+                signInAnswer = continuation
+                signInPrompt = prompt
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.finishSignInPrompt(.cancelled, id: prompt.id) }
+        }
+    }
+
+    /// The person chose in the alert.
+    public func answerSignInPrompt(_ answer: MacSignInAnswer) {
+        finishSignInPrompt(.answered(answer))
+    }
+
+    /// Ends the waiting prompt (only the one `id` names, when given).
+    func finishSignInPrompt(_ result: SignInPromptResult, id: UUID? = nil) {
+        guard let answer = signInAnswer, id == nil || signInPrompt?.id == id else { return }
+        signInAnswer = nil
+        signInPrompt = nil
+        answer.resume(returning: result)
+    }
+
     /// Stops loading and media behind the mirror (the page stays for the next visit).
     func pause() {
+        cancelPreparing()
         webView.stopLoading()
         webView.pauseAllMediaPlayback()
     }
@@ -145,6 +298,11 @@ public final class BrowserTabModel: BrowserTabState {
             // A card keeps the address that failed in the bar (as Safari does); WebKit
             // puts its own back on the last page that loaded.
             guard let value, model.problem == nil else { return }
+            // A Mac file's page loads as a string (`about:blank`): the bar keeps the file.
+            if value.absoluteString == "about:blank", let file = model.macFile {
+                model.url = file
+                return
+            }
             model.url = value
             model.urlChanged?(value)
         }
@@ -153,7 +311,16 @@ public final class BrowserTabModel: BrowserTabState {
         watch(\.canGoForward) { model, value in model.canGoForward = value }
         watch(\.isLoading) { model, value in model.isLoading = value }
         watch(\.estimatedProgress) { model, value in model.progress = value }
+        // The page's own top color (its theme-color, else its top background, iOS 15's
+        // `underPageBackgroundColor`): the top bar reads it for its own light or dark.
+        watch(\.themeColor) { model, value in model.themeColor = value }
+        watch(\.underPageBackgroundColor) { model, value in model.underPageColor = value }
     }
+
+    private var themeColor: UIColor?
+    private var underPageColor: UIColor?
+    /// The color at the page's top edge, or nil before a page draws.
+    public var topColor: UIColor? { themeColor ?? underPageColor }
 
     public var host: String { url.map(TabsKitAddress.displayLabel(for:)) ?? "" }
 
@@ -174,12 +341,38 @@ public final class BrowserTabModel: BrowserTabState {
         personNavigated?()
         _ = webView.goForward()
     }
+
+    /// The page's back or forward list, nearest first: a title (the host when the page
+    /// had none) and the short address.
+    public func historyEntries(_ direction: TabsKitHistoryDirection) -> [(title: String, subtitle: String)] {
+        let list = direction == .back ? webView.backForwardList.backList.reversed() : webView.backForwardList.forwardList
+        return list.map { item in
+            let label = TabsKitAddress.displayLabel(for: item.url)
+            return (item.title.flatMap { $0.isEmpty ? nil : $0 } ?? label, label)
+        }
+    }
+
+    /// Jumps `steps` entries through the history (negative: back).
+    public func go(steps: Int) {
+        guard steps != 0, let item = webView.backForwardList.item(at: steps) else { return }
+        personNavigated?()
+        _ = webView.go(to: item)
+    }
     public func reloadOrStop() {
         if isLoading {
+            if let read = macFileRead {
+                read.cancel()
+                macFileRead = nil
+                isLoading = false
+                progress = 1
+            }
             webView.stopLoading()
         } else if let problem {
             // Try Again: the failed address, not the last page that loaded.
             load(problem.url)
+        } else if let file = macFile, webView.url?.absoluteString == "about:blank" {
+            // Reload a Mac file: read it again (the agent may have rewritten it).
+            load(file)
         } else {
             _ = webView.reload()
         }
@@ -277,6 +470,13 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
             }
             return
         }
+        // A link to another HTML file on the Mac: read over the link like the first one.
+        if reach == .macOnly, BrowserPagePlacement.isMacHTMLFile(target), let model, model.readMacHTML != nil {
+            decisionHandler(.cancel)
+            model.personNavigated?()
+            model.load(target)
+            return
+        }
         if reach == .macOnly || reach == .macLoopback {
             model?.refuse(target)
             decisionHandler(.cancel)
@@ -297,6 +497,10 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
         model?.clearProblem()
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        model?.pageShown?()
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         let error = error as NSError
         // A navigation replaced by the next one, or one this guard cancelled.
@@ -307,8 +511,20 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
     }
 }
 
+extension View {
+    /// A web page between the screen's side safe-area insets (iPhone Duo's vertical bar): the web
+    /// view is laid out that wide, so the page's controls and text stay clear of the bar, on the
+    /// page background the web view sits on. No change where the insets are 0.
+    func browserPageSideInsets(_ insets: EdgeInsets) -> some View {
+        padding(.leading, insets.leading)
+            .padding(.trailing, insets.trailing)
+            .background(Color(uiColor: .systemBackground))
+    }
+}
+
 /// The live page: the tab's web view, inset under the status bar and the tab
-/// toolbar, reporting finger scrolls to collapse the toolbar.
+/// toolbar, reporting finger scrolls to collapse the toolbar. Its side insets are
+/// the frame's (`browserPageSideInsets`), not the scroll view's.
 struct BrowserPage: UIViewRepresentable {
     let model: BrowserTabModel
     var insets: EdgeInsets
@@ -318,14 +534,36 @@ struct BrowserPage: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
-        container.backgroundColor = .systemBackground
         let web = model.webView
-        web.removeFromSuperview()
-        web.frame = container.bounds
-        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.addSubview(web)
+        // The new container starts at the web view's own size, not zero: a web view laid out at
+        // zero for a frame clamps its scroll offset to the top, so a page brought back (a strip
+        // swipe, the grid) landed at another scroll place than the card it slid in as (Aziz,
+        // 2026-11-28: "flicker into a different scroll position or frame once the drag ends").
+        let container = UIView(frame: CGRect(origin: .zero, size: web.bounds.size))
+        container.backgroundColor = .systemBackground
+        // Each page is a home of the web view; the newest takes it (`SharedContentHomes`).
+        model.pageHomes.claim(container)
+        Self.move(web, into: container)
+        context.coordinator.model = model
         context.coordinator.attach(web.scrollView)
+        // The page runs up under the top bar and fades into it through the web view's own scroll
+        // edge effect: the strip of the container under the bar is the edge's element container
+        // (no drawn band; Aziz, 2026-12-03), which on iOS 27 gives the edge the automatic style.
+        web.scrollView.topEdgeEffect.style = .soft
+        context.coordinator.shelf.scrollView = web.scrollView
+        context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
+        context.coordinator.shelf.autoresizingMask = [.flexibleWidth]
+        container.addSubview(context.coordinator.shelf)
+        #if DEBUG
+        // `-cmux-edge-probe`: the page's own back swipe through its history, as
+        // WorkspaceEdgeBackSwipeUITests reads it (`webSwipe*`), and each time the page is put in
+        // a new container (`webAttach`: a move out of the window cancels its gestures).
+        EdgeSwipeProbe.count("webAttach")
+        EdgeSwipeProbe.observeTouches(on: web)
+        for recognizer in web.gestureRecognizers ?? [] where recognizer is UIScreenEdgePanGestureRecognizer {
+            EdgeSwipeProbe.watchStates(recognizer, as: "webSwipe")
+        }
+        #endif
         return container
     }
 
@@ -340,11 +578,37 @@ struct BrowserPage: UIViewRepresentable {
         }
         scroll.pinchGestureRecognizer?.isEnabled = !isZoomGestureActive
         context.coordinator.report = reportScroll
+        let shelf = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
+        if context.coordinator.shelf.frame != shelf { context.coordinator.shelf.frame = shelf }
+    }
+
+    /// Puts the web view in a page's container, under the container's own views (the shelf),
+    /// at the place it was read at, which its card's picture shows.
+    static func move(_ web: WKWebView, into container: UIView) {
+        let offset = web.scrollView.contentOffset
+        web.removeFromSuperview()
+        web.frame = container.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.insertSubview(web, at: 0)
+        if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
+    }
+
+    /// A page goes. If its container held the web view, the newest page left takes it, so the
+    /// page that stays never shows an empty container.
+    static func dismantleUIView(_ container: UIView, coordinator: Coordinator) {
+        guard let model = coordinator.model else { return }
+        let web = model.webView
+        if let next = model.pageHomes.release(container, held: web.superview === container) {
+            move(web, into: next)
+        }
     }
 
     @MainActor
     final class Coordinator {
+        weak var model: BrowserTabModel?
         var report: (@MainActor (CGFloat) -> Void)?
+        /// The area under the top bar: the web view's top scroll edge container (`TopBarEdgeShelf`).
+        let shelf = TopBarEdgeShelf()
         private var observation: NSKeyValueObservation?
         private var last: CGFloat = 0
 
@@ -375,11 +639,19 @@ struct BrowserCard: View {
                     Image(uiImage: image).resizable().interpolation(.medium)
                         .frame(width: geo.size.width, height: geo.size.width * image.size.height / max(1, image.size.width))
                 }
+                // Where the page's web view is: between the side insets.
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
             } else {
                 Image(systemName: "globe")
                     .font(.system(size: 72, weight: .light))
                     .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Centred where the page is: a card on iPhone Duo's inner display shows the
+                    // band between the side insets (TabsKit's `wholePageCards`).
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
             }
         }
     }

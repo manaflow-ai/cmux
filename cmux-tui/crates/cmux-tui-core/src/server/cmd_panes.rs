@@ -135,6 +135,7 @@ pub(super) fn set_ratio(
     Ok(json!({}))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn set_split_ratio(
     mux: &Arc<Mux>,
     client: u64,
@@ -142,13 +143,33 @@ pub(super) fn set_split_ratio(
     split: SplitId,
     ratio: f32,
     transaction: Option<u64>,
+    expected_layout_revision: Option<u64>,
 ) -> anyhow::Result<Value> {
     transaction.map_or_else(
-        || mux.set_split_ratio_checked_as(&actor, split, ratio),
+        || mux.set_split_ratio_checked_fenced_as(&actor, split, ratio, expected_layout_revision),
         |transaction| {
-            mux.set_split_ratio_in_transaction_checked_as(&actor, split, ratio, client, transaction)
+            mux.set_split_ratio_in_transaction_checked_fenced_as(
+                &actor,
+                split,
+                ratio,
+                client,
+                transaction,
+                expected_layout_revision,
+            )
         },
     )?;
+    Ok(json!({}))
+}
+
+/// `set-divider-visible` (`split-divider-visibility-v1`).
+pub(super) fn set_divider_visible(
+    mux: &Arc<Mux>,
+    actor: Actor,
+    split: SplitId,
+    visible: bool,
+    transaction: Option<u64>,
+) -> anyhow::Result<Value> {
+    mux.set_divider_visible_checked_as(&actor, split, visible, transaction)?;
     Ok(json!({}))
 }
 
@@ -160,12 +181,20 @@ pub(super) fn set_layout_sizes(
     actor: Actor,
     values: Vec<LayoutSizeWire>,
     transaction: u64,
+    expected_layout_revision: Option<u64>,
 ) -> anyhow::Result<Value> {
     let values: Vec<crate::mux::LayoutSizeValue> = values.into_iter().map(Into::into).collect();
-    mux.set_layout_sizes_in_transaction_checked_as(&actor, &values, client, transaction)?;
+    mux.set_layout_sizes_in_transaction_checked_fenced_as(
+        &actor,
+        &values,
+        client,
+        transaction,
+        expected_layout_revision,
+    )?;
     Ok(json!({}))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn set_viewport_pane_width(
     mux: &Arc<Mux>,
     client: u64,
@@ -173,16 +202,25 @@ pub(super) fn set_viewport_pane_width(
     pane: PaneId,
     width: f32,
     transaction: Option<u64>,
+    expected_layout_revision: Option<u64>,
 ) -> anyhow::Result<Value> {
     transaction.map_or_else(
-        || mux.set_viewport_pane_width_checked_as(&actor, pane, width),
+        || {
+            mux.set_viewport_pane_width_checked_fenced_as(
+                &actor,
+                pane,
+                width,
+                expected_layout_revision,
+            )
+        },
         |transaction| {
-            mux.set_viewport_pane_width_in_transaction_checked_as(
+            mux.set_viewport_pane_width_in_transaction_checked_fenced_as(
                 &actor,
                 pane,
                 width,
                 client,
                 transaction,
+                expected_layout_revision,
             )
         },
     )?;
@@ -323,10 +361,15 @@ pub(super) fn close_pane(
     actor: Actor,
     pane: PaneId,
     end_terminals: bool,
+    close_sizing: Option<crate::CloseSizingPolicy>,
 ) -> anyhow::Result<Value> {
     if end_terminals {
-        mux.close_container_ending_terminals_as(&actor, crate::BatchCloseTarget::Pane(pane))?;
-    } else if !mux.close_pane_as(&actor, pane)? {
+        mux.close_container_ending_terminals_with_sizing_as(
+            &actor,
+            crate::BatchCloseTarget::Pane(pane),
+            close_sizing,
+        )?;
+    } else if !mux.close_pane_with_sizing_as(&actor, pane, close_sizing)? {
         anyhow::bail!("unknown pane {pane}");
     }
     Ok(json!({}))

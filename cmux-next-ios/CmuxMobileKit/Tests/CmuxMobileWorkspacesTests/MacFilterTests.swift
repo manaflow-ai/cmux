@@ -35,6 +35,23 @@ import Testing
         #expect(MacFilter(defaults: defaults).scope(in: other) == .mac("c"))
     }
 
+    /// The stress bench shows its own Mac alone for a run. The app killed mid-run (10,000 rows)
+    /// used to come back on All Macs with the person's own choice gone: the bench had stored its Mac.
+    @Test func aScopeShownForNowIsNeverRemembered() {
+        let filter = MacFilter(defaults: defaults)
+        filter.select(.mac("b"), in: "t1")
+        filter.show(.mac("a"), in: "t1")
+        #expect(filter.scope(in: team) == .mac("a"))
+        // A launch in the middle of it reads the person's own choice.
+        #expect(MacFilter(defaults: defaults).scope(in: team) == .mac("b"))
+        filter.show(nil, in: "t1")
+        #expect(filter.scope(in: team) == .mac("b"))
+        // The person's own choice meanwhile ends it.
+        filter.show(.mac("a"), in: "t1")
+        filter.select(.all, in: "t1")
+        #expect(filter.scope(in: team) == .all)
+    }
+
     @Test func aMacThatLeftTheTeamReadsAsAllMacs() {
         let filter = MacFilter(defaults: defaults)
         filter.select(.mac("b"), in: "t1")
@@ -98,7 +115,7 @@ import Testing
         // A workspace on an offline Mac never reads as needing you.
         #expect(all.status(items[4]) == .offline)
         #expect(all.showsMacNames)
-        #expect(!all.allAsleep && !all.isEmpty)
+        #expect(all.asleepNote == nil && !all.isEmpty)
     }
 
     @Test func statusPriority() {
@@ -155,12 +172,53 @@ import Testing
         #expect(inbox(query: "off").folds.first?.isForcedOpen == true)
     }
 
+    /// Presence calls the only Mac offline while this phone's link to it is up (a signaling reset):
+    /// the list follows the link, so no "Your Macs are offline" and no fold over its live rows.
+    @Test func aMacWithALiveLinkIsNotSaidOffline() {
+        let blipped = [MacDevice(id: "off", name: "Laptop", isOnline: false)]
+        #expect(WorkspaceInbox(scope: .all, macs: blipped, workspaces: items).asleepNote == .overRows)
+        let shown = blipped.map { $0.following(link: .connected) }
+        let result = WorkspaceInbox(scope: .all, macs: shown, workspaces: items)
+        #expect(result.asleepNote == nil)
+        #expect(!result.folds.contains { $0.reason == .offline })
+        #expect(!(result.needsYou.isEmpty && result.pinned.isEmpty && result.recent.isEmpty))
+    }
+
     @Test func everyMacAsleepOpensTheirFolds() {
         let asleep = [MacDevice(id: "off", name: "Laptop", isOnline: false)]
         let result = WorkspaceInbox(scope: .all, macs: asleep, workspaces: items)
-        #expect(result.allAsleep)
+        #expect(result.asleepNote == .overRows)
         #expect(result.needsYou.isEmpty && result.recent.isEmpty)
         #expect(result.folds.first?.isForcedOpen == true)
+    }
+
+    /// Every Mac offline is said once (Aziz, TestFlight, 2026-12-04: "the banner is duplicated
+    /// twice"): over the rows kept, or, with none kept, by the page's empty state alone. The list
+    /// drew its note whenever every Mac was offline and the page drew its own once the inbox was
+    /// empty, so with nothing kept both showed.
+    @Test func everyMacOfflineIsSaidOnceWhereTheInboxPutsIt() {
+        let offline = macs.map { mac in var mac = mac; mac.isOnline = false; return mac }
+        // Nothing kept: the page says it, the list has no note (it would be the only item).
+        let empty = WorkspaceInbox(scope: .all, macs: offline, workspaces: [])
+        #expect(empty.isEmpty)
+        #expect(empty.asleepNote == .emptyPage)
+        // Rows from no Mac of the team are not kept rows.
+        #expect(WorkspaceInbox(scope: .all, macs: offline, workspaces: [ws("gone", "left-the-team", 0)]).asleepNote == .emptyPage)
+        // Rows kept: the note sits over them, and the page has no empty state.
+        let kept = WorkspaceInbox(scope: .all, macs: offline, workspaces: items)
+        #expect(!kept.isEmpty)
+        #expect(kept.asleepNote == .overRows)
+        #expect(kept.folds.allSatisfy { $0.isForcedOpen })
+        // Searching: the search's own results or its empty state, never the note.
+        #expect(WorkspaceInbox(scope: .all, macs: offline, workspaces: items, query: "off").asleepNote == nil)
+        #expect(WorkspaceInbox(scope: .all, macs: offline, workspaces: [], query: "off").asleepNote == nil)
+        // One Mac chosen: its own offline state, not every Mac's.
+        #expect(WorkspaceInbox(scope: .mac("off"), macs: offline, workspaces: []).asleepNote == nil)
+        // One Mac online: never "Your Macs are offline", rows or none.
+        #expect(WorkspaceInbox(scope: .all, macs: macs, workspaces: []).asleepNote == nil)
+        #expect(WorkspaceInbox(scope: .all, macs: macs, workspaces: items).asleepNote == nil)
+        // No Mac at all is the connect page, not offline Macs.
+        #expect(WorkspaceInbox(scope: .all, macs: [], workspaces: []).asleepNote == nil)
     }
 
     @Test func rowsWithoutAnActivityTimeGoLastInTheMacsFocusOrder() {
@@ -248,8 +306,9 @@ import Testing
     }
 }
 
-/// Opening: a needs-you workspace on its waiting tab, else the last tab
-/// used here, else the Mac's active tab, else the first.
+/// Opening: a needs-you workspace on its waiting tab, else the layout's
+/// tab left on screen in this launch, else the top-left pane's active tab, else the Mac's
+/// active tab, else the first.
 @MainActor @Suite struct OpeningTabTests {
     @Test func mockOpensTheWaitingTabAndTheMacsActiveTab() throws {
         let store = AppStore.mock(tabMemory: .inMemory())
@@ -260,7 +319,7 @@ import Testing
         #expect(ghostty.agentTab(for: status)?.id == "t-gh-codex")
         let ios = try #require(store.workspace(id: "ws-ios"))
         #expect(store.openingTab(for: ios)?.id == "t-ios-build")
-        store.noteOpened(tabID: "t-ios-claude", in: "ws-ios")
+        store.requestOpen(tabID: "t-ios-claude", in: "ws-ios")
         #expect(store.openingTab(for: ios)?.id == "t-ios-claude")
     }
 

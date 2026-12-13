@@ -45,7 +45,7 @@ struct HomeDiff: Equatable {
     static func plan(old: [TranscriptItem], new: [TranscriptItem], oldSummary: ConversationSummary?,
                      newSummary: ConversationSummary?, aliases: [IdempotencyKey: ID], me: ParticipantID,
                      media: @escaping HomeMapping.Media = { _ in nil }, links: @escaping HomeMapping.Links = { _ in nil },
-                     handOff: Set<IdempotencyKey> = [], opening: Bool = false) -> HomeDiff {
+                     videos: HomeWebVideos? = nil, handOff: Set<IdempotencyKey> = [], opening: Bool = false) -> HomeDiff {
         var d = HomeDiff()
         let oldIndex = Dictionary(old.enumerated().map { ($1.key, $0) }, uniquingKeysWith: { a, _ in a })
         let newKeys = Set(new.map(\.key))
@@ -60,7 +60,7 @@ struct HomeDiff: Equatable {
         func id(_ i: TranscriptItem) -> ID { HomeMapping.id(i, aliases: aliases) }
         let roots = HomeMapping.roots(in: new, aliases: aliases, summary: newSummary, media: media, links: links)
         let oldRoots = HomeMapping.roots(in: old, aliases: aliases, summary: oldSummary, media: media, links: links)
-        func msg(_ i: TranscriptItem) -> Message { HomeMapping.message(i, aliases: aliases, me: me, summary: newSummary, media: media, links: links, roots: roots) }
+        func msg(_ i: TranscriptItem) -> Message { HomeMapping.message(i, aliases: aliases, me: me, summary: newSummary, media: media, links: links, roots: roots, videos: videos) }
 
         // Older page: the new messages before the first shown one.
         var head = 0
@@ -159,7 +159,11 @@ struct HomeDiff: Equatable {
     /// Actions for one shown message; false when MessagesLab cannot express it.
     private static func changes(from o: TranscriptItem, to n: TranscriptItem, oldSummary: ConversationSummary?,
                                 newSummary: ConversationSummary?, me: ParticipantID, id: ID, into d: inout HomeDiff) -> Bool {
-        if !o.isRetracted, n.isRetracted { d.actions.append(.unsend(id)); return true }
+        if !o.isRetracted, n.isRetracted {
+            // A Chief chat drops the row (Delete, #36019); elsewhere Messages' unsend note.
+            d.actions.append(HomeMapping.hidesRetracted(newSummary, me: me) ? .delete(id) : .unsend(id))
+            return true
+        }
         // MessagesLab's `.edit` replaces one text bubble: a text that shows as
         // several (Messages' link rule) before or after the edit is a rebuild.
         // Mapped only for an edit: mapping both sides of every shown row on each store change

@@ -1,4 +1,22 @@
-# Phone pairing and Face ID approvals
+# Phone pairing and signed approvals
+
+> **2026-11-04: no Face ID on approvals.** At the user's request ("remove the
+> need for Face ID around the cmux next iOS app, it's unnecessary friction"),
+> an Allow or an answer no longer asks for Face ID or the passcode. The
+> approval key is a Secure Enclave key with `.privateKeyUsage` only, readable
+> after the first unlock (`approval-np`), so a signature still proves this
+> phone, made from the unlocked app or an unlock-gated notification button.
+> An older enclave `approval` key (made with `.userPresence`) is deleted on
+> first use and replaced, so each Mac asks once to allow the phone again.
+> The opt-in Settings → Require Face ID app lock (off by default) is unchanged.
+> What this gives up: the person no longer confirms each signature, so code
+> running in the app (a foreground task, a background reconnect) could sign an
+> Allow without a tap. What still holds: the key never leaves this phone's
+> enclave, notification Allow and option buttons open the app and need the
+> phone unlocked, and the Mac checks the one-use nonce, the 5-minute expiry
+> and that the key is one it allowed.
+> Sections below that describe a Face ID prompt per Allow are the earlier
+> design and its verification record.
 
 Branch `feat-cnx-ios-approvals`. Production audit items B2 (device trust),
 B5 (Allow and answers from the phone) and B11 (Require Face ID).
@@ -42,7 +60,7 @@ them. Only the enclave's encrypted blobs are stored, in the Keychain with
 | Key | Access control | Used for |
 | --- | --- | --- |
 | identity | `.privateKeyUsage`, after first unlock | Each link's pairing challenge, with no prompt. |
-| approval | `.privateKeyUsage` + `.userPresence`, when unlocked | Each Allow or answer: Face ID, with the device passcode as the fallback. |
+| approval | `.privateKeyUsage`, after first unlock (`approval-np`; before 2026-11-04 `.userPresence`, when unlocked) | Each Allow or answer, with no prompt. |
 
 Two keys, not one: a link is set up on every launch, foreground and network
 change, and must not prompt; an approval must always prompt.
@@ -77,12 +95,19 @@ The first channel of every link is `auth`:
 4. hostd verifies the signature. Then:
    - the device id with both keys is on the app's approved list: `{ok}`;
    - otherwise hostd emits `pair_request` to the app, sends `{pending}`, and
-     waits up to 120 s for the app's next `devices` line to approve or deny.
+     waits up to 30 minutes (the Mac's prompt never expires) for the app's next `devices` line to
+     approve or deny, so an Allow given any time in that window lets the phone in at once.
      It asks only once the app sent its first `devices` line (waiting up to
      10 s), within the prompt limits in PROTOCOL.md "Pairing" (one `auth` per
      link, 3 new keys per device and 6 in all per 10 minutes, 10 minutes of
      silence for a device after a refusal). `pair_request` carries
      `registered_at_ms`, the device's registration date, for the dialog.
+     The first `{pending}` is `{"pending":true,"asked":false}`: the phone is held while the app
+     decides, and the app may let it in by itself (its stored list still loading after a relaunch,
+     a tagged dev build's own phone, Approve Phone Requests Automatically). hostd sends
+     `{"pending":true,"asked":true}` only once the app's `pair_asking` line names the request (its
+     prompt, or a row in Settings > Mobile). The phone says "Approve this iPhone on <Mac>" only for
+     that, or for a plain `{pending}` from an older Mac; a held phone shows its usual loading state.
 5. A channel the phone opens after `auth` waits for its outcome, at most
    the signature and approval waits, so a link still opens its workspaces,
    chats and Feed channels at once (fast connect). It is served only if
@@ -138,8 +163,18 @@ the expiry is at most 300 s ahead, and the nonce was not spent; then strips
 - One dialog per phone at a time; a repeated request while it is open is
   dropped.
 - `MobileHostPairedDevices` keeps the list per signed-in user in a 0600 file in the
-  app's cmux-mobile-host state folder. Another user starts empty, and signing out of
-  the Mac clears it.
+  app's cmux-mobile-host state folder. Another user starts empty, and the person's
+  own sign-out of the Mac clears it. A session that ends by itself (a refused refresh
+  token, a Keychain that would not hand back the tokens) keeps it, as the phone keeps its
+  keys, so signing in again asks about no phone (2026-11-04).
+- The list counts only while its seal (a digest in the app's Keychain) matches. A seal
+  the Keychain refuses to read (a launch right after an update was refused for minutes on
+  2026-11-03, and every phone had to be allowed again) is not a mismatch: the app reads
+  again for about 30 s, trusting and asking about no phone; then it asks, and keeps that
+  run's allows in memory only, so the stored list and its seal count again at the next
+  launch whose Keychain answers (and the allows join it then). A Don't Allow, a phone's new
+  keys or a removal in that state is still written (fail closed): the stored list then no
+  longer matches its seal, so the next launch asks about every phone once.
 - The list goes to hostd as the `devices` control line (at start and on every
   change), and to acpmux as approvers (`_acpmux/approvers_set`), on the app's
   own person-proven unix connection (`MobileHostApproverSync`). That connection stays
@@ -246,7 +281,7 @@ Following the relay rules in the repository's CLAUDE.md:
     as the existing same-uid file-write risk in acpmux (`hub/person.rs`: an
     agent that edits `config.json` can already widen the policy).
   - The first pairing prompt asks the person at the Mac. If nobody is there,
-    the phone waits 120 s; Retry (Workspaces) asks again on the same link,
+    the phone waits 30 minutes; Retry (Workspaces) asks again on the same link,
     so an Allow given on the Mac since takes effect.
   - Prompt fatigue: hostd limits prompts per device id and in all, and a
     refusal silences that device id for 10 minutes whatever key it brings

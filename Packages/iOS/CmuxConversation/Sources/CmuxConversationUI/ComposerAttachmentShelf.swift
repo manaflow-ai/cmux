@@ -25,10 +25,14 @@ final class ComposerAttachmentShelf: UIView {
 
     @MainActor private final class Item {
         let id: UUID
-        let aspectRatio: CGFloat
+        var aspectRatio: CGFloat
         let view = UIView()
         let imageView: UIImageView
         let removeButton = UIButton(type: .custom)
+        /// A video's length over its poster (``ComposerVideoBadge``); nil for a photo or a document.
+        var videoBadge: ComposerVideoBadge?
+        /// A preparing video's progress, over a dimmed poster.
+        var progress: ComposerVideoProgress?
 
         init(id: UUID, image: UIImage) {
             self.id = id
@@ -36,6 +40,15 @@ final class ComposerAttachmentShelf: UIView {
             imageView = UIImageView(image: image)
         }
     }
+
+    /// A video's card before its first frame is read: a neutral tile in the photo shape.
+    static let videoPlaceholder: UIImage = {
+        let size = CGSize(width: 120, height: 160)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor.systemGray4.setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+        }
+    }()
 
     /// Light: black at 12 % (222 on 254); dark: white at 13 % (63 on 33).
     static let dividerColor = UIColor.resolving { traits in
@@ -99,6 +112,11 @@ final class ComposerAttachmentShelf: UIView {
         item.view.bounds = CGRect(origin: .zero, size: frame.size)
         item.view.center = CGPoint(x: frame.midX, y: frame.midY)
         item.imageView.frame = item.view.bounds
+        if let badge = item.videoBadge {
+            let size = badge.sizeThatFits(item.view.bounds.size)
+            badge.frame = CGRect(x: 8, y: frame.height - 8 - size.height, width: size.width, height: size.height)
+        }
+        item.progress?.frame = item.view.bounds
         let hit: CGFloat = 32
         item.removeButton.frame = CGRect(
             x: frame.width - Geometry.removeCenterInsetFromRight - hit / 2,
@@ -168,6 +186,60 @@ final class ComposerAttachmentShelf: UIView {
         }
     }
 
+    /// A preview's image changed in place (a video's poster arrived): it takes the new image and,
+    /// when the shape changed, the strip lays its slots out again.
+    func replace(id: UUID, image: UIImage) {
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        item.imageView.image = image
+        let ratio = image.size.width / max(image.size.height, 1)
+        guard abs(ratio - item.aspectRatio) > 0.001 else { return }
+        item.aspectRatio = ratio
+        guard strip.bounds.width > 0 else { return }
+        Self.animate { self.applyLayout() }
+    }
+
+    /// Marks a preview as a video: its length at the bottom leading corner (`clock`), and while it
+    /// prepares a progress ring over the dimmed poster. A nil `clock` (a photo) takes both away.
+    func setVideo(id: UUID, clock: String?, preparing: Bool) {
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        if let clock {
+            let badge = item.videoBadge ?? ComposerVideoBadge()
+            if item.videoBadge == nil {
+                item.view.insertSubview(badge, belowSubview: item.removeButton)
+                item.videoBadge = badge
+            }
+            badge.clock = clock
+        } else {
+            item.videoBadge?.removeFromSuperview()
+            item.videoBadge = nil
+        }
+        if preparing {
+            let progress = item.progress ?? ComposerVideoProgress()
+            if item.progress == nil {
+                progress.layer.cornerRadius = previewCornerRadius
+                progress.layer.cornerCurve = .continuous
+                progress.clipsToBounds = true
+                item.view.insertSubview(progress, belowSubview: item.removeButton)
+                item.progress = progress
+            }
+        } else {
+            item.progress?.removeFromSuperview()
+            item.progress = nil
+            item.imageView.accessibilityValue = nil
+        }
+        item.imageView.accessibilityLabel = preparing
+            ? ConversationVideoStrings.preparing
+            : clock.map(ConversationVideoStrings.video(clock:)) ?? String(localized: "conversation.composer.openAttachment", defaultValue: "Attachment", bundle: .module)
+        place(item, item.view.frame)
+    }
+
+    /// A preparing video's progress (0...1), also read out by VoiceOver ("45%").
+    func setProgress(id: UUID, fraction: Double) {
+        guard let item = items.first(where: { $0.id == id }), let progress = item.progress else { return }
+        progress.fraction = fraction
+        item.imageView.accessibilityValue = min(1, max(0, fraction)).formatted(.percent.precision(.fractionLength(0)))
+    }
+
     /// Drops every preview at once (after a send, or the last one removed).
     func removeAll() {
         items.forEach { $0.view.removeFromSuperview() }
@@ -229,14 +301,26 @@ final class ComposerAttachmentShelf: UIView {
         blurred.alpha = 0
         exit.insertSubview(blurred, belowSubview: sharp)
         let delay = Motion.removalDelay
+        if UIView.reducesMotion {
+            // Reduce Motion: no jump to the first slot, no blur or shrink;
+            // the preview fades out where it is.
+            // motion: allow crossfade, the Reduce Motion form
+            UIView.animate(withDuration: Motion.springResponse, delay: delay, options: [.curveEaseOut, .allowUserInteraction]) {
+                exit.alpha = 0
+            } completion: { _ in
+                exit.removeFromSuperview()
+            }
+            return
+        }
         if frame.origin != current.origin {
             // The last of several jumps to the first slot as its exit starts.
-            UIView.animate(withDuration: 0.001, delay: delay, options: []) {
+            UIView.animateUnlessReduceMotion(withDuration: 0.001, delay: delay, options: []) {
                 exit.center = CGPoint(x: frame.midX, y: frame.midY)
             }
         }
         // Under the fading sharp photo, the blurred one comes up at once, so
         // the preview stays opaque while it blurs; the whole fades on the spring.
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: Motion.exitBlurRamp, delay: delay, options: [.curveLinear]) {
             blurred.alpha = 1
         }
@@ -318,9 +402,10 @@ final class ComposerAttachmentShelf: UIView {
         item.imageView.layer.cornerCurve = .continuous
     }
 
-    /// Messages' shelf spring: critically damped, 0.345 s response.
+    /// Messages' shelf spring: critically damped, 0.345 s response. Under
+    /// Reduce Motion the change lands at once (completion still runs).
     static func animate(delay: TimeInterval = 0, _ animations: @escaping () -> Void, completion: (() -> Void)? = nil) {
-        UIView.animate(
+        UIView.animateUnlessReduceMotion(
             springDuration: Motion.springResponse, bounce: 0, initialSpringVelocity: 0, delay: delay,
             options: [.beginFromCurrentState, .allowUserInteraction],
             animations: animations, completion: { _ in completion?() }

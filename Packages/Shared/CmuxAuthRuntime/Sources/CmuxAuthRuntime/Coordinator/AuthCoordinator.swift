@@ -1,7 +1,9 @@
 public import CMUXAuthCore
 import Foundation
 public import Observation
+#if canImport(OSLog)
 import OSLog
+#endif
 import StackAuth
 
 private let authLog = Logger(subsystem: "ai.manaflow.cmux", category: "auth")
@@ -68,10 +70,11 @@ public final class AuthCoordinator {
     }
 
     var apiBaseURL: String { config.apiBaseURL }
+    var accountDeletionBaseURL: String { config.accountDeletionBaseURL }
 
     let client: any AuthClient
     let sessionCache: CMUXAuthSessionCache
-    private let userCache: CMUXAuthIdentityStore
+    let userCache: CMUXAuthIdentityStore
     private let teamSelection: CMUXAuthTeamSelectionStore
     private let anchor: any AuthPresentationAnchoring
     private let config: AuthConfig
@@ -92,7 +95,7 @@ public final class AuthCoordinator {
     var isRevalidatingSession = false
     var sessionRevalidationWaiters: [CheckedContinuation<Void, Never>] = []
     /// Monotonic session epoch, advanced by every session transition: each
-    /// ``clearAuthState()`` AND each published sign-in
+    /// ``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:)`` AND each published sign-in
     /// (``applySignedInUser(_:)``). Flows that touch session state after
     /// suspension points (launch restore, foreground revalidation, sign-in
     /// completion) capture it at entry and drop their writes when it has
@@ -112,6 +115,12 @@ public final class AuthCoordinator {
     /// would read the stale published flag and skip the rollback that keeps
     /// its raced store write from surviving the sign-out.
     @ObservationIgnored var signOutEpoch: UInt64 = 0
+    /// Why the app last signed out locally (``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:)``).
+    @ObservationIgnored private(set) var lastSignOutReason: String?
+    /// The last local sign-out's full record (``AuthSignOutRecord``), also handed to ``signOutRecorder``.
+    @ObservationIgnored private(set) var lastSignOutRecord: AuthSignOutRecord?
+    /// Keeps each local sign-out's record past the os_log's retention (``AuthSignOutLog``); nil keeps none.
+    @ObservationIgnored let signOutRecorder: (@Sendable (AuthSignOutRecord) -> Void)?
     /// Monotonic sign-in attempt count, allocating each flow's attempt id.
     @ObservationIgnored var signInAttemptCounter: UInt64 = 0
     @ObservationIgnored var authenticatedSessionIdentityContinuations: [
@@ -242,9 +251,11 @@ public final class AuthCoordinator {
         isTokenStorageAvailable: @escaping @Sendable () async -> Bool = { true },
         onSessionWillTransition: @escaping @MainActor @Sendable () -> Void = {},
         onSignedIn: @escaping @Sendable () async -> Void = {},
-        rateLimitTelemetry: StackRateLimitTelemetry = .shared
+        rateLimitTelemetry: StackRateLimitTelemetry = .shared,
+        signOutRecorder: (@Sendable (AuthSignOutRecord) -> Void)? = nil
     ) {
         self.client = client
+        self.signOutRecorder = signOutRecorder
         self.rateLimitTelemetry = rateLimitTelemetry
         self.sessionCache = sessionCache
         self.userCache = userCache
@@ -316,15 +327,22 @@ public final class AuthCoordinator {
 
     // MARK: - Sign-in flows
 
-    /// Send a sign-in code to `email`, or run the debug `42` shortcut.
+    /// Send a sign-in code to `email`, or run the debug `42` shortcut (dev account from the launch environment).
     public func sendCode(to email: String) async throws {
         try await requireOnline()
         isLoading = true
         defer { isLoading = false }
 
+        // The DEBUG dev account comes from the launch environment
+        // (`CMUX_UITEST_STACK_EMAIL` / `CMUX_UITEST_STACK_PASSWORD`), never from
+        // the source: with neither set, `42` is an ordinary email.
         if launch.includesDevAuth,
-           email.trimmingCharacters(in: .whitespacesAndNewlines) == "42" {
-            let creds = CMUXAuthAutoLoginCredentials(email: "l@l.com", password: "abc123")
+           email.trimmingCharacters(in: .whitespacesAndNewlines) == "42",
+           let creds = CMUXAuthAutoLoginCredentials(
+               environment: launch.environment,
+               clearAuth: false,
+               mockDataEnabled: false
+           ) {
             try await signInWithPassword(email: creds.email, password: creds.password, setLoading: false)
             debugCredentials = creds
             return
@@ -338,7 +356,7 @@ public final class AuthCoordinator {
             }
             pendingNonce = nonce
         } catch {
-            throw AuthError(displaySafe: error) ?? error
+            throw AuthError(displaySafe: error, backend: config.backendName, redirectURL: config.magicLinkCallbackURL) ?? error
         }
     }
 
@@ -363,7 +381,7 @@ public final class AuthCoordinator {
             }
             try await completeSignIn(flow: flow)
         } catch {
-            throw AuthError(displaySafe: error) ?? error
+            throw AuthError(displaySafe: error, backend: config.backendName) ?? error
         }
         pendingNonce = nil
     }
@@ -385,7 +403,7 @@ public final class AuthCoordinator {
             }
             try await completeSignIn(flow: flow)
         } catch {
-            throw AuthError(displaySafe: error) ?? error
+            throw AuthError(displaySafe: error, backend: config.backendName) ?? error
         }
     }
 
@@ -419,7 +437,7 @@ public final class AuthCoordinator {
             try await completeSignIn(flow: flow)
         } catch {
             log.log("auth.oauth provider=\(provider) failed: \(error)")
-            throw AuthError(displaySafe: error) ?? error
+            throw AuthError(displaySafe: error, backend: config.backendName) ?? error
         }
     }
 
@@ -511,7 +529,7 @@ public final class AuthCoordinator {
             try await completeSignIn(flow: flow)
         } catch {
             lastExternalSignInFailureDetail = AuthError.failureDetail(for: error)
-            throw AuthError(displaySafe: error) ?? error
+            throw AuthError(displaySafe: error, backend: config.backendName) ?? error
         }
     }
 
@@ -588,7 +606,7 @@ public final class AuthCoordinator {
         await client.clearLocalSession()
         finishSignOutCredentialCapture()
         if launch.includesDevAuth { debugCredentials = nil }
-        clearAuthState(sessionTransitionAlreadyAnnounced: true)
+        clearAuthState(reason: "signed out by the person", sessionTransitionAlreadyAnnounced: true)
         await waitForPostSignInHooksAfterSignOut(timeout: teardownTimeout)
 
         // Best-effort bounded server-side teardown with the captured tokens:
@@ -782,10 +800,26 @@ public final class AuthCoordinator {
         }
         return teams.first?.id
     }
+    /// Signs the app out locally: the one place every sign-out goes through,
+    /// so each one leaves a record of why (`reason`, logged at error level
+    /// and kept in ``lastSignOutReason``). A field sign-out that logged
+    /// nothing could not be diagnosed (manaflow-ai/cmuxterm-hq#8831).
+    /// The record (reason, `detail`, time, calling line, what was cached) also goes to ``signOutRecorder``.
     func clearAuthState(
+        reason: String,
+        detail: String? = nil,
         preservePendingCode: Bool = false,
-        sessionTransitionAlreadyAnnounced: Bool = false
+        sessionTransitionAlreadyAnnounced: Bool = false,
+        file: StaticString = #fileID,
+        line: UInt = #line
     ) {
+        authLog.error("Signing out locally reason=\(reason, privacy: .public) detail=\(detail ?? "-", privacy: .public) caller=\(file, privacy: .public):\(line, privacy: .public)")
+        lastSignOutReason = reason
+        let record = AuthSignOutRecord(reason: reason, detail: detail, at: Date(), caller: "\(file):\(line)",
+                                       hadCachedUser: currentUser != nil || loadCachedUser() != nil,
+                                       hadTokensFlag: sessionCache.hasTokens)
+        lastSignOutRecord = record
+        signOutRecorder?(record)
         advanceSessionGeneration(notifySessionWillTransition: !sessionTransitionAlreadyAnnounced)
         cancelTeamScopeRecovery()
         latestSignInRefreshToken = nil

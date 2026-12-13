@@ -1,6 +1,8 @@
 #if os(iOS)
 import CmuxMobileAgentChat
 import CmuxMobileDesign
+import CmuxMobileModel
+import CmuxTabsKit
 import Observation
 import QuartzCore
 import SwiftUI
@@ -19,19 +21,29 @@ struct AgentCardRasterKey: Equatable {
     var bottomInset: CGFloat
     /// Pixels per page point: the card's on-screen resolution.
     var scale: CGFloat
+    /// The screen's scale, which the page lays its text out at; nil: `scale`. A still lays out at
+    /// its own density (the card's, smaller), and text rounded to other pixels pushed an edited
+    /// file's folder off its row in the picture (2026-12-05).
+    var layoutScale: CGFloat?
     /// What the rows load before they can be drawn as a still is ready: their sent images'
     /// thumbnails (`AgentChatPreview.picturesReady`; a picture runs no `.task`).
     var pictures = true
     /// The chat's diffs as drawn (`ChatDiffCache.version`): an edit's snippet and the
     /// edited-files card draw once their diff lands, and the picture is drawn again then.
     var diffs = 0
+    /// The person's text size: a still is drawn outside the card's view tree, so the picture
+    /// is drawn at this one, as the page is (the card's own environment's).
+    var textSize: DynamicTypeSize = .large
+    /// The chat's Text and Width (its text size step and column), which its page draws in.
+    var display = ChatDisplaySettings()
 
-    /// Drawn the same way (scheme, size, insets, resolution), whatever the
+    /// Drawn the same way (scheme, size, insets, resolution, text), whatever the
     /// turns: an older picture of the same layout stands in until the new
     /// one is drawn, as a terminal's last frame does.
     func sameLayout(_ other: AgentCardRasterKey) -> Bool {
         colorScheme == other.colorScheme && page == other.page && visibleHeight == other.visibleHeight
             && topInset == other.topInset && bottomInset == other.bottomInset && scale == other.scale
+            && layoutScale == other.layoutScale && textSize == other.textSize && display == other.display
     }
 
     /// Whether a card for this key may show `picture`: one drawn for this
@@ -60,11 +72,13 @@ extension AgentCardRasterKey {
     @MainActor
     /// Reads (and so observes) what the card waits for: decoded thumbnails and the chat's diffs.
     static func current(_ feed: AgentCardFeed, turns: [AgentTurn]? = nil, colorScheme: ColorScheme, page: CGSize,
-                        visibleHeight: CGFloat, topInset: CGFloat, bottomInset: CGFloat, scale: CGFloat) -> AgentCardRasterKey {
+                        visibleHeight: CGFloat, topInset: CGFloat, bottomInset: CGFloat, scale: CGFloat,
+                        layoutScale: CGFloat? = nil, textSize: DynamicTypeSize = .large) -> AgentCardRasterKey {
         let turns = turns ?? feed.turns
         return AgentCardRasterKey(turns: turns, colorScheme: colorScheme, page: page, visibleHeight: visibleHeight,
-                                  topInset: topInset, bottomInset: bottomInset, scale: scale,
-                                  pictures: AgentChatPreview.picturesReady(turns), diffs: feed.store.diffs.version)
+                                  topInset: topInset, bottomInset: bottomInset, scale: scale, layoutScale: layoutScale,
+                                  pictures: AgentChatPreview.picturesReady(turns), diffs: feed.store.diffs.version,
+                                  textSize: textSize, display: ChatDisplayPreferences.shared.settings(for: feed.store.summary))
     }
 }
 
@@ -105,14 +119,32 @@ final class AgentCardRasterizer: NSObject {
     /// Pictures drawn (tests and the rig's log).
     private(set) var renders = 0
 
-    init(limit: Int = 30) {
+    /// Built cards on screen now, per feed (`setShown`; a grid card and its long-press preview
+    /// are two): a memory warning keeps their pictures.
+    private var shown: [ObjectIdentifier: Int] = [:]
+
+    init(limit: Int = 30, memoryPressure: MemoryPressure = .shared) {
         self.limit = limit
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(memoryWarning),
-                                               name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressure() }
     }
 
-    @objc private func memoryWarning() { held = nil }
+    /// A memory warning: the thumbnails held for the card waiting go, and so does every
+    /// picture no card on screen shows (about 1.6 MB each). A card built again asks for its
+    /// picture (`AgentTabCard`) and shows the live preview until it is drawn, as a card never
+    /// drawn does; the cards on screen keep theirs, so nothing the person sees changes.
+    func relieveMemoryPressure() {
+        held = nil
+        for id in drawn where shown[id] == nil { owners.removeValue(forKey: id)?.raster = nil }
+        drawn.removeAll { shown[$0] == nil }
+    }
+
+    /// A built card is on screen (`AgentTabCard` appeared) or left it.
+    func setShown(_ feed: AgentCardFeed, _ shown: Bool) {
+        let id = ObjectIdentifier(feed)
+        let count = (self.shown[id] ?? 0) + (shown ? 1 : -1)
+        self.shown[id] = count > 0 ? count : nil
+    }
 
     /// Whether a waiting card holds thumbnails now (tests).
     var holdsThumbnails: Bool { held != nil }
@@ -120,7 +152,7 @@ final class AgentCardRasterizer: NSObject {
     /// The card wants its picture for `key` (it shows the live preview until then).
     func want(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) {
         lastKey = key
-        if feed.raster?.key == key { return }
+        if feed.raster?.key == key || feed.liveOnly == key { return }
         queue.removeAll { $0.feed === feed }
         guard key.isDrawable else {
             if held?.id == ObjectIdentifier(feed) { held = nil }
@@ -167,7 +199,7 @@ final class AgentCardRasterizer: NSObject {
         }
         guard let (feed, key) = next else { return stop() }
         let id = ObjectIdentifier(feed)
-        guard feed.raster?.key != key, key.isDrawable else {
+        guard feed.raster?.key != key, feed.liveOnly != key, key.isDrawable else {
             dequeue(feed)
             if held?.id == id { held = nil }
             return
@@ -187,6 +219,15 @@ final class AgentCardRasterizer: NSObject {
         }
         dequeue(feed)
         held = nil
+        // Rows a picture cannot draw (math is a web view): the card stays live for these turns,
+        // and an older picture does not stand in for them.
+        guard AgentChatPreview.drawsAsStill(store: feed.store, turns: key.turns) else {
+            feed.liveOnly = key
+            feed.raster = nil
+            drawn.removeAll { $0 == id }
+            owners[id] = nil
+            return
+        }
         if let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) {
             feed.raster = (key, image)
             renders += 1
@@ -198,9 +239,9 @@ final class AgentCardRasterizer: NSObject {
         if queue.first?.feed === feed { queue.removeFirst() } else { queue.removeAll { $0.feed === feed } }
     }
 
-    /// Whether `feed` has a picture for `key` (or never can: a running turn).
+    /// Whether `feed` has a picture for `key` (or never can: an image still loading, or math).
     func isDone(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> Bool {
-        feed.raster?.key == key || !key.isDrawable
+        feed.raster?.key == key || feed.liveOnly == key || !key.isDrawable
     }
 
     private func remember(_ feed: AgentCardFeed) {
@@ -220,21 +261,32 @@ final class AgentCardRasterizer: NSObject {
         queue.removeAll { $0.feed === feed }
         drawn.removeAll { $0 == id }
         owners[id] = nil
+        shown[id] = nil
         if held?.id == id { held = nil }
     }
 
     /// The card's preview as the kit lays it out (full page, top aligned,
-    /// clipped to what the card shows), at the card's pixel resolution.
+    /// clipped to what the card shows), at the card's pixel resolution and laid out at the
+    /// screen's (`layoutScale`: text rounded to the card's pixels pushed an edited file's folder
+    /// off its row). Drawn as its page draws (`TabsKitStill`), with the app's tint: `ImageRenderer`
+    /// drew the answer's More button as a yellow prohibited sign, a prompt's bubble as a gray bar
+    /// down the right edge and the share glyph blue (Aziz, 2026-12-04). Its moving views (a running
+    /// subagent's dots, the Working row's spinner and shimmer) at rest (`cmuxMobileStill`), as every
+    /// tab preview draws them, and its rows as a still (`StillDrawing`): the live card's rows size
+    /// against the grid's scroll view, as wide as the page.
     static func render(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> UIImage? {
         let content = AgentChatPreview(store: feed.store, turns: key.turns, topInset: key.topInset, bottomInset: key.bottomInset)
+            .stillDrawing(containerWidth: key.page.width)
             .frame(width: key.page.width, height: key.page.height)
             .frame(width: key.page.width, height: key.visibleHeight, alignment: .top)
             .clipped()
+            .cmuxMobileTint()
+            .cmuxMobileStill()
             .environment(\.colorScheme, key.colorScheme)
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = key.scale
-        renderer.isOpaque = true
-        return renderer.uiImage
+            .environment(\.dynamicTypeSize, key.textSize)
+            .environment(\.displayScale, key.layoutScale ?? key.scale)
+        return TabsKitStill.image(content, layout: CGSize(width: key.page.width, height: key.visibleHeight), scale: key.scale,
+                                  style: key.colorScheme == .dark ? .dark : .light)
     }
 }
 
@@ -248,35 +300,71 @@ struct AgentTabCard: View {
     let page: CGSize
     let topInset: CGFloat
     let bottomInset: CGFloat
+    /// The page's side insets (iPhone Duo: the floating Workspaces list, the side strip): the chat
+    /// is laid out between them, where the page's transcript is, which is what a card of the
+    /// page's band shows. 0 on iPhone.
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var textSize
+    /// Drawn into a still (the dock's, a dragged card): the preview itself, the whole page the
+    /// still shows (a picture holds only the grid card's share of it), and no request for a
+    /// picture or count of cards shown, for a card that is never on screen. It reads the chat's
+    /// turns as they are now, not the feed's copy (which catches up only while the grid rests):
+    /// the dock showed a chat that filled in after its card was made as its empty state ("What
+    /// should Greeting Message do?"). The still's own watch draws it again when they change, at
+    /// most every `QuickSlidePreviewStore.minInterval`.
+    @Environment(\.tabsKitStill) private var still
 
     private struct PictureRequest: Equatable {
         var key: AgentCardRasterKey
         var drawn: Bool
     }
 
-    /// TabsKit's card aspect (`OverviewLayout.cardAspect`): the page height a card shows per page width.
-    static let cardAspect: CGFloat = 249.3 / 177.0
+    /// TabsKit's card aspect (`tabsKitCardAspect`): the page height a card shows per page width.
+    @Environment(\.tabsKitCardAspect) private var cardAspect
 
     var body: some View {
-        let key = AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: page,
-                                             visibleHeight: min(page.height, page.width * Self.cardAspect),
-                                             topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale)
+        if leading == 0, trailing == 0 {
+            chat
+        } else {
+            chat.padding(.leading, leading).padding(.trailing, trailing).background(Color.cmuxMobileBackground)
+        }
+    }
+
+    /// The chat's own size: the page between its side insets.
+    private var chatSize: CGSize { CGSize(width: max(1, page.width - leading - trailing), height: page.height) }
+
+    @ViewBuilder private var chat: some View {
+        if still {
+            AgentChatPreview(store: feed.store, topInset: topInset, bottomInset: bottomInset)
+        } else {
+            // The page's height the card shows reads over the page's whole width (`tabsKitCardAspect`).
+            onScreen(AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: chatSize,
+                                                visibleHeight: min(page.height, page.width * cardAspect),
+                                                topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
+                                                layoutScale: displayScale, textSize: textSize))
+        }
+    }
+
+    private func onScreen(_ key: AgentCardRasterKey) -> some View {
         Group {
             // The picture, also while a newer one waits for the grid to rest:
             // building a card never lays out a page of transcript then.
             if let raster = feed.raster, key.mayShow(raster.key) {
                 Image(uiImage: raster.image)
                     .resizable()
-                    .frame(width: page.width, height: key.visibleHeight)
+                    .frame(width: chatSize.width, height: key.visibleHeight)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .background(Color.cmuxMobileBackground)
             } else {
                 AgentChatPreview(store: feed.store, turns: feed.turns, topInset: topInset, bottomInset: bottomInset)
             }
         }
-        // Asked again when its picture is dropped (the cache's oldest goes).
+        .onAppear { rasterizer.setShown(feed, true) }
+        .onDisappear { rasterizer.setShown(feed, false) }
+        // Asked again when its picture is dropped (the cache's oldest goes, or a memory warning).
         .onChange(of: PictureRequest(key: key, drawn: feed.raster?.key == key), initial: true) { _, request in
             guard !request.drawn else { return }
             // A key that cannot be drawn: the old picture goes (the card is live until it can).

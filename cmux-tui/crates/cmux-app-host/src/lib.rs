@@ -14,12 +14,13 @@
 //!
 //! | `t` | fields | effect |
 //! | --- | --- | --- |
-//! | `init` | `app {id, version}`, `settings`, `api_version`, `ops`, `known_ops`, `locale?`, `strings`, `main` | first message; evaluates `main`, calls `__cmuxAppInit`; answers `ready` or `init-failed` |
+//! | `init` | `app {id, version}`, `settings`, `api_version`, `ops`, `known_ops`, `locale?`, `strings`, `main`, `state?` | first message; calls `__cmuxAppInit` (`state` seeds `cmux.state`), then evaluates `main` (so its top level reads settings); answers `ready` or `init-failed` |
 //! | `mount` | `mount`, `export`, `ctx` | `__cmuxAppMount`; the first `scene` batches, then `mounted {mount, error?}` |
 //! | `unmount` | `mount` | `__cmuxAppUnmount` |
 //! | `dispatch` | `mount`, `node`, `event`, `payload` | `__cmuxAppDispatch`; the supervisor puts the gesture token in `payload.gesture` |
+//! | `tick` | `mount`, `now_ms` | `__cmuxAppTick`: a widget mount's host-owned clock (`cmux.widget/1`) |
 //! | `resolve` | `cb`, `ok`, `body` | answers a `call` (`__cmuxAppResolve`) |
-//! | `event` | `sub`, `body` | delivers to a subscription (`__cmuxAppEvent`) |
+//! | `event` | `sub`, `body` | delivers to a subscription or an open stream (`__cmuxAppEvent`; a stream's body is `{item}` or, once, `{end}`) |
 //! | `settings` | `values` | `__cmuxAppSetSettings` |
 //! | `run` | `cb`, `export`, `args` | `__cmuxAppRunCommand`; answered by `done` |
 //! | `shutdown` | | exit 0 |
@@ -32,9 +33,12 @@
 //! | `init-failed` | `error` (the host exits 70) |
 //! | `mounted` | `mount`, `error?` |
 //! | `call` | `cb`, `name`, `params`, `options` (the supervisor checks scope and grant, fills selectors and idempotency keys, validates `options.gesture`) |
-//! | `subscribe` / `unsubscribe` | `sub`, `stream`, `filter` / `sub` |
+//! | `subscribe` / `unsubscribe` | `sub`, `stream`, `filter` / `sub` (also closes an open stream) |
+//! | `open` | `cb`, `sub`, `name`, `params`, `options`: opens a stream op; `cb` resolves like a call, items follow as `event`s |
+//! | `consumed` | `sub`: the VM handled one item ([`protocol::STREAM_WINDOW`] in flight) |
 //! | `scene` | `mount`, `ops` (ABI scene ops) |
 //! | `log` | `level`, `message` |
+//! | `state` | `values`: every `cmux.state` value, one object (64 KiB, 256 keys; over the cap the host logs and sends nothing) |
 //! | `done` | `cb`, `ok`, `body` |
 //! | `fatal` | `reason` (`memory`, `interrupt`, `cpu-budget`, `engine`), `entry`; the host exits 70 right after |
 //!
@@ -46,7 +50,12 @@
 //! Exit codes: [`host_loop::exit`].
 
 #[cfg(feature = "engine")]
+pub mod entry;
+#[cfg(feature = "engine")]
 pub mod host_loop;
+pub mod motion;
+pub mod motion_profile;
+pub mod particles;
 pub mod protocol;
 #[cfg(feature = "engine")]
 pub mod sandbox;

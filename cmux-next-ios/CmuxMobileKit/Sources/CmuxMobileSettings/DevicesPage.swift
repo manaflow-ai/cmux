@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -19,13 +20,6 @@ public protocol SettingsDeviceDirectory: AnyObject {
     /// its pairing keys are replaced, and the next connection asks the Mac
     /// again. Sign-out does not do this (verify/persistence.md).
     func removeThisPhoneFromMacs() async
-    /// A scanned Mac pairing code (`cmux-next://pair?…`): the phone moves to
-    /// that Mac and pairs with it. False when the text is no live code for this account.
-    func openPairingCode(_ text: String) -> Bool
-}
-
-extension SettingsDeviceDirectory {
-    public func openPairingCode(_ text: String) -> Bool { false }
 }
 
 /// The account's devices from the service, shared by the Settings root (its
@@ -73,7 +67,7 @@ struct DevicesPage: View {
     @State private var removalError: ServiceFailureMessage?
     /// Rows whose removal is in flight (shown dimmed, not removable twice).
     @State private var removing: Set<String> = []
-    /// "Scan QR on your Mac" is open.
+    /// "Scan QR on your Mac" (a Pair Another Machine invite) is open.
     @State private var scanning = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var dotSize: CGFloat = 8
@@ -83,7 +77,7 @@ struct DevicesPage: View {
         // Once per pass, not once per row (each row's subtitle rebuilt the Mac
         // rows and the same-name tags).
         let macs = macs
-        let rows = DeviceRowContext(sameNames: sameNames, otherBuilds: SettingsDeviceRows.otherBuilds(macs))
+        let rows = DeviceRowContext(sameNames: sameNames)
         List {
             if let relay = directory?.relayAvailable, !relay {
                 Section {
@@ -157,11 +151,9 @@ struct DevicesPage: View {
             }
         }
         .settingsPage("Devices")
-        .sheet(isPresented: $scanning) {
-            PairCodeScannerSheet { directory?.openPairingCode($0) ?? false }
-        }
+        .sheet(isPresented: $scanning) { PairCodeScannerSheet() }
         .toolbar { if directory != nil { EditButton() } }
-        .refreshable { await list.load(directory) }
+        .cmuxRefreshable { await list.load(directory) }
         .task { await list.load(directory) }
         // A centered alert, with no arrow: a popover from the page pointed at
         // whichever row it chose, so with same-name Macs it could point at the
@@ -196,8 +188,6 @@ struct DevicesPage: View {
     /// What every row reads from the whole list, worked out once per pass.
     private struct DeviceRowContext {
         let sameNames: MacNameDisambiguation
-        /// Mac rows that are another cmux build of a listed Mac.
-        let otherBuilds: Set<String>
     }
     private var phones: [SettingsDevice] { list.phones }
 
@@ -233,13 +223,11 @@ struct DevicesPage: View {
                         .tint(nil)
                 }
             }
-            .contextMenu {
-                if canRemove(device) {
-                    Button(device.kind == .mac ? "Remove Mac" : "Remove iPhone", systemImage: "trash", role: .destructive) {
-                        pendingRemoval = device
-                    }
-                }
-            }
+            // No long-press menu in Settings for v1 (UnfinishedFeature.longPressMenus); the swipe stays.
+            .modifier(DeviceRemoveMenu(shows: UnfinishedFeature.longPressMenus.isEnabled() && canRemove(device),
+                                       title: device.kind == .mac ? "Remove Mac" : "Remove iPhone") {
+                pendingRemoval = device
+            })
     }
 
     /// Whether this phone's link is on the Mac now (or dialing it).
@@ -320,17 +308,17 @@ struct DevicesPage: View {
         let presence: String
         if device.online == true {
             presence = device.ids.lazy.compactMap { store.macLinkStatus[$0] }.first ?? status(device)?.text ?? "Online"
-        } else if let seen = device.lastSeenAt {
-            // The formatter and clock Workspaces uses ("Last seen 2h ago"); reading
+        } else if device.lastSeenAt != nil || device.offlineReason != nil {
+            // The formatter and clock Workspaces uses ("Asleep · Last seen 2h ago"); reading
             // the clock redraws the page on each minute tick.
-            presence = RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: seen)
+            presence = RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: device.lastSeenAt,
+                                                                            reason: device.offlineReason)
         } else {
             presence = "Offline"
         }
-        let build = rows.otherBuilds.contains(device.id) ? ["Another cmux build on this Mac"] : []
         // Same-name Macs: when each was added (the tag is next to the name).
         let added = rows.sameNames.added(for: device.id, addedAt: device.addedAt).map { [$0] } ?? []
-        return ([presence] + build + added).joined(separator: " · ")
+        return ([presence] + added).joined(separator: " · ")
     }
 
     /// Presence plus this phone's own connection, for a Mac this phone knows:
@@ -371,8 +359,26 @@ struct DevicesPage: View {
             removalError = failure
             theme.haptics.error()
         } catch {
-            removalError = ServiceFailureMessage(text: "Couldn't remove \(displayName(device)): \(error.localizedDescription)")
+            removalError = ServiceFailureMessage(text: "Couldn't remove \(displayName(device)). \(UserFacingError.message(error))")
             theme.haptics.error()
+        }
+    }
+}
+
+/// A device row's long-press Remove (hidden for v1 with Settings' other long-press menus,
+/// UnfinishedFeature.longPressMenus): no menu at all while it is off.
+private struct DeviceRemoveMenu: ViewModifier {
+    let shows: Bool
+    let title: LocalizedStringKey
+    let remove: () -> Void
+
+    func body(content: Content) -> some View {
+        if shows {
+            content.contextMenu {
+                Button(title, systemImage: "trash", role: .destructive, action: remove)
+            }
+        } else {
+            content
         }
     }
 }

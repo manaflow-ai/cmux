@@ -6,11 +6,34 @@
 // that it answered, or the step that failed and its fix; the editor saves a new harness only
 // after its check passed.
 import { useEffect, useId, useState, type InputHTMLAttributes } from "react";
+import { isDefaultChoice } from "../../agent-session/acpmux/defaultChoice";
+import { AgentMark } from "../../agent-session/shared/AgentMark";
+import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
+import { Select, type SelectOption } from "../../ui/Select";
 import type { Strings } from "../shared/i18n";
-import { describeError, type ChiefEditorService } from "./chiefEditing";
-import { chiefEffortName, chiefModelName } from "./chiefNames";
+import { EndpointFields } from "../shared/EndpointFields";
+import {
+  bringEndpoint,
+  checkEndpoint,
+  declaredModelId,
+  endpointBackend,
+  endpointBusy,
+  modelList,
+  patchDraft,
+  addedTarget,
+  type AddTarget,
+  type EndpointDraft,
+  type EndpointKind,
+  type EndpointStatus,
+} from "../shared/byoEndpoint";
+import { useNextTarget, useOwnedEndpoint } from "../shared/useOwnedEndpoint";
+import type { ChiefEditorService } from "./chiefEditing";
+import { chiefBackendDisplayName, chiefEffortName, chiefModelName } from "./chiefNames";
+import { HomeIcon } from "./icons";
 import {
   chiefBackend,
+  DEFAULT_CHIEF_BACKEND,
   type HomeChiefBackend,
   type HomeChiefByoBackend,
   type HomeChiefDoctor,
@@ -26,6 +49,7 @@ export type BackendCheck =
 
 // Not a harness id (those are lowercase words and dashes).
 const BYO = "__bring-your-own__";
+const CONNECT_MODELS = "__connect-models__";
 
 export function ChiefBackendPicker({
   service,
@@ -33,6 +57,7 @@ export function ChiefBackendPicker({
   engine,
   disabled,
   check,
+  onConnectModels,
   onChange,
   onRecheck,
   onBrought,
@@ -42,7 +67,9 @@ export function ChiefBackendPicker({
   engine: HomeChiefEngine;
   disabled: boolean;
   check: BackendCheck;
-  onChange(engine: HomeChiefEngine): void;
+  /** When provided (Settings > Chief), the trailing option opens Settings > Models to connect more. */
+  onConnectModels?: () => void;
+  onChange(engine: HomeChiefEngine, commit?: boolean): void;
   onRecheck(): void;
   /** A brought backend passed its check: the editor picks it. */
   onBrought(harness: string, model: string): void;
@@ -71,126 +98,231 @@ export function ChiefBackendPicker({
     };
   }, [service, stamp]);
   const list = backends ?? [];
-  const current = list.find((backend) => backend.id === engine.harness);
-  // The record's harness stays a choice while acpmux does not list it (removed, or not loaded).
-  const options =
-    engine.harness && !current ? [...list, { id: engine.harness, name: engine.harness, models: [] }] : list;
-  const models = current?.models ?? [];
-  const model = models.find((entry) => entry.id === engine.model);
-  // Effort options from the harness's capabilities when acpmux reports them: the picked model's,
-  // else every effort its models take.
-  const efforts = model ? model.efforts : [...new Set(models.flatMap((entry) => entry.efforts))];
+  const activeId = engine.harness && engine.harness !== "default" ? engine.harness : "";
+  const availableList = list.filter((backend) => !backend.unavailable || backend.id === activeId);
+  // Every harness acpmux lists that the model picker would offer (`parseBackends`), as the model
+  // picker shows it: no filter by Settings > Models connections, which hid the person's own
+  // harnesses (claude-sr2, Muse, UniiChat; #79893).
+  const baseList = availableList.length > 0 ? availableList : list;
+  const matchedActive = activeId ? baseList.find((backend) => backend.id === activeId) : undefined;
+  // The record's harness stays a choice even if acpmux does not currently list it.
+  const options: HomeChiefBackend[] =
+    activeId && !matchedActive
+      ? [...baseList, { id: activeId, name: chiefBackendDisplayName(activeId), models: [] }]
+      : baseList;
+  const effectiveHarness =
+    activeId ||
+    options.find((backend) => backend.id === DEFAULT_CHIEF_BACKEND)?.id ||
+    options[0]?.id ||
+    DEFAULT_CHIEF_BACKEND;
+  const current = options.find((backend) => backend.id === effectiveHarness);
+  const models = (current?.models ?? []).filter((entry) => !isDefaultChoice(entry));
+  const effectiveModel =
+    (engine.model && !isDefaultChoice({ id: engine.model }) ? engine.model : "") ||
+    (current?.defaultModel && !isDefaultChoice({ id: current.defaultModel }) ? current.defaultModel : "") ||
+    models[0]?.id ||
+    "";
+  const model = models.find((entry) => entry.id === effectiveModel);
+  // Effort options come strictly from the picked model's declared efforts (never mismatched across models).
+  const efforts = model ? model.efforts : [];
+  const effectiveEffort =
+    engine.effort && (efforts.length === 0 || efforts.includes(engine.effort))
+      ? engine.effort
+      : model?.defaultEffort && efforts.includes(model.defaultEffort)
+        ? model.defaultEffort
+        : (efforts[0] ?? "");
   const ids = { backend: useId(), model: useId(), effort: useId() };
-  return (
-    <div className="ce-field ce-backend" data-chief-backend="">
-      <label className="ce-label" htmlFor={ids.backend}>
-        {t("chief.backend.title")}
-      </label>
-      <span className="ce-row ce-backend-row">
-        <select
-          id={ids.backend}
-          className="ce-input ce-select"
-          aria-label={t("chief.backend.title")}
-          disabled={disabled}
-          value={engine.harness}
-          onChange={(event) => {
-            if (event.target.value === BYO) return setBringing(true);
-            onChange({ harness: event.target.value, model: "", effort: "" });
-          }}
-        >
-          <option value="">{t("chief.backend.default")}</option>
-          {options.map((backend) => (
-            <option key={backend.id} value={backend.id}>
-              {"unavailable" in backend && backend.unavailable
-                ? format("chief.backend.unavailable", backend.name)
-                : backend.name}
-            </option>
-          ))}
-          <option value={BYO}>{t("chief.backend.byo")}</option>
-        </select>
-        <label className="ce-sublabel" htmlFor={ids.model}>
-          {t("chief.backend.model")}
-        </label>
-        {models.length > 0 ? (
-          <select
-            id={ids.model}
-            className="ce-input ce-select"
-            aria-label={t("chief.backend.model")}
-            disabled={disabled || !engine.harness}
-            value={engine.model}
-            onChange={(event) => onChange({ ...engine, model: event.target.value, effort: "" })}
-          >
-            <option value="">{t("chief.backend.usual")}</option>
-            {models.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-            {engine.model && !model && (
-              <option value={engine.model}>{chiefModelName(engine.model, models, strings)}</option>
-            )}
-          </select>
-        ) : (
-          <input
-            id={ids.model}
-            className="ce-input"
-            aria-label={t("chief.backend.model")}
-            disabled={disabled || !engine.harness}
-            value={engine.model}
-            placeholder={t("chief.backend.usual")}
-            maxLength={128}
-            onChange={(event) => onChange({ ...engine, model: event.target.value.trim() })}
-          />
-        )}
-        <label className="ce-sublabel" htmlFor={ids.effort}>
-          {t("chief.backend.effort")}
-        </label>
-        <select
-          id={ids.effort}
-          className="ce-input ce-select"
-          aria-label={t("chief.backend.effort")}
-          disabled={disabled || !engine.harness || (efforts.length === 0 && !engine.effort)}
-          value={engine.effort}
-          onChange={(event) => onChange({ ...engine, effort: event.target.value })}
-        >
-          <option value="">{t("chief.backend.usual")}</option>
-          {efforts.map((effort) => (
-            <option key={effort} value={effort}>
-              {chiefEffortName(effort, strings)}
-            </option>
-          ))}
-          {engine.effort && !efforts.includes(engine.effort) && (
-            <option value={engine.effort}>{chiefEffortName(engine.effort, strings)}</option>
-          )}
-        </select>
-      </span>
-      <span className="ce-note">
-        {backends === undefined
-          ? t("chief.backend.loading")
-          : failed
-            ? t("chief.backend.none")
-            : t("chief.backend.note")}
-      </span>
-      {engine.harness !== "" && chiefBackend(engine.harness) === "unii" && (
-        <span className="ce-note">
-          {/* The command stays as typed in every language: the catalog holds its place, %@. */}
-          {t("chief.backend.uniiNote")
-            .split("%@")
-            .flatMap((part, index) => (index === 0 ? [part] : [<code key={index}>unii login</code>, part]))}
+  const onDark = useIsDarkSurface();
+  const backendChoices: ChiefSelectOption[] = options.map((backend) => {
+    const labelText = backend.unavailable ? format("chief.backend.unavailable", backend.name) : backend.name;
+    return {
+      value: backend.id,
+      text: labelText,
+      label: (
+        <span className="ce-backend-option">
+          <span className="ce-backend-icon" aria-hidden="true">
+            <AgentMark agent={backend.id} size={13} onDark={onDark} />
+          </span>
+          <span className="ce-backend-name">{labelText}</span>
         </span>
-      )}
-      <CheckLine strings={strings} check={check} onRecheck={onRecheck} />
-      {bringing && (
-        <BringYourOwn
-          service={service}
-          strings={strings}
-          onCancel={() => setBringing(false)}
-          onPassed={(harness, model) => {
-            setBringing(false);
-            setStamp((n) => n + 1);
-            onBrought(harness, model);
+      ),
+    };
+  });
+  if (backendChoices.length === 0) {
+    const fallbackName = chiefBackendDisplayName(effectiveHarness);
+    backendChoices.push({
+      value: effectiveHarness,
+      text: fallbackName,
+      label: (
+        <span className="ce-backend-option">
+          <span className="ce-backend-icon" aria-hidden="true">
+            <AgentMark agent={effectiveHarness} size={13} onDark={onDark} />
+          </span>
+          <span className="ce-backend-name">{fallbackName}</span>
+        </span>
+      ),
+    });
+  }
+  const trailingText = onConnectModels ? "Connect other models…" : t("chief.backend.byo");
+  const trailingValue = onConnectModels ? CONNECT_MODELS : BYO;
+  backendChoices.push({
+    value: trailingValue,
+    text: trailingText,
+    label: (
+      <span className="ce-backend-option ce-backend-connect">
+        <span className="ce-backend-icon" aria-hidden="true">
+          <HomeIcon name="plus" size={13} />
+        </span>
+        <span className="ce-backend-name">{trailingText}</span>
+      </span>
+    ),
+  });
+  const modelChoices: ChiefSelectOption[] = [
+    ...models.map((entry) => ({ value: entry.id, text: entry.name, label: entry.name })),
+    ...(effectiveModel && !model
+      ? [
+          {
+            value: effectiveModel,
+            text: chiefModelName(effectiveModel, models, strings),
+            label: chiefModelName(effectiveModel, models, strings),
+          },
+        ]
+      : []),
+  ];
+  const effortChoices: ChiefSelectOption[] = [
+    ...efforts.map((effort) => ({
+      value: effort,
+      text: chiefEffortName(effort, strings),
+      label: chiefEffortName(effort, strings),
+    })),
+    ...(engine.effort && !efforts.includes(engine.effort)
+      ? [
+          {
+            value: engine.effort,
+            text: chiefEffortName(engine.effort, strings),
+            label: chiefEffortName(engine.effort, strings),
+          },
+        ]
+      : []),
+  ];
+  const backendNote =
+    backends === undefined ? t("chief.backend.loading") : failed ? t("chief.backend.none") : t("chief.backend.note");
+  const customModelInput = models.length === 0;
+  const showEffortRow = effortChoices.length > 0;
+  const showUniiNote = chiefBackend(effectiveHarness) === "unii";
+  return (
+    <div className="ce-backend" data-chief-backend="">
+      <ChiefSelectRow
+        id={ids.backend}
+        label={t("chief.backend.title")}
+        help={backendNote}
+        value={effectiveHarness}
+        disabled={disabled}
+        options={backendChoices}
+        onChange={(next) => {
+          if (next === CONNECT_MODELS) {
+            onConnectModels?.();
+            return;
+          }
+          if (next === BYO) return setBringing(true);
+          const picked = options.find((backend) => backend.id === next);
+          const nextModel = picked?.defaultModel ?? picked?.models[0]?.id ?? "";
+          const nextModelEntry = picked?.models.find((entry) => entry.id === nextModel);
+          const nextEffort =
+            nextModelEntry?.defaultEffort && nextModelEntry.efforts.includes(nextModelEntry.defaultEffort)
+              ? nextModelEntry.defaultEffort
+              : (nextModelEntry?.efforts[0] ?? "");
+          onChange({ harness: next, model: nextModel, effort: nextEffort }, true);
+        }}
+      />
+      {customModelInput ? (
+        <div className="ce-setting-row">
+          <div className="ce-setting-label">
+            <label className="ce-setting-title" htmlFor={ids.model}>
+              {t("chief.backend.model")}
+            </label>
+            <span className="ce-note">The model this backend uses for Chief replies.</span>
+          </div>
+          <div className="ce-setting-control">
+            <Input
+              id={ids.model}
+              variant="filled"
+              className="field ce-input ce-setting-input"
+              aria-label={t("chief.backend.model")}
+              disabled={disabled}
+              value={engine.model}
+              placeholder={t("chief.backend.usual")}
+              maxLength={128}
+              onChange={(event) =>
+                onChange({ ...engine, harness: effectiveHarness, model: event.target.value.trim() }, false)
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  onChange({ ...engine, harness: effectiveHarness, model: event.currentTarget.value.trim() }, true);
+                }
+              }}
+            />
+          </div>
+        </div>
+      ) : (
+        <ChiefSelectRow
+          id={ids.model}
+          label={t("chief.backend.model")}
+          help="The model this backend uses for Chief replies."
+          value={effectiveModel}
+          disabled={disabled}
+          options={modelChoices}
+          onChange={(next) => {
+            const nextModelEntry = models.find((entry) => entry.id === next);
+            const nextEfforts = nextModelEntry?.efforts ?? [];
+            const nextEffort =
+              engine.effort && nextEfforts.includes(engine.effort)
+                ? engine.effort
+                : nextModelEntry?.defaultEffort && nextEfforts.includes(nextModelEntry.defaultEffort)
+                  ? nextModelEntry.defaultEffort
+                  : (nextEfforts[0] ?? "");
+            onChange({ harness: effectiveHarness, model: next, effort: nextEffort }, true);
           }}
         />
+      )}
+      {showEffortRow && (
+        <ChiefSelectRow
+          id={ids.effort}
+          label={t("chief.backend.effort")}
+          help="How deeply the Chief reasons before answering."
+          value={effectiveEffort}
+          disabled={disabled}
+          options={effortChoices}
+          onChange={(next) => onChange({ harness: effectiveHarness, model: effectiveModel, effort: next }, true)}
+        />
+      )}
+      {(showUniiNote || check.state !== "idle" || bringing) && (
+        <div className="ce-card-row ce-backend-extras">
+          {showUniiNote && (
+            <span className="ce-note">
+              {/* The command stays as typed in every language: the catalog holds its place, %@. */}
+              {t("chief.backend.uniiNote")
+                .split("%@")
+                .flatMap((part, index) =>
+                  index === 0 ? [part] : [<code key={index}>cmux harness login unii</code>, part],
+                )}
+            </span>
+          )}
+          <CheckLine strings={strings} check={check} onRecheck={onRecheck} />
+          {bringing && (
+            <BringYourOwn
+              service={service}
+              strings={strings}
+              onCancel={() => setBringing(false)}
+              onPassed={(harness, model) => {
+                setBringing(false);
+                setStamp((n) => n + 1);
+                onBrought(harness, model);
+              }}
+            />
+          )}
+        </div>
       )}
     </div>
   );
@@ -211,6 +343,7 @@ function CheckLine({ strings, check, onRecheck }: { strings: Strings; check: Bac
         {t("chief.backend.passed")}
       </output>
     );
+  // retry-prompt-ok: Check Again runs a real hello turn (a paid model request) after the person's fix.
   return <Failure strings={strings} step={check.step} onRetry={onRecheck} />;
 }
 
@@ -229,23 +362,91 @@ function Failure({
       <span>{format("chief.backend.failed", step?.name || "doctor")}</span>
       {step?.detail && <span className="ce-check-detail">{step.detail}</span>}
       {step?.fix && <span className="ce-check-fix">{format("chief.backend.fix", step.fix)}</span>}
+      {/* retry-prompt-ok: a check runs a real hello turn on the backend (a paid model request), usually
+          after the person did the step's fix */}
       {onRetry && (
-        <button type="button" className="ce-button" onClick={onRetry}>
+        <Button variant="subtle" size="sm" onClick={onRetry}>
           {t("chief.backend.recheck")}
-        </button>
+        </Button>
       )}
     </output>
   );
 }
 
-type Kind = HomeChiefByoBackend["kind"];
-type Status =
-  | { state: "editing" }
-  | { state: "adding" }
-  | { state: "checking"; harness: string; model: string }
-  | { state: "failed"; harness?: string; model?: string; step?: HomeChiefDoctor["steps"][number] };
+type ChiefSelectOption = SelectOption & { text: string };
 
-/** The inline Bring your own form: three kinds, then add (the host) and check (a hello turn). */
+/** Settings-style row with a macOS menu Select on the right and a hidden native mirror for tests. */
+function ChiefSelectRow({
+  id,
+  label,
+  help,
+  value,
+  disabled,
+  inactive = false,
+  options,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  help?: string;
+  value: string;
+  disabled: boolean;
+  inactive?: boolean;
+  options: readonly ChiefSelectOption[];
+  onChange(value: string): void;
+}) {
+  const labelId = `${id}-label`;
+  return (
+    <div className="ce-setting-row" data-inactive={inactive ? "" : undefined}>
+      <div className="ce-setting-label">
+        <span id={labelId} className="ce-setting-title">
+          {label}
+        </span>
+        {help && <span className="ce-note">{help}</span>}
+      </div>
+      <div className="ce-setting-control">
+        <span className="select ce-select-wrap">
+          <select
+            id={id}
+            className="field ui-select-native"
+            aria-label={label}
+            aria-hidden="true"
+            // ui-allow: an automation mirror, not a control: it is not a Tab stop (the menu button beside it is).
+            tabIndex={-1}
+            disabled={disabled}
+            value={value}
+            onChange={(event) => onChange(event.currentTarget.value)}
+          >
+            {options.map((option) => (
+              <option key={option.value} value={option.value} disabled={option.disabled}>
+                {option.text}
+              </option>
+            ))}
+          </select>
+          <Select
+            value={value}
+            options={options}
+            disabled={disabled}
+            label=""
+            labelledBy={labelId}
+            onChange={onChange}
+            closeOnPick
+            itemAligned
+            align="end"
+            className="ui-select-shared ce-select-control"
+            buttonClassName="ui-btn field ce-select-button"
+          />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+type Kind = HomeChiefByoBackend["kind"];
+
+/** The inline Bring your own form: three kinds, then add (the host) and check (a hello turn). The
+ * endpoint fields and the add-then-check sequence are the ones Settings > Agents > Add > Endpoint
+ * uses (shared/byoEndpoint.ts). */
 function BringYourOwn({
   service,
   strings,
@@ -262,46 +463,73 @@ function BringYourOwn({
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [model, setModel] = useState("");
-  // The key lives here only while the person types it; sending the form clears it.
-  const [apiKey, setApiKey] = useState("");
-  const [status, setStatus] = useState<Status>({ state: "editing" });
+  // The key lives in the draft only while the person types it; sending the form clears it.
+  const [draft, setDraft] = useState<Omit<EndpointDraft, "kind" | "name">>({ baseUrl: "", models: "", apiKey: "" });
+  const [status, setStatus] = useState<EndpointStatus>({ state: "editing" });
+  // The model a passed check picks: the first of the endpoint's.
+  const [picked, setPicked] = useState("");
+  // The endpoint harness this form added: an Add after a failed check writes it again (`target`).
+  // Closed without a passing check, it is removed (`owned`, the Settings Endpoint form's rule); a
+  // change of kind or URL starts over.
+  const [target, setTarget] = useState<AddTarget | null>(null);
+  const owned = useOwnedEndpoint((id) => service.removeBackend?.(id));
   const endpoint = kind !== "command";
-  const busy = status.state === "adding" || status.state === "checking";
+  // The next add's id, known before the click (no read between the click and the add); until the
+  // ids are read, an endpoint's Add waits (never a guessed id).
+  const next = useNextTarget(service, name, kind, target);
+  const startOver = () => {
+    owned.discard();
+    setTarget(null);
+    next.refresh();
+    setStatus({ state: "editing" });
+  };
+  const busy = endpointBusy(status);
   const complete =
     name.trim() !== "" &&
-    (endpoint ? baseUrl.trim() !== "" && model.trim() !== "" && apiKey !== "" : command.trim() !== "");
-  const check = async (harness: string, picked: string) => {
-    setStatus({ state: "checking", harness, model: picked });
-    try {
-      const result = await service.checkBackend(harness);
-      if (result.ok) return onPassed(harness, picked);
-      setStatus({ state: "failed", harness, model: picked, step: result.steps.find((step) => !step.ok) });
-    } catch (failure) {
-      setStatus({
-        state: "failed",
-        harness,
-        model: picked,
-        step: { name: "doctor", ok: false, detail: describeError(failure) },
-      });
+    (!endpoint || next.target !== null) &&
+    (endpoint
+      ? draft.baseUrl.trim() !== "" &&
+        modelList(draft.models).length > 0 &&
+        (draft.apiKey !== "" || !!(target?.own && target.typedKey))
+      : command.trim() !== "");
+  const recheck = async (harness: string) => {
+    setStatus({ state: "checking", harness });
+    const checked = await checkEndpoint(service, harness);
+    if (checked.state === "passed") {
+      owned.keep();
+      return onPassed(harness, picked);
     }
+    setStatus(checked);
   };
   const submit = async () => {
     if (!complete || busy) return;
+    // The id the harness declares (`byo/<model>` for an OpenAI-compatible endpoint), not the typed one.
+    const model = endpoint ? declaredModelId(kind as EndpointKind, modelList(draft.models)[0] ?? "") : "";
+    const full = { ...draft, kind: kind as EndpointKind, name };
+    const at = endpoint ? (next.target ?? undefined) : undefined;
+    if (endpoint && !at) return;
     const backend: HomeChiefByoBackend = endpoint
-      ? { kind, name: name.trim(), baseUrl: baseUrl.trim(), model: model.trim(), apiKey }
+      ? endpointBackend(full, at)
       : { kind: "command", name: name.trim(), command: command.trim(), args: words(args) };
+    // The form owns an add once it answers, never one that failed (it may have hit an id it never got;
+    // the ids are read again after a failure, so a timed-out add that wrote is never taken over).
+    const added =
+      at && backend.kind !== "command"
+        ? (harness: string) => {
+            owned.claim(harness);
+            setTarget(addedTarget({ ...at, id: harness }, backend));
+          }
+        : undefined;
     // The key leaves the page's state now: only the host's add call carries it.
-    setApiKey("");
-    setStatus({ state: "adding" });
-    let harness: string;
-    try {
-      harness = await service.addBackend(backend);
-    } catch (failure) {
-      return setStatus({ state: "failed", step: { name: "add", ok: false, detail: describeError(failure) } });
+    setDraft((before) => ({ ...before, apiKey: "" }));
+    setPicked(model);
+    const done = await bringEndpoint(service, backend, setStatus, added);
+    // A refused add (another harness took the id meanwhile): the next one reads the ids again.
+    if (done.state === "failed" && endpoint) next.refresh();
+    if (done.state === "passed" && !owned.closed) {
+      owned.keep();
+      onPassed(done.harness, model);
     }
-    await check(harness, endpoint ? model.trim() : "");
   };
   const kinds: [Kind, string][] = [
     ["command", t("chief.byo.kind.command")],
@@ -312,12 +540,14 @@ function BringYourOwn({
     label: string,
     value: string,
     set: (value: string) => void,
-    extra: InputHTMLAttributes<HTMLInputElement> = {},
+    // Input sizes itself on the control scale; an HTML `size` (a character count) is not one of its props.
+    extra: Omit<InputHTMLAttributes<HTMLInputElement>, "size"> = {},
   ) => (
     <label className="ce-field">
       <span className="ce-label">{label}</span>
-      <input
-        className="ce-input"
+      <Input
+        variant="filled"
+        className="field ce-input"
         aria-label={label}
         value={value}
         disabled={busy}
@@ -337,15 +567,23 @@ function BringYourOwn({
       <legend className="ce-label">{t("chief.byo.title")}</legend>
       <fieldset className="ce-byo-kinds" aria-label={t("chief.byo.kind")}>
         {kinds.map(([value, label]) => (
-          <label key={value} className="ce-grant-item">
+          <label key={value} className="ce-segment" data-checked={kind === value ? "" : undefined}>
             <input
               type="radio"
+              className="ce-segment-input"
               name="chief-byo-kind"
               value={value}
               aria-label={label}
               checked={kind === value}
               disabled={busy}
-              onChange={() => setKind(value)}
+              onChange={() => {
+                if (value !== kind) {
+                  startOver();
+                  // A key typed for one protocol never goes to another.
+                  setDraft((before) => ({ ...before, apiKey: "" }));
+                }
+                setKind(value);
+              }}
             />
             <span>{label}</span>
           </label>
@@ -354,17 +592,19 @@ function BringYourOwn({
       {text(t("chief.byo.name"), name, setName, { placeholder: t("chief.byo.namePlaceholder"), maxLength: 64 })}
       {endpoint ? (
         <>
-          {text(t("chief.byo.baseUrl"), baseUrl, setBaseUrl, {
-            type: "url",
-            placeholder: kind === "anthropic-endpoint" ? "https://api.anthropic.com" : "https://api.openai.com/v1",
-            spellCheck: false,
-          })}
-          {text(t("chief.byo.model"), model, setModel, { spellCheck: false, maxLength: 128 })}
-          {text(t("chief.byo.apiKey"), apiKey, setApiKey, {
-            type: "password",
-            autoComplete: "off",
-            spellCheck: false,
-          })}
+          <EndpointFields
+            draft={{ ...draft, kind: kind as EndpointKind, name }}
+            change={(patch) => {
+              if (patch.baseUrl !== undefined && patch.baseUrl !== draft.baseUrl) startOver();
+              // Another URL also drops the typed key (`patchDraft`).
+              setDraft((before) => patchDraft(before, patch));
+            }}
+            labels={{ baseUrl: t("chief.byo.baseUrl"), models: t("chief.byo.model"), apiKey: t("chief.byo.apiKey") }}
+            placeholders={{
+              baseUrl: kind === "anthropic-endpoint" ? "https://api.anthropic.com" : "https://api.openai.com/v1",
+            }}
+            field={(spec) => text(spec.label, spec.value, spec.set, spec.attrs)}
+          />
           <span className="ce-note">{t("chief.byo.keyNote")}</span>
         </>
       ) : (
@@ -383,22 +623,29 @@ function BringYourOwn({
         <Failure
           strings={strings}
           step={status.step}
-          onRetry={status.harness ? () => void check(status.harness!, status.model ?? "") : undefined}
+          // retry-prompt-ok: Check Again runs a real hello turn (a paid model request).
+          onRetry={status.harness ? () => void recheck(status.harness!) : undefined}
         />
       )}
+      {endpoint && next.failed && (
+        <output className="ce-check failed" role="alert" data-chief-byo-ids-failed="">
+          {next.failed}
+        </output>
+      )}
       <span className="ce-row ce-byo-actions">
-        <button type="button" className="ce-button" disabled={busy} onClick={onCancel}>
+        <Button variant="subtle" size="sm" disabled={busy} onClick={onCancel}>
           {t("edit.cancel")}
-        </button>
-        <button
-          type="button"
-          className="ce-button primary"
+        </Button>
+        <Button
+          variant="solid"
+          size="sm"
+          className="primary"
           data-chief-byo-add=""
           disabled={!complete || busy}
           onClick={() => void submit()}
         >
           {t("chief.byo.add")}
-        </button>
+        </Button>
       </span>
     </fieldset>
   );
@@ -410,4 +657,39 @@ export function words(line: string): string[] {
   const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
   for (let match = pattern.exec(line); match; match = pattern.exec(line)) out.push(match[1] ?? match[2] ?? match[3]!);
   return out;
+}
+
+/** Tracks light vs dark surface so monochrome brand marks (OpenAI/Codex) pick the contrasting ink. */
+function useIsDarkSurface(): boolean {
+  const read = () => {
+    if (typeof document !== "undefined") {
+      const root = document.documentElement;
+      const explicit = root.dataset.theme ?? root.style.colorScheme;
+      if (explicit === "light") return false;
+      if (explicit === "dark") return true;
+    }
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches;
+    }
+    return true;
+  };
+  const [dark, setDark] = useState(read);
+  useEffect(() => {
+    const update = () => setDark(read());
+    const media =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    media?.addEventListener?.("change", update);
+    const observer =
+      typeof MutationObserver === "function" && typeof document !== "undefined" ? new MutationObserver(update) : null;
+    if (observer && typeof document !== "undefined") {
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+    }
+    return () => {
+      media?.removeEventListener?.("change", update);
+      observer?.disconnect();
+    };
+  }, []);
+  return dark;
 }

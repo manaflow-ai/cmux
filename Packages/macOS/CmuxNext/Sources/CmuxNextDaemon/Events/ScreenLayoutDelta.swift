@@ -12,21 +12,33 @@ public struct ScreenLayoutDelta: Sendable, Hashable, Decodable {
     public var viewportBaseWidth: Double?
     /// Empty unless horizontal viewport columns are active.
     public var columns: [ColumnSnapshot]
+    /// Splits whose divider draws no line (`split-divider-visibility-v1`).
+    public var hiddenDividers: Set<SplitID>
+    /// The panes shown above the tiled layout, back to front (`floating-panes-v1`).
+    public var floating: [FloatingPaneSnapshot]
+    /// Monotonic screen layout revision (`layout-revision-fence-v1`); nil on older daemons.
+    public var layoutRevision: UInt64?
 
     public init(activePane: PaneID? = nil, zoomedPane: PaneID? = nil, layout: LayoutNode,
-                viewportBaseWidth: Double? = nil, columns: [ColumnSnapshot] = []) {
+                viewportBaseWidth: Double? = nil, columns: [ColumnSnapshot] = [], hiddenDividers: Set<SplitID> = [],
+                floating: [FloatingPaneSnapshot] = [], layoutRevision: UInt64? = nil) {
         self.activePane = activePane
         self.zoomedPane = zoomedPane
         self.layout = layout
         self.viewportBaseWidth = viewportBaseWidth
         self.columns = columns
+        self.hiddenDividers = hiddenDividers
+        self.floating = floating
+        self.layoutRevision = layoutRevision
     }
 
     enum CodingKeys: String, CodingKey {
-        case layout, columns
+        case layout, columns, floating
         case activePane = "active_pane"
         case zoomedPane = "zoomed_pane"
         case viewportBaseWidth = "viewport_base_width"
+        case hiddenDividers = "hidden_dividers"
+        case layoutRevision = "layout_revision"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -36,5 +48,8 @@ public struct ScreenLayoutDelta: Sendable, Hashable, Decodable {
         layout = try c.decode(LayoutNode.self, forKey: .layout)
         viewportBaseWidth = try c.decodeIfPresent(Double.self, forKey: .viewportBaseWidth)
         columns = try c.decodeIfPresent([ColumnSnapshot].self, forKey: .columns) ?? []
+        hiddenDividers = Set(((try? c.decodeIfPresent([SplitID].self, forKey: .hiddenDividers)) ?? nil) ?? [])
+        floating = FloatingPaneSnapshot.list(in: c, forKey: .floating)
+        layoutRevision = try c.decodeIfPresent(UInt64.self, forKey: .layoutRevision)
     }
 }

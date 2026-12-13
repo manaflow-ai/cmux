@@ -65,7 +65,7 @@ impl TypingConnection {
         let (sent, input) = mpsc::channel();
         terminal.replace_input_writer_for_test(Box::new(TimedInput(sent)));
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         attach_test_view(&mux, client, terminal.id, &writer);
         // The view reports its size, as the app's view does: its grid is then decided and applied, so a key's sizing
         // note is skipped through the settled-grid check, not only while no view counts.
@@ -141,7 +141,7 @@ impl TypingConnection {
 type Holder = fn(&Arc<Mux>, &dyn Fn());
 
 fn hold_client_registry(mux: &Arc<Mux>, hold: &dyn Fn()) {
-    let _held = mux.control_clients.state.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = mux.control_clients().state.lock().unwrap_or_else(|e| e.into_inner());
     hold();
 }
 
@@ -164,7 +164,7 @@ fn hold_link_peers(mux: &Arc<Mux>, hold: &dyn Fn()) {
 }
 
 fn hold_proxy_authors(mux: &Arc<Mux>, hold: &dyn Fn()) {
-    mux.control_clients.agent_sessions.hold_proxy_authors_for_test(hold);
+    mux.control_clients().agent_sessions.hold_proxy_authors_for_test(hold);
 }
 
 fn hold_creating_inputs(mux: &Arc<Mux>, hold: &dyn Fn()) {
@@ -189,7 +189,7 @@ const OTHER_TERMINAL: &str = "000000000000000000000000c4ea7e02";
 /// for the session lock while it held the creating-input lock, and a key behind it waited too.
 fn hold_session_behind_a_creating_input_reader(mux: &Arc<Mux>, hold: &dyn Fn()) {
     let generation =
-        mux.begin_creating_input(CREATING_TERMINAL).expect("no live terminal has the id");
+        mux.begin_creating_input(CREATING_TERMINAL, 1).expect("no live terminal has the id");
     let mut reader = None;
     mux.with_state(|_| {
         let asking = mux.clone();
@@ -442,7 +442,7 @@ fn the_persons_keys_answer_when_taken_and_other_writes_when_written() {
     assert_eq!(reply, crate::surface::InputReply::Accepted, "the person's key waits for its write");
     let (script_writer, _script_outbound) = captured_writer();
     let script =
-        connection.mux.control_clients.register(ClientTransport::Unix, script_writer.clone());
+        connection.mux.control_clients().register(ClientTransport::Unix, script_writer.clone());
     let (_, reply) =
         cmd_terminal_io::input_surface(&connection.mux, script, &script_writer, connection.surface)
             .unwrap();
@@ -452,6 +452,291 @@ fn the_persons_keys_answer_when_taken_and_other_writes_when_written() {
         "a script's write answers before it is written"
     );
     connection.close();
+}
+
+/// The next `activity-changed` event on `outbound` within `wait`.
+fn next_activity_event(outbound: &BoundedOutbound, wait: Duration) -> Option<Value> {
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        match outbound.try_pop() {
+            Some(line) => {
+                let value: Value = serde_json::from_str(&line).unwrap_or_default();
+                if value["event"] == "activity-changed" {
+                    return Some(value);
+                }
+            }
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    None
+}
+
+/// #34261 review: a `subscribe-activity` subscriber hears the person's keys on both arms (the lock-free arm notes a
+/// key's time in an atomic and wakes the worker only while a subscriber exists): a key typed before the subscription
+/// is in its snapshot, a key after it comes as an event at once (the leading edge), and a key inside the one-second
+/// spacing comes in the trailing event, with a time never older than the one before.
+#[test]
+fn an_activity_subscriber_hears_the_persons_keys_on_both_arms() {
+    for lane in [false, true] {
+        let connection = TypingConnection::open_with(lane);
+        connection.submit("before", b'b');
+        connection.settle(&["before"]);
+        let (subscriber_writer, subscriber_outbound) = captured_writer();
+        let subscriber = connection
+            .mux
+            .control_clients()
+            .register(ClientTransport::Unix, subscriber_writer.clone());
+        let snapshot = handle_command(
+            &connection.mux,
+            subscriber,
+            Command::SubscribeActivity,
+            &subscriber_writer,
+        )
+        .unwrap();
+        let before = snapshot["activity"]["last_user_input_at_ms"].as_u64().unwrap_or_else(|| {
+            panic!("lane {lane}: the snapshot has no time for the key before it: {snapshot}")
+        });
+        // Events the subscription itself caused (an attach count) are not the key's.
+        while subscriber_outbound.try_pop().is_some() {}
+
+        connection.submit("first", b'1');
+        connection.settle(&["first"]);
+        let first = next_activity_event(&subscriber_outbound, Duration::from_secs(3))
+            .unwrap_or_else(|| panic!("lane {lane}: no activity event after the first key"));
+        let first_ms = first["activity"]["last_user_input_at_ms"].as_u64().unwrap_or(0);
+        assert!(
+            first_ms >= before,
+            "lane {lane}: the first key's time went back: {first_ms} < {before}"
+        );
+
+        std::thread::sleep(Duration::from_millis(20));
+        connection.submit("second", b'2');
+        connection.settle(&["second"]);
+        let second = next_activity_event(&subscriber_outbound, Duration::from_secs(3))
+            .unwrap_or_else(|| {
+                panic!("lane {lane}: no trailing activity event after the second key")
+            });
+        let second_ms = second["activity"]["last_user_input_at_ms"].as_u64().unwrap_or(0);
+        assert!(
+            second_ms > first_ms,
+            "lane {lane}: the trailing event does not carry the second key's time: {second_ms} <= {first_ms}"
+        );
+        connection.close();
+    }
+}
+
+/// `terminal.input` (server/activity/input_signal.rs): with an app listening, a person's keys reach it as `{terminal, count}`
+/// on both arms, at once for the first key and in one trailing event for the keys of the window after it; an
+/// unattached connection's `send` (an agent, a script) never counts; and a window no app heard disarms the signal,
+/// so a key costs one atomic load again.
+#[test]
+fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
+    for lane in [false, true] {
+        let connection = TypingConnection::open_with(lane);
+        let terminal = connection
+            .mux
+            .surface(connection.surface)
+            .unwrap()
+            .terminal_public_id()
+            .unwrap()
+            .as_str()
+            .to_owned();
+        let (heard, events) = mpsc::channel::<Value>();
+        let listening = Arc::new(AtomicBool::new(true));
+        let listen = Arc::clone(&listening);
+        connection.mux.activity.input.arm(move || {
+            Box::new(move |body| {
+                let on = listen.load(Ordering::SeqCst);
+                if on {
+                    let _ = heard.send(body);
+                }
+                on
+            })
+        });
+        connection.submit("first", b'1');
+        connection.settle(&["first"]);
+        let first = events
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap_or_else(|_| panic!("lane {lane}: no event"));
+        assert_eq!(first, json!({"terminal": terminal, "count": 1}), "lane {lane}");
+        for (i, byte) in [b'a', b'b', b'c'].into_iter().enumerate() {
+            let id = format!("k{i}");
+            connection.submit(&id, byte);
+            connection.settle(&[id.as_str()]);
+        }
+        let mut counted = 0;
+        while counted < 3 {
+            let event = events
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap_or_else(|_| panic!("lane {lane}: {counted} of 3 keys heard"));
+            assert_eq!(event["terminal"], terminal, "lane {lane}");
+            counted += event["count"].as_u64().unwrap();
+        }
+        assert_eq!(counted, 3, "lane {lane}: every key counted once");
+
+        // Automation: a connection that never attached sends to the same terminal.
+        let (agent_writer, agent_outbound) = captured_writer();
+        let agent =
+            connection.mux.control_clients().register(ClientTransport::Unix, agent_writer.clone());
+        let agent_scheduler = Arc::new(ConnectionSurfaceScheduler::new(
+            connection.mux.surface_operation_admission.clone(),
+        ));
+        let line =
+            json!({"id": "agent", "cmd": "send", "surface": connection.surface, "text": "x"})
+                .to_string();
+        assert!(handle_connection_frame(
+            &connection.mux,
+            agent,
+            ClientTransport::Unix,
+            &line,
+            &agent_writer,
+            &agent_scheduler
+        ));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            match agent_outbound.try_pop() {
+                Some(reply) if reply.contains("\"agent\"") => break,
+                _ => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        assert!(
+            events.recv_timeout(activity::input_signal::WINDOW * 4).is_err(),
+            "lane {lane}: an unattached send counted as the person's typing"
+        );
+
+        // Nobody heard the next window: the signal disarms and later keys are not counted.
+        listening.store(false, Ordering::SeqCst);
+        connection.submit("unheard", b'u');
+        connection.settle(&["unheard"]);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while connection.mux.activity.input.is_armed() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !connection.mux.activity.input.is_armed(),
+            "lane {lane}: a window no app heard left the signal armed"
+        );
+        agent_scheduler.finish_and_wait();
+        disconnect_client(&connection.mux, agent, false);
+        connection.close();
+    }
+}
+
+/// One step of a sizing scenario for [`grid_trace`].
+#[derive(Clone, Copy, Debug)]
+enum SizingStep {
+    /// The typing view (100x30) types a key.
+    TypingKey,
+    /// The other view (60x20) types a key.
+    OtherKey,
+    /// The other view's connection closes (a phone that leaves starts the departed-grid hold).
+    OtherLeaves,
+    /// The other client, a relay, forwards activity of its phone sub-view `mobile:p1` (54x26).
+    RelayPhoneActivity,
+}
+
+/// The grid after each step, for a terminal with the typing view and one other view of `other` identity
+/// (`set-client-info` fields) under the size policy `policy`, on the lane or the old path.
+fn grid_trace(lane: bool, policy: &Value, other: &Value, steps: &[SizingStep]) -> Vec<(u16, u16)> {
+    let connection = TypingConnection::open_with(lane);
+    let mux = connection.mux.clone();
+    let surface = connection.surface;
+    let (other_writer, _other_outbound) = captured_writer();
+    let other_client = mux.control_clients().register(ClientTransport::Unix, other_writer.clone());
+    let mut info = other.clone();
+    info["cmd"] = json!("set-client-info");
+    handle_command(&mux, other_client, json_command(info), &other_writer).unwrap();
+    attach_test_view(&mux, other_client, surface, &other_writer);
+    mux.resize_surface_for_client(surface, other_client, 60, 20).unwrap();
+    handle_command(
+        &mux,
+        connection.client,
+        json_command(json!({"cmd": "set-size-policy", "surface": surface, "policy": policy})),
+        &connection.writer,
+    )
+    .unwrap();
+    let key = |client: u64, writer: &MessageWriter| {
+        let send = json!({"cmd": "send", "surface": surface, "bytes": "eA=="});
+        handle_command(&mux, client, json_command(send), writer).unwrap();
+    };
+    let grid = || mux.surface(surface).expect("the terminal").size();
+    let mut trace = Vec::new();
+    for step in steps {
+        match step {
+            SizingStep::TypingKey => key(connection.client, &connection.writer),
+            SizingStep::OtherKey => key(other_client, &other_writer),
+            SizingStep::OtherLeaves => {
+                disconnect_client(&mux, other_client, false);
+            }
+            SizingStep::RelayPhoneActivity => {
+                handle_command(
+                    &mux,
+                    other_client,
+                    json_command(json!({
+                        "cmd": "resize-attached-view", "surface": surface, "view": "mobile:p1",
+                        "identity": {"user_id": "u1", "device_kind": "iphone"}, "cols": 54, "rows": 26,
+                    })),
+                    &other_writer,
+                )
+                .unwrap();
+                handle_command(
+                    &mux,
+                    other_client,
+                    json_command(json!({"cmd": "note-size-activity", "surface": surface, "view": "mobile:p1"})),
+                    &other_writer,
+                )
+                .unwrap();
+            }
+        }
+        trace.push(grid());
+    }
+    connection.close();
+    trace
+}
+
+/// #34261 review: the key's sizing-note skip (stage S1.5) never changes a grid the old path would have set, for every
+/// policy, with a desktop or a phone as the other view, while a departed phone holds the grid, and with a relay's
+/// phone sub-view: the lane's grid after every step equals the old path's.
+#[test]
+fn the_sizing_note_skip_sets_the_grids_the_old_path_sets() {
+    let mac = json!({"kind": "frontend", "device_kind": "mac"});
+    let phone = json!({"kind": "ios", "device_kind": "iphone"});
+    let relay = json!({
+        "kind": "frontend", "device_kind": "mac", "user_id": "u1",
+        "capabilities": [SHARED_SIZING_CAPABILITY, HOST_GRID_VIEW_CAPABILITY],
+    });
+    use SizingStep::{OtherKey, OtherLeaves, RelayPhoneActivity, TypingKey};
+    let policies = [
+        json!({"mode": "latest"}),
+        json!({"mode": "smallest"}),
+        json!({"mode": "largest"}),
+        json!({"mode": "fixed", "fixed": {"cols": 90, "rows": 20}}),
+    ];
+    let mut cases: Vec<(String, Value, Value, Vec<SizingStep>)> = Vec::new();
+    for policy in &policies {
+        for (name, other) in [("mac", &mac), ("phone", &phone)] {
+            cases.push((
+                format!("{policy} with a {name}"),
+                policy.clone(),
+                other.clone(),
+                vec![TypingKey, OtherKey, TypingKey, OtherKey, OtherLeaves, TypingKey, TypingKey],
+            ));
+        }
+    }
+    cases.push((
+        "latest with a relay's phone sub-view".into(),
+        json!({"mode": "latest"}),
+        relay,
+        vec![TypingKey, RelayPhoneActivity, TypingKey, RelayPhoneActivity, TypingKey],
+    ));
+    for (name, policy, other, steps) in cases {
+        let old_path = grid_trace(false, &policy, &other, &steps);
+        let lane = grid_trace(true, &policy, &other, &steps);
+        assert_eq!(
+            lane, old_path,
+            "{name}: the lane's grids differ from the old path's after {steps:?}"
+        );
+    }
 }
 
 /// The skipped note must never keep the grid from a view: under the default policy (the newest view sets the grid),
@@ -464,7 +749,7 @@ fn after_another_views_click_a_key_takes_the_grid_back() {
         let surface = first.surface;
         mux.pin_latest_size_policy_for_test(surface);
         let (second_writer, _second_outbound) = captured_writer();
-        let second = mux.control_clients.register(ClientTransport::Unix, second_writer.clone());
+        let second = mux.control_clients().register(ClientTransport::Unix, second_writer.clone());
         attach_test_view(&mux, second, surface, &second_writer);
         mux.resize_surface_for_client(surface, first.client, 100, 30).unwrap();
         mux.resize_surface_for_client(surface, second, 60, 20).unwrap();

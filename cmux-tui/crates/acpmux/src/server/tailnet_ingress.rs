@@ -25,7 +25,10 @@ use crate::hub::Hub;
 use crate::pairing::{DeviceAuth, Role, TICKET_HEADER};
 
 const HANDSHAKE_BOUND: Duration = Duration::from_secs(10);
-const MAX_CONNECTIONS: usize = 64;
+/// The most connections being admitted at once (LocalAPI status, whois and certificate on a
+/// blocking thread); an admitted one gives its place back.
+/// Measured: one of tokio's 512 blocking threads each for up to HANDSHAKE_BOUND (10 s).
+const MAX_ADMITTING: usize = 64;
 
 /// Serves this node's TCP 443 until `stop` is true or its sender is dropped.
 /// Each accepted stream is owner-admitted before application bytes are read.
@@ -56,7 +59,7 @@ pub async fn serve(
         },
     };
     let mut listener = tokio::io::unix::AsyncFd::new(listener)?;
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let slots = Arc::new(Semaphore::new(MAX_ADMITTING));
     let mut connections = JoinSet::new();
     let (close, closing) = watch::channel(false);
     let result = loop {
@@ -106,7 +109,8 @@ pub async fn serve(
                         _ = stopped(&mut stop) => return,
                         result = tokio::time::timeout(HANDSHAKE_BOUND, prepare) => result,
                     };
-                    let Ok(Ok(Ok((tls, fqdn, _slot)))) = prepared else { return };
+                    let Ok(Ok(Ok((tls, fqdn, slot)))) = prepared else { return };
+                    drop(slot);
                     if stream.set_nonblocking(true).is_err() { return }
                     let Ok(stream) = tokio::net::UnixStream::from_std(stream) else { return };
                     let _ = connection(hub, stream, tls, &fqdn, stop, restart).await;
@@ -295,7 +299,10 @@ async fn device_connection<S>(
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let _open = hub.pairing.opened(&device.id);
-    let revoked = hub.pairing.revoked(&device.id);
+    // Served as this one reading says; a revocation, or a change of a phone's Full access that
+    // reading came from, ends the connection (`Pairing::ended`).
+    let served = super::pairing::origin_of(&hub.pairing, &device);
+    let revoked = hub.pairing.ended(&device.id, served.0 == super::Origin::LocalApp);
     let (mut sink, mut source) = ws.split();
     let (input, incoming) = mpsc::channel(256);
     let (output, mut outgoing) = mpsc::channel::<String>(4096);
@@ -334,9 +341,12 @@ async fn device_connection<S>(
         super::ws_shutdown::close(&mut sink, restarting).await;
         drop(input);
     };
-    tokio::join!(transport, super::serve_connection_device(hub, incoming, output, device));
+    tokio::join!(
+        transport,
+        super::pairing::serve_device_as(hub, incoming, output, device.id, served)
+    );
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "tailnet_ingress_tests.rs"]
 mod tests;

@@ -31,8 +31,14 @@ extension EnvironmentValues {
 /// The body's insertion and removal: revealed from the top edge down (a mask the height of the
 /// body's progress) while its opacity follows. The rows below move by the body's height on the same
 /// animation, so the mask's bottom edge and the next row travel together and never overlap.
+///
+/// `body` is `nonisolated`: `Transition` is a `@preconcurrency @MainActor` protocol, so under Swift 6
+/// a main-actor `body` gets a runtime isolation check, and SwiftUI's async renderer
+/// (`com.apple.SwiftUI.AsyncRenderer`, `ViewListTransition.updateValue`) calls it off the main
+/// thread: the app trapped in `_swift_task_checkIsolatedSwift` (EXC_BREAKPOINT) while a
+/// disclosure animated. The body only reads `phase` and applies nonisolated modifiers.
 struct DisclosureReveal: Transition {
-    func body(content: Content, phase: TransitionPhase) -> some View {
+    nonisolated func body(content: Content, phase: TransitionPhase) -> some View {
         content
             .opacity(phase.isIdentity ? 1 : 0)
             .mask(alignment: .top) {
@@ -68,7 +74,7 @@ extension AnyTransition {
         return
     }
     guard let key, let disclosures else {
-        withAnimation(.cmuxMobileSmooth, completionCriteria: .logicallyComplete, change) { hold.end() }
+        withAnimation(.cmuxMobileSmooth.unlessReduceMotion, completionCriteria: .logicallyComplete, change) { hold.end() }
         return
     }
     disclosures.settle(key, true)
@@ -76,7 +82,7 @@ extension AnyTransition {
     // After the swapped row drew its current state: a view inserted and changed in one update
     // has no "before" to animate from.
     Task { @MainActor in
-        withAnimation(.cmuxMobileSmooth, completionCriteria: .logicallyComplete, change) {
+        withAnimation(.cmuxMobileSmooth.unlessReduceMotion, completionCriteria: .logicallyComplete, change) {
             disclosures.settle(key, false)
             hold.end()
         }

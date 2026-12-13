@@ -83,9 +83,33 @@ import Testing
 /// A fake Chief owner for Home: `conversation-list`, `home-inbox` and the
 /// person's list state, which comes back as `conversation-inbox-changed`.
 final class FakeHomeOwner: @unchecked Sendable {
+    /// How the phone's host answers a windowed `home-inbox` (`limit`/`offset`, `ids`).
+    enum Windows {
+        /// An owner reached with no host in between: it ignores the params (the whole list).
+        case ignores
+        /// cmux-mobile-host with windows (`InboxWindow`).
+        case honors
+        /// An older cmux-mobile-host: the params are not accepted from a phone.
+        case refuses
+    }
+
     private let lock = NSLock()
     private var rows: [[String: Any]] = MacHomeListTests.reply["rows"] as! [[String: Any]]
     private(set) var commands: [[String: Any]] = []
+    let windows: Windows
+
+    init(windows: Windows = .ignores, rows: [[String: Any]]? = nil) {
+        self.windows = windows
+        if let rows { self.rows = rows }
+    }
+
+    /// The owner drops a conversation (a Chief deleted on the Mac).
+    func remove(_ conversation: String) {
+        lock.withLock { rows.removeAll { $0["id"] as? String == conversation } }
+    }
+
+    /// The owner's order now.
+    var order: [String] { lock.withLock { rows.compactMap { $0["id"] as? String } } }
 
     func line(_ object: [String: Any]) -> Data {
         var data = try! JSONSerialization.data(withJSONObject: object)
@@ -127,7 +151,30 @@ final class FakeHomeOwner: @unchecked Sendable {
             case "conversation-snapshot":
                 return [ok(["conversation": ["id": object["conversation"]!, "participants": []], "messages": []])]
             case "home-inbox":
-                return [ok(["me": "user_local", "cloud": "not_asked", "rows": rows])]
+                let windowed = object["limit"] != nil || object["ids"] != nil
+                switch windows {
+                case .refuses where windowed:
+                    return [line(["id": id, "ok": false,
+                                  "error": ["code": "forbidden", "message": "home-inbox: limit is not accepted from a phone"]])]
+                case .honors where windowed:
+                    if let ids = object["ids"] as? [String] {
+                        let found = rows.enumerated().compactMap { index, row -> [String: Any]? in
+                            guard let rowID = row["id"] as? String, ids.contains(rowID) else { return nil }
+                            var indexed = row
+                            indexed["index"] = index
+                            return indexed
+                        }
+                        let digest = MacHomeRows.orderDigest(rows.compactMap(MacHomeRow.init(wire:)))
+                        return [ok(["me": "user_local", "cloud": "not_asked", "rows": found, "total": rows.count,
+                                    "order": digest])]
+                    }
+                    let offset = object["offset"] as? Int ?? 0
+                    let limit = object["limit"] as? Int ?? rows.count
+                    return [ok(["me": "user_local", "cloud": "not_asked", "rows": Array(rows.dropFirst(offset).prefix(limit)),
+                                "offset": offset, "total": rows.count])]
+                default:
+                    return [ok(["me": "user_local", "cloud": "not_asked", "rows": rows])]
+                }
             case "conversation-inbox-op":
                 let conversation = object["conversation"] as! String
                 let op = object["op"] as! [String: Any]
@@ -317,6 +364,24 @@ final class FakeHomeOwner: @unchecked Sendable {
         await feed.connect(link: PushLink { request in owner.respond(request) }, macID: "mac-1")
         #expect(feed.sessionEpoch == epoch + 1)
         #expect(try await feed.session(for: route) !== first)
+    }
+
+    /// A row that names its agent opens without the owner's whole list: the list's channel read
+    /// it once, and the conversation's own channel asks for nothing before the conversation.
+    @Test func aRowThatNamesItsAgentOpensWithoutTheList() async throws {
+        let owner = FakeHomeOwner()
+        let link = PushLink { request in owner.respond(request) }
+        let feed = MacHomeFeed()
+        await feed.connect(link: link, macID: "mac-1")
+        #expect(await until { feed.rows?.count == 4 })
+        let lists = owner.sent("conversation-list").count
+        let named = try await feed.session(for: MacConversationRoute(conversationID: "conv_ops", chief: "agent_codex", title: "Ops"))
+        #expect(named.identity.chiefID == "agent_codex")
+        #expect(owner.sent("conversation-list").count == lists)
+        // A row without one still learns it from the list.
+        let bare = try await feed.session(for: MacConversationRoute(conversationID: "conv_old", chief: nil, title: "Old"))
+        #expect(bare.identity.chiefID == "agent_codex")
+        #expect(owner.sent("conversation-list").count == lists + 1)
     }
 
     /// Another Mac chosen: its own list, never the last Mac's rows.

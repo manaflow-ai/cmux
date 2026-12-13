@@ -12,6 +12,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 # git_q, and no background git maintenance in the scratch repositories.
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
 source "$ROOT/scripts/cmux-next/tests/lib/git-fixture.sh"
 fail() { printf '%s\n' "$@" >&2; exit 1; }
 sha() { if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | awk '{print $1}'; }
@@ -33,7 +34,7 @@ src="$TMP/src"
 git_q init "$src"
 mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/publish-cmux-tui-tree.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$ROOT/scripts/ci/publish-cmux-tui-tree.py" "$src/scripts/ci/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
 echo one > "$src/cmux-tui/a"
@@ -166,7 +167,7 @@ for key in "$v2" "$legacy"; do
   [[ ! -e "$cdn/tree/$key/completion-windows.json" ]] || fail "$key: completion-windows.json without a Windows build"
   for n in "${windows_names[@]}"; do [[ ! -e "$cdn/tree/$key/$n" ]] || fail "$key: $n without a Windows build"; done
 done
-grep -q "published without the Windows daemon" <<<"$out" || fail "no warning for a tree without Windows:" "$out"
+grep -q "published without the Windows daemon" < <(printf '%s\n' "$out") || fail "no warning for a tree without Windows:" "$out"
 
 # Two passes (cmux-tui-artifacts.yml builds Windows in its own call): the
 # first (publish-tree) runs before cmux-tui-windows/<sha>/ exists and
@@ -186,8 +187,8 @@ for key in "$v2" "$legacy"; do
   [[ ! -e "$cdn/tree/$key/completion-windows.json" ]] || fail "$key: completion-windows.json before the Windows pass"
   cp "$cdn/tree/$key/completion.json" "$TMP/completion-$key.json"
 done
-grep -q "::notice title=Windows publishes later::" <<<"$out" || fail "the first pass did not say Windows publishes later:" "$out"
-! grep -q "::warning title=tree without Windows::" <<<"$out" || fail "the first pass warned about a Windows build still running:" "$out"
+grep -q "::notice title=Windows publishes later::" < <(printf '%s\n' "$out") || fail "the first pass did not say Windows publishes later:" "$out"
+! grep -q "::warning title=tree without Windows::" < <(printf '%s\n' "$out") || fail "the first pass warned about a Windows build still running:" "$out"
 # publish-windows has written this commit's Windows prefix by now.
 for n in "${windows_names[@]}"; do echo "run build $n" > "$src/assets/run/$n"; done
 mkdir -p "$cdn/windows/$run_sha"

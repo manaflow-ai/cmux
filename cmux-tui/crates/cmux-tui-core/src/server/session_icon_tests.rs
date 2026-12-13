@@ -4,6 +4,7 @@
 //! machine, and `put-session`, which the app sends on every sync, keeps it.
 
 use super::super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const REMOTE: &str = "remote-1";
 

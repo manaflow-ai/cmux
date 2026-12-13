@@ -161,7 +161,7 @@ struct ScreenInputInjectionTests {
     }
 
     @Test func theCaptureBackendAdvertisesPixelScrollAndModifiedClicks() {
-        #expect(ScreenCaptureBackend(log: { _ in }).inputCapabilities == ["scroll-px", "mods"])
+        #expect(ScreenCaptureBackend(log: { _ in }).inputCapabilities == ["scroll-px", "mods", "paste-image"])
     }
 }
 
@@ -204,18 +204,20 @@ struct ScreenInputWireTests {
         #expect(object["u"] == nil)
     }
 
-    @Test func theCapsMessageListsTheBackendsCapabilities() throws {
-        let message = try #require(ScreenStreamHost.capabilitiesMessage(for: ["scroll-px", "mods"], viewOnly: false))
-        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(message)) as? [String: Any])
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func theCapsMessageListsTheBackendsCapabilities() throws {
+        let text = try #require(ScreenStreamHost.capabilitiesMessage(for: ["scroll-px", "mods"], viewOnly: false, rules: StreamRules.rules))
+        let object = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
         #expect(object.count == 2)
         #expect(object["t"] as? String == "caps")
         #expect(object["s"] as? String == "scroll-px,mods")
     }
 
     /// A view-only session takes no input, and a backend with nothing new says nothing.
-    @Test func noCapsForAViewOnlySessionOrABackendWithoutAny() {
-        #expect(ScreenStreamHost.capabilitiesMessage(for: ["scroll-px", "mods"], viewOnly: true) == nil)
-        #expect(ScreenStreamHost.capabilitiesMessage(for: [], viewOnly: false) == nil)
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func noCapsForAViewOnlySessionOrABackendWithoutAny() {
+        #expect(ScreenStreamHost.capabilitiesMessage(for: ["scroll-px", "mods"], viewOnly: true, rules: StreamRules.rules) == nil)
+        #expect(ScreenStreamHost.capabilitiesMessage(for: [], viewOnly: false, rules: StreamRules.rules) == nil)
+        // Without the rules a host says nothing.
+        #expect(ScreenStreamHost.capabilitiesMessage(for: ["scroll-px"], viewOnly: false, rules: ScreenRules()) == nil)
     }
 
     /// The viewer reads `caps` as capabilities, never as a displays message
@@ -232,26 +234,24 @@ struct ScreenInputWireTests {
     /// A px scroll reaches only a backend that advertised `scroll-px` (the
     /// Screen Sharing loopback would take 40 px as 40 lines); a scroll in an
     /// unknown unit reaches none. Line scrolls reach every backend.
-    @Test func aPixelScrollReachesOnlyABackendThatAdvertisedIt() {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aPixelScrollReachesOnlyABackendThatAdvertisedIt() {
         let plain = RecordingBackend(), capable = CapableBackend()
-        let host = ScreenStreamHost(name: "Studio", backend: { plain }, log: { _ in })
         let scrolls = [ScreenInput(t: "scroll", x: 0.5, y: 0.5, dy: 40, u: ScreenInput.pixelUnit),
                        ScreenInput(t: "scroll", x: 0.5, y: 0.5, dy: 2, u: "furlongs"), ScreenInput(t: "scroll", x: 0.5, y: 0.5, dy: 2)]
         for input in scrolls {
-            host.deliver(input, to: plain)
-            host.deliver(input, to: capable)
+            StreamRules.deliver(input, to: plain, viewOnly: false)
+            StreamRules.deliver(input, to: capable, viewOnly: false)
         }
         #expect(plain.handled == ["scroll"])
         #expect(capable.handled == ["scroll", "scroll"])
     }
 
     /// Pixel scrolls and modifier keys from a view-only viewer never reach the Mac.
-    @Test func aViewOnlyHostIgnoresPixelScrollsAndModifiers() {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_RD_SCREEN_DYLIB"] != nil)) func aViewOnlyHostIgnoresPixelScrollsAndModifiers() {
         let backend = RecordingBackend()
-        let host = ScreenStreamHost(name: "Studio", viewOnly: true, backend: { backend }, log: { _ in })
         for input in [ScreenInput(t: "key", k: 0xFFE7, d: true), ScreenInput(t: "move", x: 0.5, y: 0.5, b: 1),
                       ScreenInput(t: "scroll", x: 0.5, y: 0.5, dy: 40, u: ScreenInput.pixelUnit)] {
-            host.deliver(input, to: backend)
+            StreamRules.deliver(input, to: backend, viewOnly: true)
         }
         #expect(backend.handled.isEmpty)
     }

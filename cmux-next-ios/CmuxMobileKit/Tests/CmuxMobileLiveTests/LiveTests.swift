@@ -32,6 +32,31 @@ import Testing
         #expect(machine.handle(.target(mac)) == [.dial(generation: 2, macID: "m1", transport: .webRTC)])
     }
 
+    /// Leo: "it just says like, you know, cosmic gray is offline or something. But like
+    /// clearly it wasn't". A surface opening on a Mac presence calls offline dials anyway.
+    @Test func openingASurfaceDialsAMacPresenceCallsOffline() {
+        var machine = LinkMachine(transport: .webRTC)
+        var offline = mac
+        offline.isOnline = false
+        #expect(machine.handle(.target(offline)) == [])
+        #expect(machine.phase == .macOffline)
+        #expect(machine.handle(.open) == [.dial(generation: 2, macID: "m1", transport: .webRTC)])
+        #expect(machine.phase == .connecting(.webRTC, attempt: 1))
+        // A repeated presence "offline" does not cancel the dial the surface asked for.
+        #expect(machine.handle(.target(offline)) == [])
+        #expect(machine.phase == .connecting(.webRTC, attempt: 1))
+        // The dial really failed while presence says offline: offline, no retry loop.
+        #expect(machine.handle(.dialFailed(generation: 2, reason: "offline")) == [])
+        #expect(machine.phase == .macOffline)
+    }
+
+    @Test func openingASurfaceOnALiveLinkDoesNothing() {
+        var machine = LinkMachine(transport: .webRTC)
+        _ = machine.handle(.target(mac))
+        #expect(machine.handle(.open) == [])
+        #expect(machine.phase == .connecting(.webRTC, attempt: 1))
+    }
+
     @Test func failuresBackOffAndRetry() {
         var machine = LinkMachine(transport: .webRTC)
         _ = machine.handle(.target(mac))
@@ -95,8 +120,8 @@ import Testing
         _ = machine.handle(.target(mac))
         _ = machine.handle(.dialSucceeded(generation: 1, path: .turn))
         #expect(machine.handle(.foreground) == [.probe(generation: 1)])
-        // A dead link redials at once.
-        #expect(machine.handle(.probeFailed(generation: 1, reason: "closed")) == [.close, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
+        // A silent link redials at once, and is kept beside the redial.
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "closed")) == [.keepStandby, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
         _ = machine.handle(.dialFailed(generation: 2, reason: "x"))
         _ = machine.handle(.dialFailed(generation: 3, reason: "x"))
         // Foreground while waiting dials now instead of waiting out the timer.
@@ -130,10 +155,80 @@ import Testing
         _ = machine.handle(.target(mac))
         _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
         #expect(machine.handle(.macSignaled) == [.quickProbe(generation: 1)])
-        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.close, .dial(generation: 2, macID: "m1", transport: .webRTC)])
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.keepStandby, .dial(generation: 2, macID: "m1", transport: .webRTC)])
         // A dial in flight when the host's socket connects again is restarted
         // (its offer may have gone to the old socket): D2b.
         #expect(machine.handle(.macSignaled) == [.dial(generation: 3, macID: "m1", transport: .webRTC)])
+    }
+
+    /// The network came back while a retry dial was in flight on the dead
+    /// path (iOS reliability matrix, network_back_during_inflight_dial): the
+    /// dial starts again on the new path at once, instead of waiting out its
+    /// 25 s timeout and then a backoff step. A waiting machine dials now; a
+    /// live link is left to roam.
+    @Test func networkChangeRestartsADialInFlightAndEndsTheBackoff() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        #expect(machine.handle(.networkChanged) == [], "a live link roams in place")
+        #expect(machine.handle(.linkDropped(generation: 1, reason: "network lost")) == [.close, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
+        // The redial is on the dead path; the network comes back.
+        #expect(machine.handle(.networkChanged) == [.dial(generation: 3, macID: "m1", transport: .wireGuard)])
+        #expect(machine.phase == .connecting(.wireGuard, attempt: 1))
+        // The old dial's late failure is ignored.
+        #expect(machine.handle(.dialFailed(generation: 2, reason: "timeout")) == [])
+        _ = machine.handle(.dialFailed(generation: 3, reason: "x"))
+        _ = machine.handle(.dialFailed(generation: 4, reason: "x"))
+        guard case .waiting(_, let attempt, _, _) = machine.phase else { Issue.record("expected waiting"); return }
+        #expect(machine.handle(.networkChanged) == [.dial(generation: 6, macID: "m1", transport: .wireGuard)])
+        #expect(machine.phase == .connecting(.wireGuard, attempt: attempt + 1))
+    }
+
+    /// An unanswered probe keeps the link beside the redial (make before
+    /// break): a blackout that ends first resumes on the old link, with no
+    /// channel closed or re-attached; a redial that lands first closes it.
+    @Test func probeFailureKeepsTheLinkBesideTheRedial() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.keepStandby, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
+        #expect(machine.standby == 1)
+        #expect(machine.phase == .connecting(.wireGuard, attempt: 1))
+        // The redial on the dark path fails; the silent retry goes out.
+        #expect(machine.handle(.dialFailed(generation: 2, reason: "timeout")) == [.dial(generation: 3, macID: "m1", transport: .wireGuard)])
+        // The old link answers first: it is the link again, the redial is dropped.
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .direct, rttMillis: 40)) == [.promoteStandby(generation: 4)])
+        #expect(machine.phase == .connected(.wireGuard, .direct, rttMillis: 40))
+        #expect(machine.standby == nil)
+        #expect(machine.handle(.dialSucceeded(generation: 3, path: .direct)) == [], "the dropped redial's late success is ignored")
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .direct, rttMillis: 40)) == [])
+        // Silent again; this time the redial lands first and the old link closes.
+        #expect(machine.handle(.probeFailed(generation: 4, reason: "timeout")) == [.keepStandby, .dial(generation: 5, macID: "m1", transport: .wireGuard)])
+        #expect(machine.handle(.dialSucceeded(generation: 5, path: .turn)) == [.closeStandby])
+        #expect(machine.standby == nil)
+        #expect(machine.handle(.standbyAlive(generation: 4, path: .direct, rttMillis: 40)) == [])
+        // A standby that closes or stays silent is dropped; the redial goes on.
+        _ = machine.handle(.probeFailed(generation: 5, reason: "timeout"))
+        #expect(machine.handle(.standbyLost(generation: 5)) == [.closeStandby])
+        #expect(machine.phase == .connecting(.wireGuard, attempt: 1))
+        // A link that closed itself is not kept; neither is one in the background.
+        _ = machine.handle(.dialSucceeded(generation: 6, path: .direct))
+        #expect(machine.handle(.linkDropped(generation: 6, reason: "closed")) == [.close, .dial(generation: 7, macID: "m1", transport: .wireGuard)])
+        _ = machine.handle(.dialSucceeded(generation: 7, path: .direct))
+        _ = machine.handle(.background)
+        #expect(machine.handle(.probeFailed(generation: 7, reason: "timeout")) == [.close, .dial(generation: 8, macID: "m1", transport: .wireGuard)])
+        #expect(machine.standby == nil)
+    }
+
+    /// A retarget or a reset while a standby is kept drops it with the link.
+    @Test func aRetargetDropsTheStandby() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        _ = machine.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(machine.handle(.target(nil)) == [.close])
+        #expect(machine.standby == nil)
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .direct, rttMillis: 1)) == [])
     }
 
     /// The link really died while presence says the Mac is offline: no dial
@@ -145,9 +240,96 @@ import Testing
         var offline = mac
         offline.isOnline = false
         _ = machine.handle(.target(offline))
-        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.close])
+        #expect(machine.handle(.linkDropped(generation: 1, reason: "closed")) == [.close])
         #expect(machine.phase == .macOffline)
         #expect(machine.handle(.target(mac)) == [.dial(generation: 3, macID: "m1", transport: .webRTC)])
+    }
+
+    /// 2026-12-10 07:43:54Z: the Mac's signaling socket reset for 1.0 s, presence said
+    /// offline, the 1.5 s probe missed on a relay at 1.5 to 3.8 s RTT, and the phone closed a
+    /// link the Mac was still serving. A probe that goes unanswered while presence says offline
+    /// keeps the link: nothing closes, nothing is dialed, and when the link answers it is the
+    /// link again.
+    @Test func anUnansweredProbeUnderOfflinePresenceKeepsTheLink() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .turnTLS))
+        var offline = mac
+        offline.isOnline = false
+        #expect(machine.handle(.target(offline)) == [.quickProbe(generation: 1)])
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.keepStandby])
+        #expect(machine.phase == .macOffline)
+        #expect(machine.standby == 1)
+        // Presence repeats itself: the kept link stays.
+        #expect(machine.handle(.target(offline)) == [])
+        #expect(machine.standby == 1)
+        // The link answers (a slow path, not a dead one): connected again, nothing re-attached.
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .turnTLS, rttMillis: 2100)) == [.promoteStandby(generation: 3)])
+        #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: 2100))
+        #expect(machine.standby == nil)
+    }
+
+    /// The same, and the Mac's signaling socket is back before the kept link answers: the dial
+    /// runs beside the kept link, and whichever is up first is the link.
+    @Test func aMacBackInPresenceDialsBesideTheKeptLink() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .turnTLS))
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        _ = machine.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(machine.handle(.target(mac)) == [.dial(generation: 3, macID: "m1", transport: .wireGuard)])
+        #expect(machine.standby == 1)
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .turnTLS, rttMillis: 900)) == [.promoteStandby(generation: 4)])
+        #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: 900))
+    }
+
+    /// A kept link that is really dead ends without a redial loop, and one whose Mac leaves the
+    /// list closes: nothing is left open behind `.macOffline`.
+    @Test func aKeptLinkUnderOfflinePresenceStillCloses() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        _ = machine.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(machine.handle(.standbyLost(generation: 1)) == [.closeStandby])
+        #expect(machine.phase == .macOffline)
+        #expect(machine.standby == nil)
+
+        var other = LinkMachine(transport: .wireGuard)
+        _ = other.handle(.target(mac))
+        _ = other.handle(.dialSucceeded(generation: 1, path: .direct))
+        _ = other.handle(.target(offline))
+        _ = other.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(other.handle(.target(nil)) == [.closeStandby])
+        #expect(other.phase == .idle)
+        #expect(other.standby == nil)
+    }
+
+    /// The probe after a presence change waits three round trips of a slow link, never less
+    /// than 1.5 s and never more than 6 s.
+    @Test func thePresenceProbeWaitsLongerOnASlowLink() {
+        #expect(LinkController.presenceProbeDeadline(rttMillis: nil) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 33) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 349) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 1531) == .milliseconds(4593))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 3804) == .seconds(6))
+    }
+
+    /// In the background the old rule stands (iOS may suspend the process under a kept link).
+    @Test func inTheBackgroundAnUnansweredProbeUnderOfflinePresenceCloses() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        _ = machine.handle(.background)
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.close])
+        #expect(machine.phase == .macOffline)
     }
 
     /// A Mac that comes back online while the phone waits out a backoff is
@@ -176,6 +358,54 @@ import Testing
         // The abandoned dial's late failure changes nothing.
         #expect(machine.handle(.dialFailed(generation: 2, reason: "answer timeout")) == [])
         guard case .connecting = machine.phase else { Issue.record("expected connecting"); return }
+    }
+
+    /// A revoked session (the service refused a token minted fresh for the
+    /// dial) stops every redial: no retry, foreground, signal or network
+    /// event dials again, and the status says "Signed out", never
+    /// "Reconnecting…". Sign-out ends the controller; nothing else leaves it.
+    @Test func aRevokedSessionStopsRedialingAndSaysSignedOut() {
+        var machine = LinkMachine(transport: .webRTC)
+        _ = machine.handle(.target(mac))
+        // The dial that was refused is still connecting: it is closed.
+        #expect(machine.handle(.signedOut(generation: 1)) == [.close])
+        #expect(machine.phase == .signedOut)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Signed out")
+        for event: LinkMachine.Event in [.retryDue(generation: 2), .foreground, .resume, .macSignaled,
+                                         .networkChanged, .target(mac), .transport(.wireGuard),
+                                         .dialFailed(generation: 2, reason: "x")] {
+            #expect(machine.handle(event) == [], "\(event) dialed a signed-out session")
+        }
+        #expect(machine.phase == .signedOut)
+        // An idle link closed (`applyLinks` untargets it) and opened again:
+        // still signed out, and nothing dials.
+        #expect(machine.handle(.target(nil)) == [])
+        #expect(machine.phase == .signedOut)
+        #expect(machine.handle(.target(mac)) == [])
+        #expect(machine.handle(.retryDue(generation: machine.generation)) == [])
+        #expect(machine.phase == .signedOut)
+        #expect(machine.target == mac)
+        // A late result for an older dial changes nothing.
+        var other = LinkMachine(transport: .webRTC)
+        _ = other.handle(.target(mac))
+        _ = other.handle(.transport(.wireGuard))
+        #expect(other.handle(.signedOut(generation: 1)) == [])
+        guard case .connecting = other.phase else { Issue.record("a stale revoke ended a live dial"); return }
+    }
+
+    @Test func onlyARefusedFreshTokenIsARevokedSession() {
+        let refused = LiveAPI.Failure(status: 401, code: "unauthorized", message: "refresh token revoked")
+        #expect(LinkController.sessionRevoked(refused, afterRefresh: true))
+        // The first 401 may be an expired token: it refreshes and redials.
+        #expect(!LinkController.sessionRevoked(refused, afterRefresh: false))
+        #expect(!LinkController.sessionRevoked(LiveAPI.Failure(status: 503, code: "x", message: ""), afterRefresh: true))
+        #expect(!LinkController.sessionRevoked(LinkError(code: "timeout", message: ""), afterRefresh: true))
+        // The dial's own refusal: the Rust link's signaling upgrade got a 401.
+        let upgrade = LinkError(code: LinkError.unauthorized, message: "signaling connect failed: 401 Unauthorized")
+        #expect(LinkController.sessionRevoked(upgrade, afterRefresh: true))
+        #expect(!LinkController.sessionRevoked(upgrade, afterRefresh: false))
+        #expect(LinkController.authRefused(upgrade))
+        #expect(!LinkController.authRefused(LinkError(code: "signaling", message: "HTTP error: 502 Bad Gateway")))
     }
 
     /// termfix-r13 D4 (T-LIFE-13: offline label ≤ 5 s): terminals say the Mac
@@ -269,9 +499,8 @@ struct MockDialer: MacLinkDialer {
         let url = URL(string: "https://x")!
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while roams.values.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitUntil("the roam") { !roams.values.isEmpty }
+        try await Task.sleep(for: .milliseconds(300)) // test: a window for a second roam or a redial, which must not come; load only shortens it
         #expect(roams.values.count == 1)
         #expect(dials.values.count == 1)
         #expect(controller.phase.isConnected)
@@ -286,7 +515,7 @@ struct MockDialer: MacLinkDialer {
             Issue.record("expected waiting, got \(controller.phase)")
             return
         }
-        #expect(reason == "the Mac didn't answer in time")
+        #expect(reason == LinkError.timeoutReason)
     }
 }
 
@@ -488,7 +717,7 @@ struct MockDialer: MacLinkDialer {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var titles: [String] = []
         sync.onTree = { titles.append($0.workspaces.first?.title ?? "") }
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac")
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", owner: MockMacLink())
         for _ in 0..<500 where titles.last != "second" { await Task.yield() }
         #expect(titles.first == "first")
         #expect(titles.last == "second")
@@ -520,7 +749,7 @@ struct MockDialer: MacLinkDialer {
         let seen = Date(timeIntervalSince1970: 1_700_000_000)
         let cached = [Workspace(id: "k2", macID: "mac", title: "two", directory: "~", tabs: [], lastActivityAt: seen, hasActivityTime: true)]
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", cached: cached)
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", cached: cached, owner: MockMacLink())
         let tree = try #require(sync.tree)
         let two = try #require(tree.workspaces.first { $0.id == "k2" })
         #expect(two.hasActivityTime)
@@ -537,7 +766,8 @@ private func setupDaemon(_ log: CommandLog? = nil) -> MockMacLink {
         data.split(separator: 0x0A).map { request -> Data in
             let object = try! JSONSerialization.jsonObject(with: Data(request)) as! [String: Any]
             let id = object["id"] as! String
-            let cmd = (object["cmd"] as? String ?? "")
+            // A resource request (`sidebar.get`) names its operation, not a command.
+            let cmd = (object["cmd"] as? String ?? object["operation"] as? String ?? "")
             log?.append("\(service):\(cmd)", nil)
             let line: String
             switch cmd {
@@ -561,7 +791,7 @@ private struct LinkOf: MacLinkDialer {
 @MainActor
 @Suite struct PreparedLinkTests {
     /// The setup batch goes out in the dial step; binding it later publishes the
-    /// list without sending anything more.
+    /// list without sending anything more when the phone has this Mac's rows to draw from.
     @Test func preparedDaemonBindsWithoutAnotherRequest() async throws {
         let log = CommandLog()
         let link = setupDaemon(log)
@@ -571,11 +801,29 @@ private struct LinkOf: MacLinkDialer {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var trees: [DaemonTree] = []
         sync.onTree = { trees.append($0) }
-        await sync.bind(prepared, macID: "mac")
+        let cached = [Workspace(id: "k1", macID: "mac", title: "one", directory: "~", tabs: [],
+                                lastActivityAt: Date(timeIntervalSince1970: 1_700_000_000))]
+        await sync.bind(prepared, macID: "mac", cached: cached, owner: MockMacLink())
         #expect(trees.count == 1)
         #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
         #expect(sync.daemon != nil)
         #expect(log.count == 5)
+    }
+
+    /// A Mac seen for the first time (no cache, no list before) has nothing to draw its order from:
+    /// its first list waits for one more read, the Mac's sidebar document (#74233), and nothing else.
+    @Test func aFirstEverBindReadsOnlyTheSidebarDocumentMore() async throws {
+        let log = CommandLog()
+        let link = setupDaemon(log)
+        let prepared = await WorkspaceSync.prepare(try await link.openChannel(service: "daemon", args: [:]), deviceID: "d", deviceName: "iPhone")
+        _ = await prepared.replies.value
+        #expect(log.count == 5)
+        #expect(!log.contains("daemon:sidebar.get"))
+        let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
+        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
+        #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
+        #expect(log.count == 6)
+        #expect(log.contains("daemon:sidebar.get"))
     }
 
     /// `prepare` runs once per dial, before the link is handed over, and its
@@ -660,7 +908,7 @@ private struct LinkOf: MacLinkDialer {
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         sync.onTree = { store.replaceWorkspaces(macID: "m", with: $0.workspaces) }
-        await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let defaults = try #require(UserDefaults(suiteName: "cmuxMobile.tests.live.\(UUID().uuidString)"))
         let creator = WorkspaceCreator(store: store, backend: LiveWorkspaceCreationBackend(sync: sync, link: controller), defaults: defaults)
         return (store, creator, sync)
@@ -694,8 +942,9 @@ private struct LinkOf: MacLinkDialer {
         #expect(store.openingTab(for: real)?.id == "s11")
     }
 
-    /// A web link tapped in a terminal opens a cmux browser tab at that page beside it, in
-    /// the same workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. Only web links.
+    /// A link tapped in a terminal opens a cmux browser tab at that page beside it, in the same
+    /// workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. T45: any scheme goes to
+    /// the Mac, a file link too; the Mac decides.
     @Test func aTappedLinkOpensABrowserTabBesideTheTerminal() async throws {
         let log = CommandLog()
         let (store, creator, _) = try await connected(false, log)
@@ -708,10 +957,13 @@ private struct LinkOf: MacLinkDialer {
         #expect(log.names["new-browser-tab"] == "https://cmux.com/docs")
         #expect(opened.id == "s11")
         #expect(opened.kind == .browser)
-        let file = try #require(URL(string: "file:///etc/passwd"))
-        await #expect(throws: WorkspaceCreationError.self) {
-            _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
-        }
+        let file = try #require(URL(string: "file:///etc/hosts"))
+        _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "file:///etc/hosts")
+        // A page's new tab (View Page Source) goes to the Mac too.
+        let source = try #require(URL(string: "view-source:https://cmux.com/docs"))
+        _ = try await creator.backend.openBrowserTab(source, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "view-source:https://cmux.com/docs")
     }
 
     @Test func refusalRemovesThePlaceholder() async throws {
@@ -762,7 +1014,7 @@ final class Counter: @unchecked Sendable {
         guard case .userMessage(let text, "p", "t", _, _)? = records.map(user).first else { Issue.record("no user message"); return }
         #expect(text == "go")
         let result = json(#"{"seq":9,"dir":"mux","kind":"turn_result","msg":{"status":"failed","turnId":"t","errorText":"boom"}}"#)
-        guard case .turnResult("t", .failed, "boom", _)? = records.map(result).first else { Issue.record("no result"); return }
+        guard case .turnResult("t", .failed, "boom", _, _)? = records.map(result).first else { Issue.record("no result"); return }
         let decision = json(#"{"seq":10,"dir":"mux","kind":"permission_decision","msg":{"permissionId":"perm","outcome":{"outcome":"cancelled"}}}"#)
         #expect(records.map(decision) == [.permissionDecision(permissionId: "perm", optionId: nil)])
     }
@@ -1090,6 +1342,54 @@ final class Seen: @unchecked Sendable {
         #expect(LinkMachine.target(in: [stale, e2e], remembered: nil, current: nil)?.id == "stale")
         #expect(LinkMachine.target(in: [], remembered: nil, current: nil) == nil)
     }
+
+    /// Presence calls the focused Mac offline for a moment (its signaling socket reconnecting)
+    /// while this phone's link to it is up: the focus stays, though another Mac is online. Without
+    /// a link it moves, as before.
+    @Test func aLinkedMacKeepsTheFocusThroughAPresenceBlip() {
+        var other = stale
+        other.isOnline = true
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "e2e")
+        #expect(LinkMachine.target(in: [other, e2e], remembered: nil, current: "e2e", linked: ["e2e"])?.id == "e2e")
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e")?.id == "stale")
+        // A link to another Mac does not take the focus from the picked one that is online.
+        var picked = e2e
+        picked.isOnline = true
+        #expect(LinkMachine.target(in: [stale, picked], remembered: "e2e", current: "e2e", linked: ["stale"])?.id == "e2e")
+    }
+
+    /// The Mac that kept the focus through "offline" then loses its link (it really quit): the
+    /// focus is chosen again and goes to the online Mac. While the link is up, or the Mac is
+    /// online, nothing is chosen again.
+    @Test func theFocusMovesOnceTheKeptMacsLinkIsGone() {
+        var other = stale
+        other.isOnline = true
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: true, standby: false))
+        // Kept as standby and probed: not given up yet, the focus waits.
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false, standby: true))
+        #expect(LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false, standby: false))
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: [])?.id == "stale")
+        var online = e2e
+        online.isOnline = true
+        #expect(!LinkMachine.focusFollowsPresenceAgain(online, linkConnected: false, standby: false))
+        #expect(!LinkMachine.focusFollowsPresenceAgain(nil, linkConnected: false, standby: false))
+    }
+
+    /// A Mac that said why it went (it quit, it sleeps) loses the focus at once, though its link
+    /// has not closed yet (two Macs on the rig, 2026-12-11: Chief reached the other Mac 30 s
+    /// after the focused one quit, when its link's keepalive timed out).
+    @Test func aLinkedMacThatSaidItQuitLosesTheFocusAtOnce() {
+        var other = stale
+        other.isOnline = true
+        var quit = e2e
+        quit.offlineReason = .quit
+        #expect(LinkMachine.target(in: [other, quit], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "stale")
+        var asleep = e2e
+        asleep.offlineReason = .sleep
+        #expect(LinkMachine.target(in: [other, asleep], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "stale")
+        // With no other Mac there, the picked one keeps the focus (its status says why).
+        #expect(LinkMachine.target(in: [stale, quit], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "e2e")
+    }
 }
 
 @Suite struct ProbeRaceTests {
@@ -1185,6 +1485,7 @@ final class Seen: @unchecked Sendable {
         let hub = AcpmuxHub()
         let feedStore = FeedStore(items: [])
         let feed = LiveFeed(store: feedStore, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         hub.onWatchEvent = { feed.handle($0, sessions: hub.sessions) }
         await hub.bind(try await Self.macWithHistory().openChannel(service: "acpmux", args: [:]))
         #expect(feedStore.items.map(\.id) == ["turn-s1-t9"])

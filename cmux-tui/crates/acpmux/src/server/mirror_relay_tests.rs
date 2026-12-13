@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Another daemon's link hears no change of a row this daemon mirrors from a peer. The link
 //! drops every mirrored row (`peer.rs`), so with 25 peers (one daemon's, 2026-10-30) each change
 //! of one peer's chat went out on the 24 other links for nothing, with its tools.
@@ -30,7 +31,7 @@ async fn hub_with_a_mirrored_row() -> (Arc<crate::hub::Hub>, Arc<Peer>) {
     hub.peers.lock().unwrap().insert("box".to_owned(), peer.clone());
     let row = json!({"sessionId": "m1", "name": "lane", "status": "idle", "updatedAt": 5});
     let mut settled = peer.settled();
-    for notice in [PeerNotice::Sessions(vec![row]), PeerNotice::Connected] {
+    for notice in [PeerNotice::sessions_from_values(vec![row]), PeerNotice::Connected] {
         hub.peer_notices.send(("box".to_owned(), peer.generation, notice)).await.unwrap();
     }
     tokio::time::timeout(Duration::from_secs(5), settled.wait_for(|n| *n >= 1))
@@ -102,7 +103,11 @@ async fn a_peer_link_hears_no_change_of_a_row_mirrored_from_another_peer() {
     let (_web_link, mut web_link_out) = watching(&hub, Origin::Web, crate::peer::CLIENT_NAME).await;
 
     let row = json!({"sessionId": "m1", "name": "lane", "status": "running", "updatedAt": 6});
-    let notice = PeerNotice::SessionChanged { session: row, kind: "status".into(), seq: 7 };
+    let notice = PeerNotice::SessionChanged {
+        session: std::sync::Arc::new(row),
+        kind: "status".into(),
+        seq: 7,
+    };
     hub.peer_notices.send(("box".to_owned(), peer.generation, notice)).await.unwrap();
     // A watcher that is not a link hears it, with the peer it is from.
     let heard = until(&mut cli_out, changed("m1")).await;

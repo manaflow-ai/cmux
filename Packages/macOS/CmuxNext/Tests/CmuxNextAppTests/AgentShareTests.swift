@@ -229,30 +229,35 @@ struct AgentShareTests {
             == ["share_id": .string("s1"), "state": .string("revoked")])
     }
 
-    /// Invites go on the chat's invite share: the newest live share of that chat that already has
-    /// invitees. A guest link with none (24 hours, one use) is left to the link, so the run makes a
-    /// share for invites instead.
+    /// The sheet's invite link is the chat's invite share's: the newest live share of that chat that
+    /// already has invitees. A guest link with none (24 hours, one use) is left to the link.
     @Test func anInviteGoesOnTheChatsInviteShare() {
         let invitee = AgentSessionShareInvitee(account: "@theo", role: "talk", invitedAt: 1, state: "invited")
         let removed = AgentSessionShareInvitee(account: "a@cmux.com", role: "view", invitedAt: 1, state: "removed")
+        func share(_ id: String, _ state: String, session: String = AgentShareTests.session, at createdAt: UInt64,
+                   _ invitees: [AgentSessionShareInvitee] = []) -> AgentSessionShare {
+            AgentSessionShare(shareId: id, state: state, session: session, surface: 1, createdAt: createdAt,
+                              inviteUrl: "https://room.example/i/\(id)", invitees: invitees)
+        }
         let shares = [
-            AgentSessionShare(shareId: "link", state: "active", session: Self.session, surface: 1, createdAt: 9),
-            AgentSessionShare(shareId: "old", state: "active", session: Self.session, surface: 1, createdAt: 2, invitees: [invitee]),
-            AgentSessionShare(shareId: "new", state: "active", session: Self.session, surface: 1, createdAt: 5, invitees: [removed]),
-            AgentSessionShare(shareId: "ended", state: "revoked", session: Self.session, surface: 1, createdAt: 8, invitees: [invitee]),
-            AgentSessionShare(shareId: "other", state: "active", session: "another-chat", surface: 1, createdAt: 7, invitees: [invitee]),
+            share("link", "active", at: 9),
+            share("old", "active", at: 2, [invitee]),
+            share("new", "active", at: 5, [removed]),
+            share("ended", "revoked", at: 8, [invitee]),
+            share("other", "active", session: "another-chat", at: 7, [invitee]),
         ]
-        #expect(AgentShareInvites.inviteShare(of: Self.session, in: shares) == "new")
-        #expect(AgentShareInvites.inviteShare(of: Self.session, in: [shares[0]]) == nil, "a guest link is not the invite share")
+        #expect(AgentShareInvites.inviteLink(of: Self.session, in: shares) == "https://room.example/i/new")
+        #expect(AgentShareInvites.inviteLink(of: Self.session, in: [shares[0]]) == nil, "a guest link is not the invite share")
         // Uninvite finds every share of the chat that still invites the account, in any case.
         #expect(AgentShareInvites.sharesInviting(" @Theo ", of: Self.session, in: shares) == ["old", "ended"])
         #expect(AgentShareInvites.sharesInviting("a@cmux.com", of: Self.session, in: shares).isEmpty, "a removed invitee is not invited")
     }
 
-    @Test func aRoleIsViewOrTalkAndTalkByDefault() {
+    @Test func aNamedInviteAcceptsDriveAndDefaultsToTalk() {
         #expect(AgentShareInvites.role(nil) == "talk")
         #expect(AgentShareInvites.role(" View ") == "view")
         #expect(AgentShareInvites.role("talk") == "talk")
+        #expect(AgentShareInvites.role("Drive") == "drive")
         #expect(AgentShareInvites.role("admin") == nil)
     }
 
@@ -282,6 +287,22 @@ struct AgentShareTests {
         #expect(missing.code == "share.not_invited" && missing.message.contains("@theo"))
         #expect(AgentShareStrings.failure(AgentShareDeclined(invite: true)).message == AgentShareStrings.inviteDeclined)
         #expect(AgentShareStrings.failure(AgentShareDeclined()).message == AgentShareStrings.declined)
+    }
+
+    /// The Invite People sheet never shows a CLI flag or the daemon's raw text: an unknown `share.*`
+    /// code reads the web Share dialog's generic line, a known one its own sentence.
+    @Test func theSheetSaysAFailureInThePersonsWords() {
+        func code(_ code: String) -> any Error {
+            DaemonError.command(cmd: "agent-session-share-invite-chat", message: "raw daemon text", code: code)
+        }
+        #expect(AgentShareStrings.sheetFailure(code("share.closed")) == AgentShareStrings.sheetGeneric)
+        #expect(AgentShareStrings.sheetFailure(code("share.invited")) == AgentShareStrings.alreadyInvited)
+        for known in ["share.limit", "share.room_unreachable", "share.room_refused"] {
+            let said = AgentShareStrings.sheetFailure(code(known))
+            #expect(said != "raw daemon text" && said != AgentShareStrings.sheetGeneric, "\(known)")
+        }
+        #expect(AgentShareStrings.sheetFailure(AgentShareRefusal(reason: AgentShareStrings.badRole)) == AgentShareStrings.sheetGeneric)
+        #expect(AgentShareStrings.sheetFailure(AgentShareBadAccount()) == AgentShareStrings.badAccount)
     }
 
     /// The sheet lists every account still invited on a live share of the chat, once (its latest
@@ -335,6 +356,8 @@ struct AgentShareTests {
         func rows() -> [AgentShareInviteRowView] { all(card).compactMap { $0 as? AgentShareInviteRowView } }
         func settle(until done: () -> Bool) async { for _ in 0..<200 where !done() { await Task.yield() } }
         #expect(!all(card).contains { String(describing: type(of: $0)).contains("NSHostingView") })
+        let drive = try #require(card.rolePopup.itemArray.first { $0.representedObject as? String == "drive" })
+        #expect(drive.isHidden)
         #expect(!card.inviteButton.isEnabled, "Invite is off with an empty field")
         await model.load()
         await settle { rows().count == 1 }
@@ -344,6 +367,12 @@ struct AgentShareTests {
         model.account = "@ana"
         await settle { card.inviteButton.isEnabled }
         #expect(card.inviteButton.isEnabled)
+        #expect(!drive.isHidden)
+        model.role = "drive"
+        await settle { card.status.stringValue == model.roleDetail }
+        #expect(card.status.stringValue == AgentShareStrings.inviteRoleLine("drive"))
+        model.account = "@bo"
+        #expect(model.role == "talk")
         shown.removePressed()
         await settle { !daemon.removed.isEmpty && rows().isEmpty }
         #expect(daemon.removed == ["@theo"])
@@ -448,15 +477,54 @@ struct AgentShareTests {
         window.contentView?.addSubview(card)
         defer { card.removeFromSuperview() }
         #expect(!card.copyButton.isEnabled, "no link before anyone is invited")
+        for view in [card.linkRow, card.linkLabel, card.copyButton] as [NSView] {
+            #expect(view.isAccessibilityHidden(), "VoiceOver skips the empty link row while there is no link")
+        }
         await model.load()
         for _ in 0..<200 where !card.copyButton.isEnabled { await Task.yield() }
         #expect(card.copyButton.isEnabled)
         #expect(card.linkLabel.stringValue == link)
+        for view in [card.linkRow, card.linkLabel, card.copyButton] as [NSView] {
+            #expect(!view.isAccessibilityHidden(), "VoiceOver reads the link row once there is a link")
+        }
         #expect(card.copyButton.button.title == model.copyLinkTitle)
+        // Copy Invite Link has one fixed width that fits Copied too, so the confirmation moves nothing.
+        let fixed = card.copyButton.constraints.filter {
+            $0.firstItem === card.copyButton && $0.firstAttribute == .width && $0.secondItem == nil && $0.relation == .equal && $0.priority == .required
+        }
+        #expect(!fixed.isEmpty, "Copy Invite Link has a fixed width")
+        card.layoutSubtreeIfNeeded()
+        let copyWidth = card.copyButton.frame.width
+        #expect(copyWidth >= card.copyButton.intrinsicContentSize.width)
         card.copyPressed()
         for _ in 0..<200 where card.copyButton.button.title != model.copiedTitle { await Task.yield() }
         #expect(card.copyButton.button.title == model.copiedTitle)
         #expect(pasteboard.copied == [link])
+        card.layoutSubtreeIfNeeded()
+        #expect(card.copyButton.frame.width == copyWidth, "Copied keeps Copy Invite Link's width")
+        #expect(copyWidth >= card.copyButton.intrinsicContentSize.width, "the fixed width fits Copied")
+    }
+
+    /// Copied does not outlive the link: when the chat's invite link goes away (its last invitee
+    /// removed), the button reads Copy Invite Link again the next time a link shows.
+    @Test func copiedClearsWhenTheInviteLinkGoesAway() async {
+        @MainActor final class Daemon { var link: String? = "https://room.example/i/s" }
+        let daemon = Daemon()
+        let model = AgentShareInviteSheetModel(chat: "Fix the build", session: Self.session, work: .init(
+            list: {
+                guard let link = daemon.link else { return [] }
+                return [AgentSessionShare(shareId: "s", state: "active", session: Self.session, surface: 1, inviteUrl: link,
+                                          invitees: [AgentSessionShareInvitee(account: "@theo", role: "view", invitedAt: 1, state: "invited")])]
+            },
+            invite: { _, _ in },
+            remove: { _ in daemon.link = nil }))
+        await model.load()
+        model.copiedFor = .seconds(60)
+        model.copyLink()
+        #expect(model.copied)
+        await model.remove("@theo")
+        #expect(model.inviteLink == nil)
+        #expect(!model.copied, "Copied clears with the link")
     }
 
     /// Invite and Remove run one after the other, in the order pressed: a Remove pressed while an
@@ -520,5 +588,69 @@ struct AgentShareTests {
         let refusal = registry.capturingTypedRefusal { _ = registry.perform(AgentShareActions.invite, invocation: agent) }
         #expect(refusal?.reason == AgentShareStrings.needsAccount)
         #expect(host.shown.count == 1, "an agent's run opened the owner's sheet")
+    }
+
+    /// While the Invite People sheet is open it reads its rows again on every
+    /// `agent-session-share-changed` of its chat, with no timer: a guest who joins later shows
+    /// "In the chat now", and an expired share's invitee goes away. Another chat's change reads
+    /// nothing, changes that arrive during a read cost one more read, and closing the sheet stops it.
+    @Test func theOpenSheetReadsItsRowsAgainOnEveryChangeOfItsChat() async {
+        @MainActor final class Daemon {
+            var reads = 0
+            var stops = 0
+            var watcher: (@MainActor (String) -> Void)?
+            var shares = [AgentSessionShare(shareId: "s", state: "active", session: AgentShareTests.session, surface: 1,
+                                            invitees: [AgentSessionShareInvitee(account: "@theo", role: "talk", invitedAt: 1, state: "invited")])]
+        }
+        let daemon = Daemon()
+        let model = AgentShareInviteSheetModel(chat: "Fix the build", session: Self.session, work: .init(
+            list: {
+                daemon.reads += 1
+                await Task.yield()
+                return daemon.shares
+            },
+            invite: { _, _ in },
+            remove: { _ in },
+            changes: { changed in
+                daemon.watcher = changed
+                return {
+                    daemon.stops += 1
+                    daemon.watcher = nil
+                }
+            }))
+        func settle(until done: () -> Bool) async { for _ in 0..<200 where !done() { await Task.yield() } }
+        typealias Row = AgentShareInviteSheetModel.Row
+        await model.open()
+        #expect(daemon.reads == 1 && daemon.watcher != nil)
+        #expect(model.rows == [Row(account: "@theo", role: "talk", joined: false)])
+
+        daemon.shares[0].guests = [AgentSessionShareGuest(guestId: "g", name: "Theo", joinedAt: 2, state: "active", account: "@theo", role: "talk")]
+        daemon.watcher?(Self.session)
+        await settle { model.rows.first?.joined == true }
+        #expect(model.rows == [Row(account: "@theo", role: "talk", joined: true)], "a later join shows In the chat now")
+
+        await settle { false }
+        let reads = daemon.reads
+        daemon.watcher?("another-chat")
+        await settle { false }
+        #expect(daemon.reads == reads, "another chat's change reads nothing")
+
+        daemon.shares[0].state = "expired"
+        for _ in 0..<3 { daemon.watcher?(Self.session) }
+        await settle { model.rows.isEmpty }
+        await settle { false }
+        #expect(model.rows.isEmpty, "an expired share's invitee goes away")
+        #expect(daemon.reads - reads <= 2, "changes during a read cost one more read, not one each")
+
+        model.close()
+        model.close()
+        #expect(daemon.stops == 1 && daemon.watcher == nil, "closing the sheet stops it once")
+    }
+
+    /// The daemon's `agent-session-share-changed` names the chat's acpmux session.
+    @Test func theShareChangedEventNamesItsChat() {
+        let line = Data(#"{"event":"agent-session-share-changed","session":"acp_1"}"#.utf8)
+        #expect(DaemonEvent.decode(name: "agent-session-share-changed", line: line) == .agentSessionShareChanged(session: "acp_1"))
+        #expect(DaemonCapability.optional.contains("agent-session-share-events-v1"))
     }
 }

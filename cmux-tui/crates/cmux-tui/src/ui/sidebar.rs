@@ -20,6 +20,7 @@ use crate::app::{App, Hit, RailKind, WorkspaceRailSelection};
 use crate::config::{SidebarResourceKind, SidebarView};
 use crate::localization;
 use crate::machine::{MachineRailSelection, MachineStatus};
+use cmux_tui_core::AgentStatus;
 
 fn projection_empty_label(resource: SidebarResourceKind) -> &'static str {
     let messages = &localization::catalog().sidebar;
@@ -51,7 +52,8 @@ fn projection_detail<'a>(row: &'a crate::sidebar_projection::ProjectionRow) -> C
 
 /// The color of a workspace's unread indicator, or `None` when nothing is
 /// unread. Mirrors the tab-bar severity cue (`error` > `warning` > `info`)
-/// so the sidebar dot carries the same meaning as the per-tab marker.
+/// so the sidebar dot carries the same meaning as the per-tab marker. An
+/// agent's attention mark outranks every notification: the person must act.
 fn workspace_unread_color(
     theme: &crate::config::Theme,
     ws: &crate::session::WorkspaceView,
@@ -60,14 +62,165 @@ fn workspace_unread_color(
         .iter()
         .flat_map(|screen| screen.panes.iter())
         .flat_map(|pane| pane.tabs.iter())
-        .filter_map(|tab| tab.notification.filter(|notification| notification.unread))
-        .map(|notification| match notification.level {
-            "error" => (2u8, theme.notification_error),
-            "warning" => (1, theme.notification_warning),
-            _ => (0, theme.notification_info),
+        .filter_map(|tab| {
+            if tab.attention.is_some() {
+                return Some((3u8, theme.notification_warning));
+            }
+            let notification = tab.notification.filter(|notification| notification.unread)?;
+            Some(match notification.level {
+                "error" => (2, theme.notification_error),
+                "warning" => (1, theme.notification_warning),
+                _ => (0, theme.notification_info),
+            })
         })
         .max_by_key(|(rank, _)| *rank)
         .map(|(_, color)| color)
+}
+
+/// The oldest attention mark's reason in a workspace (`cmux attention
+/// request`), shown as the row's subtitle so the person reads why.
+fn workspace_attention_reason(ws: &crate::session::WorkspaceView) -> Option<&str> {
+    ws.screens
+        .iter()
+        .flat_map(|screen| screen.panes.iter())
+        .flat_map(|pane| pane.tabs.iter())
+        .filter_map(|tab| tab.attention.as_ref())
+        .min_by_key(|attention| attention.at_ms)
+        .map(|attention| attention.reason.as_ref())
+}
+
+/// The glyph and color of an agent status, the same on workspace rows, the
+/// agents section and tab chips.
+pub(super) fn status_indicator(
+    theme: &crate::config::Theme,
+    dim: Color,
+    status: AgentStatus,
+) -> rail::Indicator {
+    let color = match status {
+        AgentStatus::Blocked => theme.notification_error,
+        AgentStatus::Done => theme.notification_info,
+        AgentStatus::Working => theme.notification_warning,
+        AgentStatus::Idle | AgentStatus::Unknown => dim,
+    };
+    rail::Indicator { symbol: crate::sidebar_status::status_glyph(status), color }
+}
+
+/// A workspace row's mark: its agents' rolled-up status when an agent works,
+/// waits or finished unseen; else the unread dot; else an idle agent's ring.
+fn workspace_indicator(
+    app: &App,
+    ws: &crate::session::WorkspaceView,
+    status: Option<AgentStatus>,
+) -> Option<rail::Indicator> {
+    let theme = &app.config.theme;
+    let dim = app.chrome.sidebar_dim_fg;
+    match status {
+        Some(status @ (AgentStatus::Blocked | AgentStatus::Done | AgentStatus::Working)) => {
+            Some(status_indicator(theme, dim, status))
+        }
+        status => workspace_unread_color(theme, ws)
+            .map(rail::Indicator::dot)
+            .or_else(|| status.map(|status| status_indicator(theme, dim, status))),
+    }
+}
+
+/// Split the workspace rail: the agents section takes the bottom rows (a
+/// header and one entry per agent, at most half the rail) when there are
+/// agents and the rail is tall enough to keep its workspaces usable.
+pub(crate) fn agents_section_split(
+    area: Rect,
+    agents: usize,
+    row_height: usize,
+) -> (Rect, Option<Rect>) {
+    if agents == 0 || area.height < 8 {
+        return (area, None);
+    }
+    let wanted = 1 + agents.saturating_mul(row_height.max(1));
+    let cap = (usize::from(area.height) / 2).max(1 + row_height.max(1));
+    let height = wanted.min(cap) as u16;
+    let rail = Rect { height: area.height - height, ..area };
+    let section = Rect { y: area.y + area.height - height, height, ..area };
+    (rail, Some(section))
+}
+
+/// The agents section: every agent across workspaces, most urgent first
+/// (`blocked`, `done`, `working`, `idle`). A click or Enter focuses the
+/// agent's tab.
+fn draw_agents_section(
+    app: &mut App,
+    frame: &mut Frame,
+    section: Rect,
+    palette: rail::RailPalette,
+    metrics: rail::RailMetrics,
+) -> Vec<(Rect, Hit)> {
+    let messages = &localization::catalog().sidebar;
+    let height = metrics.height.max(1);
+    let metrics = rail::RailMetrics { height, stride: height };
+    let active_surface = app.active_surface();
+    let focused = app.workspace_sidebar_focused();
+    let selected_surface = match app.workspace_rail_selection {
+        WorkspaceRailSelection::Agent(surface) if focused => Some(surface),
+        _ => None,
+    };
+    let theme = app.config.theme;
+    let dim = app.chrome.sidebar_dim_fg;
+    let rows = app.sidebar_status.agents();
+    let selected = selected_surface
+        .and_then(|surface| app.sidebar_status.agent_row(surface))
+        .filter(|_| app.workspace_rail_follow_selection)
+        .map(|index| rail::RowSpan::new(index * metrics.stride, metrics.height));
+    let mut footer_scroll = 0;
+    let viewport = rail::viewport(
+        section,
+        rows.len() * metrics.stride,
+        0,
+        &mut app.agent_section_scroll,
+        &mut footer_scroll,
+        selected,
+        None,
+    );
+    let content_width = section.width.saturating_sub(1);
+    let buf = frame.buffer_mut();
+    for x in section.x..section.x + content_width {
+        buf[(x, section.y)].set_symbol("─").set_style(palette.dim);
+    }
+    if content_width > 4 {
+        let label_width = usize::from(content_width - 3);
+        buf[(section.x + 1, section.y)].set_symbol(" ").set_style(palette.dim);
+        let (end, _) =
+            buf.set_stringn(section.x + 2, section.y, messages.agents, label_width, palette.dim);
+        if end < section.x + content_width {
+            buf[(end, section.y)].set_symbol(" ").set_style(palette.dim);
+        }
+    }
+    let in_view = viewport.body_items(0, rows.len(), metrics.stride);
+    let mut hits = Vec::with_capacity(in_view.len() * height);
+    for (index, row) in rows.iter().enumerate().skip(in_view.start).take(in_view.len()) {
+        let Some(y) = viewport.body_y(rail::RowSpan::new(index * metrics.stride, height)) else {
+            continue;
+        };
+        let active = active_surface == Some(row.surface);
+        rail::entry(
+            frame,
+            section,
+            y,
+            rail::Entry {
+                name: &row.label,
+                subtitle: &row.detail,
+                highlighted: active || selected_surface == Some(row.surface),
+                active,
+                indicator: Some(status_indicator(&theme, dim, row.status)),
+                dimmed: false,
+            },
+            palette,
+            metrics,
+        );
+        let hit = Hit::AgentRow { surface: row.surface, target: row.target };
+        for line in 0..height as u16 {
+            hits.push((rail::row(section, y + line), hit));
+        }
+    }
+    hits
 }
 
 pub fn draw(app: &mut App, frame: &mut Frame) -> Option<(u16, u16)> {
@@ -90,11 +243,10 @@ pub fn draw(app: &mut App, frame: &mut Frame) -> Option<(u16, u16)> {
 pub fn draw_machines(app: &mut App, frame: &mut Frame) {
     let Some(area) = app.machine_sidebar_area(frame.area().height) else { return };
     let Some(machine_ui) = app.machine_ui.as_ref() else { return };
-    let machines = machine_ui.snapshot.machines.clone();
+    let machine_count = machine_ui.snapshot.machines.len();
     let active = app.selected_machine();
     let capabilities = machine_ui.snapshot.capabilities;
     let selection = machine_ui.selection;
-    let managed_machines = machine_ui.managed_machines().to_vec();
     let rail_selection = machine_ui.rail_selection;
     let palette = rail::RailPalette::for_app(app, app.machine_sidebar_focused());
     let metrics = rail::RailMetrics::for_app(app);
@@ -103,17 +255,17 @@ pub fn draw_machines(app: &mut App, frame: &mut Frame) {
 
     let mut body_rows = 0;
     let machine_start = body_rows;
-    if machines.is_empty() {
+    if machine_count == 0 {
         body_rows += 1;
     } else {
-        body_rows += machines.len() * metrics.stride;
+        body_rows += machine_count * metrics.stride;
     }
     let create_footer = capabilities.create.then_some(0);
     let connect_footer = capabilities.connect.then_some(usize::from(capabilities.create));
     let footer_rows = usize::from(capabilities.create) + usize::from(capabilities.connect);
     let selected_body = if app.machine_sidebar_focused() && app.machine_rail_follow_selection {
         match rail_selection {
-            MachineRailSelection::Machine => (!machines.is_empty()).then_some(rail::RowSpan::new(
+            MachineRailSelection::Machine => (machine_count > 0).then_some(rail::RowSpan::new(
                 machine_start + selection * metrics.stride,
                 metrics.height,
             )),
@@ -143,6 +295,10 @@ pub fn draw_machines(app: &mut App, frame: &mut Frame) {
         selected_footer,
     );
 
+    // Borrowed again after the viewport took the scroll offsets; the rows
+    // are read in place, not copied per frame.
+    let Some(machine_ui) = app.machine_ui.as_ref() else { return };
+    let machines = machine_ui.snapshot.machines.as_slice();
     let mut hits = Vec::new();
     if machines.is_empty()
         && let Some(y) = viewport.body_y(rail::RowSpan::new(machine_start, 1))
@@ -155,23 +311,32 @@ pub fn draw_machines(app: &mut App, frame: &mut Frame) {
             palette.dim,
         );
     }
-    for (index, machine) in machines.iter().enumerate() {
+    let in_view = viewport.body_items(machine_start, machines.len(), metrics.stride);
+    for (index, machine) in machines.iter().enumerate().skip(in_view.start).take(in_view.len()) {
         let span = rail::RowSpan::new(machine_start + index * metrics.stride, metrics.height);
         let Some(y) = viewport.body_y(span) else { continue };
         let is_active = Some(machine.key) == active;
         let focused = app.machine_sidebar_focused()
             && rail_selection == MachineRailSelection::Machine
             && selection == index;
-        let managed = managed_machines.iter().find(|managed| managed.key == machine.key);
+        let managed = machine_ui.managed_machine(machine.key);
         let recoverable = managed.is_some_and(|managed| {
             managed.status == crate::machine::ManagedMachineStatus::Recoverable
         });
-        let connection_phase = machine_ui.connection_phase(machine.key);
+        // An automatic reconnect keeps the last ready presentation, including
+        // the rail. Its bounded actionable failure has one status line.
+        let recovering = app.machine_has_recovery_frame(machine.key);
+        let connection_phase = if recovering {
+            crate::machine::MachineConnectionPhase::Ready
+        } else {
+            machine_ui.connection_phase(machine.key)
+        };
+        let machine_status = if recovering { MachineStatus::Running } else { machine.status };
         let status = match connection_phase {
             crate::machine::MachineConnectionPhase::Connecting => messages.connecting,
             crate::machine::MachineConnectionPhase::Failed => messages.unavailable,
             crate::machine::MachineConnectionPhase::Disconnected
-            | crate::machine::MachineConnectionPhase::Ready => match machine.status {
+            | crate::machine::MachineConnectionPhase::Ready => match machine_status {
                 MachineStatus::Running => messages.running,
                 MachineStatus::Connecting => messages.connecting,
                 MachineStatus::Sleeping => messages.sleeping,
@@ -199,7 +364,7 @@ pub fn draw_machines(app: &mut App, frame: &mut Frame) {
                     Some(app.config.theme.notification_error)
                 }
                 crate::machine::MachineConnectionPhase::Ready
-                | crate::machine::MachineConnectionPhase::Disconnected => match machine.status {
+                | crate::machine::MachineConnectionPhase::Disconnected => match machine_status {
                     MachineStatus::Running => Some(app.config.theme.notification_info),
                     MachineStatus::Connecting | MachineStatus::Sleeping => {
                         Some(app.config.theme.notification_warning)
@@ -218,7 +383,7 @@ pub fn draw_machines(app: &mut App, frame: &mut Frame) {
                 subtitle,
                 highlighted: is_active || focused,
                 active: is_active,
-                indicator,
+                indicator: indicator.map(rail::Indicator::dot),
                 dimmed: recoverable,
             },
             palette,
@@ -260,15 +425,15 @@ pub fn draw_machines(app: &mut App, frame: &mut Frame) {
 /// Native third-level column for tabs in the highlighted workspace.
 pub fn draw_tabs(app: &mut App, frame: &mut Frame) {
     let Some(area) = app.tabs_sidebar_area(frame.area().height) else { return };
-    let targets = app.sidebar_tab_targets();
-    app.tabs_rail_selection = app.tabs_rail_selection.min(targets.len().saturating_sub(1));
+    let target_count = app.sidebar_tab_target_count();
+    app.tabs_rail_selection = app.tabs_rail_selection.min(target_count.saturating_sub(1));
     let palette = rail::RailPalette::for_app(app, app.tabs_sidebar_focused());
     let metrics = rail::RailMetrics::for_app(app);
     let messages = &localization::catalog().sidebar;
     rail::prepare(frame, area, palette);
 
-    let body_rows = if targets.is_empty() { 1 } else { targets.len() * metrics.stride };
-    let selected = (!targets.is_empty()
+    let body_rows = if target_count == 0 { 1 } else { target_count * metrics.stride };
+    let selected = (target_count > 0
         && app.tabs_sidebar_focused()
         && app.tabs_rail_follow_selection)
         .then_some(rail::RowSpan::new(app.tabs_rail_selection * metrics.stride, metrics.height));
@@ -282,12 +447,16 @@ pub fn draw_tabs(app: &mut App, frame: &mut Frame) {
         None,
     );
 
-    if targets.is_empty() {
+    if target_count == 0 {
         if let Some(y) = viewport.body_y(rail::RowSpan::new(0, 1)) {
             rail::button(frame, area, y, messages.no_tabs, false, palette);
         }
     } else {
-        for (target_index, target) in targets.iter().enumerate() {
+        // Only the rows in view are built.
+        let in_view = viewport.body_items(0, target_count, metrics.stride);
+        let targets = app.sidebar_tab_targets_in(in_view.clone());
+        // visible-only: the targets built for the rows in view.
+        for (target_index, target) in in_view.zip(&targets) {
             let span = rail::RowSpan::new(target_index * metrics.stride, metrics.height);
             let Some(y) = viewport.body_y(span) else { continue };
             let selected = app.tabs_sidebar_focused()
@@ -380,7 +549,8 @@ pub fn draw_projection(app: &mut App, frame: &mut Frame, view_index: usize) {
     {
         rail::button(frame, area, y, projection_empty_label(empty_resource), false, palette);
     }
-    for (row_index, row) in rows.iter().enumerate() {
+    let in_view = viewport.body_items(0, rows.len(), 1);
+    for (row_index, row) in rows.iter().enumerate().skip(in_view.start).take(in_view.len()) {
         let Some(y) = viewport.body_y(rail::RowSpan::new(row_index, 1)) else { continue };
         let highlighted = row.active || (focused && selected == row_index);
         let detail = projection_detail(row);
@@ -404,6 +574,7 @@ pub fn draw_projection(app: &mut App, frame: &mut Frame, view_index: usize) {
             Hit::ProjectionRow { view: view_index, row: row_index, target: row.target },
         ));
     }
+    // visible-only: the view's configured action buttons, a handful.
     for (action_index, action) in actions.iter().enumerate() {
         let Some(y) = viewport.footer_y(rail::RowSpan::new(action_index, 1)) else { continue };
         rail::action(
@@ -491,21 +662,20 @@ fn draw_plugin(app: &mut App, frame: &mut Frame) {
 }
 
 fn draw_workspaces(app: &mut App, frame: &mut Frame) {
-    let Some(area) = app.workspace_sidebar_area(frame.area().height) else { return };
+    let Some(full_area) = app.workspace_sidebar_area(frame.area().height) else { return };
     let palette = rail::RailPalette::for_app(app, app.workspace_sidebar_focused());
     let metrics = rail::RailMetrics::for_app(app);
     let workspace_drag = app.workspace_drag();
     let messages = &localization::catalog().sidebar;
-    rail::prepare(frame, area, palette);
+    rail::prepare(frame, full_area, palette);
+    let agent_count = if app.config.sidebar.agents { app.sidebar_status.agents().len() } else { 0 };
+    let (area, agents_section) = agents_section_split(full_area, agent_count, metrics.height);
 
     let actions = app.workspace_sidebar_action_rows();
     let view_index = app.view_index_for_rail(RailKind::Workspace);
-    let recoverable = app
-        .machine_ui
-        .as_ref()
-        .map(|ui| ui.recoverable_workspaces().into_iter().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    let body_rows = (app.tree.workspaces().len() + recoverable.len()) * metrics.stride;
+    let recoverable_count =
+        app.machine_ui.as_ref().map_or(0, |ui| ui.recoverable_workspace_count());
+    let body_rows = (app.tree.workspaces().len() + recoverable_count) * metrics.stride;
     let selected_body = (app.workspace_sidebar_focused() && app.workspace_rail_follow_selection)
         .then(|| match app.workspace_rail_selection {
             WorkspaceRailSelection::Workspace
@@ -517,7 +687,7 @@ fn draw_workspaces(app: &mut App, frame: &mut Frame) {
                 ))
             }
             WorkspaceRailSelection::Recoverable
-                if app.sidebar_recoverable_workspace_selection < recoverable.len() =>
+                if app.sidebar_recoverable_workspace_selection < recoverable_count =>
             {
                 Some(rail::RowSpan::new(
                     (app.tree.workspaces().len() + app.sidebar_recoverable_workspace_selection)
@@ -530,6 +700,7 @@ fn draw_workspaces(app: &mut App, frame: &mut Frame) {
         .flatten();
     let selected_footer = if app.workspace_sidebar_focused() && app.workspace_rail_follow_selection
     {
+        // visible-only: the rail's configured action buttons, a handful.
         actions
             .iter()
             .position(|action| app.workspace_rail_selection.matches_action(action.target))
@@ -581,23 +752,29 @@ fn draw_workspaces(app: &mut App, frame: &mut Frame) {
             },
         ));
     }
-    for (i, ws) in app.tree.workspaces().iter().enumerate() {
+    let workspace_count = app.tree.workspaces().len();
+    let in_view = viewport.body_items(0, workspace_count, metrics.stride);
+    for (i, ws) in app.tree.workspaces().iter().enumerate().skip(in_view.start).take(in_view.len())
+    {
+        #[cfg(test)]
+        cmux_view_rows::frame_work::walked(1);
         let span = rail::RowSpan::new(i * metrics.stride, metrics.height);
         let Some(y) = viewport.body_y(span) else { continue };
+        #[cfg(test)]
+        cmux_view_rows::frame_work::built(1);
         let active = i == app.tree.active_workspace;
         let focused_selection = app.workspace_sidebar_focused()
             && app.workspace_rail_selection == WorkspaceRailSelection::Workspace
             && i == app.sidebar_workspace_selection;
         let highlighted = active || focused_selection;
-        let screen = ws.active_screen_ref();
-        let pane = screen.and_then(|s| s.pane(s.active_pane));
-        let title = pane.map(|p| p.display_name()).unwrap_or("shell");
-        let screen_count = ws.screens.len();
-        let subtitle = if screen_count > 1 {
-            format!("{title} ({screen_count} screens)")
-        } else {
-            title.to_string()
-        };
+        // Built with the tree on the last layout frame; a frame drawn
+        // before the first one shows the bare name. An agent's attention
+        // request replaces the second line while it is open.
+        let status = app.sidebar_status.workspace(i).filter(|status| status.id == ws.id);
+        let attention = workspace_attention_reason(ws).map(|reason| format!("! {reason}"));
+        let subtitle = attention
+            .as_deref()
+            .unwrap_or_else(|| status.map_or("", |status| status.subtitle.as_str()));
         let label = app.workspace_button_label(i, &ws.name);
         rail::entry(
             frame,
@@ -605,10 +782,10 @@ fn draw_workspaces(app: &mut App, frame: &mut Frame) {
             y,
             rail::Entry {
                 name: &label,
-                subtitle: &subtitle,
+                subtitle,
                 highlighted,
                 active,
-                indicator: workspace_unread_color(&app.config.theme, ws),
+                indicator: workspace_indicator(app, ws, status.and_then(|status| status.status)),
                 dimmed: workspace_drag.is_some_and(|(id, _)| id == ws.id),
             },
             palette,
@@ -620,8 +797,16 @@ fn draw_workspaces(app: &mut App, frame: &mut Frame) {
         }
     }
 
-    for (index, workspace) in recoverable.iter().enumerate() {
-        let row = app.tree.workspaces().len() + index;
+    let recoverable_in_view =
+        viewport.body_items(workspace_count * metrics.stride, recoverable_count, metrics.stride);
+    // visible-only: a range of the recoverable rows in view.
+    for index in recoverable_in_view {
+        let Some(workspace) =
+            app.machine_ui.as_ref().and_then(|ui| ui.recoverable_workspace(index))
+        else {
+            continue;
+        };
+        let row = workspace_count + index;
         let span = rail::RowSpan::new(row * metrics.stride, metrics.height);
         let Some(y) = viewport.body_y(span) else { continue };
         let selected = app.workspace_sidebar_focused()
@@ -677,6 +862,7 @@ fn draw_workspaces(app: &mut App, frame: &mut Frame) {
         }
     }
 
+    // visible-only: the rail's configured action buttons, a handful.
     for (row, action) in actions.iter().enumerate() {
         let Some(y) = viewport.footer_y(rail::RowSpan::new(row, 1)) else { continue };
         rail::action(
@@ -726,8 +912,11 @@ fn draw_workspaces(app: &mut App, frame: &mut Frame) {
             state,
         );
     }
+    if let Some(section) = agents_section {
+        hits.extend(draw_agents_section(app, frame, section, palette, metrics));
+    }
     hits.push((rail::row(area, area.y), Hit::RailPad(RailKind::Workspace)));
-    hits.push((rail::divider(area), Hit::RailResize(RailKind::Workspace)));
+    hits.push((rail::divider(full_area), Hit::RailResize(RailKind::Workspace)));
     app.hits.extend(hits);
 }
 
@@ -766,11 +955,8 @@ fn draw_files(app: &mut App, frame: &mut Frame) -> Option<(u16, u16)> {
         dim
     };
 
-    let entries = app
-        .sidebar_files
-        .visible_entries()
-        .map(|entry| (entry.name.clone(), entry.is_dir()))
-        .collect::<Vec<_>>();
+    let unread = unread_summary(app);
+    let entry_count = app.sidebar_files.visible_len();
     let selected = app.sidebar_files.selected();
     let current_dir = app.sidebar_files.current_dir().to_string_lossy().into_owned();
     let pinned = app.sidebar_files.is_pinned();
@@ -781,7 +967,6 @@ fn draw_files(app: &mut App, frame: &mut Frame) -> Option<(u16, u16)> {
     let total = app.sidebar_files.total_len();
     let listing_error = app.sidebar_files.listing_error().map(str::to_owned);
     let message = app.sidebar_files.message().map(str::to_owned);
-    let unread = unread_summary(app);
 
     let buf = frame.buffer_mut();
     for y in area.y..area.y + height {
@@ -822,22 +1007,24 @@ fn draw_files(app: &mut App, frame: &mut Frame) -> Option<(u16, u16)> {
         if body_height > 0 {
             buf.set_stringn(area.x, body_start, truncate(&error, content_w), content_w, dim);
         }
-    } else if entries.is_empty() {
+    } else if entry_count == 0 {
         if body_height > 0 {
             buf.set_stringn(area.x, body_start, " No files", content_w, dim);
         }
     } else {
-        let offset = file_scroll_offset(selected, body_height, entries.len());
-        for (line, (name, is_dir)) in entries.iter().skip(offset).take(body_height).enumerate() {
-            let y = body_start + line as u16;
-            let row_index = offset + line;
+        // Only the entries in view are read, in place.
+        let offset = file_scroll_offset(selected, body_height, entry_count);
+        for row_index in offset..entry_count.min(offset + body_height) {
+            let Some(entry) = app.sidebar_files.visible_entry(row_index) else { break };
+            let (name, is_dir) = (&entry.name, entry.is_dir());
+            let y = body_start + (row_index - offset) as u16;
             let style = if row_index == selected { selected_style } else { base };
             if row_index == selected {
                 for x in area.x..area.x + content_width {
                     buf[(x, y)].set_style(style);
                 }
             }
-            let prefix = if *is_dir { "▸ " } else { "  " };
+            let prefix = if is_dir { "▸ " } else { "  " };
             buf.set_stringn(area.x, y, prefix, content_w, style.add_modifier(Modifier::DIM));
             let name_width = content_w.saturating_sub(2);
             buf.set_stringn(area.x + 2, y, truncate(name, name_width), name_width, style);
@@ -866,7 +1053,7 @@ fn draw_files(app: &mut App, frame: &mut Frame) -> Option<(u16, u16)> {
             } else {
                 format!(
                     "{}/{}  .:{}  / filter",
-                    entries.len(),
+                    entry_count,
                     total,
                     if show_hidden { "on" } else { "off" }
                 )
@@ -879,29 +1066,17 @@ fn draw_files(app: &mut App, frame: &mut Frame) -> Option<(u16, u16)> {
     input_cursor
 }
 
-fn unread_summary(app: &App) -> Option<(usize, Color)> {
-    let mut count = 0;
-    let mut highest = None;
-    for notification in app
-        .tree
-        .workspaces()
-        .iter()
-        .flat_map(|workspace| workspace.screens.iter())
-        .flat_map(|screen| screen.panes.iter())
-        .flat_map(|pane| pane.tabs.iter())
-        .filter_map(|tab| tab.notification.filter(|notification| notification.unread))
-    {
-        count += 1;
-        let ranked = match notification.level {
-            "error" => (2u8, app.config.theme.notification_error),
-            "warning" => (1, app.config.theme.notification_warning),
-            _ => (0, app.config.theme.notification_info),
-        };
-        if highest.is_none_or(|current: (u8, Color)| ranked.0 > current.0) {
-            highest = Some(ranked);
-        }
-    }
-    highest.map(|(_, color)| (count, color))
+/// The unread tab count and the color of its most severe level, walked
+/// once per tree (`SidebarFrameCache::unread`), not once per frame.
+fn unread_summary(app: &mut App) -> Option<(usize, Color)> {
+    let (count, rank) = app.sidebar_frame_cache.unread(&app.tree)?;
+    let theme = &app.config.theme;
+    let color = match rank {
+        2 => theme.notification_error,
+        1 => theme.notification_warning,
+        _ => theme.notification_info,
+    };
+    Some((count, color))
 }
 
 fn file_scroll_offset(selected: usize, visible_height: usize, total: usize) -> usize {

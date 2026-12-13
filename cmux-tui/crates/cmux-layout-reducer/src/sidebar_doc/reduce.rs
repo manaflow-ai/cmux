@@ -274,13 +274,15 @@ impl Tx<'_> {
 }
 
 fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<(), Refusal> {
-    match op {
+    // A stale op applies to the document as it is now ([`super::stale`]); nothing left to do is no refusal.
+    let Some(op) = super::stale::rebase(tx.doc, op) else { return Ok(()) };
+    match op.as_ref() {
         Op::Move { items, to } => {
             place(tx, items, to)?;
             wake_groups_of(tx, items)
         }
         Op::Pin { items } => pin(tx, items),
-        Op::Unpin { items } => unpin(tx, items),
+        Op::Unpin { items } => super::unpin::unpin(tx, items),
         Op::Archive { items } => archive(tx, items),
         Op::Unarchive { items } => unarchive(tx, items),
         Op::ItemAdd { item, to } => add_item(tx, item, to, mint),
@@ -392,6 +394,29 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
                     }
                 }
             }
+            match &patch.row_limit {
+                Patch::Keep => {}
+                Patch::Clear => {
+                    item.extra.remove(GROUP_ROW_LIMIT_KEY);
+                }
+                Patch::Set(value) => {
+                    let cap = crate::sidebar_caps::read_cap(value).ok_or(Refusal::InvalidValue)?;
+                    let stored = if cap == 0 { "all".to_string() } else { cap.to_string() };
+                    item.extra.insert(GROUP_ROW_LIMIT_KEY.into(), Value::String(stored));
+                }
+            }
+            match patch.revealed {
+                Patch::Keep => {}
+                Patch::Clear | Patch::Set(0) => {
+                    item.extra.remove(GROUP_REVEALED_KEY);
+                }
+                Patch::Set(rows) => {
+                    if !(1..=MAX_GROUP_REVEALED).contains(&rows) {
+                        return Err(Refusal::InvalidValue);
+                    }
+                    item.extra.insert(GROUP_REVEALED_KEY.into(), Value::from(rows));
+                }
+            }
             Ok(())
         }),
         Op::GroupUngroup { id } => {
@@ -403,10 +428,22 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
             let parent = group.parent.clone();
             let children: Vec<ItemId> =
                 tx.doc.list(&section, Some(id.as_str())).map(|child| child.id.clone()).collect();
+            // A member pinned in the group stays pinned. In a parent group or
+            // in the Pinned band the place below keeps its pin; at the top
+            // level of a list no pin can rest, so it joins the Pinned band.
+            let leaves_for_band = parent.is_none() && section != PINNED_SECTION_ID;
+            let (to_band, children): (Vec<ItemId>, Vec<ItemId>) =
+                children.into_iter().partition(|child| {
+                    leaves_for_band && tx.doc.item(child).is_some_and(Item::pinned_in_group)
+                });
             if !children.is_empty() {
                 // Into the ungrouped group's own place: its parent group, or the top level.
                 let to = Target { section, parent, after: Some(id.clone()), ..Target::default() };
                 place(tx, &children, &to)?;
+            }
+            if !to_band.is_empty() {
+                ensure_pinned_section(tx);
+                place(tx, &to_band, &Target::end(PINNED_SECTION_ID))?;
             }
             tx.remove_item(id);
             Ok(())
@@ -423,6 +460,10 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
         }
         Op::Close { refs } => {
             close(tx, refs);
+            Ok(())
+        }
+        Op::MachineForget { session_id } => {
+            forget_machine(tx, session_id);
             Ok(())
         }
         Op::ItemPut { item } => {
@@ -574,19 +615,15 @@ pub(super) fn neighbors(
     })
 }
 
-/// Move `ids` (in this order, as one run) to `to`.
-pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refusal> {
-    let mut moved: Vec<ItemId> = Vec::with_capacity(ids.len());
-    for id in ids {
-        if !moved.contains(id) {
-            moved.push(id.clone());
-        }
-    }
-    if moved.is_empty() {
-        return Ok(());
-    }
-    let moved_set: HashSet<ItemId> = moved.iter().cloned().collect();
-    let section = tx.doc.section(&to.section).ok_or(Refusal::UnknownSection)?;
+/// Validate a destination before mutation, including remembered Unpin targets
+/// whose group topology or machine may have changed since Pin.
+pub(super) fn validate_placement(
+    doc: &Doc,
+    moved: &[ItemId],
+    moved_set: &HashSet<ItemId>,
+    to: &Target,
+) -> Result<(), Refusal> {
+    let section = doc.section(&to.section).ok_or(Refusal::UnknownSection)?;
     if matches!(section.kind, SectionKind::App { .. }) {
         return Err(Refusal::ProviderOwned);
     }
@@ -594,38 +631,37 @@ pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refu
     let mut parent_machine = None;
     let mut parent_level = 0;
     if let Some(parent) = &to.parent {
-        let group = tx.doc.item(parent).ok_or(Refusal::UnknownItem)?;
+        let group = doc.item(parent).ok_or(Refusal::UnknownItem)?;
         if !group.body.is_group() || group.section != to.section {
             return Err(Refusal::Nesting);
         }
         // Not into itself or anything under a moved group.
         if moved_set.contains(parent)
-            || tx.doc.ancestors(group).iter().any(|ancestor| moved_set.contains(&ancestor.id))
+            || doc.ancestors(group).iter().any(|ancestor| moved_set.contains(&ancestor.id))
         {
             return Err(Refusal::InvalidTarget);
         }
-        parent_level = tx.doc.group_level(group);
-        let root = tx.doc.root(group);
-        parent_machine = tx
-            .doc
+        parent_level = doc.group_level(group);
+        let root = doc.root(group);
+        parent_machine = doc
             .descendants(root)
             .into_iter()
             .filter(|child| {
                 !moved_set.contains(&child.id)
-                    && !tx.doc.ancestors(child).iter().any(|a| moved_set.contains(&a.id))
+                    && !doc.ancestors(child).iter().any(|a| moved_set.contains(&a.id))
             })
             .find_map(|child| child.body.workspace().map(|r| r.session_id.clone()));
     }
     let mut moved_machine: Option<String> = None;
-    for id in &moved {
-        let item = tx.doc.item(id).ok_or(Refusal::UnknownItem)?;
+    for id in moved {
+        let item = doc.item(id).ok_or(Refusal::UnknownItem)?;
         if to.parent.is_some()
             && item.body.is_group()
-            && parent_level + tx.doc.group_height(item) > MAX_GROUP_DEPTH
+            && parent_level + doc.group_height(item) > MAX_GROUP_DEPTH
         {
             return Err(Refusal::Nesting);
         }
-        if let Some(machine) = tx.doc.item_machine(item) {
+        if let Some(machine) = doc.item_machine(item) {
             if target_machine.as_ref().is_some_and(|target| *target != machine)
                 || parent_machine.as_ref().is_some_and(|group| *group != machine)
             {
@@ -639,6 +675,22 @@ pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refu
             }
         }
     }
+    Ok(())
+}
+
+/// Move `ids` (in this order, as one run) to `to`.
+pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refusal> {
+    let mut moved: Vec<ItemId> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !moved.contains(id) {
+            moved.push(id.clone());
+        }
+    }
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let moved_set: HashSet<ItemId> = moved.iter().cloned().collect();
+    validate_placement(tx.doc, &moved, &moved_set, to)?;
     // Archived items list last (archiving-DESIGN.md): a run that mixes both
     // goes in two steps, and each keeps to its side.
     let (archived, unarchived): (Vec<ItemId>, Vec<ItemId>) =
@@ -650,11 +702,11 @@ pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refu
     let archived = !archived.is_empty();
     if let Some(group) = &to.parent {
         // A group lists its pinned members first (pinning-DESIGN.md): a run
-        // that mixes both goes in two steps, and each keeps to its side.
+        // that mixes both goes in two steps, and each keeps to its side. A
+        // row that comes pinned (a member pinned in another group, a workspace
+        // from the Pinned band) keeps its pin in this one.
         let stays_pinned = |id: &ItemId| {
-            tx.doc
-                .item(id)
-                .is_some_and(|item| item.pinned_in_group() && item.parent.as_ref() == Some(group))
+            tx.doc.item(id).is_some_and(|item| item.pinned_in_group() || band_workspace(item))
         };
         let (pinned, unpinned): (Vec<ItemId>, Vec<ItemId>) =
             moved.iter().cloned().partition(|id| stays_pinned(id));
@@ -668,6 +720,16 @@ pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refu
     }
     let to = archived_side(tx.doc, to, &moved_set, archived)?;
     place_run(tx, &moved, &moved_set, &to)
+}
+
+/// A workspace pinned at the top level of the Pinned band. A row that is being
+/// made (Adopt, ItemAdd into a pinned group) sits in its section with no order
+/// key until it is placed: it is not a band row.
+fn band_workspace(item: &Item) -> bool {
+    item.section == PINNED_SECTION_ID
+        && item.parent.is_none()
+        && item.body.workspace().is_some()
+        && !item.order.is_empty()
 }
 
 /// `to` moved to the pinned (or unpinned) side of `group`'s members.
@@ -752,33 +814,54 @@ fn place_run(
             (ids, item.section.clone())
         })
         .collect();
-    // Where each top-level item entering the Pinned band sat, for Unpin.
+    // Where each item entering the Pinned band sat (its section, the group it was a member of, the
+    // sibling before it), for Unpin.
     let enters_band = to.section == PINNED_SECTION_ID && to.parent.is_none();
     let unpin_to: HashMap<ItemId, Value> = moved
         .iter()
         .filter_map(|id| tx.doc.item(id))
-        .filter(|item| enters_band && item.parent.is_none() && item.section != PINNED_SECTION_ID)
+        .filter(|item| enters_band && (item.section != PINNED_SECTION_ID || item.parent.is_some()))
         .map(|item| {
-            let after = tx.doc.list_entries(&item.section, None).and_then(|set| {
-                Doc::entry_before(set, &(item.order.clone(), item.id.clone()), &|id| {
-                    moved_set.contains(id)
-                })
-            });
+            let after =
+                tx.doc.list_entries(&item.section, item.parent.as_deref()).and_then(|set| {
+                    Doc::entry_before(set, &(item.order.clone(), item.id.clone()), &|id| {
+                        moved_set.contains(id)
+                    })
+                });
             let after = after.map_or(Value::Null, |(_, id)| Value::String(id.clone()));
-            (item.id.clone(), serde_json::json!({ "section": item.section, "after": after }))
+            let mut place = serde_json::Map::new();
+            place.insert("section".into(), Value::String(item.section.clone()));
+            place.insert("after".into(), after);
+            place.insert("order".into(), Value::String(item.order.clone()));
+            if let Some(parent) = &item.parent {
+                place.insert("parent".into(), Value::String(parent.clone()));
+            }
+            let place = Value::Object(place);
+            (item.id.clone(), place)
         })
+        .collect();
+    // A workspace pinned in the band keeps its pin as a member of a group.
+    let band_pins: HashSet<ItemId> = moved
+        .iter()
+        .filter(|id| to.parent.is_some() && tx.doc.item(id).is_some_and(band_workspace))
+        .cloned()
         .collect();
     for (id, key) in assignments {
         let is_moved = moved_set.contains(&id);
         let remembered = unpin_to.get(&id).cloned();
+        let band_pin = band_pins.contains(&id);
         tx.edit_item(&id, |item| {
             item.order = key;
             if is_moved {
-                // A member pinned in its group is pinned there only.
-                if item.parent != to.parent {
+                // A pin inside a group goes with the member into another
+                // group. At a top level the place says it: the Pinned band
+                // pins, a list does not, and no mark stays to revive later.
+                if to.parent.is_none() {
                     item.extra.remove(PINNED_IN_GROUP_KEY);
+                } else if band_pin {
+                    item.extra.insert(PINNED_IN_GROUP_KEY.into(), Value::Bool(true));
                 }
-                if to.section != PINNED_SECTION_ID {
+                if to.section != PINNED_SECTION_ID || to.parent.is_some() {
                     item.extra.remove(UNPIN_TO_KEY);
                 }
                 if let Some(place) = remembered {
@@ -832,146 +915,67 @@ fn ensure_pinned_section(tx: &mut Tx) {
     tx.put_section(section);
 }
 
-/// Pin (plans/cmux-next/pinning-DESIGN.md). A group member stays in its
-/// group, marked pinned, after the group's other pinned members. Any other
-/// item goes to the end of the Pinned band; [`place`] remembers where it was.
+/// Pin (plans/cmux-next/pinning-DESIGN.md rule 3). A workspace that is a member
+/// of a group is pinned inside that group: it stays a member, takes the mark
+/// (`extra.pinned`) and goes last among the group's pinned members, which the
+/// group lists first ([`place`] keeps the two runs apart). Every other item (a
+/// loose row, a group with its tree, a link, tab or app in a group) goes to the
+/// end of the Pinned band, and [`place`] remembers where it sat for Unpin. This
+/// replaces the rule of 2026-11-23 (ask-b5d3e0efb6), which sent a member out of
+/// its group to the band.
 fn pin(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {
     // A pin is not archived: it comes back first.
     unarchive(tx, ids)?;
-    let mut moving = Vec::new();
+    let mut to_band = Vec::new();
+    // Each group's newly pinned members, in the order given.
+    let mut in_groups: Vec<(Target, Vec<ItemId>)> = Vec::new();
     for id in ids {
         let item = tx.doc.item(id).ok_or(Refusal::UnknownItem)?;
-        if let Some(group) = item.parent.clone() {
-            if item.pinned_in_group() {
-                continue;
+        match &item.parent {
+            Some(group) if item.body.workspace().is_some() => {
+                if item.pinned_in_group() {
+                    continue;
+                }
+                let at = in_groups
+                    .iter()
+                    .position(|(to, _)| to.parent.as_ref() == Some(group))
+                    .unwrap_or_else(|| {
+                        let to = Target {
+                            section: item.section.clone(),
+                            parent: Some(group.clone()),
+                            ..Target::default()
+                        };
+                        in_groups.push((to, Vec::new()));
+                        in_groups.len() - 1
+                    });
+                if let Some((_, members)) = in_groups.get_mut(at)
+                    && !members.contains(id)
+                {
+                    members.push(id.clone());
+                }
             }
-            let section = item.section.clone();
+            _ => {
+                if item.section != PINNED_SECTION_ID || item.parent.is_some() {
+                    to_band.push(id.clone());
+                }
+            }
+        }
+    }
+    for (to, members) in in_groups {
+        for id in &members {
             tx.edit_item(id, |item| {
                 item.extra.insert(PINNED_IN_GROUP_KEY.into(), Value::Bool(true));
                 Ok(())
             })?;
-            let index = pinned_members(tx.doc, &section, &group, id);
-            let to =
-                Target { section, parent: Some(group), index: Some(index), ..Target::default() };
-            place(tx, std::slice::from_ref(id), &to)?;
-        } else if item.section != PINNED_SECTION_ID {
-            moving.push(id.clone());
         }
+        // Asked to the group's end, a pinned run lands at the end of its pins.
+        place(tx, &members, &to)?;
     }
-    if moving.is_empty() {
+    if to_band.is_empty() {
         return Ok(());
     }
     ensure_pinned_section(tx);
-    place(tx, &moving, &Target::end(PINNED_SECTION_ID))
-}
-
-/// Unpin. A member pinned in its group goes right under the group's other
-/// pinned members; any other group member is not pinned and stays (a tree
-/// pinned with its top group unpins with it). An item in the Pinned band (or a custom section) goes
-/// back where it was pinned from when that place is still there, else to
-/// the top of its own machine section.
-fn unpin(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {
-    for id in ids {
-        let item = tx.doc.item(id).ok_or(Refusal::UnknownItem)?;
-        if item.pinned_in_group() {
-            let (section, group) = (item.section.clone(), item.parent.clone());
-            tx.edit_item(id, |item| {
-                item.extra.remove(PINNED_IN_GROUP_KEY);
-                Ok(())
-            })?;
-            let index =
-                group.as_deref().map_or(0, |group| pinned_members(tx.doc, &section, group, id));
-            let to = Target { section, parent: group, index: Some(index), ..Target::default() };
-            place(tx, std::slice::from_ref(id), &to)?;
-            continue;
-        }
-        // A member of a group that is not pinned in it is not pinned itself
-        // (in a pinned tree, it is pinned with its top group): it stays.
-        if item.parent.is_some() {
-            continue;
-        }
-        let machine = unpin_machine(tx.doc, item).ok_or(Refusal::NoMachine)?;
-        if tx
-            .doc
-            .section(&item.section)
-            .is_some_and(|section| section.kind.machine() == Some(machine.as_str()))
-        {
-            continue;
-        }
-        let target = remembered_place(tx.doc, item, &machine);
-        let target = match target {
-            Some(target) => target,
-            // Nowhere remembered: the top of its machine section, as Move to Top (Chief's default, 2026-10-20).
-            None => Target {
-                section: ensure_machine_section(tx, &machine),
-                index: Some(0),
-                ..Target::default()
-            },
-        };
-        place(tx, std::slice::from_ref(id), &target)?;
-    }
-    Ok(())
-}
-
-/// The machine Unpin returns `item` to: its workspaces' (a group's
-/// members). A group with none (an empty saved group, kept when its
-/// workspaces closed) goes back to the machine section it was pinned from,
-/// else to the first machine section; it was refused (`no_machine`), so an
-/// empty pinned group could never be unpinned.
-fn unpin_machine(doc: &Doc, item: &Item) -> Option<String> {
-    if let Some(machine) = doc.item_machine(item) {
-        return Some(machine);
-    }
-    if !item.body.is_group() {
-        return None;
-    }
-    let machine_of = |section: &Section| section.kind.machine().map(str::to_owned);
-    item.extra
-        .get(UNPIN_TO_KEY)
-        .and_then(|place| place.get("section"))
-        .and_then(Value::as_str)
-        .and_then(|section| doc.section(section))
-        .and_then(machine_of)
-        .or_else(|| {
-            doc.sections()
-                .iter()
-                .filter(|section| section.kind.machine().is_some())
-                .min_by(|a, b| a.order.cmp(&b.order))
-                .and_then(machine_of)
-        })
-}
-
-/// How many members of `group` other than `except` are pinned in it.
-fn pinned_members(doc: &Doc, section: &str, group: &str, except: &str) -> i64 {
-    let count = doc
-        .list(section, Some(group))
-        .filter(|child| child.id != except && child.pinned_in_group())
-        .count();
-    i64::try_from(count).unwrap_or(i64::MAX)
-}
-
-/// Where Unpin puts `item` back: its `extra.unpin_to` place, while that
-/// section is `machine`'s own and the neighbor it sat after still sits at
-/// that section's top level. Nil: no place is remembered, or it is gone.
-fn remembered_place(doc: &Doc, item: &Item, machine: &str) -> Option<Target> {
-    let remembered = item.extra.get(UNPIN_TO_KEY)?;
-    let section = remembered.get("section")?.as_str()?;
-    if doc.section(section)?.kind.machine() != Some(machine) {
-        return None;
-    }
-    match remembered.get("after").and_then(Value::as_str) {
-        None => Some(Target { section: section.into(), index: Some(0), ..Target::default() }),
-        Some(after) => {
-            let anchor = doc.item(after)?;
-            (anchor.id != item.id && anchor.section == section && anchor.parent.is_none()).then(
-                || Target {
-                    section: section.into(),
-                    after: Some(after.into()),
-                    ..Target::default()
-                },
-            )
-        }
-    }
+    place(tx, &to_band, &Target::end(PINNED_SECTION_ID))
 }
 
 fn adopt(tx: &mut Tx, refs: &[WorkspaceRef], to: Option<&Target>) -> Result<(), Refusal> {
@@ -1032,6 +1036,47 @@ fn close(tx: &mut Tx, refs: &[WorkspaceRef]) {
             emptied = group.parent.clone();
             tx.remove_item(&parent);
         }
+    }
+}
+
+/// [`Op::MachineForget`]: the machine section of `session` with everything
+/// in it, and each item that places one of its workspaces in another section,
+/// with the groups there that it leaves empty. One pass over the items: it
+/// runs once per machine that went away, never per interaction.
+fn forget_machine(tx: &mut Tx, session: &str) {
+    let section = tx.doc.machine_section(session).map(|section| section.id.clone());
+    let mut gone: Vec<ItemId> = Vec::new();
+    let mut parents: Vec<(SectionId, ItemId)> = Vec::new();
+    for item in tx.doc.items_unordered() {
+        let in_section = section.as_deref() == Some(item.section.as_str());
+        let placed_elsewhere =
+            item.body.workspace().is_some_and(|reference| reference.session_id == session);
+        if !in_section && !placed_elsewhere {
+            continue;
+        }
+        gone.push(item.id.clone());
+        if !in_section && let Some(parent) = &item.parent {
+            parents.push((item.section.clone(), parent.clone()));
+        }
+    }
+    gone.sort_unstable();
+    for id in &gone {
+        tx.remove_item(id);
+    }
+    // Each group outside the machine section that it leaves empty goes, up the tree.
+    for (section, parent) in parents {
+        let mut emptied = Some(parent);
+        while let Some(parent) = emptied {
+            let Some(group) = tx.doc.item(&parent) else { break };
+            if tx.doc.list_len(&section, Some(parent.as_str())) != 0 {
+                break;
+            }
+            emptied = group.parent.clone();
+            tx.remove_item(&parent);
+        }
+    }
+    if let Some(id) = section {
+        tx.remove_section(&id);
     }
 }
 

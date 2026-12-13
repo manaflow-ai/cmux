@@ -16,6 +16,9 @@ import unittest
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[1] / "script-storm-bench.py"
+sys.path.insert(0, str(BENCH.parent))
+# uptime: the worker's clock for its reply times, so the window this test sends is on the same clock.
+from bench_cli_storm import MAX_PTY_LIMIT, uptime  # noqa: E402
 # Runs the worker with the host's PTY count fixed, so the result does not depend on the PTYs other agents hold.
 BOOT = ("import sys, runpy; sys.path.insert(0, sys.argv[1].rsplit('/', 1)[0]); import bench_cli_storm; "
         "count = int(sys.argv[3]); bench_cli_storm.ptys_in_use = lambda: count; "
@@ -95,9 +98,9 @@ class StormWorkerTests(unittest.TestCase):
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         first = json.loads(worker.stdout.readline())
         self.assertTrue(first.get("running"), first)
-        start = time.clock_gettime(time.CLOCK_UPTIME_RAW)
-        time.sleep(seconds)  # the storm's length
-        end = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+        start = uptime()
+        time.sleep(seconds)  # sleep-ok: the storm's length, the measured window
+        end = uptime()
         out, err = worker.communicate(json.dumps({"window": [start, end]}) + "\n", timeout=120)
         self.assertEqual(worker.returncode, 0, err)
         return json.loads(out.strip().splitlines()[-1]), daemon
@@ -131,8 +134,6 @@ class StormWorkerTests(unittest.TestCase):
         self.assertLessEqual(abs(columns["new-pane-right"] - columns["new-row"]), 1, dict(columns))
 
     def test_no_create_when_the_host_ptys_are_at_the_limit(self):
-        sys.path.insert(0, str(BENCH.parent))
-        from bench_cli_storm import MAX_PTY_LIMIT
         report, daemon = self.storm(ptys_in_use=MAX_PTY_LIMIT - 1, seconds=1.0)
         column = report["column"]
         self.assertEqual(column["creates_ok"], 0)

@@ -47,6 +47,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+# nightly-sign.yml runs this as `python3 -I`, which leaves the script's folder off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
+
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
 SOURCE_WORKFLOW_PATH = ".github/workflows/nightly.yml"
 SOURCE_WORKFLOW_FILE = "nightly.yml"
@@ -64,6 +68,22 @@ TARBALL = "cmux-prepared-app.tar.gz"
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 PER_PAGE = 100
 CHUNK = 1 << 20
+
+
+def check_runner_pool(job: dict, trusted_labels: frozenset[str]) -> None:
+    """Refuse a producing job that did not run on a trusted build runner (signer-service.md, migration step 2).
+
+    The job's `labels` (GitHub's job JSON) must include one of `trusted_labels`; a job with no labels is refused.
+    An empty set turns the check off (today's behaviour).
+    """
+    if not trusted_labels:
+        return
+    labels = job.get("labels")
+    if not isinstance(labels, list) or not trusted_labels.intersection(str(x) for x in labels):
+        fail(
+            f"job {job.get('name')!r} ran on runner {job.get('runner_name')!r} with labels {labels!r}, "
+            "none of them a trusted build pool label"
+        )
 
 
 class Refused(Exception):
@@ -301,7 +321,10 @@ def fetch_tarball(gh: GitHub, artifact: dict, expected_tarball: str, dest: Path)
     limit = int(artifact.get("size_in_bytes") or 0) + (64 << 20)
     written = 0
     try:
-        with urllib.request.urlopen(urllib.request.Request(url), timeout=300) as resp, zip_path.open("wb") as out:
+        # Each wait ends after 300 s of silence, as urlopen(timeout=300) did, and the whole download within the
+        # admit job's own 30-minute limit (nightly-sign.yml), which nothing short of the job bounded before.
+        with deadline_http.stream(urllib.request.Request(url), 30 * 60, stall=300, raise_errors=True) as resp, \
+                zip_path.open("wb") as out:
             while chunk := resp.read(CHUNK):
                 written += len(chunk)
                 if written > limit:
@@ -334,7 +357,8 @@ def fetch_tarball(gh: GitHub, artifact: dict, expected_tarball: str, dest: Path)
         )
 
 
-def admit(gh: GitHub, repo: str, run_id: str, attempt: str, out: Path) -> dict:
+def admit(gh: GitHub, repo: str, run_id: str, attempt: str, out: Path,
+          trusted_labels: frozenset[str] = frozenset()) -> dict:
     run = check_identity(gh, repo, run_id, attempt)
     branch, channel, track, ahead_by = check_ref(gh, repo, run)
     jobs, primaries = prepare_jobs(gh, repo, run)
@@ -342,6 +366,8 @@ def admit(gh: GitHub, repo: str, run_id: str, attempt: str, out: Path) -> dict:
     for variant in VARIANTS:
         if variant in jobs:
             records[variant] = producer_digest(gh, repo, jobs[variant], variant, channel, primaries.get(variant))
+    for _, _, _, producer in records.values():
+        check_runner_pool(producer, trusted_labels)
     publishes = {publish for _, _, publish, _ in records.values()}
     if publishes != {True}:
         if publishes == {False}:
@@ -405,7 +431,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--source-run-id", required=True)
     parser.add_argument("--source-run-attempt", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--trusted-runner-labels", default="",
+                        help="comma-separated trusted build pool labels; empty (default) skips the check")
     args = parser.parse_args(argv)
+    trusted_labels = frozenset(x.strip() for x in args.trusted_runner_labels.split(",") if x.strip())
     token = os.environ.get("GH_TOKEN", "")
     result: dict
     code = 0
@@ -418,7 +447,8 @@ def main(argv: list[str]) -> int:
             fail("invalid source run attempt")
         if not token:
             fail("GH_TOKEN is not set")
-        result = admit(GitHub(token), args.repo, args.source_run_id, args.source_run_attempt, args.out)
+        result = admit(GitHub(token), args.repo, args.source_run_id, args.source_run_attempt, args.out,
+                       trusted_labels)
         print(f"admitted: run {args.source_run_id} attempt {args.source_run_attempt}")
     except Skipped as reason:
         result = {"admitted": False, "verdict": "skipped", "reason": str(reason)}

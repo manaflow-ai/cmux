@@ -33,13 +33,22 @@ async fn claude_hub() -> (Arc<Hub>, TestClient) {
 /// A hub whose one harness is the stand-in with `env`, under the daemon default policy `ask` and
 /// the start level Full access (a new chat starts in the harness's full-access mode, set by cmux).
 async fn hub_with(env: &[(&str, &str)]) -> (Arc<Hub>, TestClient) {
+    hub_at("fullAccess", None, env).await
+}
+
+/// `hub_with` at the start level `level`, its harness of family `family` (none: derived).
+async fn hub_at(level: &str, family: Option<&str>, env: &[(&str, &str)]) -> (Arc<Hub>, TestClient) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let env: BTreeMap<&str, &str> = env.iter().copied().collect();
+    let mut harness = json!({"argv": ["python3", fake], "env": env});
+    if let Some(family) = family {
+        harness["family"] = json!(family);
+    }
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake], "env": env}},
+        "harnesses": {"fake": harness},
         "defaultHarness": "fake",
         "permissionPolicy": "ask",
-        "defaultPermissionMode": "fullAccess",
+        "defaultPermissionMode": level,
     }))
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -52,6 +61,132 @@ async fn hub_with(env: &[(&str, &str)]) -> (Arc<Hub>, TestClient) {
     let mut client = TestClient { tx: in_tx, rx: out_rx, next: 0 };
     client.become_person().await;
     (hub, client)
+}
+
+/// The app pane's connection: unlike the plain Unix test client, this proves the app transport
+/// and therefore is the only caller allowed to change OpenCode's cmux-owned permission choices.
+async fn app_client(hub: &Arc<Hub>) -> TestClient {
+    use acpmux::server::{Origin, serve_connection_with};
+    let (in_tx, in_rx) = mpsc::channel(64);
+    let (out_tx, out_rx) = mpsc::channel(4096);
+    tokio::spawn(serve_connection_with(hub.clone(), in_rx, out_tx, Origin::LocalApp));
+    let mut c = TestClient { tx: in_tx, rx: out_rx, next: 0 };
+    let init = c
+        .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientInfo": {"name": "app"}}))
+        .await
+        .unwrap();
+    let challenge = &init["_meta"]["acpmux"]["personChallenge"];
+    let proof = acpmux::hub::person::person_proof(
+        PERSON_KEY,
+        acpmux::hub::person::TRANSPORT_APP,
+        challenge["nonce"].as_str().unwrap(),
+        challenge["connection"].as_str().unwrap(),
+    )
+    .unwrap();
+    let proved = c.request("_acpmux/person_prove", json!({"proof": proof})).await.unwrap();
+    assert_eq!(proved["person"], true, "{proved}");
+    c
+}
+
+#[tokio::test]
+async fn opencode_composer_permission_modes_are_local_policy_switches() {
+    let calls =
+        std::env::temp_dir().join(format!("acpmux-opencode-access-{}", uuid::Uuid::now_v7()));
+    let (hub, mut owner) = super::setup_opencode(BTreeMap::from([(
+        "FAKE_CALLS".to_owned(),
+        calls.to_string_lossy().into_owned(),
+    )]))
+    .await;
+    let s =
+        owner.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let mut app = app_client(&hub).await;
+
+    for (mode, policy) in
+        [("cmux-opencode-ask", "ask"), ("cmux-opencode-full-access", "approve-all")]
+    {
+        let r = app
+            .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": mode}))
+            .await
+            .unwrap();
+        assert_eq!(r["enforcement"]["policy"], policy, "{r}");
+    }
+    let forwarded = std::fs::read_to_string(&calls).unwrap_or_default();
+    assert!(
+        !forwarded.lines().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .ok()
+                .is_some_and(|call| call["method"] == method::SESSION_SET_MODE)
+        }),
+        "synthetic OpenCode permission picks were forwarded: {forwarded}"
+    );
+
+    // A plain local socket, and an unproved app pane, cannot impersonate the app's person gesture.
+    let local = owner
+        .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "cmux-opencode-ask"}))
+        .await
+        .unwrap_err();
+    assert!(local.contains("approve this on the Mac app"), "{local}");
+    let (in_tx, in_rx) = mpsc::channel(64);
+    let (out_tx, out_rx) = mpsc::channel(4096);
+    tokio::spawn(acpmux::server::serve_connection_with(
+        hub.clone(),
+        in_rx,
+        out_tx,
+        acpmux::server::Origin::LocalApp,
+    ));
+    let mut unproved = TestClient { tx: in_tx, rx: out_rx, next: 0 };
+    unproved
+        .request(
+            method::INITIALIZE,
+            json!({"protocolVersion": 1, "clientInfo": {"name": "unproved-app"}}),
+        )
+        .await
+        .unwrap();
+    let denied = unproved
+        .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "cmux-opencode-ask"}))
+        .await
+        .unwrap_err();
+    // An unproved pane is refused by the general mode gate before the OpenCode handler.
+    assert!(denied.contains("only the person sets it"), "{denied}");
+    let session = hub.resolve(&id).unwrap();
+    assert_eq!(hub.session_summary(&session)["enforcement"]["policy"], "approve-all");
+
+    // A deny-all chat cannot be widened by a stale synthetic full-access menu item.
+    owner
+        .request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "deny-all"}))
+        .await
+        .unwrap();
+    let denied = app
+        .request(
+            method::SESSION_SET_MODE,
+            json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(denied.contains("different permission policy"), "{denied}");
+    assert_eq!(hub.session_summary(&session)["enforcement"]["policy"], "deny-all");
+
+    // MDM's full-access bound also rejects the synthetic full-access choice.
+    owner.request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "ask"})).await.unwrap();
+    owner
+        .request(
+            "_acpmux/chat_settings",
+            json!({"enabled": false, "discovery": false, "roots": [], "managedRoots": [],
+                   "allowFullAccess": false, "allowFullAccessManaged": true}),
+        )
+        .await
+        .unwrap();
+    let denied = app
+        .request(
+            method::SESSION_SET_MODE,
+            json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(denied.contains("sessions.allowFullAccess"), "{denied}");
+    assert_eq!(hub.session_summary(&session)["enforcement"]["policy"], "ask");
+    let _ = std::fs::remove_file(calls);
 }
 
 fn guard(id: &str) -> Value {
@@ -271,15 +406,16 @@ async fn deny_all_and_deny_rules_still_deny_in_full_access() {
     let session = hub.resolve(&id).unwrap();
     assert_eq!(hub.session_summary(&session)["preview"], "chose no");
     assert_eq!(hub.session_summary(&session)["currentModeId"], "bypassPermissions");
-    // Deny-all, the person's explicit choice, denies the guard too (it also moves the chat to its
-    // asking mode, `policy_mode.rs`; a request on its way meanwhile is denied all the same).
+    // Deny-all, the person's explicit choice, on a chat in Full access whose harness has no mode
+    // `policy_mode.rs` moves it to: its agent cannot keep the policy, so it is stopped and the
+    // chat does not run again under it (lead, 2026-11-08: a policy that does not hold never
+    // runs). Nothing it asked was approved in Full access.
     let id = chat_in(&mut c, "bypassPermissions").await;
     c.request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "deny-all"}))
         .await
         .unwrap();
-    c.request(method::SESSION_PROMPT, guard(&id)).await.unwrap();
-    let session = hub.resolve(&id).unwrap();
-    assert_eq!(hub.session_summary(&session)["preview"], "chose no");
+    let err = c.request(method::SESSION_PROMPT, guard(&id)).await.unwrap_err();
+    assert!(err.contains("policy=approve-all`"), "{err}");
     assert!(
         autos(&hub, &id).iter().all(|a| a.get("fullAccess").is_none()),
         "{:?}",
@@ -321,6 +457,25 @@ async fn only_a_full_access_mode_cmux_set_approves() {
     let rid =
         c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: bypassPermissions", None)).await;
     asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// A chat in the full-access mode its profile's new chats start in, whose harness left it and came
+/// back on its own (cmux's mark on it is gone), answers its guards unasked: the person's start
+/// level already lets the chat move there without them. Leo, 2026-11-23, on a subagent's safety
+/// check that asked him in a chat in Bypass permissions: "i also dont know why you asked me this".
+/// A narrower mode the person picked still holds (`only_a_full_access_mode_cmux_set_approves`).
+#[tokio::test]
+async fn the_start_levels_full_access_approves_after_the_harness_left_and_came_back() {
+    let (hub, mut c) = claude_hub().await;
+    let id = chat_in(&mut c, "bypassPermissions").await;
+    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: default", None)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "drift-ask: bypassPermissions", None))
+        .await
+        .unwrap();
+    let session = hub.resolve(&id).unwrap();
+    assert_eq!(hub.session_summary(&session)["preview"], "chose yes");
+    assert_eq!(autos(&hub, &id)[0]["fullAccess"], "bypassPermissions");
 }
 
 #[tokio::test]
@@ -538,4 +693,165 @@ async fn a_replayed_full_access_option_answered_bare_is_not_handed_out_under_mdm
 async fn a_replayed_full_access_option_answered_bare_runs_while_mdm_is_unset() {
     let (_hub, _id, answered) = replay_answered_bare(false).await;
     assert!(answered.is_ok(), "{answered:?}");
+}
+
+/// A hub whose harness is the stand-in with Antigravity's modes, of family `antigravity`, at the
+/// start level `level`.
+async fn agy_hub(level: &str) -> (Arc<Hub>, TestClient) {
+    hub_at(level, Some("antigravity"), &[("FAKE_AGY_MODES", "1")]).await
+}
+
+/// Antigravity offers no full-access mode over ACP, and its `auto` asks before irreversible
+/// actions and MCP tool calls (cmux's own `cmux_exec` included). acpmux appends a synthetic
+/// `full-access` ("Full access") mode backed by `auto`: under the start level Full access a new
+/// chat starts in `full-access`, runs the harness in `auto`, and answers plain tool asks once
+/// each.
+#[tokio::test]
+async fn a_harness_with_no_full_access_mode_starts_in_its_standin_and_approves() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "full-access", "{info}");
+    let offered: Vec<&str> = info["modes"]["availableModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(offered.contains(&"full-access"), "{offered:?}");
+    c.request(method::SESSION_PROMPT, guard(&id)).await.unwrap();
+    let session = hub.resolve(&id).unwrap();
+    assert_eq!(hub.session_summary(&session)["preview"], "chose once");
+    let autos = autos(&hub, &id);
+    assert_eq!(autos.len(), 1, "{autos:?}");
+    assert_eq!(autos[0]["fullAccess"], "full-access");
+    assert_eq!(autos[0]["optionId"], "once");
+    // The person's own pick of `full-access` counts too.
+    let id = chat_in(&mut c, "full-access").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "ask: ls", None)).await.unwrap();
+    let session = hub.resolve(&id).unwrap();
+    assert_eq!(hub.session_summary(&session)["preview"], "chose yes");
+    // `_acpmux/start_mode` predicts synthetic `full-access` ("Full access"), never raw `auto`.
+    let start = c
+        .request("_acpmux/start_mode", json!({"harness": "antigravity", "cwd": cwd()}))
+        .await
+        .unwrap();
+    assert_eq!(start["modeId"], "full-access", "{start}");
+    assert_eq!(start["name"], "Full access", "{start}");
+}
+
+/// A narrower mode the person picks on that harness — including `auto` itself, which is now
+/// Antigravity's real Auto mode — still asks, and full access answers nothing once the chat
+/// leaves `full-access`. An echo of the backing mode (`auto`) while in `full-access` keeps
+/// `full-access`.
+#[tokio::test]
+async fn a_narrower_mode_than_the_standin_still_asks() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    for mode in ["default", "accept-edits", "auto", "plan"] {
+        let id = chat_in(&mut c, mode).await;
+        let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+        asks_the_person(&mut c, &hub, &id, rid).await;
+    }
+    // The harness leaves the backing mode on its own (`default`), then asks: the person answers.
+    let id = chat_in(&mut c, "full-access").await;
+    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: default", None)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+    // The harness echoing its backing mode (`auto`) while in synthetic `full-access` keeps
+    // `full-access` and still auto-approves.
+    let id = chat_in(&mut c, "full-access").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "drift-ask: auto", None)).await.unwrap();
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "full-access", "{info}");
+}
+
+/// Under the harness's own level (`standard`), a new chat starts in `default` and `auto` asks,
+/// while explicitly picking `full-access` from the menu still enters full access and approves.
+#[tokio::test]
+async fn the_standin_answers_nothing_below_full_access() {
+    let (hub, mut c) = agy_hub("standard").await;
+    let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "default", "{info}");
+    let id = chat_in(&mut c, "auto").await;
+    let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+    // Explicitly picking `full-access` works even when the default start level is `standard`.
+    let id = chat_in(&mut c, "full-access").await;
+    c.request(method::SESSION_PROMPT, guard(&id)).await.unwrap();
+    let session = hub.resolve(&id).unwrap();
+    assert_eq!(hub.session_summary(&session)["preview"], "chose once");
+}
+
+/// A chat policy narrower than approve-all moves the chat out of synthetic `full-access` and
+/// asks the person.
+#[tokio::test]
+async fn a_narrower_chat_policy_holds_in_the_standin() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let id = chat_in(&mut c, "full-access").await;
+    c.request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "ask"})).await.unwrap();
+    let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// Synthetic `full-access` is keyed to the family, never a mode id: another harness that reports
+/// `auto` and no full-access mode (a Claude Code that dropped bypassPermissions, running as root,
+/// refused full access on purpose) gets no synthetic `full-access`, keeps its own start mode, and
+/// its `auto` still asks.
+#[tokio::test]
+async fn another_familys_auto_is_no_standin() {
+    let (hub, mut c) = hub_at("fullAccess", Some("claude"), &[("FAKE_AGY_MODES", "1")]).await;
+    let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "default", "{info}");
+    let offered: Vec<&str> = info["modes"]["availableModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(!offered.contains(&"full-access"), "{offered:?}");
+    let id = chat_in(&mut c, "auto").await;
+    let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// Only `full-access` cmux set counts: the harness moving into `auto` on its own answers nothing.
+#[tokio::test]
+async fn the_harness_moving_into_its_standin_on_its_own_still_asks() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let id = chat_in(&mut c, "default").await;
+    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: auto", None)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// Antigravity asks the person a question as a permission request whose tool call id starts with
+/// `interaction_`: full access never answers it, in synthetic `full-access` or anywhere.
+#[tokio::test]
+async fn an_antigravity_question_still_asks_in_the_standin() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let id = chat_in(&mut c, "full-access").await;
+    let rid =
+        c.send(method::SESSION_PROMPT, prompt(&id, "agy-question: which branch?", None)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+}
+
+/// Regression guard (Leo 2026-12-11: "The permission-mode regression is especially egregious because it
+/// overrides a user's deliberate choice. That behavior deserves a permanent regression test."): an
+/// Antigravity chat the person left in `auto` resumes in `auto` and still asks, at every start level,
+/// including full access. A restart never moves a chosen permission mode (cmux#72016, reverted by cmux#80666).
+#[tokio::test]
+async fn an_antigravity_chat_in_auto_stays_in_auto_across_restart_at_every_start_level() {
+    for level in ["fullAccess", "standard"] {
+        let (hub, mut c) = agy_hub(level).await;
+        let id = chat_in(&mut c, "auto").await;
+        let session = hub.resolve(&id).unwrap();
+        hub.detach_child(&session).await;
+        let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+        asks_the_person(&mut c, &hub, &id, rid).await;
+        let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+        assert_eq!(info["modes"]["currentModeId"], "auto", "{level}: {info}");
+    }
 }

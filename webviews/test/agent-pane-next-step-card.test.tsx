@@ -12,7 +12,6 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { NEXT_STEP, turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { NextStepCard } from "../src/agent-session/acpmux/conversation/NextStepCard";
 import { nextStepAsk } from "../src/agent-session/acpmux/conversation/nextStepAsk";
-import { recapFrom } from "../src/agent-session/acpmux/recap";
 
 const ANSWER =
   "The lane ran about 40 slow commands in the foreground.\n\n[outward] Add a hook that pushes them to the background?\n- Yes, add the hook\n- Not now\n- Fix CI first";
@@ -68,35 +67,79 @@ describe("a tagged ask in the transcript", () => {
     expect(answerText(turnView(turn(ANSWER, "cancelled"), new Set()))).toBe(ANSWER);
   });
 
-  test("another agent's notice after the turn leaves the ask in the prose", () => {
+  // Leo, 2026-11-06: another agent's message answers nothing; the question stays the person's.
+  test("another agent's notice after the turn keeps the card waiting", () => {
     const drawn = turnView(
       [...turn(ANSWER), user("Report from the timer helper", 1, { incoming: { kind: "notice", text: "Timer fixed" } })],
       new Set(),
     );
-    expect(nextSteps(drawn)).toHaveLength(0);
-  });
-
-  test("the recap card steps aside for a tagged ask", () => {
-    expect(recapFrom(turn("[outward] Should I post the release notes?"))).toBeNull();
-    expect(recapFrom(turn("Done. Should I open a PR?"))?.question).toBe("Should I open a PR?");
+    expect(nextSteps(drawn)[0]?.nextStep?.ask.question).toBe("Add a hook that pushes them to the background?");
+    expect(nextSteps(drawn)[0]?.nextStep?.answer).toBeUndefined();
   });
 });
 
 describe("NextStepCard", () => {
   const ask = nextStepAsk(ANSWER)!;
-  test("waiting: the question and one button per answer, the first with ⌘↩", () => {
+  test("waiting: the question and one numbered row per answer, the first with ⌘↩", () => {
     const html = renderToStaticMarkup(
       createElement(NextStepCard, { ask, onAnswer: async () => undefined, registerKey: () => () => undefined }),
     );
     expect(html).toContain("Add a hook that pushes them to the background?");
     expect(html.match(/acpmux-next-step__answer\b(?!s)/g)).toHaveLength(3);
-    expect(html).toContain('aria-keyshortcuts="Meta+Enter"');
-    expect(html).toContain("⌘↩");
+    // The first row takes its number key and ⌘↩; the arrow, not a keycap, marks it (questionCard.css).
+    expect(html).toContain('aria-keyshortcuts="1 Meta+Enter"');
+    expect(html).toContain('aria-keyshortcuts="2"');
+    expect(html).toContain("acpmux-question-number");
   });
 
-  test("a pane that cannot send draws no buttons", () => {
-    const html = renderToStaticMarkup(createElement(NextStepCard, { ask }));
-    expect(html).not.toContain("acpmux-next-step__answer");
+  // Lucas, 2026-11-24: where the pane cannot send, the same card, read only, so it reads the same and
+  // stays as tall as its estimate. The answers are a numbered list; the last row says why.
+  test("a pane that cannot send draws the same card read only, with no control", () => {
+    const html = renderToStaticMarkup(createElement(NextStepCard, { ask, blocked: "watching" }));
+    expect(html).toContain("Needs your input");
+    expect(html).toContain("Add a hook that pushes them to the background?");
+    expect(html.match(/<li class="acpmux-next-step__answer"/g)).toHaveLength(3);
+    expect(html).toContain('<ul class="acpmux-next-step__answers" data-read-only="" role="list"');
+    for (const label of ["Yes, add the hook", "Not now", "Fix CI first"]) expect(html).toContain(label);
+    // Nothing to press or type, and nothing that claims a key.
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("aria-keyshortcuts");
+    expect(html).not.toContain("is-primary");
+    expect(html).toContain("Take over to answer");
+  });
+
+  test("the last row names why, for every pane that cannot send", () => {
+    const reasons = {
+      watching: "Take over to answer",
+      bridged: "Reply below to answer",
+      subagent: "Answer in the main chat",
+      disconnected: "Not connected",
+      remote: "Not available from here",
+      origin: "Update cmux to answer here",
+      guest: "Only the owner can answer",
+    } as const;
+    for (const [blocked, text] of Object.entries(reasons)) {
+      const html = renderToStaticMarkup(createElement(NextStepCard, { ask, blocked: blocked as keyof typeof reasons }));
+      expect(html).toContain(`<span class="acpmux-next-step__reason" title="${text}">${text}</span>`);
+      expect(html.match(/acpmux-next-step__reason/g)).toHaveLength(1);
+    }
+    // A host that does not say why reads as not connected.
+    expect(renderToStaticMarkup(createElement(NextStepCard, { ask }))).toContain("Not connected");
+  });
+
+  test("a pane that can send has no reason row; a question with no answers has no last row in any pane", () => {
+    const sending = renderToStaticMarkup(createElement(NextStepCard, { ask, onAnswer: async () => undefined }));
+    expect(sending).not.toContain("acpmux-next-step__reason");
+    const bare = { ...ask, options: [] };
+    for (const props of [
+      { ask: bare, onAnswer: async () => undefined },
+      { ask: bare, blocked: "watching" as const },
+    ]) {
+      const html = renderToStaticMarkup(createElement(NextStepCard, props));
+      expect(html).not.toContain("acpmux-question-footer");
+      expect(html).toContain("Needs your input");
+    }
   });
 
   test("answered: the question and the answer, no buttons", () => {

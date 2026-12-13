@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextCompat
 @testable import CmuxNextApp
+import CmuxNextAppCore
 import CmuxNextFocusUI
 import Foundation
 import Testing
@@ -14,7 +16,7 @@ import CmuxNextTestSupport
 /// - a workspace a person picks in window A's sidebar shows in window A;
 /// - a New Tab hold never takes the key window from another window;
 /// - keys the daemon gives back go only to a terminal of the window they were typed in.
-@MainActor @Suite(.closesItsWindows, .serialized) struct MultiWindowInputRoutingTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesOff) struct MultiWindowInputRoutingTests {
     private struct Harness {
         let services: AppServices
         let a: WindowController
@@ -109,7 +111,7 @@ import CmuxNextTestSupport
     }
 
     /// A key typed into cmux window A and run again later (a creation hold's held key) never reaches a window no cmux
-    /// window owns that became key since: a floating panel (the Quick Agent Chat, the Chief pet's reply box).
+    /// window owns that became key since: a floating panel (the Quick Agent Chat).
     /// A creation hold runs its held keys again with `NSApp.sendEvent`, which goes to the key window; a held line typed in
     /// A went into the panel's field, and its Return sent it to an agent (review of #35275; the dogfood v2.2.3 class). A
     /// key typed into that panel itself still goes on, and so do A's keys for a panel over A (A's own).
@@ -171,6 +173,15 @@ import CmuxNextTestSupport
         #expect(harness.b.state.workspaceID == bShown, "window B changed its shown workspace for a click in window A")
     }
 
+    /// cmux#37371: after a sidebar pick's claim the workspace may still be another window's (the claim refused, as
+    /// for an incognito window's workspace). That window, which may be on another macOS Space, does not come forward;
+    /// only a window the claim just opened does. A request from elsewhere still brings its window forward.
+    @Test func aSidebarPickNeverBringsAnotherOpenWindowForward() {
+        #expect(!ShowOrigin.thisWindow.raisesOwner(ownerWasOpen: true), "a click in window A raised window B")
+        #expect(ShowOrigin.thisWindow.raisesOwner(ownerWasOpen: false), "the window the claim opened stayed behind")
+        #expect(ShowOrigin.anywhere.raisesOwner(ownerWasOpen: true))
+    }
+
     /// A request from elsewhere (a notification, the CLI) still shows the workspace where it lives.
     @Test func aRequestFromElsewhereShowsTheWorkspaceWhereItLives() throws {
         let harness = try Self.harness()
@@ -194,9 +205,9 @@ import CmuxNextTestSupport
         let a = make(), b = make(), page = make()
         a.addChildWindow(page, ordered: .above)
         defer { a.removeChildWindow(page); for window in [a, b, page] { window.close() } }
-        #expect(!NewTabInputCoordinator.mayTakeKey(a, keyWindow: b), "window A took the keyboard from window B")
-        #expect(NewTabInputCoordinator.mayTakeKey(a, keyWindow: page), "A takes the keys back from its own page window")
-        #expect(NewTabInputCoordinator.mayTakeKey(a, keyWindow: nil))
+        #expect(!a.mayTakeKey(from: b), "window A took the keyboard from window B")
+        #expect(a.mayTakeKey(from: page), "A takes the keys back from its own page window")
+        #expect(a.mayTakeKey(from: nil))
     }
 
     /// Keys the daemon gives back from a creation in window A wait for a terminal of window A; a

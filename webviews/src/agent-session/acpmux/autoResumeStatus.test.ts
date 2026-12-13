@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "./model";
 import { autoResumeAttempt } from "./autoResumeStatus";
+import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -9,7 +10,8 @@ const saved = (["window", "document"] as const).map((key) => [key, key in scope,
 beforeAll(() => {
   Object.assign(scope, { window: dom.window, document: dom.window.document });
 });
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   for (const [key, had, value] of saved)
     if (had) scope[key] = value;
     else delete scope[key];
@@ -130,6 +132,25 @@ test("keeps the same resume status for a cloud session summary", async () => {
     await settle(() => io.snapshot()?.autoResume?.attempt === 1);
     expect(io.snapshot()?.summary?.hostKind).toBe("cloud");
     expect(io.snapshot()?.autoResume).toEqual({ attempt: 1 });
+  } finally {
+    io.close();
+  }
+});
+
+// acpmux leaves `capacityWait` out of a row without a wait, and a change carries the whole row: a change
+// without it ends the wait. The pane kept the old wait until the turn ended, while the continuation's
+// model already answered (Lawrence, 2026-12-07: "we have capacity now but the error message still exists").
+test("a session change without capacityWait ends the capacity wait", async () => {
+  const io = await connect();
+  try {
+    const wait = { reason: "capacity", turnId: "t-root", resumesAt: Date.now() + 10_000 };
+    io.feed.touch(io.target, { capacityWait: wait }, false);
+    await settle(() => io.snapshot()?.capacityWait !== undefined);
+    expect(io.snapshot()?.capacityWait).toMatchObject({ reason: "capacity", turnId: "t-root" });
+
+    io.feed.touch(io.target, { capacityWait: undefined, status: "running" }, false);
+    await settle(() => io.snapshot()?.summary?.status === "running");
+    expect(io.snapshot()?.capacityWait).toBeUndefined();
   } finally {
     io.close();
   }

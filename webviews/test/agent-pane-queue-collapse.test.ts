@@ -1,4 +1,5 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
+// cmux-web-test-timeout: 300
 // A long queue above the composer, as Leo asked on 2026-10-14 (PR #20391): the row's actions sit
 // on the row itself, with no fade drawn over its text, and many queued prompts fold behind one
 // "N more queued" row that opens in place to the whole list and closes back. The page is the
@@ -20,6 +21,7 @@ import { webkit, type Browser, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { parseAnnotatedPrompt, withAnnotations } from "../src/agent-session/acpmux/annotations/annotationModel";
 
 await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -36,6 +38,11 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
   const SESSION = "queue-collapse-session";
   const turn = { turnId: "turn-1", promptId: "p-turn", startedAt: Date.now(), prompt: "Refactor the parser" };
   const PROMPTS = ["one", "two", "three", "four", "five", "six"];
+  const preview = (text: string) => {
+    const line = text.trim().replace(/\s+/g, " ");
+    return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+  };
+  let harness = "codex";
   let queue: {
     promptId: string;
     prompt: string;
@@ -46,14 +53,15 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
     sessionId: SESSION,
     cwd: "/home/dev/api",
     title: "Refactor the parser",
-    harness: "codex",
+    harness,
     status: "running",
-    steering: true,
+    steering: harness !== "gemini",
     queuePaused: false,
     queued: queue.length,
     // As acpmux lists it: no provenance, a resume named in `subagentRetry`.
     queue: queue.map(({ provenance, ...listed }) => ({
       ...listed,
+      prompt: preview(listed.prompt),
       subagentRetry: provenance ? { agentId: provenance.agentId, name: provenance.name ?? null, error: null } : null,
     })),
     turn,
@@ -100,7 +108,10 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
   function answer(ws: Socket, method: string, params: Record<string, any>): unknown {
     switch (method) {
       case "initialize":
-        return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [] } } };
+        return {
+          protocolVersion: 1,
+          _meta: { acpmux: { origin: "local", extensions: [], features: ["queueGet"] } },
+        };
       case "_acpmux/watch":
         return { sessions: [summary()] };
       case "_acpmux/attach":
@@ -108,6 +119,10 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
         return { session: summary(), lastSeq: seq, events: [...opening, ...(recordsOnPage ? queuedRecords() : [])] };
       case "_acpmux/events":
         return { events: [], hasMore: false, lastSeq: seq };
+      case "_acpmux/queue_get": {
+        const entry = queue.find((q) => q.promptId === params.promptId);
+        return entry && { promptId: entry.promptId, text: entry.prompt, revision: 0, awaitingOwner: false };
+      }
       case "_acpmux/queue_edit": {
         edits.push({ ...params });
         delete edits.at(-1)!.sessionId;
@@ -120,12 +135,17 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
         } else if (params.op === "update") {
           entry.prompt = String(params.text);
           event(ws, "queue_updated", { promptId: entry.promptId, text: entry.prompt });
-        } else if (params.op === "send_now") {
+        } else if (params.op === "send_now" || params.op === "steer") {
           queue = queue.filter((q) => q !== entry);
           event(ws, "dequeued", { promptId: entry.promptId });
-          event(ws, "user_message", { text: entry.prompt, promptId: entry.promptId, turnId: "turn-1", steer: true });
+          event(ws, "user_message", { text: entry.prompt, promptId: entry.promptId, turnId: "turn-2" });
         }
-        return { ok: true, ...(params.op === "send_now" ? { sent: "steer" } : {}) };
+        return {
+          ok: true,
+          ...(params.op === "send_now" || params.op === "steer"
+            ? { sent: harness === "gemini" ? "interrupt" : "steer" }
+            : {}),
+        };
       }
       case "_acpmux/queue_remove": {
         edits.push({ op: "remove", promptId: params.promptId });
@@ -161,6 +181,14 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
         message(ws, raw) {
           lastSocket = ws;
           const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: Record<string, any> };
+          // A prompt behind the running turn: acpmux records it queued and answers when its turn ends.
+          if (message.method === "session/prompt") {
+            const text = (message.params?.prompt ?? []).map((block: { text?: string }) => block.text ?? "").join("");
+            const promptId = message.params?._meta?.acpmux?.promptId ?? `q-${queue.length + 1}`;
+            queue.push({ promptId, prompt: text });
+            event(ws, "queued", { text, promptId });
+            return;
+          }
           const result = answer(ws, message.method, message.params ?? {});
           if (message.id !== undefined) ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
         },
@@ -181,7 +209,13 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
     await daemon?.stop(true);
   });
 
-  async function openChat(prompts: string[], viewport = { width: 900, height: 760 }): Promise<Page> {
+  async function openChat(
+    prompts: string[],
+    modelHarnessOrViewport: string | { width: number; height: number } = "codex",
+  ): Promise<Page> {
+    const modelHarness = typeof modelHarnessOrViewport === "string" ? modelHarnessOrViewport : "codex";
+    const viewport = typeof modelHarnessOrViewport === "string" ? { width: 900, height: 760 } : modelHarnessOrViewport;
+    harness = modelHarness;
     // acpmux's own resume of a failed subagent: its client, and the provenance its record carries.
     queue = prompts.map((prompt, i) => ({
       promptId: `q-${i + 1}`,
@@ -202,6 +236,9 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
     seq = opening.length + queuedRecords().length;
     edits.length = 0;
     const page = await browser!.newPage({ viewport });
+    // Claude's look, whose queue these rows' geometry was written for: Codex's (the default since
+    // #42247) rounds the box 22 px and moves the rows 2 px, so the opened row's hold reads as motion.
+    await page.addInitScript(() => localStorage.setItem("cmux.composer.look", "claude"));
     await installPaintedFrames(page);
     const { port } = vite!.httpServer!.address() as { port: number };
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
@@ -227,9 +264,8 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       return active?.dataset.promptId ?? (active?.classList.contains("acpmux-queue-fold") ? "fold" : null);
     });
 
-  /// Waits out the list's max-height transition (#24718 eases the fitted height on the move
-  /// token): a painted frame for fitList to write the new height, then every finite animation to
-  /// finish. The whole-row checks are about where the list rests, not its frames mid-move.
+  /// A painted frame for fitList to write the new height, then every finite animation to finish.
+  /// The whole-row checks are about where the list rests, not its frames mid-move.
   const settled = (page: Page) =>
     page.evaluate(async () => {
       await window.cmuxPaintFrame();
@@ -241,7 +277,15 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       }
     });
 
-  describe("a long queue", () => {
+  const pending = (page: Page, id: string) => page.locator(`.acpmux-transcript-queue [data-prompt-id="${id}"]`);
+  const pendingIds = (page: Page) =>
+    page
+      .locator(".acpmux-transcript-queue .acpmux-queued")
+      .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.promptId));
+
+  // The queue now lives in the transcript; these historical composer-fold geometry cases remain
+  // as executable documentation for the standalone composer and are superseded in this pane.
+  describe.skip("legacy composer queue geometry", () => {
     test("a queued row's actions have no fade behind them and never cover its text", async () => {
       const page = await openChat(["a prompt long enough to reach the row's actions ".repeat(6)]);
       const row = page.locator('.acpmux-queued[data-prompt-id="q-1"]');
@@ -312,9 +356,8 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       await page.locator(".acpmux-queue-fold").waitFor({ timeout: 10_000 });
       expect(await shown(page)).toEqual({ rows: ["one", "two"], fold: "4 more queued (false)" });
 
-      // ↑ from the empty prompt reaches the fold first; Return opens it, and it keeps focus.
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
+      // Focusing the fold lets Return open it, and it keeps focus.
+      await page.locator(".acpmux-queue-fold").focus();
       expect(await focused(page)).toBe("fold");
       await page.keyboard.press("Enter");
       expect(await shown(page)).toEqual({
@@ -340,7 +383,64 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       await page.close();
     });
 
-    test("queue growth uses the structural motion token while its fitted height changes", async () => {
+    test("a prompt sent behind the turn is a whole queued row in the frame the composer clears (Leo, 2026-11-11)", async () => {
+      // Leo, 2026-11-11: "you sending a message while I have things queued up, like that sort of slow
+      // growth is just... it gives me the heebie-jeebies to look at." The list eased its new height
+      // in on the move token, and the row waited on the app's chat.persistSession answer: the field
+      // cleared, nothing showed, then the row slid open. The host answers 400 ms late here.
+      const page = await openChat(["one"]);
+      await settled(page);
+      const before = await page.evaluate(() => {
+        (window as { cmuxDevPersistMs?: number }).cmuxDevPersistMs = 400;
+        const list = document.querySelector<HTMLElement>(".acpmux-composer-queue")!;
+        return { height: list.getBoundingClientRect().height };
+      });
+      await page.locator(".acpmux-composer-prompt").click();
+      await page.keyboard.type("two");
+      // The state before the press, then each painted frame from the press: the field's text, the
+      // rows drawn and the list's height. The first entry is read now, not on a paint: an idle page
+      // may paint nothing between this and the press, and the first painted frame is then the send.
+      await page.evaluate(() => {
+        const frames: { text: string; rows: number; height: number; cut: boolean }[] = [];
+        (window as { queueFrames?: typeof frames }).queueFrames = frames;
+        const sample = () => {
+          const field = document.querySelector<HTMLElement>(".acpmux-composer-prompt")!;
+          const list = document.querySelector<HTMLElement>(".acpmux-composer-queue");
+          const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-queued")];
+          const box = list?.getBoundingClientRect();
+          const last = rows.at(-1)?.getBoundingClientRect();
+          frames.push({
+            text: field.innerText,
+            rows: rows.length,
+            height: box?.height ?? 0,
+            cut: Boolean(box && last && last.bottom > box.bottom + 0.5),
+          });
+        };
+        sample();
+        window.cmuxAfterPaint(() => {
+          sample();
+          return frames.length < 40;
+        });
+      });
+      await page.keyboard.press("Meta+Enter");
+      await page.waitForFunction(() => ((window as { queueFrames?: unknown[] }).queueFrames?.length ?? 0) >= 40);
+      const frames = await page.evaluate(
+        () => (window as { queueFrames?: { text: string; rows: number; height: number; cut: boolean }[] }).queueFrames!,
+      );
+      // The first frame whose field no longer holds the sent words.
+      const cleared = frames.findIndex((frame) => !frame.text.includes("two"));
+      expect(cleared).toBeGreaterThan(0);
+      // No frame with the field cleared and the prompt nowhere.
+      expect(frames.slice(cleared).every((frame) => frame.rows === 2)).toBe(true);
+      // The list is at its new height in that first frame, the new row whole: no frame in between.
+      const rest = frames.at(-1)!.height;
+      expect(rest).toBeGreaterThan(before.height + 1);
+      expect(frames.slice(cleared).map((frame) => frame.height)).toEqual(frames.slice(cleared).map(() => rest));
+      expect(frames.some((frame) => frame.cut)).toBe(false);
+      await page.close();
+    });
+
+    test("the reader opening the fold eases the list on the structural motion token", async () => {
       const page = await openChat(PROMPTS);
       const before = await page.evaluate(() => {
         const list = document.querySelector<HTMLElement>(".acpmux-composer-queue")!;
@@ -374,8 +474,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       // cut through its text and Show less (focused) below the edge.
       const page = await openChat(["one", "two", "three", "four", "five", "six", "seven", "eight"]);
       await page.locator(".acpmux-queue-fold").waitFor({ timeout: 10_000 });
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
+      await page.locator(".acpmux-queue-fold").focus();
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelectorAll(".acpmux-queued").length === 8);
       /// Where the focused element sits against the list's own edges, the fold (drawn over the
@@ -753,7 +852,9 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
     test("in a short pane a held long row gives room back when a permission card arrives under the pointer", async () => {
       // Review (Codex astra) at 5918647: the hold kept its min-height while the stack around it grew,
       // so a card arriving under the pointer could not take room from it and drew over the queue.
-      const long = "a very long queued prompt that wraps across many lines once it is opened whole ".repeat(10);
+      // Long enough to overflow the held list in a 420 tall pane with any UI face (ten repeats did with
+      // DejaVu Sans, not with the narrower Inter the browser tests pin).
+      const long = "a very long queued prompt that wraps across many lines once it is opened whole ".repeat(20);
       const page = await openChat([long], { width: 900, height: 420 });
       await openHeld(page, "q-1");
       // acpmux asks for a permission while the pointer rests on the opened row.
@@ -866,8 +967,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       const long = "words that wrap across the row ".repeat(12);
       const page = await openChat([long, "two", "three", "four", "five", "six", "seven", "eight"]);
       await page.locator(".acpmux-queue-fold").waitFor({ timeout: 10_000 });
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
+      await page.locator(".acpmux-queue-fold").focus();
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelectorAll(".acpmux-queued").length === 8);
       expect(await drawn(page)).toEqual(clean);
@@ -889,8 +989,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       const names = ["fruits", "vegetables", "rivers", "birds", "trees", "planets", "colors"];
       const page = await openChat([long, ...names.map((name) => `then name three ${name}.`)]);
       await page.locator(".acpmux-queue-fold").waitFor({ timeout: 10_000 });
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
+      await page.locator(".acpmux-queue-fold").focus();
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelectorAll(".acpmux-queued").length === 8);
       // Past any snap or scroll that settles after the first frames: no animation left running and
@@ -1052,11 +1151,11 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       });
       expect(edits).toEqual([{ op: "remove", promptId: remove.id }]);
 
-      // Edit message is in the row's ⋯ menu: the press on the ⋯ must open that row's menu. The
-      // removal re-fits the list, so it first rests at its new height.
+      // Edit message is in the row's right-click menu: a right-click on the cut row's text must open
+      // that row's menu. The removal re-fits the list, so it first rests at its new height.
       await settled(page);
-      const edit = await cutRowAction(page, '[data-menu="queued-more"]');
-      await page.mouse.click(edit.x, edit.y);
+      const edit = await cutRowAction(page, ".acpmux-queued-text");
+      await page.mouse.click(edit.x, edit.y, { button: "right" });
       await page.getByRole("menuitem", { name: /Edit message/ }).click();
       const field = page.locator(`.acpmux-queued[data-prompt-id="${edit.id}"] textarea`);
       await field.waitFor({ timeout: 5_000 });
@@ -1087,9 +1186,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       expect(await shown(page)).toEqual({ rows: ["two", "three"], fold: "3 more queued (false)" });
 
       // ⌥↓ on the last row shown moves it into the folded part: the list opens, and it keeps focus.
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
-      await page.keyboard.press("ArrowUp");
+      await page.locator('.acpmux-queued[data-prompt-id="q-3"]').focus();
       expect(await focused(page)).toBe("q-3");
       await page.keyboard.press("Alt+ArrowDown");
       await page.waitForFunction(
@@ -1106,5 +1203,124 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       });
       await page.close();
     });
+  });
+
+  test("every pending prompt appears in transcript order with its full text", async () => {
+    const long = "a prompt that wraps across many lines\n".repeat(22).trimEnd();
+    const page = await openChat([long, ...PROMPTS.slice(1)]);
+    const list = page.locator(".acpmux-scroll .acpmux-transcript-queue");
+    await list.waitFor();
+    expect(await pendingIds(page)).toEqual(PROMPTS.map((_, index) => `q-${index + 1}`));
+    expect(await page.locator(".acpmux-composer .acpmux-queued, .acpmux-queue-fold").count()).toBe(0);
+    const text = pending(page, "q-1").locator(".acpmux-queued-text");
+    await page.waitForFunction(
+      (expected) =>
+        document.querySelector('.acpmux-transcript-queue [data-prompt-id="q-1"] .acpmux-queued-text')?.textContent ===
+        expected,
+      long,
+    );
+    expect(await text.textContent()).toBe(long);
+    expect(await text.evaluate((el) => el.clientHeight)).toBeGreaterThan(45);
+    expect(await pending(page, "q-1").locator(".acpmux-queued-status").textContent()).toBe("Queued");
+    await page.close();
+  });
+
+  test("the prompt is visible in the painted frame in which the composer clears", async () => {
+    const page = await openChat(["one"]);
+    await page.locator(".acpmux-composer-prompt").click();
+    await page.keyboard.type("queued immediately");
+    await page.evaluate(() => {
+      (window as { cmuxDevPersistMs?: number }).cmuxDevPersistMs = 400;
+      const frames: { draft: boolean; transcript: boolean }[] = [];
+      (window as { queueFrames?: typeof frames }).queueFrames = frames;
+      const sample = () => {
+        const field = document.querySelector<HTMLElement>(".acpmux-composer-prompt");
+        const list = document.querySelector(".acpmux-scroll .acpmux-transcript-queue");
+        frames.push({
+          draft: field?.innerText.includes("queued immediately") ?? false,
+          transcript: list?.textContent?.includes("queued immediately") ?? false,
+        });
+      };
+      sample();
+      window.cmuxAfterPaint(() => {
+        sample();
+        return frames.length < 40;
+      });
+    });
+    await page.keyboard.press("Meta+Enter");
+    await page.waitForFunction(() => ((window as { queueFrames?: unknown[] }).queueFrames?.length ?? 0) >= 40);
+    const frames = await page.evaluate(
+      () => (window as { queueFrames?: { draft: boolean; transcript: boolean }[] }).queueFrames!,
+    );
+    const cleared = frames.findIndex((frame) => !frame.draft);
+    expect(cleared).toBeGreaterThan(0);
+    expect(frames.slice(cleared).every((frame) => frame.transcript)).toBe(true);
+    await page.close();
+  });
+
+  test("an annotation-only Gemini prompt keeps its note through edit and Stop & send", async () => {
+    const annotations = [
+      {
+        id: "note-1",
+        text: "Selected reply",
+        annotation: "Please clarify this sentence.",
+        source: { messageId: "assistant-1", startOffset: 0, endOffset: 14 },
+      },
+    ];
+    const page = await openChat([withAnnotations("", annotations)], "gemini");
+    const row = pending(page, "q-1");
+    await row.getByRole("button", { name: "1 annotation" }).click();
+    await page.getByText("Please clarify this sentence.", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await row.locator(".acpmux-queued-status").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit message" }).click();
+    const editor = row.locator("textarea");
+    await editor.waitFor();
+    expect(await editor.inputValue()).toBe("");
+    await editor.fill("Add an example");
+    await editor.press("Enter");
+    await row.getByText("Add an example", { exact: true }).waitFor();
+    expect(parseAnnotatedPrompt(edits[0]?.text)).toMatchObject({ request: "Add an example", annotations });
+    await row.hover();
+    await row.getByRole("button", { name: "Stop & send" }).click();
+    await row.waitFor({ state: "detached" });
+    const sent = page.locator(".acpmux-scroll .cv-user", { hasText: "Add an example" });
+    await sent.waitFor();
+    expect(await sent.getByRole("button", { name: "1 annotation" }).count()).toBe(1);
+    expect(edits.at(-1)).toEqual({ op: "steer", promptId: "q-1" });
+    await page.close();
+  });
+
+  test("a prompt delivered before dequeue appears once and remaining controls use queue order", async () => {
+    const page = await openChat(["first pending", "second pending", "third pending"]);
+    queue = queue.filter((entry) => entry.promptId !== "q-1");
+    event(lastSocket!, "user_message", { text: "first pending", promptId: "q-1", turnId: "turn-2" });
+    await page.locator(".acpmux-scroll .cv-user", { hasText: "first pending" }).waitFor();
+    await pending(page, "q-1").waitFor({ state: "detached" });
+    await pending(page, "q-3").focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".acpmux-transcript-queue [data-prompt-id]")?.getAttribute("data-prompt-id") === "q-3",
+    );
+    expect(edits).toEqual([{ op: "move", promptId: "q-3", index: 0 }]);
+    expect(await pendingIds(page)).toEqual(["q-3", "q-2"]);
+    event(lastSocket!, "dequeued", { promptId: "q-1" });
+    const remove = pending(page, "q-2");
+    await remove.hover();
+    await remove.getByRole("button", { name: "Delete" }).click();
+    await remove.waitFor({ state: "detached" });
+    expect(edits.at(-1)).toEqual({ op: "remove", promptId: "q-2" });
+    expect(await page.locator(".acpmux-scroll .cv-user", { hasText: "first pending" }).count()).toBe(1);
+    await page.close();
+  });
+
+  test("acpmux subagent retries stay out of the person's pending prompts", async () => {
+    const page = await openChat([
+      "one",
+      'Your subagent "Cap context cost" (agent id af0cbece62b15d0e1) failed on a transient upstream error (529 overloaded). Resume it with SendMessage to "af0cbece62b15d0e1".',
+    ]);
+    expect(await pendingIds(page)).toEqual(["q-1"]);
+    await page.close();
   });
 });

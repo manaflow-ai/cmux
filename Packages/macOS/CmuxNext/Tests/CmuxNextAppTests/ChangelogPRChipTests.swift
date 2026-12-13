@@ -23,10 +23,19 @@ import Testing
     /// The installed browsers, as the card's Open in menu lists them; records each open.
     @MainActor final class Browsers: AgentPaneBrowserApps {
         var opened: [(URL, URL)] = []
+        var foregroundOpened: [(URL, URL)] = []
+        var defaultApp: URL? = URL(fileURLWithPath: "/Applications/Firefox.app")
+        var foregroundResult = true
         func applications() -> [URL] { [URL(fileURLWithPath: "/Applications/Firefox.app")] }
+        func defaultApplication(for url: URL) -> URL? { defaultApp }
         func displayName(of app: URL) -> String { "Firefox" }
         func iconPNG(of app: URL) -> Data? { nil }
         func open(_ url: URL, withApplicationAt app: URL) { opened.append((url, app)) }
+        @discardableResult
+        func openInForeground(_ url: URL, withApplicationAt app: URL) -> Bool {
+            foregroundOpened.append((url, app))
+            return foregroundResult
+        }
     }
 
     /// A changelog page whose pull request cache answers `answer` and whose cmux opener records each URL.
@@ -77,12 +86,20 @@ import Testing
         #expect(reply == ["pullRequest": .null, "reading": .bool(false)])
     }
 
-    @Test(arguments: ["https://example.com/o/r/pull/1", "https://github.com/o/r/issues/1", "http://github.com/o/r/pull/1",
+    @Test(arguments: ["https://example.com/o/r/pull/1", "https://github.com/o/r/issues/1/files", "http://github.com/o/r/pull/1",
                       "https://github.com/o/r/pull/1?x=1", "javascript:alert(1)", ""])
-    func prInspectRefusesAnythingButAPullRequest(_ url: String) async throws {
+    func prInspectRefusesAnythingButAPullRequestOrIssue(_ url: String) async throws {
         let rig = Rig()
         await #expect(throws: PageError.self) { _ = try await rig.call("pr.inspect", ["url": .string(url)]) }
         #expect(rig.asked.isEmpty)
+    }
+
+    /// An issue link's card asks too (Leo 2026-11-08: an issue's card showed only its link), by the
+    /// same plain-URL rule as a pull request's.
+    @Test func prInspectTakesAnIssue() async throws {
+        let rig = Rig()
+        _ = try await rig.call("pr.inspect", ["url": .string("https://github.com/o/r/issues/1")])
+        #expect(rig.asked == [try #require(URL(string: "https://github.com/o/r/issues/1"))])
     }
 
     // MARK: browser.list and browser.openIn
@@ -158,6 +175,38 @@ import Testing
         rig.opens = false
         let error = await #expect(throws: PageError.self) { _ = try await rig.openIn(Self.pullRequestURL.absoluteString) }
         #expect(error?.code == AgentPaneReplyError.openFailed.rawValue)
+    }
+
+    @Test func defaultBrowserUsesDefaultApplicationAndReportsFailure() async throws {
+        let safari = URL(fileURLWithPath: "/Applications/Safari.app")
+        let direct = Rig()
+        direct.browsers.defaultApp = safari
+        #expect(try await direct.openIn(Self.pullRequestURL.absoluteString, browserId: "default") == .null)
+        #expect(direct.browsers.foregroundOpened.map(\.0) == [Self.pullRequestURL])
+        #expect(direct.browsers.foregroundOpened.map(\.1) == [safari])
+
+        let failed = Rig()
+        failed.browsers.defaultApp = safari
+        failed.browsers.foregroundResult = false
+        let failedError = await #expect(throws: PageError.self) {
+            _ = try await failed.openIn(Self.pullRequestURL.absoluteString, browserId: "default")
+        }
+        #expect(failedError?.code == AgentPaneReplyError.openFailed.rawValue)
+
+        let missing = Rig()
+        missing.browsers.defaultApp = nil
+        let missingError = await #expect(throws: PageError.self) {
+            _ = try await missing.openIn(Self.pullRequestURL.absoluteString, browserId: "default")
+        }
+        #expect(missingError?.code == AgentPaneReplyError.openFailed.rawValue)
+
+        let own = Rig()
+        let cmuxBundle = URL(fileURLWithPath: "/Applications/cmux.app")
+        own.links.choices.ownBundle = cmuxBundle
+        own.browsers.defaultApp = cmuxBundle
+        #expect(try await own.openIn(Self.pullRequestURL.absoluteString, browserId: "default") == .null)
+        #expect(own.opened == [Self.pullRequestURL])
+        #expect(own.browsers.foregroundOpened.isEmpty)
     }
 
     /// Only the card's three methods: the agent page's other link requests are not the changelog page's.

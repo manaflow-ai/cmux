@@ -27,6 +27,10 @@ enum Verb {
     ChatNew,
     ChatState,
     ChatInterrupt,
+    ChatSetModel,
+    ChatSetMode,
+    ChatSetEffort,
+    ChatSetConfig,
 }
 
 pub(super) struct AgentTool {
@@ -147,8 +151,8 @@ pub(super) const TOOLS: &[AgentTool] = &[
         verb: Verb::ChatState,
         title: "Read a chat's state",
         description: "What an agent chat of this cmux session is doing (`cmux agents chat \
-            state`): status, running, pending_permissions, queued, harness, model, mode. \
-            Changes nothing.",
+            state`): status, running, pending_permissions, held_messages (other sessions' \
+            messages its Claude Code holds), queued, harness, model, mode. Changes nothing.",
     },
     AgentTool {
         name: "agents_chat_interrupt",
@@ -158,10 +162,47 @@ pub(super) const TOOLS: &[AgentTool] = &[
             (`cmux agents chat interrupt`), as its stop button does. Never the caller's own \
             chat. Nudge it on afterwards with agents_chat_send.",
     },
+    AgentTool {
+        name: "agents_chat_set_model",
+        verb: Verb::ChatSetModel,
+        title: "Set a chat's model",
+        description: "Change the model of another agent chat in this cmux session (`cmux agents \
+            chat set-model`). The change applies to the live ACP session and answers its \
+            resulting model receipt. Never the caller's own chat.",
+    },
+    AgentTool {
+        name: "agents_chat_set_mode",
+        verb: Verb::ChatSetMode,
+        title: "Set a chat's mode",
+        description: "Change the mode of another agent chat in this cmux session (`cmux agents \
+            chat set-mode`). The harness validates whether the mode is available. Never the \
+            caller's own chat.",
+    },
+    AgentTool {
+        name: "agents_chat_set_effort",
+        verb: Verb::ChatSetEffort,
+        title: "Set a chat's effort",
+        description: "Change the thinking effort of another agent chat in this cmux session \
+            (`cmux agents chat set-effort`). Never the caller's own chat.",
+    },
+    AgentTool {
+        name: "agents_chat_set_config",
+        verb: Verb::ChatSetConfig,
+        title: "Set a chat config option",
+        description: "Change an ACP config option of another agent chat in this cmux session \
+            (`cmux agents chat set-config`). Use the config id and value exposed by the \
+            harness. Never the caller's own chat.",
+    },
 ];
 
 pub(super) fn find(name: &str) -> Option<&'static AgentTool> {
     TOOLS.iter().find(|tool| tool.name == name)
+}
+
+fn attachments_schema(description: &str) -> Value {
+    json!({"type": "array", "minItems": 1,
+           "items": {"type": "string", "minLength": 2, "pattern": "^/"},
+           "description": description})
 }
 
 fn id_schema(description: &str) -> Value {
@@ -203,7 +244,15 @@ impl AgentTool {
     fn chat(&self) -> bool {
         matches!(
             self.verb,
-            Verb::ChatSend | Verb::ChatRead | Verb::ChatNew | Verb::ChatState | Verb::ChatInterrupt
+            Verb::ChatSend
+                | Verb::ChatRead
+                | Verb::ChatNew
+                | Verb::ChatState
+                | Verb::ChatInterrupt
+                | Verb::ChatSetModel
+                | Verb::ChatSetMode
+                | Verb::ChatSetEffort
+                | Verb::ChatSetConfig
         )
     }
 
@@ -328,6 +377,14 @@ impl AgentTool {
                         "description": "The prompt, at most 32 KiB of UTF-8.",
                     }),
                 );
+                properties.insert(
+                    "attachments".into(),
+                    attachments_schema(
+                        "Not carried by a message to a running chat yet: a send with any is \
+                         refused (chat.attach_send_unsupported) and sends nothing. Give files to \
+                         agents_chat_new instead.",
+                    ),
+                );
                 required.extend(["target", "text"]);
             }
             Verb::ChatRead => {
@@ -351,11 +408,13 @@ impl AgentTool {
                 properties.insert(
                     "workspace".into(),
                     id_schema(
-                        "The workspace whose focused pane (else its first) gets the chat (ws_ id).",
+                        "The workspace whose focused pane (else its first) gets the chat (ws_ id, unique prefix or name).",
                     ),
                 );
-                properties
-                    .insert("pane".into(), id_schema("The pane that gets the chat (pane_ id)."));
+                properties.insert(
+                    "pane".into(),
+                    id_schema("The pane that gets the chat (pane_ id or name)."),
+                );
                 properties.insert(
                     "top".into(),
                     json!({"type": "boolean",
@@ -384,6 +443,15 @@ impl AgentTool {
                         "description": "A first prompt, at most 32 KiB of UTF-8.",
                     }),
                 );
+                properties.insert(
+                    "attachments".into(),
+                    attachments_schema(
+                        "Files the first prompt carries (needs prompt), each an absolute path: \
+                         any type and size, inline when small, else uploaded to the chat first. A \
+                         missing or unreadable file starts no chat (attach.not_found, \
+                         attach.not_a_file, attach.unreadable).",
+                    ),
+                );
             }
             Verb::ChatState | Verb::ChatInterrupt => {
                 properties.insert(
@@ -391,6 +459,65 @@ impl AgentTool {
                     id_schema("The chat: its acpmux session id, name or unique prefix."),
                 );
                 required.push("target");
+            }
+            Verb::ChatSetModel => {
+                properties.insert(
+                    "target".into(),
+                    id_schema("The chat: its acpmux session id, name or unique prefix."),
+                );
+                let name = "model";
+                let description = "The model id, as the harness names it.";
+                properties.insert(
+                    name.into(),
+                    json!({"type": "string", "minLength": 1, "pattern": "^[^-]",
+                           "description": description}),
+                );
+                required.extend(["target", name]);
+            }
+            Verb::ChatSetMode => {
+                properties.insert(
+                    "target".into(),
+                    id_schema("The chat: its acpmux session id, name or unique prefix."),
+                );
+                let name = "mode";
+                let description = "The mode id, as the harness exposes it.";
+                properties.insert(
+                    name.into(),
+                    json!({"type": "string", "minLength": 1, "pattern": "^[^-]",
+                           "description": description}),
+                );
+                required.extend(["target", name]);
+            }
+            Verb::ChatSetEffort => {
+                properties.insert(
+                    "target".into(),
+                    id_schema("The chat: its acpmux session id, name or unique prefix."),
+                );
+                let name = "effort";
+                let description = "The thinking effort value.";
+                properties.insert(
+                    name.into(),
+                    json!({"type": "string", "minLength": 1, "pattern": "^[^-]",
+                           "description": description}),
+                );
+                required.extend(["target", name]);
+            }
+            Verb::ChatSetConfig => {
+                properties.insert(
+                    "target".into(),
+                    id_schema("The chat: its acpmux session id, name or unique prefix."),
+                );
+                for (name, description) in
+                    [("config", "The ACP config id."), ("value", "The config value, as a string.")]
+                {
+                    properties.insert(
+                        name.into(),
+                        json!({"type": "string", "minLength": 1, "pattern": "^[^-]",
+                               "description": description}),
+                    );
+                    required.push(name);
+                }
+                required.insert(0, "target");
             }
         }
         if self.routed() {
@@ -523,6 +650,7 @@ impl AgentTool {
                 words.extend(["chat".into(), "send".into(), args.word("target")?]);
                 let text =
                     args.text("text")?.ok_or_else(|| format!("{}: text is required", self.name))?;
+                words.extend(args.attachments()?);
                 // After `--`, so text that starts with a dash stays text.
                 words.extend(["--".into(), text]);
             }
@@ -558,6 +686,7 @@ impl AgentTool {
                 if args.flag("top")? {
                     words.push("--top".into());
                 }
+                words.extend(args.attachments()?);
                 if let Some(prompt) = args.text("prompt")? {
                     words.extend(["--".into(), prompt]);
                 }
@@ -567,6 +696,39 @@ impl AgentTool {
             }
             Verb::ChatInterrupt => {
                 words.extend(["chat".into(), "interrupt".into(), args.word("target")?]);
+            }
+            Verb::ChatSetModel => {
+                words.extend([
+                    "chat".into(),
+                    "set-model".into(),
+                    args.word("target")?,
+                    args.word("model")?,
+                ]);
+            }
+            Verb::ChatSetMode => {
+                words.extend([
+                    "chat".into(),
+                    "set-mode".into(),
+                    args.word("target")?,
+                    args.word("mode")?,
+                ]);
+            }
+            Verb::ChatSetEffort => {
+                words.extend([
+                    "chat".into(),
+                    "set-effort".into(),
+                    args.word("target")?,
+                    args.word("effort")?,
+                ]);
+            }
+            Verb::ChatSetConfig => {
+                words.extend([
+                    "chat".into(),
+                    "set-config".into(),
+                    args.word("target")?,
+                    args.word("config")?,
+                    args.word("value")?,
+                ]);
             }
         }
         let key = match args.text("idempotency_key")? {
@@ -621,6 +783,25 @@ impl Arguments<'_> {
                 .collect(),
             Some(_) => Err(format!("{}: {name} must be a nonempty array of strings", self.tool)),
         }
+    }
+
+    /// `attachments` as `--attach=PATH` words: absolute paths, since the tool's folder is not
+    /// the caller's.
+    fn attachments(&self) -> Result<Vec<String>, String> {
+        let Some(value) = self.values.get("attachments") else { return Ok(Vec::new()) };
+        let Value::Array(items) = value else {
+            return Err(format!("{}: attachments must be an array of absolute paths", self.tool));
+        };
+        items
+            .iter()
+            .map(|item| match item {
+                Value::String(path) if path.starts_with('/') => Ok(format!("--attach={path}")),
+                _ => Err(format!(
+                    "{}: attachments must hold absolute file paths (starting with /)",
+                    self.tool
+                )),
+            })
+            .collect()
     }
 
     fn flag(&self, name: &str) -> Result<bool, String> {

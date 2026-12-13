@@ -19,6 +19,20 @@ struct NewChatPicksTests {
         #expect(folders.last == ["folder": "/work/last", "harness": "claude", "model": "claude-opus-5-5"])
     }
 
+    /// Each harness's own last model rides along (cmux#74125): a phone's chat on Claude Code starts on the
+    /// model last picked on it, also after Antigravity was picked since.
+    @Test func paramsCarryEachHarnesssLastModel() throws {
+        var picks = AgentPaneLastPicks()
+        picks.record(.init(harness: "claude", model: "claude-opus-5-5"), folder: nil)
+        picks.recordHarness(.init(harness: "agy", model: "gemini-4-pro"))
+        let params = NewChatPicks(picks: picks).params
+        #expect(params["harnesses"] as? [[String: String]] == [
+            ["harness": "claude", "model": "claude-opus-5-5"],
+            ["harness": "agy", "model": "gemini-4-pro"],
+        ])
+        #expect(!NewChatPicks(picks: AgentPaneLastPicks(harnesses: [.init(harness: "agy", model: "gemini-4-pro")])).isEmpty)
+    }
+
     @Test func nothingPickedIsEmpty() {
         #expect(NewChatPicks().isEmpty)
         #expect(NewChatPicks(picks: AgentPaneLastPicks()).isEmpty)

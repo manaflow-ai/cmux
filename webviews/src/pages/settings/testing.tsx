@@ -1,13 +1,20 @@
 // Test helpers: the page rendered on the mock provider (over the pane-protocol mock transport
 // pair) with memory history. Import it after installDom() (./testDom). Not shipped.
-import { createMemoryHistory } from "@tanstack/react-router";
-import { act } from "react";
+import { createMemoryHistory, type AnyRouter } from "@tanstack/react-router";
+import { act, type ReactNode } from "react";
 import { fileURLToPath } from "node:url";
 import type { Root } from "react-dom/client";
 import { SettingsPage } from "./components/SettingsPage";
+import { CARD_IDS, loadCards } from "./components/cardModules";
+import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
-import { SettingsStore } from "./store";
+import { preparedSearchOptions } from "./preparedSearch";
+import { SettingsStore, type ModelsRetry } from "./store";
 import { setLocale } from "./strings";
+
+// A page drawn here rehearses no search after its text is ready (SearchRehearsal): a test that is
+// not about it would see its rows come and go. searchRehearsal.test turns it on.
+preparedSearchOptions.rehearse = false;
 
 // React DOM decides once, when its module first evaluates, whether it runs in a DOM (native
 // `input` events drive onChange). bun runs all test files in one process with one module
@@ -44,15 +51,24 @@ export async function renderPage(
     path?: string;
     locale?: string;
     setup?: (provider: MockSettingsProvider) => void;
+    /** Draw the page while the store still starts, as the app does: a read the mock holds stays pending. */
+    drawBeforeStart?: boolean;
+    /** Wraps the page (a React Profiler that counts its commits). */
+    wrap?: (page: ReactNode) => ReactNode;
+    /** The store's Models re-reads (default: the app's). */
+    modelsRetry?: ModelsRetry;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");
+  // Every card's chunk, once per process: the app loads a section's cards before it draws (its route
+  // loader and paint gate), and a test reads the page a few macrotasks after a navigation.
+  await loadCards(CARD_IDS);
   const mock = createMockClient(options.mock);
   options.setup?.(mock.provider);
-  const store = new SettingsStore(mock.client);
-  await act(async () => {
-    await store.start();
-  });
+  const store = new SettingsStore(mock.client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
+  const started = store.start();
+  if (options.drawBeforeStart) void started.catch(() => undefined);
+  else await act(async () => await started);
   const history = createMemoryHistory({ initialEntries: [options.path ?? "/settings/general"] });
   const container = document.createElement("div");
   container.id = "root";
@@ -60,7 +76,46 @@ export async function renderPage(
   let root: Root | null = null;
   await act(async () => {
     root = createRoot(container);
-    root.render(<SettingsPage store={store} history={history} />);
+    const settings = <SettingsPage store={store} history={history} />;
+    root.render(options.wrap ? options.wrap(settings) : settings);
+  });
+  await settle();
+  return {
+    provider: mock.provider,
+    store,
+    container,
+    history,
+    unmount() {
+      act(() => root?.unmount());
+      container.remove();
+      store.dispose();
+      mock.close();
+    },
+  };
+}
+
+/** One card alone on the mock provider's started store, outside the page layout (a card the
+ * checked-in schema export does not place yet). `history` is unused: the card has no router. */
+export async function renderCard(
+  card: ReactNode,
+  options: { mock?: MockOptions; setup?: (provider: MockSettingsProvider) => void } = {},
+): Promise<Rendered> {
+  setLocale("en");
+  const mock = createMockClient(options.mock);
+  options.setup?.(mock.provider);
+  const store = new SettingsStore(mock.client);
+  await act(async () => await store.start());
+  const history = createMemoryHistory({ initialEntries: ["/settings/agents"] });
+  const container = document.createElement("div");
+  document.body.append(container);
+  let root: Root | null = null;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <SettingsContext.Provider value={{ store, router: null as unknown as AnyRouter }}>
+        {card}
+      </SettingsContext.Provider>,
+    );
   });
   await settle();
   return {
@@ -83,8 +138,16 @@ export function rowElement(container: ParentNode, key: string): HTMLElement {
   return row;
 }
 
+/** The texts the search marks inside `element` (components/Highlight.tsx), in document order. */
+export function markedTexts(element: Element): string[] {
+  return [...element.querySelectorAll("mark")].map((mark) => mark.textContent ?? "");
+}
+
 /** Sets a form control's value the way typing does, so React sees the change. */
-export async function changeValue(element: HTMLInputElement | HTMLSelectElement, value: string): Promise<void> {
+export async function changeValue(
+  element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+  value: string,
+): Promise<void> {
   await act(async () => {
     const proto = Object.getPrototypeOf(element) as object;
     Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(element, value);
@@ -112,6 +175,24 @@ export async function click(element: Element): Promise<void> {
     (element as HTMLElement).click();
   });
   await settle();
+}
+
+/** Resets a row the way a person does now that rows have no Reset button: right-click its title,
+ * then Reset to Default (Use Theme Color on a color row). */
+export async function resetRow(container: ParentNode, key: string): Promise<void> {
+  const title = rowElement(container, key).querySelector(".row-title");
+  if (!title) throw new Error(`row ${key} has no title`);
+  await act(async () => {
+    title.dispatchEvent(
+      new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }),
+    );
+  });
+  const items = [...document.querySelectorAll<HTMLButtonElement>("[role=menu] [role=menuitem]")];
+  const item = items.find(
+    (button) => button.textContent === "Reset to Default" || button.textContent === "Use Theme Color",
+  );
+  if (!item) throw new Error(`row ${key} has no reset item`);
+  await click(item);
 }
 
 /** The params of every `op` call the provider received, without the idempotency key. */

@@ -1,5 +1,6 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// Style 1: one line (mark, "Connect X?", badge, Connect) with the facts behind Details.
 struct McpConnectCompactRow: View {
@@ -9,6 +10,7 @@ struct McpConnectCompactRow: View {
     @State private var open = false
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let card = flow.card
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -17,7 +19,7 @@ struct McpConnectCompactRow: View {
                 McpConnectBadge(card: card, colors: colors)
                 Spacer(minLength: 8)
                 if flow.phase == .ask {
-                    Button(McpConnectStrings.details) { open.toggle() }.buttonStyle(.borderless)
+                    Button(McpConnectStrings.details) { open.toggle() }.buttonStyle(.cmuxPressFill)
                     CmuxDialogActionButton(McpConnectStrings.connect, hint: .return, action: actions.connect)
                 }
             }

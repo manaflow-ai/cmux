@@ -6,6 +6,18 @@ pub(crate) fn refused(reason: &str, why: &str) -> RpcError {
     RpcError::invalid_params(format!("{reason}: {why}")).with_data(json!({"reason": reason}))
 }
 
+/// A boundary can have been saved as ready by an older daemon before its fork
+/// completed. A closed or unfinished child is never a successful retry.
+fn ready_reserved_child(meta: &SessionMeta, parent: &str, request: &str, prompt: &str) -> bool {
+    meta.parent_id.as_deref() == Some(parent)
+        && meta.status != SessionStatus::Closed
+        && meta.fork_start.as_ref().is_none_or(|s| s.made)
+        && meta
+            .fork_before
+            .as_ref()
+            .is_some_and(|b| b.ready && b.request_id == request && b.prompt_id == prompt)
+}
+
 impl Hub {
     pub(crate) async fn fork_before(
         self: &Arc<Self>,
@@ -18,7 +30,7 @@ impl Hub {
         self.session_log(source).await;
         // The parent's reservation survives deletion of its child. An incomplete operation
         // never allocates another child. Guard checks run before this lookup on every retry.
-        if let Some(saved) = source.meta().fork_requests.get(request) {
+        if let Some(saved) = source.read_meta(|m| m.fork_requests.clone()).get(request) {
             if saved.prompt_id != prompt {
                 return Err(refused(
                     "fork.request_conflict",
@@ -33,10 +45,7 @@ impl Hub {
             })?;
             let meta = child.meta();
             if child.id != saved.child_id
-                || meta.parent_id.as_deref() != Some(source.id.as_str())
-                || !meta
-                    .fork_before
-                    .is_some_and(|b| b.ready && b.request_id == request && b.prompt_id == prompt)
+                || !ready_reserved_child(&meta, &source.id, request, prompt)
             {
                 return Err(refused(
                     "fork.incomplete",
@@ -45,7 +54,7 @@ impl Hub {
             }
             return Ok((child, None));
         }
-        let harness = source.meta().harness;
+        let harness = source.read_meta(|m| m.harness.clone());
         let supported = {
             let config = self.config.read().await;
             config.profile(&harness).and_then(|p| crate::config::turn_cut(&harness, p)).is_some()
@@ -82,6 +91,9 @@ impl Hub {
                 boundary.through_seq,
                 Some((id, boundary)),
                 false,
+                None,
+                None,
+                Default::default(),
             ))
             .await?;
         Ok((child, warning))
@@ -98,12 +110,13 @@ impl Hub {
         let mut last_user: Option<(u64, String)> = None;
         let mut result: Option<(u64, String)> = None;
         let mut found = Vec::new();
+        let shown_through = shown_through(&meta);
         self.store
             .scan_strict(&source.id, 0, &mut |event| {
                 if event.seq > meta.last_seq {
                     return false;
                 }
-                if event.seq != next {
+                if event.seq != next && !skips_shown(event.seq, next, shown_through) {
                     complete = false;
                 }
                 next = event.seq + 1;
@@ -165,7 +178,11 @@ impl Hub {
         let (seq, before, through, msg) = found.pop().ok_or_else(|| {
             refused("fork.unknown_prompt", "promptId is not recorded in this session")
         })?;
-        if msg.get("steer").is_some() || msg.pointer("/_meta/provenance").is_some() {
+        // An `unverified` prompt names no other sender: it is edited as an unnamed one was.
+        let provenance = msg.pointer("/_meta/provenance");
+        if msg.get("steer").is_some()
+            || (provenance.is_some() && !crate::prompt_provenance::is_unverified(provenance))
+        {
             return Err(refused(
                 "fork.unsupported",
                 "steered or synthesized prompts cannot be edited this way",
@@ -203,13 +220,14 @@ impl Hub {
             let mut next = 1;
             let mut origin = false;
             let mut complete = true;
+            let shown_through = shown_through(&ancestor);
             if self
                 .store
                 .scan_strict(parent, 0, &mut |event| {
                     if event.seq > ancestor.last_seq {
                         return false;
                     }
-                    complete &= event.seq == next;
+                    complete &= event.seq == next || skips_shown(event.seq, next, shown_through);
                     next = event.seq + 1;
                     if event.dir == "mux" {
                         origin |= matches!(event.kind.as_str(), "created" | "forked");
@@ -265,3 +283,21 @@ impl Hub {
             && images.is_none_or(|images| images.iter().all(image))
     }
 }
+
+/// The seq through which a fork shows its chat's history by reference (`store/fork_view.rs`), or
+/// holds it since it was written into its log (`history_kept_through`), or 0: those records are
+/// the chat's history kinds under the chat's own seqs, so they skip seqs, and `complete_ancestry`
+/// proves the chat's own log whole.
+fn shown_through(meta: &SessionMeta) -> u64 {
+    meta.history_from.as_ref().map(|r| r.through_seq).or(meta.history_kept_through).unwrap_or(0)
+}
+
+/// Whether `seq`, read where `next` was due, is a skip inside the history a fork shows by
+/// reference: forward only, and no further than the fork's own first record.
+fn skips_shown(seq: u64, next: u64, shown_through: u64) -> bool {
+    seq > next && seq <= shown_through + 1
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "fork_before_shown_tests.rs"]
+mod shown_tests;

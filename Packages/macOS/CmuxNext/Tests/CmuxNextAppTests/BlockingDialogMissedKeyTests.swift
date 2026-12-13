@@ -11,7 +11,7 @@ import Testing
 /// terminal under it (awk printed an empty `got-`). A key that is not a chord and missed the
 /// dialog blocking where it landed goes to the dialog keyboard (`CmuxDialogKeys`), never to the view
 /// under it. A key elsewhere, a chord, and a key for the dialog's own controls keep their routes.
-@MainActor @Suite(.serialized, .closesItsWindows) struct BlockingDialogMissedKeyTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct BlockingDialogMissedKeyTests {
     private final class TabView: NSView {
         var keys: [String] = []
         override var acceptsFirstResponder: Bool { true }
@@ -54,14 +54,21 @@ import Testing
         CmuxDialogButton(id: "allow", title: "Allow", role: .default),
     ], identifier: "cmux.dialog.terminalClipboard")
 
-    private static var timestamp: TimeInterval = 7000
+    private static var timestamp: TimeInterval = 0
 
+    /// A key typed now (after the dialog showed: an earlier Return is type-ahead and presses nothing, #74398).
     private static func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [],
                             in window: NSWindow) throws -> NSEvent {
-        timestamp += 1
+        timestamp = max(timestamp + 0.001, ProcessInfo.processInfo.systemUptime)
         return try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: timestamp,
                                              windowNumber: window.windowNumber, context: nil, characters: characters,
                                              charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+
+    /// The view in `view` that takes the keyboard (the dialog's page), or `view` itself.
+    private static func keyTaker(in view: NSView) -> NSView? {
+        if view.acceptsFirstResponder { return view }
+        return view.subviews.lazy.compactMap(keyTaker(in:)).first
     }
 
     /// The router's decision for `event` in `window`, as `CmuxApplication.sendEvent` and `debug.key` run it.
@@ -105,9 +112,11 @@ import Testing
         // A Command chord is the menu's and the app's (Cmd-W, Cmd-Q), as before.
         #expect(!Self.dispatch(try Self.key("x", code: 7, modifiers: .command, in: f.window), in: f.window, f))
         // The dialog's own window, with the keyboard in the dialog: AppKit delivers the key to its controls.
-        let dialog = try #require(CmuxDialogCenter.shared.view(id))
+        // The dialog's view is the overlay page that draws it; the keyboard is in the page.
+        let dialog = try #require(CmuxDialogCenter.shared.dialog(id)?.view, "the dialog has no view on screen")
         let dialogWindow = try #require(dialog.window)
-        dialogWindow.makeFirstResponder(dialog)
+        let page = try #require(Self.keyTaker(in: dialog), "the dialog's view takes no keyboard")
+        #expect(dialogWindow.makeFirstResponder(page))
         #expect(!Self.dispatch(try Self.key("\r", code: 36, in: dialogWindow), in: dialogWindow, f),
                 "the router took a key the dialog has the keyboard for")
         // Another view of the window has the keyboard: the tab's dialog does not block it.

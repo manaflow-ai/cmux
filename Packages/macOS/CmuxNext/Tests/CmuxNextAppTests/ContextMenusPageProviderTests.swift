@@ -18,7 +18,7 @@ import Testing
         let url = home.appending(path: "cmux-next.json")
         try Data("{}".utf8).write(to: url)
         let registry = ActionRegistry.standard()
-        let settings = SettingsController(registry: registry, design: DesignSettings(), fileURL: url,
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: registry, design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
         await settings.reload()
         return (ContextMenusPageProvider { ContextMenusSettingsPage(registry: registry, settings: settings) }, registry, home)
@@ -31,7 +31,8 @@ import Testing
     @Test func theHostListsDescribeEveryMenu() async throws {
         let (route, _, home) = try await Self.route()
         defer { try? FileManager.default.removeItem(at: home) }
-        #expect(route.hostJSON["show_customize_item"] == true)
+        // Customize Menu… is off until the person turns it on (QuietChromeDefaultsTests).
+        #expect(route.hostJSON["show_customize_item"] == false)
         let workspace = try #require(Self.menu(route, "workspaceRow"))
         #expect(workspace["title"] == "Workspace")
         #expect(workspace["customized"] == false)
@@ -60,18 +61,18 @@ import Testing
         // Saving the generated arrangement is Reset.
         _ = try await route.call(ContextMenusPageProvider.prefix + "set", params: ["menu": "workspaceRow", "layout": generated], context: Self.click)
         #expect(registry.contextMenuLayouts[.workspaceRow] == nil)
-        _ = try await route.call(ContextMenusPageProvider.prefix + "show_item", params: ["show": false], context: Self.click)
-        #expect(route.hostJSON["show_customize_item"] == false)
+        _ = try await route.call(ContextMenusPageProvider.prefix + "show_item", params: ["show": true], context: Self.click)
+        #expect(route.hostJSON["show_customize_item"] == true)
     }
 
     /// A row's icon is `symbol/<name>` on the Settings page: the page serves that prefix (a 404
     /// before, so every row drew without its icon) and the name draws as a PNG.
-    @Test func rowIconsAreServedOnTheSettingsPage() throws {
+    @Test func rowIconsAreServedOnTheSettingsPage() async throws {
         #expect(PageDescriptor.settings.dynamicPrefixes.contains(MenuSymbolImages.prefix))
-        let png = try #require(MenuSymbolImages().png("pencil"))
+        let png = try #require(await MenuSymbolImages().png("pencil"))
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
-        #expect(MenuSymbolImages().png("../etc/passwd") == nil)
-        #expect(MenuSymbolImages().png("no.such.symbol.anywhere") == nil)
+        #expect(await MenuSymbolImages().png("../etc/passwd") == nil)
+        #expect(await MenuSymbolImages().png("no.such.symbol.anywhere") == nil)
     }
 
     @Test func onlyThePersonsClickOnSettingsWrites() async throws {
@@ -90,5 +91,23 @@ import Testing
             _ = try await route.call(ContextMenusPageProvider.prefix + "set", params: ["menu": "tab", "layout": ["items": "closeTab"]], context: Self.click)
         }
         #expect(registry.contextMenuLayouts.isEmpty)
+    }
+    /// 2026-11-16, Settings opens late: every Settings open (and every host-lists watch event) built
+    /// all 35 menus' rows, layouts and JSON again on the main thread, 8-19 ms a record in 2-3 records
+    /// per open on cmux-lawrence-2 (`debug.hangs`: ContextMenuLayout.generatedOrder, menuJSON). Read
+    /// again with nothing changed, the host lists' menus come back at once; a save still shows
+    /// (aSaveArrangesTheMenuAndTheGeneratedLayoutSavesAsNone).
+    @Test func anUnchangedReadDoesNotBuildTheMenusAgain() async throws {
+        let (route, registry, home) = try await Self.route()
+        defer { try? FileManager.default.removeItem(at: home) }
+        _ = ContextMenuCatalog.shared.entries(for: .workspaceRow) // the catalog, built once per process
+        _ = registry.showsCustomizeMenuItem
+        let clock = ContinuousClock()
+        var built = JSONValue.null
+        let first = clock.measure { built = route.hostJSON }
+        var again = JSONValue.null
+        let second = clock.measure { again = route.hostJSON }
+        #expect(again == built)
+        #expect(second * 5 < first, "an unchanged read built the menus again: \(second) after \(first)")
     }
 }

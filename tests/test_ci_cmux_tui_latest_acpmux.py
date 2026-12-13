@@ -7,6 +7,13 @@ the devbox bake refuses a manifest without it (requireCmuxTuiAcpmux). The
 commit-addressed manifest and the rolling latest/ manifest are therefore
 verified to list acpmux, so a publish that drops it fails in CI instead of in
 the next image bake.
+
+The same checks require the agent screen detector for every macOS and Linux
+musl target: the app, npm and the deferred install put it beside the daemon
+(cmux-tui spec/plugins.md, "Bundled default"), so a publish without it fails.
+They also require the slim terminal host for both Linux musl targets: a Linux
+daemon runs every terminal host from cmux-tui-host beside its own executable
+(cmux-tui-platform host_exe/linux.rs, CMUX-571), and npm and PyPI ship it.
 """
 from __future__ import annotations
 
@@ -21,7 +28,28 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 VERIFY_SCRIPT = ROOT / "cmux-tui/scripts/verify_published_manifest.py"
 ACPMUX = ("cmux-tui-acpmux-x86_64-unknown-linux-musl", "cmux-tui-acpmux-aarch64-unknown-linux-musl")
-MANIFEST_URL = re.compile(r'--manifest-url "https://files\.cmux\.com/cmux-tui/(\$GITHUB_SHA|latest)/manifest\.json[^"]*"')
+SCREEN_DETECTOR = tuple(
+    f"cmux-tui-agent-screen-detection-{target}"
+    for target in ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
+)
+LINUX_TERMINAL_HOST = ("cmux-tui-host-x86_64-unknown-linux-musl", "cmux-tui-host-aarch64-unknown-linux-musl")
+# The RC publish (#80541) names its manifests through manifest_file, which is
+# manifest.json unless the step's MANIFEST_FILENAME says otherwise; a check of
+# "$manifest_file" is the same check of manifest.json (MANIFEST_DEFAULT pins it).
+MANIFEST_NAME = r'(?:manifest\.json|\$manifest_file)'
+MANIFEST_DEFAULT = 'manifest_file="${MANIFEST_FILENAME:-manifest.json}"'
+UNIX_TUI_MANIFEST = re.compile(
+    rf'--manifest-file "?assets/cmux-tui/{MANIFEST_NAME}|--manifest-url "https://files\.cmux\.com/cmux-tui/(?:\$GITHUB_SHA|latest)/{MANIFEST_NAME}'
+)
+MANIFEST_URL = re.compile(rf'--manifest-url "https://files\.cmux\.com/cmux-tui/(\$GITHUB_SHA|latest)/{MANIFEST_NAME}[^"]*"')
+
+
+def manifest_json(text: str) -> str:
+    """A run that names its manifest "$manifest_file" must default it to manifest.json; read it as that."""
+    if "$manifest_file" not in text:
+        return text
+    assert MANIFEST_DEFAULT in text, "a run names $manifest_file without defaulting it to manifest.json"
+    return text.replace("$manifest_file", "manifest.json")
 
 
 def verify_calls() -> dict[str, str]:
@@ -49,6 +77,26 @@ class LatestAcpmux(unittest.TestCase):
             for artifact in ACPMUX:
                 with self.subTest(manifest=prefix, artifact=artifact):
                     self.assertIn(f"--require-artifact {artifact}", body)
+
+    def test_every_unix_manifest_check_requires_the_screen_detector(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8").replace("\\\n", " ")
+        checks = [c for c in text.split("verify_published_manifest.py")[1:] if UNIX_TUI_MANIFEST.search(c.split("\n", 1)[0])]
+        self.assertGreaterEqual(len(checks), 5, "a cmux-tui Unix manifest check went missing")
+        for check in checks:
+            line = check.split("\n", 1)[0]
+            for artifact in SCREEN_DETECTOR:
+                with self.subTest(check=UNIX_TUI_MANIFEST.search(line).group(0), artifact=artifact):
+                    self.assertIn(f"--require-artifact {artifact}", line)
+
+    def test_every_unix_manifest_check_requires_the_linux_terminal_host(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8").replace("\\\n", " ")
+        checks = [c for c in text.split("verify_published_manifest.py")[1:] if UNIX_TUI_MANIFEST.search(c.split("\n", 1)[0])]
+        self.assertGreaterEqual(len(checks), 5, "a cmux-tui Unix manifest check went missing")
+        for check in checks:
+            line = check.split("\n", 1)[0]
+            for artifact in LINUX_TERMINAL_HOST:
+                with self.subTest(check=UNIX_TUI_MANIFEST.search(line).group(0), artifact=artifact):
+                    self.assertIn(f"--require-artifact {artifact}", line)
 
     def test_a_manifest_without_acpmux_fails_the_check(self) -> None:
         spec = importlib.util.spec_from_file_location("verify_published_manifest", VERIFY_SCRIPT)
@@ -84,7 +132,7 @@ class LatestAcpmux(unittest.TestCase):
 
         def calls(run: str) -> dict[str, set[str]]:
             found: dict[str, set[str]] = {}
-            for call in run.replace("\\\n", " ").split("verify_published_manifest.py")[1:]:
+            for call in manifest_json(run).replace("\\\n", " ").split("verify_published_manifest.py")[1:]:
                 url = re.search(r'--manifest-url "([^"?]+)', call).group(1)
                 found[url] = set(re.findall(r"--(?:require|forbid)-artifact \S+|--require-provenance|--machine-manifest", call))
             return found

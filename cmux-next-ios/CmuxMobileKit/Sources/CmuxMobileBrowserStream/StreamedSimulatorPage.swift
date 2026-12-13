@@ -49,6 +49,9 @@ public struct StreamedSimulatorPage: View {
         }
         .padding(.top, insets.top)
         .padding(.bottom, insets.bottom)
+        // Between the screen's side insets (iPhone Duo's vertical bar); the black runs under it.
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
         .background(Color.black)
         // The simulator page is black in both appearances: its status and Retry draw dark.
         .environment(\.colorScheme, .dark)
@@ -107,7 +110,7 @@ public struct StreamedSimulatorAccessory: View {
                 .font(.system(size: 17, weight: .medium))
                 .frame(width: 44, height: 44)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(title)
         .accessibilityIdentifier("simulator.\(id)")
@@ -136,6 +139,8 @@ final class SimulatorStreamView: UIView, UIKeyInput {
     private let video: AVSampleBufferDisplayLayer
     /// The one finger being sent (the simulator takes one touch at a time from here).
     private var finger: UITouch?
+    /// Where a finger the back swipe is deciding about went down, not sent yet.
+    private var heldDown: CGPoint?
 
     init(model: StreamedBrowserModel) {
         self.model = model
@@ -171,16 +176,63 @@ final class SimulatorStreamView: UIView, UIKeyInput {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard finger == nil, let touch = touches.first else { return }
         finger = touch
-        model.touch("down", at: normalized(touch.location(in: self)))
+        // A finger at the leading edge may be the workspace's back swipe: the simulator gets
+        // nothing of it until the swipe lets it go (`EdgeBackSwipe`).
+        let down = touch.location(in: self)
+        if EdgeBackSwipe.phase(of: touch, down: down, from: self) != .untracked {
+            heldDown = down
+            return
+        }
+        sendDown(at: down)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let finger, touches.contains(finger) else { return }
+        guard sendHeldDown(finger) else { return }
         model.touch("move", at: normalized(finger.location(in: self)))
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let finger, touches.contains(finger), let down = heldDown {
+            heldDown = nil
+            // The back swipe took the finger: the simulator never saw it, nothing to lift.
+            guard EdgeBackSwipe.phase(of: finger, down: down, from: self) != .took else {
+                self.finger = nil
+                return
+            }
+            // A tap at the edge: the swipe let it go, so the simulator gets the whole tap.
+            sendDown(at: down)
+        }
+        lift(touches)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // The back swipe took a finger the simulator never saw: nothing to lift.
+        if let finger, touches.contains(finger), heldDown != nil {
+            heldDown = nil
+            self.finger = nil
+            return
+        }
+        lift(touches)
+    }
+
+    /// Whether the finger is the simulator's now: a held finger is sent from where it went down
+    /// once the back swipe let it go (it failed); while it decides, or after it took the finger,
+    /// nothing is sent.
+    private func sendHeldDown(_ finger: UITouch) -> Bool {
+        guard let down = heldDown else { return true }
+        guard EdgeBackSwipe.phase(of: finger, down: down, from: self) == .untracked else { return false }
+        heldDown = nil
+        sendDown(at: down)
+        return true
+    }
+
+    private func sendDown(at point: CGPoint) {
+        #if DEBUG
+        EdgeSwipeProbe.count("simDown")
+        #endif
+        model.touch("down", at: normalized(point))
+    }
 
     private func lift(_ touches: Set<UITouch>) {
         guard let finger, touches.contains(finger) else { return }

@@ -150,8 +150,7 @@ final class StripScrollbarView: NSView {
         syncOccluder()
         applyColors()
         let value: Float = shown ? 1 : 0
-        thumb.opacity = value
-        _ = Motion.panes.set(thumb, "opacity", to: value, fade: shown ? .fadeIn : .fadeOut, from: shown ? Float(0) : Float(1))
+        _ = Motion.panes.set(thumb, "opacity", to: value, fade: shown ? .fadeIn : .fadeOut)
     }
 
     private func applyColors() {
@@ -178,7 +177,7 @@ final class StripScrollbarView: NSView {
 
     /// The shown thumb's band (full band height, so hover thickening stays inside it) in window
     /// coordinates as this bar's occluder, nothing otherwise. A window it left drops it. Also run
-    /// when an ancestor moved without an `update` (a screen sliding in or out).
+    /// when an ancestor showed or hid without an `update` (a screen switch).
     func syncOccluder() {
         let rect = isShown && !isHiddenOrHasHiddenAncestor ? thumbRect.map { convert($0, to: nil) } : nil
         // A window in deallocation counts as none: a weak reference to it aborts the runtime.

@@ -25,6 +25,8 @@ public nonisolated enum SidebarRowKey: Hashable, Sendable {
     case doneFold(SidebarDoneFoldID)
     /// The "Show N more" row past a long list's first rows (`sidebar.groupRowLimit`), "Show fewer" once opened.
     case showMore(SidebarDoneFoldID)
+    /// Projects and Recents' "Projects" or "Recents" header (`SidebarLayout+Recents`).
+    case listHeader(SidebarListHeader)
 }
 
 /// One laid-out row in document (flipped) coordinates.
@@ -63,4 +65,10 @@ public nonisolated struct SidebarRow: Hashable, Sendable {
     public var detail: String? { content?.detail }
 
     public var maxY: CGFloat { y + height }
+
+    /// Whether `content` leaves this row where the session tree put it: the same depth and chevron. The layout's
+    /// splice rules read those two of a drawn row (a root, a row with no sub-session), and nothing else of its content.
+    func sharesTreePlace(with content: WorkspaceRowContent) -> Bool {
+        (self.content?.treeDepth ?? 0) == content.treeDepth && self.content?.treeFold == content.treeFold
+    }
 }

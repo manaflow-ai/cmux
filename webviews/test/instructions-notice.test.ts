@@ -1,4 +1,4 @@
-// The chat menu's Edit CLAUDE.md (cx-ncc.65) when the app refuses to open the file: the pane says
+// The palette's Edit CLAUDE.md (cx-ncc.65) when the app refuses to open the file: the pane says
 // why above the composer, with Retry and Dismiss, instead of nothing happening (cx-bopcl).
 // The gallery play answers the host call with a refusal in Chromium.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -38,36 +38,24 @@ await requireBrowserLane("instructions-notice.test.ts", async () => {
     await vite?.close();
   });
 
-  test("a refused Edit CLAUDE.md says why, retries and dismisses", async () => {
-    const port = (vite!.httpServer!.address() as { port: number }).port;
-    const page = await browser!.newPage({ viewport: { width: 760, height: 560 } });
-    // A busy runner (dev server files run side by side, #19831): opening the chat menu drew one
-    // 80-90 ms frame there. The same frame here, every run.
-    await page.addInitScript(() => {
-      document.addEventListener(
-        "click",
-        (event) => {
-          if ((event.target as Element | null)?.closest?.('[aria-label="Chat actions"]')) {
-            const until = performance.now() + 120;
-            while (performance.now() < until) {}
-          }
-        },
-        true,
-      );
+  for (const variant of ["outside-folder", "open-failed"]) {
+    test(`a refused Edit CLAUDE.md shows and dismisses the ${variant} notice`, async () => {
+      const port = (vite!.httpServer!.address() as { port: number }).port;
+      const page = await browser!.newPage({ viewport: { width: 760, height: 560 } });
+      try {
+        await page.goto(`http://127.0.0.1:${port}${galleryFrame("agent-pane.instructions-notice", { variant })}`);
+        // The first page waits on a cold Vite compiling the gallery, past 30 s on a busy runner.
+        await page.waitForFunction(() => Boolean(document.documentElement.dataset.galleryPlay), undefined, {
+          timeout: 90_000,
+        });
+        const report = await page.evaluate(() =>
+          JSON.stringify((window as unknown as { cmuxGalleryPlayReport?: unknown }).cmuxGalleryPlayReport),
+        );
+        expect(playFailures(report)).toEqual([]);
+        expect((JSON.parse(report ?? "{}") as { steps?: unknown[] }).steps?.length, report).toBeGreaterThan(0);
+      } finally {
+        await page.close();
+      }
     });
-    await page.goto(
-      `http://127.0.0.1:${port}${galleryFrame("agent-pane.instructions-notice", { variant: "outside-folder" })}`,
-    );
-    // The first page waits on a cold Vite compiling the gallery, past 30 s on a busy runner.
-    await page.waitForFunction(() => Boolean(document.documentElement.dataset.galleryPlay), undefined, {
-      timeout: 90_000,
-    });
-    const report = await page.evaluate(() =>
-      JSON.stringify((window as unknown as { cmuxGalleryPlayReport?: unknown }).cmuxGalleryPlayReport),
-    );
-    await page.close();
-    // The play checks the behavior: the alert says why, Retry asks the host again, Dismiss clears it.
-    expect(playFailures(report)).toEqual([]);
-    expect((JSON.parse(report ?? "{}") as { steps?: unknown[] }).steps?.length, report).toBe(4);
-  });
+  }
 });

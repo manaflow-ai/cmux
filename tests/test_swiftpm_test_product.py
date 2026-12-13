@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Portable behavioral checks for the exact-run SwiftPM product transport."""
+import contextlib
 import copy
 import importlib.util
 import io
@@ -13,6 +14,13 @@ import tarfile
 import tempfile
 import unittest
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -277,9 +285,16 @@ class ProductTests(unittest.TestCase):
         original_check_output = subprocess.check_output
         def probe(argv, **kwargs):
             return original_check_output(argv, **kwargs) if argv[0] == "git" else output(argv, **kwargs)
-        with mock.patch.dict(os.environ, {k: "" for k in product.ENV_KEYS}), \
-                mock.patch.object(product.shutil, "which", return_value="/toolchain/swift-shadow"), \
-                mock.patch.object(product.subprocess, "check_output", side_effect=probe):
+        # The probes go through ci_process_tree.run_bounded in cmux-infra's copy of the script (the one CI lays over
+        # scripts/ci) and through subprocess.check_output in older copies: mock whichever seam the script reads.
+        def bounded(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout=probe(argv, cwd=kwargs.get("cwd"), text=True))
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {k: "" for k in product.ENV_KEYS}))
+            stack.enter_context(mock.patch.object(product.shutil, "which", return_value="/toolchain/swift-shadow"))
+            stack.enter_context(mock.patch.object(product.subprocess, "check_output", side_effect=probe))
+            if hasattr(product, "run_bounded"):
+                stack.enter_context(mock.patch.object(product, "run_bounded", side_effect=bounded))
             captured = product.identity(self.checkout, self.scratch, "123", "1", "debug", ["--build-tests"])
         self.assertEqual(captured["swift_path"], "/toolchain/swift-shadow")
         self.assertEqual(captured["swift"], "Shadow Swift 6.3.3")

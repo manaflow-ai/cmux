@@ -1,8 +1,21 @@
 import { AcpmuxRpcError, HANDOFF_OPS, handoffRecord, type Handoff, type StartReceipt } from "./protocol";
 import { reviewedContinuation, type HandoffReviewInput } from "./review";
-import { translate } from "../i18n";
+import { translate, type StringKey } from "../i18n";
+
+/// A failure the pane worded itself (the continuation is too large), which the review says as it is.
+class HandoffNotice extends Error {}
+
+/// The review's error line for `error`: the pane's own words, else `fallback` ("Couldn't prepare
+/// this continuation."). acpmux's or the bridge's message goes to the log, never the line.
+function shownError(error: unknown, fallback: StringKey): string {
+  if (error instanceof HandoffNotice) return error.message;
+  console.warn("agent pane: a handoff request failed", error);
+  return translate(fallback);
+}
 
 type Request = (method: string, params: Record<string, unknown>) => Promise<any>;
+/// At most three rereads of a chat selected again during its read.
+const MAX_REREADS = 3;
 export type HandoffClientState = {
   ready?: boolean;
   record?: Handoff;
@@ -43,13 +56,20 @@ export class HandoffClient {
       this.state.record = record;
   }
   async refresh(): Promise<void> {
-    const sessionId = this.sessionId;
-    const selection = this.selection;
-    if (!sessionId) return;
-    const result = await this.request(HANDOFF_OPS.get, { sessionId });
-    if (selection !== this.selection) return;
-    this.state = { ready: true, record: result === null ? undefined : handoffRecord(result) };
-    this.changed();
+    // An attach can select the same chat while a send waits for the handoff read.
+    // ends: at most three rereads, and each pass awaits a request.
+    for (let pass = 0; pass <= MAX_REREADS; pass += 1) {
+      const sessionId = this.sessionId;
+      const selection = this.selection;
+      if (!sessionId) return;
+      const result = await this.request(HANDOFF_OPS.get, { sessionId });
+      if (selection === this.selection) {
+        this.state = { ready: true, record: result === null ? undefined : handoffRecord(result) };
+        this.changed();
+        return;
+      }
+      if (this.sessionId !== sessionId || this.state.ready) return;
+    }
   }
   prepare(harness: string): Promise<Handoff | undefined> {
     if (this.preparing && this.preparing.sessionId === this.sessionId && this.preparing.harness === harness)
@@ -86,8 +106,7 @@ export class HandoffClient {
       this.adopt(result);
       return result;
     } catch (error) {
-      if (selection === this.selection)
-        this.state.error = error instanceof Error ? error.message : translate("handoff.error.prepare");
+      if (selection === this.selection) this.state.error = shownError(error, "handoff.error.prepare");
       throw error;
     } finally {
       if (selection === this.selection) {
@@ -113,7 +132,7 @@ export class HandoffClient {
       )
         return;
       if (new TextEncoder().encode(review.capsule).length > record.capsule.maxBytes)
-        throw new Error(translate("handoff.error.tooLarge"));
+        throw new HandoffNotice(translate("handoff.error.tooLarge"));
       this.state.busy = "saving";
       this.state.error = undefined;
       this.changed();
@@ -151,7 +170,7 @@ export class HandoffClient {
         return accepted;
       } catch (error) {
         if (selection === this.selection) {
-          this.state.error = error instanceof Error ? error.message : translate("handoff.error.save");
+          this.state.error = shownError(error, "handoff.error.save");
           this.state.conflict = error instanceof AcpmuxRpcError && error.reason === "stale_revision";
         }
         throw error;
@@ -241,7 +260,7 @@ export class HandoffClient {
       return receipt;
     } catch (error) {
       if (selection === this.selection) {
-        this.state.error = error instanceof Error ? error.message : translate("handoff.error.confirm");
+        this.state.error = shownError(error, "handoff.error.confirm");
         this.state.conflict = error instanceof AcpmuxRpcError && error.reason === "stale_revision";
       }
       throw error;
@@ -262,12 +281,11 @@ export class HandoffClient {
     this.changed();
     try {
       const result = await this.request(HANDOFF_OPS.discard, { handoffId: record.handoffId });
-      if (result?.discarded !== true) throw new Error(translate("handoff.error.discard"));
+      if (result?.discarded !== true) throw new HandoffNotice(translate("handoff.error.discard"));
       if (selection === this.selection) this.state = { ready: true };
       return record;
     } catch (error) {
-      if (selection === this.selection)
-        this.state.error = error instanceof Error ? error.message : translate("handoff.error.discard");
+      if (selection === this.selection) this.state.error = shownError(error, "handoff.error.discard");
       throw error;
     } finally {
       if (selection === this.selection) {

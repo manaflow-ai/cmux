@@ -25,6 +25,39 @@ impl Drop for Tasks {
     }
 }
 
+/// hostd's config for the rig: device `mac` of user `owner` in team `team`, state in `dir`.
+fn rig_config(base_url: String, dir: &std::path::Path) -> HostConfig {
+    HostConfig {
+        base_url,
+        build_space: None,
+        team_id: "team".into(),
+        device_id: "mac".into(),
+        device_name: "Test Mac".into(),
+        host_uuid: None,
+        machine_id_override: None,
+        app_support: dir.into(),
+        state_dir: dir.into(),
+        tokens: TokenSource::Access("user:owner".into()),
+        owner_user_id: Some("owner".into()),
+        include_loopback: true,
+        exclude_cgnat: true,
+        session_exposure: None,
+        services: ServiceConfig {
+            tui_socket_dir: dir.into(),
+            default_session: "main".into(),
+            default_socket: None,
+            file_roots: vec![],
+            acpmux: AcpmuxTarget::Home(dir.into()),
+            pairing: None,
+            agent_tab_host: None,
+            uploads_dir: dir.into(),
+            chief_socket: None,
+            browser: crate::browser::BrowserConfig::new(None, 1),
+            surface: crate::surface::SurfaceConfig::new(None, 1),
+        },
+    }
+}
+
 async fn recovery_sample(wake: bool) -> Duration {
     let backend = FakeSignaling::start(FakeOptions::default()).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -87,37 +120,10 @@ async fn recovery_sample(wake: bool) -> Duration {
         }
     }));
     let dir = tempfile::tempdir().unwrap();
-    let config = HostConfig {
-        base_url,
-        team_id: "team".into(),
-        device_id: "mac".into(),
-        device_name: "Test Mac".into(),
-        host_uuid: None,
-        machine_id_override: None,
-        app_support: dir.path().into(),
-        state_dir: dir.path().into(),
-        tokens: TokenSource::Access("user:owner".into()),
-        owner_user_id: Some("owner".into()),
-        include_loopback: true,
-        exclude_cgnat: true,
-        session_exposure: None,
-        services: ServiceConfig {
-            tui_socket_dir: dir.path().into(),
-            default_session: "main".into(),
-            default_socket: None,
-            file_roots: vec![],
-            acpmux: AcpmuxTarget::Home(dir.path().into()),
-            pairing: None,
-            agent_tab_host: None,
-            uploads_dir: dir.path().into(),
-            chief_socket: None,
-            browser: crate::browser::BrowserConfig::new(None, 1),
-            surface: crate::surface::SurfaceConfig::new(None, 1),
-        },
-    };
+    let config = rig_config(base_url, dir.path());
     let (changes, receiver) = watch::channel(0);
     tasks.0.push(tokio::spawn(async move {
-        run_with_changes(config, receiver).await.unwrap();
+        run_with_changes(config, receiver, tokio::sync::broadcast::channel(1).1).await.unwrap();
     }));
     let phone = SignalingClient::connect(&backend.base_url, "user:owner", "team", "phone").await.unwrap();
     connections.recv().await.unwrap();
@@ -165,4 +171,129 @@ async fn wake_recovery_performance() {
         after.as_secs_f64() * 1000.0,
         after.as_secs_f64() * 1000.0 - before.as_secs_f64() * 1000.0
     );
+}
+
+/// A device id another account registered first (an id an older build kept for whoever signed in
+/// first): the service refuses it every time, so hostd stops with `DeviceNotOwned` (exit 79) instead
+/// of retrying forever, and the app registers a new id for this account.
+#[tokio::test]
+async fn a_device_id_another_account_registered_stops_hostd() {
+    let backend = FakeSignaling::start(FakeOptions::default()).await;
+    cmux_mobile_link::api::ApiClient::new(&backend.base_url, "user:someone-else")
+        .register_device(&cmux_mobile_link::api::DeviceRegistration {
+            device_id: "mac".into(),
+            kind: "mac".into(),
+            name: "Their Mac".into(),
+            team_id: "team".into(),
+            wg_public_key: None,
+            machine_id: None,
+            sibling_device_ids: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (_changes, receiver) = watch::channel(0);
+    let stopped = tokio::time::timeout(
+        Duration::from_secs(10),
+        run_with_changes(
+            rig_config(backend.base_url.clone(), dir.path()),
+            receiver,
+            tokio::sync::broadcast::channel(1).1,
+        ),
+    )
+    .await
+    .expect("hostd stops instead of retrying the refused id")
+    .unwrap();
+    assert_eq!(stopped, Stopped::DeviceNotOwned);
+}
+
+/// The same id registered by its own account again is accepted (a relaunch, a sign-in again).
+#[tokio::test]
+async fn the_owner_registering_its_id_again_is_accepted() {
+    let backend = FakeSignaling::start(FakeOptions::default()).await;
+    let api = cmux_mobile_link::api::ApiClient::new(&backend.base_url, "user:owner");
+    let registration = cmux_mobile_link::api::DeviceRegistration {
+        device_id: "mac".into(),
+        kind: "mac".into(),
+        name: "Test Mac".into(),
+        team_id: "team".into(),
+        wg_public_key: None,
+        machine_id: None,
+        sibling_device_ids: Vec::new(),
+    };
+    api.register_device(&registration).await.unwrap();
+    api.register_device(&registration).await.unwrap();
+}
+
+/// The app's `going_offline` reaches the service on hostd's open signaling socket before hostd
+/// answers it (PROTOCOL.md "Why a Mac is offline"), so the phone can say why this Mac is gone.
+#[tokio::test]
+async fn going_offline_is_said_on_the_open_socket_before_hostd_answers() {
+    let backend = FakeSignaling::start(FakeOptions::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_changes, receiver) = watch::channel(0);
+    let (offline, requests) = tokio::sync::broadcast::channel(8);
+    let mut tasks = Tasks(Vec::new());
+    let config = rig_config(backend.base_url.clone(), dir.path());
+    tasks.0.push(tokio::spawn(async move {
+        run_with_changes(config, receiver, requests).await.unwrap();
+    }));
+    // A phone of the same owner can dial the Mac once hostd's socket is up.
+    let phone = SignalingClient::connect(&backend.base_url, "user:owner", "team", "phone").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if dial::connect(
+                &phone,
+                "mac",
+                TransportKind::WireGuard,
+                &DialOptions {
+                    include_loopback: true,
+                    timeout: Duration::from_secs(3),
+                    ..DialOptions::default()
+                },
+                LinkConfig::default(),
+            )
+            .await
+            .map(|connected| connected.link.close("up"))
+            .is_ok()
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("hostd came online");
+    offline.send(control::OfflineReason::Sleep).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while backend.offline_said("mac").is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("hostd said it on its socket");
+    assert_eq!(backend.offline_said("mac"), ["sleep"]);
+    phone.close();
+}
+
+/// No socket open (hostd not connected yet, or between reconnects): nothing to tell, answered at once.
+#[tokio::test]
+async fn going_offline_with_no_socket_answers_at_once() {
+    let started = std::time::Instant::now();
+    assert!(!said_offline(None, control::OfflineReason::Quit).await);
+    assert!(started.elapsed() < Duration::from_millis(100));
+}
+
+/// With a socket, `noted` follows the service: kept, or an older Worker that refuses the frame.
+#[tokio::test]
+async fn going_offline_is_noted_only_when_the_service_kept_it() {
+    let current = FakeSignaling::start(FakeOptions::default()).await;
+    let socket = SignalingClient::connect(&current.base_url, "user:owner", "team", "mac").await.unwrap();
+    assert!(said_offline(Some(socket), control::OfflineReason::ConnectionsOff).await);
+    assert_eq!(current.offline_said("mac"), ["connections_off"]);
+    let older =
+        FakeSignaling::start(FakeOptions { refuse_going_offline: true, ..FakeOptions::default() }).await;
+    let socket = SignalingClient::connect(&older.base_url, "user:owner", "team", "mac").await.unwrap();
+    let started = std::time::Instant::now();
+    assert!(!said_offline(Some(socket), control::OfflineReason::SignedOut).await);
+    assert!(started.elapsed() < OFFLINE_WAIT, "an older Worker's refusal ends the wait at once");
 }

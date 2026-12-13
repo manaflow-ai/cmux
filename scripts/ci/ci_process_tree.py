@@ -18,6 +18,36 @@ from typing import Optional
 
 TERM_GRACE_SECONDS = 5.0
 KILL_REAP_SECONDS = 1.0
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC_CGROUP = Path("/proc/self/cgroup")
+
+
+def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:
+    """The CPUs this process may run on: its affinity set, under every cgroup v2 cpu.max quota on its path (a pool
+    slot's cmux-ci.slice CPUQuota), not the host's thread count os.cpu_count() reads. Size worker pools with this:
+    a two-slot 8-vCPU pool VM reports 8 to each slot, and steps that each took os.cpu_count() workers ran 32+ test
+    processes at once and hit their budgets with exit 124 (cmux#81673 job 150752143446, cmux-infra#6550). A Mac, or a
+    host with no cgroup v2, gets its affinity or os.cpu_count()."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        rel = next(line.split(":", 2)[2] for line in proc_cgroup.read_text().splitlines() if line.startswith("0::"))
+    except (OSError, StopIteration, IndexError):
+        return max(1, cpus)
+    node = cgroup_root / rel.strip().lstrip("/")
+    while True:
+        try:
+            quota, period = (node / "cpu.max").read_text().split()[:2]
+            if quota != "max":
+                cpus = min(cpus, max(1, int(quota) // int(period)))
+        except (OSError, ValueError):
+            pass
+        if node == cgroup_root or node.parent == node:
+            break
+        node = node.parent
+    return max(1, cpus)
 
 
 def process_tree(root: int) -> list[tuple[int, str]]:
@@ -55,6 +85,22 @@ def process_tree(root: int) -> list[tuple[int, str]]:
     return tree
 
 
+def wait_group_gone(pgid: int, seconds: Optional[float] = None) -> None:
+    """Return once no process is left in group PGID, or after SECONDS. SIGKILL is delivered asynchronously: a
+    member that was sent it may still be running for a moment, and a caller that returns then (and its retry, or
+    the test that checks) would see it alive (cmux#41767 review F1)."""
+    # KILL_REAP_SECONDS is read now, not at definition, so a caller (or a test) that lowers it is obeyed.
+    deadline = time.monotonic() + (KILL_REAP_SECONDS if seconds is None else seconds)
+    while True:
+        try:
+            os.killpg(pgid, 0)
+        except (ProcessLookupError, PermissionError):
+            return
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.02)
+
+
 def signal_pid(pid: int, signum: int) -> None:
     try:
         os.kill(pid, signum)
@@ -76,7 +122,7 @@ def terminate(
     if process.pid not in strays:
         strays.append(process.pid)
     # macOS refuses killpg with EPERM once the reaped leader's group holds only
-    # exiting members (cmux-lawrence-2, 2026-10-09): the group is as good as
+    # exiting members (a fleet Mac, 2026-10-09): the group is as good as
     # gone, and the strays below are still signalled one by one.
     try:
         os.killpg(process.pid, first_signal)
@@ -100,6 +146,8 @@ def terminate(
         process.wait(timeout=KILL_REAP_SECONDS)
     except subprocess.TimeoutExpired:
         pass
+    # The group's other members got SIGKILL whether or not the leader had exited; return once they are gone.
+    wait_group_gone(process.pid)
 
 
 def terminate_pid(
@@ -155,3 +203,51 @@ def terminate_pid(
             if finished:
                 break
             time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+    wait_group_gone(pid)
+
+
+def run_bounded(
+    command: list[str],
+    *,
+    timeout: float,
+    capture_output: bool = False,
+    input: Optional[str | bytes] = None,
+    check: bool = False,
+    **popen: object,
+) -> subprocess.CompletedProcess:
+    """subprocess.run's shape and answers, but a timeout stops the command's whole tree.
+
+    subprocess.run kills only the process it started: a `git submodule update` that timed out left its `git clone`
+    and transport running, and the retry over the same checkout failed at once (cmux#41752 review F1). Here the
+    command runs in its own session, and on a timeout terminate() stops its process group and every descendant
+    and reaps the command before TimeoutExpired is raised (with the output read so far)."""
+    if capture_output:
+        popen.setdefault("stdout", subprocess.PIPE)
+        popen.setdefault("stderr", subprocess.PIPE)
+    if input is not None:
+        popen["stdin"] = subprocess.PIPE
+    process = subprocess.Popen(command, start_new_session=True, **popen)
+    try:
+        out, err = process.communicate(input=input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        terminate(process)
+        try:
+            out, err = process.communicate(timeout=TERM_GRACE_SECONDS)
+        except (subprocess.TimeoutExpired, ValueError):
+            out, err = None, None
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+        raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err) from None
+    except BaseException:
+        terminate(process)
+        raise
+    done = subprocess.CompletedProcess(command, process.returncode, out, err)
+    if check:
+        done.check_returncode()
+    return done
+
+
+if __name__ == "__main__":
+    # `python3 -I scripts/ci/ci_process_tree.py` prints usable_cpus(): the shell scripts' worker count.
+    print(usable_cpus())

@@ -15,6 +15,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { MAIN_DOCK } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -58,7 +59,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
           toolCallId: id,
           status: "completed",
           content: [
-            { type: "content", content: { type: "text", text: `https://github.com/acme/uploader/pull/${number}\n` } },
+            {
+              type: "content",
+              content: { type: "text", text: `https://github.com/acme/uploader/pull/${number}\n` },
+            },
           ],
           rawOutput: { exit_code: 0 },
         }),
@@ -74,7 +78,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     [
       "in",
       "agent_message_chunk",
-      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Three PRs open." } }),
+      update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Three PRs open." },
+      }),
     ],
     [
       "in",
@@ -134,7 +141,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
   function answer(method: string): unknown {
     switch (method) {
       case "initialize":
-        return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
+        return {
+          protocolVersion: 1,
+          _meta: { acpmux: { origin: "local", extensions: [], operations: [] } },
+        };
       case "_acpmux/watch":
         return { sessions: [session] };
       case "_acpmux/attach":
@@ -146,10 +156,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     }
   }
 
-  /// The chat drew its history: the PR commands' run, folded under its line with the short note
-  /// "Three PRs open." in it, as the run after the note (the merge in flight) joins it
-  /// (conversation/turns.ts mergeShortNotes, Debug toggle agentPane.debug.codexToolRuns).
-  const drawn = (page: Page) => page.locator("button.cv-tool", { hasText: "Ran 3 commands" });
+  /// The chat drew its history: the turn's prompt. The PR commands' line ("Opened a pull request 3
+  /// times"), which this waited for before, is a finished run of the turn that still runs, and the
+  /// shipped `line` look of live-turn-work draws no such run (turns.ts `codexRuns`, 8a37e5fcf650).
+  const drawn = (page: Page) => page.locator(".acpmux-scroll [data-row-id]", { hasText: "Open the three PRs" });
 
   let daemon: ReturnType<typeof Bun.serve> | undefined;
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
@@ -205,43 +215,43 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
   type Box = { name: string; top: number; bottom: number; left: number; right: number };
   /// The drawn boxes of the bottom stack's parts, the transcript and the chat column.
   const layout = (page: Page) =>
-    page.evaluate(() => {
-      const box = (name: string, selector: string) => {
-        const node = document.querySelector(selector);
-        if (!node) return undefined;
-        const rect = node.getBoundingClientRect();
-        return { name, top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
-      };
-      return {
-        main: box("main", ".acpmux-main")!,
-        transcript: box("transcript", ".acpmux-main .acpmux-scroll")!,
-        stack: box("stack", ".acpmux-main > .acpmux-dock")!,
-        parts: [
-          box("ask", ".acpmux-asks-stack"),
-          box("queue", ".acpmux-composer-queue"),
-          box("fold", ".acpmux-queue-foldbar"),
-          box("strip", ".acpmux-composer-strip"),
-          box("card", ".acpmux-composer-box"),
-        ].filter((part) => part !== undefined),
-        queueScrolls: (() => {
-          const queue = document.querySelector<HTMLElement>(".acpmux-composer-queue");
-          return queue ? queue.scrollHeight > queue.clientHeight + 1 : false;
-        })(),
-      };
-    });
+    page.evaluate(
+      ({ MAIN_DOCK }) => {
+        const box = (name: string, selector: string) => {
+          const node = document.querySelector(selector);
+          if (!node) return undefined;
+          const rect = node.getBoundingClientRect();
+          return { name, top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+        };
+        return {
+          main: box("main", ".acpmux-main")!,
+          transcript: box("transcript", ".acpmux-main .acpmux-scroll")!,
+          stack: box("stack", MAIN_DOCK)!,
+          queueInTranscript: !!document.querySelector(".acpmux-scroll .acpmux-transcript-queue"),
+          queueInDock: !!document.querySelector(`${MAIN_DOCK} .acpmux-queued`),
+          parts: [
+            box("ask", ".acpmux-asks-stack"),
+            box("strip", ".acpmux-composer-strip"),
+            box("card", ".acpmux-composer-box"),
+          ].filter((part) => part !== undefined),
+        };
+      },
+      { MAIN_DOCK },
+    );
 
   /// Every part drawn, inside the chat column, in the stack over the transcript's foot, and over no other part.
   function expectStacked({ main, stack, parts }: { main: Box; stack: Box; parts: Box[] }) {
     // The stack ends at the pane's bottom.
-    expect({ stackToBottom: Math.abs(main.bottom - stack.bottom) <= 0.5 }).toEqual({ stackToBottom: true });
+    expect({ stackToBottom: Math.abs(main.bottom - stack.bottom) <= 0.5 }).toEqual({
+      stackToBottom: true,
+    });
     // The chat has started: no location strip, and nothing left where it stood.
-    // Six queued prompts fold: the fold's bar closes the queue, right on the card.
-    expect(parts.map((part) => part.name)).toEqual(["ask", "queue", "fold", "card"]);
-    const [queue, fold, card] = parts.slice(-3) as [Box, Box, Box];
-    expect({ queueToFold: Math.abs(fold.top - queue.bottom) <= 0.5 }).toEqual({ queueToFold: true });
-    expect({ foldToCard: Math.abs(card.top - fold.bottom) <= 0.5 }).toEqual({ foldToCard: true });
+    expect(parts.map((part) => part.name)).toEqual(["ask", "card"]);
     for (const part of parts) {
-      expect({ part: part.name, clipped: part.top < main.top - 0.5 || part.bottom > main.bottom + 0.5 }).toEqual({
+      expect({
+        part: part.name,
+        clipped: part.top < main.top - 0.5 || part.bottom > main.bottom + 0.5,
+      }).toEqual({
         part: part.name,
         clipped: false,
       });
@@ -251,7 +261,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
       });
     }
     for (const [upper, lower] of parts.slice(0, -1).map((part, index) => [part, parts[index + 1]!] as const))
-      expect({ pair: `${upper.name}/${lower.name}`, overlap: upper.bottom > lower.top + 0.5 }).toEqual({
+      expect({
+        pair: `${upper.name}/${lower.name}`,
+        overlap: upper.bottom > lower.top + 0.5,
+      }).toEqual({
         pair: `${upper.name}/${lower.name}`,
         overlap: false,
       });
@@ -261,21 +274,23 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     const page = await browser!.newPage({ viewport: { width: 900, height } });
     await page.goto(url());
     await drawn(page).waitFor();
-    // Six queued prompts fold behind "4 more queued"; open it so the whole queue draws.
-    await page.locator(".acpmux-queue-fold").click();
+    // The permission comes after the history: the question's part of the stack is drawn too.
+    await page.locator(".acpmux-asks-stack").waitFor();
     await page.locator(".acpmux-queued", { hasText: "sixth" }).waitFor();
     return page;
   }
 
-  test("the question, the queue and the card stack without overlapping or a gap where the strip was", async () => {
+  test("the question and card stack without overlapping while queued prompts stay in the transcript", async () => {
     const page = await open(760);
     const drawn = await layout(page);
 
     expectStacked(drawn);
+    expect(drawn.queueInTranscript).toBe(true);
+    expect(drawn.queueInDock).toBe(false);
     await page.close();
   });
 
-  test("in a short pane the transcript keeps room and the queue scrolls inside its height", async () => {
+  test("in a short pane the transcript and its pending prompts keep room", async () => {
     const page = await open(480);
     const drawn = await layout(page);
     expectStacked(drawn);
@@ -283,11 +298,12 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     // under the card takes from it (bottomStack.css), never under 64.
     const split = await page.locator(".acpmux-composer-foot").count();
     expect(drawn.stack.top - drawn.transcript.top).toBeGreaterThanOrEqual(split ? 64 : 96);
-    expect(drawn.queueScrolls).toBe(true);
+    expect(drawn.queueInTranscript).toBe(true);
+    expect(drawn.queueInDock).toBe(false);
     await page.close();
   });
   // Leo 2026-10-22: "how did the bottom overflow!? maybe not overflow... the access to the composer
-  // got fucked". In a short pane the stack over the transcript (a question, the
+  // got stuck". In a short pane the stack over the transcript (a question, the
   // queue) gave the composer less height than its card and quiet row need, so the quiet row (the
   // mode, the model, the context ring) ran past the pane's bottom edge and could not be clicked. The
   // other parts give up their height first, then the queue, then the card's draft, which scrolls.
@@ -323,7 +339,9 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
             .map((control) => control.getAttribute("aria-label") || control.textContent?.trim() || control.className);
           return {
             footInside: foot.bottom <= main.bottom + 0.5,
-            boxAboveFoot: box.bottom <= foot.top + 0.5,
+            footPlacement: document.querySelector('.acpmux-composer[data-composer-look="codex"]')
+              ? foot.top >= box.top - 0.5 && foot.bottom <= box.bottom + 0.5
+              : box.bottom <= foot.top + 0.5,
             boxHeight: Math.round(box.height),
             controls: controls.length,
             unreachable,
@@ -332,9 +350,9 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
         await page.close();
         expect({
           footInside: drawn.footInside,
-          boxAboveFoot: drawn.boxAboveFoot,
+          footPlacement: drawn.footPlacement,
           unreachable: drawn.unreachable,
-        }).toEqual({ footInside: true, boxAboveFoot: true, unreachable: [] });
+        }).toEqual({ footInside: true, footPlacement: true, unreachable: [] });
         // The quiet row has the mode, the model and the ring; the card has + and the mic at least.
         expect(drawn.controls).toBeGreaterThanOrEqual(4);
         // The card keeps at least its one line.

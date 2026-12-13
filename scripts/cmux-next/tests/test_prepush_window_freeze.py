@@ -7,6 +7,7 @@ each commit that changes it carries `Freeze-Token: <the FREEZE line's token>` (t
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 import subprocess
@@ -15,12 +16,23 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# tests/git_fixture_env.py turns off git's background maintenance in temp repos.
+_git_fixture_env = importlib.util.spec_from_file_location(
+    "git_fixture_env",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tests", "git_fixture_env.py"),
+)
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_env)
+_git_fixture_env.loader.exec_module(git_fixture_env)
+
 HERE = Path(__file__).resolve().parent
-SPEC = importlib.util.spec_from_file_location("prepush_gate", HERE.parent / "prepush-gate.py")
-assert SPEC and SPEC.loader
-gate = importlib.util.module_from_spec(SPEC)
-sys.modules["prepush_gate"] = gate
-SPEC.loader.exec_module(gate)
+gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if gate is None:
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        _gate_spec = importlib.util.spec_from_file_location('prepush_gate', HERE.parent / "prepush-gate.py")
+        gate = importlib.util.module_from_spec(_gate_spec)
+        sys.modules['prepush_gate'] = gate
+        _gate_spec.loader.exec_module(gate)
 
 
 def git(repo: Path, *args: str) -> str:

@@ -1,4 +1,5 @@
 import type { AcpmuxSnapshot } from "./model";
+import { isEffortOption } from "./heldOptions";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 /// One ACP session config option (`configOptions[]`), as the session summary carries it.
@@ -23,9 +24,16 @@ export function extraConfigOptions(summary: AcpmuxSnapshot["summary"]): ConfigOp
   const hasModes = (summary?.modes?.availableModes.length ?? 0) > 0;
   return (summary?.configOptions ?? []).filter((option) => {
     if (option.options.length < 2) return false;
+    // A Cloud v2 chat's place options (machine size) are picks of the start, in the New Tab's Cloud menu: a
+    // started chat's machine keeps its size, so the footer draws no picker for them.
+    if (summary?.harness === "cloud-v2" && option.id.startsWith("cloud_")) return false;
+    // The machine's Claude adaptor also lists its `agent` option (which of the machine's agent definitions answers:
+    // "Agent: Default"). Claude Code on this Mac and a v1 Cloud chat list no such option, and its choices are the
+    // machine image's files, nothing the person made: a Cloud v2 chat draws no chip for it either (2026-12-05).
+    if (summary?.harness === "cloud-v2" && option.id === "agent") return false;
     if (isCodex && (option.id === "collaboration_mode" || option.category === "collaboration_mode")) return false;
     if (option.id === "model" || option.category === "model") return false;
-    if (option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort") return false;
+    if (isEffortOption(option)) return false;
     if (option.id === "ultracode" || option.id === "fast-mode" || /fast[ _-]?mode/i.test(option.name ?? ""))
       return false;
     if (hasModes && (option.id === "mode" || option.category === "mode")) return false;

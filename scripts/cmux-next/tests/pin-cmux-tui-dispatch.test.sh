@@ -8,6 +8,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 # git_q, and no background git maintenance in the scratch repositories.
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
 source "$ROOT/scripts/cmux-next/tests/lib/git-fixture.sh"
 fail() { printf '%s\n' "$@" >&2; exit 1; }
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
@@ -17,7 +18,7 @@ src="$TMP/src"
 git_q init "$src"
 mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
@@ -116,7 +117,7 @@ echo three > "$src/cmux-tui/a"; changed=$(commit "tui three (never published)")
 resolve "$changed" CMUX_TUI_TREE_DISPATCH=1
 [[ "$status" != 0 ]] || fail "(b) the unpublished tree must still fail the bounded wait:" "$out"
 [[ "$refs" == 0 && "$dispatches" == 0 ]] || fail "(b) a missing tree must not create a ref or dispatch (refs $refs, dispatches $dispatches):" "$(cat "$TMP/curl.log")" "$err"
-grep -q "no active trusted publisher" <<<"$err" || fail "(b) the miss must name the trusted publication path:" "$err"
+grep -q "no active trusted publisher" < <(printf '%s\n' "$err") || fail "(b) the miss must name the trusted publication path:" "$err"
 # Without CMUX_TUI_TREE_DISPATCH=1 nothing is dispatched (credential-free callers).
 resolve "$changed"
 [[ "$refs" == 0 && "$dispatches" == 0 ]] || fail "(b) dispatch must be opt-in (refs $refs, dispatches $dispatches)"
@@ -142,16 +143,16 @@ echo four > "$src/cmux-tui/a"; four=$(commit "tui four (never published)")
 resolve "$four"
 # History: four -> changed -> old (case (a) checked out old before changed was
 # made). The tip published old's tree, so the nearest commit is old.
-grep -q "no published cmux-tui tree for $(key "$four") (head ${four:0:12}); nearest published tree: $(key "$old") from ${old:0:12} (2 commits back, cmux-tui source differs)" <<<"$err" \
+grep -q "no published cmux-tui tree for $(key "$four") (head ${four:0:12}); nearest published tree: $(key "$old") from ${old:0:12} (2 commits back, cmux-tui source differs)" < <(printf '%s\n' "$err") \
   || fail "(d) a miss must name the nearest published tree $(key "$old") from ${old:0:12} 2 commits back:" "$err"
-grep -q "next: no dispatch (CMUX_TUI_TREE_DISPATCH unset); waiting up to 1s for a push run, or bundle a local build with CMUX_NEXT_TUI_BIN=<path>" <<<"$err" \
+grep -q "next: no dispatch (CMUX_TUI_TREE_DISPATCH unset); waiting up to 1s for a push run, or bundle a local build with CMUX_NEXT_TUI_BIN=<path>" < <(printf '%s\n' "$err") \
   || fail "(d) a miss without dispatch must say what happens next:" "$err"
-[[ "$(grep -c 'no published cmux-tui tree for' <<<"$err")" == 1 ]] || fail "(d) the miss block must print once:" "$err"
+[[ "$(grep -c 'no published cmux-tui tree for' < <(printf '%s\n' "$err"))" == 1 ]] || fail "(d) the miss block must print once:" "$err"
 resolve "$four" CMUX_TUI_TREE_DISPATCH=1
-grep -q "no active trusted publisher" <<<"$err" \
+grep -q "no active trusted publisher" < <(printf '%s\n' "$err") \
   || fail "(d) a dispatching miss must refuse an untrusted publisher:" "$err"
 resolve "$four" CMUX_TUI_TREE_NEAREST_COMMITS=2
-grep -q "no published cmux-tui tree for $(key "$four") (head ${four:0:12}); nearest published tree: none in the last 2 commits" <<<"$err" \
+grep -q "no published cmux-tui tree for $(key "$four") (head ${four:0:12}); nearest published tree: none in the last 2 commits" < <(printf '%s\n' "$err") \
   || fail "(d) a history without a published tree must say none in the last 2 commits:" "$err"
 
 echo "PASS: cmux-tui artifacts resolve by source tree key without helper ref publication"

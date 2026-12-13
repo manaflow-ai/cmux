@@ -74,6 +74,22 @@ import CmuxNextTestSupport
         #expect(await eventually { !card.notesAreShown }, "the second click left the preview open")
     }
 
+    /// Leo 2026-11-07: "at least let's just make the automatic updates thing, like, bigger ... Why is the font so
+    /// small in general". The label is the card scale's body size (#49579), not its caption, and the switch grows with it.
+    @Test func automaticUpdatesLabelIsBodySizeAndItsSwitchGrowsWithIt() throws {
+        #expect(SidebarTunables.updateCardAutomaticSize.defaultValue == .regular)
+        #expect(SidebarUpdateToggle.font.pointSize == Typography.cardBody.pointSize, "the Automatic Updates label is not the card's body text (#49579)")
+        #expect(SidebarUpdateToggle.font.pointSize > Typography.cardCaption.pointSize)
+        #expect(SidebarUpdateToggle.boxSize == Metrics.smallIconSize, "the switch did not grow with its label")
+        let control = SidebarUpdateToggle(frame: NSRect(x: 0, y: 0, width: 180, height: SidebarUpdateToggle.height))
+        control.configure(title: "Automatic Updates", isOn: true)
+        control.layoutSubtreeIfNeeded()
+        let track = try #require(control.layer?.sublayers?.first)
+        #expect(track.frame.height == Metrics.smallIconSize)
+        #expect(control.label.font?.pointSize == Typography.cardBody.pointSize)
+        #expect(SidebarUpdateToggle.height >= ceil(Typography.cardBody.boundingRectForFont.height))
+    }
+
     @Test func automaticUpdatesIsAThemedSwitchInFrontOfItsLabel() throws {
         #expect(SidebarTunables.updateCardAutomaticControl.defaultValue == .switchControl)
         let control = SidebarUpdateToggle(frame: NSRect(x: 0, y: 0, width: 180, height: SidebarUpdateToggle.height))
@@ -195,12 +211,53 @@ import CmuxNextTestSupport
         #expect(updater.readyCard == nil, "turning the simulation off left the card")
     }
 
+    /// Dragging the scrollbar thumb at the trailing edge of the Updated card popover often drifts
+    /// past the popover bounds while the mouse button is held: the close timer must wait until the
+    /// drag releases, matching native scrollbar tracking.
+    @Test func updatedNotesPopoverStaysOpenWhileMouseButtonIsHeldForThumbDrag() async throws {
+        _ = NSApplication.shared
+        final class Surfaces: SidebarUpdateSurfaces {
+            let island = Highlights()
+            func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland { island }
+        }
+        let coordinator = HoverCardCoordinator()
+        var dragging = true
+        coordinator.mouseButtonDown = { dragging }
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: Metrics.sidebarWidth, height: 640), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let card = NSView(frame: NSRect(x: 0, y: 0, width: Metrics.sidebarWidth, height: 48))
+        window.contentView = card
+        window.orderFront(nil)
+        let surfaces = Surfaces()
+        let popover = SidebarUpdatedNotesPopover()
+        popover.surfaces = surfaces
+        popover.hoverCards = { coordinator }
+        popover.closeTimer = DemandTimer(owner: "test.updated-notes.drag", clock: ManualClock())
+        popover.prepare(in: card, enabled: true)
+        defer {
+            let popup = coordinator.cardWindow
+            popover.tearDown()
+            window.close()
+            popup?.closeAfterTest()
+        }
+        popover.show(force: true)
+        #expect(popover.isShown)
+        popover.screenPointer = { CGPoint(x: -50_000, y: -50_000) }
+        popover.closeFired()
+        #expect(popover.isShown, "holding the mouse button during a scrollbar drag closed the popover")
+        #expect(popover.closeTimer.isScheduled, "the close check should re-arm while the drag is held")
+        dragging = false
+        popover.closeFired()
+        #expect(!popover.isShown, "releasing the drag outside the popover left it open")
+    }
+
     /// An updater for a running app at `shortVersion` (`build`) with no Sparkle and nothing staged.
     static func updater(shortVersion: String, build: String) -> UpdaterService {
         let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.debug.update-ready-card-style", shortVersion: shortVersion,
                                            build: build, minimumSystemVersion: nil,
                                            infoFeedURL: "https://files-next.cmux.com/nightly-next/appcast-arm64.xml", hasPublicKey: false)
-        let defaults = UserDefaults(suiteName: "UpdateReadyCardStyleTests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "UpdateReadyCardStyleTests.\(UUID().uuidString)")!
         let updater = UpdaterService(identity: identity, policy: ManagedUpdatePolicy { false }, defaults: defaults,
                                      enableSparkle: false, recordsUpdates: false)
         updater.announcementsFetch = false

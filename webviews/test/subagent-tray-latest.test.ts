@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture subagent names and replies, not shipped UI.
-// The running tray, richer (Leo, 2026-11-03, on Claude Code Desktop's parallel agents: "yo wtf i
+// The running tray, richer (Leo, 2026-11-03, on Claude Code Desktop's parallel agents: "yo i
 // want this kind of feature in cmux-next too", then "Tray only, richer"): each running line says
 // what its agent did last, and an agent that stopped to wait on background work of its own (acpmux's
 // interim cause) stays a live tray line, its clock going, with no "Subagent finished" line yet.
@@ -8,11 +8,12 @@ import { setPaneLanguage, translate } from "../src/agent-session/acpmux/i18n";
 import { awaitsOwnWork, SUBAGENTS, type Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
 import { finishedTrayItems, trayItems, withSubagentLines } from "../src/agent-session/acpmux/subagents/runningTray";
 import { lastSaidLine, latestLine } from "../src/agent-session/acpmux/subagents/trayDetail";
-import { elapsed, groupElapsed, ticking } from "../src/agent-session/acpmux/subagents/SubagentGroup";
-import { subagentStatus, subagentStateText } from "../src/agent-session/acpmux/summary/SubagentStatusList";
+import { elapsed, groupElapsed, ticking } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
+import { subagentStatus, subagentStateText } from "../src/agent-session/acpmux/summary/subagentStatusListModel";
 import { SUBAGENT_DONE } from "../src/agent-session/acpmux/subagents/subagentRows";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { attentionFirst, type TrayCard } from "../src/agent-session/acpmux/subagents/trayAttention";
+import { pullTabCounts } from "../src/agent-session/acpmux/subagents/trayPullTabModel";
 
 setPaneLanguage("en");
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>
@@ -35,7 +36,7 @@ test("an interim end leaves the agent waiting on its own work, until a final rep
   expect(awaitsOwnWork({ ...waiting, reaction: { turn: "bg-2", weight: "result" } })).toBe(false);
   expect(awaitsOwnWork({ ...waiting, state: "failed" })).toBe(false);
   expect(subagentStatus(waiting, new Set())).toBe("idle");
-  expect(subagentStateText(t, waiting, new Set())).toBe("Waiting on its background work");
+  expect(subagentStateText(t, waiting, new Set(), () => true)).toBe("Waiting on its background work");
   // Its clock keeps going.
   expect(elapsed(waiting, 65_000)).toBe(64_000);
   expect(elapsed({ ...waiting, reaction: undefined }, 65_000)).toBe(4_000);
@@ -67,10 +68,9 @@ test("a line's latest words: its step while it runs, its last words while it wai
   expect(lastSaidLine("   \n---\n")).toBeUndefined();
   const running = agent("r", { action: "Read warm-sources.json", lastMessage: "Earlier words" });
   expect(latestLine(t, running, false)).toBe("Read warm-sources.json");
-  // A shell step reads in words ("Running git …"), never the raw command line.
+  // A shell step reads as its command, with no "Running" before it (Leo, 2026-11-23: ""running" doesn't need text").
   const shell = latestLine(t, { ...running, action: "git log --oneline", actionShell: true }, false);
-  expect(shell).not.toBe("git log --oneline");
-  expect(shell).toContain("git");
+  expect(shell).toBe("git log --oneline");
   expect(latestLine(t, agent("q", { lastMessage: "Started the run." }), false)).toBe("Started the run.");
   expect(latestLine(t, { ...running, lastMessage: "Started the notarization run." }, true)).toBe(
     "Started the notarization run.",
@@ -117,4 +117,30 @@ test("a failed chat acpmux is retrying keeps its place; one that stays failed le
   expect(items.map((item) => item.id)).toContain("r");
   const ordered = ids(attentionFirst(items, [], new Set()));
   expect(ordered.indexOf("r")).toBeGreaterThan(ordered.indexOf("a"));
+});
+
+// A chat queued for a run slot (`waitsForSlot`) reads "waiting" but waits on cmux, not on the person:
+// it keeps its place in the open list, and the tucked tab counts it with what runs instead of drawing
+// the dot (cmuxterm-hq#7064's review gap: the tucked tab showed a dot, or nothing, for it).
+test("a chat queued for a slot keeps its place and counts as running; one waiting on the person leads", () => {
+  const items = trayItems(
+    [agent("a", { background: true, startedAt: 3_000 })],
+    [],
+    [
+      { subsession: true, sessionId: "q", title: "Queued", state: "waiting", waitsForSlot: true },
+      { subsession: true, sessionId: "w", title: "Asks", state: "waiting" },
+    ],
+    false,
+  );
+  const ordered = attentionFirst(items, [], new Set()).map((card) => card.item.id);
+  expect(ordered[0]).toBe("w");
+  expect(ordered.indexOf("q")).toBeGreaterThan(ordered.indexOf("a"));
+  expect(pullTabCounts(items, new Set())).toEqual({ waiting: 1, running: 2 });
+  const queuedOnly = trayItems(
+    [],
+    [],
+    [{ subsession: true, sessionId: "q", title: "Queued", state: "waiting", waitsForSlot: true }],
+    false,
+  );
+  expect(pullTabCounts(queuedOnly, new Set())).toEqual({ waiting: 0, running: 1 });
 });

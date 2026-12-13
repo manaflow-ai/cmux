@@ -57,6 +57,10 @@ import Foundation
             guard let screen = store.screensByHandle[handle], screen.pinned != pinned else { return nil }
             screen.pinned = pinned
             return .screenPinned(screen: handle, pinned: !pinned)
+        case .setDividerVisible(let handle, let split, let visible):
+            guard let screen = store.screensByHandle[handle], screen.hiddenDividers.contains(split) == visible else { return nil }
+            screen.setDivider(split, visible: visible)
+            return .dividerVisible(screen: handle, split: split, visible: !visible)
         case .renameWorkspace(let key, let name):
             guard let workspace = store.workspacesByKey[key], workspace.name != name else { return nil }
             let previous = workspace.name
@@ -87,13 +91,15 @@ import Foundation
             return .tabGroupCollapsed(id, collapsed: !collapsed)
         case .setRowHeights(let column, let heights):
             return setRowHeights(heights, of: column, in: store)
-        case .createTab(let paneHandle, let provisional):
+        case .createTab(let paneHandle, let provisional, let after):
             // A New Terminal Tab on a pending split's stand-in shows in the daemon's pane once that took it over.
             ProvisionalSplit.rememberStandInTarget(paneHandle, in: store)
             guard let shown = ProvisionalSplit.shownPane(paneHandle, in: store), let pane = store.panesByHandle[shown],
                   store.tabsBySurface[provisional.surface] == nil else { return nil }
-            let tab = TabModel(provisional)
-            pane.insertTab(tab, at: pane.tabs.count)
+            // The restore of a lift puts back the record that the lift took out: the stand-in keeps its one record.
+            let tab = pane.takeLiftedTab(provisional.surface) ?? TabModel(provisional)
+            let index = createTabInsertionIndex(after: after, in: pane, store: store, tab: tab)
+            pane.insertTab(tab, at: index)
             store.index.insert(tab, in: pane)
             return .createdTab(surface: provisional.surface, pane: shown)
         case .createWorkspace(let provisional, let index):
@@ -102,12 +108,18 @@ import Foundation
             return TabCloseOverlay(store: store).apply(surfaces)
         case .dockTab(let surface, let pane, let provisional, let dock, let standIn):
             return ProvisionalDock.apply(surface: surface, from: pane, provisional: provisional, dock: dock, standIn: standIn, to: store)
+        case .splitTab(let surface, let pane, let target, let direction, let provisional):
+            return ProvisionalTabSplit.apply(surface: surface, from: pane, target: target, direction: direction, provisional: provisional, to: store)
         case .closeStandInPane:
             guard let pane = CancelledCreation.closingPane(intent, in: store), let hidden = CancelledCreation.hidePane(pane, in: store) else { return nil }
             return .hiddenPane(hidden)
         case .splitPane(let target, let direction, let ratio, let provisional):
             return ProvisionalSplit.apply(target: target, direction: direction, ratio: ratio,
                                           provisional: provisional, to: store)
+        case .zoomPane(let pane, let zoomed):
+            return zoom(pane, zoomed: zoomed, in: store)
+        case .swapPanes(let leading, let trailing):
+            return swap(leading: leading, trailing: trailing, in: store)
         case .bindAgentSession(let surface, let session, let harness):
             guard let tab = store.tabsBySurface[surface], var record = tab.agentSession,
                   record.session != session || (harness != nil && record.harness != harness) else { return nil }
@@ -120,6 +132,49 @@ import Foundation
             if let pane = store.pane(holding: tab) { store.index.insert(tab, in: pane) }
             return .tabSnapshot(surface: surface, previous: previous)
         }
+    }
+
+    /// Matches daemon `browser_tab_create.rs` (`joined_group` / `insertion_index`): right after `after`
+    /// (walking settled stand-in replacements or cancelled sibling stand-ins' anchors so rapid link
+    /// opens stay in place), joining its tab group when grouped and never splitting another group's run.
+    private static func createTabInsertionIndex(after: SurfaceID?, in pane: PaneModel, store: DaemonStore, tab: TabModel) -> Int {
+        guard let after else { return pane.tabs.count }
+        var target: SurfaceID? = after
+        var hops = 0
+        while let current = target, !pane.tabs.contains(where: { $0.surface == current }), hops < 32 {
+            if let replaced = store.intentLog.replacement(ofStandInSurface: current), replaced != current {
+                target = replaced
+            } else if let parent = store.intentLog.entries.first(where: {
+                if case .createTab(_, let provisional, _) = $0.kind { return provisional.surface == current }
+                return false
+            }).flatMap({ entry -> SurfaceID? in
+                if case .createTab(_, _, let parentAfter) = entry.kind { return parentAfter }
+                return nil
+            }), parent != current {
+                target = parent
+            } else {
+                target = nil
+            }
+            hops += 1
+        }
+        guard let target, let anchorIndex = pane.tabs.firstIndex(where: { $0.surface == target }),
+              let anchor = pane.tabs[checked: anchorIndex] else {
+            return pane.tabs.count
+        }
+        if let group = anchor.tabGroup {
+            if tab.tabGroup == nil {
+                var snap = tab.snapshot
+                snap.tabGroup = group
+                tab.update(snap)
+            }
+            return anchorIndex + 1
+        }
+        var slot = anchorIndex + 1
+        if let group = pane.tabs[checked: slot]?.tabGroup,
+           pane.tabs[checked: slot - 1]?.tabGroup == group {
+            while pane.tabs[checked: slot]?.tabGroup == group { slot += 1 }
+        }
+        return slot
     }
 
     /// Writes `heights` onto the column's rows; nil when the column is not
@@ -167,7 +222,22 @@ import Foundation
         // (ProvisionalSplit.apply places it until the daemon's layout does). Once that pane is
         // gone again, a split not yet due shows nothing until it settles (never its stand-in).
         if ProvisionalSplit.paneGone(pending, in: store) { return nil }
-        return apply(pending.kind, to: store)
+        // A tab move goes to the place of its first apply, not to its index on a list that changed (``TabMovePlace``).
+        return apply(pending.movePlace?.resolved(pending.kind, in: store) ?? pending.kind, to: store)
+    }
+
+    /// A new intent's first apply: its inverse, and for a tab move the place that the apply gives the tab (read
+    /// before the apply, in the daemon's order).
+    static func show(_ intent: Intent, in store: DaemonStore) -> (undo: IntentUndo?, place: TabMovePlace?) {
+        let place = TabMovePlace(of: intent, in: store)
+        return (apply(intent, to: store), place)
+    }
+
+    /// ``restore(_:to:)`` for the log: its inverse, and a tab move's place (the one of its first apply; read now when
+    /// this is its first apply: the intent was made while the overlay was lifted, or a stage held it).
+    static func showAgain(_ pending: PendingIntent, in store: DaemonStore) -> (undo: IntentUndo?, place: TabMovePlace?) {
+        let place = pending.movePlace ?? TabMovePlace(of: pending.kind, in: store)
+        return (restore(pending, to: store), place)
     }
 
     static func undo(_ undo: IntentUndo, in store: DaemonStore) {
@@ -194,6 +264,12 @@ import Foundation
             store.screensByHandle[screen]?.icon = icon
         case .screenPinned(let screen, let pinned):
             store.screensByHandle[screen]?.pinned = pinned
+        case .screenZoom(let screen, let pane):
+            store.screensByHandle[screen]?.zoomedPane = pane
+        case .swappedPanes(let screen, let first, let second):
+            if let screen = store.screensByHandle[screen] { exchange(first, second, in: screen) }
+        case .dividerVisible(let screen, let split, let visible):
+            store.screensByHandle[screen]?.setDivider(split, visible: visible)
         case .workspaceName(let key, let name):
             store.workspacesByKey[key]?.setName(name)
         case .workspaceColor(let key, let color):
@@ -226,14 +302,16 @@ import Foundation
             ProvisionalSplit.undo(screen: screen, layout: layout, columns: columns, pane: pane, in: store)
         case .dockTab(let dock):
             ProvisionalDock.undo(dock, in: store)
+        case .splitTab(let split, let moved):
+            ProvisionalTabSplit.undo(split: split, moved: moved, in: store)
         case .closedStandIn(let overlay, let hidden):
             // Applied overlay first, then the hide: undone in reverse.
             if let hidden { CancelledCreation.unhide(.hiddenTab(hidden), in: store) }
             if let overlay { self.undo(overlay, in: store) }
-        case .createdWorkspace(let key, let inserted):
-            ProvisionalWorkspaceOverlay.undo(key: key, inserted: inserted, in: store)
+        case .createdWorkspace(let key, let inserted, let hidden):
+            ProvisionalWorkspaceOverlay.undo(key: key, inserted: inserted, hidden: hidden, in: store)
         case .createdTab(let surface, let pane):
-            guard let tab = store.panesByHandle[pane]?.removeTab(surface: surface) else {
+            guard let tab = store.panesByHandle[pane]?.liftTab(surface: surface) else {
                 if let stray = store.tabsBySurface[surface] { store.index.remove(stray) }
                 return store.reportMirrorViolation("intent overlay undo found provisional surface \(surface) missing from pane \(pane)")
             }

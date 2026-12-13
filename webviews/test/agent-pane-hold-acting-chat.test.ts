@@ -10,7 +10,10 @@
 // chat on screen, whose server it names, not the chat opening.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
 
 const SESSION_A = "hold-acting-a";
 const SESSION_B = "hold-acting-b";
@@ -23,7 +26,8 @@ beforeAll(() => {
   scope.document = dom.window.document;
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   if (saved.had) Object.assign(scope, { window: saved.window, document: saved.document });
   else {
     delete scope.window;
@@ -267,6 +271,28 @@ test("an MCP Reconnect during a switch's hold goes to the chat on screen, not th
     expect(asks.map((message) => message.params?.sessionId)).toEqual([SESSION_A]);
     socket.releaseB();
     await switching;
+  } finally {
+    client.close();
+  }
+});
+
+test("a delayed fork must still own both the selected and the acting chat", async () => {
+  const socket = new HoldingSocket();
+  const client = await connect(socket);
+  try {
+    expect(client.matchesForkSource(SESSION_A)).toBe(true);
+    expect(client.matchesForkSource(SESSION_B)).toBe(false);
+    const switching = client.select(SESSION_B);
+    await socket.attachingB;
+    // A is still drawn but B is selected. Neither can receive a delayed send yet.
+    const aDuringAttach = client.matchesForkSource(SESSION_A);
+    const bDuringAttach = client.matchesForkSource(SESSION_B);
+    socket.releaseB();
+    await switching;
+    expect(aDuringAttach).toBe(false);
+    expect(bDuringAttach).toBe(false);
+    expect(client.matchesForkSource(SESSION_A)).toBe(false);
+    expect(client.matchesForkSource(SESSION_B)).toBe(true);
   } finally {
     client.close();
   }

@@ -1,5 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileSupport
+import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -19,7 +21,7 @@ public struct CloudAutomationsScreen: View {
         content
             .navigationTitle("Automations")
             .navigationBarTitleDisplayMode(.inline)
-            .refreshable { await model.load() }
+            .cmuxRefreshable { await model.load() }
             .task { await model.load() }
             .modifier(CloudAutomationAlerts(model: model, deleting: $deleting, showsFailure: !model.showsDetail))
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
@@ -28,7 +30,7 @@ public struct CloudAutomationsScreen: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            ProgressView("Loading automations…")
+            CmuxSpinner(label: Text("Loading automations…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("automations.loading")
         case .failed(let message):
@@ -95,10 +97,12 @@ struct CloudAutomationRow: View {
             Circle().fill(automationColor(row.last)).frame(width: 8, height: 8).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.name).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
-                Text(subtitle).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                }
             }
             Spacer(minLength: 8)
-            if busy { ProgressView() }
+            if busy { CmuxSpinner() }
         }
         .accessibilityElement(children: .combine)
     }
@@ -110,7 +114,7 @@ struct CloudAutomationRow: View {
         if row.enabled, let next = row.nextRun {
             parts.append(String(localized: "next \(next.formatted(.relative(presentation: .named)))"))
         }
-        return parts.joined(separator: " · ")
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -171,10 +175,10 @@ struct CloudAutomationAlerts: ViewModifier {
             } message: { _ in
                 Text("It stops running. Its run history stays.")
             }
-            .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
+            .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(model.failure ?? "")
+                Text(model.shownFailure ?? "")
             }
     }
 }

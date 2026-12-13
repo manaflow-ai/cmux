@@ -11,7 +11,8 @@ import { TenantId as TenantIdBrand, type TenantId } from "../lib/ids.ts";
 import type { AclDocument, MeshProtocol } from "../mesh/acl.ts";
 import { SqlClient, StoreError, type SqlParam } from "./sql.ts";
 import { sqlOverlayServerCodes, type OverlayServerCodeStore } from "./overlay-server-codes.ts";
-import { sqlOverlayServers, type OverlayServerStore } from "./overlay-servers.ts";
+import { sqlDeviceIntents, type DeviceIntentStore } from "./mesh-intents.ts";
+import { OverlayServerJsonRow, overlayServerColumns, sqlOverlayServers, toOverlayServerRow, type OverlayServerRow, type OverlayServerStore } from "./overlay-servers.ts";
 
 export interface MeshDeviceRow {
   readonly deviceId: string;
@@ -64,7 +65,7 @@ export interface MeshRuleRow {
   readonly createdAt: Date;
 }
 
-export interface MeshStoreService extends OverlayServerStore, OverlayServerCodeStore {
+export interface MeshStoreService extends OverlayServerStore, OverlayServerCodeStore, DeviceIntentStore {
   /** Claims address slot `slot` for the mesh; false when another mesh holds it. */
   readonly claimSlot: (tenantId: TenantId, meshId: string, slot: number, cidr: string) => Effect.Effect<boolean, StoreError>;
   readonly releaseSlot: (tenantId: TenantId, meshId: string) => Effect.Effect<void, StoreError>;
@@ -99,6 +100,18 @@ export interface MeshStoreService extends OverlayServerStore, OverlayServerCodeS
 
   /** Stores an accepted signed message (and prunes expired ones); false when it was stored before (a replay). */
   readonly claimSignedRequest: (tenantId: TenantId, messageSha256: string, purpose: string, expiresAt: Date, now: Date) => Effect.Effect<boolean, StoreError>;
+  /**
+   * The same claim for an enroll with an intent (migration 0018): a first use binds the message to the intent and is
+   * "fresh"; a repeat of a message first accepted for this same intent is "same_intent"; anything else is "replayed".
+   */
+  readonly claimSignedRequestForIntent: (
+    tenantId: TenantId,
+    messageSha256: string,
+    purpose: string,
+    expiresAt: Date,
+    now: Date,
+    intent: { readonly meshId: string; readonly intentId: string },
+  ) => Effect.Effect<"fresh" | "same_intent" | "replayed", StoreError>;
 
   readonly insertEnrollmentCode: (code: Omit<MeshEnrollmentCodeRow, "usedAt">) => Effect.Effect<void, StoreError>;
   /** Codes created for this mesh since `since` (the hourly budget). */
@@ -124,6 +137,13 @@ export interface MeshStoreService extends OverlayServerStore, OverlayServerCodeS
   /** False when the VM is already a member of a mesh. */
   readonly attachMember: (tenantId: TenantId, member: MeshMemberRow) => Effect.Effect<boolean, StoreError>;
   readonly memberOf: (tenantId: TenantId, vmId: string) => Effect.Effect<Option.Option<MeshMemberRow>, StoreError>;
+  /**
+   * memberOf for a start's re-attach (handlers/vms.ts reattachMeshAddress), with `networkHeld` (migration 0020): true
+   * once a start found or put the VM on its network and the paused-VM address release has not cleared it since.
+   */
+  readonly memberForStart: (tenantId: TenantId, vmId: string) => Effect.Effect<Option.Option<MeshMemberRow & { readonly networkHeld: boolean }>, StoreError>;
+  /** Records that a start found or put this member VM on its network (no-op once the row changed or detached). */
+  readonly markNetworkHeld: (tenantId: TenantId, member: MeshMemberRow) => Effect.Effect<void, StoreError>;
   readonly listMembers: (tenantId: TenantId, meshId: string) => Effect.Effect<ReadonlyArray<MeshMemberRow>, StoreError>;
   readonly updateMemberAddress: (tenantId: TenantId, member: MeshMemberRow, ipv4: string | null) => Effect.Effect<boolean, StoreError>;
   readonly detachMember: (tenantId: TenantId, meshId: string, vmId: string, at: Date) => Effect.Effect<void, StoreError>;
@@ -135,6 +155,11 @@ export interface MeshStoreService extends OverlayServerStore, OverlayServerCodeS
   readonly aclVersionsSince: (tenantId: TenantId, meshId: string, since: Date) => Effect.Effect<ReadonlyArray<Date>, StoreError>;
 
   readonly listRules: (tenantId: TenantId, meshId: string) => Effect.Effect<ReadonlyArray<MeshRuleRow>, StoreError>;
+  /**
+   * What a compile reads, in one database round trip: listDevices, listOverlayServers, listMembers, deviceAddresses
+   * and listRules of one mesh, each with its own filters and order, read by one statement (one snapshot).
+   */
+  readonly meshInventory: (tenantId: TenantId, meshId: string) => Effect.Effect<MeshInventory, StoreError>;
   readonly recordRule: (tenantId: TenantId, rule: MeshRuleRow) => Effect.Effect<void, StoreError>;
   /** `recordRule` for many rules in one statement: all of them are recorded, or none. */
   readonly recordRules: (tenantId: TenantId, rules: ReadonlyArray<MeshRuleRow>) => Effect.Effect<void, StoreError>;
@@ -142,6 +167,25 @@ export interface MeshStoreService extends OverlayServerStore, OverlayServerCodeS
   /** `markRuleDeleted` for many keys of one mesh in one statement. */
   readonly markRulesDeleted: (tenantId: TenantId, meshId: string, keys: ReadonlyArray<string>, at: Date) => Effect.Effect<void, StoreError>;
 }
+
+export interface MeshInventory {
+  readonly devices: ReadonlyArray<MeshDeviceRow>;
+  readonly servers: ReadonlyArray<OverlayServerRow>;
+  readonly members: ReadonlyArray<MeshMemberRow>;
+  readonly deviceIpv6: ReadonlyMap<string, string>;
+  readonly rules: ReadonlyArray<MeshRuleRow>;
+}
+
+/** meshInventory for a store that reads each part on its own (the in-memory store): the five reads, side by side. */
+export const inventoryOf = (store: Pick<MeshStoreService, "listDevices" | "listOverlayServers" | "listMembers" | "deviceAddresses" | "listRules">) =>
+  (tenantId: TenantId, meshId: string): Effect.Effect<MeshInventory, StoreError> =>
+    Effect.all({
+      devices: store.listDevices(tenantId, meshId),
+      servers: store.listOverlayServers(tenantId, meshId),
+      members: store.listMembers(tenantId, meshId),
+      deviceIpv6: store.deviceAddresses(tenantId, meshId),
+      rules: store.listRules(tenantId, meshId),
+    }, { concurrency: "unbounded" });
 
 export class MeshStore extends Context.Tag("cmux-vm/MeshStore")<MeshStore, MeshStoreService>() {}
 
@@ -169,6 +213,7 @@ const CodeRow = Schema.Struct({
   used_at: Schema.NullOr(When),
 });
 const MemberRow = Schema.Struct({ mesh_cmux_id: Schema.String, vm_cmux_id: Schema.String, ipv4: Schema.NullOr(Schema.String), attached_at: When });
+const StartMemberRow = Schema.Struct({ ...MemberRow.fields, network_held: Schema.Boolean });
 const AclRuleSchema = Schema.Struct({ src: Schema.Array(Schema.String), dst: Schema.Array(Schema.String), allow: Schema.Array(Schema.String) });
 const AclDocumentSchema = Schema.Struct({ rules: Schema.Array(AclRuleSchema) });
 const AclRow = Schema.Struct({
@@ -192,11 +237,25 @@ const CidrRow = Schema.Struct({ cidr: Schema.String });
 const TenantRow = Schema.Struct({ tenant_id: Schema.String });
 const WhenRow = Schema.Struct({ created_at: When });
 const ClaimedRow = Schema.Struct({ claimed: Count });
+const IntentClaimRow = Schema.Struct({ fresh: Count, same_intent: Count });
 const DeviceAddressRow = Schema.Struct({ device_cmux_id: Schema.String, public_ipv6: Schema.String });
 const DeviceAddressAtRow = Schema.Struct({
   public_ipv6: Schema.NullOr(Schema.String),
   public_ipv6_at: Schema.NullOr(When),
 });
+
+/**
+ * meshInventory's one row: each list as a JSON array, built by the same WHERE and ORDER BY as its own query
+ * (listDevices, listOverlayServers, listMembers, deviceAddresses, listRules), so the compile reads what it did.
+ */
+const InventoryRow = Schema.Struct({
+  devices: Schema.Array(DeviceRow),
+  servers: Schema.Array(OverlayServerJsonRow),
+  members: Schema.Array(MemberRow),
+  addresses: Schema.Array(DeviceAddressRow),
+  rules: Schema.Array(RuleRow),
+});
+const asJson = (rows: string) => `COALESCE((SELECT json_agg(row_to_json(x)) FROM (${rows}) x), '[]'::json)`;
 
 const decode = <A, I>(schema: Schema.Schema<A, I>, operation: string) => (rows: ReadonlyArray<unknown>) =>
   Schema.decodeUnknown(Schema.Array(schema))(rows).pipe(Effect.mapError((cause) => new StoreError({ operation, cause })));
@@ -234,6 +293,7 @@ export const sqlMeshStoreLayer: Layer.Layer<MeshStore, never, SqlClient> = Layer
     const service: MeshStoreService = {
       ...sqlOverlayServers(sql),
       ...sqlOverlayServerCodes(sql),
+      ...sqlDeviceIntents(sql),
       claimSlot: (tenantId, meshId, slot, cidr) =>
         sql
           .query(
@@ -408,6 +468,35 @@ export const sqlMeshStoreLayer: Layer.Layer<MeshStore, never, SqlClient> = Layer
             [messageSha256, tenantId, purpose, expiresAt.toISOString(), now.toISOString()],
           )
           .pipe(Effect.flatMap(decode(ClaimedRow, "mesh.claimSignedRequest")), Effect.map((rows) => (rows[0]?.claimed ?? 0) > 0)),
+      claimSignedRequestForIntent: (tenantId, messageSha256, purpose, expiresAt, now, intent) =>
+        sql
+          .query(
+            "mesh.claimSignedRequestForIntent",
+            // One statement: the message is claimed and bound to the intent together, so a message is never accepted
+            // without its intent recorded. A repeat reads the binding that statement wrote earlier.
+            `WITH pruned AS (
+               DELETE FROM cmux_vm.mesh_signed_requests
+                WHERE message_sha256 IN (SELECT message_sha256 FROM cmux_vm.mesh_signed_requests WHERE expires_at < $5::timestamptz LIMIT 100)),
+             pruned_bindings AS (
+               DELETE FROM cmux_vm.mesh_device_intent_nonces
+                WHERE message_sha256 IN (SELECT message_sha256 FROM cmux_vm.mesh_device_intent_nonces WHERE expires_at < $5::timestamptz LIMIT 100)),
+             claimed AS (
+               INSERT INTO cmux_vm.mesh_signed_requests (message_sha256, tenant_id, purpose, expires_at)
+               VALUES ($1, $2, $3, $4::timestamptz)
+               ON CONFLICT DO NOTHING RETURNING 1),
+             bound AS (
+               INSERT INTO cmux_vm.mesh_device_intent_nonces (message_sha256, tenant_id, mesh_cmux_id, intent_id, expires_at)
+               SELECT $1, $2, $6, $7, $4::timestamptz FROM claimed
+               RETURNING 1)
+             SELECT (SELECT count(*)::int FROM bound) AS fresh,
+                    (SELECT count(*)::int FROM cmux_vm.mesh_device_intent_nonces
+                      WHERE message_sha256 = $1 AND tenant_id = $2 AND mesh_cmux_id = $6 AND intent_id = $7 AND expires_at >= $5::timestamptz) AS same_intent`,
+            [messageSha256, tenantId, purpose, expiresAt.toISOString(), now.toISOString(), intent.meshId, intent.intentId],
+          )
+          .pipe(
+            Effect.flatMap(decode(IntentClaimRow, "mesh.claimSignedRequestForIntent")),
+            Effect.map((rows) => ((rows[0]?.fresh ?? 0) > 0 ? "fresh" : (rows[0]?.same_intent ?? 0) > 0 ? "same_intent" : "replayed")),
+          ),
       insertEnrollmentCode: (code) =>
         sql
           .query(
@@ -505,6 +594,28 @@ export const sqlMeshStoreLayer: Layer.Layer<MeshStore, never, SqlClient> = Layer
             [vmId, tenantId],
           )
           .pipe(Effect.flatMap(decode(MemberRow, "mesh.memberOf")), Effect.map((rows) => Option.map(Option.fromNullable(rows[0]), toMember))),
+      memberForStart: (tenantId, vmId) =>
+        sql
+          .query(
+            "mesh.memberForStart",
+            `SELECT mesh_cmux_id, vm_cmux_id, ipv4, attached_at, network_held FROM cmux_vm.mesh_members
+              WHERE vm_cmux_id = $1 AND tenant_id = $2 AND detached_at IS NULL LIMIT 1`,
+            [vmId, tenantId],
+          )
+          .pipe(
+            Effect.flatMap(decode(StartMemberRow, "mesh.memberForStart")),
+            Effect.map((rows) => Option.map(Option.fromNullable(rows[0]), (row) => ({ ...toMember(row), networkHeld: row.network_held }))),
+          ),
+      markNetworkHeld: (tenantId, member) =>
+        sql
+          .query(
+            "mesh.markNetworkHeld",
+            `UPDATE cmux_vm.mesh_members SET network_held = true
+              WHERE tenant_id = $1 AND mesh_cmux_id = $2 AND vm_cmux_id = $3 AND attached_at = $4::timestamptz
+                AND detached_at IS NULL AND network_held = false`,
+            [tenantId, member.meshId, member.vmId, member.attachedAt.toISOString()],
+          )
+          .pipe(Effect.asVoid),
       listMembers: (tenantId, meshId) =>
         sql
           .query(
@@ -576,6 +687,38 @@ export const sqlMeshStoreLayer: Layer.Layer<MeshStore, never, SqlClient> = Layer
             [meshId, tenantId, since.toISOString()],
           )
           .pipe(Effect.flatMap(decode(WhenRow, "mesh.aclVersionsSince")), Effect.map((rows) => rows.map((row) => row.created_at))),
+      meshInventory: (tenantId, meshId) =>
+        sql
+          .query(
+            "mesh.inventory",
+            `SELECT
+              ${asJson(`SELECT ${DEVICE_COLUMNS} FROM cmux_vm.mesh_devices
+                WHERE mesh_cmux_id = $1 AND tenant_id = $2 AND deleted_at IS NULL ORDER BY created_at, device_cmux_id`)} AS devices,
+              ${asJson(`SELECT ${overlayServerColumns} FROM cmux_vm.mesh_overlay_servers
+                WHERE tenant_id = $2 AND mesh_cmux_id = $1 AND revoked_at IS NULL ORDER BY device_cmux_id`)} AS servers,
+              ${asJson(`SELECT m.mesh_cmux_id, m.vm_cmux_id, m.ipv4, m.attached_at FROM cmux_vm.mesh_members m
+                WHERE m.mesh_cmux_id = $1 AND m.tenant_id = $2 AND m.detached_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM cmux_vm.resources r
+                    WHERE r.cmux_id = m.vm_cmux_id AND r.tenant_id = m.tenant_id AND r.deleted_at IS NOT NULL)
+                ORDER BY m.attached_at, m.vm_cmux_id`)} AS members,
+              ${asJson(`SELECT device_cmux_id, public_ipv6 FROM cmux_vm.mesh_devices
+                WHERE mesh_cmux_id = $1 AND tenant_id = $2 AND deleted_at IS NULL AND public_ipv6 IS NOT NULL
+                ORDER BY device_cmux_id`)} AS addresses,
+              ${asJson(`SELECT ${RULE_COLUMNS} FROM cmux_vm.mesh_firewall_rules
+                WHERE mesh_cmux_id = $1 AND tenant_id = $2 AND deleted_at IS NULL ORDER BY rule_key`)} AS rules`,
+            [meshId, tenantId],
+          )
+          .pipe(
+            Effect.flatMap(decode(InventoryRow, "mesh.inventory")),
+            Effect.flatMap((rows) => rows[0] === undefined ? Effect.fail(new StoreError({ operation: "mesh.inventory", cause: "no row" })) : Effect.succeed(rows[0])),
+            Effect.map((row): MeshInventory => ({
+              devices: row.devices.map(toDevice),
+              servers: row.servers.map(toOverlayServerRow),
+              members: row.members.map(toMember),
+              deviceIpv6: new Map(row.addresses.map((a) => [a.device_cmux_id, a.public_ipv6])),
+              rules: row.rules.map(toRule),
+            })),
+          ),
       listRules: (tenantId, meshId) =>
         sql
           .query(

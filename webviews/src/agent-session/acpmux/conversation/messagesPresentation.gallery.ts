@@ -22,7 +22,7 @@ const snapshot = chat([
 
 async function selectMessages(ctx: PlayContext) {
   await ctx.click({ role: "button", name: "Chat actions" });
-  await ctx.click({ role: "menuitem", name: "Transcript view" });
+  await ctx.click({ role: "menuitem", name: "Transcript View" });
   await ctx.click({ role: "menuitemradio", name: "Messages" });
   await ctx.waitFor(() => ctx.document.querySelector(".cv-assistant-bubble"));
   if (ctx.document.querySelector(".acpmux-activity, .acpmux-worked, .acpmux-turnSummary, .cv-thought"))
@@ -34,7 +34,7 @@ export default agentPaneEntry({
   title: "One session: Transcript and Messages",
   area: "Agent pane",
   height: 680,
-  covers: ["agent-session/acpmux/conversation/messagesRows.ts", "agent-session/acpmux/header/presentationRow.ts"],
+  covers: ["agent-session/acpmux/conversation/messagesRows.ts", "agent-session/acpmux/header/chatDetailRow.ts"],
   variants: {
     transcript: { note: "The default transcript, with its usual disclosure choices.", snapshot },
     messages: {
@@ -45,7 +45,7 @@ export default agentPaneEntry({
     "messages-default": {
       note: "A chat without an override follows the global Messages default.",
       snapshot,
-      display: { "agentPane.display.presentation": "messages" },
+      display: { "agentPane.display.detail": "messages" },
     },
     "pending-question": {
       note: "The pending question stays actionable above the composer while tools are hidden.",
@@ -62,7 +62,7 @@ export default agentPaneEntry({
         },
         isWorking: true,
       },
-      display: { "agentPane.display.presentation": "messages" },
+      display: { "agentPane.display.detail": "messages" },
     },
     "pending-permission": {
       note: "Permission decisions stay visible while the tool transcript is hidden.",
@@ -81,7 +81,7 @@ export default agentPaneEntry({
           ],
         },
       },
-      display: { "agentPane.display.presentation": "messages" },
+      display: { "agentPane.display.detail": "messages" },
     },
   },
 });

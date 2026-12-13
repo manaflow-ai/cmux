@@ -1,3 +1,5 @@
+import CmuxEgress
+import CmuxMobileTransport
 import Foundation
 import OSLog
 
@@ -29,6 +31,9 @@ public final class PresenceListener {
     private let fetchMacs: @MainActor () async throws -> [LiveAPI.Mac]
     private let makeSocket: @MainActor (URLRequest) -> any PresenceSocket
     private let clock: any Clock<Duration>
+    /// Settings → Transport → Align Keepalives: the ping waits for the 10 s
+    /// keepalive beat instead of 15 s after the pong.
+    private let beat: KeepaliveBeat
     private let onUpdate: @MainActor (Update) -> Void
     private var task: Task<Void, Never>?
     private var socket: (any PresenceSocket)?
@@ -38,6 +43,14 @@ public final class PresenceListener {
     private var generation: UInt64 = 0
     private var failures = 0
     private var active = false
+    /// Between a failure and its retry: no socket, only the timer (``dialing()``).
+    private var retryWaiting = false
+    /// The app is in the background (set by the coordinator). The socket stays (iOS
+    /// suspends the app within seconds anyway, which ends it; during a locked-phone
+    /// Chief call, the audio background mode, its frames redial the call's Mac link),
+    /// but a failed socket's retries skip the HTTP Mac-list refresh: nobody sees the
+    /// list, and the foreground's `kick` reconnects and the socket's hello brings it.
+    var backgrounded = false
     /// Poll interval while the socket is down.
     static let pollInterval: Duration = .seconds(20)
     static let pingInterval: Duration = .seconds(15)
@@ -49,10 +62,11 @@ public final class PresenceListener {
         self.init(clock: clock,
                   signalRequest: { try await api.signalRequest(teamID: teamID, deviceID: deviceID) },
                   fetchMacs: { try await api.macs(teamID: teamID) },
-                  makeSocket: { URLSession.shared.webSocketTask(with: $0) }, onUpdate: onUpdate)
+                  makeSocket: { CmuxEgress.websocket(CmuxEgress.shared(site: "CmuxMobileLive.PresenceListener"), with: $0, site: "CmuxMobileLive.PresenceListener") }, onUpdate: onUpdate)
     }
 
     init(clock: any Clock<Duration>,
+         beat: KeepaliveBeat = .live,
          signalRequest: @escaping @MainActor () async throws -> URLRequest,
          fetchMacs: @escaping @MainActor () async throws -> [LiveAPI.Mac],
          makeSocket: @escaping @MainActor (URLRequest) -> any PresenceSocket,
@@ -61,6 +75,7 @@ public final class PresenceListener {
         self.fetchMacs = fetchMacs
         self.makeSocket = makeSocket
         self.clock = clock
+        self.beat = beat
         self.onUpdate = onUpdate
     }
 
@@ -92,6 +107,23 @@ public final class PresenceListener {
         start()
     }
 
+    /// A link started a dial to a Mac. Presence frames are how the phone hears that a Mac is back on
+    /// signaling, and a dial whose offer went out before that is never answered: it runs to its 25 s
+    /// timeout and a backoff step follows (a 70 s cut, 2026-12-12: connected 43 s after the network
+    /// was back, the Mac reachable for 37 of them). So a socket waiting out a retry after a failure
+    /// opens now instead: the Mac's return then arrives as a frame, and the link dials at once
+    /// (``LinkMachine/Event/macSignaled``).
+    ///
+    /// Nothing else changes: a socket that is open or opening is left alone (a launch and a
+    /// foreground start the socket and a dial together), a backgrounded listener stays quiet, and a
+    /// retry that fails again goes on with the backoff it had. The extra attempts are one per dial
+    /// start, so they follow the link's own backoff (1, 2, 4, 8, 15, 30 s) and stop when it connects.
+    public func dialing() {
+        guard active, !backgrounded, retryWaiting else { return }
+        log.info("presence socket: retry now, a dial started")
+        connect()
+    }
+
     private func isCurrent(_ generation: UInt64) -> Bool {
         active && self.generation == generation
     }
@@ -100,6 +132,7 @@ public final class PresenceListener {
     /// finish later. They must neither publish nor cancel the replacement socket.
     private func cancelAttempt() {
         generation &+= 1
+        retryWaiting = false
         task?.cancel()
         task = nil
         refreshTask?.cancel()
@@ -182,7 +215,8 @@ public final class PresenceListener {
                 if let error {
                     self.failed(generation, reason: String(describing: error))
                 } else {
-                    self.pingTimer = self.timer(after: Self.pingInterval, generation: generation) { listener in
+                    let next = self.beat.delay(toNextBeatOf: KeepaliveBeat.period) ?? Self.pingInterval
+                    self.pingTimer = self.timer(after: next, generation: generation) { listener in
                         listener.ping(generation)
                     }
                 }
@@ -208,6 +242,12 @@ public final class PresenceListener {
         guard isCurrent(recoveryGeneration) else { return }
         failures += 1
         let delay: Duration = failures < 4 ? .seconds(1 << failures) : Self.pollInterval
+        if backgrounded {
+            task = timer(after: delay, generation: recoveryGeneration) { listener in
+                listener.connect()
+            }
+            return
+        }
         // Refresh and retry are independent: a slow HTTP response cannot hold
         // the socket in backoff. Both are canceled on stop/kick/next attempt.
         refreshTask = Task { [weak self, fetchMacs] in
@@ -216,6 +256,7 @@ public final class PresenceListener {
                 self.onUpdate(.snapshot(macs))
             }
         }
+        retryWaiting = true
         task = timer(after: delay, generation: recoveryGeneration) { listener in
             listener.connect()
         }

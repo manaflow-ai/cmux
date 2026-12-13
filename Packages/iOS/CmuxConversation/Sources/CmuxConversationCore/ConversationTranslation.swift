@@ -327,7 +327,7 @@ public final class ConversationTranslations {
         case .connection:
             restoreAutoTranslation()
             return
-        case .reset, .prepended, .live:
+        case .reset, .prepended, .appended, .live:
             break
         }
         guard let store else { return }

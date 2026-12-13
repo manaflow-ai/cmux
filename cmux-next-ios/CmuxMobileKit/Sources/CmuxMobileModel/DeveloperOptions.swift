@@ -17,13 +17,29 @@ public enum DeveloperOptions {
     /// TCP: WireGuard sends no plain UDP and rides TURN over TLS on 443.
     /// Applies live: changing it redials.
     public static let blockUDPKey = "cmuxMobile.dev.blockUDP"
+    /// `UserDefaults` key: proxy only, to simulate a company network whose only
+    /// way out is its HTTP proxy: no UDP, and TURN over TLS leaves only through
+    /// the system's proxy (Settings → Wi-Fi → Configure Proxy, or an MDM
+    /// profile). Applies at the next dial (PROTOCOL.md "Corporate networks").
+    public static let proxyOnlyKey = "cmuxMobile.dev.proxyOnly"
+    /// `UserDefaults` key: drop WireGuard, to simulate a firewall whose packet
+    /// inspection blocks WireGuard: STUN and TURN answer, every WireGuard
+    /// datagram over UDP is dropped, so the link falls through to TURN over
+    /// TLS. Applies at the next dial (PROTOCOL.md "Corporate networks").
+    public static let dropWireGuardKey = "cmuxMobile.dev.dropWireGuard"
+    /// `UserDefaults` key: ride cmux's WebSocket relay only (PROTOCOL.md
+    /// "WebSocket relay"): WireGuard sends no plain UDP, takes no TURN
+    /// allocation and joins the relay at once. Applies at the next dial.
+    public static let forceRelayKey = "cmuxMobile.dev.forceRelay"
     /// `UserDefaults` key: streamed browser tabs keep their video on the
     /// reliable `browser` channel even over WebRTC (no media lane), the
     /// baseline of verify/browser-video-track.md. Applies at the next dial.
     public static let browserVideoOnChannelKey = "cmuxMobile.dev.browserVideoOnChannel"
-    /// `UserDefaults` key: mock approvals wait 2 s for "Face ID" so the waiting state
-    /// can be seen and captured (`-cmuxMobile.dev.slowFaceID YES`). DEBUG mock content only.
-    public static let slowFaceIDKey = "cmuxMobile.dev.slowFaceID"
+    /// `UserDefaults` key: mock approvals wait 2 s so the sending state
+    /// can be seen and captured (`-cmuxMobile.dev.slowApproval YES`). DEBUG mock content only.
+    public static let slowApprovalKey = "cmuxMobile.dev.slowApproval"
+    /// The key of builds that called it slow mock Face ID; removed with the others.
+    static let retiredSlowFaceIDKey = "cmuxMobile.dev.slowFaceID"
     /// `UserDefaults` key: the terminal demo's phases (`-CmuxMobileTerminalDemoPhases`).
     public static let terminalDemoPhasesKey = "CmuxMobileTerminalDemoPhases"
 
@@ -31,13 +47,17 @@ public enum DeveloperOptions {
     /// removes them so a value set by an earlier Debug or Demo install in the
     /// same container can never apply.
     public static let storedKeys = [
-        mockDataKey, launchDemoKey, relayOnlyKey, blockUDPKey, browserVideoOnChannelKey, terminalDemoPhasesKey,
-        slowFaceIDKey,
+        mockDataKey, launchDemoKey, relayOnlyKey, blockUDPKey, forceRelayKey, proxyOnlyKey, dropWireGuardKey,
+        browserVideoOnChannelKey, terminalDemoPhasesKey,
+        slowApprovalKey, retiredSlowFaceIDKey, CloudBackendOverride.storedKey,
     ]
 
-    /// Removes every stored developer setting (Production launch).
+    /// Removes every stored developer setting (Production launch), every developer switch
+    /// (`devswitch.*`, ``DevSwitches``) among them, catalog or not.
     public static func removeStoredValues(from defaults: UserDefaults = .standard) {
         for key in storedKeys { defaults.removeObject(forKey: key) }
+        for key in DevSwitches.storedKeys(in: defaults) { defaults.removeObject(forKey: key) }
+        for (old, _) in DevSwitches.legacyKeys { defaults.removeObject(forKey: old) }
     }
 
     /// Whether mock sign-in with sample data is on (takes effect at launch).
@@ -50,11 +70,11 @@ public enum DeveloperOptions {
         #endif
     }
 
-    /// How long a mock approval waits for "Face ID" (2 s with the developer switch).
+    /// How long a mock approval waits (2 s with the developer switch).
     /// Always zero outside DEBUG builds.
-    public static var mockFaceIDDelay: Duration {
+    public static var mockApprovalDelay: Duration {
         #if DEBUG
-        UserDefaults.standard.bool(forKey: slowFaceIDKey) ? .seconds(2) : .zero
+        UserDefaults.standard.bool(forKey: slowApprovalKey) ? .seconds(2) : .zero
         #else
         .zero
         #endif
@@ -74,6 +94,36 @@ public enum DeveloperOptions {
     public static var blockUDP: Bool {
         #if DEBUG
         UserDefaults.standard.bool(forKey: blockUDPKey)
+        #else
+        false
+        #endif
+    }
+
+    /// Whether WireGuard acts as on a network whose only way out is its
+    /// proxy. Always off in Release builds.
+    public static var proxyOnly: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: proxyOnlyKey)
+        #else
+        false
+        #endif
+    }
+
+    /// Whether WireGuard acts as behind a firewall that drops WireGuard over
+    /// UDP. Always off in Release builds.
+    public static var dropWireGuard: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: dropWireGuardKey)
+        #else
+        false
+        #endif
+    }
+
+    /// Whether WireGuard rides cmux's WebSocket relay only. Always off in
+    /// Release builds.
+    public static var forceRelay: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: forceRelayKey)
         #else
         false
         #endif

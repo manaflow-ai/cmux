@@ -1,3 +1,4 @@
+import CmuxMobileTransport
 import Foundation
 import Testing
 @testable import CmuxMobileLive
@@ -111,8 +112,11 @@ private final class PresenceTestRig {
     var request: (@MainActor () async throws -> URLRequest)?
     var refresh: (@MainActor () async throws -> [LiveAPI.Mac])?
     var configureSocket: (@MainActor (PresenceTestSocket) -> Void)?
+    /// Align Keepalives for this rig (off unless a test sets it before `listener`).
+    var beat: KeepaliveBeat = .off
     lazy var listener = PresenceListener(
         clock: clock,
+        beat: beat,
         signalRequest: { [unowned self] in
             if let request { return try await request() }
             return URLRequest(url: URL(string: "https://presence.invalid/signal")!)
@@ -233,6 +237,36 @@ private func settle(until condition: (() -> Bool)? = nil) async {
         await rig.finish()
     }
 
+    /// Align Keepalives: the next ping waits for the 10 s keepalive beat (the
+    /// link ping's and the signaling ping's), not 15 s after the pong.
+    @Test func alignedPingsWaitForTheKeepaliveBeat() async {
+        let rig = PresenceTestRig()
+        // The grid's last beat was 3 s ago: the next is 7 s away.
+        let origin = rig.clock.now - .seconds(3)
+        let clock = rig.clock
+        rig.beat = KeepaliveBeat { period in
+            let into = (clock.now - origin).components.seconds * 1000
+                + (clock.now - origin).components.attoseconds / 1_000_000_000_000_000
+            let periodMs = period.components.seconds * 1000
+            return .milliseconds(periodMs - into % periodMs)
+        }
+        rig.listener.start()
+        await settle { rig.sockets.first?.pingCount == 1 }
+        guard let socket = rig.sockets.first else { Issue.record("No socket"); return }
+        socket.hello()
+        socket.pong()
+        await settle { rig.clock.pendingDelays == [.seconds(7)] }
+        #expect(rig.clock.pendingDelays == [.seconds(7)], "pending: \(rig.clock.pendingDelays)")
+        for expectedPings in 2...4 {
+            rig.clock.advance(by: rig.clock.pendingDelays.first ?? .zero)
+            await settle { socket.pingCount == expectedPings }
+            socket.pong()
+            await settle { rig.clock.pendingDelays == [KeepaliveBeat.period] }
+        }
+        #expect(rig.sockets.count == 1)
+        await rig.finish()
+    }
+
     @Test func pongWithoutHelloStillHitsHelloDeadline() async {
         let rig = PresenceTestRig()
         rig.listener.start()
@@ -326,6 +360,143 @@ private func settle(until condition: (() -> Bool)? = nil) async {
         #expect(socket.cancellations == 1)
         #expect(rig.clock.pendingCount == 0)
         #expect(rig.refreshes == 0)
+        await rig.finish()
+    }
+
+    /// A socket that cannot open retries on its backoff in front and behind; only in
+    /// front does each retry also fetch the Mac list over HTTP (the foreground's kick
+    /// reconnects, and the socket's hello brings the list).
+    @Test func backgroundRetriesMakeNoHTTPRefreshes() async {
+        for backgrounded in [true, false] {
+            let rig = PresenceTestRig()
+            var attempts = 0
+            rig.request = {
+                attempts += 1
+                throw URLError(.notConnectedToInternet)
+            }
+            rig.listener.backgrounded = backgrounded
+            rig.listener.start()
+            var elapsed: Duration = .zero
+            while elapsed < .seconds(3600) {
+                await settle()
+                guard let next = rig.clock.pendingDelays.first else { break }
+                rig.clock.advance(by: next)
+                elapsed += next
+            }
+            await settle()
+            print("bg-quiet: presence per hour (background: \(backgrounded)): \(attempts) socket retries, \(rig.refreshes) HTTP refreshes")
+            // 2, 4, 8, then 20 s apart: 183 retries in the hour either way.
+            #expect(attempts > 150)
+            if backgrounded { #expect(rig.refreshes == 0) } else { #expect(rig.refreshes >= attempts - 1) }
+            await rig.finish()
+        }
+    }
+}
+
+/// The phone hears a Mac come back on signaling only through this socket. A link that starts a dial
+/// while the socket waits out a retry opens it at once (``PresenceListener/dialing()``).
+///
+/// The run this is for (2026-12-12, a 70 s cut of the phone's and the Mac's network): the cut ended
+/// at 14:03:52; the phone's retry dial went out at 14:03:53.8; the Mac was back on signaling at
+/// 14:03:58.4 and never saw that offer; nothing told the phone, whose presence socket was between
+/// retries; the dial ran to its 25 s timeout (14:04:19.1), a 15 s backoff step followed, and the
+/// dial of 14:04:34.8 connected in 0.9 s: 43 s for a Mac that was reachable for 37 of them.
+@MainActor
+@Suite struct PresenceListenerDialingTests {
+    /// A rig whose socket was up, then lost its network for four retries: it waits 20 s for the next.
+    private final class Network { var down = false }
+
+    private static func rigAfterACut() async -> (PresenceTestRig, Network) {
+        let rig = PresenceTestRig()
+        let network = Network()
+        rig.request = {
+            if network.down { throw URLError(.notConnectedToInternet) }
+            return URLRequest(url: URL(string: "https://presence.invalid/signal")!)
+        }
+        rig.refresh = {
+            if network.down { throw URLError(.notConnectedToInternet) }
+            return [LiveAPI.Mac(deviceId: "mac", name: "Mac", online: true)]
+        }
+        rig.listener.start()
+        await settle { rig.sockets.first?.waitingForReceive == true }
+        rig.sockets.first?.hello()
+        await settle { rig.events.contains("connected:true") }
+        network.down = true
+        rig.sockets.first?.failReceive(URLError(.networkConnectionLost))
+        for delay in [2, 4, 8] {
+            await settle { rig.clock.pendingDelays == [.seconds(delay)] }
+            rig.clock.advance(by: .seconds(delay))
+        }
+        await settle { rig.clock.pendingDelays == [PresenceListener.pollInterval] }
+        return (rig, network)
+    }
+
+    @Test func aDialStartedWhileTheSocketWaitsOutARetryOpensItAndTheMacsReturnIsHeard() async {
+        let (rig, network) = await Self.rigAfterACut()
+        #expect(rig.sockets.count == 1)
+        #expect(rig.events.last == "connected:false")
+        // The network is back, and the link's retry dial starts. No time passes here.
+        network.down = false
+        rig.listener.dialing()
+        await settle { rig.sockets.count == 2 }
+        #expect(rig.sockets.count == 2, "the socket opens with the dial, not 20 s later")
+        guard rig.sockets.count == 2, let socket = rig.sockets.last else { await rig.finish(); return }
+        await settle { socket.waitingForReceive }
+        // The service still lists the Mac as it last knew it; then the Mac's own socket connects.
+        socket.hello(online: false)
+        await settle { rig.events.last == "snapshot:mac" }
+        socket.send(#"{"type":"presence","mac":{"deviceId":"mac","name":"Mac","online":true}}"#)
+        await settle { rig.events.last == "mac:mac" }
+        #expect(rig.events.suffix(3) == ["connected:true", "snapshot:mac", "mac:mac"])
+        await rig.finish()
+    }
+
+    /// The network is still down when the dial starts: the retry fails and the backoff it had goes on.
+    @Test func aRetryMadeForADialThatFailsKeepsItsBackoff() async {
+        let (rig, _) = await Self.rigAfterACut()
+        let refreshes = rig.refreshes
+        rig.listener.dialing()
+        await settle { rig.refreshes == refreshes + 1 && rig.clock.pendingDelays == [PresenceListener.pollInterval] }
+        #expect(rig.refreshes == refreshes + 1, "one attempt was made")
+        #expect(rig.clock.pendingDelays == [PresenceListener.pollInterval], "and the next waits as long as it would have")
+        #expect(rig.sockets.count == 1)
+        await rig.finish()
+    }
+
+    /// A launch and a foreground start the socket and a dial together: the attempt in flight stays.
+    @Test func aDialStartedWhileTheSocketOpensLeavesItAlone() async {
+        let rig = PresenceTestRig()
+        rig.listener.start()
+        await settle { rig.sockets.first?.waitingForReceive == true }
+        rig.listener.dialing()
+        await settle()
+        #expect(rig.sockets.count == 1)
+        #expect(rig.sockets.first?.cancellations == 0)
+        await rig.finish()
+    }
+
+    @Test func aDialStartedWhileTheSocketIsUpLeavesItAlone() async {
+        let rig = PresenceTestRig()
+        rig.listener.start()
+        await settle { rig.sockets.first?.waitingForReceive == true }
+        rig.sockets.first?.hello()
+        await settle { rig.events.contains("connected:true") }
+        rig.listener.dialing()
+        await settle()
+        #expect(rig.sockets.count == 1)
+        #expect(rig.sockets.first?.cancellations == 0)
+        await rig.finish()
+    }
+
+    /// Behind, nothing is made to listen sooner.
+    @Test func aBackgroundedListenerStaysQuiet() async {
+        let (rig, network) = await Self.rigAfterACut()
+        rig.listener.backgrounded = true
+        network.down = false
+        rig.listener.dialing()
+        await settle()
+        #expect(rig.sockets.count == 1)
+        #expect(rig.clock.pendingDelays == [PresenceListener.pollInterval])
         await rig.finish()
     }
 }

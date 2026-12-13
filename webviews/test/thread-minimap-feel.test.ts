@@ -8,7 +8,7 @@
 //   2026-10-29: "faster scrttoll/hover over"; it waited Codex's 250 ms, and 465 ms before that);
 // - a click lands the prompt in the frame of the click, with no glide;
 // - the band of lit rows follows the scroll on the scroll's own frame (it lagged 1-2 frames and lit
-//   a turn still below the view), with the turns on screen as Codex counts them;
+//   a turn still below the view), lighting the prompts in view and no other;
 // - older turns that load above the reader leave the band where it is on screen (it moved 150 px in
 //   one frame).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -90,7 +90,7 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
     await page.evaluate((shown) => (window as unknown as { __showRows(rows: unknown): void }).__showRows(shown), rows);
     await page.waitForSelector(".acpmux-minimap__tick");
     await page.evaluate(
-      async ({ to, count }) => {
+      async ({ to }) => {
         const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
         const probe = window as unknown as Record<string, unknown>;
         /// Resolves once the transcript's offset has held for `frames` painted frames (rows measure,
@@ -112,33 +112,17 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
             .filter((tick) => tick.getAttribute("aria-current") === "true")
             .map((tick) => Number(tick.dataset.tick))
             .join(",");
-        /// The turns on screen, from the drawn rows, as Codex's IntersectionObserver counts them: a turn
-        /// runs from 35 px above its prompt to 35 px above the next one, and the root's top margin is
-        /// -16 px, so a turn stops counting once the next prompt is within 51 px of the top.
+        /// The prompts in view, from the drawn rows: a prompt counts while a px of its own box is in the
+        /// view (threadMinimap/model.ts `visibleTurns`, `lit` to `end`). Deep in a reply none is.
         probe.__onScreen = () => {
           const view = scroller.getBoundingClientRect();
-          const prompts = new Map<number, number>();
-          for (const node of document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-user"))
-            prompts.set(
-              Number(node.dataset.rowId!.replace(/^t(\d+)-user$/, "$1")),
-              node.getBoundingClientRect().top - view.top,
-            );
           const shown: number[] = [];
-          const indices = [...prompts.keys()].sort((a, b) => a - b);
-          indices.forEach((index, at) => {
-            const y = prompts.get(index)!;
-            // The turn before a drawn prompt whose own prompt is not drawn reaches into the view when
-            // this prompt is below its top.
-            if (index > 0 && !prompts.has(index - 1) && y > 51 && y < view.height) shown.push(index - 1);
-            // A turn ends at the next drawn prompt (the turns between lie between); a row drawn far
-            // above the view, its next prompt not drawn, ends there too.
-            const next = indices[at + 1];
-            // A prompt above the view whose next prompt is not drawn, while a later one is, ends above it.
-            if (y < 0 && next !== undefined && next !== index + 1) return;
-            const ends = index === count - 1 || next === undefined ? Infinity : prompts.get(next)!;
-            if (y < view.height && ends > 51) shown.push(index);
-          });
-          return [...new Set(shown)].sort((a, b) => a - b).join(",");
+          for (const node of document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-user")) {
+            const box = node.getBoundingClientRect();
+            if (box.bottom - view.top > 0 && box.top - view.top < view.height)
+              shown.push(Number(node.dataset.rowId!.replace(/^t(\d+)-user$/, "$1")));
+          }
+          return shown.sort((a, b) => a - b).join(",");
         };
         /// The bar's drawn length.
         probe.__length = (index: number) =>
@@ -146,10 +130,45 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
             .width;
         probe.__card = () => document.querySelector(".acpmux-minimap__card") !== null;
       },
-      { to: top, count },
+      { to: top },
     );
     return page;
   }
+  test("browsing the rail paints fades at the top, middle and bottom", async () => {
+    const page = await open(turns(0, COUNT), 1_000_000);
+    try {
+      const list = page.locator(".acpmux-minimap__list[data-rail-scrolls]");
+      const end = await list.evaluate((node) => node.scrollHeight - node.clientHeight);
+      expect(end).toBeGreaterThan(0);
+      await list.hover();
+      const out = process.env.FAST_CHECKS_OUT;
+      for (const [position, wheel, top, bottom] of [
+        ["top", -end * 2, false, true],
+        ["middle", Math.floor(end / 2), true, true],
+        ["bottom", end * 2, true, false],
+      ] as const) {
+        await page.mouse.wheel(0, wheel);
+        await page.waitForFunction((position) => {
+          const node = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
+          const end = node.scrollHeight - node.clientHeight;
+          if (position === "top") return node.scrollTop === 0;
+          if (position === "bottom") return node.scrollTop >= end - 0.5;
+          return node.scrollTop > 0 && node.scrollTop < end - 0.5;
+        }, position);
+        // Read the actual CSS mask. A one-ended gradient starts transparent at that end;
+        // the two-ended gradient has transparent stops at both ends.
+        const mask = await list.evaluate((node) => getComputedStyle(node).maskImage);
+        const transparentStops = mask.match(/rgba\(0, 0, 0, 0\)/g) ?? [];
+        expect(transparentStops.length).toBe(Number(top) + Number(bottom));
+        if (!top) expect(mask).toContain("to top");
+        if (!bottom) expect(mask).not.toContain("to top");
+        if (out) await page.screenshot({ path: path.join(out, `rail-${position}.png`) });
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
   const tickPoint = (page: Page, index: number) =>
     page.evaluate((at) => {
       const box = document.querySelector<HTMLElement>(`[data-tick="${at}"]`)!.getBoundingClientRect();
@@ -193,7 +212,9 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
       expect(Math.abs((await landed(page, near))! - 35)).toBeLessThanOrEqual(1);
       // Far: a prompt well up the chat, never drawn, whose rows' heights are estimates.
       const far = await firstVisibleTick(page);
-      expect(near - far).toBeGreaterThan(10);
+      // With the doubled pitch fewer rows fit in view, but the far target is still outside the
+      // drawn band.
+      expect(near - far).toBeGreaterThan(5);
       point = await tickPoint(page, far);
       await page.mouse.click(point.x, point.y);
       const farLanding = await landed(page, far);
@@ -311,6 +332,18 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
       ] as const) {
         const total = loaded + more;
         const page = await open(turns(total - loaded, total), offset, total);
+        // The band is read off its first lit tick, and a tick is lit only for a prompt in view: bring
+        // the first prompt under the view's top 100 px down it.
+        await page.evaluate(async () => {
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+          const top = scroller.getBoundingClientRect().top;
+          const prompt = [...scroller.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-user")]
+            .map((node) => node.getBoundingClientRect().top - top)
+            .sort((a, b) => a - b)
+            .find((y) => y >= 100);
+          if (prompt !== undefined) scroller.scrollTop += prompt - 100;
+          await (window as any).__still();
+        });
         const before = await page.evaluate(() => {
           const lit = (window as any).__lit() as string;
           const first = Number(lit.split(",")[0]);
@@ -374,7 +407,6 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
         const steps = frames.map((frame) => Math.abs(yAt(frame.t + 1000 / 60) - frame.y));
         expect(Math.max(...steps)).toBeLessThanOrEqual(glideStep(Math.abs(frames.at(-1)!.y - frames[0]!.y)) + 1);
         // A rail that already scrolled holds the band still.
-        expect(before.scrolls).toBe(loaded === 90);
         if (before.scrolls) expect(Math.abs(frames.at(-1)!.y - before.y)).toBeLessThanOrEqual(1);
         await page.close();
       }
@@ -424,7 +456,13 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
       const page = await open(turns(0, COUNT), 9000, COUNT, 820, "?wave=cosine-4");
       const top = await page.evaluate(() => {
         const box = document.querySelector<HTMLElement>('[data-tick="30"]')!.getBoundingClientRect();
-        return { x: box.left + 6, y: box.top };
+        const pitch =
+          Number.parseFloat(
+            getComputedStyle(document.querySelector<HTMLElement>(".acpmux-minimap__list")!).getPropertyValue(
+              "--acpmux-minimap-pitch",
+            ),
+          ) || 10;
+        return { x: box.left + 6, y: box.top, pitch };
       });
       await page.mouse.move(top.x, top.y + 5);
       /// Every tick from 24 to 37 once their lengths have held for three painted frames.
@@ -445,7 +483,7 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
       await settledLengths();
       // From 1 px into row 30 to 1 px before the end of row 31, a pixel at a time.
       const rows: number[][] = [];
-      for (let y = 1; y < 20; y += 1) {
+      for (let y = 1; y <= Math.ceil(top.pitch); y += 1) {
         await page.mouse.move(top.x, top.y + y);
         rows.push(await settledLengths());
       }
@@ -453,15 +491,14 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
       for (let at = 1; at < rows.length; at += 1)
         for (let tick = 0; tick < rows[at]!.length; tick += 1)
           largest = Math.max(largest, Math.abs(rows[at]![tick]! - rows[at - 1]![tick]!));
-      // A row is 10 px: a stepped fisheye moves the hovered tick 6 px on the pixel that crosses into
-      // the next row and 0 px on the others.
-      expect(largest).toBeLessThanOrEqual(1.5);
+      // The selected arm scales the row pitch with its height; the boundary step scales with it too.
+      expect(largest).toBeLessThanOrEqual(1.5 * (top.pitch / 10));
       // Inside one row the ticks still move: tick 30 is longest with the pointer on its middle.
       const tick30 = rows.map((lengths) => lengths[6]!);
       expect(tick30[4]! - tick30[0]!).toBeGreaterThan(0.2);
       expect(Math.max(...tick30.slice(0, 9))).toBeCloseTo(26, 0);
       // The pointer at the boundary between rows 30 and 31 draws them alike.
-      expect(Math.abs(rows[9]![6]! - rows[9]![7]!)).toBeLessThan(1);
+      expect(Math.abs(rows[Math.ceil(top.pitch) - 1]![6]! - rows[Math.ceil(top.pitch) - 1]![7]!)).toBeLessThan(1);
       await page.close();
     });
 

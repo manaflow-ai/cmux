@@ -7,8 +7,10 @@
 # still skipped the live-daemon suites (steps 1d2d7a3f2e5c, f6276fe17989).
 # No network: a stub curl serves the CDN and origin is a local repository.
 set -euo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d); git_fixture_trap_exit 'rm -rf "$TMP"'
 git_q() { git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=feat-cmux-next -c protocol.file.allow=always "$@" >/dev/null 2>&1; }
 fail() { printf '%s\n' "$@" >&2; exit 1; }
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
@@ -18,7 +20,7 @@ src="$TMP/src"
 git_q init "$src"
 mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
@@ -84,5 +86,5 @@ fallback "$pr"
 [[ "$status" == 0 && "$out" == "$k" ]] || fail "a PR head that changes no tree input must fall back to $k (exit $status):" "$out" "$err"
 fallback "$tui"
 [[ "$status" != 0 && -z "$out" ]] || fail "a commit that changes cmux-tui must get no fallback, got:" "$out"
-grep -q "changes a cmux-tui tree input" <<<"$err" || fail "the refusal must say why:" "$err"
+grep -q "changes a cmux-tui tree input" < <(printf '%s\n' "$err") || fail "the refusal must say why:" "$err"
 echo "pin-cmux-tui-fallback-key: ok"

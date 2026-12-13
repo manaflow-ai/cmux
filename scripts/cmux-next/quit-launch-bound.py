@@ -22,7 +22,7 @@ web server its browser tabs load.
      The quit is measured from the request to the kernel's exit event (kqueue NOTE_EXIT). While
      it runs, `sample` records the app every SAMPLE_SECONDS into quit-<mode>-<n>.txt.
   3. The launch after it is measured from main() (the loader's time before it is reported): the
-     first window frame, the first live terminal frame (interactive), the agent pane's handshake,
+     first window frame, the first live terminal frame (interactive), the agent chat's first frame,
      and the main thread's longest stall in the first LAUNCH_WATCH seconds (debug.hangs, threshold
      HANG_MS, with stacks). `sample` records the launch too.
   4. beforeunload: an app quit never shows a page's question, and waits for its handler at most the
@@ -60,6 +60,7 @@ import sys
 import tempfile
 import threading
 import time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -381,9 +382,12 @@ class Session:
         ended = time.time()
         files = sampler.stop()
         if not exited:
-            # Over every bound: record the stack, then end it so the run can report.
-            log(f"quit {label}: still running after {ended - started:.1f} s; stopping pid {pid}")
-            bench.stop([pid], timeout=10)
+            # Over every bound: record the stack, then end it so the run can report. The stop is in a finally: a
+            # log line to a closed stdout must never leave the app running (cmux#41803 review class).
+            try:
+                log(f"quit {label}: still running after {ended - started:.1f} s; stopping pid {pid}")
+            finally:
+                bench.stop([pid], timeout=10)
         launch.process.wait()
         # The marks the quit wrote: the pipe ends (EOF) with the process.
         launch.wait_for("quit.never", 2)
@@ -401,9 +405,9 @@ class Session:
         launch = self.start()
         sampler = Sampler(launch.process.pid, out, f"launch-{label}")
         launch.wait_for(WINDOW_MARK, LAUNCH_WATCH * 2)
-        # Interactive: the first live terminal frame (a terminal takes input). The agent pane's
-        # handshake is reported, not bounded: it can come long before the terminals (a daemon
-        # that still adopts its terminal hosts).
+        # Interactive: the first live terminal frame (a terminal takes input). The agent chat's
+        # first frame (bench-startup AGENT_MARK) is reported, not bounded: it can come long before
+        # the terminals (a daemon that still adopts its terminal hosts).
         launch.wait_for([TERMINAL_MARK] + ([AGENT_MARK] if self.has_agent else []), LAUNCH_WATCH * 2)
         # The main thread's stalls during the restore: read after LAUNCH_WATCH seconds of the process.
         watch_left = LAUNCH_WATCH - (launch.marks.get(WINDOW_MARK, 0) / 1000)

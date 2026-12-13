@@ -7,13 +7,11 @@ extension WorkspaceCreator {
     // MARK: New Workspace Above / Below / at Top / at Bottom / in Group
 
     /// The places the row menu's New Workspace offers next to `workspace`: Above and Below a row
-    /// this phone can arrange, at Top and at Bottom of its Mac's sidebar. None for a pinned row
-    /// (the Mac orders its pinned tiles with a layout move a phone may not send) or Home.
+    /// this phone can arrange (a pinned one too, T45: the new workspace is pinned there), at Top
+    /// and at Bottom of its Mac's sidebar. None for Home.
     public func newWorkspacePlacements(beside workspace: Workspace) -> [NewWorkspacePlacement] {
         guard canArrange(workspace), !workspace.isHome, backend.canCreate(on: workspace.macID) else { return [] }
-        var placements: [NewWorkspacePlacement] = []
-        if !workspace.isPinned { placements += [.above(workspace.id), .below(workspace.id)] }
-        return placements + [.top, .bottom]
+        return [.above(workspace.id), .below(workspace.id), .top, .bottom]
     }
 
     /// Places a workspace the Mac just made (`create(…placement:)`): into the anchor's group or
@@ -24,14 +22,17 @@ extension WorkspaceCreator {
         do {
             switch placement {
             case .inGroup(let group):
-                guard let grouper else { throw WorkspaceCreationError("This Mac doesn't group workspaces from a phone", isForPerson: true) }
+                guard let grouper else { throw WorkspaceCreationError("This Mac's cmux can't group workspaces yet", isForPerson: true) }
                 try await grouper.place(workspace, in: group)
             case .above(let id), .below(let id):
                 guard let anchor = store.workspace(id: id), anchor.macID == workspace.macID else {
                     throw WorkspaceCreationError("That workspace is no longer on the Mac.", isForPerson: true)
                 }
-                if let group = anchor.group {
-                    guard let grouper else { throw WorkspaceCreationError("This Mac doesn't group workspaces from a phone", isForPerson: true) }
+                if anchor.isPinned {
+                    // Beside a pinned tile: pinned, then next to it in the Mac's Pinned section.
+                    try await arranger.setPinned(workspace, true)
+                } else if let group = anchor.group {
+                    guard let grouper else { throw WorkspaceCreationError("This Mac's cmux can't group workspaces yet", isForPerson: true) }
                     try await grouper.place(workspace, in: group)
                 }
                 try await arranger.place(workspace, next: anchor, after: placement == .below(id))
@@ -127,12 +128,27 @@ extension WorkspaceCreator {
     }
 
     /// Groups of `macID` the phone may use that hold no workspace yet (a New Workspace Group the
-    /// Mac listed, or one emptied on the Mac): the list shows each as an empty header.
+    /// Mac listed, or one emptied on the Mac): the list shows each as an empty header, under this
+    /// phone's fold, not the Mac's (`WorkspaceGroupFolds`).
     public func emptyGroups(on macID: String) -> [MacWorkspaceGroup] {
-        _ = groupsRevision
-        guard let grouper, rights(onMac: macID).group else { return [] }
         let used = Set(store.workspaces.filter { $0.macID == macID }.compactMap(\.group?.id))
-        return grouper.groups(on: macID).filter { !used.contains($0.id) }
+        return groups(on: macID, without: used)
+    }
+
+    /// Groups of `macID` the phone may use, in the Mac's order, but those in `shown` (the groups
+    /// the list shows rows of): the list draws each as a header with no rows, at its Mac place.
+    public func groups(on macID: String, without shown: Set<String>) -> [MacWorkspaceGroup] {
+        _ = groupsRevision
+        // No row carries these headers' folds: a fold made here moves this revision instead.
+        _ = store.groupFoldsRevision
+        guard let grouper, rights(onMac: macID).group else { return [] }
+        return grouper.groups(on: macID).filter { !shown.contains($0.id) }.compactMap { store.groupFolds.shown($0, on: macID) }
+    }
+
+    /// Every group `macID` lists to the phone, empty or not (what ``emptyGroups(on:)`` picks from):
+    /// a cache of the list keys on it, since a group made or deleted on the Mac moves no revision here.
+    public func listedGroups(on macID: String) -> [MacWorkspaceGroup] {
+        grouper?.groups(on: macID) ?? []
     }
 
     /// Delete Group for a group with no workspaces (the members' path needs a member).

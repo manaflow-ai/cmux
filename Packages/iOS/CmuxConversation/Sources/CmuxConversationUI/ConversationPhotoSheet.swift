@@ -100,6 +100,8 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
     private func showPicker() {
         guard picker == nil else { return }
         var configuration = PHPickerConfiguration(photoLibrary: .shared())
+        // Photos and videos, as the grid under it shows (a video is sent with its poster).
+        configuration.filter = .any(of: [.images, .videos])
         configuration.selectionLimit = PhotoDrawerGeometry.selectionLimit(iOS27: ConversationComposerView.isIOS27)
         configuration.selection = .continuousAndOrdered
         configuration.preferredAssetRepresentationMode = .current
@@ -113,12 +115,14 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
         view.insertSubview(picker.view, belowSubview: grabberStrip)
         picker.didMove(toParent: self)
         self.picker = picker
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.25) { picker.view.alpha = 1 }
     }
 
     private func hidePicker() {
         guard let picker else { return }
         self.picker = nil
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.25) {
             picker.view.alpha = 0
         } completion: { _ in
