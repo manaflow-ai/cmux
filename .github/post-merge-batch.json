@@ -197,6 +197,12 @@
       "workflow": "cmux-next-pr-pipeline-mac-batch.yml",
       "paths": [
         "Packages/**",
+        "Packages/**/*.swift",
+        "Packages/**/Package.swift",
+        "ci/steps.d/proof-video-frame-timing.toml",
+        "scripts/cmux-next/media/crop-video.swift",
+        "scripts/cmux-next/swift-isolation-typecheck.sh",
+        "scripts/cmux-next/tests/test_crop_video_frame_timing.py",
         "vendor/stack-auth-swift-sdk-prerelease/**",
         "Resources/**",
         "plans/cmux-next/**",
