@@ -2863,6 +2863,9 @@ function shapeTurn(
         kind: WORKED,
         foldOpen: open,
         status: final ? summary.status : "completed",
+        // What stopped it reads on this line too (`turnTimeKey`): "You stopped after" only for the
+        // person's own Stop, "Interrupted by restart after" for a restart (#78157).
+        ...(final && summary.stopCause ? { stopCause: summary.stopCause } : {}),
         toolCount,
         ...(named && { workedMessages: { sent: sent(), received } }),
         // The turn's one outer count, over runs that count their own (Leo, 2026-11-07: "do you think we should distinguish the absolute top level one versus the inner ones").
@@ -3074,6 +3077,7 @@ function shapeTurn(
       at: user.at,
       kind: WORKED,
       status: summary.status,
+      ...(summary.stopCause ? { stopCause: summary.stopCause } : {}),
       durationMs: failedTime,
       foldEmpty: true,
       workedAlone: true,
