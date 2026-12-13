@@ -575,6 +575,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_advisory_job_names.py
 
+      - name: Validate a fleet step never launches a bundle with a Network Extension
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_fleet_launch_tailnet_guard.py
+
       - name: Validate the ad hoc seal re-signs the copy's bundled daemon
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_adhoc_seal_tools.py

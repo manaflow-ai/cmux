@@ -1073,7 +1073,7 @@ exit "$rc"
 job = "linux"
 timeout = 600
 title = "daemon and acpmux protocol compat snapshots are current"
-about = "api-compat-check and api-compat-check --acpmux: every protocol break has a compat rule and spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema"
+about = "api-compat-check, --acpmux and --registry: every protocol break has a compat rule, spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema, and spec/api-registry.json's method counts and digests match each spec (#81431 left the acpmux row stale)"
 needs = ["rust"]
 inputs = [
   "cmux-tui/spec/sdk-schema.json",
@@ -1083,6 +1083,11 @@ inputs = [
   "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
   "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
   "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json",
+  "cmux-tui/spec/api-registry.json",
+  "cmux-tui/spec/resource-operations-v2.json",
+  "cmux-tui/spec/browser-host-operations.json",
+  "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json",
+  "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.compat.json",
   "cmux-tui/crates/cmux-api-compat/**",
 ]
 ignore = [
@@ -1093,6 +1098,7 @@ rc=0
 cd cmux-tui
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
+cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --registry || rc=1
 exit "$rc"
 '''
 
