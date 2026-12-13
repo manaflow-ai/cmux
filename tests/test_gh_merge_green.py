@@ -2810,13 +2810,71 @@ class MergedHeadChecksRegression(unittest.TestCase):
 
     def test_the_merged_head_refs_are_keyed_by_pull_request(self):
         # Parallel runs in one checkout (three merges at once, 2026-12-13) each wrote refs/gh-merge-green/head.
+        # Another run's refs (the old unkeyed name, and PR 7's) stand in the checkout: this run neither moves nor
+        # deletes them (an unkeyed fetch would move refs/gh-merge-green/head to the PR head).
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "work"
+            saved_fixture = self.fixture
+
+            def fixture_with_other_runs_refs(*args, **kwargs):
+                out = saved_fixture(*args, **kwargs)
+                base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=out[0], capture_output=True, text=True, check=True).stdout.strip()
+                for name in ("refs/gh-merge-green/head", "refs/gh-merge-green/7/head"):
+                    subprocess.run(["git", "update-ref", name, base], cwd=out[0], check=True)
+                return out
+
+            self.fixture = fixture_with_other_runs_refs
+            try:
+                result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
+            finally:
+                self.fixture = saved_fixture
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True).stdout.strip()
+            refs = dict(line.split() for line in subprocess.run(["git", "for-each-ref", "--format=%(refname) %(objectname)", "refs/gh-merge-green"],
+                                                                 cwd=work, capture_output=True, text=True).stdout.splitlines())
+            self.assertNotEqual(base, Path(directory, "pr-head").read_text().strip())
+            self.assertEqual(refs, {"refs/gh-merge-green/head": base, "refs/gh-merge-green/7/head": base})
+
+    def test_the_merged_head_refs_are_pruned_after_the_run(self):
+        # router-review F3 (#82237): every PR checked left two refs in the shared checkout for good.
         with tempfile.TemporaryDirectory() as directory:
             result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            refs = subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/gh-merge-green"],
-                                  cwd=Path(directory) / "work", capture_output=True, text=True).stdout.split()
-            self.assertIn("refs/gh-merge-green/42/head", refs)
-            self.assertNotIn("refs/gh-merge-green/head", refs)
+            refs = subprocess.run(["git", "for-each-ref", "refs/gh-merge-green"], cwd=Path(directory) / "work",
+                                  capture_output=True, text=True).stdout
+            self.assertEqual(refs, "")
+
+    def test_a_fetch_that_fails_with_no_stderr_still_refuses_with_the_reason(self):
+        # router-review F1 (#82237): an empty stderr made the grep pipeline fail, and set -e ended the run
+        # with the generic "unexpected command failed" instead of the cannot-fetch refusal.
+        with tempfile.TemporaryDirectory() as directory:
+            real_git = shutil.which("git")
+            shim = Path(directory) / "git"
+            shim.write_text(f'#!/bin/sh\nfor arg; do [ "$arg" = fetch ] && exit 1; done\nexec {real_git} "$@"\n')
+            shim.chmod(0o755)
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("cannot fetch", result.stderr)
+            self.assertNotIn("unexpected command failed", result.stderr)
+
+    def test_a_refused_fetch_leaves_no_temp_file(self):
+        # router-review F2 (#82237): the stderr file is in tmp_files, which the EXIT trap removes on every path.
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory) / "tmp"
+            tmp.mkdir()
+            saved = os.environ.get("TMPDIR")
+            os.environ["TMPDIR"] = str(tmp)
+            try:
+                result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"},
+                                                     broken_origin=True)
+            finally:
+                if saved is None:
+                    os.environ.pop("TMPDIR", None)
+                else:
+                    os.environ["TMPDIR"] = saved
+            self.assertIn("cannot fetch", result.stderr)
+            self.assertEqual(sorted(p.name for p in tmp.iterdir()), [])
 
     def test_a_merged_head_that_grows_a_god_type_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
