@@ -154,7 +154,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
       scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
       await frames(6);
       const box = scroller.getBoundingClientRect();
-      const mid = box.top + box.height * (openEditor ? 0.55 : 0.45);
+      const mid = box.top + box.height * 0.45;
       const rows = Array.from(document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-assistant"));
       const row = rows.sort(
         (a, b) => Math.abs(a.getBoundingClientRect().top - mid) - Math.abs(b.getBoundingClientRect().top - mid),
@@ -176,18 +176,18 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
       const own = toolbar.getBoundingClientRect();
       const rowBox = row.getBoundingClientRect();
       const dot = document.createElement("div");
-      dot.id = openEditor ? "annotation-editor-ref" : "annotation-toolbar-ref";
+      dot.id = "annotation-toolbar-ref";
       Object.assign(dot.style, {
         position: "absolute",
         width: "6px",
         height: "6px",
-        left: `${own.left + (openEditor ? 0 : own.width / 2) - rowBox.left - 3}px`,
-        top: `${(openEditor ? own.top : own.bottom) - rowBox.top - 3}px`,
+        left: `${own.left + own.width / 2 - rowBox.left - 3}px`,
+        top: `${own.bottom - rowBox.top - 3}px`,
       });
       row.appendChild(dot);
       await frames(1);
       return "ok";
-    }, openEditor);
+    });
 
   const scrollToolbar = (page: Page, by: number) =>
     page.evaluate(

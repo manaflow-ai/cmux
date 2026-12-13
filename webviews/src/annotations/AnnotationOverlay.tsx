@@ -993,7 +993,6 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             bare
             className="cv-annotation-editor__submit"
             data-ready={value.trim() || files.length ? "" : undefined}
-            data-ready={value.trim() ? "" : undefined}
             aria-label={sending ? labels.send : labels.comment}
             title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
             onMouseDown={(event) => event.preventDefault()}
