@@ -75,6 +75,50 @@ pub(super) static RECOMPUTES: StdMutex<BTreeMap<String, usize>> = StdMutex::new(
 pub(super) static SLOW_READS: StdMutex<BTreeMap<String, std::time::Duration>> =
     StdMutex::new(BTreeMap::new());
 
+/// Per window (by name) and session, the activity records `activity_changed` heard (tests).
+#[cfg(test)]
+pub(super) static HEARD: StdMutex<BTreeMap<(String, String), usize>> =
+    StdMutex::new(BTreeMap::new());
+
+/// Per window (by name), whether its connection's task waits with no wake pending (tests: an
+/// idle barrier). Set and cleared under this lock beside the wait and each activity wake, so a
+/// wake never hides behind a stale `true`.
+#[cfg(test)]
+pub(super) static PARKED: StdMutex<BTreeMap<String, bool>> = StdMutex::new(BTreeMap::new());
+
+/// Runs `step`, which says whether the task now waits with no wake pending, and records that for
+/// every window of `conn` (tests).
+#[cfg(test)]
+fn set_parked(conn: &Conn, step: impl FnOnce() -> bool) {
+    let names: Vec<String> = lock(&conn.chat_windows.windows).by_name.keys().cloned().collect();
+    let mut parked = lock(&PARKED);
+    let now = step();
+    for name in names {
+        parked.insert(name, now);
+    }
+}
+
+/// Wakes the connection's task for an activity change.
+fn wake_for_activity(conn: &Conn) {
+    #[cfg(test)]
+    set_parked(conn, || {
+        conn.chat_windows.wake.notify_one();
+        false
+    });
+    #[cfg(not(test))]
+    conn.chat_windows.wake.notify_one();
+}
+
+/// Counts `session`'s record as heard by every window of `conn` (tests).
+#[cfg(test)]
+fn heard(conn: &Conn, session: &str) {
+    let names: Vec<String> = lock(&conn.chat_windows.windows).by_name.keys().cloned().collect();
+    let mut heard = lock(&HEARD);
+    for name in names {
+        *heard.entry((name, session.to_owned())).or_default() += 1;
+    }
+}
+
 /// Window tasks alive in this process (tests check that none outlives its connection).
 static LIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
 
@@ -198,7 +242,9 @@ pub(super) fn activity_changed(
         if kind == "purged" {
             lock(&conn.chat_windows.chat_of).remove(session);
         }
-        conn.chat_windows.wake.notify_one();
+        wake_for_activity(conn);
+        #[cfg(test)]
+        heard(conn, session);
         return;
     }
     // Read with no windows lock held: it takes the hub's session and metadata locks.
@@ -224,8 +270,10 @@ pub(super) fn activity_changed(
             .values()
             .any(|state| state.shows_activity_of(chat.as_deref(), kind, &mut folds_now));
     if shown {
-        conn.chat_windows.wake.notify_one();
+        wake_for_activity(conn);
     }
+    #[cfg(test)]
+    heard(conn, session);
 }
 
 /// Starts the connection's task unless it runs: it recomputes the windows after each index change
@@ -254,6 +302,10 @@ fn start(hub: &Arc<Hub>, service: &Arc<ChatService>, conn: &Arc<Conn>) {
                     return;
                 }
             }
+            let woken = conn.chat_windows.wake.notified();
+            tokio::pin!(woken);
+            #[cfg(test)]
+            set_parked(&conn, || !woken.as_mut().enable());
             tokio::select! {
                 () = conn.closed() => break,
                 next = changes.recv() => match next {
@@ -261,9 +313,11 @@ fn start(hub: &Arc<Hub>, service: &Arc<ChatService>, conn: &Arc<Conn>) {
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break,
                 },
-                () = conn.chat_windows.wake.notified() => {}
+                () = &mut woken => {}
                 changed = text.changed() => if changed.is_err() { break },
             }
+            #[cfg(test)]
+            set_parked(&conn, || false);
             // The batches that came meanwhile: one recompute reads the index after all of them.
             while matches!(changes.try_recv(), Ok(_) | Err(TryRecvError::Lagged(_))) {}
             if refresh(&hub, &service, &conn, None).await.is_err() {
