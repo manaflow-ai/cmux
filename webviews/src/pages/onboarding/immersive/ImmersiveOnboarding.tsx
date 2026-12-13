@@ -4,7 +4,7 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { setAppLanguage } from "../../shared/appLanguage";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
-import { ImmersiveAgentsList, type ImmersiveAgentsState, type ImmersiveAgentItem } from "./ImmersiveAgents";
+import { ImmersiveAgentsList, type ImmersiveAgentsState } from "./ImmersiveAgents";
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
@@ -168,8 +168,8 @@ export interface ImmersivePayload {
   appIcon?: string | null;
   computerUseIcon?: string | null;
   splashReplayNonce?: number;
-  agentsLoaded: boolean;
-  agents: ImmersiveAgentItem[];
+  agentsLoaded?: boolean;
+  agents: ImmersiveAgentsState["agents"];
   signInAccounts?: ImmersiveAgentsState["signInAccounts"];
   signInReadiness?: ImmersiveAgentsState["signInReadiness"];
   launchAtLogin: boolean;
@@ -1159,7 +1159,6 @@ function AgentsStage({
         <ImmersiveAgentsList
           client={client}
           state={state}
-          send={send}
           strings={strings}
           onInlineSignInChange={onInlineSignInChange}
         />
