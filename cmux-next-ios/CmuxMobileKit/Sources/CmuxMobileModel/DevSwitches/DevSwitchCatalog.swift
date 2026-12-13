@@ -101,6 +101,7 @@ extension DevSwitches {
         .chatTailPicture,
         .chatHostedWarm,
         .chatSendSwap,
+        .tabsHiddenPause,
         .terminalDeflateStream,
         .chatStackStill,
     ]
