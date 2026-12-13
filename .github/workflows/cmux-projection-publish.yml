@@ -50,7 +50,7 @@ jobs:
   build:
     if: github.repository == 'manaflow-ai/cmux'
     name: build cmux-projection
-    # Why: needs Docker (container); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and lane-host runners, which have no Docker).
+    # Why: needs Docker (container); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and agent-host runners, which have no Docker).
     # As backend.yml's Docker jobs ask: cmux-has-docker alone is not in .github/live-runner-labels.txt (tests/test_ci_runs_on_live_set.py), and a runner gets cmux-has-netem only beside a Docker daemon its user can use.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 60
