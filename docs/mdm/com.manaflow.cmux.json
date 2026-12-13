@@ -7283,8 +7283,8 @@
       "type" : "boolean"
     },
     "sidebar.showAgentSessions" : {
-      "default" : false,
-      "description" : "Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows.",
+      "default" : true,
+      "description" : "Sessions an agent starts list under the session that started them. Turn this off to keep them in the parent chat's list; one that needs you still shows.",
       "title" : "Show Sessions Started by Agents",
       "type" : "boolean"
     },
@@ -7987,7 +7987,7 @@
       "type" : "boolean"
     },
     "sidebar.workspacesAsTabs" : {
-      "default" : false,
+      "default" : true,
       "description" : "Each workspace is one line, and Cmd-Shift-[ and ] switch workspaces.",
       "title" : "Workspaces as Tabs",
       "type" : "boolean"
