@@ -2469,6 +2469,7 @@ jobs:
           python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_venv_real_python.py
           python3 tests/test_ci_workflow_fleet_mac_brew.py
+          python3 tests/test_ci_warm_target_namespaces.py
           python3 tests/test_clippy_base_seed_due.py
           python3 tests/test_cmux_linux_archive.py
           python3 tests/test_cmux_machine_channel_no_run_cancel.py
