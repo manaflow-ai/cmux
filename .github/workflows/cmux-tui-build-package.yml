@@ -605,12 +605,25 @@ jobs:
           version="$(bash ./scripts/ghostty-zig-version.sh)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # A stalled community mirror held this step 37+ min with no progress (run
+      # 49088223218: one open mirror socket, no progress). setup-zig
+      # picks a mirror per attempt, so fail fast and retry once on another.
       - name: Install zig
+        id: zig-install
         if: steps.stored.outputs.hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 5
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           # Its own cache saves a new entry per run; zig-global-cache keys it stably.
+          use-cache: false
+      - name: Install zig (retry, another mirror)
+        if: steps.stored.outputs.hit != 'true' && steps.zig-install.outcome != 'success'
+        timeout-minutes: 10
+        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        with:
+          version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         if: steps.stored.outputs.hit != 'true'
@@ -2160,8 +2173,19 @@ jobs:
           version="$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # Same stalled-mirror guard as the build job: fail fast, retry once.
       - name: Install zig
+        id: zig-install
         if: ${{ steps.stored.outputs.hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        with:
+          version: ${{ steps.ghostty-zig-version.outputs.version }}
+          use-cache: false
+      - name: Install zig (retry, another mirror)
+        if: ${{ steps.stored.outputs.hit != 'true' && steps.zig-install.outcome != 'success' }}
+        timeout-minutes: 10
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
