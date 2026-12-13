@@ -539,7 +539,7 @@ class JanitorSnapshot(unittest.TestCase):
 
 # The pull-request lane, wherever its event condition puts it: compile admission
 # also takes it for main's full-suite dispatch (#14158), where the inputs are empty.
-PR_ROUTE = re.compile(r"&& \((?P<lane>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*vars\.MACOS_RUNNER_PR[^()]*)\)")
+PR_ROUTE = re.compile(r"&& \((?P<lane>(?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*vars\.MACOS_RUNNER_PR[^()]*)\)")
 
 
 def retry_lane(key: str) -> str:
