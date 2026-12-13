@@ -87,6 +87,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 HOLDER_PREFIX = "cmux-next-dev-cas-holder-"
 BRANCH = "feat-cmux-next"
 COMPILE_JOB = "cmux NEXT DEV Release compile (landing)"
+LANDING_WORKFLOWS = ("cmux-next-dev-landing.yml", "cmux-next.yml")
 RUNNER_LABEL_PREFIX = "glaeda-runner-"
 # A DEV daily placement that places nothing: the compile keeps macos-placement's route.
 DAILY_KEEP = {"runs_on": "", "runner_label": "", "pool": "", "host": "", "holder_sha": "", "gap": ""}
@@ -497,8 +498,13 @@ def main(argv: Sequence[str]) -> int:
     def read_in_flight() -> tuple[set[str], set[str]]:
         if api is None:
             return set(), set()
-        runs = api.get(f"/actions/workflows/cmux-next.yml/runs?event=push&branch={BRANCH}&status=in_progress"
-                       "&per_page=30").get("workflow_runs") or []
+        runs = []
+        # The landing compile runs in cmux-next-dev-landing.yml (split out of cmux-next.yml for its size); runs
+        # of cmux-next.yml from before the split still count while they are in flight.
+        for workflow in LANDING_WORKFLOWS:
+            runs += api.get(f"/actions/workflows/{workflow}/runs?event=push&branch={BRANCH}&status=in_progress"
+                            "&per_page=30").get("workflow_runs") or []
+        runs.sort(key=lambda run: str(run.get("created_at") or ""), reverse=True)
         return in_flight(runs, lambda run_id: api.get(f"/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
                          .get("jobs") or [], env.get("GITHUB_RUN_ID", ""), dt.datetime.now(dt.timezone.utc))
 

@@ -165,6 +165,17 @@ class Lookup(unittest.TestCase):
                 self.assertIn("not the DEV lane", result["reason"])
                 self.assertEqual(api.calls, [])
 
+    def test_the_split_out_landing_workflow_is_the_same_lane(self):
+        # dev-landing-compile runs in cmux-next-dev-landing.yml (split out of cmux-next.yml for its size): it may
+        # take a product, and its records are trusted like cmux-next.yml's, on feat-cmux-next only.
+        landing = ".github/workflows/cmux-next-dev-landing.yml"
+        env = {**ENV, "GITHUB_WORKFLOW_REF": f"{REPO}/{landing}@refs/heads/feat-cmux-next"}
+        self.assertEqual(self.lookup(fake(setup(7, path=landing)), env)["hit"], "true")
+        api = fake(setup(7))
+        result = self.lookup(api, {**ENV, "GITHUB_WORKFLOW_REF": f"{REPO}/{landing}@refs/heads/main"})
+        self.assertIn("not the DEV lane", result["reason"])
+        self.assertEqual(api.calls, [])
+
     def test_an_unreachable_store_is_a_miss(self):
         self.assertIn("HTTP 502", self.lookup(fake(setup(7), fail="actions/artifacts?"))["reason"])
         api = fake(setup(7))

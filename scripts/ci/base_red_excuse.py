@@ -8152,6 +8152,7 @@ _PUBLISH = "requests, publishes, attributes or comments: no test verdict of its 
 _FAIL_FAST = ("head fail-fast (head-fail-fast.yml, #54837): cancels the head's other heavy runs once the job it "
               "needs is red; it reads no tree and gives no verdict of its own")
 # Every job of these workflows is declared (GUARD_JOB_IDS) or excluded here with its reason.
+_DEV_LANDING_SPLIT = (WORKFLOWS / "cmux-next-dev-landing.yml").is_file()
 GUARD_WORKFLOWS = {
     "cmux-next-guards.yml": {
         "coalesce": "the window gate (base-coalesce.yml): decides whether a push runs the guards, reads no tree",
@@ -8202,18 +8203,25 @@ GUARD_WORKFLOWS = {
         "workflow-guard-source-lints": "lints product source",
         "guard-status": "a routed rollup (ROUTED_ROLLUPS), judged by the jobs under it",
     },
+    # cmux split the DEV landing jobs out of cmux-next.yml into cmux-next-dev-landing.yml (size cap): they are
+    # classified under whichever file holds them, so this copy fits the product tree before and after the split.
+    **({"cmux-next-dev-landing.yml": {
+        **dict.fromkeys(("dev-landing-place", "ci-infra-overlay"), _PLACE),
+        "dev-landing-compile": _PRODUCT,
+    }} if _DEV_LANDING_SPLIT else {}),
     "cmux-next.yml": {
+        **({} if _DEV_LANDING_SPLIT else {"dev-landing-place": _PLACE, "dev-landing-compile": _PRODUCT}),
         **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait", "same-tree-refill",
                          "macos-placement", "app-compile-placement",
                          "dev-daily-place",
-                         "dev-landing-place", "release-compile-fast-admission", "compile-status-handoff",
+                         "release-compile-fast-admission", "compile-status-handoff",
                          "ci-infra-overlay"), _PLACE),
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-mac-fleet",
                          "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
                          "release-compile-fast", "release-compile", "release-compile-fleet", "swift-exports-cache", "cmux-scheme-compile",
-                         "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
+                         "crash-ends-app", "dev-release-fleet", "release-compile-revert",
                          "compile-status",
                          "generated-files-linux"), _PRODUCT),
         **dict.fromkeys(("app-compile-fleet-fail-fast", "fast-tier-fail-fast", "fast-tier-cargo-fail-fast",
