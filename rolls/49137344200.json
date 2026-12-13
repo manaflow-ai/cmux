@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49137344200",
+  "recorded_at": "2026-12-13T17:09:29Z",
+  "reason": "cmux-tui e2a0f1670e25 changes the image's cmux-tui (pinned 50e343aaeebd)",
+  "dry_run": false,
+  "cmux_tui": "e2a0f1670e25328886281ee2247b8325f40c1e2f",
+  "fixes": [
+    {
+      "sha": "f9cdd7bcce3c1e3ff340972178ab8471a3ad0a73",
+      "mergedAt": "2026-12-13T08:42:08-08:00",
+      "subject": "api-registry: resource-api-v2 counts and digest include cloud.owner.flags (#80223) (#82408)"
+    },
+    {
+      "sha": "4ebc7449fe3dd1eef72bb3f408d8c2e476eb5554",
+      "mergedAt": "2026-12-13T16:28:55Z",
+      "subject": "base red: cmux-tui-lib panic ratchet indexing_slicing back under its row (from #77946) (#80385)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T17:09:29Z",
+    "snapshot_id": "sh-e025ee82f2d242be89f4a432830faa1a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49137344200): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c9a77e47a4d7d595352c2674220ca340ccc2ff5b",
+    "image": "cloud-native-auto-e2a0f167-49137344200-1",
+    "revision": "ci-49137344200-1",
+    "at": "2026-12-13T17:09:29Z"
+  },
+  "rolled_back": false
+}
