@@ -350,7 +350,9 @@ def main():
     # LOST_LINUX_LEG_RETRIED_IN_RUN (#72187): build-linux-retry builds again only the legs build-linux lost
     # (linux-retry-plan's target_set, planned only after build-linux failed), so each shipped target still
     # comes out of one build; the retry passes every other input build-linux does (the same lto and release profile),
-    # except linux_fat_runner: the retry never asks for a one-shot fat runner (tests/test_ci_tui_fat_legs_never_one_shot.py).
+    # except linux_fat_runner: the retry never asks for a one-shot fat runner (tests/test_ci_tui_fat_legs_never_one_shot.py),
+    # and cold_linux_x64_reroute: only build-linux hands a cold owned x86_64 leg to the retry, which itself builds
+    # (#78031; Leo: "keep improving things").
     calls = [n for n, j in all_jobs.items() if j.get("uses", "").endswith("cmux-tui-build-package.yml")]
     linux_calls = [n for n in calls if "linux" in str(all_jobs[n].get("with", {}).get("target_set", ""))
                    and "machine_channel" not in str(all_jobs[n].get("with", {}).get("target_set", ""))]
@@ -362,8 +364,11 @@ def main():
            "build-linux-retry builds only the legs linux-retry-plan found build-linux lost")
     linux_with, retry_with = all_jobs["build-linux"]["with"], all_jobs["build-linux-retry"]["with"]
     differs = sorted(key for key in set(linux_with) | set(retry_with)
-                     if key not in ("target_set", "linux_retry_now", "linux_fat_runner") and linux_with.get(key) != retry_with.get(key))
+                     if key not in ("target_set", "linux_retry_now", "linux_fat_runner", "cold_linux_x64_reroute")
+                     and linux_with.get(key) != retry_with.get(key))
     _check(not differs, f"build-linux-retry builds what build-linux builds, but for target_set and its runner (differs: {differs})")
+    _check("cold_linux_x64_reroute" not in retry_with,
+           "build-linux-retry never hands its own leg on again (no cold_linux_x64_reroute)")
     _check(all_jobs["build-linux"]["with"]["lto"] == all_jobs["build"]["with"]["lto"],
            "build-linux builds the shipped (fat) profile")
     # MACHINE_CHANNEL_THIN: the channel's thin legs and points are cmux-machine-channel.yml's, outside the
