@@ -7,6 +7,7 @@ import { EnvironmentIcon } from "./EnvironmentPicker";
 import { useT } from "./i18n";
 import "./conversation/cardFit.css";
 import "./cloudChatHint.css";
+import { Tooltip } from "../../ui/Tooltip";
 
 /// The quiet row over a Cloud chat's composer for a person on a plan's included model in zero data retention
 /// (includedZdrHintModel.ts says when): it says the mode is on and how much more included usage turning it off
@@ -59,14 +60,16 @@ export function IncludedZdrHint({
             <span className="acpmux-cloud-hint-icon" aria-hidden="true">
               {mark && agentBrand(mark) ? <AgentMark agent={mark} size={14} /> : <EnvironmentIcon kind="cloud" />}
             </span>
-            <span className="acpmux-cloud-hint-text cv-fit-text" title={body} data-tooltip-instant="">
-              <span className="acpmux-cloud-hint-body" data-form="full" data-testid="included-zdr-hint-body">
-                {body}
+            <Tooltip label={body}>
+              <span className="acpmux-cloud-hint-text cv-fit-text" data-tooltip-instant="">
+                <span className="acpmux-cloud-hint-body" data-form="full" data-testid="included-zdr-hint-body">
+                  {body}
+                </span>
+                <span className="acpmux-cloud-hint-body" data-form="short" data-testid="included-zdr-hint-short">
+                  {t("cloudIncluded.zdrHint.short", { times })}
+                </span>
               </span>
-              <span className="acpmux-cloud-hint-body" data-form="short" data-testid="included-zdr-hint-short">
-                {t("cloudIncluded.zdrHint.short", { times })}
-              </span>
-            </span>
+            </Tooltip>
             <span className="acpmux-cloud-hint-actions cv-fit-actions">
               <Button
                 bare
