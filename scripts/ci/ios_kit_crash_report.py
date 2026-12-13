@@ -6,13 +6,61 @@ never finished (ios-kit step 82f6d855d4fb, 2026-12-13: 322 tests of CmuxMobileAg
 log named neither the test that crashed nor the reason). The crash report has both: the message the process died
 with and the crashed thread's frames, which name the test's function.
 
-usage: ios_kit_crash_report.py SECONDS_SINCE_THE_RUN_STARTED [REPORTS_DIR]
-Prints nothing when no xctest report is that new. Never fails the step.
+usage: ios_kit_crash_report.py SECONDS_SINCE_THE_RUN_STARTED [RESULT_BUNDLE [REPORTS_DIR]]
+Reads the reports in REPORTS_DIR (default ~/Library/Logs/DiagnosticReports) and, with a result bundle, the bundle's
+own diagnostics: the runner's output around its fatal error (the tests that had started and the message with its
+file and line) and the crash reports xcodebuild collected (step 6a74509e15a1, 2026-12-13: 366 tests "crashed with
+signal trap" and no report was in the reports folder when the run ended).
+Prints nothing when the runner did not crash. Never fails the step.
 """
 import json
+import re
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
+
+FATAL = re.compile(r"Fatal error|Precondition failed|Assertion failed|Terminating app|uncaught exception|Thread \d+ Crashed|"
+                   r"Simultaneous accesses|Swift runtime failure|Crashing on exception|freed pointer|malloc: \*\*\*")
+BEFORE = 30
+AFTER = 12
+
+
+def output_lines(text: str) -> list[str]:
+    """The runner's output around each of its first two fatal lines."""
+    rows = text.splitlines()
+    out: list[str] = []
+    hits = [i for i, row in enumerate(rows) if FATAL.search(row)][:2]
+    for hit in hits:
+        out += [f"  | {row[:400]}" for row in rows[max(0, hit - BEFORE):hit + AFTER]]
+        out.append("  | ...")
+    return out
+
+
+def bundle_lines(bundle: Path) -> list[str]:
+    """What the result bundle's diagnostics say: fatal lines of the runner's output, and its crash reports."""
+    out: list[str] = []
+    with tempfile.TemporaryDirectory() as folder:
+        done = subprocess.run(["xcrun", "xcresulttool", "export", "diagnostics", "--path", str(bundle), "--output-path", folder],
+                              capture_output=True, text=True, timeout=180, check=False)
+        if done.returncode != 0:
+            return [f"could not export the result bundle's diagnostics: {done.stderr.strip()[:300]}"]
+        for path in sorted(Path(folder).rglob("*")):
+            if not path.is_file():
+                continue
+            if path.suffix in (".ips", ".crash"):
+                out.append(f"crash report {path.name} (result bundle):")
+                try:
+                    out += lines(read(path))
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    out.append(f"  could not read it: {error}")
+            elif path.suffix in (".txt", ".log") and path.stat().st_size < 200 << 20:
+                found = output_lines(path.read_text(errors="replace"))
+                if found:
+                    out.append(f"runner output {path.name}:")
+                    out += found
+    return out
 
 FRAMES = 40
 
@@ -45,7 +93,13 @@ def lines(report: dict) -> list[str]:
 
 def main(argv: list[str]) -> int:
     since = time.time() - float(argv[1])
-    folder = Path(argv[2]) if len(argv) > 2 else Path.home() / "Library/Logs/DiagnosticReports"
+    bundle = Path(argv[2]) if len(argv) > 2 and argv[2] else None
+    folder = Path(argv[3]) if len(argv) > 3 else Path.home() / "Library/Logs/DiagnosticReports"
+    if bundle is not None and bundle.exists():
+        try:
+            print("\n".join(bundle_lines(bundle)[:400]))
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"could not read the result bundle's diagnostics: {error}")
     found = sorted((p for p in folder.glob("xctest*.ips") if p.stat().st_mtime >= since), key=lambda p: p.stat().st_mtime)
     for path in found[:3]:
         print(f"crash report {path.name}:")
