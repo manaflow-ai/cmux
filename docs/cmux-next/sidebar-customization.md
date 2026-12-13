@@ -108,17 +108,17 @@ three looks written out, exactly as shipped:
 
 ```json
 {
-  "sidebar.groupBy": "folder",
-  "sidebar.groupHeader.background": "sections",
-  "sidebar.groupHeader.memberCount": false,
-  "sidebar.groupHeader.unreadCount": false,
-  "sidebar.sectionLook": "quiet",
-  "sidebar.workspaceRow.icon": false,
-  "sidebar.showColors": false,
-  "sidebar.showTimestamps": false,
-  "sidebar.detailedStatusIcons": false,
-  "appearance.statusIndicator.style": "dot",
-  "sidebar.showSpaces": false
+  "sidebar": {
+    "groupBy": "folder",
+    "groupHeader": { "background": "sections", "memberCount": false, "unreadCount": false },
+    "sectionLook": "quiet",
+    "workspaceRow": { "icon": false },
+    "showColors": false,
+    "showTimestamps": false,
+    "detailedStatusIcons": false,
+    "showSpaces": false
+  },
+  "appearance": { "statusIndicator": { "style": "dot" } }
 }
 ```
 
@@ -127,17 +127,17 @@ ring for work.
 
 ```json
 {
-  "sidebar.groupBy": "folder",
-  "sidebar.groupHeader.background": "sections",
-  "sidebar.groupHeader.memberCount": false,
-  "sidebar.groupHeader.unreadCount": false,
-  "sidebar.sectionLook": "quiet",
-  "sidebar.workspaceRow.icon": false,
-  "sidebar.showColors": false,
-  "sidebar.showTimestamps": true,
-  "sidebar.detailedStatusIcons": false,
-  "appearance.statusIndicator.style": "arc",
-  "sidebar.showSpaces": false
+  "sidebar": {
+    "groupBy": "folder",
+    "groupHeader": { "background": "sections", "memberCount": false, "unreadCount": false },
+    "sectionLook": "quiet",
+    "workspaceRow": { "icon": false },
+    "showColors": false,
+    "showTimestamps": true,
+    "detailedStatusIcons": false,
+    "showSpaces": false
+  },
+  "appearance": { "statusIndicator": { "style": "arc" } }
 }
 ```
 
@@ -146,17 +146,17 @@ each have their own icon.
 
 ```json
 {
-  "sidebar.groupBy": "none",
-  "sidebar.groupHeader.background": "sections",
-  "sidebar.groupHeader.memberCount": false,
-  "sidebar.groupHeader.unreadCount": false,
-  "sidebar.sectionLook": "quiet",
-  "sidebar.workspaceRow.icon": false,
-  "sidebar.showColors": false,
-  "sidebar.showTimestamps": true,
-  "sidebar.detailedStatusIcons": true,
-  "appearance.statusIndicator.style": "arc",
-  "sidebar.showSpaces": false
+  "sidebar": {
+    "groupBy": "none",
+    "groupHeader": { "background": "sections", "memberCount": false, "unreadCount": false },
+    "sectionLook": "quiet",
+    "workspaceRow": { "icon": false },
+    "showColors": false,
+    "showTimestamps": true,
+    "detailedStatusIcons": true,
+    "showSpaces": false
+  },
+  "appearance": { "statusIndicator": { "style": "arc" } }
 }
 ```
 

@@ -1,4 +1,5 @@
 import CmuxNextDesign
+import CmuxNextCompat
 public import Foundation
 
 /// `sidebar.look`: the sidebar drawn like another app's (`claude`, `codex`, `studio`), or cmux's own

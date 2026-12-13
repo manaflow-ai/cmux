@@ -27,6 +27,7 @@ extension SettingsController {
                                    folder: ThemeFileSetting.folder(configDirectory: file.url.deletingLastPathComponent()))
             if let overlay { root = edit(overlay.applied(to: root, managed: Set(managedKeys.keys))) }
         }
+        root = SidebarLookPreset.filling(root)
         let previewed = CmuxConfigSnapshot.parse(root, validDensities: SettingsApplier.validDensities,
                                                  validMetrics: SettingsApplier.validMetrics,
                                                  configDirectory: file.url.deletingLastPathComponent())
