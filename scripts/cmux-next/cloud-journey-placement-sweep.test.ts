@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DAY_JOURNEY_MS, IDLE_JOURNEY_MS, STALE_JOURNEY_MS, stalePausedProbeMachines, stalePlacementMachines } from "./cloud-journey";
+import { DAY_JOURNEY_MS, IDLE_JOURNEY_MS, LONG_JOURNEY_MS, STALE_JOURNEY_MS, stalePausedProbeMachines, stalePlacementMachines } from "./cloud-journey";
 
 // Run 46569132736 (journey-production): quota_headroom used 8/5, held by 18 live `cmux-<40 hex>` machines aged
 // 3.4-3.7 h (running with no activity time, paused, failed) that no sweep took.
@@ -15,6 +15,16 @@ describe("stalePlacementMachines", () => {
       { id: "vm_paused", name: hex("b"), status: "paused", created_at: new Date(old).toISOString(), last_active_at: now - 2.6 * 3_600_000 },
       { id: "vm_failed", name: hex("c"), status: "failed", created_at: old, last_active_at: now - 60_000 },
     ])).toEqual(["vm_run", "vm_paused", "vm_failed"]);
+  });
+
+  // Run 49088808412 (2026-12-13 08:46Z): quota_machines 20/20, the placement spares among them 3-19 h old and "idle 0 min"
+  // (one of them paused, idle 1 min): their idle clock counts an attached client, so activity never ages them out.
+  test("takes a placement-named machine past LONG_JOURNEY_MS whatever its activity", () => {
+    expect(ids([
+      { id: "vm_attached", name: hex("a"), status: "running", created_at: now - 17.9 * 3_600_000, last_active_at: now },
+      { id: "vm_paused_touched", name: hex("b"), status: "paused", created_at: now - LONG_JOURNEY_MS - 60_000, last_active_at: now - 60_000 },
+      { id: "vm_long_run", name: hex("c"), status: "running", created_at: now - 7.5 * 3_600_000, last_active_at: now },
+    ])).toEqual(["vm_attached", "vm_paused_touched"]);
   });
 
   test("leaves young, active, deleted, untimed and other-named machines", () => {

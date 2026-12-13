@@ -274,6 +274,8 @@ jobs:
           ref: ${{ github.sha }}
           sparse: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/ci_process_tree.py
@@ -310,6 +312,12 @@ jobs:
           name: cmux-next-iphone-clips
           path: ${{ runner.temp }}/media/whats-new-clips
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install the clip encoder
         timeout-minutes: 4
         env:
