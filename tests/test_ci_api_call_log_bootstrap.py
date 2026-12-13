@@ -95,6 +95,7 @@ class Bootstrap(unittest.TestCase):
             done
             echo "$url" >> {self.curl_log}
             [ -z "${{CURL_FAIL:-}}" ] || exit 22
+            [ -z "${{CURL_MISSING:-}}" ] || [ "${{url##*/}}" != "$CURL_MISSING" ] || exit 22
             case "$url" in
               https://raw.githubusercontent.com/manaflow-ai/cmux/*/scripts/ci/api_call_log/*) ;;
               *) exit 22 ;;
@@ -152,6 +153,18 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual(len(self.fetches()), 4, self.fetches())
             self.assertTrue(all("/manaflow-ai/cmux/0123456789abcdef0123456789abcdef01234567/" in url
                                 for url in self.fetches()), self.fetches())
+        self.each_value(check)
+
+    def test_a_ci_stable_without_fetch_hook_still_bootstraps(self) -> None:
+        # cmux#81676 lists fetch_hook.cjs in every workflow's download; a ci-stable that does not carry the file yet
+        # (curl -f gets a 404 for it) must not cost a job its API call log: the hook is last in the list, the four
+        # files before it are already in place, so the bootstrap keeps them and the step goes on.
+        def check(value: str) -> None:
+            done = self.step(value, "gh api repos/o/r/pulls/1 >/dev/null", extra_env={"CURL_MISSING": "fetch_hook.cjs"})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual([c for c in self.lines(done) if "gh-bucket" not in c[-1]].__len__(), 1, done.stderr)
+            self.assertTrue((self.temp / "api-call-log-src" / "env.sh").is_file())
+            self.assertFalse((self.temp / "api-call-log-src" / "fetch_hook.cjs").exists())
         self.each_value(check)
 
     def test_a_full_checkout_uses_its_own_copy_and_fetches_nothing(self) -> None:
