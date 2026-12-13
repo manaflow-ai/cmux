@@ -125,7 +125,7 @@ env:
   # list so adding another team account changes one value and nothing else.
   CI_OWNED_HEAD_REPOS: '["manaflow-ai/cmux", "teamleaderleo/cmux"]'
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
   # Adding dev-build gets its own group, so a later label event cannot replace
@@ -145,8 +145,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ci
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   changes:
     # Into feat-cmux-next, skip a label event for a label no job here reads
@@ -370,13 +369,17 @@ jobs:
       # request (restore-keys takes the newest folder of the pull request, which holds the earlier heads' facts) read
       # them from here instead of the job token's shared hour, which ran dry 2026-12-10 11:21Z..12:03Z (the nightly's
       # 403): about 8 calls a job on 117 jobs, 940 calls in 20 minutes. The diffs it compares are read with git.
+      # The folder is a same-tree receipt (tests/test_ci_no_run_scoped_cache_keys.py): JSON answers about fixed
+      # commits, read again only by this pull request's reruns and later heads, 9 kB median and 38 kB at most in
+      # the 100 entries saved 2026-12-12 13:46Z..2026-12-13 06:40Z (1.2 MB together), so it cannot crowd the 10 GB
+      # store. One relative path for the save and the restore: the cache version hashes it.
       - name: Restore the previous heads' facts
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ${{ runner.temp }}/head-tier-facts
+          path: .same-tree/head-tier-facts
           key: head-tier-facts-v1-${{ github.event.pull_request.head.sha }}
           restore-keys: |
             head-tier-facts-v1-
@@ -388,7 +391,7 @@ jobs:
         id: tier
         continue-on-error: true
         env:
-          HEAD_TIER_FACT_DIR: ${{ runner.temp }}/head-tier-facts
+          HEAD_TIER_FACT_DIR: ${{ github.workspace }}/.same-tree/head-tier-facts
           CI_DRAFT_CHEAP_TIER: ${{ vars.CI_DRAFT_CHEAP_TIER || '1' }}
           # 1: a ready-to-land head runs the full tier again; unset or 0: it runs the affected tier and the full tier
           # runs hourly on feat-cmux-next (head_tier.py hourly full tier rule, cmux-next-hourly-full-tier.yml).
@@ -740,6 +743,14 @@ jobs:
                 git show "$trusted_base:scripts/cmux-next/web-bundle-key.py" \
                   > "$trusted_root/scripts/cmux-next/web-bundle-key.py" 2>/dev/null \
                   || rm -f "$trusted_root/scripts/cmux-next/web-bundle-key.py"
+              fi
+              # The router imports its scripts/ci siblings (ci_process_tree's
+              # bounded process runs). A base without one keeps the router
+              # that does not import it.
+              if [ "$trusted_ok" = true ]; then
+                git show "$trusted_base:scripts/ci/ci_process_tree.py" \
+                  > "$trusted_root/scripts/ci/ci_process_tree.py" 2>/dev/null \
+                  || rm -f "$trusted_root/scripts/ci/ci_process_tree.py"
               fi
               if [ "$trusted_ok" != true ]; then
                 echo "Could not load trusted base router; running all CI areas." >&2

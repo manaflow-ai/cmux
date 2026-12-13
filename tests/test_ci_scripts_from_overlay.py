@@ -64,7 +64,14 @@ ALLOW = {
 MARKER = "scripts/ci/language_boundaries.py"
 # #75861's Claude Code PreToolUse hook (.claude/settings.json) runs in a developer's checkout, where no overlay
 # is laid, so it stays tracked here: self-contained, it imports no other scripts/ci module.
-TRACKED = {MARKER, "scripts/ci/base-red-fix-hook.sh", "scripts/ci/base_red_fix_dedup.py"}
+TRACKED = {
+    MARKER,
+    "scripts/ci/base-red-fix-hook.sh",
+    "scripts/ci/base_red_fix_dedup.py",
+    "scripts/ci/apfs_clone.py",
+    "scripts/ci/fresh_home_launch_smoke.py",
+    "scripts/ci/stable-next-smoke.sh",
+}
 # billing.yml is a base-owned workflow that this deletion PR deliberately leaves byte-for-byte unchanged. Its
 # scripts/ci steps are validated by the base workflow's own guard path; only skip this full-tree scan when the live
 # PR base proves the file is unchanged, so a future billing edit still has to add the overlay here.
@@ -343,6 +350,13 @@ def findings(name: str, text: str) -> list[str]:
                                    f"({m.group(0).strip()[:60]!r}); commits no longer carry it: read the laid "
                                    "overlay (or fetch ci-infra/stable)")
                         break
+            uses = str(step.get("uses", ""))
+            if uses.split("@", 1)[0].endswith("/.github/actions/ci-infra-lay"):
+                inputs = step.get("with") or {}
+                if inputs.get("what", "scripts") == "scripts":
+                    dest = norm(inputs.get("path"))
+                    lay(trees, norm(dest.removesuffix("scripts/ci")), cond(step))
+                continue
             if step.get("name") == LAY:
                 nxt = steps[i + 1] if i + 1 < len(steps) else {}
                 if executes_directly(steps) and (nxt.get("name") != RUNNABLE or nxt.get("if") != step.get("if")):

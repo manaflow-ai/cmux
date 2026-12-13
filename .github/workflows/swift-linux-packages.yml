@@ -75,16 +75,9 @@ concurrency:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: swift-linux-packages
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # Which groups a pull request's change can fail (scripts/ci/swift_linux_reach.py): a group runs when the
   # diff touches one of its packages or a package one of them reaches through `.package(path:)`, and the
   # listed group sends only the reached rows of the list to the fleet. Before, every pull request the router
@@ -98,25 +91,32 @@ jobs:
     outputs:
       groups: ${{ steps.reach.outputs.groups || '*' }}
       listed: ${{ steps.reach.outputs.listed || '*' }}
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the merge commit and its base
+        id: checkout-first
         if: github.event_name == 'pull_request'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
+      - name: Retry the checkout, so the Lay below never lands in a stale directory
+        id: checkout-retry
+        if: steps.checkout-first.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        if: "(github.event_name == 'pull_request') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
+        uses: ./.github/actions/ci-infra-lay
+        with:
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "github.event_name == 'pull_request'"
+        if: "(github.event_name == 'pull_request') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
@@ -230,7 +230,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
-          sparse-checkout: ${{ matrix.group == 'shared' && env.SHARED_SPARSE_CHECKOUT || '' }}
+          sparse-checkout: "${{ matrix.group == 'shared' && env.SHARED_SPARSE_CHECKOUT || '' }}\n.github/actions/ci-infra-lay"
           sparse-checkout-cone-mode: ${{ matrix.group != 'shared' }}
 
       - name: Discard the workspace repository after a failed checkout
@@ -244,14 +244,14 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
 
+      # A group the change cannot fail skips every step: it checks nothing out, so it lays nothing either.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "env.REACHED == '1'"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: env.REACHED == '1'
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
@@ -261,6 +261,7 @@ jobs:
       # Linux shape links CCmuxAppFFI as libcmux_app_ffi.a, which the lane builds with scripts/ci/app_ffi_linux.py
       # (rustup under the package's .build, so the cache below keeps it; clang compiles the crates' C).
       - name: Swift 6.2 toolchain
+        if: env.REACHED == '1'
         run: bash scripts/ci/ensure-swift.sh
       - name: Install python3, SQLite and zlib headers, xz
         if: env.REACHED == '1'
@@ -489,17 +490,13 @@ jobs:
     # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
@@ -528,15 +525,16 @@ jobs:
         continue-on-error: true
         with:
           pattern: linux-fallback-*
-          path: handed
+          # The runner's temp directory: an earlier run's .tsv left in a persistent workspace would plan a fallback.
+          path: ${{ runner.temp }}/handed
           merge-multiple: true
       - name: Plan
         id: plan
         shell: bash
         run: |
-          if compgen -G "handed/*.tsv" > /dev/null; then
+          if compgen -G "$RUNNER_TEMP/handed/*.tsv" > /dev/null; then
             echo "needed=1" >> "$GITHUB_OUTPUT"
-            cat handed/*.tsv
+            cat "$RUNNER_TEMP"/handed/*.tsv
           else
             echo "needed=0" >> "$GITHUB_OUTPUT"
           fi
@@ -585,7 +583,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: ${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}
+          sparse-checkout: "${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}\n.github/actions/ci-infra-lay"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: linux-fallback-*
@@ -611,11 +609,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.VIA_STEP == '1'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "env.VIA_STEP == '1'"
