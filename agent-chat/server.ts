@@ -335,6 +335,7 @@ function sessionSummary(s: Session) {
     ...(s.transcript ? {
       mode: "transcript" as const,
       historyLoading: s.internal.transcriptHistoryLoading === true,
+      historyRevision: Number(s.internal.historyRevision ?? 0),
       attention: s.transcript.attention ?? null,
       queuedMessages: s.transcript.queuedMessages ?? [],
     } : {}),
@@ -521,17 +522,24 @@ function emitRouting(
 }
 
 function emitSessionEvent(sess: Session, evt: AgentEvent) {
+  const storedEvent = evt.eventId ? evt : { ...evt, eventId: nextSessionEventId(sess) };
   const generation = currentAttributionGeneration(sess);
   const generations = eventGenerations(sess);
-  recordSessionEventSideEffects(sess, evt);
-  sess.events.push(evt);
+  recordSessionEventSideEffects(sess, storedEvent);
+  sess.events.push(storedEvent);
   generations.push(generation);
   capSessionEvents(sess);
   // The first transcript tail is parsed in chunks. Keep those chunks in the
   // server-side history, but send one snapshot after the initial read so an
   // opening chat does not re-render once per megabyte.
   if (sess.internal.transcriptHistoryLoading === true) return;
-  broadcastSessionEvent(sess, evt);
+  broadcastSessionEvent(sess, storedEvent);
+}
+
+function nextSessionEventId(sess: Session): string {
+  const next = Number(sess.internal.nextEventId ?? 0) + 1;
+  sess.internal.nextEventId = next;
+  return `${sess.id}:${next}`;
 }
 
 function recordSessionEventSideEffects(sess: Session, evt: AgentEvent) {
@@ -561,7 +569,7 @@ function capSessionEvents(sess: Session) {
     sess.events.unshift(...kept.map((i) => dropped[i]));
     generations.unshift(...kept.map((i) => droppedGenerations[i]));
     if (sess.events[0]?.kind !== "status" || !sess.events[0].text.startsWith("(transcript truncated")) {
-      sess.events.unshift({ kind: "status", text: "(transcript truncated: older events dropped)" });
+      sess.events.unshift({ kind: "status", text: "(transcript truncated: older events dropped)", eventId: nextSessionEventId(sess) });
       generations.unshift(generations[0] ?? 0);
     }
   }
@@ -598,6 +606,7 @@ function broadcastSessionHistory(sess: Session) {
 export function resetSessionHistory(sess: Session) {
   sess.events.length = 0;
   delete sess.internal.eventGenerations;
+  sess.internal.historyRevision = Number(sess.internal.historyRevision ?? 0) + 1;
   broadcastSessionHistory(sess);
 }
 
