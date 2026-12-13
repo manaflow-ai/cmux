@@ -3572,7 +3572,11 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         statuses_rest_error=False,
         hub_slow_merge_once=False,
         merge_refusal="",
+        checks_rest_forbidden=False,
+        checks_graphql="",
     ):
+        # checks_graphql: "" (no check-suite answer), "pages" (two pages of suites, ci-status green on the
+        # second), "pages-red" (the same, ci-status red on the second), or "errors" (a GraphQL error).
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
         with tempfile.TemporaryDirectory(prefix="gh-merge-green-rest-") as directory:
@@ -3621,6 +3625,27 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                     if [ "$1" = pr ] && [ "$2" = comment ]; then
                       exit 0
                     fi
+                    if [ "$1" = auth ] && [ "$2" = status ]; then
+                      # An App installation token: gh names the account, then exits 1 on the scopes it cannot read.
+                      echo "  - Logged in to github.com account cmux-agents-lanes[bot] (GH_TOKEN)" >&2
+                      echo "  X Failed to read token scopes" >&2
+                      exit 1
+                    fi
+                    if [ "$1" = api ] && [ "$2" = graphql ] && printf '%s' "$*" | grep -q checkSuites \\
+                       && [ -n "{checks_graphql}" ]; then
+                      if [ "{checks_graphql}" = errors ]; then
+                        printf '%s\\n' '{{"errors":[{{"message":"suites unavailable"}}]}}'
+                        exit 0
+                      fi
+                      if ! printf '%s' "$*" | grep -q 'after=C1'; then
+                        printf '%s\\n' '{{"data":{{"repository":{{"object":{{"checkSuites":{{"nodes":[{{"id":"S1","app":{{"slug":"vercel"}},"checkRuns":{{"nodes":[],"pageInfo":{{"hasNextPage":false}}}}}}],"pageInfo":{{"hasNextPage":true,"endCursor":"C1"}}}}}}}}}}}}'
+                        exit 0
+                      fi
+                      conclusion=SUCCESS
+                      [ "{checks_graphql}" = pages-red ] && conclusion=FAILURE
+                      printf '{{"data":{{"repository":{{"object":{{"checkSuites":{{"nodes":[{{"id":"S2","app":{{"slug":"github-actions"}},"checkRuns":{{"nodes":[{{"databaseId":7,"name":"ci-status","status":"COMPLETED","conclusion":"%s"}}],"pageInfo":{{"hasNextPage":false}}}}}}],"pageInfo":{{"hasNextPage":false,"endCursor":"C2"}}}}}}}}}}}}\\n' "$conclusion"
+                      exit 0
+                    fi
                     if [ "$1" = api ] && [ "$2" = graphql ]; then
                       # A commit with no legacy status contexts: GitHub answers status: null.
                       jqexpr=""
@@ -3654,6 +3679,10 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                           exit 1
                           ;;
                         repos/example/repo/commits/*/check-runs*)
+                          if [ "{int(checks_rest_forbidden)}" = 1 ]; then
+                            echo 'gh: Resource not accessible by integration (HTTP 403)' >&2
+                            exit 1
+                          fi
                           printf '[{{"check_runs":[{{"id":1,"name":"ci-status","status":"completed","conclusion":"success","app":{{"slug":"github-actions"}}}}]}}]\\n'
                           ;;
                         repos/example/repo/commits/*/statuses*)
@@ -3748,6 +3777,36 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertNotIn("cannot read status contexts", result.stderr)
         self.assertTrue(any(call.startswith("api graphql") for call in calls))
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_check_runs_the_token_cannot_read_over_rest_are_read_from_every_graphql_page(self):
+        # cmuxterm-hq#56517 at 9ed8693e (2026-12-13): the lanes App has no checks:read there (REST 403), and the
+        # head carried 124 check suites, so the one-page GraphQL fallback refused "cannot read checks" twice.
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              checks_rest_forbidden=True, checks_graphql="pages")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("cannot read checks", result.stderr)
+        suite_reads = [call for call in calls if call.startswith("api graphql") and "checkSuites" in call]
+        self.assertEqual(len(suite_reads), 2, suite_reads)
+        self.assertIn("after=C1", suite_reads[1])
+        self.assertTrue(all("expr=" + HEAD in call for call in suite_reads))
+
+    def test_a_red_check_on_a_later_graphql_page_still_refuses(self):
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              checks_rest_forbidden=True, checks_graphql="pages-red")
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(call.startswith("pr merge") or "pulls/123/merge" in call for call in calls))
+
+    def test_an_unreadable_check_list_names_the_403_the_app_and_the_permission(self):
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              checks_rest_forbidden=True, checks_graphql="errors")
+        self.assertNotEqual(result.returncode, 0)
+        refusal = next(line for line in result.stderr.splitlines() if line.startswith("not green: cannot read checks"))
+        self.assertIn("HTTP 403", refusal)
+        self.assertIn("cmux-agents-lanes[bot]", refusal)
+        self.assertIn("checks:read", refusal)
+        self.assertIn("suites unavailable", refusal)
+        self.assertNotIn("restore GitHub API access", result.stderr)
+        self.assertFalse(any(call.startswith("pr merge") for call in calls))
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))
