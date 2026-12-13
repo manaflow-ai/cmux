@@ -28,6 +28,8 @@ public final class AgentChatsModel {
     /// The first page is being read again over the rows shown (the ones this run kept): the
     /// list shows that it is updating. A pull to refresh shows its own progress instead.
     public private(set) var refreshing = false
+    /// The rows shown are the copy kept on disk by an earlier run, and the Mac has not answered yet.
+    public private(set) var fromDisk = false
     public var scope: AgentChatScope = .chats
     public var query = ""
     /// The chat being opened or archived (its row shows progress; others wait).

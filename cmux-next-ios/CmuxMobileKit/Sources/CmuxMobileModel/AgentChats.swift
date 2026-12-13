@@ -1,7 +1,7 @@
 import Foundation
 
 /// One agent chat the Mac's acpmux knows (`_acpmux/sessions`), as the Chats list shows it.
-public struct AgentChatListing: Identifiable, Hashable, Sendable {
+public struct AgentChatListing: Identifiable, Hashable, Sendable, Codable {
     /// acpmux's session id.
     public var id: String
     /// The chat's title, nil before it has one (the list then says "New chat", as the Mac does).

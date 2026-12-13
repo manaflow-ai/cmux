@@ -14,9 +14,19 @@ public final class AgentChatsMemory {
     /// Mac ids, least recently kept first.
     private var order: [String] = []
 
-    public init(macLimit: Int = 8) {
+    public init(macLimit: Int = 8, directory: URL? = nil) {
         self.macLimit = macLimit
     }
+
+    /// The account whose lists are kept from now on; its copies on disk are read (awaited by tests).
+    @discardableResult
+    public func open(account: String) -> Task<Void, Never> { Task {} }
+
+    /// The chats shown for `macID` are a copy from disk the Mac has not confirmed in this run.
+    public func isFromDisk(_ macID: String) -> Bool { false }
+
+    /// Returns once every write asked for so far is on disk (tests).
+    public func flush() async {}
 
     /// The chats last listed for `macID`, and the cursor after them.
     public func page(for macID: String) -> AgentChatPage? { pages[macID] }

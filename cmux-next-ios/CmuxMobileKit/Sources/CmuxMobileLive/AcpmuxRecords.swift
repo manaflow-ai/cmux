@@ -323,7 +323,7 @@ struct AcpmuxRecords {
 }
 
 /// acpmux `SessionSummary` fields the app reads.
-public struct AcpmuxSession: Hashable, Sendable {
+public struct AcpmuxSession: Hashable, Sendable, Codable {
     public var id: String
     public var name: String
     /// `title`: the chat's generated title, else its first prompt.
