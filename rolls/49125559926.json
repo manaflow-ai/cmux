@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49125559926",
+  "recorded_at": "2026-12-13T15:17:22Z",
+  "reason": "cmux-tui 7697f29f151a changes the image's cmux-tui (pinned 437a2bdd4609)",
+  "dry_run": false,
+  "cmux_tui": "7697f29f151aa7cc43f9e225f9fa3707e7f0d600",
+  "fixes": [
+    {
+      "sha": "71296696adc0ac04ac299598510a02a0b51a0581",
+      "mergedAt": "2026-12-13T14:41:15Z",
+      "subject": "acpmux: clear two base clippy lints (unused Read import, collapsible_if) (#82266)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T15:17:22Z",
+    "snapshot_id": "sh-dee67ff491134970857965e436171ec8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49125559926): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bb05de3ec11cda9ca616b9e2ee089856c35b8795",
+    "image": "cloud-native-auto-7697f29f-49125559926-1",
+    "revision": "ci-49125559926-1",
+    "at": "2026-12-13T15:17:22Z"
+  },
+  "rolled_back": false
+}
