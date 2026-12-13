@@ -2,7 +2,7 @@
 // AnnotationOverlay.tsx) on the agent's replies, with the chat's draft as its store. Mounted once per
 // pane (App.tsx). Annotations from a viewer (a file) are in the same draft: the transcript draws no
 // marker for them, since their words are not in it.
-import { useT } from "../i18n";
+import { useT, type StringKey } from "../i18n";
 import { readAttachments } from "../attachments";
 import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
@@ -23,6 +23,7 @@ import {
   setAnnotationComment,
   useAnnotationDraft,
   MAX_ANNOTATION_ATTACHMENTS,
+  type AttachmentRefusal,
   type ResponseAnnotation,
 } from "./annotationModel";
 import { selectionCandidate, sourceRange, type SelectionCandidate } from "./textAnchor";
@@ -91,18 +92,16 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
       const { refused, reasons } = addAnnotationAttachments(session, id, attachments);
       // Each cause says itself: the ten-file limit, the same file twice, the annotation deleted while the
       // file was read, a file too large for the draft's cap, a kind a comment does not keep.
-      const why = {
-        limit: () => "annotation.fileLimit",
-        duplicate: () => "annotation.fileDuplicate",
-        gone: () => "annotation.fileGone",
-        size: () => ATTACHMENT_LABELS.tooLarge,
-        unsupported: () => ATTACHMENT_LABELS.unsupported,
-      } as const;
+      const why: Record<AttachmentRefusal, StringKey> = {
+        limit: "annotation.fileLimit",
+        duplicate: "annotation.fileDuplicate",
+        gone: "annotation.fileGone",
+        size: ATTACHMENT_LABELS.tooLarge,
+        unsupported: ATTACHMENT_LABELS.unsupported,
+      };
       const notes = [
         ...errors.map((error) => t(ATTACHMENT_LABELS[error.reason], { name: error.name })),
-        ...refused.map((name, index) =>
-          t(why[reasons[index] ?? "size"](), { name, count: MAX_ANNOTATION_ATTACHMENTS }),
-        ),
+        ...refused.map((name, index) => t(why[reasons[index] ?? "size"], { name, count: MAX_ANNOTATION_ATTACHMENTS })),
       ];
       return notes.length ? notes.join(" · ") : undefined;
     },
