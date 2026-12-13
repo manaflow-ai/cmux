@@ -6,8 +6,14 @@ name: cmux-rd Windows host
 # nothing (no ruleset requires it, land-judge skips "(advisory)" names). Landings on feat-cmux-next and dispatch
 # still run it, so a red shows up on base. The "(advisory)" name and pull_request conditions below stay inert.
 on:
+  # A feat-cmux-next pull request that touches cmux-rd-host (or this file) starts `build` only through pr-router.yml
+  # (scripts/ci/pr_router.json), so the crate's Windows code can't break unseen; the selftest and live jobs skip
+  # pull requests. (cmux-rd-windows-host-build.yml folded in here, CI v2 row 3.)
+  workflow_call:
   push:
-    branches: [feat-cmux-next]
+    # lane/rd-windows-host* builds the Windows exe (`build`) on a push that touches the paths below (the folded
+    # cmux-rd-windows-host-build.yml ran on every push of those lanes; a push outside them now starts nothing).
+    branches: [feat-cmux-next, "lane/rd-windows-host*"]
     paths:
       - "cmux-tui/crates/cmux-rd-host/**"
       - "cmux-tui/crates/cmux-encode/**"
@@ -22,12 +28,20 @@ on:
       - ".github/actions/setup-cmux-tui-rust/action.yml"
       - "scripts/e2e/require-fresh-tailnet-host.sh"
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: "selftest: the selftest and the live proof (this workflow's dispatch before the fold); build: the Windows cmux-rd.exe alone (cmux-rd-windows-host-build.yml's dispatch); all: both"
+        type: choice
+        options: [selftest, build, all]
+        default: selftest
 
 permissions:
   contents: read
 
 concurrency:
-  group: cmux-rd-windows-${{ github.ref }}
+  # pr-router.yml calls this from its ready_for_review and labeled (full-ci, ready-to-land) runs too: each gets a group
+  # of its own so it never cancels the draft or push run at the same head (test_cancel_superseded_pr_runs.py).
+  group: cmux-rd-windows-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   # A feat-cmux-next push run finishes, so the base has a verdict (a newer push only replaces a queued one);
   # a newer PR head cancels the old one.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -37,10 +51,17 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-rd-windows
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   host:
     name: Windows capture and encode selftest${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'workflow_dispatch' || inputs.jobs != 'build') && ((github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 35
     # A runs-on expression hides the OS from actionlint; the steps are PowerShell, the Windows default.
     defaults:
@@ -212,8 +233,8 @@ jobs:
     # repo:manaflow-ai/cmux:environment:ios-e2e, workflow .github/workflows/cmux-rd-windows.yml, tag:e2e-backend)
     # and sets TS_RD_WINDOWS_OIDC_CLIENT_ID and TS_RD_WINDOWS_OIDC_AUDIENCE
     # (tests/test_ci_tailnet_oidc_identity_scope.py).
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) && vars.TS_RD_WINDOWS_OIDC_CLIENT_ID != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'workflow_dispatch' || inputs.jobs != 'build') && ((github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) && vars.TS_RD_WINDOWS_OIDC_CLIENT_ID != '') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 15
     defaults:
       run:
@@ -322,13 +343,14 @@ jobs:
     # repo:manaflow-ai/cmux:environment:ios-e2e, workflow .github/workflows/cmux-rd-windows.yml, tag:e2e-backend)
     # and sets TS_RD_WINDOWS_OIDC_CLIENT_ID and TS_RD_WINDOWS_OIDC_AUDIENCE
     # (tests/test_ci_tailnet_oidc_identity_scope.py).
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) && vars.TS_RD_WINDOWS_OIDC_CLIENT_ID != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_IOS || vars.MACOS_RUNNER_PR || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'workflow_dispatch' || inputs.jobs != 'build') && ((github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) && vars.TS_RD_WINDOWS_OIDC_CLIENT_ID != '') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_IOS || vars.MACOS_RUNNER_PR || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 15
     environment: ios-e2e
     permissions:
       contents: read
       id-token: write
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -382,6 +404,16 @@ jobs:
             echo 'existing=false' >> "$GITHUB_OUTPUT"
           fi
 
+      # Laid before the join: the DNS restore below must be the step right after it
+      # (tests/test_ci_macos_tailnet_keeps_dns.py), and the download needs no tailnet.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tailnet.outputs.existing == 'false'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
       - name: Join the CI tailnet on a fresh runner
         if: steps.tailnet.outputs.existing == 'false'
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
@@ -394,6 +426,12 @@ jobs:
           # resolves no public name, so the cargo build below could not fetch
           # (ios-e2e.yml run 46603788832). The Windows peer is found by `tailscale ip`.
           args: --accept-dns=false
+
+      # The action sets a Mac's DNS to 100.100.100.100 whatever --accept-dns says
+      # (scripts/ci/macos-tailnet-keep-dns.sh): put the runner's own back.
+      - name: Give the runner back its own DNS
+        if: steps.tailnet.outputs.existing == 'false'
+        run: ./scripts/ci/macos-tailnet-keep-dns.sh
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -445,3 +483,45 @@ jobs:
             ${{ runner.temp }}/cmux-rd-live.log
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
+
+  # The Windows `cmux-rd host` binary (src/windows.rs: GDI capture, OpenH264, the cmux.rd/1 stream carrier and
+  # SendInput input) for a Windows PC to be screen-shared from a Mac, and the first check that cmux-rd-host's own
+  # workspace compiles for Windows at all (cmuxterm-hq#19341, #14231). A pull request touching cmux-rd-host starts it
+  # through pr-router.yml; so do a push to a `lane/rd-windows-host*` branch and a dispatch with jobs build or all.
+  build:
+    name: cmux-rd host (Windows)
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/rd-windows-host') || github.event_name == 'workflow_dispatch' && inputs.jobs != 'selftest' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      # cmux-rd-host is its own cargo workspace. The host needs `openh264` (Cisco's binary,
+      # downloaded at run time by `cmux-rd openh264-install`), not `bench` (whose OpenH264
+      # source build and whose decoder are the viewer's, and which is linux/macos only anyway)
+      # and not `link` (`cmux-rd serve` has no Windows port: src/windows_host.rs NOT_SERVED).
+      - name: Build cmux-rd
+        working-directory: cmux-tui/crates/cmux-rd-host
+        run: cargo build --release --locked --no-default-features --features openh264 --bin cmux-rd
+
+      - name: Keep cmux-rd.exe
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-rd-windows-exe
+          path: cmux-tui/crates/cmux-rd-host/target/release/cmux-rd.exe
+          retention-days: 3  # retention-class: report
+
+      - name: What it answers
+        continue-on-error: true
+        working-directory: cmux-tui/crates/cmux-rd-host
+        run: |
+          .\target\release\cmux-rd.exe --help
+          .\target\release\cmux-rd.exe windows-host status

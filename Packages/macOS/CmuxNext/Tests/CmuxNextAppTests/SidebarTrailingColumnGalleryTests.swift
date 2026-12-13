@@ -6,7 +6,7 @@ import Foundation
 import Testing
 
 /// The trailing column's fixture (Leo 2026-10-28: "if you're hovering over a workspace or whatever, just don't show
-/// the spinner ... why the fuck is it not aligned? Oh, because it's the inner tab thing"): `KindHarness` (every row
+/// the spinner ... why is it not aligned? Oh, because it's the inner tab thing"): `KindHarness` (every row
 /// kind, groups at depths 0 to 2) at rest, with a working row hovered and with
 /// a loading header hovered, plus `geometry.json`: per row its accessibility identifier, kind, parent and depth, and
 /// every drawn dot, spinner, chevron and hover control as view frames in the list's coordinates (not AX frames).

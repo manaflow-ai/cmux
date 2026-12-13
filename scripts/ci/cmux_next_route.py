@@ -185,6 +185,7 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-daemon-launch-core/",
     "cmux-tui/crates/cmux-update-prewarm-core/",
     "cmux-tui/crates/cmux-health-core/",
+    "cmux-tui/crates/cmux-launch-draft/",
     "cmux-tui/crates/cmux-sign-clone-sweep/",
     "cmux-tui/crates/cmux-launch-image/",
     "cmux-tui/crates/cmux-pane-pictures/",
@@ -443,17 +444,19 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ghosttykit-checksums.txt",
     "scripts/cmux-next/cmux-tui-tree-inputs.txt",
     "scripts/cmux-next/cef-license/LICENSE.txt",
-    "scripts/ci/macho_minos.py", "scripts/ci/cmux_tui_tree_key.py",
+    "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
+    # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
+    "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
+    # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
+    # package fetches xcodebuild resolves before it builds.
+    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
     # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
     "scripts/ci/job_deadline.sh",
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
-    # The acpmux build reload.sh runs for the dev app's bundled acpmux: its shipping feature list and the
-    # Go toolchain it sources.
-    "scripts/ci/acpmux-build-features.sh", "scripts/ci/tailnet-go.sh",
     # The Screen Sharing helper identity check sign-cmux-bundle.sh runs, and the stall bound
     # ensure-cef.sh wraps its CEF download in.
     "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh",
@@ -467,10 +470,6 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
     "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
-    # build-acpmux.sh initializes ghostty-next (init-submodule.sh, its R2 cache) and installs its Zig
-    # (install-zig-ci.sh, its pinned tarballs and R2 fetch) for libghostty-vt (#69122).
-    "scripts/ci/init-submodule.sh", "scripts/ci/r2-cache.sh",
-    "scripts/ci/zig-tarball-r2.sh", "scripts/ci/zig-tarballs.sha256",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")

@@ -1,0 +1,16 @@
+{
+  "id": "agent-chats-live-neighbours-no-defaults-loop",
+  "title": "A pane with two agent chats opens with horizontal tabs' live neighbours instead of hanging on a black screen: a chat's resting-stack measurement stays in memory and never posts UserDefaults.didChangeNotification",
+  "source": [
+    "pr:74505"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/RestingStackMemoryTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift"
+  ]
+}

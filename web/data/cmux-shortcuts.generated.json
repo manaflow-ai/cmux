@@ -541,42 +541,6 @@
           "aliases": []
         },
         {
-          "id": "home.messageChiefFromAnyApp",
-          "title": {
-            "en": "Message the Chief from Any App",
-            "ar": "مراسلة Chief من أي تطبيق",
-            "bs": "Pošalji poruku Chiefu iz bilo koje aplikacije",
-            "da": "Skriv til Chief fra enhver app",
-            "de": "Chief aus jeder App eine Nachricht senden",
-            "es": "Enviar mensaje a Chief desde cualquier app",
-            "fr": "Écrire à Chief depuis n’importe quelle app",
-            "it": "Scrivi a Chief da qualsiasi app",
-            "ja": "どのアプリからでも Chief にメッセージ",
-            "km": "ផ្ញើសារទៅ Chief ពីកម្មវិធីណាមួយ",
-            "ko": "모든 앱에서 Chief에게 메시지 보내기",
-            "no": "Skriv til Chief fra hvilken som helst app",
-            "pl": "Napisz do Chiefa z dowolnej aplikacji",
-            "pt-BR": "Enviar mensagem ao Chief de qualquer app",
-            "ru": "Написать Chief из любого приложения",
-            "th": "ส่งข้อความถึง Chief จากแอปใดก็ได้",
-            "tr": "Herhangi bir uygulamadan Chief'e mesaj gönder",
-            "uk": "Написати Chief з будь-якої програми",
-            "vi": "Nhắn cho Chief từ mọi ứng dụng",
-            "zh-CN": "从任意应用给 Chief 发消息",
-            "zh-TW": "從任何 App 傳訊息給 Chief"
-          },
-          "shortcut": {
-            "key": "c",
-            "modifiers": [
-              "ctrl",
-              "opt",
-              "cmd"
-            ]
-          },
-          "chord": null,
-          "aliases": []
-        },
-        {
           "id": "home.replyToSelection",
           "title": {
             "en": "Reply to Selection",
@@ -1007,6 +971,41 @@
           ]
         },
         {
+          "id": "window.toggleDockRight",
+          "title": {
+            "en": "Toggle Right Dock",
+            "ar": "تبديل الإرساء الأيمن",
+            "bs": "Uključi/isključi desni dok",
+            "da": "Slå højre dok til/fra",
+            "de": "Rechtes Dock ein-/ausblenden",
+            "es": "Mostrar u ocultar el panel derecho",
+            "fr": "Afficher/masquer le dock droit",
+            "it": "Mostra/nascondi dock destro",
+            "ja": "右ドックを切り替え",
+            "km": "បិទ/បើកចតខាងស្តាំ",
+            "ko": "오른쪽 도크 전환",
+            "no": "Slå høyre dokk av/på",
+            "pl": "Przełącz prawy dok",
+            "pt-BR": "Alternar dock direito",
+            "ru": "Показать или скрыть правую панель",
+            "th": "สลับด็อกด้านขวา",
+            "tr": "Sağ yuvayı aç/kapat",
+            "uk": "Показати або сховати праву панель",
+            "vi": "Bật/tắt neo bên phải",
+            "zh-CN": "切换右侧停靠",
+            "zh-TW": "切換右側停靠"
+          },
+          "shortcut": {
+            "key": "b",
+            "modifiers": [
+              "opt",
+              "cmd"
+            ]
+          },
+          "chord": null,
+          "aliases": []
+        },
+        {
           "id": "home.openChiefDock",
           "title": {
             "en": "Show/Hide Chief",
@@ -1112,17 +1111,6 @@
             {
               "keys": [
                 {
-                  "key": "[",
-                  "modifiers": [
-                    "cmd"
-                  ]
-                }
-              ],
-              "when": "surfaceKind != page && !codeEditorFocused"
-            },
-            {
-              "keys": [
-                {
                   "key": "-",
                   "modifiers": [
                     "ctrl"
@@ -1167,17 +1155,6 @@
           },
           "chord": null,
           "aliases": [
-            {
-              "keys": [
-                {
-                  "key": "]",
-                  "modifiers": [
-                    "cmd"
-                  ]
-                }
-              ],
-              "when": "surfaceKind != page && !codeEditorFocused"
-            },
             {
               "keys": [
                 {
@@ -4494,7 +4471,20 @@
             ]
           },
           "chord": null,
-          "aliases": []
+          "aliases": [
+            {
+              "keys": [
+                {
+                  "key": "l",
+                  "modifiers": [
+                    "shift",
+                    "cmd"
+                  ]
+                }
+              ],
+              "when": null
+            }
+          ]
         },
         {
           "id": "focusLocation",
@@ -4559,41 +4549,6 @@
             "key": "`",
             "modifiers": [
               "ctrl"
-            ]
-          },
-          "chord": null,
-          "aliases": []
-        },
-        {
-          "id": "openBrowser",
-          "title": {
-            "en": "New Browser Tab",
-            "ar": "علامة تبويب متصفح جديدة",
-            "bs": "Novi tab preglednika",
-            "da": "Ny browserfane",
-            "de": "Neuer Browser-Tab",
-            "es": "Nueva pestaña de navegador",
-            "fr": "Nouvel onglet de navigateur",
-            "it": "Nuova scheda browser",
-            "ja": "新規ブラウザタブ",
-            "km": "ថេបកម្មវិធីរុករកថ្មី",
-            "ko": "새 브라우저 탭",
-            "no": "Ny nettleserfane",
-            "pl": "Nowa karta przeglądarki",
-            "pt-BR": "Nova Aba de Navegador",
-            "ru": "Новая вкладка браузера",
-            "th": "แท็บเบราว์เซอร์ใหม่",
-            "tr": "Yeni Tarayıcı Sekmesi",
-            "uk": "Нова вкладка браузера",
-            "vi": "Tab trình duyệt mới",
-            "zh-CN": "新建浏览器标签页",
-            "zh-TW": "新增瀏覽器標籤頁"
-          },
-          "shortcut": {
-            "key": "l",
-            "modifiers": [
-              "shift",
-              "cmd"
             ]
           },
           "chord": null,
@@ -4775,6 +4730,17 @@
                 {
                   "key": "]",
                   "modifiers": [
+                    "cmd"
+                  ]
+                }
+              ],
+              "when": "focus == content && !browserFocused"
+            },
+            {
+              "keys": [
+                {
+                  "key": "]",
+                  "modifiers": [
                     "shift",
                     "cmd"
                   ]
@@ -4818,6 +4784,17 @@
           },
           "chord": null,
           "aliases": [
+            {
+              "keys": [
+                {
+                  "key": "[",
+                  "modifiers": [
+                    "cmd"
+                  ]
+                }
+              ],
+              "when": "focus == content && !browserFocused"
+            },
             {
               "keys": [
                 {
@@ -7939,42 +7916,6 @@
           "aliases": []
         },
         {
-          "id": "sidebar.custom.toggle",
-          "title": {
-            "en": "Toggle Custom Sidebar",
-            "ar": "تبديل الشريط الجانبي المخصص",
-            "bs": "Uključi/isključi prilagođenu bočnu traku",
-            "da": "Slå tilpasset sidepanel til/fra",
-            "de": "Eigene Seitenleiste ein-/ausblenden",
-            "es": "Mostrar u ocultar barra lateral personalizada",
-            "fr": "Afficher ou masquer la barre latérale personnalisée",
-            "it": "Mostra/nascondi barra laterale personalizzata",
-            "ja": "カスタムサイドバーを切り替え",
-            "km": "បិទ/បើករបារចំហៀងផ្ទាល់ខ្លួន",
-            "ko": "사용자 지정 사이드바 전환",
-            "no": "Slå egendefinert sidepanel av/på",
-            "pl": "Przełącz własny pasek boczny",
-            "pt-BR": "Alternar barra lateral personalizada",
-            "ru": "Показать или скрыть свою боковую панель",
-            "th": "สลับแถบด้านข้างแบบกำหนดเอง",
-            "tr": "Özel kenar çubuğunu aç/kapat",
-            "uk": "Показати або сховати власну бічну панель",
-            "vi": "Bật/tắt thanh bên tùy chỉnh",
-            "zh-CN": "切换自定义边栏",
-            "zh-TW": "切換自訂側邊欄"
-          },
-          "shortcut": {
-            "key": "b",
-            "modifiers": [
-              "ctrl",
-              "opt",
-              "cmd"
-            ]
-          },
-          "chord": null,
-          "aliases": []
-        },
-        {
           "id": "sidebar.priorityView.toggle",
           "title": {
             "en": "Toggle Priority View",
@@ -8076,27 +8017,27 @@
         {
           "id": "agent.triage.answer",
           "title": {
-            "en": "Allow and Go to Next Waiting Agent",
-            "ar": "السماح والانتقال إلى الوكيل المنتظر التالي",
-            "bs": "Dozvoli i idi na sljedećeg agenta koji čeka",
-            "da": "Tillad og gå til næste ventende agent",
-            "de": "Erlauben und zum nächsten wartenden Agenten",
-            "es": "Permitir e ir al siguiente agente en espera",
-            "fr": "Autoriser et aller à l’agent en attente suivant",
-            "it": "Consenti e vai al prossimo agente in attesa",
-            "ja": "許可して次の待機中エージェントへ移動",
-            "km": "អនុញ្ញាត ហើយទៅកាន់ភ្នាក់ងាររង់ចាំបន្ទាប់",
-            "ko": "허용하고 다음 대기 중인 에이전트로 이동",
-            "no": "Tillat og gå til neste ventende agent",
-            "pl": "Zezwól i przejdź do następnego czekającego agenta",
-            "pt-BR": "Permitir e ir para o próximo agente em espera",
-            "ru": "Разрешить и перейти к следующему ждущему агенту",
-            "th": "อนุญาตแล้วไปยังเอเจนต์ที่รออยู่ถัดไป",
-            "tr": "İzin ver ve bekleyen sonraki ajana git",
-            "uk": "Дозволити й перейти до наступного агента, що чекає",
-            "vi": "Cho phép và đi tới tác tử đang chờ tiếp theo",
-            "zh-CN": "允许并前往下一个等待中的代理",
-            "zh-TW": "允許並前往下一個等待中的代理"
+            "en": "Allow and Go to Next Agent",
+            "ar": "السماح والانتقال إلى الوكيل التالي",
+            "bs": "Dozvoli i idi na sljedećeg agenta",
+            "da": "Tillad og gå til næste agent",
+            "de": "Erlauben und zum nächsten Agenten",
+            "es": "Permitir e ir al siguiente agente",
+            "fr": "Autoriser et aller à l’agent suivant",
+            "it": "Consenti e vai al prossimo agente",
+            "ja": "許可して次のエージェントへ移動",
+            "km": "អនុញ្ញាត ហើយទៅកាន់ភ្នាក់ងារបន្ទាប់",
+            "ko": "허용하고 다음 에이전트로 이동",
+            "no": "Tillat og gå til neste agent",
+            "pl": "Zezwól i przejdź do następnego agenta",
+            "pt-BR": "Permitir e ir para o próximo agente",
+            "ru": "Разрешить и перейти к следующему агенту",
+            "th": "อนุญาตแล้วไปยังเอเจนต์ถัดไป",
+            "tr": "İzin ver ve sonraki ajana git",
+            "uk": "Дозволити й перейти до наступного агента",
+            "vi": "Cho phép và đi tới tác tử tiếp theo",
+            "zh-CN": "允许并前往下一个代理",
+            "zh-TW": "允許並前往下一個代理"
           },
           "shortcut": {
             "key": "y",
@@ -9346,6 +9287,78 @@
           "shortcut": {
             "key": "y",
             "modifiers": [
+              "shift",
+              "cmd"
+            ]
+          },
+          "chord": null,
+          "aliases": []
+        },
+        {
+          "id": "cloudMove",
+          "title": {
+            "en": "Move to Cloud",
+            "ar": "النقل إلى Cloud",
+            "bs": "Premjesti u Cloud",
+            "da": "Flyt til Cloud",
+            "de": "In die Cloud verschieben",
+            "es": "Mover a Cloud",
+            "fr": "Déplacer vers le Cloud",
+            "it": "Sposta su Cloud",
+            "ja": "Cloud に移動",
+            "km": "ផ្លាស់ទីទៅ Cloud",
+            "ko": "Cloud로 이동",
+            "no": "Flytt til Cloud",
+            "pl": "Przenieś do Cloud",
+            "pt-BR": "Mover para o Cloud",
+            "ru": "Перенести в Cloud",
+            "th": "ย้ายไปยัง Cloud",
+            "tr": "Cloud'a taşı",
+            "uk": "Перенести в Cloud",
+            "vi": "Chuyển lên Cloud",
+            "zh-CN": "移至 Cloud",
+            "zh-TW": "移至 Cloud"
+          },
+          "shortcut": {
+            "key": "y",
+            "modifiers": [
+              "opt",
+              "shift",
+              "cmd"
+            ]
+          },
+          "chord": null,
+          "aliases": []
+        },
+        {
+          "id": "cloudBringBack",
+          "title": {
+            "en": "Bring Back Local",
+            "ar": "إعادة إلى الجهاز المحلي",
+            "bs": "Vrati lokalno",
+            "da": "Hent tilbage lokalt",
+            "de": "Lokal zurückholen",
+            "es": "Traer de vuelta a local",
+            "fr": "Rapatrier en local",
+            "it": "Riporta in locale",
+            "ja": "ローカルに戻す",
+            "km": "នាំត្រឡប់មកមូលដ្ឋាន",
+            "ko": "로컬로 다시 가져오기",
+            "no": "Hent tilbake lokalt",
+            "pl": "Przywróć lokalnie",
+            "pt-BR": "Trazer de volta para o local",
+            "ru": "Вернуть локально",
+            "th": "นำกลับมาที่เครื่อง",
+            "tr": "Yerele geri getir",
+            "uk": "Повернути локально",
+            "vi": "Đưa về máy cục bộ",
+            "zh-CN": "带回本地",
+            "zh-TW": "帶回本機"
+          },
+          "shortcut": {
+            "key": "y",
+            "modifiers": [
+              "ctrl",
               "shift",
               "cmd"
             ]

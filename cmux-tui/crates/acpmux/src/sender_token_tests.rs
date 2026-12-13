@@ -138,7 +138,7 @@ fn a_daemon_that_does_not_take_the_token_is_never_sent_it() {
 
 /// A send presents what its caller named, else its daemon home's own token, so no sender has to
 /// remember to (Leo, 2026-11-20: "sometimes you guys litearlly dont announce your permissions
-/// apparently which fucks it up").
+/// apparently which messes it up").
 #[cfg(unix)]
 #[test]
 fn a_send_that_names_no_token_presents_its_homes_own() {

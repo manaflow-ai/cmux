@@ -26,8 +26,10 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,48 +38,64 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job_input_fingerprint  # noqa: E402
 
 # The architectures the PR compiles the Nightly's way, and the swift-fleet job's matrix (the keys step
-# prints them). arm64 only: feat-cmux-next ships no Intel app (Leo, 2026-11-25: "i thought we were
-# already skipping intel"; .github/workflows/app-ffi-release.yml), so the pinned CCmuxAppFFI release is
-# arm64 alone and an x86_64 compile can only fail its link ("found architecture 'arm64', required
-# architecture 'x86_64'", run 46060630916 job 140714069102, PR 56795). An arch here must be one the
-# default FFI release builds (tests/test_nightly_pr_build.py reads app-ffi-release.yml).
+# prints them). arm64 only: a pull request needs no Intel check (Leo, 2026-12-04: "the typical stuff
+# doesnt need to have intel macs as a check"), though the pinned CCmuxAppFFI release is universal
+# (.github/workflows/app-ffi-release.yml UNIVERSAL), so an x86_64 compile links when one is asked for.
+# Before that release it was arm64 alone and an x86_64 compile failed its link ("found architecture
+# 'arm64', required architecture 'x86_64'", run 46060630916 job 140714069102, PR 56795). An arch here
+# must be one the FFI release builds (tests/test_nightly_pr_build.py reads app-ffi-release.yml).
 ARCHS = ("arm64",)
 WORKFLOW = ".github/workflows/nightly-pr-build.yml"
 
+
+def helper_profile(script: Path) -> dict[str, str]:
+    profile = re.search(r"^(?:size|release)_profile=\(([^)\n]+)\)$", script.read_text(), re.M)
+    if not profile:
+        raise ValueError(f"{script}: missing literal Cargo release profile")
+    settings = profile[1].split()
+    if any(not re.fullmatch(r"CARGO_PROFILE_RELEASE_[A-Z_]+=[a-z0-9]+", setting) for setting in settings):
+        raise ValueError(f"{script}: expected literal CARGO_PROFILE_RELEASE_* assignments")
+    return dict(setting.split("=", 1) for setting in settings)
+
+
 # Each Rust helper the Nightly bundles (scripts/ci/nightly-steps/app-build-mobile-host.sh and
 # chief-build.sh), as its build script builds it: the working directory, the cargo arguments past
-# `build --locked --release --target T`, and the release profile it sets. tests/test_nightly_pr_build.py
-# reads the build scripts and fails when one of these no longer matches them.
-HELPERS = (
+# `build --locked --release --target T`, and whether it sets a release profile.
+HELPER_RECIPES = (
     {
         "name": "cmux-rd (Screen Sharing helper)",
         "script": "scripts/cmux-next/build-screen-sharing-helper.sh",
         "dir": "cmux-tui/crates/cmux-rd-host",
         "args": ["--no-default-features", "--features", "link computer-use", "--bin", "cmux-rd"],
-        "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
-                    "CARGO_PROFILE_RELEASE_DEBUG": "0"},
+        "uses_profile": True,
     },
     {
         "name": "cmux-mobile-host",
         "script": "scripts/cmux-next/build-mobile-host.sh",
         "dir": "cmux-next-ios/rust",
         "args": ["--package", "cmux-mobile-host", "--bin", "cmux-mobile-host"],
-        "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
-                    "CARGO_PROFILE_RELEASE_PANIC": "abort"},
+        "uses_profile": True,
     },
     {
         "name": "optchat-chief",
         "script": "scripts/cmux-next/build-optchat-chief.sh",
         "dir": "Native/OptChat/optchat-chief",
         "args": ["--bin", "optchat-chief"],
-        "profile": {},
+        "uses_profile": False,
     },
 )
 
-# What the helpers compile from: their trees, the cmux-tui crates they use by path, the toolchain pins
-# and this check itself. The key is these paths' object ids at the commit.
+HELPERS = tuple({**helper, "profile": helper_profile(ROOT / helper["script"]) if helper["uses_profile"] else {}}
+                for helper in HELPER_RECIPES)
+
+# What the helpers compile from: their trees, the cmux-tui crates they use by path, the files outside those
+# trees the crates compile in (include_str!, build.rs reads; cmux tests/test_nightly_pr_build.py lists them
+# against the helpers job's sparse checkout), the toolchain pins and this check itself. The key is these
+# paths' object ids at the commit.
 HELPER_INPUTS = (
     "cmux-tui", "cmux-next-ios/rust", "Native/OptChat", "Native/DiffSidecar", ".cargo",
+    "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "Resources/sidebar-looks", "Resources/theme-files",
+    "schemas/chief-profile", "schemas/settings", "schemas/theme", "schemas/transcript-look",
     ".github/actions/setup-cmux-tui-rust", ".github/actions/runner-cargo-home", "scripts/ci/toolchain-r2.sh",
     *(helper["script"] for helper in HELPERS), "scripts/ci/nightly_pr_build.py", WORKFLOW,
 )
@@ -92,6 +110,7 @@ SWIFT_INPUTS = (
     "scripts/cmux-next/check-release-compile.sh", "scripts/cmux-next/lib/*", "scripts/ci/xcode-pins.txt",
     "scripts/select-ci-xcode.sh", "scripts/ci/nightly_pr_build.py", "scripts/ci/job_input_fingerprint.py",
     "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
+    "scripts/ci/lib/compile-output-cache.sh", "scripts/ci/lib/compile-output-execution.py", "scripts/ci/timeout.sh",
     "scripts/ci/cmux_next_route.py", WORKFLOW,
 )
 
@@ -127,7 +146,7 @@ def helper_key(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> st
     ids = job_input_fingerprint.object_ids(str(root), rev, source_inputs)
     ids.update(job_input_fingerprint.object_ids(str(root), recipe,
                                                 ["scripts/ci/nightly_pr_build.py", WORKFLOW]))
-    raw = json.dumps({"job": "nightly-pr-build-helpers", "inputs": ids, "helpers": HELPERS}, sort_keys=True)
+    raw = json.dumps({"job": "nightly-pr-build-helpers", "inputs": ids}, sort_keys=True)
     return "nightly-pr-build-helpers-" + hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -142,21 +161,58 @@ def keys(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> dict[str
     return out
 
 
+def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]:
+    """Run one helper check and return its name, exit status, and elapsed seconds.
+
+    The helpers use separate workspaces and target directories, but Cargo still shares package-cache and
+    repository metadata across them. Running one at a time avoids concurrent metadata access.
+    """
+    name = str(helper["name"])
+    command = ["cargo", "check", "--locked", "--release", *helper["args"]]  # type: ignore[index]
+    started = time.monotonic()
+    print(f"==> {name}: {' '.join(command)} (in {helper['dir']})", flush=True)
+    profile = helper_profile(root / str(helper["script"])) if helper["uses_profile"] else {}
+    env = {**os.environ, **profile}
+    status = 127
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=root / str(helper["dir"]),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+         start_new_session=True)
+        assert process.stdout is not None
+        for line in process.stdout:
+            print(f"[{name}] {line}", end="", flush=True)
+        status = process.wait()
+    except OSError as error:
+        print(f"[{name}] failed to start cargo: {error}", flush=True)
+    elapsed = time.monotonic() - started
+    print(f"<== {name}: cargo exited {status} after {elapsed:.1f}s", flush=True)
+    return name, status, elapsed
+
+
 def run_helpers(root: Path = ROOT) -> int:
     failed = []
-    for helper in HELPERS:
-        command = ["cargo", "check", "--locked", "--release", *helper["args"]]
-        print(f"::group::{helper['name']}: {' '.join(command)} (in {helper['dir']})", flush=True)
-        env = {**os.environ, **helper["profile"]}
-        status = subprocess.run(command, cwd=root / helper["dir"], env=env).returncode
-        print("::endgroup::", flush=True)
+    started = time.monotonic()
+    # Keep all checks running even when one fails so a single CI run reports every broken Nightly
+    # helper and its measured duration. Cargo's package cache and repository metadata are shared
+    # across the workspaces, so concurrent checks can fail before compilation starts.
+    for helper in HELPER_RECIPES:
+        name, status, _elapsed = _run_helper(helper, root)
         if status != 0:
-            failed.append(helper["name"])
-            print(f"::error title=nightly helper build::{helper['name']} does not build the way the Nightly "
+            failed.append(name)
+            print(f"::error title=nightly helper build::{name} does not build the way the Nightly "
                   f"builds it ({helper['script']}): cargo exited {status}", flush=True)
+    elapsed = time.monotonic() - started
     if failed:
+        print(f"Nightly helper checks failed after {elapsed:.1f}s: {', '.join(sorted(failed))}", flush=True)
         return 1
-    print(f"OK: {len(HELPERS)} Nightly Rust helpers build in release with the Nightly's features.")
+    print(f"OK: {len(HELPERS)} Nightly Rust helpers build in release with the Nightly's features "
+          f"in {elapsed:.1f}s (serial helper checks).", flush=True)
     return 0
 
 

@@ -32,7 +32,7 @@ pub async fn run(verb: &str, args: Vec<String>, json_out: bool) -> Result<()> {
         if status.success() {
             return Ok(());
         }
-        use crate::cli::errors::{AppError, Code};
+        use crate::errors::{AppError, Code};
         Err(AppError::new(Code::Runtime, "app_open_failed", status.to_string())
             .with_exit(status.code().unwrap_or(1))
             .into())

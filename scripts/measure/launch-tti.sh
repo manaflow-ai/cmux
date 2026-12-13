@@ -75,7 +75,7 @@ for arg in "$@"; do
 done
 if [[ -n "$repeat" ]]; then
   [[ -n "$plan" ]] || { echo "repeat=N needs plan=" >&2; exit 2; }
-  plan="$(sed "s/\([^,]*\)/\1*$repeat/g" <<<"$plan")"  # each item N times: the check's KIND:FRONT*N
+  plan="$(sed "s/\([^,]*\)/\1*$repeat/g" < <(printf '%s\n' "$plan"))"  # each item N times: the check's KIND:FRONT*N
 fi
 [[ -n "$plan" ]] && extra+=(--plan "$plan")
 if [[ -n "$build_sha" ]]; then
@@ -166,7 +166,7 @@ elif [[ "$measure_phase" != build ]]; then
     curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-tti/1 -H "Cache-Control: no-cache" -o "$out/feed.xml" "$feed" || { echo "TTI feed download failed"; exit 3; }
     picked="$(python3 scripts/ci/nightly_next_launch_smoke.py pick --feed "$out/feed.xml")" || { echo "TTI no nightly build on the feed"; exit 3; }
     echo "$picked" | sed 's/^/TTI pick /'
-    dmg="$(sed -n 's/^url=//p' <<<"$picked")"
+    dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
   fi
   echo "TTI dmg $dmg"
   curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-tti/1 -o "$out/in.dmg" "$dmg" || { echo "TTI download failed"; exit 3; }

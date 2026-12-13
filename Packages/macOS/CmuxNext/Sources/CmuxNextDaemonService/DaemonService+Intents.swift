@@ -59,8 +59,7 @@ extension DaemonService {
         } catch {
             Self.checkStandInRollback(intent, error: error, label: label)
             store.rejectIntent(transaction, failure: error)
-            logger.error("\(label, privacy: .public) rejected: \(String(describing: error), privacy: .public)")
-            await closeTicket(ticket, label: label, error: error)
+            await LayoutSizeWrite.finishRejected(label, error: error, ticket: ticket, connection: connection, on: self)
             return .failure(error)
         } }
     }

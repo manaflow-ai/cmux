@@ -5,6 +5,41 @@
 //! overflowing a default Tokio worker. `request_stack` exercises that path on a 2 MiB stack.
 
 use super::*;
+use crate::peer::Peer;
+use crate::server::{peer_forward, remote_guard::session_new_peer, trust_gate};
+
+/// Wait for an imminent reconnect and pin a gated start to the link that negotiated Trust.
+pub(super) async fn prepare_peer_link(
+    peer: &Peer,
+    conn: &Conn,
+    params: &Value,
+) -> Result<Option<u64>, RpcError> {
+    // A start asks the link to retry within a second (`peer_wanted.rs`). A peer past
+    // its reconnect window, or whose login was refused, skips this wait.
+    if !peer.ready() && peer.reconnects_soon() {
+        tokio::select! {
+            _ = peer_forward::await_link(peer, peer_forward::PROMPT_LINK_WAIT) => {}
+            () = conn.closed() => {
+                return Err(RpcError::internal("the client closed the connection"));
+            }
+        }
+    }
+    if !trust_gate::gated(conn.origin, params) {
+        return Ok(None);
+    }
+    let link = peer.link_epoch();
+    if !peer.ready() {
+        return Err(peer.unreachable_error());
+    }
+    let supports_trust = peer.supports_trust_gate();
+    if !peer.ready() || peer.link_epoch() != link {
+        return Err(peer.unreachable_error());
+    }
+    if !supports_trust {
+        return Err(trust_gate::peer_unsupported(&peer.name));
+    }
+    Ok(Some(link))
+}
 
 pub(super) async fn create(
     hub: &Arc<Hub>,
@@ -12,10 +47,7 @@ pub(super) async fn create(
     params: Value,
     fixed_id: Option<String>,
 ) -> Result<Value, RpcError> {
-    // A peer name in _meta.acpmux.peer creates the session on that daemon.
-    if let Some(peer_name) = mux_meta(&params).and_then(|m| m.get("peer")).and_then(Value::as_str)
-        && !peer_name.is_empty()
-    {
+    if let Some(peer_name) = session_new_peer(&params) {
         return new_on_peer(hub, conn, &params, peer_name).await;
     }
     // A self-update swap holds while this start runs (`daemon/exe_swap.rs`, bounded).
@@ -23,6 +55,10 @@ pub(super) async fn create(
     let _start = crate::daemon::exe_swap::start_in_flight();
     let mut cwd = str_param(&params, "cwd").map(PathBuf::from);
     let meta = mux_meta(&params);
+    // The owner's phone with Full access on starts a chat as the Mac app does: this machine's
+    // own, not a remote chain (T45, `remote_guard/owner_phone_app.rs`).
+    let app = conn.owner_phone_as_app(hub);
+    let web = conn.origin.web_class() && !app;
     // The local app starts a preset by its id only: anything that
     // would shape the harness command from the request is refused.
     // LocalApp cwd: any existing directory of this user until the native transport limits it to workspace roots.
@@ -61,7 +97,12 @@ pub(super) async fn create(
             "_meta": {"acpmux": summary},
         }));
     }
-    let adopt = crate::adopt::AdoptRequest::from_meta(meta).map_err(RpcError::invalid_params)?;
+    let mut adopt =
+        crate::adopt::AdoptRequest::from_meta(meta).map_err(RpcError::invalid_params)?;
+    // A remote connection ends no process on this machine (`hub/terminal_owner.rs`).
+    if web && let Some(adopt) = adopt.as_mut() {
+        adopt.ends_terminal = None;
+    }
     let adopting = adopt.is_some();
     let pick = |key: &str| {
         meta.and_then(|m| m.get(key))
@@ -134,6 +175,9 @@ pub(super) async fn create(
     // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
     let restricted = crate::hub::restricted::requested(meta)?;
     let policy = if restricted { crate::hub::restricted::start_policy(policy)? } else { policy };
+    // Opened in the app as one of the person's chats (`hub/host_level.rs`): `cmux agents chat
+    // new`. Only from this machine or the owner's phone: a Web or peer connection's is ignored.
+    let opened_for_person = opened_for_person(meta)? && !web;
     // Its parent is the session this connection proved it runs in (`hub/lineage.rs`):
     // an agent's `acpmux new`. An adopted chat or an ephemeral run is nobody's child.
     let parent_ask = crate::hub::lineage::parent_ask(meta)?;
@@ -160,12 +204,18 @@ pub(super) async fn create(
     // The session this one takes over from: its harness is kept (`requests/successor.rs`).
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
     let copy = succ.as_ref().and_then(|s| s.copy.clone()).unwrap_or_default();
-    // A fleet hold lets only its allowlist start, unless the person asks (`hub/session_hold.rs`).
-    if !adopting
-        && let Some(refusal) =
-            hub.fleet_hold_refuses_new(pick("name").as_deref(), person_asks(conn))
-    {
-        return Err(refusal);
+    // A fleet hold lets only its allowlist start, by name or by harness family (`harness:codex`),
+    // unless the person asks (`hub/session_hold.rs`), here or on their phone.
+    if !adopting {
+        let harness = succ.as_ref().and_then(|s| s.copy.as_ref()).and_then(|c| c.harness.clone());
+        let family = hub.admission_family(harness.or_else(|| pick("harness")).as_deref()).await;
+        if let Some(refusal) = hub.fleet_hold_refuses_new(
+            pick("name").as_deref(),
+            Some(&family),
+            person_asks(conn) || app,
+        ) {
+            return Err(refusal);
+        }
     }
     // No room here and a peer has some: it starts there (`hub/admission_redirect.rs`).
     // A fixed id, an adopt or a successor is this daemon's own; a start that fails
@@ -224,7 +274,8 @@ pub(super) async fn create(
     // The owner's own daemon starts this machine's own chat, not a remote chain
     // (`remote_guard::owner_control`, cmux#50026): no remote start rule, no asking-mode
     // settle, the mode it asks as this machine's own start. A VM-boundary start stays one.
-    let remote_start = conn.origin.web_class()
+    // So does the owner's phone (`app`), the person's own start (`start_in_mode`).
+    let remote_start = web
         && (!super::super::remote_guard::owner_control(conn.origin, conn.auth, &params)
             || crate::hub::vm_boundary::asked(
                 conn.auth,
@@ -241,6 +292,14 @@ pub(super) async fn create(
         model: copy.model.or_else(|| pick("model")),
         effort: copy.effort.or_else(|| pick("effort")),
         adopt,
+        // The caller hears that the adopted chat reads (`_acpmux/adopt_shown`) when its past is
+        // logged, not only in the reply once its harness runs.
+        adopt_shown: adopting.then(|| {
+            let conn = conn.clone();
+            crate::hub::AdoptShown::new(move |shown| {
+                conn.send(&Message::notification(crate::hub::AdoptShown::METHOD, shown));
+            })
+        }),
         workspace_id,
         env,
         // LocalApp = same-user secret, equal to the unix socket for STARTING presets; writes stay unix-socket only.
@@ -261,6 +320,7 @@ pub(super) async fn create(
         additional_directories,
         stop_condition,
         restricted,
+        opened_for_person,
         person: person_asks(conn),
         wait_start: asks_to_wait_on_its_harness(conn, &params),
         // Purged by its creator after its work (Chief compactor nodes): its prompt
@@ -271,6 +331,11 @@ pub(super) async fn create(
         require_asking: crate::hub::require_asking::asked(meta),
         credential,
         create_key,
+        start_mode_ask: if remote_start || adopting {
+            None
+        } else {
+            hub.start_mode_ask(conn.is_person(), conn.caller(), &params).await
+        },
         placed_by: pick("placedBy").filter(|p| p == crate::autocloud_enroll::PLACED_BY_AUTOCLOUD),
         priority: crate::subrouter_priority::asked_tag(meta), // fleet-only-ok: Cloud
     };
@@ -305,7 +370,8 @@ pub(super) async fn create(
         heap(|| super::super::remote_guard::settle_web_session_mode(hub, &s, peer, cloud_mobile))
             .await?;
     } else {
-        heap(|| hub.start_in_mode(conn.is_person(), conn.caller(), &params, &s, adopting)).await?;
+        heap(|| hub.start_in_mode(conn.is_person() || app, conn.caller(), &params, &s, adopting))
+            .await?;
     }
     attach(hub, conn, &s.id);
     if !adopting && let Some(parent) = &lane_parent {
@@ -338,3 +404,18 @@ pub(super) async fn create(
         "_meta": {"acpmux": summary},
     }))
 }
+
+/// `_meta.acpmux.openedForPerson`: absent, null or false is no; anything but a boolean is refused.
+pub(crate) fn opened_for_person(meta: Option<&Value>) -> Result<bool, RpcError> {
+    match meta.and_then(|m| m.get(OPENED_FOR_PERSON)) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => {
+            Err(RpcError::invalid_params(format!("{OPENED_FOR_PERSON}: must be true or false"))
+                .with_data(json!({"reason": "opened_for_person.invalid"})))
+        }
+    }
+}
+
+/// The `_meta.acpmux` field of a chat opened in the app for the person, asked and answered.
+pub(crate) const OPENED_FOR_PERSON: &str = "openedForPerson";

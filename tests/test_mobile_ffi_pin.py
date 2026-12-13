@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,14 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN_TOOL = ROOT / "scripts/cmux-next/mobile_ffi_pin.py"
@@ -48,6 +57,8 @@ _GIT = shutil.which("git", path="/usr/local/bin:/usr/bin:/bin") or "git"
 _BIN = tempfile.mkdtemp(prefix="mobile-ffi-pin-bin-")
 os.symlink(_GIT, os.path.join(_BIN, "git"))
 CLEAN_ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+# without_auto_maintenance: the test points GIT_CONFIG_GLOBAL at os.devnull itself.
+git_fixture_env.without_auto_maintenance(CLEAN_ENV)
 CLEAN_ENV["PATH"] = _BIN + os.pathsep + CLEAN_ENV.get("PATH", "")
 
 
@@ -105,6 +116,26 @@ class Workflow(unittest.TestCase):
                 f"{item} is an input of the published library but not in cmux-mobile-ffi.yml's push paths",
             )
 
+    def test_no_gh_pr_edit_in_ci(self):
+        # `gh pr edit` reads repository.pullRequest.projectCards, which GitHub refuses ("Projects (classic) is
+        # being deprecated"): the mobile FFI repin went red on it after the app FFI repin had already moved to
+        # REST (run 46992028951). Every script and workflow edits pull requests through `gh api` instead.
+        offenders = []
+        for top in ("scripts", ".github"):
+            for path in sorted((ROOT / top).rglob("*")):
+                if not path.is_file() or path.suffix not in {".sh", ".py", ".yml", ".yaml", ".bash", ""}:
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                for number, line in enumerate(text.splitlines(), 1):
+                    code = line.split("#", 1)[0]
+                    # `gh issue edit` reads the same refused fields (risk-tier.yml spent six job-token calls a run on it).
+                    if re.search(r"\bgh\s+(pr|issue)\s+edit\b", code):
+                        offenders.append(f"{path.relative_to(ROOT)}:{number}")
+        self.assertEqual(offenders, [], "edit pull requests and issues with `gh api` (REST), not `gh pr edit` / `gh issue edit`")
+
     def test_publish_and_repin_jobs(self):
         build = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         self.assertIn("check-mobile-ffi-pin.sh", json.dumps(build["rust"]["steps"]))
@@ -126,7 +157,8 @@ class Workflow(unittest.TestCase):
                 "CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY",
                 "CMUX_FFI_RELEASE_APP_ID", "CMUX_FFI_RELEASE_APP_KEY")},
         )
-        others = {name: job for name, job in build.items() if name != "release"}
+        # RFD 0284's ci-infra-overlay job alone passes the cmux-infra read token (tests/test_ci_infra_overlay_steps.py).
+        others = {name: job for name, job in build.items() if name not in ("release", "ci-infra-overlay")}
         self.assertNotIn("secrets.", json.dumps(others), "no other build job reads a secret")
         self.assertNotIn("CMUX_FFI_RELEASE_APP", json.dumps(others))
         release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
@@ -159,7 +191,7 @@ class Repin(unittest.TestCase):
         self.remote = self.tmp / "remote.git"
         self.work = self.tmp / "work"
         self.releases = self.tmp / "releases"
-        run(["git", "init", "--quiet", "--bare", "-b", "feat-cmux-next", str(self.remote)])
+        git_fixture_env.init_repo(self.remote, "--bare", "-b", "feat-cmux-next", env=CLEAN_ENV)
         run(["git", "init", "--quiet", "-b", "feat-cmux-next", str(self.work)])
         for rel in SCRIPTS:
             dest = self.work / rel
@@ -304,7 +336,7 @@ class PublishStepIsIdempotent(unittest.TestCase):
                 (bin_dir / name).chmod(0o755)
             state = tmp / "state"
             state.mkdir()
-            env = {
+            env = git_fixture_env.fixture_env({
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
                 "STATE": str(state),
                 "RUNNER_TEMP": str(tmp),
@@ -313,7 +345,7 @@ class PublishStepIsIdempotent(unittest.TestCase):
                 "CHECKSUM": checksum,
                 "HAND_PUBLISH": "by hand",
                 "GH_REPO": "o/r",
-            }
+            })
             result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(

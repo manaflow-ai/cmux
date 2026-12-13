@@ -55,7 +55,7 @@
 
   // Layout: floating surfaces: every pane a rounded card on the window with one even gap and no
   // borders, the title area in the content's one color.
-  "appearance.chromeStyle": "floating",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "none",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "tabs",

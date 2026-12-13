@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import Foundation
 
 /// What a transcript list (`ChatTranscriptList`) shows: an agent chat's turns, or one subagent's
@@ -23,6 +24,7 @@ struct ChatTranscriptSource {
     /// top; nil for a chat, whose history pages through the store (`pagesHistory`).
     var earlier: Earlier?
 
+    /// The older rows' paging: the transcript reads a page back as the reader nears its top.
     struct Earlier {
         /// Older items wait on disk and none is on its way back.
         var canLoad: () -> Bool
@@ -32,14 +34,17 @@ struct ChatTranscriptSource {
 
     /// An agent chat: the store's turns.
     static func chat(_ store: AgentChatStore) -> ChatTranscriptSource {
-        ChatTranscriptSource(turns: { [unowned store] in store.turns },
+        ChatTranscriptSource(turns: { [unowned store] in store.newerOnDisk > 0 ? Array(store.shownTurns) : store.turns },
                              runningTurn: { [unowned store] in store.isRunning ? store.turns.last?.id : nil },
                              pagesHistory: true, mode: .chat)
     }
 
     /// The subagent `id`'s transcript (`AgentSubagent.asTurn`); none once the store no longer
-    /// has it.
-    static func subagent(_ id: String, store: AgentChatStore) -> ChatTranscriptSource {
+    /// has it. Its footer says "Mac offline" only once the Mac has been out of reach for
+    /// `offlineQuiet`'s bound (the shared ``QuietStatusGate/threshold``), so a blip on a phone
+    /// network keeps the subagent's own line.
+    static func subagent(_ id: String, store: AgentChatStore,
+                         offlineQuiet: QuietStatusGate = QuietStatusGate()) -> ChatTranscriptSource {
         // An append makes the rows it changed, not the transcript's (SUB-6).
         let memo = SubagentRowsMemo()
         return ChatTranscriptSource(turns: { [unowned store] in
@@ -52,7 +57,11 @@ struct ChatTranscriptSource {
                              frame: { [unowned store] in
                                  guard let agent = store.subagent(id) else { return nil }
                                  let parent = agent.parent.flatMap { store.subagent($0)?.name } ?? store.summary.name
-                                 return (store.subagentItemsOnDisk(id) == 0 ? parent : nil, SubagentFooter(agent, offline: store.isOffline))
+                                 // The store reads its Mac's reach live; the gate holds the line for the bound.
+                                 let offline = store.isOffline
+                                 offlineQuiet.update(down: offline)
+                                 return (store.subagentItemsOnDisk(id) == 0 ? parent : nil,
+                                         SubagentFooter(agent, offline: offline, quietStatus: offlineQuiet))
                              },
                              turnRows: { [unowned store] turn in
                                  store.subagent(id).map { memo.rows(for: $0).rows } ?? turn.rows

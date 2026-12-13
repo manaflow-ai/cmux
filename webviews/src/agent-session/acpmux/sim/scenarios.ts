@@ -28,7 +28,7 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
   "fork-mid-stream": () => forkMidStream(),
   // Leo, 2026-11-22: "this is also a crazy situation for the folding and whatever the steer and you think and
   // messages and situations come in and subagents come in and out", "i am still seeing flickers and flashes of
-  // bullshit. sub-second in and out bullshit." A coordinator's busy turn: thoughts between quick commands,
+  // nonsense. sub-second in and out nonsense." A coordinator's busy turn: thoughts between quick commands,
   // steers that land mid-turn, subagents that start and finish, another agent's message, a turn that settles
   // and a prompt sent right after it.
   churn: () => {
@@ -74,7 +74,7 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     return b.turnEnd().build();
   },
 
-  // Leo, 2026-11-22: "the content within neeeds to be fucking settling fucking night instantly without
+  // Leo, 2026-11-22: "the content within neeeds to be settling night instantly without
   // extraneous movement". His coordinator's chat (coord-tool-burst): a `task-wait` runs on the live line,
   // an earlier task's end is noted under its run, then Claude Code moves the wait to the background; the
   // turn calls wrap_up, whose card draws at once, and the reply streams in over the card. Nothing above
@@ -467,7 +467,7 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
   },
 
   // ---- The map (sim/map.ts): one scenario per way a chat's display has gone wrong, or plausibly can. ----
-  // Leo, 2026-11-22: "there are probably more bullshit scenarios. we need to map them all out and note what
+  // Leo, 2026-11-22: "there are probably more nonsense scenarios. we need to map them all out and note what
   // expected behaviours are for all."
 
   "stopped-turn": () => {

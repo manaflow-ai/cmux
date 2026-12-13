@@ -43,8 +43,9 @@ cmux_dev_secrets_validate_file() {
     echo "error: credentials file must be a regular non-symlink file" >&2
     return 2
   }
-  owner="$(stat -f '%u' "$file" 2>/dev/null || true)"
-  permissions="$(stat -f '%Lp' "$file" 2>/dev/null || true)"
+  # GNU stat first (BSD stat has no -c); GNU's -f reads the file system, not the file.
+  owner="$(stat -c '%u' "$file" 2>/dev/null || stat -f '%u' "$file" 2>/dev/null || true)"
+  permissions="$(stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file" 2>/dev/null || true)"
   [[ "$owner" == "$(id -u)" ]] || {
     echo "error: credentials file must be owned by the current user" >&2
     return 2
