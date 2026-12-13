@@ -70,6 +70,53 @@ public final class KeptTerminals: @unchecked Sendable {
         }
     }
 
+    // MARK: What a session is made from, and what the list says of it
+
+    /// Where a terminal tab is, and whether that is the list's word or a guess from what was kept.
+    public struct Place: Equatable, Sendable {
+        public var surface: Int
+        public var terminalID: String?
+        /// From what the phone kept, before the list: the session has the Mac confirm it
+        /// (`DaemonTerminalSession.fromKept`).
+        public var kept: Bool
+    }
+
+    /// Where the tab `tabID` of a Mac is. With the Mac's list (`tree`), only what the list says:
+    /// a tab it does not name has no place, whatever was kept. Before the list came in this run
+    /// (`tree` nil), what the phone kept of that account's tab on that Mac, if anything.
+    public func place(tabID: String, account: String, macID: String, tree: DaemonTree?) -> Place? {
+        if let tree {
+            guard let surface = tree.surfaces[tabID] else { return nil }
+            return Place(surface: surface, terminalID: tree.terminals[tabID].map { $0.resourceID ?? $0.id }, kept: false)
+        }
+        guard let kept = entry(account: account, macID: macID, tabID: tabID),
+              let surface = DaemonTree.surface(tabID: tabID) else { return nil }
+        return Place(surface: surface, terminalID: kept.terminal, kept: true)
+    }
+
+    /// A session was made at `place`: a tab the list named is kept for the next launch.
+    public func opened(_ place: Place, tabID: String, account: String, macID: String, tree: DaemonTree?) {
+        guard !place.kept, let terminalID = place.terminalID else { return }
+        note(account: account, macID: macID, tabID: tabID, terminalID: terminalID, directory: tree?.directories[tabID])
+    }
+
+    /// The Mac's whole list came: each session made from what was kept (`fromKept`) hears what
+    /// the list says of its tab, and what is kept follows the list. A tab the list does not name
+    /// is forgotten and its session is told nothing: it stays unattached unless the Mac had
+    /// confirmed it, and goes with its page as any closed tab's does.
+    @MainActor
+    public func listed(_ tree: DaemonTree, account: String, macID: String, sessions: [(tabID: String, session: DaemonTerminalSession)]) {
+        for (tabID, session) in sessions where session.fromKept {
+            guard tree.surfaces[tabID] != nil, let listed = tree.terminals[tabID].map({ $0.resourceID ?? $0.id }) else {
+                forget(account: account, macID: macID, tabID: tabID)
+                if tree.surfaces[tabID] != nil { session.listed(terminalID: nil) }
+                continue
+            }
+            note(account: account, macID: macID, tabID: tabID, terminalID: listed, directory: tree.directories[tabID])
+            session.listed(terminalID: listed)
+        }
+    }
+
     private func loaded() -> [Entry] {
         if let entries { return entries }
         let all = read()

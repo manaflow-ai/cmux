@@ -1253,10 +1253,8 @@ extension LiveCoordinator {
         let info = ["name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": identity.link]
         let terminalID = place.terminalID
         let account = userID
-        if !place.kept, let terminalID {
-            // Kept for the next launch, which attaches it before the list.
-            keptTerminals.note(account: account, macID: owner.macID, tabID: tabID, terminalID: terminalID, directory: owner.tree?.directories[tabID])
-        }
+        // A tab opened from the list is kept for the next launch, which attaches it before the list.
+        keptTerminals.opened(place, tabID: tabID, account: account, macID: owner.macID, tree: owner.tree)
         // Each open reads the Mac's session now, not the one this tab was made on: a
         // session closed and made again (a team reload) serves the same tab.
         let macID = owner.macID
@@ -1295,34 +1293,17 @@ extension LiveCoordinator {
     /// The Mac's whole list came: every session made from what the phone kept (`KeptTerminals`)
     /// hears what the list says of its tab.
     func terminalsListed(_ tree: DaemonTree, session: MacSession) {
-        for terminal in session.terminals {
-            guard let made = terminal.session, made.fromKept, let tabID = terminal.tabID else { continue }
-            guard tree.surfaces[tabID] != nil else {
-                // The Mac lists no such tab: nothing is attached for it, now or at the next launch.
-                // (A session the Mac had confirmed goes with its page, as any closed tab's does.)
-                keptTerminals.forget(account: userID, macID: session.macID, tabID: tabID)
-                continue
-            }
-            let listed = tree.terminals[tabID].map { $0.resourceID ?? $0.id }
-            if let listed {
-                keptTerminals.note(account: userID, macID: session.macID, tabID: tabID, terminalID: listed, directory: tree.directories[tabID])
-            } else {
-                keptTerminals.forget(account: userID, macID: session.macID, tabID: tabID)
-            }
-            made.listed(terminalID: listed)
-        }
+        keptTerminals.listed(tree, account: userID, macID: session.macID,
+                             sessions: session.terminals.compactMap { made -> (tabID: String, session: DaemonTerminalSession)? in
+                                 guard let terminal = made.session, let tabID = made.tabID else { return nil }
+                                 return (tabID, terminal)
+                             })
     }
 
-    /// Where a terminal tab of `owner` is: from the Mac's list, or, before the list came in this
-    /// run, from what the phone kept of the tab (a guess the session has the Mac confirm).
-    private func terminalPlace(tabID: String, owner: MacSession) -> (surface: Int, terminalID: String?, kept: Bool)? {
-        if let tree = owner.tree {
-            guard let surface = tree.surfaces[tabID] else { return nil }
-            return (surface, tree.terminals[tabID].map { $0.resourceID ?? $0.id }, false)
-        }
-        guard let kept = keptTerminals.entry(account: userID, macID: owner.macID, tabID: tabID),
-              let surface = DaemonTree.surface(tabID: tabID) else { return nil }
-        return (surface, kept.terminal, true)
+    /// Where a terminal tab of `owner` is (`KeptTerminals.place`): from the Mac's list, or, before
+    /// the list came in this run, from what the phone kept of the tab.
+    private func terminalPlace(tabID: String, owner: MacSession) -> KeptTerminals.Place? {
+        keptTerminals.place(tabID: tabID, account: userID, macID: owner.macID, tree: owner.tree)
     }
 
     /// Whether the phone holds (or is opening) a link to the Mac.

@@ -282,6 +282,154 @@ private struct NoLinkYetDialer: MacLinkDialer {
 
 #endif
 
+/// The whole path a relaunch takes, without the coordinator (which is iOS only and only calls
+/// these): where the tab's session is made from, the attach on the link while the list is still
+/// being read, and what the list does when it comes. Runs in the kit's macOS swift test.
+@MainActor @Suite(.timeLimit(.minutes(3))) struct KeptTerminalBeforeTheListTests {
+    func tree(surface: Int, terminal: String?, cwd: String = "/tmp/w") throws -> DaemonTree {
+        var tab: [String: Any] = ["surface": surface, "kind": "pty", "title": "zsh", "cwd": cwd]
+        if let terminal {
+            tab["terminal_id"] = "host-\(terminal)"
+            tab["terminal_resource_id"] = terminal
+        }
+        let reply = try JSONSerialization.data(withJSONObject: ["ok": true, "data": ["workspaces": [
+            ["id": 1, "key": "ws1", "name": "w", "screens": [["active": true, "active_pane": 1, "panes": [["id": 1, "active_tab": 0, "tabs": [tab]]]]]],
+        ]]])
+        return try DaemonTree(reply: reply, macID: "m1")
+    }
+
+    func kept(_ entries: [(tab: String, terminal: String, account: String, mac: String)]) -> KeptTerminals {
+        .inMemory(entries.map { KeptTerminals.Entry(account: $0.account, mac: $0.mac, tab: $0.tab, terminal: $0.terminal, directory: "/tmp/kept") })
+    }
+
+    /// The session the coordinator makes at `place` (`LiveCoordinator.terminalSession`).
+    func session(at place: KeptTerminals.Place, _ daemon: FakeTerminalDaemon, _ channels: ChannelLog,
+                 store: KeptTerminals, tab: String) -> DaemonTerminalSession {
+        let link = MockMacLink { service, line in daemon.respond(service, line) }
+        let session = DaemonTerminalSession.patient(surface: place.surface, terminalID: place.terminalID, open: {
+            DaemonClient(channel: try await channels.open(on: link))
+        }, fromKept: place.kept)
+        session.reattachBackoff = [0.02, 0.02, 0.02]
+        if place.kept { session.onKeptStale = { store.forget(account: "a", macID: "m1", tabID: tab) } }
+        return session
+    }
+
+    func typed(_ daemon: FakeTerminalDaemon) -> Data {
+        daemon.recorded.filter { $0["cmd"] as? String == "send" }
+            .compactMap { ($0["bytes"] as? String).flatMap { Data(base64Encoded: $0) } }
+            .reduce(into: Data()) { $0.append($1) }
+    }
+
+    @Test func beforeTheListOnlyAKeptTabOfThisAccountAndMacHasAPlace() throws {
+        let store = kept([("s7", "term_a", "a", "m1"), ("s9", "term_x", "b", "m1"), ("s11", "term_y", "a", "m2"), ("new-1", "term_z", "a", "m1")])
+        #expect(store.place(tabID: "s7", account: "a", macID: "m1", tree: nil) == KeptTerminals.Place(surface: 7, terminalID: "term_a", kept: true))
+        #expect(store.place(tabID: "s8", account: "a", macID: "m1", tree: nil) == nil, "nothing kept: the list, as before")
+        #expect(store.place(tabID: "s9", account: "a", macID: "m1", tree: nil) == nil, "another account's")
+        #expect(store.place(tabID: "s11", account: "a", macID: "m1", tree: nil) == nil, "another Mac's")
+        #expect(store.place(tabID: "new-1", account: "a", macID: "m1", tree: nil) == nil, "a tab id that names no surface")
+    }
+
+    @Test func withTheListOnlyTheListCounts() throws {
+        let store = kept([("s7", "term_a", "a", "m1"), ("s8", "term_gone", "a", "m1")])
+        let listed = try tree(surface: 7, terminal: "term_b")
+        #expect(store.place(tabID: "s7", account: "a", macID: "m1", tree: listed) == KeptTerminals.Place(surface: 7, terminalID: "term_b", kept: false))
+        #expect(store.place(tabID: "s8", account: "a", macID: "m1", tree: listed) == nil, "kept, but the Mac lists no such tab")
+        // A session made from the list is kept for the next launch; one made from a guess is not written back.
+        let fresh = KeptTerminals.inMemory()
+        fresh.opened(KeptTerminals.Place(surface: 7, terminalID: "term_b", kept: false), tabID: "s7", account: "a", macID: "m1", tree: listed)
+        #expect(fresh.entry(account: "a", macID: "m1", tabID: "s7")
+            == KeptTerminals.Entry(account: "a", mac: "m1", tab: "s7", terminal: "term_b", directory: "/tmp/w"))
+        fresh.opened(KeptTerminals.Place(surface: 9, terminalID: "term_q", kept: true), tabID: "s9", account: "a", macID: "m1", tree: nil)
+        #expect(fresh.entry(account: "a", macID: "m1", tabID: "s9") == nil)
+    }
+
+    /// The defect: the restored tab attached only once the whole list was in. Here the list never
+    /// comes; the tab attaches on the link and takes the keys typed before it, in order.
+    @Test func theRestoredTabAttachesAndTakesKeysWhileTheListIsStillBeingRead() async throws {
+        let store = kept([("s7", "term_a", "a", "m1")])
+        let place = try #require(store.place(tabID: "s7", account: "a", macID: "m1", tree: nil), "a session before the list")
+        let daemon = FakeTerminalDaemon()
+        daemon.terminals = ["term_a": 7]
+        let channels = ChannelLog()
+        channels.takeLinkDown()
+        let session = session(at: place, daemon, channels, store: store, tab: "s7")
+        defer { session.stop() }
+        var events: [TerminalSessionEvent] = []
+        session.start { events.append($0) }
+        try await waitUntil("the first attach to find no link") { channels.refusedOpens > 0 && !session.isAttaching }
+        for key in ["l", "s", "\r"] { session.send(Data(key.utf8)) }
+        // The link serves (the coordinator reattaches its sessions then); no list has come.
+        channels.restoreLink()
+        session.reconnect()
+        try await waitUntil("the restored tab to attach with no list") { session.isAttached }
+        try await waitUntil("the keys typed before the attach") { typed(daemon) == Data("ls\r".utf8) }
+        #expect(!events.contains { if case .inputNotSent = $0 { true } else { false } })
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7")?.terminal == "term_a", "confirmed: still kept")
+
+        // The list comes and agrees: nothing reattaches, the guess ends.
+        let attaches = daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }.count
+        store.listed(try tree(surface: 7, terminal: "term_a"), account: "a", macID: "m1", sessions: [("s7", session)])
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!session.fromKept)
+        #expect(session.isAttached)
+        #expect(daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }.count == attaches, "no second attach")
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7")?.directory == "/tmp/w", "renewed from the list")
+    }
+
+    /// The kept id is stale (the Mac's daemon restarted: surface 7 is another terminal now). The
+    /// wrong surface is never attached; the list's word attaches the right one and the keys follow.
+    @Test func aStaleKeptTabFallsBackToTheListAndNeverAttachesTheWrongSurface() async throws {
+        let store = kept([("s7", "term_a", "a", "m1"), ("s8", "term_gone", "a", "m1")])
+        let place = try #require(store.place(tabID: "s7", account: "a", macID: "m1", tree: nil))
+        let gonePlace = try #require(store.place(tabID: "s8", account: "a", macID: "m1", tree: nil))
+        let daemon = FakeTerminalDaemon()
+        daemon.terminals = ["term_a": 15, "term_b": 7]
+        let session = session(at: place, daemon, ChannelLog(), store: store, tab: "s7")
+        defer { session.stop() }
+        let goneDaemon = FakeTerminalDaemon()
+        goneDaemon.terminals = [:]
+        let gone = self.session(at: gonePlace, goneDaemon, ChannelLog(), store: store, tab: "s8")
+        defer { gone.stop() }
+        var events: [TerminalSessionEvent] = []
+        session.start { events.append($0) }
+        gone.start { _ in }
+        try await waitUntil("both stale tabs to wait for the list", within: .seconds(15)) { session.waitsForList && gone.waitsForList }
+        #expect(!daemon.recorded.contains { $0["cmd"] as? String == "attach-surface" }, "surface 7 is another terminal: never attached by number")
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7") == nil, "forgotten: the next launch does not try it")
+        for key in ["l", "s", "\r"] { session.send(Data(key.utf8)) }
+
+        // The list: tab s7 shows term_b, and there is no tab s8.
+        store.listed(try tree(surface: 7, terminal: "term_b"), account: "a", macID: "m1", sessions: [("s7", session), ("s8", gone)])
+        try await waitUntil("the listed tab to attach") { session.isAttached }
+        #expect(session.terminalID == "term_b")
+        #expect(!session.fromKept)
+        try await waitUntil("the held keys") { typed(daemon) == Data("ls\r".utf8) }
+        #expect(!events.contains { if case .inputNotSent = $0 { true } else { false } })
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7")?.terminal == "term_b", "kept again, as the list names it")
+        // The tab the Mac no longer lists: nothing attached, nothing kept.
+        for _ in 0..<50 { await Task.yield() }
+        #expect(gone.waitsForList && !gone.isAttached)
+        #expect(!goneDaemon.recorded.contains { $0["cmd"] as? String == "attach-surface" })
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s8") == nil)
+    }
+
+    /// A listed tab with no terminal id (not a pty the Mac names): the guess ends, attached by number as before.
+    @Test func aListedTabWithNoTerminalIDEndsTheGuess() async throws {
+        let store = kept([("s7", "term_a", "a", "m1")])
+        let place = try #require(store.place(tabID: "s7", account: "a", macID: "m1", tree: nil))
+        let daemon = FakeTerminalDaemon()
+        daemon.terminals = [:]
+        let session = session(at: place, daemon, ChannelLog(), store: store, tab: "s7")
+        defer { session.stop() }
+        session.start { _ in }
+        try await waitUntil("the stale tab to wait for the list", within: .seconds(15)) { session.waitsForList }
+        store.listed(try tree(surface: 7, terminal: nil), account: "a", macID: "m1", sessions: [("s7", session)])
+        try await waitUntil("the listed tab to attach") { session.isAttached }
+        #expect(session.terminalID == nil)
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7") == nil)
+    }
+}
+
 @Suite struct KeptTerminalsStoreTests {
     @Test func keepsTheNewestAndForgets() {
         let kept = KeptTerminals.inMemory()
