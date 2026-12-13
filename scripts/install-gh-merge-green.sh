@@ -13,10 +13,16 @@
 # switches or a dirty tree in the source checkout never reach the snapshot:
 # it is built from git objects, not from anyone's working tree.
 #
-# A Mac that runs no test suites (build role submitter-only, Leo's Macs) skips
-# the local run and installs a commit only after main's "CI fast guards" check
-# passed for it, read through glaeda-gh; until then it keeps the current
-# install. GH_MERGE_GREEN_TESTS=local|ci overrides the choice.
+# A Mac that runs no test suites (build role submitter-only, Leo's Macs) uses no
+# git at all: it downloads the release bundle ci-fast-guards.yml publishes for a
+# main commit that passed "CI fast guards" (release $RELEASE_TAG: release.json
+# and gh-merge-green.tar.gz), requires the archive's size and SHA-256 and every
+# file's SHA-256 from release.json, and unpacks it into a plain directory
+# (scripts/ci/gh_merge_green_bundle.py), the way glaeda-update installs a
+# release. `git worktree add` is refused on a person's Mac, so the git route
+# never updated there (12-12: "source's origin is not github.com/manaflow-ai/cmux"
+# every ten minutes). GH_MERGE_GREEN_TESTS=local|ci overrides the choice;
+# GH_MERGE_GREEN_INSTALL_FROM=git|bundle overrides the route.
 #
 # usage:
 #   install-gh-merge-green.sh install [--repo DIR] [--ref REF] [--bin DIR] [--skip-tests] [--force]
@@ -34,7 +40,7 @@ SELF="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BA
 # unchanged needs no new snapshot.
 PINNED_PATHS=(scripts/gh-merge-green scripts/ci scripts/gh-merge-green-pinned scripts/install-gh-merge-green.sh)
 SPARSE_PATTERNS=(/scripts/ /tests/ /.github/)
-DEFAULT_TESTS="tests.test_gh_merge_green tests.test_gh_merge_green_revert tests.test_base_red_excuse tests.test_merge_fast_gate tests.test_merge_check_paths tests.test_review_receipt tests.test_merge_freeze tests.test_pr_proof_section tests.test_install_gh_merge_green"
+DEFAULT_TESTS="tests.test_gh_merge_green tests.test_gh_merge_green_revert tests.test_base_red_excuse tests.test_merge_fast_gate tests.test_merge_check_paths tests.test_review_receipt tests.test_merge_freeze tests.test_pr_proof_section tests.test_install_gh_merge_green tests.test_gh_merge_green_bundle"
 KEEP_SNAPSHOTS=3
 # Leo's Macs run no test suites (their local build guards give them the
 # submitter-only build role). There a main commit is installed once its main
@@ -48,6 +54,10 @@ CI_TESTS_CHECK="CI fast guards / CI fast guards"
 # this workflow passed is installed instead: one REST read, never paginated.
 CI_TESTS_WORKFLOW="ci-fast-guards.yml"
 CI_TESTS_REPO="manaflow-ai/cmux"
+# The release ci-fast-guards.yml's publish-bundle job keeps current (scripts/ci/gh_merge_green_bundle.py).
+RELEASE_TAG="${GH_MERGE_GREEN_RELEASE_TAG:-gh-merge-green-bundle}"
+BUNDLE_TOOL="$(dirname -- "$SELF")/ci/gh_merge_green_bundle.py"
+BUNDLE_MANIFEST=".gh-merge-green-release.json"
 
 say() { printf 'install-gh-merge-green: %s\n' "$*" >&2; }
 die() { say "error: $*"; exit 1; }
@@ -132,6 +142,11 @@ set_files_writable() { # SNAPSHOT MODE(+w|-w)
 remove_snapshot() { # REPO SNAPSHOT
   local repo="$1" snap="$2"
   [ -d "$snap" ] || return 0
+  if [ -f "$snap/$BUNDLE_MANIFEST" ]; then  # an unpacked bundle: a plain directory this installer made
+    chmod -R u+w "$snap" 2>/dev/null || true
+    rm -rf "$snap"
+    return 0
+  fi
   set_files_writable "$snap" +w
   git -C "$repo" worktree unlock "$snap" 2>/dev/null || true
   git -C "$repo" worktree remove --force "$snap" 2>/dev/null || rm -rf "$snap"
@@ -152,6 +167,70 @@ tests_where() { # local, or ci on a Mac that runs no test suites
   case "${GH_MERGE_GREEN_TESTS:-}" in local|ci) echo "$GH_MERGE_GREEN_TESTS"; return 0 ;; esac
   local role="${CMUX_LOCAL_BUILD_GUARDS_DIR:-$HOME/.local/lib/cmux-local-build-guards}/build-role"
   if [ -f "$role" ] && [ "$(cat "$role")" = submitter-only ]; then echo ci; else echo local; fi
+}
+
+install_from() { # bundle on a Mac that runs no test suites, else git
+  case "${GH_MERGE_GREEN_INSTALL_FROM:-}" in git|bundle) echo "$GH_MERGE_GREEN_INSTALL_FROM"; return 0 ;; esac
+  if [ "$(tests_where)" = ci ]; then echo bundle; else echo git; fi
+}
+
+bundle_sha() { # SNAPSHOT: the commit an unpacked bundle came from, or nothing
+  [ -f "$1/$BUNDLE_MANIFEST" ] || return 0
+  python3 -I "$BUNDLE_TOOL" sha "$1" 2>/dev/null || true
+}
+
+cmd_install_bundle() { # [--bin DIR] [--force]: download, check and unpack the release bundle; no git
+  local bin="" force=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --bin) bin="$2"; shift 2 ;;
+      --force) force=1; shift ;;
+      --repo) shift 2 ;;  # the bundle names its own commit
+      --skip-tests) shift ;;  # a bundle is published only after main's "CI fast guards" passed
+      --ref) die "--ref installs from git; a bundle installs the commit its release names (GH_MERGE_GREEN_INSTALL_FROM=git for a ref)" ;;
+      *) die "unknown install argument: $1" ;;
+    esac
+  done
+  bin="${bin:-$(saved bin)}"
+  bin="${bin:-$HOME/.local/bin}"
+  [ -f "$BUNDLE_TOOL" ] || die "no $BUNDLE_TOOL next to this installer"
+  acquire_lock || { say "another install is running; leaving it to finish"; return 0; }
+  mkdir -p "$GMG_HOME/snapshots"
+  printf '%s\n' "$bin" > "$GMG_HOME/bin"
+  touch "$GMG_HOME/last-check"
+  local tmp sha snap current
+  tmp="$(mktemp -d "$GMG_HOME/download.XXXXXX")"
+  if ! "${GH_MERGE_GREEN_GH:-gh}" release download "$RELEASE_TAG" -R "$CI_TESTS_REPO" \
+       -p release.json -p gh-merge-green.tar.gz -D "$tmp" >/dev/null 2>&1; then
+    rm -rf "$tmp"
+    die "cannot download release $RELEASE_TAG of $CI_TESTS_REPO; kept the current install"
+  fi
+  sha="$(python3 -I -c 'import json, re, sys
+s = json.load(open(sys.argv[1])).get("sha", "")
+print(s if re.fullmatch("[0-9a-f]{40}", str(s)) else "")' "$tmp/release.json" 2>/dev/null || true)"
+  [ -n "$sha" ] || { rm -rf "$tmp"; die "release $RELEASE_TAG has no readable release.json; kept the current install"; }
+  current="$(bundle_sha "$GMG_HOME/current")"
+  if [ "$force" = 0 ] && [ "$current" = "$sha" ]; then
+    rm -rf "$tmp"
+    printf '%s\n' "$sha" > "$GMG_HOME/checked"
+    link_bin "$bin"
+    say "already current: ${sha:0:10}, the commit release $RELEASE_TAG names"
+    return 0
+  fi
+  snap="$GMG_HOME/snapshots/$sha-$(date +%Y%m%d%H%M%S)-$$"
+  if ! python3 -I "$BUNDLE_TOOL" unpack --release-json "$tmp/release.json" \
+       --archive "$tmp/gh-merge-green.tar.gz" --dest "$snap" >/dev/null; then
+    rm -rf "$tmp"
+    die "release $RELEASE_TAG at ${sha:0:10} failed its hash check; kept the current install"
+  fi
+  rm -rf "$tmp"
+  replace_link "snapshots/${snap##*/}" "$GMG_HOME/current"
+  printf 'bundle\n' > "$GMG_HOME/from"
+  printf '%s\n' "$sha" > "$GMG_HOME/checked"
+  rm -f "$GMG_HOME/failed"
+  link_bin "$bin"
+  prune_snapshots "$(saved repo)"
+  say "installed gh-merge-green from release $RELEASE_TAG, main ${sha:0:10} ($bin/gh-merge-green)"
 }
 
 ci_tests_verdict() { # SHA: success, failure or pending, read once through glaeda-gh
@@ -203,6 +282,7 @@ link_bin() { # BIN_DIR
 }
 
 cmd_install() {
+  if [ "$(install_from)" = bundle ]; then cmd_install_bundle "$@"; return; fi
   local repo="" ref="" bin="" skip_tests=0 force=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -327,7 +407,7 @@ cmd_update() {
   done
   local repo
   repo="$(saved repo)"
-  [ -n "$repo" ] || die "not installed; run: $SELF install --repo DIR"
+  [ -n "$repo" ] || [ "$(install_from)" = bundle ] || die "not installed; run: $SELF install --repo DIR"
   if [ -n "$if_stale" ] && [ "$(age_seconds "$GMG_HOME/last-check")" -lt "$if_stale" ]; then
     return 0
   fi
@@ -336,6 +416,7 @@ cmd_update() {
     nohup "$SELF" update >>"$GMG_HOME/update.log" 2>&1 </dev/null &
     return 0
   fi
+  if [ "$(install_from)" = bundle ]; then cmd_install_bundle; return; fi
   git -C "$repo" fetch --quiet origin main || die "cannot fetch origin main in $repo"
   local main
   main="$(git -C "$repo" rev-parse refs/remotes/origin/main)"
@@ -344,12 +425,32 @@ cmd_update() {
     say "origin/main ${main:0:10} already failed the gh-merge-green tests; waiting for a newer commit"
     return 1
   fi
+  # Install with main's own installer, not this snapshot's, so an installer bug fixed on main reaches a host
+  # whose installed copy has it. 2026-12-10 to 12-13: a snapshot's origin check (it read the insteadOf
+  # rewrite) refused every update, and update ran that same copy, so the fix on main never installed and the
+  # pin stayed on a Dec 10 snapshot. Main's installer is reviewed code; its tests gate still decides.
+  if [ "${GH_MERGE_GREEN_UPDATE_FROM_MAIN:-}" != 1 ]; then
+    local fresh status=0
+    fresh="$(mktemp "${TMPDIR:-/tmp}/install-gh-merge-green.XXXXXX")"
+    if git -C "$repo" show "$main:scripts/install-gh-merge-green.sh" >"$fresh" 2>/dev/null &&
+       ! cmp -s "$fresh" "$SELF"; then
+      GH_MERGE_GREEN_UPDATE_FROM_MAIN=1 bash "$fresh" install --ref "$main" || status=$?
+      rm -f "$fresh"
+      return "$status"
+    fi
+    rm -f "$fresh"
+  fi
   cmd_install --ref "$main"
 }
 
 cmd_repair() { # SNAPSHOT: restore an in-place edit from the snapshot's own commit
   local snap="$1"
   [ -d "$snap" ] || die "no snapshot at $snap"
+  if [ -f "$snap/$BUNDLE_MANIFEST" ]; then  # a bundle has no git to restore from: install it again
+    python3 -I "$BUNDLE_TOOL" verify "$snap" 2>/dev/null && return 0
+    cmd_install_bundle --force
+    return
+  fi
   set_files_writable "$snap" +w
   git -C "$snap" checkout --quiet HEAD -- "${PINNED_PATHS[@]}" 2>/dev/null ||
     git -C "$snap" checkout --quiet HEAD -- scripts/gh-merge-green scripts/ci
@@ -361,7 +462,9 @@ cmd_status() {
   local current
   printf 'home     %s\n' "$GMG_HOME"
   printf 'repo     %s\n' "$(saved repo)"
-  if current="$(git -C "$GMG_HOME/current" rev-parse HEAD 2>/dev/null)"; then
+  if current="$(bundle_sha "$GMG_HOME/current")" && [ -n "$current" ]; then
+    printf 'current  %s (release %s)\n' "$current" "$RELEASE_TAG"
+  elif current="$(git -C "$GMG_HOME/current" rev-parse HEAD 2>/dev/null)"; then
     printf 'current  %s\n' "$current"
   else
     printf 'current  (none)\n'

@@ -201,6 +201,26 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         result = self.installer("update")
         self.assertIn("already failed", result.stderr)
 
+    def test_update_runs_main_installer_so_an_installer_bug_fixed_on_main_heals(self):
+        """2026-12-10 to 12-13: an installed snapshot's installer refused every update (its origin check read the
+        insteadOf rewrite), and update ran that same copy, so the fix already on main never installed and the pin
+        stayed on a Dec 10 snapshot. Update installs with main's installer, so the installed copy's bug cannot hold
+        back the commit that fixes it."""
+        installer = self.clone / INSTALLER
+        installer.write_text(installer.read_text().replace(
+            "cmd_install() {\n", 'cmd_install() {\n  die "planted installer bug"\n', 1))
+        self.run_ok("git", "commit", "--quiet", "-am", "an installer bug", cwd=self.clone)
+        self.run_ok("git", "push", "--quiet", "origin", "HEAD:main", cwd=self.clone)
+        self.assert_ok(self.install())
+        self.assertIn("planted installer bug", (self.home / "current" / INSTALLER).read_text())
+
+        self.commit_version("v2", tests_pass=True)  # main fixes the installer
+        result = self.installer("update")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("planted installer bug", result.stderr)
+        self.assertEqual(self.gh_merge_green("x#5").stdout, "v2 x#5\n")
+        self.assertNotIn("planted installer bug", (self.home / "current" / INSTALLER).read_text())
+
     def test_a_commit_that_does_not_change_gh_merge_green_reuses_the_snapshot(self):
         self.assert_ok(self.install())
         first = (self.home / "current").resolve()
@@ -296,6 +316,9 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         fake.write_text(FAKE_GLAEDA)
         fake.chmod(0o755)
         self.env["GH_MERGE_GREEN_GLAEDA"] = str(fake)
+        # These cover the git route that still reads CI; such a Mac installs the release bundle by default
+        # (tests/test_gh_merge_green_bundle.py).
+        self.env["GH_MERGE_GREEN_INSTALL_FROM"] = "git"
         gh = self.root / "fakebin" / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
