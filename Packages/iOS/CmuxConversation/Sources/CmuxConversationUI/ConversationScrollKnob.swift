@@ -214,6 +214,7 @@ final class ConversationScrollKnob: NSObject {
         }
         if taking > 0 {
             guard bar.alpha < 1 else { return }
+            // motion: allow crossfade, the Reduce Motion form
             UIView.animate(withDuration: taking, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.bar.alpha = 1 }
         } else if bar.alpha < 1 || bar.layer.animationKeys()?.isEmpty == false {
             // A fade on its way (in or out) ends here.
@@ -226,6 +227,13 @@ final class ConversationScrollKnob: NSObject {
         guard fadeWaits else { return }
         fadeWaits = false
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(fadeNow), object: nil)
+    }
+
+    /// The bar's change of shape and place when a finger takes it or lets it go: eased, or at
+    /// once with Reduce Motion on.
+    private func placeEased() {
+        guard !UIAccessibility.isReduceMotionEnabled else { place(); return }
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
     }
 
     private func fadeLater(after delay: TimeInterval, taking: TimeInterval) {
@@ -257,6 +265,7 @@ final class ConversationScrollKnob: NSObject {
             hidden?()
             return
         }
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: fadeTakes, delay: 0, options: [.beginFromCurrentState]) { self.bar.alpha = 0 } completion: { [weak self] _ in
             guard let self, !isShown else { return }
             for view in [touch, bar] { view.isHidden = true }
@@ -284,7 +293,7 @@ final class ConversationScrollKnob: NSObject {
             list.panGestureRecognizer.isEnabled = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             grabbed?()
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            placeEased()
         case .changed:
             guard let grab = drag?.grab else { return }
             let pad = ConversationScrollKnobGeometry.pad
@@ -296,7 +305,7 @@ final class ConversationScrollKnob: NSObject {
             guard drag != nil else { return }
             drag = nil
             released?()
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            placeEased()
             fadeLater(after: Self.rest, taking: Self.fade)
         default:
             break
