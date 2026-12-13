@@ -1744,8 +1744,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     log.error("send failed: \(error, privacy: .public)")
                     // A composer paste the daemon refused: the screen gets its text back.
                     pasteWasNotSent(paste)
-                } else if let paste {
-                    pasteNotSent[paste] = nil
+                } else {
+                    if let paste { pasteNotSent[paste] = nil }
+                    // The Mac's terminal took keys the person typed: the screen
+                    // takes its "keys were not sent" notice down.
+                    if typedBytes > 0 { handler?(.inputSent(bytes: typedBytes)) }
                 }
             } catch {
                 if !written { inputWriting = false }

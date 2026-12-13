@@ -152,9 +152,12 @@ public enum TerminalConnectionState: Sendable, Equatable {
     public static let inputNotSentNotice = "Keys typed while your Mac was unreachable were not sent."
 
     /// The composer notice once keys typed into this terminal reached the Mac
-    /// (``TerminalSessionEvent/inputSent(bytes:)``).
+    /// (``TerminalSessionEvent/inputSent(bytes:)``): "keys were not sent" goes,
+    /// since the terminal answers again and the person has read it. It outlives
+    /// the link's return on purpose (the lost keys are still news then). A
+    /// notice about the composer's own send stays for the composer to clear.
     public static func noticeAfterInputSent(_ notice: String?) -> String? {
-        notice
+        notice == inputNotSentNotice ? nil : notice
     }
     /// Said when the composer's message did not reach the Mac's terminal (its text is back in the composer).
     public static let composerSendNotSentNotice = "Your message was not sent."
