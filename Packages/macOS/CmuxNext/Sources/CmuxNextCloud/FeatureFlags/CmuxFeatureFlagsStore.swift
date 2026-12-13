@@ -50,7 +50,7 @@ public final class CmuxFeatureFlagsStore {
         osVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
         defaults: UserDefaults = .standard,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        transport: CmuxFeatureFlagsTransport = .unavailable
+        transport: CmuxFeatureFlagsTransport = .urlSession
     ) {
         self.apiBaseURL = apiBaseURL
         self.accessToken = accessToken

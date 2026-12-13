@@ -36,7 +36,15 @@ extension CmuxFeatureFlagsWire {
         transport: CmuxFeatureFlagsTransport
     ) async {
         guard let body = try? JSONEncoder().encode(batch) else { return }
-        _ = try? await transport.send(CmuxFeatureFlagsCall(base: base, route: "events", body: body, credential: token ?? ""))
+        var request = URLRequest(url: base.appending(path: "v1/flags/events"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 5
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = body
+        _ = try? await transport.send(request)
     }
 }
 

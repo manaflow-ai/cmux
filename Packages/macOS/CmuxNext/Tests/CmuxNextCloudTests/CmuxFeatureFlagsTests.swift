@@ -17,7 +17,7 @@ struct CmuxFeatureFlagsTests {
         let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
         let qrKey = CmuxFeatureFlag.onboardingMobileQR.key
         let cloudKey = CmuxFeatureFlag.onboardingCloud.key
-        let recorded = Mutex<[CmuxFeatureFlagsCall]>([])
+        let recorded = Mutex<[URLRequest]>([])
         let transport = CmuxFeatureFlagsTransport { req in
             recorded.withLock { $0.append(req) }
             let json = """
@@ -33,7 +33,8 @@ struct CmuxFeatureFlagsTests {
               }
             }
             """
-            return (200, Data(json.utf8))
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(json.utf8), resp)
         }
 
         let store = CmuxFeatureFlagsStore(
@@ -70,8 +71,8 @@ struct CmuxFeatureFlagsTests {
         #expect(offline.bool(.onboardingPricingWall) == true)
         #expect(offline.bool(.onboardingCloud) == true)
 
-        let paths = recorded.withLock { $0.map(\.route) }
-        #expect(paths == ["evaluate"])
+        let paths = recorded.withLock { $0.map { $0.url?.path ?? "" } }
+        #expect(paths == ["/v1/flags/evaluate"])
     }
 
     @Test func releaseGatesAreClosedOnReleaseChannelsUntilTheServerOpensThem() async {
@@ -81,7 +82,7 @@ struct CmuxFeatureFlagsTests {
             {"env": "production", "etag": "\\"g1\\"", "evaluatedAt": "2026-12-09T00:00:00Z", "ttlSeconds": 300,
              "flags": {"\(cloudKey)": {"key": "\(cloudKey)", "value": true, "reason": "rule_match", "revision": 1}}}
             """
-            return (200, Data(json.utf8))
+            return (Data(json.utf8), HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         for channel in ["stable", "nightly", "rc"] {
             let store = CmuxFeatureFlagsStore(apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") }, channel: channel,
@@ -137,9 +138,9 @@ struct CmuxFeatureFlagsTests {
     @Test func lazyExposuresAreDedupedWhenTelemetryOptedIn() async throws {
         let defaults = freshDefaults()
         let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
-        let (stream, cont) = AsyncStream<CmuxFeatureFlagsCall>.makeStream()
+        let (stream, cont) = AsyncStream<URLRequest>.makeStream()
         let transport = CmuxFeatureFlagsTransport { req in
-            if req.route == "evaluate" {
+            if req.url?.path == "/v1/flags/evaluate" {
                 let json = """
                 {
                   "env": "production",
@@ -151,10 +152,12 @@ struct CmuxFeatureFlagsTests {
                   }
                 }
                 """
-                return (200, Data(json.utf8))
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(json.utf8), resp)
             }
             cont.yield(req)
-            return (202, Data("{\"accepted\":1}".utf8))
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 202, httpVersion: nil, headerFields: nil)!
+            return (Data("{\"accepted\":1}".utf8), resp)
         }
         let store = CmuxFeatureFlagsStore(
             apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
@@ -172,8 +175,8 @@ struct CmuxFeatureFlagsTests {
         #expect(store.bool(.onboardingPricingWall) == true)
         var iter = stream.makeAsyncIterator()
         let first = await iter.next()
-        #expect(first?.route == "exposures")
-        let body = try JSONSerialization.jsonObject(with: first!.body) as? [String: Any]
+        #expect(first?.url?.path == "/v1/flags/exposures")
+        let body = try JSONSerialization.jsonObject(with: first!.httpBody!) as? [String: Any]
         let exposures = body?["exposures"] as? [[String: Any]]
         #expect(exposures?.count == 1)
         #expect(exposures?.first?["key"] as? String == pricingKey)
@@ -201,7 +204,8 @@ struct CmuxFeatureFlagsTests {
               }
             }
             """
-            return (200, Data(json.utf8))
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(json.utf8), resp)
         }
         let store = CmuxFeatureFlagsStore(
             apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
@@ -238,9 +242,9 @@ struct CmuxFeatureFlagsTests {
     @Test func productEventsAndExposuresCarrySentryCorrelationAndBearerToken() async throws {
         let defaults = freshDefaults()
         let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
-        let (stream, cont) = AsyncStream<CmuxFeatureFlagsCall>.makeStream()
+        let (stream, cont) = AsyncStream<URLRequest>.makeStream()
         let transport = CmuxFeatureFlagsTransport { req in
-            if req.route == "evaluate" {
+            if req.url?.path == "/v1/flags/evaluate" {
                 let json = """
                 {
                   "env": "production",
@@ -252,10 +256,12 @@ struct CmuxFeatureFlagsTests {
                   }
                 }
                 """
-                return (200, Data(json.utf8))
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(json.utf8), resp)
             }
             cont.yield(req)
-            return (202, Data("{\"accepted\":1}".utf8))
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 202, httpVersion: nil, headerFields: nil)!
+            return (Data("{\"accepted\":1}".utf8), resp)
         }
         let store = CmuxFeatureFlagsStore(
             apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
@@ -276,9 +282,9 @@ struct CmuxFeatureFlagsTests {
 
         var iter = stream.makeAsyncIterator()
         let req = try #require(await iter.next())
-        #expect(req.route == "events")
-        #expect(req.credential == "tok_verified_123")
-        let body = try #require(try JSONSerialization.jsonObject(with: req.body) as? [String: Any])
+        #expect(req.url?.path == "/v1/flags/events")
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer tok_verified_123")
+        let body = try #require(try JSONSerialization.jsonObject(with: req.httpBody!) as? [String: Any])
         #expect(body["crashInstallId"] as? String == "11111111-2222-3333-4444-555555555555")
         #expect(body["commit"] as? String == "abcdef012345")
         let flags = try #require(body["flags"] as? [String: Any])
@@ -304,7 +310,8 @@ struct CmuxFeatureFlagsTests {
               }
             }
             """
-            return (200, Data(json.utf8))
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(json.utf8), resp)
         }
 
         let store = CmuxFeatureFlagsStore(
@@ -330,67 +337,5 @@ struct CmuxFeatureFlagsTests {
         )
         #expect(overridden.peekString(.onboardingMobileQRURL) == overrideURL)
         #expect(overridden.string(.onboardingMobileQRURL) == overrideURL)
-    }
-
-    /// Each flags request goes to the daemon's `cloud.owner.flags`: the route, the body as the app's JSON text, the
-    /// app's version on the evaluation, no team, and an empty credential signed out (Rust then sends no
-    /// Authorization); a refusal is an answer, never a snapshot.
-    @Test func flagsRequestsGoThroughTheDaemonsOwnerFlagsCall() async throws {
-        let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
-        let snapshot = #"{"env":"production","etag":"e1","evaluatedAt":"2026-12-10T00:00:00Z","ttlSeconds":300,"flags":{"\#(pricingKey)":{"key":"\#(pricingKey)","value":true,"reason":"rule_match","revision":3}}}"#
-        let sent = Mutex<[Data]>([])
-        let status = Mutex(200)
-        let run: CloudAccountAPI.Run = { input, _ in
-            let request = try #require(try JSONSerialization.jsonObject(with: input) as? [String: Any])
-            sent.withLock { $0.append(input) }
-            let body = request["args"].flatMap { ($0 as? [String: Any])?["route"] as? String } == "evaluate" ? snapshot : "{}"
-            let answer: [String: Any] = ["ok": true, "body": ["status": status.withLock { $0 }, "body": body]]
-            return try JSONSerialization.data(withJSONObject: answer)
-        }
-        let token = Mutex<String?>(nil)
-        let store = CmuxFeatureFlagsStore(
-            apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
-            accessToken: { token.withLock { $0 } },
-            telemetryAllowed: { true },
-            channel: "stable",
-            appVersion: "1.2.3",
-            defaults: freshDefaults(),
-            environment: [:],
-            transport: .daemon(machineIO: { nil }, run: run)
-        )
-
-        #expect(await store.refresh())
-        #expect(store.bool(.onboardingPricingWall) == true)
-        let decode = { (data: Data) throws -> [String: Any] in try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any]) }
-        let evaluate = try decode(try #require(sent.withLock { $0.first }))
-        #expect(evaluate["call"] as? String == "owner.flags")
-        #expect(evaluate["auth"] as? String == "owner")
-        #expect(evaluate["api"] as? String == "https://cloud-api.cmux.dev")
-        #expect(evaluate["credential"] as? String == "")
-        #expect(evaluate["team"] == nil)
-        let args = try #require(evaluate["args"] as? [String: Any])
-        #expect(args["route"] as? String == "evaluate")
-        #expect(args["client_version"] as? String == "1.2.3")
-        #expect(args["timeout_ms"] as? Int == 5_000)
-        let bodyJSON = try #require(args["body_json"] as? String)
-        let payload = try #require(try JSONSerialization.jsonObject(with: Data(bodyJSON.utf8)) as? [String: Any])
-        #expect(payload["appVersion"] as? String == "1.2.3")
-        #expect(payload["platform"] as? String == "macos")
-
-        // Signed in, the event carries the session; Rust sends it as the bearer.
-        token.withLock { $0 = "tok_session" }
-        store.trackEvent(CmuxFlagAnalyticsEvent.onboardingStarted.rawValue)
-        for _ in 0..<200 where sent.withLock({ $0.count }) < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        let event = try decode(try #require(sent.withLock { $0.count > 1 ? $0[1] : nil }))
-        #expect(event["call"] as? String == "owner.flags")
-        #expect(event["credential"] as? String == "tok_session")
-        let eventArgs = try #require(event["args"] as? [String: Any])
-        #expect(eventArgs["route"] as? String == "events")
-        #expect(eventArgs["client_version"] == nil)
-
-        // A refusal keeps the last snapshot.
-        status.withLock { $0 = 503 }
-        #expect(await store.refresh() == false)
-        #expect(store.bool(.onboardingPricingWall) == true)
     }
 }

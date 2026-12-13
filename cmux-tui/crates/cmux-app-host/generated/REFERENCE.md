@@ -602,7 +602,6 @@ Ops no app may call:
 - `cloud.owner.account`
 - `cloud.owner.acpmux_keyed_start`
 - `cloud.owner.acpmux_person_holds`
-- `cloud.owner.flags`
 - `cloud.owner.fork_run`
 - `cloud.owner.github_app`
 - `cloud.owner.github_clone_token`
