@@ -82,7 +82,7 @@ await requireBrowserLane("agent-pane-transcript-chevron-column.test.ts", async (
                   const container = tool?.parentElement;
                   return (
                     tools !== null &&
-                    container !== null &&
+                    container != null &&
                     (container === tools || container.parentElement === tools) &&
                     tool?.matches(".cv-tool[data-tool-id]") === true
                   );
