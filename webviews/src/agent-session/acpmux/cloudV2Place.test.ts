@@ -57,7 +57,7 @@ test("a conflict reads as the bridge's words and its files, the first few by nam
   expect(cloudV2MoveReason({})).toBeUndefined();
 });
 
-test("a chat of this computer offers Local and Cloud, never the app's Cloud gate nor AutoCloud", () => {
+test("a chat of this computer offers Local, Cloud and AutoCloud without the app's Cloud gate", () => {
   const appPlace = {
     mode: "auto",
     at: "local",
@@ -65,9 +65,13 @@ test("a chat of this computer offers Local and Cloud, never the app's Cloud gate
     blocked: { why: "plan" },
   } as unknown as Parameters<typeof cloudV2PlaceState>[0];
   const place = cloudV2PlaceState(appPlace, "c1", { onBridge: false }, undefined, { lab: true });
-  expect(place).toEqual({ mode: "local", at: "local", modes: ["local", "cloud"] });
+  expect(place).toEqual({ mode: "local", at: "local", modes: ["local", "cloud", "auto"] });
   // A chat the page has not seen yet reads the same.
-  expect(cloudV2PlaceState(undefined, "c1", undefined, undefined, { lab: false })?.modes).toEqual(["local", "cloud"]);
+  expect(cloudV2PlaceState(undefined, "c1", undefined, undefined, { lab: false })?.modes).toEqual([
+    "local",
+    "cloud",
+    "auto",
+  ]);
 });
 
 test("a bridge chat is in Cloud; a moved chat offers Local, Cloud and AutoCloud", () => {
@@ -140,8 +144,8 @@ test("a pick is the bridge's move: Cloud moves, Local brings back, Auto is a mov
   setCloudV2Chat("c1", { onBridge: false });
   expect(await cloudV2SetMode("c1", "cloud")).toBe(true);
   expect(moved).toEqual([["move", "c1"]]);
-  // AutoCloud of a chat the bridge has not moved is not the bridge's: the app is asked.
-  expect(await cloudV2SetMode("c1", "auto")).toBe(false);
+  expect(await cloudV2SetMode("c1", "auto")).toBe(true);
+  expect(moved).toEqual([["move", "c1", "auto"]]);
 
   setCloudV2Chat("b1", { onBridge: true, moved: { place: "cloud", policy: "cloud" } });
   expect(await cloudV2SetMode("b1", "local")).toBe(true);
