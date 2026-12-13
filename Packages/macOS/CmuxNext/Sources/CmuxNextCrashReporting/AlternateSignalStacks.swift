@@ -22,7 +22,7 @@ nonisolated(unsafe) private var threadHookInstalled = false
 
 /// Gives the calling thread an alternate signal stack, so a fatal-signal
 /// handler installed with `SA_ONSTACK` still runs when that thread has
-/// overflowed its own stack. Returns the mapping it made, or nil
+/// overflowed its thread stack. Returns the mapping it made, or nil
 /// when it made none. A usable alternate stack that is already there
 /// (Sentry's) is kept.
 @discardableResult

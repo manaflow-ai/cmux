@@ -146,7 +146,7 @@ public actor ChiefHomeDirectory {
     }
 
     /// Whether a live brain host owns the acpmux that runs `home`'s sessions, so a tab only attaches
-    /// to it: `home`'s own host, or for a named Chief also its home's (`owner`) host while
+    /// to it: `home`'s host, or for a named Chief also its home's (`owner`) host while
     /// that one runs on `<owner>/acpmux`, not on the app's acpmux (its launch mark,
     /// ``ChiefAppAcpmuxMove/readMark(_:)``, names another). It reads the disk.
     ///
