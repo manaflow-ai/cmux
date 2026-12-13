@@ -672,7 +672,7 @@ fn the_batch_state_compares_with_the_agents_last_screenshot() {
         json!([{"action": "click", "element_id": "o"}, {"action": "press_key", "keys": "Return"}]),
     );
     assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
-    assert!(out.png_base64.is_some());
+    assert!(out.image.is_some());
 }
 
 /// Another session's call context: its looks are not this session's.

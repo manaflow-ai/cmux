@@ -94,3 +94,4 @@ features = [
 ]
 
 [dev-dependencies]
+jpeg-decoder = { version = "0.3", default-features = false }

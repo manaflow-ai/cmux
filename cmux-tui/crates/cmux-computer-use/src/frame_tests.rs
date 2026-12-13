@@ -13,20 +13,20 @@ fn frame(w: u32, h: u32, scale: f64) -> RawFrame {
 #[test]
 fn downscales_and_maps_back_to_points() {
     let f = frame(2912, 1820, 2.0); // a 1456x910 pt display at 2x
-    let e = process(f, &[], DEFAULT_MAX_EDGE, None, false).unwrap();
+    let e = process(f, &[], DEFAULT_MAX_EDGE, None, false, false).unwrap();
     assert_eq!((e.geometry.width, e.geometry.height), (1456, 910));
     assert!((e.geometry.points_per_pixel - 1.0).abs() < 1e-9);
     assert_eq!(e.geometry.to_global(10.0, 20.0), Point { x: 110.0, y: 70.0 });
-    assert!(e.png_base64.is_some());
+    assert_eq!(e.image.unwrap().mime, MIME_JPEG);
 }
 
 #[test]
 fn unchanged_frames_send_no_image() {
-    let a = process(frame(40, 30, 1.0), &[], 100, None, false).unwrap();
-    let b = process(frame(40, 30, 1.0), &[], 100, Some(a.digest), false).unwrap();
-    assert!(b.unchanged && b.png_base64.is_none());
-    let c = process(frame(40, 30, 1.0), &[], 100, Some(a.digest), true).unwrap();
-    assert!(c.png_base64.is_some());
+    let a = process(frame(40, 30, 1.0), &[], 100, None, false, false).unwrap();
+    let b = process(frame(40, 30, 1.0), &[], 100, Some(a.digest), false, false).unwrap();
+    assert!(b.unchanged && b.image.is_none());
+    let c = process(frame(40, 30, 1.0), &[], 100, Some(a.digest), true, false).unwrap();
+    assert!(c.image.is_some());
 }
 
 #[test]
@@ -45,5 +45,19 @@ fn redaction_paints_the_denied_window_out() {
 fn rejects_short_buffers() {
     let mut f = frame(4, 4, 1.0);
     f.rgba.truncate(10);
-    assert!(process(f, &[], 100, None, false).is_err());
+    assert!(process(f, &[], 100, None, false, false).is_err());
+}
+
+#[test]
+fn screens_go_out_as_jpeg_and_lossless_or_tiny_flat_frames_as_png() {
+    let f = frame(800, 600, 1.0);
+    let jpeg = process(f, &[], DEFAULT_MAX_EDGE, None, false, false).unwrap().image.unwrap();
+    assert_eq!(jpeg.mime, MIME_JPEG);
+    let bytes = base64::engine::general_purpose::STANDARD.decode(&jpeg.base64).unwrap();
+    assert_eq!(&bytes[..2], &[0xff, 0xd8]);
+    let png = process(frame(800, 600, 1.0), &[], DEFAULT_MAX_EDGE, None, false, true);
+    assert_eq!(png.unwrap().image.unwrap().mime, MIME_PNG);
+    // A flat 40x30 frame is a few dozen bytes as PNG, smaller than any JPEG.
+    let tiny = process(frame(40, 30, 1.0), &[], 100, None, false, false).unwrap();
+    assert_eq!(tiny.image.unwrap().mime, MIME_PNG);
 }

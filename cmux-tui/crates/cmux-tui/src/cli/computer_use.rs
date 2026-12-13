@@ -334,10 +334,13 @@ fn print(global: &GlobalArgs, outcome: Outcome) -> i32 {
     match outcome {
         Outcome::Output(out) if !out.is_error => {
             let mut body = out.body;
-            if out.png_base64.is_some() {
+            if let Some(image) = &out.image {
                 body.set(
                     "image",
-                    json!("png (use `cmux computer-use screenshot --out FILE` to save it)"),
+                    json!(format!(
+                        "{} (use `cmux computer-use screenshot --out FILE` to save it)",
+                        image.mime
+                    )),
                 );
             }
             super::wire::print_local_success(&body, global.output)
@@ -418,7 +421,7 @@ fn run(global: &GlobalArgs, args: &[String]) -> i32 {
         }
         Request::Doctor { machine, json } => doctor::run(global, machine.as_deref(), json),
         Request::Screenshot { out, window, display, machine } => {
-            let mut args = json!({"force": true});
+            let mut args = json!({"force": true, "lossless": true});
             if let Some(window) = window {
                 args.set("window_id", json!(window));
             }
@@ -428,7 +431,7 @@ fn run(global: &GlobalArgs, args: &[String]) -> i32 {
             let args = with_machine(args, machine.as_deref());
             match call_once(global, "screenshot", &args) {
                 Outcome::Output(shot) if !shot.is_error => {
-                    let Some(png) = shot.png_base64.as_deref() else {
+                    let Some(png) = shot.image.as_ref().map(|i| i.base64.as_str()) else {
                         return super::wire::print_local_error(
                             &json!({"code": "no_image", "message": "the screenshot carried no image"}),
                             global.output,
