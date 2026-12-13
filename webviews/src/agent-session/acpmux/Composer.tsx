@@ -195,6 +195,7 @@ import { experimentArm } from "../../experiments/experiment";
 import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
 import { cloudStartComposerLook } from "./cloudStartComposer.experiment";
 import { composerShellLook } from "./composer/shellLook.experiment";
+import { VoiceStatus } from "./VoiceControls";
 import { composerFooterControls } from "./composer/footerControls.experiment";
 import { composerEmptyHeight } from "./composer/emptyHeight.experiment";
 // Composer look climbs' arms (composer/*.experiment.ts): gallery-only; default arms add nothing.
@@ -3878,6 +3879,7 @@ function ComposerFrame({
             {/* No status dot (Leo, 2026-11-30: "why have you not removed this yellow dot green red dot
                 thing yet"): a remote chat's link says only a link a person must know about, in words. */}
             <MachineLinkStatus link={machineLink} look="bare" onReconnect={onReconnectMachine} />
+            <VoiceStatus />
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).

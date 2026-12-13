@@ -264,6 +264,18 @@
     "tailnet.join.servePorts": {
       "parent": "tailnet.join.enabled",
       "equals": true
+    },
+    "agentPane.dictationEngine": {
+      "parent": "agentPane.dictationSource",
+      "equals": "cmux"
+    },
+    "agentPane.dictationEngineURL": {
+      "parent": "agentPane.dictationSource",
+      "equals": "cmux"
+    },
+    "agentPane.dictationEngineModel": {
+      "parent": "agentPane.dictationSource",
+      "equals": "cmux"
     }
   },
   "pages": {
@@ -1385,6 +1397,26 @@
               "key": "agentPane.showDictation",
               "title": "Show dictation button",
               "summary": "Show the microphone button beside Send in the composer."
+            },
+            {
+              "key": "agentPane.dictationSource",
+              "title": "Dictate with",
+              "summary": "Use cmux's own dictation or send the mic to another dictation app."
+            },
+            {
+              "key": "agentPane.dictationEngine",
+              "title": "Dictation engine",
+              "summary": "Transcribe on this Mac, or with a provider and API key you choose."
+            },
+            {
+              "key": "agentPane.dictationEngineURL",
+              "title": "Dictation engine URL",
+              "summary": "Override the provider's base URL, such as a local server. Empty uses its own."
+            },
+            {
+              "key": "agentPane.dictationEngineModel",
+              "title": "Dictation engine model",
+              "summary": "Override the provider's transcription model. Empty uses its default."
             },
             {
               "key": "agentPane.spellChecking",

@@ -1,0 +1,67 @@
+.acpmux-voice-button[aria-pressed="true"] {
+  color: var(--acpmux-dictation-accent);
+  background: color-mix(in srgb, var(--acpmux-dictation-accent) 12%, transparent);
+}
+.acpmux-voice-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  max-width: 45%;
+  color: var(--agent-muted);
+  font-size: inherit;
+}
+.acpmux-voice-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-voice-dot {
+  flex: none;
+  width: var(--ds-space-1);
+  height: var(--ds-space-1);
+  border-radius: 50%;
+  background: currentColor;
+  opacity: calc(0.55 + var(--acpmux-voice-level, 0) * 0.45);
+  transform: scale(calc(0.75 + var(--acpmux-voice-level, 0) * 0.5));
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.acpmux-voice-status:is([data-state="listening"], [data-state="speaking"]) .acpmux-voice-dot {
+  color: var(--acpmux-dictation-accent);
+}
+.acpmux-voice-status button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.acpmux-voice-status[data-pulse="true"] .acpmux-voice-dot {
+  animation: acpmux-voice-pulse 180ms ease-out;
+}
+
+@keyframes acpmux-voice-pulse {
+  0% {
+    transform: scale(calc(0.75 + var(--acpmux-voice-level, 0) * 0.5));
+  }
+  50% {
+    transform: scale(calc(1 + var(--acpmux-voice-level, 0) * 0.65));
+  }
+  100% {
+    transform: scale(calc(0.75 + var(--acpmux-voice-level, 0) * 0.5));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-voice-dot {
+    transition-duration: 0ms;
+  }
+
+  .acpmux-voice-status[data-pulse="true"] .acpmux-voice-dot {
+    animation: none;
+  }
+}

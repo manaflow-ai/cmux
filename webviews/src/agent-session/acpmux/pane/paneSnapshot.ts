@@ -53,7 +53,7 @@ import {
   writePersistedDraft,
 } from "../composerDraft";
 import { paneContext } from "../paneContext";
-import { followHarnessChanges, rereadHarnesses, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
+import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog, rereadHarnesses } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
 import { harnessAccess } from "../harnessAccess";
@@ -117,6 +117,7 @@ import type { useSummaryCard } from "../summary/cardState";
 import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
 import { configureDictation, deliverDictation } from "../dictation";
 import { setReadAloudState } from "../conversation/readAloud";
+import { setVoiceState } from "../voice";
 import { sendPromptAgain, type SendPromptAgainState } from "../conversation/sendPromptAgain";
 import { interruptedResumeRunner, type InterruptedResumeState } from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
@@ -179,10 +180,10 @@ import {
   retryWaitsForShow,
 } from "../hostRetry";
 import {
-  acpmuxSendsReady,
   heldStartStop,
   sendsHeldForHost,
   untilHostAnswers,
+  acpmuxSendsReady,
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
@@ -858,6 +859,9 @@ export function paneSnapshotEffect({
     },
     applyNowPlaying(track) {
       setNowPlaying(track);
+    },
+    voice(state) {
+      setVoiceState(state);
     },
     applyReadAloud(state) {
       setReadAloudState(state);

@@ -106,6 +106,7 @@ dependencies = [
  "cmux-usage-patterns",
  "cmux-usage-share",
  "cmux-vault-egress",
+ "cmux-voice",
  "cmux-wallpaper",
  "cmux-web-route",
  "cmux-wg",
@@ -4413,6 +4414,15 @@ dependencies = [
 [[package]]
 name = "cmux-voice"
 version = "0.1.0"
+dependencies = [
+ "base64",
+ "cmux-egress",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
 
 [[package]]
 name = "cmux-wallpaper"

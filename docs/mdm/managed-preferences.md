@@ -934,6 +934,10 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agentPane.composerRing` | string | `"context"` | `context`, `planUsage` | Composer Ring. What the ring at the end of the composer shows. |
 | `agentPane.showDictation` | boolean | `true` |  | Show Dictation Button. The microphone beside Send in every composer, including the New Tab page. |
 | `agentPane.dictationSource` | string | `"cmux"` | `cmux`, `macos`, `chatgpt`, `claude`, `gemini`, `wisprFlow`, `superwhisper` | Dictate With |
+| `agentPane.dictationEngine` | string | `"onDevice"` | `onDevice`, `openai`, `groq`, `localServer`, `whisperCpp`, `custom` | Dictation Engine. What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key. |
+| `agentPane.dictationEngineURL` | string | `""` |  | Dictation Server URL. Where the dictation service lives. Empty uses the engine's default. |
+| `agentPane.dictationEngineModel` | string | `""` |  | Dictation Model. The model the dictation service uses. Empty uses the engine's default. |
+| `agentPane.voiceButton` | boolean | `false` |  | Show Voice Mode Button. Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice. |
 | `agentPane.dictationShortcut` | string | `""` |  | Dictation App Shortcut. The shortcut sent to your dictation app. Empty uses the app's default. |
 | `agentPane.spellChecking` | boolean | `false` |  | Check Spelling While Typing. Underlines misspellings and offers system suggestions in the composer. |
 | `agentPane.composerVimKeys` | boolean | `false` |  | Vim Keys in the Composer. Esc for normal mode, i to type again; h j k l, w b e, 0 $, x, dd and u edit. Return still sends. |

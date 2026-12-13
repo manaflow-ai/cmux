@@ -1,11 +1,11 @@
 import {
   memo,
   startTransition,
-  useCallback,
   useEffect,
-  useMemo,
   useState,
   Fragment,
+  useCallback,
+  useMemo,
   type CSSProperties,
   type FocusEvent,
   type ReactNode,
@@ -19,6 +19,8 @@ import { useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { managedOf, valueOf } from "../store";
 import { locale, text } from "../strings";
+import { DictationProviderCard } from "./DictationProviderCard";
+import { dictationCardAnchor } from "./dictationProviderView";
 import { parseThemeSpec, themeFor } from "../themeSpec";
 import { PHASE1_SUMMARIES, PHASE1_TITLES, phase1SectionVisible, type Phase1ConditionalSpec } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
@@ -138,6 +140,8 @@ export function GroupList({
     const rows = group.rows.slice(0, limit - first);
     const proposed = group as ArrangedGroup;
     const title = proposed.untitled ? "" : shownGroupTitle(text(group.title), pageTitle);
+    // The dictation engine's key card follows the last dictation row on the card.
+    const dictation = shown ? null : dictationCardAnchor(group.rows);
     const help = groupHelp?.[group.key];
     const section = (
       <section className="group" key={group.key} data-group={group.key}>
@@ -162,6 +166,7 @@ export function GroupList({
                       <SettingRow row={entry.row} focused={entry.row.key === focus} />
                       {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                       {entry.row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                      {entry.row.key === dictation && <DictationProviderCard />}
                       {/* Theme overrides in effect: scope overrides and a split app chrome theme. */}
                       {entry.row.key === THEME_KEY && (
                         <>
@@ -178,6 +183,7 @@ export function GroupList({
                     <SettingRow row={row} focused={row.key === focus} />
                     {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                     {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                    {row.key === dictation && <DictationProviderCard />}
                   </Fragment>
                 ))}
           </div>
