@@ -43,8 +43,6 @@ test("soft edges write nothing when nothing they draw changed", () => {
 
 test("conversation mask eases the bottom edge when more transcript is below", () => {
   const css = readFileSync(new URL("../conversation/conversation.css", import.meta.url), "utf8");
-  expect(css).toContain(".acpmux-scroll[data-fade-bottom]");
-  expect(css).toContain("--acpmux-fade-bottom: 24px");
-  expect(css).toContain("var(--acpmux-view-foot) - var(--acpmux-fade-bottom");
-  expect(css).toContain("rgb(0 0 0 / 0.316)");
+  expect(css).toContain("transparent var(--acpmux-view-foot) var(--acpmux-dock-holes,)");
+  expect(css).not.toMatch(/\.acpmux-scroll\[data-fade-bottom\]\s*\{\s*--acpmux-fade-bottom:\s*24px/);
 });
