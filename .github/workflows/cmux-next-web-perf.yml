@@ -45,11 +45,12 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'push' && format('manual-bench-register-{0}', github.ref) || inputs.suite == 'stress' && 'cmux-next-stress-bench' || format('cmux-next-web-perf-{0}', github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ github.event_name != 'push' && (inputs.suite != 'stress') }}
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (inputs.suite != 'stress') && (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.head_sha || github.sha }}
   BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha || github.sha }}
   PR_NUMBER: ${{ github.event.pull_request.number || '' }}
@@ -60,8 +61,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-web-perf
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   measure:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite != 'stress' }}
@@ -303,9 +303,31 @@ jobs:
     container: ubuntu:24.04
     timeout-minutes: 300
     permissions:
+      contents: read  # the fleet client action's checkout
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       # No checkout: the gateway runner takes only thin cmux-ci clients. The bench Mac checks each sha out itself.
+      # A packed cmux-ctl-linux-x64 slot runs these steps in a container with no ~/.local/bin/cmux-ci (the gateway
+      # Mac this job left in #78954 had one), so the job fetches the fleet client first. Its own folder, checked out
+      # last, so no later checkout cleans it away.
+      - name: Check out the fleet client action
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .fleet-client
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          filter: blob:none
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - name: Fetch the fleet client
+        uses: ./.fleet-client/.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: stress at base and head on the bench Mac
         env:
           BASE: ${{ inputs.base }}

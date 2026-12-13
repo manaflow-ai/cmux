@@ -26,8 +26,8 @@ env:
   # zizmor and gitleaks fail a change only on a security hole it adds (scripts/static-analysis/ratchet.py ZIZMOR_HOLES,
   # any gitleaks secret); every other finding is report-only. "0" makes the holes warnings too.
   CMUX_STATIC_ANALYSIS_BLOCKING: "1"
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   workflow-guard-submodule-forward-only:
@@ -807,6 +807,8 @@ jobs:
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
           python3 tests/test_nightly_job_budget_covers_overlay.py
+          python3 tests/test_nightly_helpers_joined_before_stray_fence.py
+          python3 tests/test_nightly_overlay_step_finds_its_script.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2301,6 +2303,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_pr_build.py
 
+      - name: Validate the nightly helpers checkout has every .gitignore on disk
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_helpers_gitignore_on_disk.py
+
       - name: Validate registered style guards level
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_style_guards_level.py
@@ -2416,6 +2422,7 @@ jobs:
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_bwrap_jobs_ask_userns.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_compile_ts_runner_fits.py
@@ -2424,10 +2431,12 @@ jobs:
           python3 tests/test_ci_decide_skip_unchanged_app.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_infra_lay_checkout_sparse.py
           python3 tests/test_ci_infra_overlay_fetch_environment.py
           python3 tests/test_ci_infra_overlay_one_artifact.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
+          python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
@@ -2462,6 +2471,7 @@ jobs:
           python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_venv_real_python.py
           python3 tests/test_ci_workflow_fleet_mac_brew.py
+          python3 tests/test_ci_warm_target_namespaces.py
           python3 tests/test_clippy_base_seed_due.py
           python3 tests/test_cmux_linux_archive.py
           python3 tests/test_cmux_machine_channel_no_run_cancel.py
@@ -2525,6 +2535,7 @@ jobs:
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
+          python3 tests/test_ci_overlay_not_cleaned.py || status=1
           python3 tests/test_ci_windows_check_nasm.py || status=1
           python3 tests/test_ci_overlay_scripts_run_with_bash.py || status=1
           python3 tests/test_ci_push_runs_coalesce.py || status=1
@@ -2548,6 +2559,7 @@ jobs:
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
+          python3 tests/test_secret_jobs_owned_only_overflow.py || status=1
           exit "$status"
 
       # Checks kept lane = "manual" only by the 2026-10-23 no-new-CI rule (lifted 2026-11-18): the diff-scoped
@@ -3373,6 +3385,10 @@ jobs:
       - name: Validate nightly builds and signers never cancel or replace a waiting run
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_delivery_concurrency.py
+
+      - name: Validate no workflow cancels a started build on main, feat-cmux-next, nightly-next or a tag
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_lint_base_cancel.py
 
       - name: Validate the nightly-next feed writers' R2 lease
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

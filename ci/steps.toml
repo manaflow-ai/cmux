@@ -3373,9 +3373,10 @@ inputs = [
   "tests/test_web_lint_prepush.py",
   "tests/git_fixture_env.py",
   "tests/real_git.py",
+  "tests/unittest_shard.py",
   ".github/workflows/cmux-next-web-lint.yml",
 ]
-run = "python3 tests/test_web_lint_prepush.py"
+run = '''printf '%s\n' 1/3 2/3 3/3 | xargs -P 3 -n 1 python3 tests/test_web_lint_prepush.py --shard'''
 
 # The webviews check:* ratchets (scripts/ci/fast_gate_webviews_checks.py: surface-bypass, catalog-unused,
 # fixed-waits, design-tokens, ...) on a landing head of the affected tier. Before this they ran only in ci-web's
