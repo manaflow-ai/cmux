@@ -303,6 +303,25 @@ class GhCallTest(unittest.TestCase):
         run.assert_called_once()
         nap.assert_not_called()
 
+    def test_the_default_wait_is_the_jobs_room_so_a_full_reset_fits(self):
+        # 2026-12-13, run 49120685533: a reset 1297 s away met a flat 1200 s budget inside a 70 min job.
+        env = {"JOB_END_EPOCH": str(int(golden.time.time()) + 4200)}
+        with mock.patch.dict(golden.os.environ, env):
+            golden.os.environ.pop("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", None)
+            self.assertGreater(golden.wait_budget(), 3700)
+            runs = [self.proc(1, "API rate limit exceeded"), self.proc(0)]
+            # gh_run calls run_bounded (Popen), so subprocess.run is not the seam: patching it let a real gh run.
+            with mock.patch.object(golden, "run_bounded", side_effect=runs), \
+                    mock.patch.object(golden, "rate_reset_in", return_value=1297), \
+                    own_sleep(golden) as nap:
+                self.assertTrue(golden.gh_call("repos/o/r/statuses/x"))
+            nap.assert_called_once_with(1297)
+
+    def test_an_explicit_wait_setting_still_wins(self):
+        with mock.patch.dict(golden.os.environ, {"NIGHTLY_GOLDEN_RATE_WAIT_SECONDS": "30",
+                                                 "JOB_END_EPOCH": str(int(golden.time.time()) + 4200)}):
+            self.assertEqual(golden.wait_budget(), 30)
+
 class GhRunTransientTest(unittest.TestCase):
     """Every gh api call (reads, writes, the rate-limit probe) retries GitHub's transient 5xx and timeouts, bounded."""
 
