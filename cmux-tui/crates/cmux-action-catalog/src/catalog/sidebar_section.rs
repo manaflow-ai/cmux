@@ -636,7 +636,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "list.dash",
         surfaces: KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "view", 104).folder("options").label(t("Localizable", "menu.sidebar.densityCompact", "Compact Rows"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-density-compact",
         ..Action::DEFAULT
     },
@@ -648,7 +648,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "list.bullet",
         surfaces: KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "view", 105).folder("options").label(t("Localizable", "menu.sidebar.densityComfortable", "Comfortable Rows"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-density-comfortable",
         ..Action::DEFAULT
     },
@@ -660,7 +660,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "list.bullet.below.rectangle",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "view", 106).folder("options").label(t("Localizable", "menu.sidebar.densityExpanded", "Expanded Rows"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-density-expanded",
         ..Action::DEFAULT
     },
