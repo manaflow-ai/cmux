@@ -57,7 +57,7 @@ def is_mint(step: dict) -> bool:
 # tests/test_supplychain_security.py, which wants every dispatchable job holding a credential in an environment).
 # ci-routing-agent has no protection rules, no reviewers and no secrets, so it gates nothing and adds nothing: the
 # guard still runs at once and still holds no secret but the read-only mint. Any other environment fails.
-ROUTING_ONLY = "${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
+ROUTING_ONLY = "${{ !contains(fromJSON('[\"pull_request\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
 
 
 def holds_only_the_routing_environment(job: dict) -> bool:
