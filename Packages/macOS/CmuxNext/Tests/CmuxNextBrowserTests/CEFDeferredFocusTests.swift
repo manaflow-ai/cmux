@@ -832,12 +832,16 @@ import Testing
 
         tab.setFocused(true)
         #expect(FocusSpyShim.granted == [121])
-        #expect(FocusSpyShim.embedderActive == [(121, true)])
+        #expect(FocusSpyShim.embedderActive.count == 1)
+        #expect(FocusSpyShim.embedderActive.first?.0 == 121)
+        #expect(FocusSpyShim.embedderActive.first?.1 == true)
         #expect(keys.key === window)
         #expect(keys.made.isEmpty)
 
         tab.setFocused(false)
-        #expect(FocusSpyShim.embedderActive == [(121, true), (121, false)])
+        #expect(FocusSpyShim.embedderActive.count == 2)
+        #expect(FocusSpyShim.embedderActive.last?.0 == 121)
+        #expect(FocusSpyShim.embedderActive.last?.1 == false)
     }
 
     /// The same hand-over for a grant that waited for the page to show (``CEFTab/grantPendingFocusIfShown()``): a
