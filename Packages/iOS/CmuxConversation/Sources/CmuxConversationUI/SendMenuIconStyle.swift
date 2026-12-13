@@ -64,6 +64,16 @@ enum SendMenuIconStyle: String, CaseIterable {
     static let tileSide: CGFloat = 36
     static let discSide: CGFloat = 40
 
+    /// The glass chip's rim and shadow, which are CGColors and so are
+    /// resolved by hand for the current look.
+    @MainActor
+    static func applyChipColors(_ disc: UIView) {
+        let dark = disc.traitCollection.userInterfaceStyle == .dark
+        disc.layer.borderColor = UIColor(white: dark ? 1 : 0, alpha: dark ? 0.22 : 0.08).cgColor
+        disc.layer.shadowColor = UIColor.black.cgColor
+        disc.layer.shadowOpacity = dark ? 0 : 0.10
+    }
+
     /// The row's icon view, sized to the 54 pt slot; nil for `.none`.
     @MainActor
     func iconView(for kind: SendMenuIcons.Kind?, fallbackArtwork: UIImage?) -> UIView? {
@@ -100,16 +110,29 @@ enum SendMenuIconStyle: String, CaseIterable {
             return container
         case .glass:
             guard let kind else { return nil }
+            // A glass chip drawn by hand: a `UIGlassEffect` nested in the
+            // menu's own glass container merges into the panel and draws
+            // nothing visible (captured on iOS 27.2), so the disc is a
+            // translucent fill with a hairline rim and a soft shadow.
             let container = UIView(frame: slot)
-            let disc = makeGlassView(cornerRadius: Self.discSide / 2)
-            disc.frame = CGRect(x: (side - Self.discSide) / 2, y: (side - Self.discSide) / 2, width: Self.discSide, height: Self.discSide)
-            if #unavailable(iOS 26.0) { disc.backgroundColor = .tertiarySystemFill }
+            let disc = UIView(frame: CGRect(x: (side - Self.discSide) / 2, y: (side - Self.discSide) / 2, width: Self.discSide, height: Self.discSide))
+            disc.layer.cornerRadius = Self.discSide / 2
+            disc.layer.cornerCurve = .continuous
+            disc.backgroundColor = UIColor.resolving { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.72) }
+            disc.layer.borderWidth = 0.5
+            disc.layer.shadowOffset = CGSize(width: 0, height: 1)
+            disc.layer.shadowRadius = 3
+            disc.layer.shadowPath = UIBezierPath(ovalIn: disc.bounds).cgPath
             let glyph = UIImageView(image: UIImage(systemName: Self.symbol(for: kind, filled: false), withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium, scale: .medium)))
             glyph.tintColor = .label
             glyph.contentMode = .center
             glyph.frame = disc.bounds
-            disc.contentView.addSubview(glyph)
+            disc.addSubview(glyph)
             container.addSubview(disc)
+            Self.applyChipColors(disc)
+            container.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: UIView, _: UITraitCollection) in
+                if let disc = view.subviews.first { Self.applyChipColors(disc) }
+            }
             return container
         }
     }
