@@ -361,7 +361,7 @@ function fieldGrows(field: HTMLElement, to: number) {
   field.dispatchEvent(
     new dom.window.CustomEvent(FIELD_GROWTH_EVENT, {
       bubbles: true,
-      detail: { to, easing: "ease-out", duration: 60, animation: motion },
+      detail: { from: Number(field.dataset.height), to, easing: "ease-out", duration: 60, animation: motion },
     }),
   );
 }
