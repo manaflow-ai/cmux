@@ -1522,7 +1522,10 @@ FAKE = textwrap.dedent("""\
         marker = Path(barrier) / ("started-" + name.replace(" ", "-").replace("/", "-"))  # "db expand/contract"
         marker.touch()
         expected = int(os.environ.get("FAKE_BARRIER_COUNT", "1"))
-        deadline = time.monotonic() + float(os.environ.get("FAKE_BARRIER_TIMEOUT", "2"))
+        # 30 s, not 2: on a loaded CI host (guards runs ~70 steps at once) one first-batch gate can start more than
+        # 2 s after another, so the barrier expired while the gates were in fact parallel. A serial runner still
+        # fails: the first gate waits alone for the whole timeout and exits with the barrier message.
+        deadline = time.monotonic() + float(os.environ.get("FAKE_BARRIER_TIMEOUT", "30"))
         while len(list(Path(barrier).glob("started-*"))) < expected and time.monotonic() < deadline:
             time.sleep(0.01)
         if len(list(Path(barrier).glob("started-*"))) < expected:
