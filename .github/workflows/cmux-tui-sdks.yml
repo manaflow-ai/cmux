@@ -1675,20 +1675,8 @@ jobs:
       - name: Verify bubblewrap user namespaces
         run: |
           bash scripts/ci/apt-ensure.sh bubblewrap
-          # bwrap needs an unprivileged user namespace. Probe it first: a host that already allows it
-          # (an owned host's /etc/sysctl.d entry or the bwrap AppArmor profile) needs no sudo, and an
-          # owned runner user has none (run 48967517599: "sudo: a password is required").
-          # sudo only where the probe fails and sudo needs no password; else the machine's failure, named.
-          if ! bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
-            userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-            if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ] && sudo -n true 2>/dev/null; then
-              sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-            fi
-            if ! bwrap --unshare-all --ro-bind / / true; then
-              echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap (user namespaces refused) and has no passwordless sudo: set kernel.apparmor_restrict_unprivileged_userns=0 in the host's /etc/sysctl.d or give /usr/bin/bwrap an AppArmor profile with userns; the machine's failure, not the tests'"
-              exit 1
-            fi
-          fi
+          # The runner image grants bwrap userns via its scoped AppArmor profile.
+          bwrap --unshare-all --ro-bind / / true
 
       - name: A cancelled cmux_exec returns and leaves no process behind
         run: python3 tests/test_cmux_code_mode_mcp.py
