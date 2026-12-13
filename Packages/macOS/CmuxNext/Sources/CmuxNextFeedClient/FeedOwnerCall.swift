@@ -61,13 +61,15 @@ package nonisolated struct FeedOwnerCall: Sendable {
     /// ``send(_:_:)`` and ``read(_:)`` off the caller's actor: only the request's JSON text is made on it, and the
     /// body comes back read. RFD 0226: the team publish (`CloudTeamPublisher.flush`) ran the daemon call and both
     /// JSON passes on main, 10 of 303 main-thread samples in Leo's NIGHTLY 1e406d1.
-    package func call(_ route: Route, _ body: [String: Any]) async throws -> sending [String: Any] {
+    package func call(_ route: Route, _ body: [String: Any]) async throws -> sending (status: Int, body: [String: Any]) {
         let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
         return try await Self.read(route, json: text, on: self)
     }
 
-    @concurrent private static func read(_ route: Route, json text: String, on call: FeedOwnerCall) async throws -> sending [String: Any] {
-        try read(try await call.send(route, json: text))
+    @concurrent private static func read(_ route: Route, json text: String, on call: FeedOwnerCall) async throws
+        -> sending (status: Int, body: [String: Any]) {
+        let reply = try await call.send(route, json: text)
+        return (reply.status, try read(reply))
     }
 
     @concurrent private func send(_ route: Route, json text: String) async throws -> Reply {
