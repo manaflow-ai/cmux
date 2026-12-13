@@ -92,7 +92,17 @@ jobs:
             /scripts/measure/budget_gate/
             /docs/benches/relevance-map.toml
             /.gitmodules
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      # A packed slot's container has no ~/.local/bin/cmux-ci (the mac-gateway runner it left in #78954 did), so it
+      # fetches the fleet client like every other gateway job. Without this every run failed "cmux-ci is not
+      # installed on runner cmux-ctl-..." (runs 48964791762, 49023778614, 2026-12-12).
+      - name: Fetch the fleet client
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: the last daily run with results
         id: previous
         env:
