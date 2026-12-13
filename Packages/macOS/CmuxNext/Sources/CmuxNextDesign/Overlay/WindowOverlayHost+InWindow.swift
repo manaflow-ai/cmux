@@ -82,6 +82,20 @@ extension WindowOverlayHost {
         return view.isDescendant(of: host.panel.root)
     }
 
+    /// Where `window`'s in-window overlays show (window coordinates), for a window image (`debug.window_snapshot`, a
+    /// person's own capture; an agent's masked capture keeps the paint, so no overlay shows a page's text): it paints Chromium's image of each page over the page's area, and in-window the
+    /// overlays are views of the window under that paint, so it leaves these rects uncovered (a dialog's card, a
+    /// toast; never a dialog's whole region or an overlay that lets every click through). Empty with the overlays in
+    /// the panel, which the image composites over the pages already.
+    public static func inWindowOverlayRects(of window: NSWindow) -> [NSRect] {
+        guard let host = existingHost(for: window), host.isRootInWindow else { return [] }
+        return host.handles.flatMap { handle -> [NSRect] in
+            let visible = host.visibleRegion(of: handle)
+            guard let card = host.mouseRect(of: handle) else { return handle.options.passesThroughClicks ? [] : visible }
+            return visible.map { $0.intersection(card) }.filter { !$0.isEmpty }
+        }
+    }
+
     /// The newest modal overlay shown on `window` itself (in-window), if any.
     public static func inWindowModalContent(of window: NSWindow) -> NSView? {
         guard let host = existingHost(for: window), host.isRootInWindow else { return nil }

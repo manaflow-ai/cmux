@@ -122,7 +122,7 @@ test("an agent telepointer with no pointer draws the agent's cursor with no clic
   expect(hidden).not.toContain("acpmux-cu-preview__arrow");
 });
 
-test("a card at its first place sits beside the column, with resize handles and the expand button on its top right", () => {
+test("a card at its first place sits at the top right, with resize handles and the expand button on its top right", () => {
   const html = movableMarkup({ ...running, place: { x: 1, y: 0, size: "small" } });
   expect(html).toMatch(/^<div class="acpmux-cu-preview" data-movable="">/);
   expect(html).toContain('class="acpmux-cu-preview__full" aria-label="Full Size" aria-pressed="false"');

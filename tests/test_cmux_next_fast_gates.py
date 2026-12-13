@@ -52,6 +52,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_cmux_next_expr():
+    spec = importlib.util.spec_from_file_location("cmux_next_expr", ROOT / "tests/cmux_next_expr.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 NOT_POOL = "!startsWith(runner.name, 'cmux-runner-pool-')"
 WORKFLOW = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
 GUARDS = ROOT / ".github/workflows/cmux-next-guards.yml"
@@ -67,6 +74,7 @@ GATE_SCRIPTS = {
     "entry logs": "scripts/ci/entry_logs.py",
     "huge files": "scripts/ci/check_huge_files.py",
     "test struct literals": "scripts/ci/check_test_struct_literals.py",
+    "access levels": "scripts/ci/access_levels.py",
     "settings catalog keys": "scripts/ci/settings_catalog_keys.py",
     "egress gate": "scripts/ci/egress_new_sites.py",
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
@@ -156,7 +164,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "compile-swift-tests", "settings-schema", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
@@ -173,6 +181,24 @@ class WorkflowShape(unittest.TestCase):
             # the decision takes no pool runner.
             if key == "resolve":
                 continue
+            # post holds the App key and a statuses write, so it runs on owned runners only: the gate label on attempt
+            # 1, else cmux-linux; no overflow switch and no vendor label (cmux#79871 moved it off the hosted gate switch
+            # of cmux#77433). tests/test_ci_namespace_overflow_read.py OWNED_GATE_JOBS holds the same tail.
+            if key == "post":
+                runs_on = str(each.get("runs-on"))
+                self.assertTrue(runs_on.endswith("|| github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}"),
+                                runs_on)
+                for vendor in ("CI_GATE_LINUX", "CI_OVERFLOW_LINUX", "nscloud-", "blacksmith-"):
+                    self.assertNotIn(vendor, runs_on)
+                continue
+            # compile-ts takes the m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint
+            # peaks at 7.7 GiB and was SIGKILLed on an 8 GiB runner (cmux#80216). tests/test_ci_compile_ts_runner_fits.py
+            # holds its exact tail.
+            if key == "compile-ts":
+                self.assertTrue(str(each.get("runs-on")).endswith(
+                    "|| vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m || "
+                    "fromJSON('[\"cmux-linux\",\"cmux-m\"]') }}"), each.get("runs-on"))
+                continue
             # A reusable-workflow caller (the head fail-fast job) takes its runner and bound in the called workflow.
             if "uses" in each:
                 continue
@@ -187,6 +213,8 @@ class WorkflowShape(unittest.TestCase):
                         "'ubuntu-24.04' || "), runner)
                     self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runner)
                     self.assertNotIn("needs.", runner)
+                    # No runner reads an input: the overflow picker (fast_gates_runner.py) is gone (CI v2 R2, RFD 0106
+                    # step 8); the controller places every cmux-linux job.
                     self.assertNotIn("inputs.", runner)
                     # #48644 (2026-11-23): every own-branch Linux job, the write-token ones too, takes the one
                     # cmux-linux label; only the fork branch reads a variable.
@@ -203,11 +231,15 @@ class WorkflowShape(unittest.TestCase):
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
                 # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
+                # 2026-12-06: the job also waits up to 15 min for the controller's Rust verdict and up to 30 min for
+                # its seed steps on a cold runner; at 70 a cold run was cancelled 38 min into a 60 min clippy (#75859).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 70, "compile-ios-rust": 30,
-                         # compile-ts installs and typechecks up to 14 workspaces, 4 at a time, each bounded at 10 min
-                         # (TS_TIMEOUT_S), and again on the base for a red.
-                         "compile-ts": 30}.get(key, 15)
+                         "compile-rust": 110, "compile-ios-rust": 30,
+                         # settings-schema runs cmux-config's tests on settings PRs (cmux#78772).
+                         "settings-schema": 30,
+                         # compile-ts installs and typechecks up to 15 workspaces, 4 at a time, each bounded at 10 min
+                         # (TS_TIMEOUT_S; webviews 15, TS_TIMEOUTS), and again on the base for a red.
+                         "compile-ts": 40}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -256,7 +288,7 @@ class WorkflowShape(unittest.TestCase):
             git(seed, "add", "-A")
             git(seed, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "two")
             sha = git(seed, "rev-parse", "HEAD").strip()
-            git(tmp, "clone", "-q", "--bare", str(seed), str(tmp / "mirror.git"))
+            git_fixture_env.clone_repo(seed, tmp / "mirror.git", "--bare")
             run = step["run"].replace("/var/lib/cmux-git/cmux.git/objects", str(tmp / "mirror.git/objects")).replace(
                 "https://github.com/$GITHUB_REPOSITORY", "file://" + str(seed))
             ws = tmp / "ws"
@@ -559,6 +591,61 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("format('-label-{0}', github.run_id)", concurrency["group"])
         self.assertIs(concurrency["cancel-in-progress"], True)
 
+    def test_a_pull_request_run_never_cancels_the_landing_dispatch(self):
+        """cmux#75859, 2026-12-07: the landing dispatch (run 47730963766, 01:44Z) waited 16 min for a runner, and at
+        02:01Z pr router's callee for the same head took the group fast-gates-75859 and cancelled it ("a higher
+        priority waiting request"). GitHub delivered that push's pull_request event 16 min late (02:00:36Z), and on
+        the land tier that run skips the gates, so the merge lost its only verdict. A pull request run that skips
+        the gates keys a group of its own. A dispatch and a pull request run that gates still share one group, so
+        two verdicts for one head never post at once (the post job has no freshness check)."""
+        sys.path.insert(0, str(ROOT / "tests"))
+        import itertools  # noqa: PLC0415
+
+        import cmux_next_expr  # noqa: PLC0415
+
+        doc = workflow()
+        group, resolve_if = doc["concurrency"]["group"], doc["jobs"]["resolve"]["if"]
+
+        def dispatch(pr: str, run_id: str) -> str:
+            return cmux_next_expr.evaluate(group, {"github.event_name": "workflow_dispatch", "inputs.pr": pr,
+                                                   "github.run_id": run_id})
+
+        def pull_request(action: str = "synchronize", run_id: str = "9", **extra) -> dict:
+            return {"github.event_name": "pull_request", "github.event.action": action, "github.run_id": run_id,
+                    "github.repository": "manaflow-ai/cmux",
+                    "github.event.pull_request.number": 75859, "github.event.pull_request.base.ref": "feat-cmux-next",
+                    "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux",
+                    "github.event.pull_request.head.sha": "a" * 40, "github.event.pull_request.draft": False,
+                    "github.event.pull_request.labels.*.name": [], **extra}
+
+        self.assertEqual(dispatch("75859", "1"), "fast-gates-75859")
+        self.assertEqual(dispatch("75859", "1"), dispatch("75859", "2"), "a newer dispatch replaces the older one")
+        self.assertNotEqual(dispatch("75859", "1"), dispatch("75860", "1"))
+        # The land tier's run (cmux#75859's): it skips the gates, so it cannot cancel the dispatch.
+        land_tier = pull_request(**{"github.event.pull_request.labels.*.name": ["ready-to-land"]})
+        self.assertFalse(cmux_next_expr.evaluate(resolve_if, land_tier))
+        self.assertNotEqual(cmux_next_expr.evaluate(group, land_tier), dispatch("75859", "1"))
+        # A run that gates (the land tier off): it and the dispatch replace each other, as before.
+        gating = pull_request(**{"vars.CI_LAND_TIER": "0"})
+        self.assertTrue(cmux_next_expr.evaluate(resolve_if, gating))
+        self.assertEqual(cmux_next_expr.evaluate(group, gating), dispatch("75859", "1"))
+        self.assertEqual(cmux_next_expr.evaluate(group, gating),
+                         cmux_next_expr.evaluate(group, {**gating, "github.run_id": "10",
+                                                         "github.event.pull_request.head.sha": "b" * 40}),
+                         "a newer push replaces the older push's gating run")
+        # The group's skip test is resolve's own `if`, on every pull request a push opens or updates.
+        for action, labels, draft, base, fork, land_tier_var, per_pr, one_shot, cheap in itertools.product(
+                ("synchronize", "opened", "reopened"), ([], ["full-ci"], ["ready-to-land"], ["full-ci", "ready-to-land"]),
+                (False, True), ("feat-cmux-next", "main"), (False, True), ("", "0"), ("", "1"), ("", "0"), ("", "0")):
+            context = pull_request(action, **{
+                "github.event.pull_request.labels.*.name": labels, "github.event.pull_request.draft": draft,
+                "github.event.pull_request.base.ref": base,
+                "github.event.pull_request.head.repo.full_name": "someone/cmux" if fork else "manaflow-ai/cmux",
+                "vars.CI_LAND_TIER": land_tier_var, "vars.CI_LAND_FULL_PER_PR": per_pr,
+                "vars.CI_FULL_CI_ONE_SHOT": one_shot, "vars.CI_DRAFT_CHEAP_TIER": cheap})
+            gates = bool(cmux_next_expr.evaluate(resolve_if, context))
+            self.assertEqual("-nogates-" not in cmux_next_expr.evaluate(group, context), gates, context)
+
     def test_permissions_are_minimal(self):
         doc = workflow()
         self.assertEqual(doc["permissions"], {"contents": "read"})
@@ -716,7 +803,8 @@ class WorkflowShape(unittest.TestCase):
                 (root / "files.tsv").write_text("".join("\t".join(row) + "\n" for row in files))
                 output = root / "output"
                 output.write_text("")
-                env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
+                env = {**os.environ, "PR_FILES_OK": step["env"]["PR_FILES_OK"],
+                       "PATH": f"{bin_dir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
                        "LABELS": labels, "PR": "28116", "BASE": head, "RUNNER_TEMP": str(root),
                        "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(output),
                        "FILES": str(root / "files.tsv"), "CALLS": str(root / "calls")}
@@ -738,6 +826,79 @@ class WorkflowShape(unittest.TestCase):
             # No file list, or a checkout that is not the base, writes nothing: the gates run.
             self.assertEqual(route([]), "")
             self.assertEqual(route([("modified", "tests/test_x.py", "")], head="f" * 40), "")
+
+    def test_a_failed_file_read_routes_every_gate_and_compile_on(self):
+        """cmux#75859's dispatch (run 47723636270, 2026-12-07 00:48Z): pulls/N/files met "API rate limit exceeded",
+        and gh wrote the error body to stdout. The route step left that body as its file list; the compile route
+        trusted a non-empty list, read the body's lines as paths, matched none and skipped the Rust compile for a
+        change to 34 cmux-tui files. A list counts only when the read worked and every row is a file."""
+        steps = {s.get("id"): s for s in job(workflow(), "resolve")["steps"]}
+        with tempfile.TemporaryDirectory(prefix="fast-gates-route-fail-") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            # All of scripts/ci, as the dispatch checks out: a hand list here missed ci_process_tree.py.
+            shutil.copytree(ROOT / "scripts/ci", repo / "scripts/ci",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            (repo / ".github").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / ".github/runners.json", repo / ".github/runners.json")
+            base = commit(repo, {".github/workflows/cmux-next-fast-gates.yml": WORKFLOW.read_text()}, "base")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            # gh api on an HTTP error: the body on stdout, the message on stderr, exit 1.
+            (bin_dir / "gh").write_text('#!/bin/sh\nif [ -n "$GH_FAIL" ]; then\n'
+                                        '  printf \'{\\n\\t"message": "API rate limit exceeded for installation",\\n'
+                                        '\\t"documentation_url": "https://docs.github.com/rest"\\n}\'\n'
+                                        '  echo "gh: API rate limit exceeded for installation" >&2; exit 1\nfi\n'
+                                        'cat "$FILES"\n'
+                                        # GH_CUT: page 1's rows, then a later page fails with no body.
+                                        'if [ -n "$GH_CUT" ]; then echo "gh: connection reset" >&2; exit 1; fi\n')
+            (bin_dir / "gh").chmod(0o755)
+            listed = root / "fast-check-route-files.tsv"
+
+            def run(step_id: str, *, fail: bool, files: list[tuple[str, str, str]] = (), cut: bool = False) -> str:
+                (root / "files.tsv").write_text("".join("\t".join(row) + "\n" for row in files))
+                output = root / "output"
+                output.write_text("")
+                step = steps[step_id]
+                env = {**os.environ, "PR_FILES_OK": step["env"]["PR_FILES_OK"],
+                       "PATH": f"{bin_dir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
+                       "LABELS": "", "PR": "75859", "BASE": base, "RUNNER_TEMP": str(root),
+                       "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(output),
+                       "FILES": str(root / "files.tsv"), "GH_FAIL": "1" if fail else "", "GH_CUT": "1" if cut else ""}
+                result = subprocess.run(["bash", "-c", step["run"]], cwd=repo, env=env, capture_output=True,
+                                        text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return output.read_text()
+
+            def routed(text: str) -> dict[str, str]:
+                return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+            all_on = {"swift": "true", "rust": "true", "locks": "true"}
+            # The read fails on both steps: no route, so every gate runs, and every compile runs.
+            self.assertEqual(run("route", fail=True), "")
+            self.assertFalse(listed.exists() and listed.read_text().strip(), "an error body is not a file list")
+            self.assertLessEqual(all_on.items(), routed(run("compile-route", fail=True)).items())
+            # An error body an older step left behind is no list either: the compile route reads again.
+            listed.write_text('{\n\t"message": "API rate limit exceeded for installation"\n}')
+            got = routed(run("compile-route", fail=False, files=[("modified", "cmux-tui/crates/x/src/lib.rs", "")]))
+            self.assertEqual((got["rust"], got["swift"]), ("true", "false"))
+            listed.write_text('{\n\t"message": "API rate limit exceeded for installation"\n}')
+            self.assertLessEqual(all_on.items(), routed(run("compile-route", fail=True)).items())
+            # A read cut short (page 1's rows, then a failed page) is no list either, though each row it holds is.
+            listed.unlink()
+            docs = [("modified", "docs/x.md", "")]
+            self.assertEqual(run("route", fail=False, files=docs, cut=True), "")
+            self.assertFalse(listed.exists())
+            self.assertLessEqual(all_on.items(), routed(run("compile-route", fail=False, files=docs, cut=True)).items())
+            # A pull request with no files: the read worked, so no list and every gate runs, under its own notice.
+            listed.unlink(missing_ok=True)
+            self.assertEqual(run("route", fail=False, files=[]), "")
+            # A good read still routes: docs only compile nothing, and the route step leaves the list for the compile.
+            self.assertEqual(run("route", fail=False, files=[("modified", "docs/x.md", "")]), "fast_gates=false\n")
+            got = routed(run("compile-route", fail=True))
+            self.assertEqual((got["rust"], got["swift"], got["locks"]), ("false", "false", "false"))
 
     def test_receipt_steps_run_only_the_base_verifier_and_only_when_named(self):
         doc = workflow()
@@ -1051,6 +1212,13 @@ class WorkflowShape(unittest.TestCase):
         # The bound covers that 457 s reset after a first gap, inside the light jobs' 15 minutes.
         self.assertGreaterEqual(wait, 457 + 300)
         self.assertIn("CI_POOL_TOKEN_1", post["env"]["POOL_TOKENS"])
+        # 2026-11-25 to 11-27 the secrets were never set and POOL_TOKENS ran empty, unseen (job 140219559972): an empty
+        # pool says so on every run; a set one says nothing.
+        done, _ = run_post('[[ "$*" == *statuses/* ]] && exit 0; exit 1', POOL_TOKENS=" ")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::warning title=CI pool tokens::POOL_TOKENS is empty", done.stdout)
+        done, _ = run_post('[[ "$*" == *statuses/* ]] && exit 0; exit 1', POOL_TOKENS="pool1 pool2")
+        self.assertNotIn("CI pool tokens", done.stdout)
 
     def test_web_tools_install_only_for_web_changes_or_the_webviews_checks(self):
         steps = job(workflow())["steps"]
@@ -1556,18 +1724,28 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(self.outputs()["ratchet"], "true")
         self.assertIn("acpmux", result.stderr)
 
-    def test_a_row_lowered_for_another_crate_reruns_nothing(self):
+    # Since the 2026-12-11 cmux-infra pin the landing dispatch judges every crate the pull request changes, not
+    # only one whose row the tip lowered: with cmux-tui-spec's clippy job skipped (Tier B), no other check judged a
+    # pull request's own new hits (#80378, #80385). It names the changed crates and only them.
+    def test_a_row_lowered_for_another_crate_judges_only_the_changed_crate(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
                                        cmux_tui__indexing_slicing=800)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("#8 changes acpmux:", result.stderr)
+
+    def test_a_crate_change_with_no_rust_input_judges_nothing(self):
+        result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/README.md": "notes\n"}, acpmux__indexing_slicing=693)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "false")
 
-    def test_a_lowered_tracked_lint_reruns_nothing(self):
-        # arithmetic_side_effects only warns, so a PR over its lowered row cannot turn the base red.
+    def test_a_changed_crate_is_judged_whatever_row_the_tip_lowered(self):
+        # A lowered tracked lint (arithmetic_side_effects only warns) no longer decides it: the change does.
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
                                        acpmux__arithmetic_side_effects=1400)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.outputs()["ratchet"], "false")
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("#8 changes acpmux:", result.stderr)
 
     def test_a_pull_request_with_no_rust_reruns_nothing(self):
         result = self.ratchet_dispatch({"docs/notes.md": "notes\n"}, acpmux__indexing_slicing=693)
@@ -1581,7 +1759,8 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_a_crate_dropped_from_the_baseline_counts_as_lowered_to_zero(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/cmux-tui/src/lib.rs": "fn f() {}\n"})
-        self.assertEqual(self.outputs()["ratchet"], "false", "nothing lowered yet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true", "the pull request changes cmux-tui")
         seed = self.seed
         rows = json.loads(self.panic_baseline())
         del rows["crates"]["cmux-tui"]
@@ -1703,7 +1882,7 @@ class ScriptBehavior(unittest.TestCase):
     def test_pull_request_on_a_pool_mirror_unshallows_locally_without_a_deepen_fetch(self):
         base, head, own = self.pool_merge("11")
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         work = self.pool_checkout("11", mirror)
 
         result = self.script(work, "prepare", "--event", "pull_request", "--head", head, "--base", base,
@@ -1718,7 +1897,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_pull_request_on_a_stale_pool_mirror_deepens_from_the_remote(self):
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         base, head, own = self.pool_merge("12")  # all of it newer than the mirror's sync
         work = self.pool_checkout("12", mirror)
 
@@ -1865,6 +2044,7 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(calls["entry logs"]["argv"], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["huge files"]["argv"], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["test struct literals"]["argv"][2:], ["check", "--base", base, "--head", merge])
+        self.assertEqual(calls["access levels"]["argv"][:5], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["settings catalog keys"]["argv"][0], "--root")
         self.assertEqual(calls["settings catalog keys"]["argv"][-2:], ["--base-rev", base])  # a base red is a note
         self.assertEqual(calls["egress gate"]["argv"][:4], ["--base", base, "--head", merge])
@@ -1898,7 +2078,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_only_a_red_web_lint_tries_its_safe_fixes(self):
         # Leo, 2026-11-22: "hell, maybe even should've been automatic. how are our fixit type things for lint errors
-        # and random bullshit?" A red web lint runs scripts/ci/oops/fixit_lint.py (its `--fix`); any other red, or a
+        # and random nonsense?" A red web lint runs scripts/ci/oops/fixit_lint.py (its `--fix`); any other red, or a
         # green run, pays nothing, and the run's result is the gates' either way.
         work, out = self.prepared()
         saved = os.environ.get("FIXIT_COMPILE_HEAD_SHA")
@@ -2087,6 +2267,9 @@ class ScriptBehavior(unittest.TestCase):
 FAKE_BUN = textwrap.dedent("""\
     #!/bin/sh
     if [ "$1" = install ]; then [ -n "$BUN_LOG" ] && pwd -P >> "$BUN_LOG"; exit 0; fi
+    if [ "$2" = check:bundle-matrix ] && [ -n "$BUNDLE_LOG" ]; then
+        printf '%s\\n' "$*" >> "$BUNDLE_LOG"
+    fi
     f="findings/$2"
     [ -s "$f" ] || { echo "$2: ok"; exit 0; }
     echo "$2: found"; cat "$f"; exit 1
@@ -2131,6 +2314,10 @@ class PrTier(unittest.TestCase):
 
 
 class GateBudget(unittest.TestCase):
+    def setUp(self):
+        # A run_gate that fails to stop the gate would leave it and its child blocked on signal.pause() forever.
+        process_gone.tagged(self)
+
     def test_a_gate_past_the_budget_is_stopped_with_its_children(self):
         module = load(SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
@@ -2432,9 +2619,22 @@ class WebviewsChecksGate(unittest.TestCase):
         return commit(self.repo, files, message)
 
     def gate(self, base: str) -> subprocess.CompletedProcess:
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool")}
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool"),
+               "BUNDLE_LOG": str(self.tmp / "bundle.log")}
         return subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
                               capture_output=True, text=True, env=env)
+
+    def test_matrix_reuses_the_prepared_dependencies_on_both_trees(self):
+        red = {"check:bundle-matrix": "  src/a.ts: duplicate binding\n"}
+        self.findings(red, "red base")
+        # The runner needs the matrix script on the base to retry and attribute its finding.
+        base = commit(self.repo, {"scripts/ci/web-bundle-matrix.sh": ""}, "base with the matrix")
+        self.findings(red, "merge")
+        result = self.gate(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("check:bundle-matrix fails on the base", result.stdout)
+        self.assertEqual((self.tmp / "bundle.log").read_text().splitlines(),
+                         ["run check:bundle-matrix --no-install"] * 2)
 
     def test_a_tool_killed_on_the_merge_and_the_base_is_an_infra_red_not_a_finding(self):
         # #68407's push, 2026-11-30: the cgroup's OOM killer stopped tsgolint on the merge and on the base; the two
@@ -2813,7 +3013,8 @@ class DeepenFallbackTests(unittest.TestCase):
     BUG = "BUG: builtin/pack-objects.c:5098: should_include_obj\nerror: pack-objects died of signal 6"
     LOCAL = BUG + "\nfatal: could not finish pack-objects to repack local links\nfatal: index-pack failed"
 
-    def run_deepen_fetch(self, failures: dict[str, str], alternates: str | None = None, aside_failures=None):
+    def run_deepen_fetch(self, failures: dict[str, str], alternates: str | None = None, aside_failures=None,
+                         on_call=None, fails_after_repack=True, state=None):
         module = load(SCRIPT)
         calls = []
         tmp = Path(tempfile.mkdtemp())
@@ -2829,8 +3030,14 @@ class DeepenFallbackTests(unittest.TestCase):
             if args[0] == "rev-parse":
                 return subprocess.CompletedProcess(args, 0, f"{alt}\n", "")
             calls.append(args)
+            if on_call:
+                on_call(args)
+            if args[0] == "repack":
+                return subprocess.CompletedProcess(args, 0, "", "")
             self.alternates_seen.append(alt.exists())
             table = failures if alt.exists() or aside_failures is None else aside_failures
+            if state and state.get("repacked") and not fails_after_repack:
+                table = {}
             stderr = next((err for flag, err in table.items() if flag in args), "")
             code = 128 if stderr else 0
             if check and code:
@@ -2863,9 +3070,55 @@ class DeepenFallbackTests(unittest.TestCase):
                                   aside_failures={"--filter=tree:0": "fatal: could not read from remote repository"})
         self.assertEqual(self.alternates_after, "/mirror/objects\n")
 
-    def test_a_local_links_abort_without_an_alternate_store_tries_blob_none(self):
+    def test_a_local_links_abort_without_an_alternate_store_promises_the_local_objects_and_fetches_again(self):
+        # 2026-12-03, job 144300068943: a plain actions/checkout (no alternate store) failed tree:0 and blob:none
+        # alike; blob:none never helped there, since both filters take the local-links path.
+        state = {"repacked": False}
+        calls = self.run_deepen_fetch({"--filter=tree:0": self.LOCAL}, on_call=lambda args: (
+            state.update(repacked=True) if args[0] == "repack" else None),
+            fails_after_repack=False, state=state)
+        self.assertEqual([c[0] if c[0] != "fetch" else c[4] for c in calls],
+                         ["--filter=tree:0", "repack", "--filter=tree:0"])
+
+    def test_a_local_links_abort_that_survives_the_promise_still_tries_blob_none(self):
         calls = self.run_deepen_fetch({"--filter=tree:0": self.LOCAL})
-        self.assertEqual([c[4] for c in calls], ["--filter=tree:0", "--filter=blob:none"])
+        self.assertEqual([c[0] if c[0] != "fetch" else c[4] for c in calls],
+                         ["--filter=tree:0", "repack", "--filter=tree:0", "--filter=blob:none"])
+
+    def test_a_shallow_checkout_with_no_alternate_store_deepens_with_this_git(self):
+        # The real git: a depth-2 checkout without a filter (actions/checkout), a shallow fetch of the head, then the
+        # tree:0 deepen. git 2.56 (d43b9acb05) aborts that deepen in index-pack's local-links repack; job 144300068943.
+        module = load(SCRIPT)
+        logged = []
+        module.log = logged.append
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        server = git_fixture_env.init_repo(tmp / "server", "-b", "main")
+        git(server, "config", "uploadpack.allowFilter", "true")
+        git(server, "config", "uploadpack.allowAnySHA1InWant", "true")
+        commit(server, {"top": "0\n"}, "root")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(40)])
+        git(server, "branch", "side")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(40, 60)])
+        git(server, "checkout", "-q", "side")
+        commits(server, [({f"s/x{n % 3}": f"{n}\n"}, f"side {n}") for n in range(10)])
+        git(server, "merge", "-q", "--no-edit", "main")
+        head = git(server, "rev-parse", "HEAD")
+        git(server, "checkout", "-q", "main")
+        commits(server, [({f"d{n % 7}/e/f": f"{n}\n", "top": f"{n}\n"}, f"main {n}") for n in range(60, 80)])
+        base = git(server, "rev-parse", "HEAD")
+        work = git_fixture_env.init_repo(tmp / "work")
+        git(work, "remote", "add", "origin", f"file://{server}")
+        git(work, "fetch", "-q", "--no-tags", "--depth=2", "origin", f"+{base}:refs/remotes/origin/main")
+        git(work, "checkout", "-q", "--force", "-B", "main", "refs/remotes/origin/main")
+        wants = [f"+{head}:{module.HEAD_REF}", f"+{base}:{module.BASE_REF}"]
+        git(work, "fetch", "-q", "--no-tags", "--depth=2", "origin", *wants)
+
+        module.deepen_fetch(work, "origin", "--deepen=32", wants)
+
+        self.assertTrue(git(work, "merge-base", head, base))
+        # commits only: the blob:none fallback brings every passed commit's trees (835 s on 2026-11-23)
+        self.assertFalse([line for line in logged if module.DEEPEN_FALLBACK_FILTER in line], logged)
 
     def test_a_clean_deepen_fetches_once(self):
         self.assertEqual(len(self.run_deepen_fetch({})), 1)
@@ -2996,12 +3249,8 @@ class CargoLocksGateTest(unittest.TestCase):
         self.assertIn("locks=true", route)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MergedTreeCompile(unittest.TestCase):
-    """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level shit you would've seen block
+    """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level stuff you would've seen block
     scompiles and thereforeshouldnt merge"). cmux#67401 landed a private `ChatName` re-export at 11:48Z and cmux-tui
     stopped compiling on feat-cmux-next: the dispatch that posts cmux-next/fast-gates on the head merged with the tip
     ran no compile, and post never read one."""
@@ -3032,9 +3281,72 @@ class MergedTreeCompile(unittest.TestCase):
                      "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
             self.assertEqual(route([path])["swift"], "true", path)
         self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
-        # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
+        # webviews/ participates in the merged-tree TypeScript compile route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
-                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})
+                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": "webviews"})
+
+    def test_shared_package_compile_inputs_route_like_macos_packages(self):
+        # CmuxNext links local Shared packages; their native sources and package
+        # metadata must reach the compile gate, while documentation must not.
+        inputs = ("Sources/Theme.swift", "Package.swift", "Package.resolved",
+                  "Sources/C/a.m", "Sources/C/a.mm", "Sources/C/a.c",
+                  "Sources/C/a.cc", "Sources/C/a.cpp", "Sources/C/a.h",
+                  "Sources/C/a.hpp", "Sources/C/module.modulemap")
+        for tree in ("macOS", "Shared"):
+            for relative in inputs + ("README.md",):
+                path = f"Packages/{tree}/Example/{relative}"
+                with self.subTest(path=path):
+                    expected = "false" if relative == "README.md" else "true"
+                    self.assertEqual(self.module.compile_route([path])["swift"], expected)
+
+    def test_compile_route_executes_the_overlay_in_both_checkout_layouts(self):
+        steps = self.jobs["compile-route"]["steps"]
+        route = next(s for s in steps if s.get("id") == "route")
+        overlay = next(s for s in reversed(steps[:steps.index(route)])
+                       if s.get("name") == "Lay ci-stable scripts/ci (RFD 0284)")
+
+        def runner_path(value, pool):
+            if not value.startswith("${{"):
+                return value
+            match = re.fullmatch(
+                r"\$\{\{ startsWith\(runner.name, 'cmux-runner-pool-'\) && '([^']+)' \|\| '([^']+)' \}\}(.*)",
+                value)
+            self.assertIsNotNone(match, value)
+            return match.group(1 if pool else 2) + match.group(3)
+
+        for pool in (False, True):
+            with self.subTest(pool=pool), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cwd = root / runner_path(route["working-directory"], pool)
+                scripts = cwd / "scripts/ci"
+                scripts.mkdir(parents=True)
+                # The checked-in copy must not win over the downloaded artifact.
+                names = ("compile_test_plan.py", "cmux_next_fast_gates.py", "fast_gate_static_checks.py")
+                for name in names:
+                    (scripts / name).write_text("raise SystemExit('stale checkout script ran')\n", encoding="utf-8")
+                destination = root / runner_path(overlay["with"]["path"], pool)
+                destination.mkdir(parents=True, exist_ok=True)
+                for name, output in zip(names, ("Packages/Shared/OverlayPlan", "ts_workspaces=overlay", "false")):
+                    (destination / name).write_text(f"print({output!r})\n", encoding="utf-8")
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                fake_git = bin_dir / "git"
+                fake_git.write_text("#!/bin/sh\ncase $1 in\n"
+                                    "rev-parse) echo base ;;\n"
+                                    "diff) echo Packages/Shared/Example/Sources/Change.swift ;;\n"
+                                    "*) exit 1 ;;\nesac\n", encoding="utf-8")
+                fake_git.chmod(0o755)
+                out = root / "output"
+                env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out)}
+                result = subprocess.run(["bash", "-c", route["run"]], cwd=cwd, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                values = dict(line.split("=", 1) for line in out.read_text().splitlines())
+                self.assertEqual(values["swift"], "true")
+                self.assertEqual(values["swift_test_packages"], "OverlayPlan")
+                self.assertEqual(values["ts_workspaces"], "overlay")
+                self.assertEqual(values["static"], "false")
 
     def test_no_file_list_runs_both_compiles(self):
         self.assertEqual(self.module.compile_route(None),
@@ -3199,8 +3511,9 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(route(["libs/svix-webhook/src/a.ts"]), ["backend", "cmux-vm"])
         self.assertEqual(route(["cmux-tui/bindings/typescript/src/a.ts"]),
                          ["cmux-tui-bindings-ts", "cmux-tui-frontends-web"])
-        # Prose, webviews/ and web/ (their own typechecks) route nothing.
-        self.assertEqual(route(["mux/README.md", "webviews/src/a.ts", "web/app/page.tsx"]), [])
+        # Prose and web/ (its own typecheck) route nothing; webviews/ has a compile route.
+        self.assertEqual(route(["mux/README.md", "web/app/page.tsx"]), [])
+        self.assertEqual(route(["webviews/src/a.ts"]), ["webviews"])
         self.assertEqual(route(None), list(self.module.TS_WORKSPACES))
         self.assertEqual(self.module.compile_route(["mux/src/a.ts", "backend/apps/api/x.ts"])["ts_workspaces"],
                          "backend,mux")
@@ -3211,6 +3524,40 @@ class MergedTreeCompile(unittest.TestCase):
                 self.assertIn(command.split()[-1], pkg.get("scripts", {}), name)
             for path in extra:
                 self.assertTrue((ROOT / path).exists(), (name, path))
+
+    # The webviews/ paths of the four pull requests that merged into feat-cmux-next with type errors on 2026-12-06 (base
+    # fixed in #76102): ci-web.yml's webviews-typecheck and the fast-gates job's webviews checks both skip a head not
+    # handed to land, and compile-ts left webviews/ out as "typechecked already".
+    WEBVIEWS_TYPE_ERROR_PRS = {
+        "#75371": ["webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx",
+                   "webviews/src/agent-session/acpmux/newtab/suggestionsAnchor.ts"],
+        "#75699": ["webviews/scripts/pages/bundle.mjs", "webviews/src/agent-session/acpmux/newTabModel.ts"],
+        "#75574": ["webviews/src/agent-session/acpmux/App.tsx", "webviews/src/agent-session/acpmux/ForkPendingLine.tsx"],
+        "#74960": ["webviews/src/agent-session/acpmux/conversation/conversation.css",
+                   "webviews/test/focus-within-reveal.test.ts"],
+    }
+
+    def test_a_webviews_change_typechecks_webviews_on_every_pull_request(self):
+        expr = _load_cmux_next_expr()
+        for pr, paths in self.WEBVIEWS_TYPE_ERROR_PRS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("webviews", self.module.compile_route(paths)["ts_workspaces"].split(","))
+        self.assertEqual(self.module.ts_route(["cmux-tui/crates/acpmux/spec/acpmux-protocol.json"]), ["webviews"])
+        self.assertEqual(self.module.ts_route(["webviews/README.md"]), [])
+        # A plain pull request head into feat-cmux-next (no label, not handed to land) runs the route and the typecheck.
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        context = {"github.event_name": "pull_request", "github.event.action": "synchronize",
+                   "github.event.pull_request.base.ref": "feat-cmux-next", "github.event.pull_request.draft": False,
+                   "github.event.pull_request.labels.*.name": [],
+                   "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux",
+                   "github.repository": "manaflow-ai/cmux", "needs.compile-route.outputs.ts_workspaces": "webviews"}
+        self.assertTrue(expr.evaluate(jobs["compile-route"]["if"], context))
+        self.assertTrue(expr.evaluate(jobs["compile-ts"]["if"], context))
+        for word in ("ready-to-land", "full-ci", "CI_LAND"):
+            self.assertNotIn(word, jobs["compile-ts"]["if"])
+        directory, _setup, command, extra = self.module.TS_WORKSPACES["webviews"]
+        self.assertEqual(command, "bun run typecheck")
+        self.assertGreaterEqual(self.module.TS_TIMEOUTS["webviews"], 900)
 
     def test_ts_judge_fails_only_what_the_change_adds(self):
         judge = self.module.ts_judge
@@ -3363,3 +3710,129 @@ class CompileRustLandTier(unittest.TestCase):
         # Another gate's red stays red.
         self.assertEqual(self.verdict("failure", "skipped", "skipped", deferred="true"), "failure")
         self.assertEqual(self.verdict("success", "skipped", "skipped", ts="failure", deferred="true"), "failure")
+
+
+class ControllerPlacementHandoffTests(unittest.TestCase):
+    """Controller-placed fast-gates (static-checks, compile-rust) and tui-spec clippy with Actions fallback."""
+
+    def test_fleet_compile_result_fast_phases_require_base_and_pass_query_param(self):
+        reader = ROOT / "scripts/ci/fleet_compile_result.py"
+        spec = importlib.util.spec_from_file_location("fleet_compile_result_fg", reader)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        head, base = "a" * 40, "b" * 40
+
+        for phase in ("fast-static-checks", "fast-compile-rust", "fast-clippy-changed"):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mod.main(["--sha", head, "--repo", "manaflow-ai/cmux", "--phase", phase])
+            self.assertEqual(rc, 0)
+            self.assertEqual(buf.getvalue().strip(), "none")
+
+            seen_urls = []
+
+            def fake_fetch(url, timeout):
+                seen_urls.append(url)
+                return 200, {
+                    "sha": head,
+                    "repo": "manaflow-ai/cmux",
+                    "recipe_version": 2,
+                    "configuration": phase,
+                    "state": "pass",
+                    "job_id": "job123",
+                }, None
+
+            word, _ = mod.read(
+                head, "manaflow-ai/cmux", pr="42", wait=30, no_record=10,
+                fetch=fake_fetch, phase=phase, base_sha=base,
+            )
+            self.assertEqual(word, "pass")
+            self.assertEqual(len(seen_urls), 1)
+            self.assertIn(f"phase={phase}", seen_urls[0])
+            self.assertIn(f"base={base}", seen_urls[0])
+
+    def test_fast_gates_and_tui_spec_keep_actions_fallback(self):
+        fg = yaml.safe_load(WORKFLOW.read_text())
+        for job_name, phase, opt_out in [
+            ("static-checks", "fast-static-checks", "CI_FAST_STATIC_CHECKS_CONTROLLER"),
+            ("compile-rust", "fast-compile-rust", "CI_FAST_COMPILE_RUST_CONTROLLER"),
+        ]:
+            steps = fg["jobs"][job_name]["steps"]
+            ctrl = [s for s in steps if s.get("id") == "controller"]
+            self.assertEqual(len(ctrl), 1, f"{job_name} must define one controller step")
+            self.assertIn(phase, ctrl[0]["run"])
+            self.assertIn(opt_out, ctrl[0]["if"])
+            self.assertIn("Actions fallback", ctrl[0]["run"])
+            if job_name == "compile-rust":
+                # The dispatch (landing verdict) reads the controller too, on the head and base resolve chose.
+                self.assertIn("github.event_name == 'workflow_dispatch'", ctrl[0]["if"])
+                self.assertIn("needs.resolve.outputs.head_sha", ctrl[0]["env"]["HEAD_SHA"])
+                self.assertIn("needs.resolve.outputs.base", ctrl[0]["env"]["BASE_SHA"])
+                self.assertIn("inputs.pr", ctrl[0]["env"]["PR"])
+
+        static = fg["jobs"]["static-checks"]
+        route = fg["jobs"]["compile-route"]
+        self.assertEqual(static["needs"], "compile-route")
+        self.assertIn("needs.compile-route.result == 'success' && needs.compile-route.outputs.static == 'false'",
+                      static["if"])
+        self.assertIn("steps.route.outputs.static", route["outputs"]["static"])
+        route_step = next(s for s in route["steps"] if s.get("id") == "route")
+        self.assertIn('fast_gate_static_checks.py --route --changed "$RUNNER_TEMP/changed.txt"', route_step["run"])
+        # The step that runs the guards; #76594's "Key the fallback concurrency comparison" step also calls the script,
+        # with --concurrency-key, only to name the reuse key, and runs under the same controller condition.
+        guard_steps = [s for s in static["steps"]
+                       if "fast_gate_static_checks.py" in s.get("run", "") and "--concurrency-key" not in s["run"]]
+        self.assertEqual(len(guard_steps), 1)
+        self.assertIn("steps.controller.outputs.verdict != 'pass'", guard_steps[0]["if"])
+        key_steps = [s for s in static["steps"] if "--concurrency-key" in s.get("run", "")]
+        for step in key_steps:
+            self.assertIn("steps.controller.outputs.verdict != 'pass'", step["if"])
+
+        # cmux-tui-spec.yml's clippy job reads no controller verdict: a controller pass skipped its clippy step, and
+        # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
+        # controller's clippy-changed mode (scripts/ci/feat-parity-check.sh) does not run (job 145868679609).
+        # tests/test_ci_tui_clippy_skipped_stops_job.py keeps that step unconditional.
+        tui_spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text())
+        ts_steps = tui_spec["jobs"]["clippy"]["steps"]
+        self.assertEqual([s for s in ts_steps if s.get("id") == "controller"], [])
+
+    def test_feat_parity_check_declares_static_checks_and_compile_rust(self):
+        text = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
+        for mode in ("static-checks", "compile-rust"):
+            self.assertIn(f"if [[ \"$mode\" == {mode} ]]; then", text)
+
+
+class DispatchPlanUnreadIsNoFork(unittest.TestCase):
+    """cmux#80272 at 7a00b403 (2026-12-12): the dispatch's plan step read the head repo on a spent token, got nothing,
+    took the PR for a fork, and compile (Swift test targets) passed with no test target compiled. resolve refuses a
+    fork head on dispatch already; an unread answer must still compile."""
+
+    def plan(self, gh_body: str) -> dict[str, str]:
+        step = step_named(job(workflow(), "compile-swift-tests")["steps"], "Plan the test targets (dispatch)")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            fake = root / "bin" / "gh"
+            fake.write_text("#!/bin/sh\n" + gh_body + "\n", encoding="utf-8")
+            fake.chmod(0o755)
+            out = root / "out"
+            out.write_text("", encoding="utf-8")
+            env = {"PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", "PR": "80272",
+                   "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}
+            subprocess.run(["bash", "-e", "-c", step["run"]], env=env, cwd=root, check=True, capture_output=True,
+                           text=True, timeout=60)
+            return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
+
+    def test_an_unread_head_repo_still_compiles(self):
+        got = self.plan('echo "API rate limit exceeded" >&2; exit 1')
+        self.assertNotEqual(got.get("fork"), "true")
+        self.assertEqual(got.get("packages"), "CmuxNext")  # no file list either: the whole package's test targets
+
+    def test_a_head_in_another_repo_is_a_fork(self):
+        got = self.plan('case "$*" in *head.repo.full_name*) echo someone/cmux ;; *) exit 1 ;; esac')
+        self.assertEqual(got.get("fork"), "true")
+        self.assertEqual(got.get("packages"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

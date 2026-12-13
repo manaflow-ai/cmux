@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Upload content-addressed packs and verify the bytes on their public URLs."""
+
+import argparse
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+WORKERS = 16
+UPLOADER = Path(__file__).resolve().parents[1] / "ci" / "upload-r2-object.py"
+
+
+@dataclass(frozen=True)
+class Pack:
+    asset: Path
+    object_key: str
+    url: str
+    sha256: str
+    size: int
+
+
+def read_pin(directory: Path, pin_name: str, key: str, prefix: str) -> list[Pack]:
+    path = directory / pin_name
+    pin = json.loads(path.read_text())
+    if not isinstance(pin, dict) or pin.get("version") != 1:
+        raise ValueError(f"{path}: pin version is not 1")
+    name_pattern = r"[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*" if key == "packs" else r"[a-z][a-z0-9-]{1,63}"
+    packs = []
+    for name, entry in sorted(pin[key].items()):
+        sha256 = entry["sha256"]
+        if not re.fullmatch(name_pattern, name) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise ValueError(f"{path}: invalid name or digest for {name!r}")
+        filename = f"{name}.tar.zst"
+        object_key = f"{prefix}/{sha256}/{filename}"
+        url = f"https://files-next.cmux.com/{object_key}"
+        if entry["url"] != url:
+            raise ValueError(f"{path}: wrong public URL for {name!r}")
+        packs.append(Pack(directory / filename, object_key, url, sha256, int(entry["size"])))
+    return packs
+
+
+def check_bytes(path: Path, pack: Pack, source: str) -> None:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    sha256 = digest.hexdigest()
+    if (sha256, size) != (pack.sha256, pack.size):
+        raise ValueError(f"{source} has sha256 {sha256} ({size} bytes), the pin says {pack.sha256} ({pack.size} bytes)")
+
+
+def upload(pack: Pack, bucket: str, endpoint: str) -> None:
+    check_bytes(pack.asset, pack, str(pack.asset))
+    result = subprocess.run([
+        sys.executable, str(UPLOADER), "--file", str(pack.asset), "--endpoint-url", endpoint,
+        "--bucket", bucket, "--key", pack.object_key, "--content-type", "application/zstd",
+        "--cache-control", "public, max-age=31536000, immutable", "--write-once",
+    ])
+    if result.returncode:
+        raise RuntimeError(f"upload failed for {pack.object_key} (exit {result.returncode})")
+
+
+def verify(pack: Pack) -> None:
+    with tempfile.TemporaryDirectory(prefix="language-pack-check.") as temporary:
+        downloaded = Path(temporary) / pack.asset.name
+        result = subprocess.run([
+            "curl", "-fsSL", "--max-time", "300", "--retry", "5", "--retry-all-errors",
+            "--retry-delay", "5", "-o", str(downloaded), pack.url,
+        ])
+        if result.returncode:
+            raise RuntimeError(f"readback failed for {pack.url} (exit {result.returncode})")
+        check_bytes(downloaded, pack, pack.url)
+    print(f"==> {pack.object_key} is live: {pack.url}", flush=True)
+
+
+def complete_phase(pool: ThreadPoolExecutor, work: Callable[[Pack], None], packs: list[Pack]) -> None:
+    pending = [pool.submit(work, pack) for pack in packs]
+    try:
+        for task in as_completed(pending):
+            task.result()
+    except Exception:
+        for task in pending:
+            task.cancel()
+        raise
+
+
+def publish(packs: list[Pack], bucket: str, endpoint: str) -> None:
+    if not packs:
+        return
+    if not endpoint:
+        raise ValueError("set R2_ENDPOINT")
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        complete_phase(pool, lambda pack: upload(pack, bucket, endpoint), packs)
+        complete_phase(pool, verify, packs)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    directory = parser.parse_args().directory
+    try:
+        packs = read_pin(directory, "language-packs.json", "packs", "language-packs")
+        bucket = os.environ.get("CMUX_LANGUAGE_PACKS_BUCKET") or os.environ.get("NIGHTLY_NEXT_R2_BUCKET")
+        if not bucket:
+            raise ValueError("set NIGHTLY_NEXT_R2_BUCKET")
+        endpoint = os.environ.get("R2_ENDPOINT", "")
+        tools = directory / "tools"
+        if (tools / "tool-packs.json").is_file():
+            packs.extend(read_pin(tools, "tool-packs.json", "tools", "tool-packs"))
+        publish(packs, bucket, endpoint)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+        print(f"publish-language-packs: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

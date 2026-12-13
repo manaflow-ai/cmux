@@ -197,32 +197,480 @@
         "ja": {"stringUnit": {"state": "translated", "value": "Mobile を再び有効にするか、その Mac で再度サインインしてください。"}}
       }
     },
-    "mobile.settings.cloudAutoMode": {
+    "mobile.link.section": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "AutoCloud"}},
-        "de": {"stringUnit": {"state": "translated", "value": "AutoCloud"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "AutoCloud"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "AutoCloud"}},
-        "es": {"stringUnit": {"state": "translated", "value": "AutoCloud"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "AutoCloud"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "AutoCloud"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "AutoCloud"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "AutoCloud"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Status"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Status"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "État"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الحالة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Estado"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "狀態"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "状态"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "상태"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "状態"}}
       }
     },
-    "mobile.settings.cloudAutoMode.footer": {
+    "mobile.link.row.path": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "AutoCloud shows the chats that keep running in the Cloud when your Mac sleeps or goes offline."}},
-        "de": {"stringUnit": {"state": "translated", "value": "AutoCloud zeigt die Chats, die in der Cloud weiterlaufen, wenn dein Mac schläft oder offline geht."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "AutoCloud affiche les discussions qui continuent dans le Cloud lorsque votre Mac est en veille ou hors ligne."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يعرض AutoCloud المحادثات التي تستمر في العمل في السحابة عندما يدخل الـ Mac في وضع السكون أو ينقطع اتصاله."}},
-        "es": {"stringUnit": {"state": "translated", "value": "AutoCloud muestra los chats que siguen ejecutándose en la nube cuando tu Mac entra en reposo o se desconecta."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "AutoCloud 會顯示在 Mac 睡眠或離線時仍在雲端執行的聊天。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "AutoCloud 会显示在 Mac 睡眠或离线时仍在云端运行的聊天。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "AutoCloud는 Mac이 잠자거나 오프라인일 때 클라우드에서 계속 실행되는 채팅을 표시합니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "AutoCloud は、Mac がスリープまたはオフラインのときもクラウドで実行され続けるチャットを表示します。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Path"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Pfad"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chemin"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "المسار"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ruta"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "路徑"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "路径"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "경로"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "経路"}}
+      }
+    },
+    "mobile.link.row.roundTrip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Round trip"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Umlaufzeit"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aller-retour"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "زمن الذهاب والإياب"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ida y vuelta"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "往返時間"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "往返时间"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "왕복 시간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "往復時間"}}
+      }
+    },
+    "mobile.link.row.echo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Keystroke echo"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tastenecho"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Écho des frappes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صدى ضغطة المفتاح"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eco de teclas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "按鍵回顯"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按键回显"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "키 입력 에코"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "キー入力のエコー"}}
+      }
+    },
+    "mobile.link.row.candidates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Candidates"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Kandidaten"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Candidats"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "المرشحون"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Candidatos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "候選"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "候选"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "후보"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "候補"}}
+      }
+    },
+    "mobile.link.withMedian": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@ (median %2$@)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ (Median %2$@)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%1$@ (médiane %2$@)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%1$@ (الوسيط %2$@)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%1$@ (mediana %2$@)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%1$@（中位數 %2$@）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%1$@（中位数 %2$@）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%1$@ (중앙값 %2$@)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%1$@（中央値 %2$@）"}}
+      }
+    },
+    "mobile.link.noEcho": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No keystrokes yet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Noch keine Tastenanschläge"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucune frappe pour l’instant"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا توجد ضغطات مفاتيح بعد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aún no hay pulsaciones"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "尚無按鍵"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "尚无按键"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아직 키 입력 없음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "まだキー入力がありません"}}
+      }
+    },
+    "mobile.link.measuring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Measuring…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird gemessen…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mesure…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ القياس…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Midiendo…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在測量…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在测量…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "측정 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "測定中…"}}
+      }
+    },
+    "mobile.link.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ein direkter Pfad erreicht deinen Mac ohne Relay. Ein Relay leitet jeden Tastenanschlag über einen Server, was Verzögerung verursacht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Un chemin direct atteint votre Mac sans relais. Un relais fait passer chaque frappe par un serveur, ce qui ajoute du délai."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يصل المسار المباشر إلى جهاز Mac دون مرحّل. أما المرحّل فيمرّر كل ضغطة مفتاح عبر خادم، مما يضيف تأخيرًا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Una ruta directa llega a tu Mac sin relé. Un relé lleva cada pulsación a través de un servidor, lo que añade retraso."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "直接路徑不經中繼即可連到你的 Mac；中繼會讓每次按鍵經過伺服器，因而增加延遲。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "直连路径无需中继即可到达你的 Mac；中继会让每次按键经过服务器，从而增加延迟。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "직접 경로는 릴레이 없이 Mac에 연결됩니다. 릴레이는 모든 키 입력을 서버를 거쳐 전달하므로 지연이 늘어납니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "直接経路はリレーを使わずに Mac に届きます。リレーではキー入力ごとにサーバーを経由するため、遅延が増えます。"}}
+      }
+    },
+    "mobile.link.median": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "median %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Median %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "médiane %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الوسيط %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "mediana %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "中位數 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "中位数 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "중앙값 %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "中央値 %@"}}
+      }
+    },
+    "mobile.link.row.inputRoundTrip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Input round trip"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Eingabe-Umlaufzeit"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aller-retour de la saisie"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "زمن الذهاب والإياب للإدخال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ida y vuelta de la entrada"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "輸入往返時間"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "输入往返时间"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "입력 왕복 시간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "入力の往復時間"}}
+      }
+    },
+    "mobile.link.row.busyRoundTrip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Round trip under load"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Umlaufzeit unter Last"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aller-retour en charge"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "زمن الذهاب والإياب تحت الحمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ida y vuelta con carga"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "負載時往返時間"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "负载时往返时间"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "부하 시 왕복 시간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "負荷時の往復時間"}}
+      }
+    },
+    "mobile.link.row.afterChange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "After a network change"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nach Netzwerkwechsel"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Après un changement de réseau"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بعد تغيّر الشبكة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tras un cambio de red"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "網路變更後"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "网络变更后"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "네트워크 변경 후"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ネットワーク変更後"}}
+      }
+    },
+    "mobile.link.row.checks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Link checks"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindungsprüfungen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vérifications du lien"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "فحوصات الرابط"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Comprobaciones del enlace"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線檢查"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接检查"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결 확인"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続チェック"}}
+      }
+    },
+    "mobile.link.row.heldUpload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Upload when backed up"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Upload bei Rückstau"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoi en file d’attente"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الرفع عند التراكم"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Subida con cola"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "積壓時上傳速率"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "积压时上传速率"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "대기열 시 업로드"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "滞留時のアップロード"}}
+      }
+    },
+    "mobile.link.row.peak": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Peak rate"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Spitzenrate"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Débit maximal"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أقصى معدل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Velocidad máxima"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "峰值速率"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "峰值速率"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "최고 속도"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最大速度"}}
+      }
+    },
+    "mobile.link.row.repair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Loss repair"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verlustreparatur"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Réparation des pertes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إصلاح الفقد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Reparación de pérdidas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "遺失修復"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "丢包修复"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "손실 복구"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "損失の修復"}}
+      }
+    },
+    "mobile.settings.connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connection"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindung"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connexion"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الاتصال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conexión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続"}}
+      }
+    },
+    "mobile.transport.tailscale.fallback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Fall back to built-in"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Auf integrierte Verbindung ausweichen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Revenir à la connexion intégrée"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الرجوع إلى الاتصال المدمج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Recurrir a la conexión integrada"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "退回使用內建連線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "回退到内置连接"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "기본 제공 연결로 대체"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ビルトインの接続にフォールバック"}}
+      }
+    },
+    "mobile.transport.tailscale.footerUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Deine Macs werden über ihre Tailnet-Adressen erreicht. Tailscale muss auch auf jedem Mac laufen. Ist „Auf integrierte Verbindung ausweichen“ an, wird ein Mac, der nicht in deinem Tailnet ist, stattdessen über die integrierte Verbindung erreicht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vos Mac sont joints à leurs adresses tailnet. Tailscale doit aussi être ouvert sur chaque Mac. Avec « Revenir à la connexion intégrée » activé, un Mac qui n’est pas sur votre tailnet est joint par la connexion intégrée."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يتم الوصول إلى أجهزة Mac الخاصة بك عبر عناوين tailnet الخاصة بها. يجب أن يعمل Tailscale أيضًا على كل جهاز Mac. عند تشغيل «الرجوع إلى الاتصال المدمج»، يتم الوصول إلى جهاز Mac غير الموجود على tailnet الخاصة بك عبر الاتصال المدمج بدلاً من ذلك."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Se llega a tus Mac por sus direcciones de tailnet. Tailscale también debe estar en marcha en cada Mac. Con «Recurrir a la conexión integrada» activado, a un Mac que no está en tu tailnet se llega por la conexión integrada."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "透過 tailnet 位址連線到你的 Mac。每部 Mac 上也必須執行 Tailscale。開啟「退回使用內建連線」後，不在你 tailnet 上的 Mac 會改用內建連線。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "通过 tailnet 地址连接到你的 Mac。每台 Mac 上也必须运行 Tailscale。打开“回退到内置连接”后，不在你 tailnet 上的 Mac 会改用内置连接。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에는 tailnet 주소로 연결됩니다. 각 Mac에서도 Tailscale이 실행 중이어야 합니다. ‘기본 제공 연결로 대체’를 켜면 tailnet에 없는 Mac에는 기본 제공 연결로 연결됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac には tailnet アドレスで接続します。各 Mac でも Tailscale が動作している必要があります。「ビルトインの接続にフォールバック」をオンにすると、tailnet 上にない Mac にはビルトインの接続で接続します。"}}
+      }
+    },
+    "mobile.transport.tailscale.footerDown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to built-in is on."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbinde Tailscale auf diesem iPhone, um deine Macs zu erreichen. Bis dahin werden sie als offline angezeigt, außer „Auf integrierte Verbindung ausweichen“ ist an."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connectez Tailscale sur cet iPhone pour joindre vos Mac. D’ici là, ils apparaissent hors ligne, sauf si « Revenir à la connexion intégrée » est activé."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اتصل بـ Tailscale على هذا الـ iPhone للوصول إلى أجهزة Mac الخاصة بك. حتى ذلك الحين ستظهر غير متصلة، ما لم يكن «الرجوع إلى الاتصال المدمج» قيد التشغيل."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conecta Tailscale en este iPhone para llegar a tus Mac. Hasta entonces aparecen sin conexión, salvo que «Recurrir a la conexión integrada» esté activado."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "在這部 iPhone 上連線 Tailscale 才能連到你的 Mac。在此之前它們會顯示為離線，除非已開啟「退回使用內建連線」。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "在这台 iPhone 上连接 Tailscale 才能连到你的 Mac。在此之前它们会显示为离线，除非已打开“回退到内置连接”。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale을 연결해야 Mac에 연결할 수 있습니다. 그 전까지는 ‘기본 제공 연결로 대체’가 켜져 있지 않으면 오프라인으로 표시됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続するには、この iPhone で Tailscale を接続してください。それまでは「ビルトインの接続にフォールバック」がオンでない限り、オフラインと表示されます。"}}
+      }
+    },
+    "mobile.internal.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Internal"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Intern"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Interne"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "داخلي"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Interno"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "內部"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "内部"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "내부"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "社内"}}
+      }
+    },
+    "mobile.internal.header.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Choices the team tries on real phones before everyone gets them. App Store and Beta builds don't have this page and use the defaults."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Optionen, die das Team auf echten iPhones testet, bevor alle sie bekommen. App Store- und Beta-Versionen haben diese Seite nicht und nutzen die Standardwerte."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Des choix que l'équipe essaie sur de vrais iPhone avant de les proposer à tous. Les versions App Store et Bêta n'ont pas cette page et utilisent les valeurs par défaut."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "خيارات يجربها الفريق على أجهزة iPhone حقيقية قبل أن يحصل عليها الجميع. لا تحتوي إصدارات App Store والإصدار التجريبي على هذه الصفحة وتستخدم القيم الافتراضية."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Opciones que el equipo prueba en iPhone reales antes de que lleguen a todos. Las versiones de App Store y Beta no tienen esta página y usan los valores predeterminados."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "團隊先在實機上試用、之後才提供給所有人的選項。App Store 版與 Beta 版沒有此頁面，並使用預設設定。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "团队先在真机上试用、之后才提供给所有人的选项。App Store 版和 Beta 版没有此页面，并使用默认设置。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "모두에게 제공하기 전에 팀이 실제 iPhone에서 먼저 써 보는 옵션입니다. App Store 및 베타 빌드에는 이 페이지가 없으며 기본값을 사용합니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "全員に届く前に、チームが実機で試している選択肢です。App Store 版とベータ版にはこのページがなく、デフォルトが使われます。"}}
+      }
+    },
+    "mobile.internal.workspacesIndicator.header": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Workspaces Scroll Indicator"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Scrollanzeige der Workspaces"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Indicateur de défilement des espaces de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مؤشر التمرير لمساحات العمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Indicador de desplazamiento de espacios de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "工作區捲動指示器"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "工作区滚动指示器"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "작업 공간 스크롤 표시기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペースのスクロールインジケータ"}}
+      }
+    },
+    "mobile.internal.workspacesIndicator.app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Drawn by cmux"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Von cmux gezeichnet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Dessiné par cmux"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يرسمه cmux"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Dibujado por cmux"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "由 cmux 繪製"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "由 cmux 绘制"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux가 그림"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux が描画"}}
+      }
+    },
+    "mobile.internal.workspacesIndicator.app.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "cmux draws the indicator at your place in the whole list. Every other build uses this."}},
+        "de": {"stringUnit": {"state": "translated", "value": "cmux zeichnet die Anzeige an deiner Position in der ganzen Liste. Alle anderen Versionen nutzen diese Option."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "cmux dessine l'indicateur à votre position dans toute la liste. Toutes les autres versions utilisent ce choix."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يرسم cmux المؤشر عند موضعك في القائمة كلها. تستخدم كل الإصدارات الأخرى هذا الخيار."}},
+        "es": {"stringUnit": {"state": "translated", "value": "cmux dibuja el indicador en tu posición dentro de toda la lista. Todas las demás versiones usan esta opción."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux 依你在整個列表中的位置繪製指示器。其他所有版本都使用此選項。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux 按你在整个列表中的位置绘制指示器。其他所有版本都使用此选项。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux가 전체 목록에서의 현재 위치에 표시기를 그립니다. 다른 모든 빌드는 이 옵션을 사용합니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "リスト全体の中での現在位置に cmux がインジケータを描きます。ほかのすべてのビルドはこれを使います。"}}
+      }
+    },
+    "mobile.internal.workspacesIndicator.length": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "System, on the Full-Length List"}},
+        "de": {"stringUnit": {"state": "translated", "value": "System, auf der vollen Liste"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Système, sur la liste complète"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "النظام، على القائمة الكاملة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sistema, en la lista completa"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "系統指示器，完整長度列表"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "系统指示器，完整长度列表"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "시스템, 전체 길이 목록"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "システム、全長のリスト"}}
+      }
+    },
+    "mobile.internal.workspacesIndicator.length.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The system's own indicator, on a list as long as all its workspaces."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Die Anzeige des Systems, auf einer Liste so lang wie alle ihre Workspaces."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "L'indicateur du système, sur une liste aussi longue que tous ses espaces de travail."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مؤشر النظام نفسه، على قائمة بطول جميع مساحات العمل فيها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "El indicador del propio sistema, en una lista tan larga como todos sus espacios de trabajo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "系統內建的指示器，列表長度與全部工作區相同。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "系统自带的指示器，列表长度与全部工作区相同。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "시스템 자체 표시기를 모든 작업 공간 길이의 목록에 표시합니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "システム標準のインジケータを、すべてのワークスペース分の長さのリストに表示します。"}}
+      }
+    },
+    "mobile.internal.footer.applies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "How the Workspaces list shows where you are among all your workspaces. A change applies the next time cmux opens."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wie die Workspaces-Liste zeigt, wo du dich unter allen Workspaces befindest. Eine Änderung gilt ab dem nächsten Öffnen von cmux."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Comment la liste des espaces de travail indique votre position parmi tous vos espaces. Un changement s'applique à la prochaine ouverture de cmux."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "كيف تُظهر قائمة مساحات العمل موضعك بين جميع مساحات عملك. يُطبَّق التغيير في المرة القادمة التي يُفتح فيها cmux."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cómo la lista de espacios de trabajo muestra dónde estás entre todos ellos. Un cambio se aplica la próxima vez que se abra cmux."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "工作區列表如何顯示你在所有工作區中的位置。變更會在下次開啟 cmux 時生效。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "工作区列表如何显示你在所有工作区中的位置。更改将在下次打开 cmux 时生效。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "작업 공간 목록이 전체 작업 공간 중 현재 위치를 보여 주는 방식입니다. 변경 사항은 다음에 cmux를 열 때 적용됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペースのリストで、全ワークスペース中の現在位置をどう示すか。変更は次に cmux を開いたときに適用されます。"}}
+      }
+    },
+    "mobile.internal.footer.relaunch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Changed. Close and reopen cmux to apply."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Geändert. Schließe cmux und öffne es erneut, um die Änderung anzuwenden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Modifié. Fermez puis rouvrez cmux pour l'appliquer."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم التغيير. أغلق cmux وافتحه من جديد لتطبيقه."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cambiado. Cierra y vuelve a abrir cmux para aplicarlo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已變更。關閉並重新開啟 cmux 後生效。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已更改。关闭并重新打开 cmux 后生效。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "변경됨. cmux를 닫았다가 다시 열면 적용됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "変更しました。cmux を閉じて開き直すと適用されます。"}}
+      }
+    },
+    "mobile.signOut.row": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abmelden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تسجيل الخروج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cerrar sesión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登出"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "退出登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그아웃"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインアウト"}}
+      }
+    },
+    "mobile.signOut.confirm.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out of cmux?"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Von cmux abmelden?"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter de cmux ?"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هل تريد تسجيل الخروج من cmux؟"}},
+        "es": {"stringUnit": {"state": "translated", "value": "¿Cerrar sesión en cmux?"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "要登出 cmux 嗎？"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要退出 cmux 登录吗？"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에서 로그아웃할까요?"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux からサインアウトしますか？"}}
+      }
+    },
+    "mobile.signOut.confirm.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abmelden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تسجيل الخروج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cerrar sesión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登出"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "退出登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그아웃"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインアウト"}}
+      }
+    },
+    "mobile.signOut.confirm.cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cancel"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abbrechen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Annuler"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إلغاء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cancelar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "취소"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "キャンセル"}}
       }
     }
   },

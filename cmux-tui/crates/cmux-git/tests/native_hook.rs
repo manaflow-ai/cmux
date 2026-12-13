@@ -109,3 +109,41 @@ fn a_glob_waits_only_for_its_patterns_literal_folders_while_the_checkout_fills()
     assert!(sync.wants().contains(&"src".to_owned()));
     sync.complete().unwrap();
 }
+
+#[test]
+fn shallow_root_ls_and_glob_proceed_at_head_ready_while_recursive_tools_still_wait() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.filled(&["/", "README.md"]).unwrap();
+    sync.head_ready();
+    let quick = Duration::from_millis(100);
+
+    // Shallow root listings proceed immediately once `/` is in the filled ledger.
+    for allowed in [
+        json!({"cwd": repo, "tool_name": "LS", "tool_input": {}}),
+        json!({"cwd": repo, "tool_name": "LS", "tool_input": {"path": "."}}),
+        json!({"cwd": repo, "tool_name": "LS", "tool_input": {"path": repo}}),
+        json!({"cwd": repo, "tool_name": "Glob", "tool_input": {"pattern": "*"}}),
+        json!({"cwd": repo, "tool_name": "Glob", "tool_input": {"pattern": "*.md"}}),
+    ] {
+        native_hook::wait("claude", "PreToolUse", &allowed, quick)
+            .unwrap_or_else(|error| panic!("{allowed}: {error}"));
+    }
+
+    // Recursive searches, subdirectory listings, and shell commands still wait for the full sync.
+    for blocked in [
+        json!({"cwd": repo, "tool_name": "LS", "tool_input": {"path": "sub"}}),
+        json!({"cwd": repo, "tool_name": "Glob", "tool_input": {"pattern": "**/*.rs"}}),
+        json!({"cwd": repo, "tool_name": "Glob", "tool_input": {"pattern": "*/*.rs"}}),
+        json!({"cwd": repo, "tool_name": "Grep", "tool_input": {"pattern": "hello"}}),
+        json!({"cwd": repo, "tool_name": "Bash", "tool_input": {"command": "ls"}}),
+    ] {
+        assert!(
+            native_hook::wait("claude", "PreToolUse", &blocked, quick).is_err(),
+            "{blocked} should still wait for full sync"
+        );
+    }
+    sync.complete().unwrap();
+}

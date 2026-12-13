@@ -7,7 +7,8 @@ import QuartzCore
 ///
 /// Every view under the container (the page's `WebContentsViewCocoa` and `RenderWidgetHostViewCocoa`) with its frame,
 /// bounds and flip, and every layer under each view's layer with its frame, bounds, geometry flip and autoresizing mask;
-/// a `CALayerHost` (Chromium's GPU output) adds its context id. Rects are [x, y, w, h] in the parent's coordinates.
+/// a `CALayerHost` (Chromium's GPU output) adds its context id, a layer with running animations their keys
+/// (`animation_keys`) and one not fully opaque its `opacity`. Rects are [x, y, w, h] in the parent's coordinates.
 /// `fits` is false when a layer that holds the page's pixels (a layer with a `CALayerHost` under it, or one) is not the
 /// size of the view that owns it: the page then draws offset in, or short of, its pane.
 enum InTreePageGeometry {
@@ -38,6 +39,10 @@ enum InTreePageGeometry {
             "hidden": layer.isHidden,
         ]
         if !CATransform3DIsIdentity(layer.transform) { out["transform"] = true }
+        // A page that fades or moves in (a Core Animation action on one of its layers, as a tab show ran before
+        // `CEFInTreePageView.quietActionKeys`) shows here while it runs: read right after a show.
+        if let keys = layer.animationKeys(), !keys.isEmpty { out["animation_keys"] = keys.sorted() }
+        if layer.opacity != 1 { out["opacity"] = (Double(layer.opacity) * 1000).rounded() / 1000 }
         if isLayerHost(layer), let id = CheckedKVC.get("contextId", of: layer) {
             out["context_id"] = id
         }

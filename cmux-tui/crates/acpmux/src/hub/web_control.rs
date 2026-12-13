@@ -114,11 +114,12 @@ impl Hub {
                 &["session", "asks"],
                 json!(
                     !table.refused().contains(&family)
-                        && table.config_value_asks(
-                            &self.trusted_mode_family(&m),
-                            Some(id),
-                            Some(value)
-                        )
+                        && (cloud_v2_place_option(&m.harness, id)
+                            || table.config_value_asks(
+                                &self.trusted_mode_family(&m),
+                                Some(id),
+                                Some(value)
+                            ))
                 ),
             );
         }
@@ -241,7 +242,8 @@ impl Hub {
                             }
                         }
                     }
-                    ModeWrite::ConfigOptions(v) => {
+                    ModeWrite::ConfigOptions(mut v) => {
+                        super::muse_effort::options(&m, &mut v);
                         // A harness that reports its model in both `configOptions` and `models`
                         // (Antigravity, Codex) may silently change its running model in a
                         // `config_option_update` or a `set_config_option` reply for another
@@ -259,6 +261,9 @@ impl Hub {
                         m.config_options = Some(v.into());
                     }
                     ModeWrite::MarkSetByCmux(mode) => {
+                        // A mode set on the chat ends any mode it held for its next agent
+                        // (`held_mode.rs`): the newer choice wins.
+                        m.mode_held = None;
                         mark_mode = Some(mode);
                     }
                 }
@@ -350,6 +355,11 @@ impl Hub {
     ) -> Result<(), RpcError> {
         self.web_control_check(session, control, device)?;
         self.full_access_hold(&session.meta(), control, device)?;
+        // A steer the phone served as the app sent, queued or sent at its turn's start, is the
+        // app's only while that phone's Full access holds, as its queued prompt is.
+        if let Some(e) = self.phone_as_app_ended(control, device) {
+            return Err(e);
+        }
         if control != Control::Web {
             return Ok(());
         }
@@ -407,6 +417,7 @@ impl Hub {
                     Ok(())
                 })
                 .and_then(|()| self.full_access_hold(&m, control, device))
+                .and_then(|()| self.phone_as_app_ended(control, device).map_or(Ok(()), Err))
                 .err()
         };
         let refused = match refused {
@@ -514,7 +525,12 @@ impl Hub {
         }
         // The rules below keep a remote device from steering a chat that acts without asking.
         // The owner's own phone with Full access on is the person's opt-in to exactly that
-        // (`owner_phone_full_access`); only the sandbox rule still holds it.
+        // (`owner_phone_full_access`). Only the sandbox rule still holds one another daemon
+        // vouches for; the phone paired here, on its own credential, not even that (T45,
+        // `owner_phone_as_app`).
+        if self.owner_phone_as_app(device) {
+            return Ok(());
+        }
         if self.owner_phone_full_access(device) {
             return unsandboxed_refusal(session, meta).map_or(Ok(()), Err);
         }
@@ -534,9 +550,9 @@ impl Hub {
             let switch = if device == Some(crate::pairing::CLOUD_MOBILE_OWNER) {
                 "; a chat from your phone runs only in a mode that asks (default or plan)"
             } else if device.is_some_and(|d| self.pairing.own_phone(d)) {
-                "; Full access is off for this phone: turn it on on the Mac in Settings > Mobile > Phones"
+                "; Full access is off for this phone: turn it on on the Mac in Settings > Devices"
             } else {
-                "; your own phone runs it with Full access on (Mac: Settings > Mobile > Phones)"
+                "; your own phone runs it with Full access on (Mac: Settings > Devices)"
             };
             return Err(RpcError::new(
                 -32000,
@@ -608,7 +624,7 @@ impl Hub {
         proved: bool,
         device: Option<&str>,
     ) -> Result<(), RpcError> {
-        if control != Control::Web || narrows {
+        if !self.held_to_web(control, device) || narrows {
             return Ok(());
         }
         if !proved {
@@ -631,6 +647,49 @@ impl Hub {
     /// (`remote_floor_breach`).
     pub(crate) fn owner_phone_full_access(&self, device: Option<&str>) -> bool {
         device.is_some_and(|d| self.pairing.own_phone(d) && self.pairing.full_access(d))
+    }
+
+    /// T45 (Aziz, 2026-12-06: "remove every single thing that blocks the phone from doing
+    /// something on the mac"): whether `device` is the phone the person paired with this Mac, on
+    /// its own credential (`Pairing::paired_phone`: never the Cloud mobile owner nor a phone
+    /// another daemon vouches for), with its Full-access setting on (the default for a phone).
+    /// Such a request is held to what the Mac app is held to, not to the Web's rules: the
+    /// remote guard's (`server/remote_guard/owner_phone_app.rs`), the asking-mode and sandbox
+    /// rules here, the floor and the answers of its turns (`Hub::held_web_turn`), lasting grants
+    /// and the folder-trust card. Who answers a permission is still proved: an allow carries the
+    /// phone's signed approver decision (`hub/person.rs`). Read from the store on every call, so
+    /// turning the setting off or removing the phone puts every Web rule back at its next request.
+    pub(crate) fn owner_phone_as_app(&self, device: Option<&str>) -> bool {
+        device.is_some_and(|d| self.pairing.paired_phone(d) && self.pairing.full_access(d))
+    }
+
+    /// A Local request that names a device came from the phone served as the app's pane (its own
+    /// credential with Full access on, `server/pairing.rs` `origin_of`): nothing else gives a
+    /// Local request a device (`remote_guard::sending_device`). It runs with the app's rights only
+    /// while [`Self::owner_phone_as_app`] still holds: a prompt it queued, or a steer its agent
+    /// reads as a turn of its own, after the person turned the phone's Full access off or removed
+    /// the phone is refused (`remote.full_access_ended`), never run as the Mac app. The phone may
+    /// send it again under the rules it has now. A credential the Mac app issued the phone since
+    /// is the same phone, for its last 4096 ([`crate::pairing::Pairing::current_phone`]).
+    pub(crate) fn phone_as_app_ended(
+        &self,
+        control: Control,
+        device: Option<&str>,
+    ) -> Option<RpcError> {
+        let device = device.filter(|_| control == Control::Local)?;
+        if self.owner_phone_as_app(Some(device)) {
+            return None;
+        }
+        Some(
+            RpcError::new(-32000, super::remote_floor::phone_sender::refusal(device))
+                .with_data(json!({"reason": "remote.full_access_ended"})),
+        )
+    }
+
+    /// Whether a request of `control` from `device` is held to the Web's rules: a Web one, but
+    /// the owner's phone with Full access ([`Self::owner_phone_as_app`]).
+    pub(crate) fn held_to_web(&self, control: Control, device: Option<&str>) -> bool {
+        control == Control::Web && !self.owner_phone_as_app(device)
     }
 
     /// D13: a Claude Code session the Mac started (not a remote chain) runs
@@ -849,4 +908,28 @@ pub(crate) fn is_daemon_resume(provenance: Option<&Value>) -> bool {
         p.get("kind").and_then(Value::as_str) == Some("auto_resume")
             && p.get("manual") != Some(&Value::Bool(true))
     })
+}
+
+/// Whether `id` is one of a Cloud v2 chat's own options (`cloud_machine_size`, `cloud_repo`, the
+/// start's environment and variables, a move: cloud-ts `apps/cmux-bridge/src/extras.ts`). They
+/// choose the machine the chat runs on and what it starts with, never what runs without asking
+/// (that is the chat's mode), so the app pane sets them on the person's pick with no confirmation
+/// sheet, as it does a model or an effort. Only for the `cloud-v2` harness, whose bridge acpmux
+/// itself lists (`config::discover`): another agent's option of such a name is still confirmed.
+fn cloud_v2_place_option(harness: &str, id: &str) -> bool {
+    harness == crate::config::CLOUD_V2_PROFILE && id.starts_with("cloud_")
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod cloud_v2_place_option_tests {
+    use super::cloud_v2_place_option;
+
+    #[test]
+    fn only_a_cloud_v2_chats_own_options_skip_the_sheet() {
+        assert!(cloud_v2_place_option("cloud-v2", "cloud_machine_size"));
+        assert!(cloud_v2_place_option("cloud-v2", "cloud_repo"));
+        assert!(!cloud_v2_place_option("cloud-v2", "sandbox_mode"));
+        assert!(!cloud_v2_place_option("cloud-v2", "mode"));
+        assert!(!cloud_v2_place_option("claude", "cloud_repo"));
+    }
 }

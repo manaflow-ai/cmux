@@ -34,6 +34,9 @@ export function ShellBlock({
   footer,
   live = false,
   took,
+  pending = false,
+  reserve = false,
+  holdExit = false,
 }: {
   id?: string;
   /** Bumped when Find in Chat reveals the call: shows the whole output, not only its end. */
@@ -51,6 +54,15 @@ export function ShellBlock({
   live?: boolean;
   /** How long the finished command took ("4.2s", "1h 4m 3s"), beside the label; its row draws no time. */
   took?: string;
+  /** Its output is being read (a background task's, backgroundTaskOutput.ts): a quiet placeholder in
+   *  the output box until it comes. */
+  pending?: boolean;
+  /** The output box keeps the height a cut output fills (eight lines), whatever comes, so output
+   *  landing in a card drawn before it never moves the rows under it. */
+  reserve?: boolean;
+  /** The exit code's line stands, empty, until a code comes: a failed task's code read later lands
+   *  in it instead of pushing the output down. */
+  holdExit?: boolean;
 }) {
   const t = useT();
   const raw = useOutput(output, reveal);
@@ -106,13 +118,15 @@ export function ShellBlock({
         </span>
       </div>
       {rest && <ShellCommand command={rest} />}
-      {exitCode !== undefined && exitCode !== 0 && (
+      {exitCode !== undefined && exitCode !== 0 ? (
         // Between the command and its output, in the error tone, as Claude Code desktop opens a
         // failed call ("$ ls fixtures", "Exit code 1", then what it printed). The block's own words,
         // not the output: Find in Chat does not count them (chatFind.ts).
         <div className="cv-shell__exit" data-find-skip>
           {t("shell.exit", { code: exitCode })}
         </div>
+      ) : (
+        holdExit && <div className="cv-shell__exit" data-held="" aria-hidden="true" />
       )}
       {/* Empty (a command with no output yet), it draws nothing (conversation.css). */}
       <pre
@@ -123,6 +137,8 @@ export function ShellBlock({
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus the scroll box to read it with arrow keys.
         tabIndex={0}
         aria-label={t("handoff.tool_output")}
+        data-reserve={reserve || undefined}
+        aria-busy={pending || undefined}
         {...SIDEWAYS_SCROLLER}
       >
         {marked && (
@@ -138,6 +154,13 @@ export function ShellBlock({
               startLine={shownStartLine}
               lineWindow={windowed ? lineWindow : undefined}
             />
+          </span>
+        ) : pending ? (
+          // Three faint bars where the output will print; no words to read or find.
+          <span className="cv-shell__pending" aria-hidden="true" data-find-skip="">
+            <span />
+            <span />
+            <span />
           </span>
         ) : null}
       </pre>

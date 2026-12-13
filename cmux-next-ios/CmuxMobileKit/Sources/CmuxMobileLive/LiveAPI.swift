@@ -1,6 +1,8 @@
 import CMUXAuthCore
 import CmuxEgress
+import CmuxTelemetryUplink
 import Foundation
+import struct CmuxMobileModel.MacPresenceReading
 import struct CmuxMobileModel.ServiceFailureMessage
 import struct CmuxMobileModel.TeamAppearance
 import enum CmuxMobileModel.UserFacingError
@@ -10,24 +12,16 @@ public struct LiveAPI: Sendable {
     public let baseURL: URL
     /// A Stack access token; `true` forces a refresh after a 401.
     let accessToken: @Sendable (_ forceRefresh: Bool) async throws -> String
-    /// The session it sends on, replaced after a stale-connection failure (``APISessions``).
-    let sessions: APISessions
+    let session: URLSession
     /// A dev build's cloud data space (`X-Cmux-Build-Space`), on every request and the signaling
     /// upgrade; `.nightly` (nightly, TestFlight, App Store, Demo) sends no header, and a misconfigured
     /// dev build's requests throw ``CMUXBuildSpaceError``.
     public let buildSpace: CMUXBuildSpaceState
 
-    public init(baseURL: URL, session: URLSession? = nil, buildSpace: CMUXBuildSpaceState = .nightly,
+    public init(baseURL: URL, session: URLSession = CmuxEgress.shared(site: "CmuxMobileLive.LiveAPI"), buildSpace: CMUXBuildSpaceState = .nightly,
                 accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String) {
-        self.init(baseURL: baseURL, sessions: session.map { first in
-            APISessions(first, make: { CmuxEgress.session(site: "CmuxMobileLive.LiveAPI", configuration: first.configuration) })
-        } ?? .shared, buildSpace: buildSpace, accessToken: accessToken)
-    }
-
-    init(baseURL: URL, sessions: APISessions, buildSpace: CMUXBuildSpaceState = .nightly,
-         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String) {
         self.baseURL = baseURL
-        self.sessions = sessions
+        self.session = session
         self.buildSpace = buildSpace
         self.accessToken = accessToken
     }
@@ -45,16 +39,25 @@ public struct LiveAPI: Sendable {
         public var removed: Bool?
         /// The computer the Mac runs on (added 2026-10-21): shared by its cmux builds of one account; lists do not group by it.
         public var machineId: String?
-        /// Milliseconds since the service last heard the Mac's heartbeat; only for an online Mac
-        /// (PROTOCOL.md "Mac freshness"). An older Worker sends none.
-        public var quietMs: Int?
-        /// The device kind used by the shared glyph table (nil from older Workers).
-        public var kind: String?
+        /// The service's verdict on whether an online Mac is awake (API 0.21.0, PROTOCOL.md "Mac liveness"): true when its
+        /// socket pinged within 45 s, false when it pings but went quiet (asleep, the socket half open). Nil when the service
+        /// has no verdict (a host that never pinged, an older service, or an offline Mac): no excuse either way.
+        public var awake: Bool?
+        /// How long ago (ms, capped at 10 minutes) the service last heard the Mac's ping, when `awake` is set.
+        public var lastPingAgeMs: Int?
+        /// The Mac's standby helper is connected (`mac-standby-v1`): cmux is not open there, but a paired phone can start it.
+        public var standby: Bool?
+        /// Why the Mac is offline, as it said before it let go (PROTOCOL.md "Why a Mac is offline"): `quit`, `sleep`,
+        /// `connections_off`, `signed_out`. Only on an offline Mac, and on an online one with `sleep` (asleep, its socket
+        /// still half open). Read it through ``reading``, never on its own.
+        public var offlineReason: String?
+        /// When the Mac said it (ISO 8601), beside ``offlineReason``.
+        public var offlineAt: String?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
-                    machineId: String? = nil, quietMs: Int? = nil, kind: String? = nil) {
-            self.quietMs = quietMs
-            self.kind = kind
+                    machineId: String? = nil, awake: Bool? = nil, lastPingAgeMs: Int? = nil, offlineReason: String? = nil, offlineAt: String? = nil) {
+            self.awake = awake
+            self.lastPingAgeMs = lastPingAgeMs
             self.deviceId = deviceId
             self.name = name
             self.online = online
@@ -63,9 +66,25 @@ public struct LiveAPI: Sendable {
             self.teamId = teamId
             self.removed = removed
             self.machineId = machineId
+            self.offlineReason = offlineReason
+            self.offlineAt = offlineAt
         }
 
         public var lastSeenDate: Date? { lastSeenAt.flatMap(LiveAPI.parseDate) }
+
+        /// What the connection ledger is told about the Mac (``MacLivenessTracker``). A Mac that said it sleeps is asleep
+        /// (listed online or not): its own word beats the hub's ping inference in `awake`.
+        public var livenessInput: (online: Bool, awake: Bool?) {
+            reading.offlineReason == .sleep ? (online: true, awake: false) : (online: online, awake: awake)
+        }
+
+        /// Whether the phone treats the Mac as online, and why it is not (``MacPresenceReading``):
+        /// a Mac listed online that said it sleeps is asleep.
+        public var reading: MacPresenceReading { MacPresenceReading(online: online, offlineReason: offlineReason) }
+
+        /// When the Mac was last there: its `lastSeenAt`, else when it said it was going (an asleep
+        /// Mac still listed online carries no `lastSeenAt`).
+        public var lastSeenOrOfflineDate: Date? { lastSeenDate ?? offlineAt.flatMap(LiveAPI.parseDate) }
     }
 
     public struct Prefs: Codable, Hashable, Sendable {
@@ -92,8 +111,6 @@ public struct LiveAPI: Sendable {
     public struct Device: Codable, Hashable, Sendable {
         public var deviceId: String
         public var kind: String
-        /// Hardware model for glyphs; `kind` remains the platform discriminator.
-        public var modelKind: String?
         public var name: String
         public var teamId: String
         /// When the account first registered the device (ISO 8601).
@@ -105,11 +122,16 @@ public struct LiveAPI: Sendable {
         public var push: Bool?
         /// A Mac's machine id (added 2026-10-21); nil for phones and older hosts.
         public var machineId: String?
+        /// Why a Mac is offline, as it said (``Mac/offlineReason``); nil for phones.
+        public var offlineReason: String?
+        /// When the Mac said it (ISO 8601).
+        public var offlineAt: String?
 
         public init(deviceId: String, kind: String, name: String, teamId: String, createdAt: String? = nil, lastSeenAt: String? = nil, online: Bool? = nil, push: Bool? = nil,
-                    machineId: String? = nil, modelKind: String? = nil) {
-            self.modelKind = modelKind
+                    machineId: String? = nil, offlineReason: String? = nil, offlineAt: String? = nil) {
             self.machineId = machineId
+            self.offlineReason = offlineReason
+            self.offlineAt = offlineAt
             self.deviceId = deviceId
             self.kind = kind
             self.name = name
@@ -122,6 +144,12 @@ public struct LiveAPI: Sendable {
 
         public var lastSeenDate: Date? { lastSeenAt.flatMap(LiveAPI.parseDate) }
         public var createdDate: Date? { createdAt.flatMap(LiveAPI.parseDate) }
+
+        /// A Mac's presence as the phone treats it (``Mac/reading``).
+        public var reading: MacPresenceReading { MacPresenceReading(online: online ?? false, offlineReason: offlineReason) }
+
+        /// ``Mac/lastSeenOrOfflineDate``.
+        public var lastSeenOrOfflineDate: Date? { lastSeenDate ?? offlineAt.flatMap(LiveAPI.parseDate) }
     }
 
     /// `GET /v1/ice`, for diagnostics: whether a TURN relay was included.
@@ -174,16 +202,15 @@ public struct LiveAPI: Sendable {
     }
 
     /// `POST /v1/devices` (upsert).
-    public func registerDevice(id: String, kind: String, name: String, teamID: String, modelKind: String? = nil) async throws {
-        var body: [String: Any] = ["deviceId": id, "kind": kind, "name": name, "teamId": teamID]
-        if let modelKind { body["modelKind"] = modelKind }
+    public func registerDevice(id: String, kind: String, name: String, teamID: String) async throws {
+        let body: [String: Any] = ["deviceId": id, "kind": kind, "name": name, "teamId": teamID]
         _ = try await call("POST", "v1/devices", body: body)
     }
 
     /// `POST /v1/me/bootstrap`: the launch in one round trip. Registers `devices` in `teamID`
     /// and returns that team's Macs and the account's Macs everywhere. Nil when the service
     /// predates it (404), so the caller takes the separate calls.
-    public func bootstrap(teamID: String, devices: [(id: String, kind: String, name: String)], modelKind: String? = nil) async throws -> (macs: [Mac], myMacs: [Mac]?)? {
+    public func bootstrap(teamID: String, devices: [(id: String, kind: String, name: String)]) async throws -> (macs: [Mac], myMacs: [Mac]?)? {
         struct Part<T: Decodable>: Decodable {
             var macs: T?
             var error: Envelope.Body?
@@ -195,11 +222,7 @@ public struct LiveAPI: Sendable {
             var macs: Part<[Mac]>
             var myMacs: Part<[Mac]>
         }
-        let body: [String: Any] = ["teamId": teamID, "devices": devices.map { device in
-            var record: [String: Any] = ["deviceId": device.id, "kind": device.kind, "name": device.name]
-            if let modelKind { record["modelKind"] = modelKind }
-            return record
-        }]
+        let body: [String: Any] = ["teamId": teamID, "devices": devices.map { ["deviceId": $0.id, "kind": $0.kind, "name": $0.name] }]
         let data: Data
         do {
             data = try await call("POST", "v1/me/bootstrap", body: body)
@@ -283,7 +306,7 @@ public struct LiveAPI: Sendable {
     func pinningToken() async throws -> LiveAPI {
         let token = try await accessToken(false)
         let provider = accessToken
-        return LiveAPI(baseURL: baseURL, sessions: sessions, buildSpace: buildSpace, accessToken: { forceRefresh in
+        return LiveAPI(baseURL: baseURL, session: session, buildSpace: buildSpace, accessToken: { forceRefresh in
             if forceRefresh { return try await provider(true) }
             return token
         })
@@ -337,30 +360,11 @@ public struct LiveAPI: Sendable {
         return request
     }
 
-    /// `POST` `pathAndQuery` (from Rust's `PhoneCatchUp.relayRequest`: `/v1/relay-cache/...?deviceId=`)
-    /// with a JSON body already encoded, bearer refreshed once on a 401 like ``call(_:_:body:)``.
-    func relayCache(pathAndQuery: String, json: String) async throws -> Data {
-        let parts = pathAndQuery.split(separator: "?", maxSplits: 1)
-        var components = URLComponents(url: baseURL.appending(path: String(parts.first ?? "")), resolvingAgainstBaseURL: false)
-        if parts.count == 2 { components?.percentEncodedQuery = String(parts[1]) }
-        guard let url = components?.url else { throw Failure(status: 0, code: "bad_request", message: "relay cache path") }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 15
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(json.utf8)
-        try buildSpace.apply(to: &request)
-        for forceRefresh in [false, true] {
-            request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await send(request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 401, !forceRefresh { continue }
-            guard (200..<300).contains(status) else {
-                throw Self.failure(status: status, data: data, requestID: Self.requestID(response as? HTTPURLResponse))
-            }
-            return data
-        }
-        throw Failure(status: 401, code: "unauthorized", message: "token refresh failed")
+    /// `GET /v1/diagnostics/timeline`: whether the service grants this account the verbose session timeline
+    /// (a verified manaflow.ai email; docs/OBSERVABILITY.md "Session timeline").
+    public func timelineGranted() async throws -> Bool {
+        struct Answer: Decodable { var granted: Bool }
+        return try JSONDecoder().decode(Answer.self, from: try await call("GET", "v1/diagnostics/timeline")).granted
     }
 
     /// The request ``call(_:_:body:)`` sends, before its bearer.
@@ -381,43 +385,30 @@ public struct LiveAPI: Sendable {
         // A rejected token (expired while the app slept) is refreshed once.
         for forceRefresh in [false, true] {
             request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await send(request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 401, !forceRefresh { continue }
-            guard (200..<300).contains(status) else {
-                throw Self.failure(status: status, data: data, requestID: Self.requestID(response as? HTTPURLResponse))
+            let began = ContinuousClock.now
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch {
+                BackendCallTimeline.failed(method, path, since: began, error: error)
+                throw error
             }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let requestID = Self.requestID(response as? HTTPURLResponse)
+            if status == 401, !forceRefresh {
+                BackendCallTimeline.answered(method, path, since: began, status: status, bytes: data.count, code: nil, requestID: requestID)
+                continue
+            }
+            guard (200..<300).contains(status) else {
+                let failure = Self.failure(status: status, data: data, requestID: requestID)
+                BackendCallTimeline.answered(method, path, since: began, status: status, bytes: data.count, code: failure.code, requestID: requestID)
+                throw failure
+            }
+            BackendCallTimeline.answered(method, path, since: began, status: status, bytes: data.count, code: nil, requestID: requestID)
             return data
         }
         throw Failure(status: 401, code: "unauthorized", message: "token refresh failed")
-    }
-
-    /// How long the first try of an idempotent request waits for bytes before it is sent again on a fresh session
-    /// (``APISessions``): a stale pooled connection answers nothing, so its full 15 s was 15 s of a blank list.
-    static let firstTryTimeout: TimeInterval = 8
-
-    static func isIdempotent(_ request: URLRequest) -> Bool {
-        ["GET", "HEAD", "PUT", "DELETE", "OPTIONS"].contains((request.httpMethod ?? "GET").uppercased())
-    }
-
-    static func firstTry(_ request: URLRequest) -> URLRequest {
-        guard isIdempotent(request) else { return request }
-        var first = request
-        first.timeoutInterval = min(request.timeoutInterval, firstTryTimeout)
-        return first
-    }
-
-    /// `request` on the current session. After a stale-connection failure (``APISessions``) later requests use a
-    /// fresh session, and an idempotent request, or one that never left, is sent once more there at its full timeout.
-    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        let session = sessions.session
-        do {
-            return try await session.data(for: Self.firstTry(request))
-        } catch let error where APISessions.isStale(error) {
-            let fresh = sessions.renew(after: session)
-            guard Self.isIdempotent(request) || APISessions.wasNotSent(error) else { throw error }
-            return try await fresh.data(for: request)
-        }
     }
 
     static func failure(status: Int, data: Data, requestID: String? = nil) -> Failure {
@@ -487,54 +478,47 @@ extension LiveAPI {
             case (403, "not_owner"):
                 text = "This device belongs to another account. Only the account it's signed in to can remove it."
             case (401, _):
-                // retry-prompt-ok: a real step first (sign in); the removal is the person's to repeat.
                 text = "Your session expired. Sign in again, then try again."
             case (429, _):
-                // retry-prompt-ok: the service enforces the wait; the removal is the person's to repeat.
                 text = "Too many requests. Wait a moment and try again."
             case (500..., _), (0, _):
-                // retry-prompt-ok: the person's own removal, refused by the service.
-                text = "The Cloud service couldn't remove it. Try again in a moment."
+                text = "The cmux service couldn't remove it. Try again in a moment."
             default:
                 text = UserFacingError.isProse(failure.message)
-                    ? "The Cloud service refused: \(failure.message)"
-                    : "The Cloud service couldn't remove it. Try again in a moment."
+                    ? "The cmux service refused: \(failure.message)"
+                    : "The cmux service couldn't remove it. Try again in a moment."
             }
             return ServiceFailureMessage(text: text, requestID: failure.requestID)
         }
         if let urlError = error as? URLError {
             switch urlError.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
-                // retry-prompt-ok: the person's own removal never reached the service.
                 return ServiceFailureMessage(text: "You're offline. Connect to the internet and try again.")
             case .timedOut:
-                // retry-prompt-ok: the person's own removal; the service may not have seen it.
-                return ServiceFailureMessage(text: "Can't reach the cmux Cloud service right now. Try again in a moment.")
+                return ServiceFailureMessage(text: "Can't reach the cmux service right now. Try again in a moment.")
             default:
-                return ServiceFailureMessage(text: "Couldn't reach the Cloud service. Try again in a moment.")
+                return ServiceFailureMessage(text: "Couldn't reach the cmux service. Try again in a moment.")
             }
         }
-        // retry-prompt-ok: the person's own removal failed.
         return ServiceFailureMessage(text: UserFacingError.message(error, fallback: "Couldn't remove it. Try again."))
     }
 }
 
 /// What a person reads for a failed service call: never the HTTP status, the code
 /// or the type. The service's own message shows when it reads as a sentence.
-extension LiveAPI.Failure: LocalizedError, LinkServiceFailure {
+extension LiveAPI.Failure: LocalizedError {
     public var errorDescription: String? {
         switch status {
         case 401: return "Your session expired. Sign in again."
-        // retry-prompt-ok: the service enforces the wait (rate limit).
         case 429: return "Too many requests. Wait a moment and try again."
-        case 500...: return "The Cloud service isn't available right now. Try again in a moment."
+        case 500...: return "The cmux service isn't available right now. Try again in a moment."
         default: break
         }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         switch status {
         case 403: return "You don't have access to that."
         case 404: return "That isn't available anymore."
-        default: return "The Cloud service couldn't do that. Try again in a moment."
+        default: return "The cmux service couldn't do that. Try again in a moment."
         }
     }
 }

@@ -2,6 +2,10 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_web_build_generators.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_web_bundle_matrix.py"
 lane = "linux-guard"
 
@@ -31,6 +35,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_web_lint_prepush.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_web_ota_pointer_hybrid.py"
 lane = "linux-guard"
 
 [[test]]

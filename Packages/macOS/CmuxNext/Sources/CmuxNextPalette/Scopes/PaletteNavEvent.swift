@@ -51,8 +51,6 @@ nonisolated public enum PaletteNavEffect: Equatable, Sendable {
     case cancel(levelID: Int)
     /// Run the primary command of `rowID`.
     case run(levelID: Int, rowID: String)
-    /// Open the Actions menu of `rowID` (Tab with nothing to enter).
-    case openActions(rowID: String)
     /// Hide the palette.
     case dismiss
     /// Accessibility announcement: the scope now on top.

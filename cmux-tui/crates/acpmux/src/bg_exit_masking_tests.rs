@@ -1,4 +1,4 @@
-use super::check;
+use super::{check, check_end};
 
 fn warns(cmd: &str) -> String {
     check(cmd).unwrap_or_else(|| panic!("expected a warning for {cmd:?}"))
@@ -119,4 +119,22 @@ fn what_it_cannot_read_does_not_warn() {
     quiet("cargo test 'unbalanced");
     quiet("cargo test; echo done &");
     quiet("case x in a) echo;; esac");
+}
+
+/// A command that echoes its own `$?` (or redirects its last echo) wrote its status down: the end
+/// notice is quiet, the start still warns.
+#[test]
+fn an_end_that_records_its_status_is_quiet() {
+    let cmd = r#"cmux-ci test -- python3 x.py > /tmp/log 2>&1; echo "cmux-ci exit $?" >> /tmp/log"#;
+    assert_eq!(check_end(cmd), None);
+    assert_eq!(warns(cmd), "last stage is echo");
+    assert_eq!(check_end("make test; echo done >> log"), None);
+    assert_eq!(check_end("make test; echo \"rc $?\""), None);
+}
+
+#[test]
+fn an_end_that_hides_its_exit_still_warns() {
+    assert_eq!(check_end("make test; echo done").as_deref(), Some("last stage is echo"));
+    assert_eq!(check_end("make test; true").as_deref(), Some("last stage is true"));
+    assert_eq!(check_end("make test || true").as_deref(), Some("|| true hides a failure"));
 }

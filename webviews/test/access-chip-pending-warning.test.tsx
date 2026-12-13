@@ -219,8 +219,8 @@ test("a new chat acpmux starts in full access draws its warning chip on the firs
   expect(access()).toEqual({ label: "Bypass permissions", warning: true });
 });
 
-// Leo, 2026-10-29, on the mode menu's "Granted access" section: "What is this bottom fucking
-// bullshit?" The menu lists the modes alone; grants are revoked in Session Info's Environment.
+// Leo, 2026-10-29, on the mode menu's "Granted access" section: "What is this bottom
+// nonsense?" The menu lists the modes alone; grants are revoked in Session Info's Environment.
 test("the access menu lists the modes alone, with no granted access section", async () => {
   await render(reported("chat", "default"));
   const chip = host.querySelector<HTMLElement>(".acpmux-mode")!;

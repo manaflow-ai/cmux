@@ -145,6 +145,24 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
         case .inspectPullRequest(let url, let cached):
             return respondToPullRequest(url, cached: cached)
         case .openIn(let url, let browserId):
+            if browserId == "default" {
+                guard consumeGesture() else { return AgentPaneModel.replyFailure(.gestureRequired) }
+                guard let preferred = browsers.defaultApplication(for: url) else {
+                    return AgentPaneModel.replyFailure(.openFailed)
+                }
+                let preferredID = Bundle(url: preferred)?.bundleIdentifier
+                let ownID = choices.ownBundle.flatMap { Bundle(url: $0)?.bundleIdentifier }
+                let isCmux = preferred.standardizedFileURL == choices.ownBundle?.standardizedFileURL
+                    || (preferredID != nil && preferredID == ownID)
+                if isCmux {
+                    guard let openInCmux, openInCmux(url) else { return AgentPaneModel.replyFailure(.openFailed) }
+                    return AgentPaneReply.success()
+                }
+                guard browsers.openInForeground(url, withApplicationAt: preferred) else {
+                    return AgentPaneModel.replyFailure(.openFailed)
+                }
+                return AgentPaneReply.success()
+            }
             if browserId == "cmux" {
                 guard consumeGesture() else { return AgentPaneModel.replyFailure(.gestureRequired) }
                 guard let openInCmux, openInCmux(url) else { return AgentPaneModel.replyFailure(.openFailed) }
@@ -177,6 +195,14 @@ extension AgentPaneModel {
         AgentPaneReplyPaths(replyPathScope())
     }
 
+    /// `body` with this chat's ``replyPaths()``, both run off the main actor: making the paths and resolving
+    /// one (realpath, getattrlist, stat) read the disk, which held the main thread for seconds under load
+    /// (https://github.com/manaflow-ai/cmux/issues/79960). The scope is read here, on the main actor.
+    func offMainReplyPaths<Value: Sendable>(_ body: @escaping @Sendable (AgentPaneReplyPaths) -> Value) async -> Value {
+        let scope = replyPathScope()
+        return await Task.detached(priority: .userInitiated) { body(AgentPaneReplyPaths(scope)) }.value
+    }
+
     /// What ``replyPaths()`` is made of, read on the main actor without touching the disk: the
     /// folders as spelled. Making the paths from it reads the disk (each folder made canonical,
     /// ``sessionRoots()``'s rule applied), which a caller off the main actor can do there.
@@ -202,24 +228,37 @@ extension AgentPaneModel {
             // A chat on another machine never looks its paths up here (cx-k21v): a path gets no
             // place (it stays a chip, never plain text), except a remote chat's raster image,
             // which `image.load` reads on that machine (``AgentPaneReplyLinks/remoteImageLoader``).
-            let resolver = chatIsElsewhere ? nil : replyPaths()
             let setting = replyLinks.settings()
+            let outsideOpen = setting.outsideRoots == .open
+            // Every path is resolved off the main actor, in one hop (#79960): a reply names dozens.
+            var local: [String: AgentPaneReplyPaths.Resolved]?
+            if !chatIsElsewhere { local = await offMainReplyPaths { resolver -> [String: AgentPaneReplyPaths.Resolved] in
+                var found: [String: AgentPaneReplyPaths.Resolved] = [:]
+                for path in paths {
+                    guard var resolved = resolver.resolveShown(path) else { continue }
+                    // Under `outsideRoots = open` an outside chip opens (and its text previews) without
+                    // asking, so whether it exists is no secret: a path that is not there is `missing`,
+                    // plain text with no dead Open, never a locked chip that does nothing.
+                    if resolved.place == .outside, outsideOpen, AcpmuxPathPolicy.canonical(resolved.path) == nil {
+                        resolved.place = .missing
+                    }
+                    found[path] = resolved
+                }
+                return found
+            } }
+            // A chat that turned remote while the disk was read gets none of this Mac's answers (cx-k21v).
+            if chatIsElsewhere { local = nil }
             var places: [String: Any] = [:]
             for path in paths {
                 let image = AgentPaneReplyPaths.isImagePath(path)
-                let resolved: AgentPaneReplyPaths.Resolved? = if let resolver {
-                    image ? resolver.resolveImage(path) : resolver.resolve(path)
+                // A video is placed as `media.load` reads it: with the image roots (a screen
+                // recording on the Desktop or in /tmp plays inline, as a screenshot there shows).
+                let resolved: AgentPaneReplyPaths.Resolved? = if let local {
+                    local[path]
                 } else {
                     remoteChat && image ? AgentPaneReplyPaths.Resolved(place: .root, path: path, isFolder: false) : nil
                 }
-                guard var resolved else { continue }
-                // Under `outsideRoots = open` an outside chip opens (and its text previews) without
-                // asking, so whether it exists is no secret: a path that is not there is `missing`,
-                // plain text with no dead Open, never a locked chip that does nothing.
-                if resolver != nil, resolved.place == .outside, setting.outsideRoots == .open,
-                   AcpmuxPathPolicy.canonical(resolved.path) == nil {
-                    resolved.place = .missing
-                }
+                guard let resolved else { continue }
                 places[path] = ["place": resolved.place.rawValue, "folder": resolved.isFolder]
             }
             let parsed = urls.compactMap { text in AgentPaneReplyRequest.webURL(text).map { (text, $0) } }
@@ -241,14 +280,15 @@ extension AgentPaneModel {
                     "outsideRoots": setting.outsideRoots.rawValue, "remoteImages": setting.remoteImages.rawValue,
                     "supportsFileLine": true,
                     "clickFreeImageHosts": AgentPaneSafeFetch.clickFreeImageHosts.sorted(),
+                    "clickFreeMediaSources": AgentPaneSafeFetch.clickFreeMediaSources,
                 ],
             ])
         case .openPath(let path, let line):
             return Self.replyResult(await openReplyPath(path, line: line))
         case .loadImage(let src, let auto):
             return await loadReplyImage(src, auto: auto)
-        case .loadMedia(let src):
-            return await loadReplyMedia(src)
+        case .loadMedia(let src, let auto):
+            return await loadReplyMedia(src, auto: auto)
         case .videoInfo(let src):
             return await videoInfo(src)
         case .videoProbes(let src):
@@ -270,7 +310,7 @@ extension AgentPaneModel {
             return open() ? AgentPaneReply.success() : Self.replyFailure(.openFailed)
         case .listBrowsers, .inspectPullRequest, .openIn:
             // A Cloud chat's sign-in page opens on the Sign in click that started its login.
-            let signInPage: URL? = if case .openIn(let url, "cmux") = request { url } else { nil }
+            let signInPage: URL? = if case .openIn(let url, let browserId) = request, browserId == "cmux" || browserId == "default" { url } else { nil }
             return replyLinks.respond(toCard: request, consumeGesture: {
                 signInPage.map(transport.takeSignInPage) == true || transport.gestures.consume()
             }, openInCmux: onOpenPreview)
@@ -286,8 +326,7 @@ extension AgentPaneModel {
         // A chat on another machine never opens this Mac's files (cx-k21v), whatever
         // `agentPane.links.outsideRoots` says: its path opens on that machine, or not at all.
         guard !chatIsElsewhere else { return await openMachinePath(text) }
-        let paths = replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(text) ? paths.resolveImage(text) : paths.resolve(text)
+        let resolved = await offMainReplyPaths { $0.resolveShown(text) }
         guard let resolved else { return .failure(.pathInvalid) }
         switch resolved.place {
         case .denied: return .failure(.pathDenied)
@@ -341,10 +380,20 @@ extension AgentPaneModel {
         // Checked again here, after any confirmation: the chat may have turned remote while the
         // sheet was up (cx-k21v).
         guard !chatIsElsewhere else { return .failure(.pathOutsideRoots) }
-        guard let canonical = AcpmuxPathPolicy.canonical(path) else { return .failure(.pathInvalid) }
-        // The link may have changed between the check and now: check the secret names again.
-        guard !replyPaths().isDenied(canonical) else { return .failure(.pathDenied) }
-        if AcpmuxPathPolicy.isDirectory(canonical) {
+        // The link may have changed between the check and now: check the secret names again. Off the main actor (#79960).
+        let checked = await offMainReplyPaths { paths -> Result<(canonical: String, folder: Bool), AgentPaneReplyError> in
+            guard let canonical = AcpmuxPathPolicy.canonical(path) else { return .failure(.pathInvalid) }
+            guard !paths.isDenied(canonical) else { return .failure(.pathDenied) }
+            return .success((canonical, AcpmuxPathPolicy.isDirectory(canonical)))
+        }
+        guard !chatIsElsewhere else { return .failure(.pathOutsideRoots) }
+        let found: (canonical: String, folder: Bool)
+        switch checked {
+        case .success(let value): found = value
+        case .failure(let error): return .failure(error)
+        }
+        let canonical = found.canonical
+        if found.folder {
             replyLinks.revealFolder(URL(fileURLWithPath: canonical, isDirectory: true))
             return .success(())
         }
@@ -399,20 +448,23 @@ extension AgentPaneModel {
         }
         // Only the wire is remote so far (the handshake has not marked the chat): nothing here.
         guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
-        let paths = replyPaths()
         // A raster image may also come from the extra image roots (read-only displays); any other file
         // the loader draws (an SVG, rebuilt without script or links; a PDF's first page) only from the
-        // pane's own roots, as before #24619 narrowed this to raster types.
-        let resolved = AgentPaneReplyPaths.isImagePath(src) ? paths.resolveImage(src) : paths.resolve(src)
-        guard let resolved else { return Self.replyFailure(.pathInvalid) }
+        // pane's own roots, as before #24619 narrowed this to raster types. Resolved off the main actor (#79960),
+        // with an outside path's canonical form and whether it is on the deny list.
+        let found = await offMainReplyPaths { paths -> (resolved: AgentPaneReplyPaths.Resolved, shownOutside: String?)? in
+            guard let resolved = AgentPaneReplyPaths.isImagePath(src) ? paths.resolveImage(src) : paths.resolve(src) else { return nil }
+            let canonical = resolved.place == .outside ? AcpmuxPathPolicy.canonical(resolved.path).flatMap { paths.isDenied($0) ? nil : $0 } : nil
+            return (resolved, canonical)
+        }
+        guard let found else { return Self.replyFailure(.pathInvalid) }
+        let (resolved, shownOutside) = found
         // Outside the folders, an image previews where its chip would open without asking
         // (`outsideRoots = open`, the default): the preview needs no click (Leo, 2026-10-31).
         let outsideShows = resolved.place == .outside && replyLinks.settings().outsideRoots == .open
         switch resolved.place {
         case .outside where outsideShows:
-            guard let canonical = AcpmuxPathPolicy.canonical(resolved.path), !paths.isDenied(canonical) else {
-                return Self.replyFailure(.pathInvalid)
-            }
+            guard let canonical = shownOutside else { return Self.replyFailure(.pathInvalid) }
             let image = await replyLinks.readLocalImage(canonical)
             guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
             return Self.replyImage(image)

@@ -3,7 +3,7 @@
 //! timer on a Linux host whose daemon was already running.
 
 use super::*;
-use crate::cli::hosts::RemoteOut;
+use crate::hosts::RemoteOut;
 use anyhow::Result;
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -45,7 +45,7 @@ impl Remote for Host {
         "leo@box.tail"
     }
     fn exec(&self, script: &str, _stdin: Option<&[u8]>) -> Result<RemoteOut> {
-        if let Some(inner) = crate::cli::hosts::unfence(script) {
+        if let Some(inner) = crate::hosts::unfence(script) {
             self.fenced.borrow_mut().push(inner.to_owned());
             assert_eq!(inner, guarded_install_script());
             self.installed.set(true);
@@ -295,8 +295,8 @@ fn an_enabled_timer_acpmux_did_not_write_is_not_counted_or_replaced() {
     let script = probe_script();
     assert!(
         script.contains("FragmentPath")
-            && script.contains(crate::cli::hosts::UPDATE_SERVICE)
-            && script.contains(crate::cli::hosts::UPDATE_TIMER),
+            && script.contains(crate::hosts::UPDATE_SERVICE)
+            && script.contains(crate::hosts::UPDATE_TIMER),
         "own units are told apart by where they load from and their text: {script}"
     );
 }

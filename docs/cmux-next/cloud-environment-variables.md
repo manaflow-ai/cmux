@@ -18,7 +18,8 @@ No AWS Secrets Manager is involved. Azure is involved only for secrets with host
 
 ## At rest
 
-- **Variables** are sealed in both stores (cmux#66912, https://github.com/manaflow-ai/cmux-platform/pull/2723). The key is the deployment's environment keyring
+- **Variables** are stored in the clear in both stores until https://github.com/manaflow-ai/cmux-platform/pull/2723
+  merges and deploys (https://github.com/manaflow-ai/cmux/pull/66912 is this repo's side). From then on they are sealed. The key is the deployment's environment keyring
   `ENVIRONMENT_SECRETS_KEK`, a Worker secret that `.github/workflows/worker-keys.yml` puts. Values are AES-256-GCM
   with a fresh data key per seal, and the AAD binds each one to its team, environment and name
   (`src/server/crypto/Envelope.ts`).
@@ -26,12 +27,14 @@ No AWS Secrets Manager is involved. Azure is involved only for secrets with host
     (`src/server/environments/VariableSealing.ts`).
   - In CloudDO, each value in the row is an envelope and the row has `values_sealed: true`
     (`src/server/cloud/EnvironmentValues.ts`).
-  - A record saved before this still reads, and its next save seals it. With the keyring rotated, old envelopes
+  - A record saved before then still reads, and its next save seals it. With the keyring rotated, old envelopes
     still open until their key is removed.
 - **Secrets** (the composer editor's Secrets section) are sealed the same way (`SecretSealer.ts`). With
   `VAULT_EDGE_GRANTS_ENABLED` they are also kept in the cmux vault, which runs on Azure Container Apps, and the
   platform drops its own copy (`src/server/vault/EnvironmentVault.ts`). A secret's value never enters the machine.
   The egress edge adds it as a header toward its hosts only.
+  - Development and staging use the vault, over a private route only (the vault has no public address).
+    Production has no vault configured yet, so its secrets stay sealed in the platform's own stores.
 - **The Vitess read model** (`cloud_environments`) holds no spec and no values.
 
 ## In answers, events and logs
