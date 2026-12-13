@@ -188,10 +188,6 @@
         "Decide whether a nightly build is needed": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly push throttle"
         },
-        "Use local cmux-infra scripts/ci (zero network)": {
-          "plumbing": true,
-          "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
-        },
         "Bring the mirror-checkout action from the host's git mirror": {
           "plumbing": true,
           "note": "copies the mirror-checkout action from the self-hosted runner's git mirror; continue-on-error"
@@ -202,6 +198,18 @@
         },
         "Drop the mirror-borrowing git store": {
           "plumbing": true
+        },
+        "Use local cmux-infra scripts/ci before mirror checkout (zero network)": {
+          "plumbing": true,
+          "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
+        },
+        "Use local cmux-infra scripts/ci after mirror checkout (zero network)": {
+          "plumbing": true,
+          "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
+        },
+        "Use local cmux-infra scripts/ci after decision checkout (zero network)": {
+          "plumbing": true,
+          "note": "lays the runner's local cmux-infra scripts/ci copy over the job's cmux checkout with no network (nightly.yml &ci-infra-scripts-local, RFD 0284); no check of its own"
         }
       },
       "nightly-next-variant-from-r2": {
@@ -211,6 +219,10 @@
         "Rebuild the variant artifact from R2": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the variant artifact rebuilt from R2 requires the tested DMG",
           "note": "scripts/ci/nightly-steps/variant-from-r2.sh with a stand-in downloader (tests/test_nightly_next_variant_from_r2.py); the R2 read itself needs the nightly's keys"
+        },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "promote-nightly-next": {
@@ -237,6 +249,10 @@
         },
         "Wipe this job's credentials and files from the owned Mac": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"
+        },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "await-release-surface-ack": {
@@ -268,6 +284,10 @@
         },
         "Move nightly-next": {
           "nightly_only": "moves nightly-next with release token (logic tested by tests/test_nightly_next_promotion_queue.py)"
+        },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "resolve-nightly-ghostty-cli-helper": {
