@@ -343,6 +343,13 @@ def findings(name: str, text: str) -> list[str]:
                                    f"({m.group(0).strip()[:60]!r}); commits no longer carry it: read the laid "
                                    "overlay (or fetch ci-infra/stable)")
                         break
+            uses = str(step.get("uses", ""))
+            if uses.split("@", 1)[0].endswith("/.github/actions/ci-infra-lay"):
+                inputs = step.get("with") or {}
+                if inputs.get("what", "scripts") == "scripts":
+                    dest = norm(inputs.get("path"))
+                    lay(trees, norm(dest.removesuffix("scripts/ci")), cond(step))
+                continue
             if step.get("name") == LAY:
                 nxt = steps[i + 1] if i + 1 < len(steps) else {}
                 if executes_directly(steps) and (nxt.get("name") != RUNNABLE or nxt.get("if") != step.get("if")):
