@@ -43,6 +43,11 @@ jobs:
           # HEAD^1 of a pull request's merge commit is its base: the RC dry run chain's baseline, no fetch.
           fetch-depth: 2
 
+      # Use the PR's declared inputs before ci-stable can supply a missing helper.
+      - name: Replay Nightly preflight and runner picker from empty workspaces
+        timeout-minutes: 1
+        run: python3 -I tests/test_nightly_overlay_step_finds_its_script.py
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:

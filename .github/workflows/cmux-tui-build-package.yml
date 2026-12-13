@@ -523,6 +523,23 @@ jobs:
         shell: bash
         run: ls -la dist
 
+      # COLD_DARWIN_REROUTE's crowd half, read before this leg's restores: on a crowded owned host they ran 17 min
+      # (Zig cache, cargo, workspace delta; two hit their step timeout) before the late check below spilled anyway
+      # (cmux-tui-artifacts run 49073368658, load 242.9 on 128 cores, 2026-12-13). The late check stays: load can rise.
+      - name: Hand a crowded owned macOS leg to the warm route
+        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' }}
+        shell: bash
+        env:
+          CROWDED_LOAD: ${{ vars.CMUX_TUI_DARWIN_CROWDED_LOAD || '0.5' }}
+        run: |
+          read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
+          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc --all)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          echo "$verdict"
+          if [[ "$verdict" == crowded* ]]; then
+            echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict, before its restores; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
+            exit 1
+          fi
+
       # A persistent self-hosted runner (the owned GCP build lanes) reuses the workspace. After an
       # earlier job's sparse checkout, actions/checkout's `sparse-checkout disable` leaves stale index
       # stat data and its `checkout --force` stops at "not uptodate; will not remove from working
@@ -601,12 +618,20 @@ jobs:
           version="$(bash ./scripts/ghostty-zig-version.sh)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # A stalled community mirror held this step 37+ min with no progress (run
-      # 49088223218: one open mirror socket, no progress). setup-zig
-      # picks a mirror per attempt, so fail fast and retry once on another.
+      # Zig from this host's own store, not a public mirror on every job: a
+      # stalled community mirror held Install zig 37+ min (run 49088223218).
+      - name: Use this host's zig
+        id: host-zig
+        if: steps.stored.outputs.hit != 'true'
+        shell: bash
+        env:
+          ZIG_VERSION: ${{ steps.ghostty-zig-version.outputs.version }}
+        run: bash scripts/ci/host-zig.sh find "$ZIG_VERSION"
+      # A miss: setup-zig downloads it once (fail fast, retry once on another
+      # mirror), then the keep step stores it for every later job on the host.
       - name: Install zig
         id: zig-install
-        if: steps.stored.outputs.hit != 'true'
+        if: steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true'
         continue-on-error: true
         timeout-minutes: 5
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
@@ -615,12 +640,19 @@ jobs:
           # Its own cache saves a new entry per run; zig-global-cache keys it stably.
           use-cache: false
       - name: Install zig (retry, another mirror)
-        if: steps.stored.outputs.hit != 'true' && steps.zig-install.outcome != 'success'
+        if: steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true' && steps.zig-install.outcome != 'success'
         timeout-minutes: 10
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
+      - name: Keep this zig on the host for later jobs
+        if: steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          ZIG_VERSION: ${{ steps.ghostty-zig-version.outputs.version }}
+        run: bash scripts/ci/host-zig.sh keep "$ZIG_VERSION"
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         if: steps.stored.outputs.hit != 'true'
         uses: ./.github/actions/zig-global-cache
@@ -2172,10 +2204,18 @@ jobs:
           version="$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # Same stalled-mirror guard as the build job: fail fast, retry once.
+      # Same as the build job: the host's own zig first; a miss downloads once
+      # (fail fast, retry once) and is kept on the host.
+      - name: Use this host's zig
+        id: host-zig
+        if: ${{ steps.stored.outputs.hit != 'true' }}
+        shell: bash
+        env:
+          ZIG_VERSION: ${{ steps.ghostty-zig-version.outputs.version }}
+        run: bash scripts/ci/host-zig.sh find "$ZIG_VERSION"
       - name: Install zig
         id: zig-install
-        if: ${{ steps.stored.outputs.hit != 'true' }}
+        if: ${{ steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true' }}
         continue-on-error: true
         timeout-minutes: 5
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
@@ -2183,12 +2223,19 @@ jobs:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
       - name: Install zig (retry, another mirror)
-        if: ${{ steps.stored.outputs.hit != 'true' && steps.zig-install.outcome != 'success' }}
+        if: ${{ steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true' && steps.zig-install.outcome != 'success' }}
         timeout-minutes: 10
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
+      - name: Keep this zig on the host for later jobs
+        if: ${{ steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          ZIG_VERSION: ${{ steps.ghostty-zig-version.outputs.version }}
+        run: bash scripts/ci/host-zig.sh keep "$ZIG_VERSION"
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/zig-global-cache
