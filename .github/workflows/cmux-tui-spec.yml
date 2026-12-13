@@ -1038,22 +1038,12 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       # As cmux-tui.yml's Linux test job: acpmux's sandbox tests need bubblewrap.
-      - name: Install bubblewrap
+      - name: Install and verify bubblewrap
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
           bash scripts/ci/apt-ensure.sh bubblewrap
-          # Ubuntu 24.04 (the pool runners) refuses unprivileged user namespaces to unconfined
-          # programs, so bwrap cannot start and the four linux_sandbox::bwrap tests fail on every
-          # run, base included (as cmux-tui-sdks.yml).
-          # Only when the host still restricts them: an owned elastic runner host already
-          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
-          # Not every owned host has 0 (2026-12-11: one still has 1 and no sysctl.d entry), and
-          # there this sudo asks for a password and the job fails (runs 48816414727, 48829066328).
-          # The value is a host security setting: it is set on the host, never from this job.
-          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+          # The runner image grants bwrap user namespaces through its scoped AppArmor profile.
+          bwrap --unshare-all --ro-bind / / true
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
 
       - name: Set up pinned Rust
@@ -1149,6 +1139,20 @@ jobs:
           path: ${{ steps.r2-cargo-key.outputs.registry }}
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
+
+      # RC job 150964846058 missed deadlines across several suites while every library binary and
+      # the integration suites ran with their own default libtest thread counts. Keep the two
+      # streams, run one library binary at a time, and share the runner budget between them.
+      - name: Bound RC acpmux test concurrency
+        if: ${{ steps.tree.outputs.hit != 'true' && github.event_name == 'pull_request' && startsWith(github.base_ref, 'rc/') }}
+        shell: bash
+        run: |
+          slots="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --mib-per-job 512 --max 16 --cpu-quota --quota-floor 2)"
+          threads=$(( slots >= 2 ? slots / 2 : 1 ))
+          {
+            echo "RUST_TEST_THREADS=$threads"
+            echo "CMUX_LIB_TESTS_SERIAL=1"
+          } | tee -a "$GITHUB_ENV"
 
       - name: cargo test -p acpmux --lib --test hub_integration
         id: test
@@ -1259,9 +1263,8 @@ jobs:
           run_all() {
             bounded 60 cargo test "${suites[@]}" --no-run 2>&1 || return 1
             local libs=0 tests=0
-            # Each package's library binary runs at once with the others (RFD 0016, one shard per
-            # workspace member group): `cargo test --lib` ran acpmux's (~431 s) and then
-            # acpmux-book's (~208 s). The log reads as cargo prints it, one binary after another.
+            # Package libraries normally run concurrently (RFD 0016). On RC, the runner budget
+            # step serializes them. The log always reads as cargo prints it, one binary after another.
             bounded 60 ../scripts/ci/cargo-lib-tests-at-once.sh "$RUNNER_TEMP/acpmux-tests-lib" "${pkgs[@]}" -- "${skip[@]}" \
               > "$RUNNER_TEMP/acpmux-tests-lib.log" 2>&1 &
             local lib_pid=$!
