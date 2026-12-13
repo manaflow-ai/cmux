@@ -22,6 +22,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "test-ios.yml"
 RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
 OLD_RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-2"
 IPHONE_17 = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+IPAD = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB"
 
 
 def load():
@@ -135,7 +136,7 @@ class Harness:
         self.fake = fake
         self.env = {"DEVICE_FAMILY": "iphone", "GITHUB_RUN_ID": "42", **env}
 
-    def run(self):
+    def run(self, argv=("select_ios_simulator.py",)):
         fake = self.fake
 
         def check_output(args, text=False, **_):
@@ -162,6 +163,7 @@ class Harness:
                 unittest.mock.patch.object(self.module.subprocess, "run", run), \
                 unittest.mock.patch.object(self.module.subprocess, "check_call", check_call), \
                 unittest.mock.patch.dict(self.module.os.environ, self.env, clear=True), \
+                unittest.mock.patch.object(self.module.sys, "argv", list(argv)), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             self.module.main()
         return dict(line.split("=", 1) for line in out.getvalue().splitlines())
@@ -274,6 +276,28 @@ class SelectIOSSimulator(unittest.TestCase):
                 [(runtime, device)] = [(r, d) for r, items in fake.devices.items() for d in items
                                        if d["udid"] == out["SIMULATOR_ID"]]
                 self.assertEqual((runtime, device["deviceTypeIdentifier"]), (general, type_id))
+
+    def test_the_runtime_check_wants_a_runtime_that_makes_the_family(self):
+        # glaeda-6 and glaeda-7 (one Mac) had an iOS runtime, so the workflow's check (any "iOS" in simctl's runtime
+        # list) passed and the iOS platform was never downloaded; if the iPhone-only variant is all there is, no iPad
+        # can be made. --check-runtime answers per family, and the workflow downloads the platform on a 1.
+        variant = {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4", "version": "27.2",
+                   "platform": "iOS", "isAvailable": True, "name": "iOS 27.2",
+                   "supportedDeviceTypes": [{"identifier": IPHONE_17}]}
+        general = {**variant, "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+                   "supportedDeviceTypes": [{"identifier": IPHONE_17}, {"identifier": IPAD}]}
+        devicetypes = [{"name": "iPhone 17", "identifier": IPHONE_17}, {"name": "iPad Pro 13-inch (M4)", "identifier": IPAD}]
+        check = ("select_ios_simulator.py", "--check-runtime")
+        for runtimes, family, code in (([variant], "ipad", 1), ([variant], "iphone", 0), ([variant, general], "ipad", 0)):
+            with self.subTest(runtimes=[r["identifier"] for r in runtimes], family=family):
+                fake = FakeSimctl(sdk="27.2", runtimes=runtimes, devicetypes=devicetypes)
+                with self.assertRaises(SystemExit) as done:
+                    Harness(fake, {"DEVICE_FAMILY": family}, self.tmp.name).run(check)
+                self.assertEqual(done.exception.code, code)
+                self.assertEqual(fake.verbs(), [], "the check never creates a device")
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(text.count("python3 scripts/ci/select_ios_simulator.py --check-runtime"), 4)
+        self.assertNotIn("grep -Eq '\\biOS\\b'", text)
 
     def test_a_malformed_slot_fails(self):
         with self.assertRaises(SystemExit):
