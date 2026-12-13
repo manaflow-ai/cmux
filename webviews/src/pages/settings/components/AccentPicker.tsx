@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Listbox } from "../../../ui/Listbox";
 import { Popover } from "../../../ui/Popover";
+import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import { Icon } from "../icons";
 
 export type AccentChoice = {
@@ -54,6 +55,10 @@ export function AccentPicker({
   useEffect(() => {
     if (disabled && open) setOpen(false);
   }, [disabled, open]);
+  const triggerProps = usePopoverTrigger(open && !disabled, (next) => {
+    if (disabled) return;
+    setOpen(next);
+  });
   return (
     <>
       <Button
@@ -61,17 +66,17 @@ export function AccentPicker({
         type="button"
         className="button theme-button"
         data-accent-picker=""
+        data-popup-open={open && !disabled ? "" : undefined}
         aria-labelledby={labelId}
-        aria-haspopup="dialog"
-        aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen(!open)}
+        {...triggerProps}
       >
         {chosen && <Swatch choice={chosen} />}
         <span className="theme-button-name">{chosen?.label ?? value}</span>
         <Icon name="chevron.popup" className="popup-caret" />
       </Button>
       <Popover
+        id={triggerProps["aria-controls"]}
         open={open && !disabled}
         onOpenChange={setOpen}
         anchor={anchor}

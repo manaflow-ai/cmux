@@ -56,6 +56,19 @@ pub(super) fn machine_rows(machine: &Value) -> Vec<Value> {
             row.insert("machine_name".into(), json!(machine_name));
             row.insert("target".into(), json!(format!("machine:{machine_id}")));
             row.insert("origin".into(), json!("cloud"));
+            row.insert("pinned".into(), workspace.get("pinned").cloned().unwrap_or(json!(false)));
+            row.insert(
+                "group_id".into(),
+                workspace.get("group_id").cloned().unwrap_or(Value::Null),
+            );
+            row.insert(
+                "group_name".into(),
+                workspace.get("group_name").cloned().unwrap_or(Value::Null),
+            );
+            row.insert(
+                "sidebar_position".into(),
+                workspace.get("sidebar_position").cloned().unwrap_or(Value::Null),
+            );
             if let Some(daemon) = text("daemon") {
                 row.insert("daemon".into(), json!(daemon));
             }
@@ -113,6 +126,35 @@ pub(super) fn append(mut result: Value, rows: Vec<Value>) -> Value {
     result
 }
 
+/// Keep Cloud workspace rows for the shared `workspace.list --pinned` filter.
+pub(super) fn filter_pinned(result: Value, pinned: Option<bool>) -> Value {
+    let Some(pinned) = pinned else { return result };
+    match result {
+        Value::Array(rows) => Value::Array(
+            rows.into_iter()
+                .filter(|row| row.get("pinned").and_then(Value::as_bool).unwrap_or(false) == pinned)
+                .collect(),
+        ),
+        Value::Object(mut object) => {
+            if let Some(Value::Array(rows)) = object.remove("items") {
+                object.insert(
+                    "items".into(),
+                    Value::Array(
+                        rows.into_iter()
+                            .filter(|row| {
+                                row.get("pinned").and_then(Value::as_bool).unwrap_or(false)
+                                    == pinned
+                            })
+                            .collect(),
+                    ),
+                );
+            }
+            Value::Object(object)
+        }
+        other => other,
+    }
+}
+
 /// The app's `cloud.machines` rows from a reply, `None` when it has none
 /// (an older app, a refusal).
 pub(super) fn machines_of(reply: &Value) -> Option<Vec<Value>> {
@@ -127,6 +169,15 @@ pub(super) fn read(global: &super::GlobalArgs) -> Option<Vec<Value>> {
     }
     let socket = super::app::socket_path(global).ok()?;
     super::cloud_machines::read_by_deadline(socket).ok()
+}
+
+/// The app's whole `cloud.machines` answer, or why it could not be read; `None` with no
+/// app or an explicit daemon route the app does not own (as [`read`]).
+pub(super) fn read_reply(global: &super::GlobalArgs) -> Option<Result<Value, String>> {
+    if global.app_socket.is_none() && !super::cloud_machines::app_found() {
+        return None;
+    }
+    Some(super::app::socket_path(global).and_then(super::cloud_machines::reply_by_deadline))
 }
 
 /// Whether a `workspace list` result takes the Cloud rows: the session the

@@ -3,6 +3,7 @@ import { useCallback, useId, useRef, useState, type RefObject } from "react";
 import { Button } from "../../../ui/Button";
 import { DrivenList, DrivenRow } from "../../../ui/DrivenList";
 import { cx } from "../../../ui/cx";
+import { focusRoute } from "../../../ui/focusRoute";
 import { Input } from "../../../ui/Input";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
@@ -10,6 +11,7 @@ import { useScrollEdges } from "../../../ui/scrollEdges";
 import { Icon } from "../icons";
 import {
   canAddProvider,
+  listedInConnectPicker,
   providerDisabledReason,
   providerGroupName,
   providerName,
@@ -21,8 +23,16 @@ import { ModelProviderMark } from "./ModelProviderMark";
 const custom = "endpoint";
 const isArrow = (key: string) =>
   key === "ArrowDown" || key === "ArrowUp" || key === "ArrowLeft" || key === "ArrowRight";
-/// The API keys most people come for, first in the API keys grid.
-const LEADING_KEYS = ["anthropic", "openai", "google", "xai", "openrouter", "deepseek"];
+// Keep each plan beside its provider's key even when a plan is unavailable on Cloud.
+const planKeys: Record<string, string> = {
+  chatgpt: "openai",
+  claude: "anthropic",
+  antigravity: "google",
+  grok: "xai",
+  "glm-coding-plan": "zai",
+  "kimi-code": "moonshot",
+  "minimax-coding-plan": "minimax",
+};
 
 export function ModelProviderPicker({
   open,
@@ -67,17 +77,17 @@ export function ModelProviderPicker({
           <span className="models-add-mark" aria-hidden="true">
             <Icon name="plus" />
           </span>
-          <span className="row-title">{t("settingsWindow.models.connect")}</span>
+          <span className="row-title">Connect providers</span>
         </span>
       </Button>
       <Popover
         id={triggerProps["aria-controls"]}
-        className="models-picker"
+        className={cx("models-picker", cloud && "models-picker-cloud")}
         anchor={anchor}
         align="start"
         open={open && anchor !== null}
         onOpenChange={setOpen}
-        label={t("settingsWindow.models.connect")}
+        label="Connect providers"
         initialFocus={search}
         finalFocus={handingOff ? false : trigger}
       >
@@ -98,31 +108,38 @@ function ProviderOptions({
 }) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string | null>(null);
-  // Each column scrolls on its own and fades at an edge with more rows past it.
-  const plansEdges = useScrollEdges();
-  const keysEdges = useScrollEdges();
-  // A search lists its matches as full-width rows under their group captions, in one scroller.
   const resultsEdges = useScrollEdges();
   const searching = query.trim() !== "";
   const listId = useId();
   const optionId = (id: string) => `${listId}-${id}`;
   const matches = searchProviders(query).filter(
-    (provider) => provider.group !== "local" && canAddProvider(provider, cloud),
+    (provider) =>
+      provider.group !== "local" &&
+      canAddProvider(provider, cloud) &&
+      listedInConnectPicker(provider) &&
+      !providerDisabledReason(provider),
   );
-  // Two columns: Plans (a subscription or a coding plan: both a monthly plan the person signs in with) and API keys
-  // (a vendor's key or a gateway's: both a key the person pastes), the common keys first. A search filters both.
+  const plans = matches.filter((provider) => provider.group === "subscriptions" || provider.group === "codingPlans");
   const keys = matches.filter((provider) => provider.group === "keys" || provider.group === "gateways");
-  const leading = (id: string) => (LEADING_KEYS.includes(id) ? LEADING_KEYS.indexOf(id) : LEADING_KEYS.length);
+  const paired = plans.map(({ id }) => keys.find((key) => key.id === planKeys[id]));
+  const priority = (id: string) => (id === "openrouter" ? 0 : id === "deepseek" ? 1 : 2);
+  const remaining = keys.filter((key) => !paired.includes(key)).sort((a, b) => priority(a.id) - priority(b.id));
+  const orderedKeys = searching
+    ? keys
+    : paired
+        .flatMap((key) => [key ?? remaining.shift(), remaining.shift()])
+        .concat(remaining)
+        .filter((key) => key !== undefined);
   const groups = [
     {
       id: "plans",
       caption: t("settingsWindow.models.catalog.plans"),
-      providers: matches.filter((provider) => provider.group === "subscriptions" || provider.group === "codingPlans"),
+      providers: plans,
     },
     {
       id: "keys",
       caption: providerGroupName("keys"),
-      providers: [...keys].sort((a, b) => leading(a.id) - leading(b.id)),
+      providers: orderedKeys,
     },
   ] as const;
   const choices = [
@@ -174,55 +191,72 @@ function ProviderOptions({
   const searchLabel = t("settingsWindow.models.catalog.searchProviders");
   return (
     <>
-      <div className="models-search">
-        <Icon name="search" />
-        <Input
-          type="search"
-          variant="plain"
-          role="combobox"
-          tabIndex={0}
-          ref={search}
-          value={query}
-          placeholder={searchLabel}
-          aria-label={searchLabel}
-          aria-expanded="true"
-          aria-autocomplete="list"
-          aria-controls={listId}
-          aria-activedescendant={active ? optionId(active) : undefined}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setHighlight(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && active) {
-              event.preventDefault();
-              onPick(active);
-            } else if (!searching && choices.length > 0 && isArrow(event.key)) {
-              // The two columns move in two dimensions: across Plans and the keys grid, down a column.
-              event.preventDefault();
-              const id = gridStep(active, event.key);
-              if (id) {
+      <div className="models-search-bar">
+        <div className="models-search">
+          <Icon name="search" />
+          <Input
+            type="search"
+            variant="plain"
+            role="combobox"
+            tabIndex={0}
+            ref={search}
+            value={query}
+            placeholder={searchLabel}
+            aria-label={searchLabel}
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={active ? optionId(active) : undefined}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setHighlight(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" && active) {
+                event.preventDefault();
+                onPick(active);
+              } else if (!searching && choices.length > 0 && isArrow(event.key)) {
+                // The two columns move in two dimensions: across Plans and the keys grid, down a column.
+                event.preventDefault();
+                const id = gridStep(active, event.key);
+                if (id) {
+                  setHighlight(id);
+                  document.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
+                }
+              } else if (choices.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                event.preventDefault();
+                const current = active ? choices.indexOf(active) : -1;
+                const next = event.key === "ArrowDown" ? current + 1 : current < 0 ? choices.length - 1 : current - 1;
+                const id = choices[(next + choices.length) % choices.length]!;
                 setHighlight(id);
                 document.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
               }
-            } else if (choices.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-              event.preventDefault();
-              const current = active ? choices.indexOf(active) : -1;
-              const next = event.key === "ArrowDown" ? current + 1 : current < 0 ? choices.length - 1 : current - 1;
-              const id = choices[(next + choices.length) % choices.length]!;
-              setHighlight(id);
-              document.getElementById(optionId(id))?.scrollIntoView?.({ block: "nearest" });
-            }
-          }}
-        />
+            }}
+          />
+          {query && (
+            <Button
+              bare
+              type="button"
+              className="models-search-clear"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery("");
+                setHighlight(null);
+                focusRoute(search.current, "person", "provider search cleared");
+              }}
+            >
+              <Icon name="xmark" />
+            </Button>
+          )}
+        </div>
       </div>
       <DrivenList kind="listbox" id={listId} className="models-picker-list" label={searchLabel} data-models-catalog="">
         <div
-          ref={searching ? resultsEdges : undefined}
+          ref={resultsEdges}
           className={cx(
-            "models-picker-scroll",
-            searching ? "models-picker-results ui-scroll-edge-fade" : "models-picker-columns",
+            "models-picker-scroll ui-scroll-edge-fade",
+            searching ? "models-picker-results" : "models-picker-columns",
           )}
           role="presentation"
         >
@@ -234,11 +268,10 @@ function ProviderOptions({
                   {caption}
                 </div>
                 <div
-                  ref={searching ? undefined : id === "keys" ? keysEdges : plansEdges}
                   className={
                     searching
                       ? undefined
-                      : cx("models-picker-column-scroll ui-scroll-edge-fade", id === "keys" && "models-picker-grid")
+                      : cx("models-picker-column-scroll", id === "keys" && "models-picker-grid")
                   }
                   role="presentation"
                 >
@@ -270,10 +303,12 @@ function ProviderOptions({
                                 {t("settingsWindow.models.catalog.disabled")}
                               </span>
                             </span>
-                            <small className="row-help">{reason}</small>
+                            {reason !== t("settingsWindow.models.catalog.disabled") && (
+                              <small className="row-help">{reason}</small>
+                            )}
                           </span>
                         ) : (
-                          <span>{providerName(provider)}</span>
+                          <span className="models-picker-name">{providerName(provider)}</span>
                         )}
                       </DrivenRow>
                     );

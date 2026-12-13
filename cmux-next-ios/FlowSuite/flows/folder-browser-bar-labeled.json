@@ -1,0 +1,17 @@
+{
+  "id": "folder-browser-bar-labeled",
+  "title": "Browse Folders…' bottom bar shows New Agent Chat and New Terminal as labeled buttons side by side, each on one glass with no second fill inside it, never cut down to a round \"…\" item; New Terminal alone where the Mac starts no agent chats; both dimmed while the folder loads; each opens its own workspace (light and dark, the largest non-accessibility text size)",
+  "source": [
+    "regression:folder-browser-bar-labeled"
+  ],
+  "kit": [],
+  "ui": [
+    "MacFolderBrowserBarUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFolderBrowser.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Resources/Localizable.xcstrings",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MockMacFolders.swift",
+    "cmux-next-ios/UITests/MacFolderBrowserBarUITests.swift"
+  ]
+}

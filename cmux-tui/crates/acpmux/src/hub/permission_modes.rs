@@ -25,6 +25,31 @@ pub(crate) fn of_session(meta: &SessionMeta) -> Option<Value> {
     Some(modes)
 }
 
+/// Probed `modes` augmented with any synthetic full-access stand-in row for `family`.
+pub(crate) fn of_probed(
+    family: &str,
+    modes: Option<&Value>,
+    config_options: Option<&Value>,
+) -> Option<Value> {
+    let mut modes = permission_modes(modes, config_options)?;
+    super::start_mode::augment_standin_modes(family, &mut modes);
+    Some(modes)
+}
+
+/// The `(id, name)` rows in a `SessionModeState` JSON value.
+pub(crate) fn offered_from(modes: &Value) -> Vec<(String, Option<String>)> {
+    modes
+        .get("availableModes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let id = m.get("id").and_then(Value::as_str)?;
+            Some((id.to_owned(), m.get("name").and_then(Value::as_str).map(str::to_owned)))
+        })
+        .collect()
+}
+
 /// `modes` (an ACP `SessionModeState`), unless its modes only copy one of `config_options` that
 /// is not a mode option (`id` or `category` `mode`): then None, the agent has no permission modes.
 /// Modes with no config options beside them (OpenCode, Gemini) are its real ones.

@@ -387,9 +387,17 @@ def row_newtab(ctx: Ctx) -> dict:
         "implements": {"cmux.newtab/1": {"export": "renderNewTab", "title": "Rows new tab", "symbol": "house"}}},
         {"main.js": newtab_script(word)})
     setting = ctx.ext(["settings", "set", "tabs.newTabApp", CUSTOMIZE_APP], timeout=30)
-    opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
-    shown = wait_for(lambda: [v for v in views(ctx, "cmux.newtab/1")
-                              if any(word in t for t in v.get("texts") or [])], wait=20)
+    # `install_customize` waits on the daemon's `apps-list`; the app's own catalog can lag it, and a tab opened in
+    # that gap mounts no page and never mounts one later (2026-12-01 step e4ae6df8, NIGHTLY 4657279696301: views
+    # stayed empty 20 s while ext_new, widget and newtab_widget drew theirs). A second tab after the first stays
+    # bare; `open_attempts` keeps the lag visible.
+    open_attempts, shown, opened = 0, [], None
+    while not shown and open_attempts < 3:
+        open_attempts += 1
+        # Workspace creation over the control socket starts a terminal. Open the New Tab page directly.
+        opened = ctx.rpc("action.run", {"action": "newTab.page", "focus": True}, timeout=30)
+        shown = wait_for(lambda: [v for v in views(ctx, "cmux.newtab/1")
+                                  if any(word in t for t in v.get("texts") or [])], wait=10)
     logged = logs_with(ctx, word, wait=5)
     # The hot-reload half: one saved change to the page's script, and the New Tab page already open shows it,
     # with no new tab opened and the copy the same process (no relaunch).
@@ -404,7 +412,7 @@ def row_newtab(ctx: Ctx) -> dict:
     return {"checks": {"installed": install["installed"], "setting_set": setting.get("exit") == 0,
                        "new_tab_shows_page": bool(shown) or bool(logged),
                        "save_changed_page": bool(shown) and resave["installed"] and bool(changed) and same_copy},
-            "install": install, "settings_set": setting, "open": opened,
+            "install": install, "settings_set": setting, "open": opened, "open_attempts": open_attempts,
             "views": shown or views(ctx), "log_lines": logged,
             "save_change": {"install": resave, "word": saved_word, "views": changed, "same_copy": same_copy,
                             "pid": pid_before}}
@@ -467,7 +475,17 @@ def row_web_pane(ctx: Ctx) -> dict:
         "activation": ["onInterface:cmux.pane/1"], "files": ["web/"]}, {"web/index.html": html})
     record = app_record(ctx) or {}
     pages = record.get("web_pages") or []
-    opened = ctx.rpc("action.run", {"action": "app.open", "args": {"app": CUSTOMIZE_APP}}, timeout=30)
+    # The app's catalog can lag the daemon's `apps-list` that `install_customize` waited on: `app.open` then answers
+    # "This app has no page to open" for a page `web_pages` already lists (2026-12-01 step 8d7d2eff, NIGHTLY
+    # 4653689172001). Asked again while that is the answer, for up to 15 s; `open_attempts` keeps the lag visible.
+    open_attempts, opened, deadline = 0, None, time.monotonic() + 15
+    while True:
+        open_attempts += 1
+        opened = ctx.rpc("action.run", {"action": "app.open", "args": {"app": CUSTOMIZE_APP}}, timeout=30)
+        lagging = isinstance(opened, dict) and "no page to open" in json.dumps(opened.get("error") or "")
+        if not lagging or time.monotonic() > deadline:
+            break
+        time.sleep(1)
     tab = f"app:{CUSTOMIZE_APP}"
     snapshot = wait_for(lambda: (s := ctx.rpc("snapshot.get", {}, timeout=15)) and tab in json.dumps(s) and s,
                         wait=15)
@@ -477,7 +495,7 @@ def row_web_pane(ctx: Ctx) -> dict:
                                              if isinstance(p, dict)),
                       "open_answered": isinstance(opened, dict) and "error" not in opened,
                       "page_tab_open": bool(snapshot), "page_content_drawn": drawn["drawn"]},
-           "install": install, "web_pages": pages, "open": opened,
+           "install": install, "web_pages": pages, "open": opened, "open_attempts": open_attempts,
            "page_tab": find_tab(snapshot, tab) if snapshot else None, "drawing": drawn}
     if drawn.get("skipped"):
         # Not captured on this Mac (unattended, no screen-capture alert bypass): the drawing is unproven, not failed.
@@ -797,8 +815,10 @@ def row_widget(ctx: Ctx) -> dict:
         "skipped": "no daemon session folder: none under builds/<key>/tui, and no apps.json naming the customize app "
                    "written this row under ~/Library/Application Support/{cmux-next,cmux,cmux-tui}"}
     placed = {place: listed(place) for place in tiles}
-    # A New Tab page shows the New Tab widget grid.
-    opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
+    # A New Tab page shows the New Tab widget grid. Workspace creation over the control socket starts a terminal,
+    # not a New Tab page (b8c9fc7a, NIGHTLY 4905109567701: the sidebar drew the tile, New Tab never mounted), so
+    # open the page itself, as row_newtab does.
+    opened = ctx.rpc("action.run", {"action": "newTab.page", "focus": True}, timeout=30)
     drawn = {}
     for place in tiles:
         text = f"{word} {place}"
@@ -869,7 +889,9 @@ def row_newtab_widget(ctx: Ctx) -> dict:
     placed = store_op(ctx, "apps.widgets.list", {"place": "newtab"})
     on_disk = {str(d): (d / "apps-widgets-layout.json").read_text()[:400]
                if (d / "apps-widgets-layout.json").is_file() else None for d in dirs}
-    opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
+    # The New Tab page itself: a new workspace starts a terminal, and drew this grid only when the relaunch
+    # restored a New Tab page.
+    opened = ctx.rpc("action.run", {"action": "newTab.page", "focus": True}, timeout=30)
     drawn = logs_with(ctx, f"{word} newtab {NEWTAB_TILE}", wait=30)
     return {"checks": {"scaffolded": made.get("exit") == 0, "built": True, "installed": install["installed"],
                        "offered_for_newtab": any(w.get("app") == CUSTOMIZE_APP

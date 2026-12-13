@@ -83,6 +83,34 @@ final class TabHistoryStylesUITests: XCTestCase {
         leave(app, "hold")
     }
 
+    /// The developer switch `tabs.history` flips the style live through `cmux-dev://switch`: the dock's
+    /// ‹ › go away under Today, come back inside the address field, and the tab stays open throughout.
+    @MainActor func testSwitchLinkFlipsStyleLive() {
+        let app = launch("dock")
+        let pageBack = app.buttons["Page Back"]
+        XCTAssertTrue(pageBack.waitForExistence(timeout: 5), "dock Page Back\n\(app.debugDescription)")
+        attach(app, "switch-1-dock")
+        app.open(URL(string: "cmux-dev://switch?name=tabs.history&value=today")!)
+        XCTAssertTrue(waitForAbsence(pageBack), "Today has no page controls\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Back"].exists && !app.staticTexts["tabHistory.left"].exists, "the tab stays open")
+        pause(1)
+        attach(app, "switch-2-today")
+        app.open(URL(string: "cmux-dev://switch?name=tabs.history&value=address")!)
+        XCTAssertTrue(pageBack.waitForExistence(timeout: 5), "Address Pill's ‹ ›\n\(app.debugDescription)")
+        pause(1)
+        attach(app, "switch-3-address")
+        app.open(URL(string: "cmux-dev://switch?name=tabs.history&reset=1")!)
+        XCTAssertTrue(pageBack.waitForExistence(timeout: 5), "the default dock is back")
+        XCTAssertTrue(app.buttons["Back"].exists && !app.staticTexts["tabHistory.left"].exists, "the tab stays open")
+        pause(1)
+        attach(app, "switch-4-reset-dock")
+    }
+
+    @MainActor private func waitForAbsence(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
+    }
+
     @MainActor private func leave(_ app: XCUIApplication, _ style: String) {
         app.buttons["Back"].tap()
         XCTAssertTrue(app.staticTexts["tabHistory.left"].waitForExistence(timeout: 5)

@@ -22,6 +22,16 @@ extension ActionRegistry {
         item.identifier = NSUserInterfaceItemIdentifier("cmux.action.\(id.rawValue)")
         return item
     }
+
+    /// A menu bar item for `id`: ``makeMenuItem(for:)``, hidden for a palette-only action (``ActionID/isPaletteOnly``,
+    /// Screen Sharing), whose item shows no row but keeps its key in every window, also where the key router does not
+    /// decide keys (the floating chat, a browser popup).
+    public func makeMainMenuItem(for id: ActionID) -> NSMenuItem? {
+        guard let item = makeMenuItem(for: id) else { return nil }
+        item.isHidden = id.isPaletteOnly
+        item.allowsKeyEquivalentWhenHidden = item.isHidden
+        return item
+    }
 }
 
 extension ActionRegistry {
@@ -38,11 +48,13 @@ extension ActionRegistry {
     }
 
     /// The action, target and arguments a generated menu item runs (nil
-    /// for items the registry did not make). Callers that retitle a row
-    /// (Search Google for "…") and tests read it.
+    /// for items the registry did not make), read as ``ActionMenuTarget``
+    /// runs it: a context row's payload, or a ``makeMenuItem(for:)`` row's
+    /// bare id. Callers that retitle a row (Search Google for "…") and tests read it.
     public static func menuRun(of item: NSMenuItem) -> (id: ActionID, target: ActionTargetRef?, arguments: [String: ActionValue])? {
-        guard let payload = item.representedObject as? ActionMenuPayload else { return nil }
-        return (payload.id, payload.target, payload.arguments)
+        if let payload = item.representedObject as? ActionMenuPayload { return (payload.id, payload.target, payload.arguments) }
+        guard item.action == #selector(ActionMenuTarget.performAction(_:)), let raw = item.representedObject as? String else { return nil }
+        return (ActionID(rawValue: raw), nil, [:])
     }
 }
 
@@ -101,14 +113,17 @@ final class ActionMenuTarget: NSObject, NSMenuItemValidation {
         // action a setting turns off (`browser.import.enabled`) or one hidden from menus for now (the
         // space rows while the person has one space; its key still runs it, through the key router).
         let canonical = registry.canonicalID(for: payload.id)
-        menuItem.isHidden = registry.disabledFeature(for: payload.id) != nil || registry.settingOffReason(canonical) != nil
+        let off = registry.disabledFeature(for: payload.id) != nil || registry.settingOffReason(canonical) != nil
             || ActionTargetVisibility.isHiddenFromMenus(canonical, in: registry)
-        if menuItem.isHidden { return false }
+        // A palette-only action's item (``ActionRegistry/makeMainMenuItem(for:)``) stays hidden and enabled: it holds the key.
+        menuItem.isHidden = off || canonical.isPaletteOnly
+        if off { return false }
         // A standalone key window claims the run: its close items stay
         // enabled (they close it), actions on main window content are off.
         var invocation = ActionInvocation(target: payload.target, arguments: payload.arguments)
         // A row scoped to its target's machine (``scopeMenuAction``) validates against that machine, as it runs.
         invocation.targetMachineID = payload.targetMachineID
+        if let allowed = registry.onboardingActionAllowed, !allowed(canonical, invocation) { return false }
         // A main menu toggle reads as the change it makes for the focused target (Pin
         // Workspace or Unpin Workspace, PINNED-ITEMS-END-TO-END); no target title, the
         // catalog's. Context menu items (an ActionMenuPayload) are decorated when built.

@@ -9,7 +9,51 @@ fn text_rewrites_fetch_not_push() {
     ));
     assert!(t.contains("\tinsteadOf = git@github.com:\n"));
     assert!(t.contains("[url \"git@github.com:\"]\n\tpushInsteadOf = git@github.com:\n"));
-    assert!(t.contains("[credential \"http://127.0.0.1:1234\"]\n\thelper = !/opt/cmux"));
+    assert!(
+        t.contains("[credential \"http://127.0.0.1:1234\"]\n\thelper =\n\thelper = !/opt/cmux")
+    );
+}
+
+/// A system or global `credential.helper` (Homebrew git's osxkeychain) never runs for the
+/// proxy URL: the include's empty `helper =` resets the list, so git asks only ours.
+#[test]
+fn proxy_credential_runs_only_our_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let sys = dir.path().join("system");
+    std::fs::write(
+        &sys,
+        format!("[credential]\n\thelper = \"!echo system >> '{}'; true\"\n", log.display()),
+    )
+    .unwrap();
+    let include = dir.path().join("gitconfig");
+    let ours = format!(
+        "\"!f() {{ echo ours >> '{}'; echo username=u; echo password=p; }}; f\"",
+        log.display()
+    );
+    write_include(&include, &include_text(47_380, &ours)).unwrap();
+    let global = dir.path().join("global");
+    std::fs::write(&global, format!("[include]\n\tpath = {}\n", include.display())).unwrap();
+    let mut child = std::process::Command::new("git")
+        .args(["credential", "fill"])
+        .env("GIT_CONFIG_SYSTEM", &sys)
+        .env("GIT_CONFIG_GLOBAL", &global)
+        .env_remove("GIT_CONFIG_NOSYSTEM")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"url=http://127.0.0.1:47380/github.com/a/b.git\n\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("password=p"));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "ours\n");
 }
 
 #[test]

@@ -7,7 +7,8 @@
 // identity across tokens, so plain `memo` skips the part, and a click runs this render's closure,
 // never a stale token's (stableProps.ts `Stabilizer`). A new chat starts over: a function handed out
 // for one chat keeps calling that chat's.
-import { useCallback, useRef } from "react";
+import { useMemo, useRef } from "react";
+import { useKept } from "../session-info/keptValue";
 import { Stabilizer } from "../stableProps";
 
 // biome-ignore lint/suspicious/noExplicitAny: a callback of any shape keeps its own type.
@@ -15,7 +16,10 @@ export type Held = <F extends (...args: any[]) => any>(place: string, fn: F) => 
 
 export function usePaneHeld(owner: unknown): Held {
   const held = useRef<{ owner: unknown; stabilizer: Stabilizer } | undefined>(undefined);
-  if (!held.current || !Object.is(held.current.owner, owner)) held.current = { owner, stabilizer: new Stabilizer() };
-  const stabilizer = held.current.stabilizer;
-  return useCallback(((place, fn) => stabilizer.stabilize(fn, [place])) as Held, [stabilizer]);
+  // Read and written through useKept (keptValue.ts): a ref read during render keeps this hook out of
+  // the React Compiler. The same for `useMemo` over `useCallback`, which takes only an inline function.
+  const { stabilizer } = useKept(held, (last) =>
+    last && Object.is(last.owner, owner) ? last : { owner, stabilizer: new Stabilizer() },
+  )!;
+  return useMemo(() => ((place, fn) => stabilizer.stabilize(fn, [place])) as Held, [stabilizer]);
 }

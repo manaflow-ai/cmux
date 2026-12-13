@@ -18,7 +18,7 @@ struct Fixture {
 
 async fn fixture() -> Fixture {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["/usr/bin/env", "FAKE_CLAUDE_STEER=1", "python3", fake]}},
         "defaultHarness": "fake",
@@ -451,7 +451,7 @@ async fn a_digest_steered_past_the_cap_waits_for_the_next_turn() {
     });
     let (hub, session) = (f.hub.clone(), f.session.clone());
     let steered = tokio::spawn(async move {
-        hub.steer_queued(&session, run, "test", "inbox-digest-x", false).await
+        hub.steer_queued(&session, run, "test", "inbox-digest-x", false, false).await
     });
     let deadline = tokio::time::Instant::now() + WAIT;
     while !f.session.queue().iter().any(|q| q.prompt_id == "inbox-digest-x") {
