@@ -1,4 +1,5 @@
 import type { FieldGrowthDetail } from "./fieldGrowthEvent";
+import { afterFrame } from "../perf";
 
 type Growth = { target: HTMLElement; detail: FieldGrowthDetail };
 
@@ -11,15 +12,21 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
   let running = false;
   let dirty = false;
   let stopped = false;
+  let scheduleGeneration = 0;
+  let releaseGeneration = 0;
   // ResizeObserver callbacks run before paint. Cross the next frame first, then run the
-  // post-frame task so WebKit cannot execute the work in the growth frame.
+  // post-frame task so WebKit's MessageChannel fallback cannot execute in the growth frame.
   const afterPaint = (done: () => void) => {
-    requestAnimationFrame(() => setTimeout(done, 0));
+    requestAnimationFrame(() => afterFrame(done));
   };
   const release = () => {
     if (stopped || !releaseScheduled) return;
     if (scheduled || running) {
-      afterPaint(release);
+      const nextReleaseGeneration = ++releaseGeneration;
+      afterPaint(() => {
+        if (stopped || !releaseScheduled || nextReleaseGeneration !== releaseGeneration) return;
+        release();
+      });
       return;
     }
     releaseScheduled = false;
@@ -38,10 +45,12 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
     } finally {
       running = false;
       if (!stopped) {
-        if (!releaseScheduled) {
-          releaseScheduled = true;
-          afterPaint(release);
-        }
+        releaseScheduled = true;
+        const nextReleaseGeneration = ++releaseGeneration;
+        afterPaint(() => {
+          if (stopped || !releaseScheduled || nextReleaseGeneration !== releaseGeneration) return;
+          release();
+        });
       }
     }
   };
@@ -51,10 +60,11 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
       pending = growth;
       if (scheduled) return;
       scheduled = true;
+      const nextScheduleGeneration = ++scheduleGeneration;
       // ResizeObserver runs before paint. The transcript's room/render work belongs after that
       // paint, so a key's growth frame can show the composer's own motion without waiting on it.
       afterPaint(() => {
-        if (stopped || !scheduled) return;
+        if (stopped || !scheduled || nextScheduleGeneration !== scheduleGeneration) return;
         flush();
       });
     },
@@ -65,6 +75,8 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
     },
     stop() {
       stopped = true;
+      scheduleGeneration += 1;
+      releaseGeneration += 1;
       scheduled = releaseScheduled = false;
       pending = undefined;
       dirty = false;
