@@ -90,7 +90,7 @@ await requireBrowserLane("newtab-lines-move-as-one.browser.test.ts", async () =>
         log.map((frame) => frame[name]),
       );
     const judged = new Map([...tracks].filter(([name]) => !name.startsWith("dbg.")));
-    const verdict = judgeOneMotion(judged as Map<string, number[]>);
+    const verdict = judgeOneMotion(judged as Map<string, number[]>, tracks.get("dbg.t"));
     const round = (value: number | undefined) => (value === undefined ? null : Math.round(value * 100) / 100);
     for (const split of verdict.splits.slice(0, 3)) {
       const from = Math.max(0, split.frame - 10);

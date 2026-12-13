@@ -16,6 +16,9 @@
 export const ONE_MOTION_SLACK_PX = 0.5;
 /** Still frames that end a burst: a change's next motion after this many is another change's. */
 export const ONE_MOTION_QUIET_FRAMES = 4;
+/** A display frame at 60 Hz (ms). A render that comes sooner (WebKit's headless renders run off a timer
+ *  and drew one 3 ms after the last) moves a timed motion only that much of a frame's way. */
+export const ONE_MOTION_FRAME_MS = 1000 / 60;
 
 export type SplitKind = "reversal" | "restart";
 
@@ -40,12 +43,18 @@ const round = (value: number) => Math.round(value * 10) / 10;
  * `quiet` still frames. Inside a burst, each move that turns back against the burst's way past `slack`,
  * or starts again after a still frame, is a split. A restart after a stop shorter than `quiet` is a split
  * too: the eye sees the stop.
+ *
+ * `times`, when given, are the frames' times (ms): a frame shorter than a display frame is held to its
+ * share of `slack`, never more. A glide easing out at 1.1 px a frame moved 0.3 px in a 3 ms render, and
+ * judged on the whole slack that render read as a stop (a restart the eye never saw: WebKit, the rows
+ * under an opened "Worked for"). A frame a display frame or longer keeps the whole slack.
  */
 export function splitsOf(
   label: string,
   track: readonly number[],
   slack = ONE_MOTION_SLACK_PX,
   quiet = ONE_MOTION_QUIET_FRAMES,
+  times?: readonly (number | undefined)[],
 ): SplitMotion[] {
   const splits: SplitMotion[] = [];
   let way = 0; // the burst's way: -1, 0 (no burst), 1
@@ -62,7 +71,11 @@ export function splitsOf(
       continue;
     }
     const step = now - was;
-    if (Math.abs(step) <= slack) {
+    const at = times?.[frame];
+    const before = times?.[frame - 1];
+    const share =
+      at === undefined || before === undefined ? 1 : Math.min(1, Math.max(0, at - before) / ONE_MOTION_FRAME_MS);
+    if (Math.abs(step) <= slack * share) {
       still += 1;
       if (still >= quiet) way = 0;
       continue;
@@ -84,12 +97,16 @@ export function splitsOf(
   return splits;
 }
 
-/** Judges every track: `tracks` maps a box's name to where it was drawn on each frame. */
-export function judgeOneMotion(tracks: ReadonlyMap<string, readonly number[]>): OneMotionVerdict {
+/** Judges every track: `tracks` maps a box's name to where it was drawn on each frame; `times`, the
+ *  frames' times (ms), if known (`splitsOf`). */
+export function judgeOneMotion(
+  tracks: ReadonlyMap<string, readonly number[]>,
+  times?: readonly (number | undefined)[],
+): OneMotionVerdict {
   const splits: SplitMotion[] = [];
   let split = 0;
   for (const [label, track] of tracks) {
-    const found = splitsOf(label, track);
+    const found = splitsOf(label, track, ONE_MOTION_SLACK_PX, ONE_MOTION_QUIET_FRAMES, times);
     if (found.length === 0) continue;
     split += 1;
     splits.push(found[0]!);

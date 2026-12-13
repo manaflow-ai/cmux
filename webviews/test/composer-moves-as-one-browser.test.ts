@@ -15,7 +15,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright";
 import { judgeOneMotion } from "../src/layout/oneMotion";
-import { installPaintedFrames } from "./support/paintedFrames";
+import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -163,68 +163,76 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         attributes: true,
         characterData: true,
       });
-      w.__stop = window.cmuxAfterPaint((time) => {
-        const frame: Record<string, number> = { "dbg.t": time };
-        const thread = document.querySelector<HTMLElement>(".acpmux-thread");
-        if (thread) {
-          const style = getComputedStyle(thread);
-          frame["dbg.threadY"] = Number.parseFloat(style.translate.split(" ")[1] ?? "") || 0;
-          frame["dbg.fieldOffset"] = style.transform === "none" ? 0 : new DOMMatrix(style.transform).m42;
-        }
-        const box = document.querySelector<HTMLElement>(".acpmux-composer-box");
-        if (box) {
-          const rect = box.getBoundingClientRect();
-          frame["composer.top"] = rect.top;
-          frame["composer.bottom"] = rect.bottom;
-          const controls = box.querySelector<HTMLElement>(".acpmux-send");
-          if (controls) frame["composer.controls"] = controls.getBoundingClientRect().top;
-          const text = box.querySelector<HTMLElement>(".ProseMirror > :first-child");
-          if (text) frame["composer.text"] = text.getBoundingClientRect().top;
-          // Read for a split's account only (`dbg.`: never judged): the field's scroll and heights.
-          const field = box.querySelector<HTMLElement>(".acpmux-md-field");
-          if (field) {
-            frame["dbg.fieldBottom"] = field.getBoundingClientRect().bottom;
-            frame["dbg.fieldScroll"] = field.scrollTop;
-            frame["dbg.fieldHeight"] = field.getBoundingClientRect().height;
-            frame["dbg.fieldScrollHeight"] = field.scrollHeight;
+      // Read in the frame's own render (its last resize-observer round), not in a task after it: a
+      // commit or an animation clock that moved after the paint read as a frame that never painted
+      // (a late header's tile drew 15.9 px a frame early, then held: support/renderedFrames.ts).
+      w.__stop = window.cmuxFrameSnapshots<Record<string, number>>(
+        (time) => {
+          const frame: Record<string, number> = { "dbg.t": time };
+          const thread = document.querySelector<HTMLElement>(".acpmux-thread");
+          if (thread) {
+            const style = getComputedStyle(thread);
+            frame["dbg.threadY"] = Number.parseFloat(style.translate.split(" ")[1] ?? "") || 0;
+            frame["dbg.fieldOffset"] = style.transform === "none" ? 0 : new DOMMatrix(style.transform).m42;
           }
-          const pm = box.querySelector<HTMLElement>(".ProseMirror");
-          if (pm) {
-            // What the draft holds this frame, to tell a second edit from a second motion of one.
-            frame["dbg.textLength"] = pm.textContent?.length ?? 0;
-            frame["dbg.breaks"] = pm.querySelectorAll("br").length;
-            frame["dbg.textHeight"] = pm.getBoundingClientRect().height;
-            // The draft's markup each time its height changes, for a split's account.
-            const dom = w as unknown as { __dom: string[]; __domHeight?: number };
-            if (dom.__domHeight !== frame["dbg.textHeight"]) {
-              dom.__domHeight = frame["dbg.textHeight"];
-              dom.__dom.push(`${w.__log.length}: ${pm.innerHTML.slice(0, 600)}`);
+          const box = document.querySelector<HTMLElement>(".acpmux-composer-box");
+          if (box) {
+            const rect = box.getBoundingClientRect();
+            frame["composer.top"] = rect.top;
+            frame["composer.bottom"] = rect.bottom;
+            const controls = box.querySelector<HTMLElement>(".acpmux-send");
+            if (controls) frame["composer.controls"] = controls.getBoundingClientRect().top;
+            const text = box.querySelector<HTMLElement>(".ProseMirror > :first-child");
+            if (text) frame["composer.text"] = text.getBoundingClientRect().top;
+            // Read for a split's account only (`dbg.`: never judged): the field's scroll and heights.
+            const field = box.querySelector<HTMLElement>(".acpmux-md-field");
+            if (field) {
+              frame["dbg.fieldBottom"] = field.getBoundingClientRect().bottom;
+              frame["dbg.fieldScroll"] = field.scrollTop;
+              frame["dbg.fieldHeight"] = field.getBoundingClientRect().height;
+              frame["dbg.fieldScrollHeight"] = field.scrollHeight;
             }
-            frame["dbg.pmBottom"] = pm.getBoundingClientRect().bottom;
-            frame["dbg.pmTop"] = pm.getBoundingClientRect().top;
-            const tile = pm.querySelector<HTMLElement>("[data-inline-attachment]");
-            if (tile) {
-              frame["dbg.tileHeight"] = tile.getBoundingClientRect().height;
-              frame["dbg.tileImage"] = tile.querySelector("img") ? 1 : 0;
+            const pm = box.querySelector<HTMLElement>(".ProseMirror");
+            if (pm) {
+              // What the draft holds this frame, to tell a second edit from a second motion of one.
+              frame["dbg.textLength"] = pm.textContent?.length ?? 0;
+              frame["dbg.breaks"] = pm.querySelectorAll("br").length;
+              frame["dbg.textHeight"] = pm.getBoundingClientRect().height;
+              // The draft's markup each time its height changes, for a split's account.
+              const dom = w as unknown as { __dom: string[]; __domHeight?: number };
+              if (dom.__domHeight !== frame["dbg.textHeight"]) {
+                dom.__domHeight = frame["dbg.textHeight"];
+                dom.__dom.push(`${w.__log.length}: ${pm.innerHTML.slice(0, 600)}`);
+              }
+              frame["dbg.pmBottom"] = pm.getBoundingClientRect().bottom;
+              frame["dbg.pmTop"] = pm.getBoundingClientRect().top;
+              const tile = pm.querySelector<HTMLElement>("[data-inline-attachment]");
+              if (tile) {
+                frame["dbg.tileHeight"] = tile.getBoundingClientRect().height;
+                frame["dbg.tileImage"] = tile.querySelector("img") ? 1 : 0;
+              }
             }
           }
-        }
-        const dock = document.querySelector<HTMLElement>(".acpmux-composer-dock, .acpmux-dock");
-        if (dock) frame["dbg.dockHeight"] = dock.getBoundingClientRect().height;
-        frame["dbg.mutations"] = mutations;
-        mutations = 0;
-        frame["dbg.viewStyle"] = scroller.style.cssText.length;
-        frame["dbg.listScroll"] = scroller.scrollTop;
-        frame["dbg.listScrollHeight"] = scroller.scrollHeight;
-        const view = scroller.getBoundingClientRect();
-        for (const row of scroller.querySelectorAll<HTMLElement>(".acpmux-thread > .acpmux-row, [data-row-id]")) {
-          const id = row.getAttribute("data-row-id");
-          if (!id) continue;
-          const rect = row.getBoundingClientRect();
-          if (rect.height > 0.5 && rect.bottom > view.top && rect.top < view.bottom) frame[`row:${id}`] = rect.top;
-        }
-        w.__log.push(frame);
-      });
+          const dock = document.querySelector<HTMLElement>(".acpmux-composer-dock, .acpmux-dock");
+          if (dock) frame["dbg.dockHeight"] = dock.getBoundingClientRect().height;
+          frame["dbg.mutations"] = mutations;
+          mutations = 0;
+          frame["dbg.viewStyle"] = scroller.style.cssText.length;
+          frame["dbg.listScroll"] = scroller.scrollTop;
+          frame["dbg.listScrollHeight"] = scroller.scrollHeight;
+          const view = scroller.getBoundingClientRect();
+          for (const row of scroller.querySelectorAll<HTMLElement>(".acpmux-thread > .acpmux-row, [data-row-id]")) {
+            const id = row.getAttribute("data-row-id");
+            if (!id) continue;
+            const rect = row.getBoundingClientRect();
+            if (rect.height > 0.5 && rect.bottom > view.top && rect.top < view.bottom) frame[`row:${id}`] = rect.top;
+          }
+          return frame;
+        },
+        (frame) => {
+          w.__log.push(frame);
+        },
+      );
     });
   /// Stops sampling and judges the frames: each box's track, frame by frame (absent: undefined).
   const judge = async (page: Page, label: string) => {
@@ -242,7 +250,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         log.map((frame) => frame[name]),
       );
     const judged = new Map([...tracks].filter(([name]) => !name.startsWith("dbg.")));
-    const verdict = judgeOneMotion(judged as Map<string, number[]>);
+    const verdict = judgeOneMotion(judged as Map<string, number[]>, tracks.get("dbg.t"));
     // Each split's account: its track and the field's and list's numbers around the frame it split at.
     const round = (value: number | undefined) => (value === undefined ? null : Math.round(value * 100) / 100);
     const who = await page.evaluate(() => (window as unknown as { __who?: Record<string, number> }).__who ?? {});
@@ -349,7 +357,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       test(`${name}, ${list} list: under a short reply, lines and an attachment each move the layout as one`, async () => {
         history();
         const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
-        await installPaintedFrames(page);
+        await installRenderedFrames(page);
         // dbg: MOVES_AS_ONE_WATCH=0 runs the page without the dev layout watch (conversation/layoutWatch.ts).
         if (process.env.MOVES_AS_ONE_WATCH === "0")
           await page.addInitScript(() => localStorage.setItem("cmux.layoutWatch", "0"));
@@ -408,7 +416,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
     test(`${name}: an image whose header answers after the paste's frame still moves the layout as one`, async () => {
       history();
       const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
-      await installPaintedFrames(page);
+      await installRenderedFrames(page);
       await page.addInitScript(() => {
         // dbg: each height animation the field starts, for a split's account.
         const log: unknown[] = ((window as unknown as { __anims: unknown[] }).__anims = []);

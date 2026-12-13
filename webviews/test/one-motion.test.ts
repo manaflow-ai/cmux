@@ -21,6 +21,20 @@ test("a box that stops and moves on the same way is a restart", () => {
   expect(split?.kind).toBe("restart");
 });
 
+test("a render sooner than a display frame is judged on its share of the slack", () => {
+  // WebKit, the rows under an opened "Worked for": an ease-out of 2.6, 3.5 px a frame, then a render 3 ms
+  // after the last that moved 0.3 px, then 1.1 px in the next 15 ms. Frame by frame it read as a stop and
+  // a restart; in time it is one glide.
+  const row = [433.3, 472.6, 475.1, 478.6, 478.9, 480, 480.7, 481, 481.2, 481.2, 481.2, 481.2, 481.2];
+  const times = [3615, 3675, 3685, 3707, 3710, 3725, 3741, 3757, 3773, 3789, 3805, 3821, 3838];
+  expect(splitsOf("row", row)).toHaveLength(1);
+  expect(splitsOf("row", row, undefined, undefined, times)).toEqual([]);
+  // A real stop keeps its verdict with times given: a whole display frame still, then on the same way.
+  const held = [500, 490, 490, 480, 480, 480, 480, 480];
+  const even = held.map((_, frame) => frame * 16.7);
+  expect(splitsOf("controls", held, undefined, undefined, even)[0]?.kind).toBe("restart");
+});
+
 test("two changes apart in time are two motions, not a split", () => {
   expect(splitsOf("box", [100, 90, 85, 85, 85, 85, 85, 95, 100, 100])).toEqual([]);
 });
