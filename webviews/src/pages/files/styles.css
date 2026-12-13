@@ -791,11 +791,7 @@ html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
   padding: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
   list-style: none;
-}
-.fv-outline-list::-webkit-scrollbar {
-  display: none;
 }
 .fv-outline-item {
   display: block;
