@@ -5,6 +5,14 @@ public import CmuxNextHomeModel
 import CmuxNextCompat
 
 extension ChiefOnboarding {
+    /// Whether a launch's Home stops waiting on Meet Chief (``HomeLaunchWait/chief``): the launch decided whether it
+    /// shows, and the chat is listed with its participants, so the card is placed or known not to show. An unlisted
+    /// chat may still turn out to be the empty Chief chat; the launch's reveal deadline bounds that wait.
+    /// - Parameters:
+    ///   - decided: Whether this launch decided if Meet Chief shows (``decided``).
+    ///   - chatListed: Whether Home's store lists the chat with its participants.
+    nonisolated static func launchSettles(decided: Bool, chatListed: Bool) -> Bool { decided && chatListed }
+
     /// Shows Meet Chief on `transcript` where ``place(chatAt:shownAt:otherChiefs:)`` says (the first run on the
     /// person's only, empty Chief chat; from the palette on any Chief chat), runs the card's clicks on this model, and
     /// ends it for good when a message arrives while it shows (the person started chatting). Every Home view follows
@@ -69,7 +77,10 @@ extension ChiefOnboarding {
                 if spot == .ends { finish() }
                 shownAt = spot == .shows ? shownAt ?? seen?.lastSeq : nil
                 transcript.showChiefOnboarding(spot == .shows ? seen?.state : nil)
-                if decided { transcript.launchArrived(.chief) }
+                // A chat not listed yet (its row or participants still loading) may be the empty Chief chat whose card is
+                // still to come: the launch keeps Home held for it, so the reveal never shows an empty pane (RFD 0082).
+                let listed = store.rows.contains { $0.summary.id == id && !$0.summary.participants.isEmpty }
+                if Self.launchSettles(decided: decided, chatListed: listed) { transcript.launchArrived(.chief) }
                 // The daemon may not have answered when the chat opened (app launch): read again as the step shows.
                 let harnessShows = spot == .shows && seen?.state?.step == .harness
                 if harnessShows, !onHarness { chief?.readSetups() }

@@ -116,6 +116,11 @@ def show_scene(bench, want):
     if target and target.get("id"):
         bench.rpc("action.run", {"action": "workspace.select", "origin": "script", "focus": True,
                                  "target": f"workspace:{target['id']}", "args": {}}, timeout=30)
+    # The browser scene's page tab in front: workspace-1 also holds a terminal tab, whose bare prompt reads as blank.
+    page_tab = next((t for t in tabs(target) if t.get("kind") != "terminal"), None) if target and want == "browser" else None
+    if page_tab and page_tab.get("id"):
+        bench.rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True,
+                                 "target": f"tab:{page_tab['id']}", "args": {}}, timeout=30)
     deadline = time.time() + 10
     while True:
         windows = (bench.rpc("debug.focus", timeout=10) or {}).get("windows") or []
@@ -124,9 +129,15 @@ def show_scene(bench, want):
             break
         time.sleep(0.2)
     time.sleep(1.5)  # the page paints and its picture saver has a frame
+    # The tab in front, as the topology reports focus, so a round can be read against what it showed.
+    snap = bench.rpc("snapshot.get", timeout=10) or {}
+    focus_tab = ((snap.get("topology") or snap).get("focus") or {}).get("tab")
+    front_tab = next(({"id": t.get("id"), "kind": t.get("kind")} for w in read_rows() for t in tabs(w) if t.get("id") == focus_tab), focus_tab)
     shown = bool(target) and front in (target.get("id"), target.get("key"))
+    if want == "browser" and isinstance(front_tab, dict) and front_tab.get("kind") == "terminal":
+        shown = False  # the page tab never came to the front: not a browser round
     return {"want": want, "workspace": front, "shown": shown, "browser": shown and want == "browser",
-            "title": label(target) if target else None, "seeded": seeded, "candidates": candidates[:8]}
+            "title": label(target) if target else None, "seeded": seeded, "front_tab": front_tab, "candidates": candidates[:8]}
 
 
 # A page with text and color, so its pane is never one even color (blank_pane) once drawn.

@@ -130,6 +130,15 @@ import Testing
 
     /// Simple first: who Chief is, then what it may do, then how cmux looks; Back goes one step back, and the last
     /// step's button ends it.
+    /// A launch holds Home until Meet Chief is placed (RFD 0082): an undecided launch, or a chat not listed yet (it may
+    /// be the empty Chief chat whose card is still to come), keeps the hold, so the reveal never shows an empty pane.
+    @Test func aLaunchWaitsForTheChatToBeListedBeforeShowingHome() {
+        #expect(!ChiefOnboarding.launchSettles(decided: false, chatListed: false))
+        #expect(!ChiefOnboarding.launchSettles(decided: false, chatListed: true))
+        #expect(!ChiefOnboarding.launchSettles(decided: true, chatListed: false))
+        #expect(ChiefOnboarding.launchSettles(decided: true, chatListed: true))
+    }
+
     @Test func theStepsGoFromSimpleToMoreAndTheLastOneStartsTheChat() {
         let (defaults, suite) = Self.isolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
