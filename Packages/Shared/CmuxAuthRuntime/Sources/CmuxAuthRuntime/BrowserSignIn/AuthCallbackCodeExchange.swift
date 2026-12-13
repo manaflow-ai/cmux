@@ -8,9 +8,6 @@ public import Foundation
 #if canImport(FoundationNetworking)
 public import FoundationNetworking
 #endif
-#if canImport(Security)
-import Security
-#endif
 
 /// Redeems the one-time code a hosted sign-in hands back in
 /// `<scheme>://auth-callback?code=…` for the session tokens. The code is useless
@@ -222,12 +219,8 @@ struct HostBrowserPKCE: Sendable, Equatable {
     /// A fresh verifier from the system CSPRNG; nil only if it fails.
     static func make() -> HostBrowserPKCE? {
         var bytes = [UInt8](repeating: 0, count: 32)
-        #if canImport(Security)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
-        #else
-        var generator = SystemRandomNumberGenerator()  // getrandom(2) on Linux, a CSPRNG
+        var generator = SystemRandomNumberGenerator()  // the platform CSPRNG: arc4random_buf, getrandom(2)
         for index in bytes.indices { bytes[index] = generator.next() }
-        #endif
         return HostBrowserPKCE(verifier: base64URL(Data(bytes)))
     }
 
