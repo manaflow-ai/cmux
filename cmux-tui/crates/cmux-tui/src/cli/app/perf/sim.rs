@@ -839,10 +839,10 @@ fn run_in<'scope, 'env>(
         Err(error) => return super::super::super::wire::print_local_error(&error, output, 3),
     };
     let shown = super::call(&mut stream, "snapshot.get", json!({})).and_then(|s| {
-        s["topology"]["windows"]
-            .as_array()
+        s.pointer("/topology/windows")
+            .and_then(Value::as_array)
             .and_then(|w| w.first())
-            .and_then(|w| w["workspace"].as_str())
+            .and_then(|w| w.get("workspace").and_then(Value::as_str))
             .map(str::to_owned)
     });
     eprintln!(
@@ -902,8 +902,9 @@ fn run_in<'scope, 'env>(
     let mut tick = 0usize;
     while phases.running(Instant::now()) && !interrupted() {
         if !shape.churn.is_empty() {
-            let step = shape.churn[tick % shape.churn.len()].clone();
-            sim.churn(&step, tick);
+            if let Some(step) = shape.churn.get(tick % shape.churn.len()).cloned() {
+                sim.churn(&step, tick);
+            }
         }
         tick += 1;
         if shape.burst_every_s > 0
