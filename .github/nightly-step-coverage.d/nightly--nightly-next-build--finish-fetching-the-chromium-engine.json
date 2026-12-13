@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Finish fetching the Chromium engine",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly helper builds beside the Release build",
+  "note": "joins the background engine fetch before the Release build; tests/test_nightly_helpers_beside_release_build.py pins the order and runs the join on fixtures"
+}

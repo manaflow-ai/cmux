@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-final-dmg-nightly",
+  "step": "Empty the final DMG download directory",
+  "plumbing": true,
+  "note": "clears download directories before artifacts are fetched on a persistent runner"
+}

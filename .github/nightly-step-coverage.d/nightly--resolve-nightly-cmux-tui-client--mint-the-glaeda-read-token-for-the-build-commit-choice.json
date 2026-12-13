@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Mint the glaeda read token for the build-commit choice",
+  "nightly_only": "mints a GitHub App token with an App key; pull requests hold no App key"
+}

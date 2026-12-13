@@ -111,10 +111,6 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: "scripts/ci"
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
         id: mirror-project
@@ -138,6 +134,11 @@ jobs:
             cmux-next-ios/project.yml
             /.gitmodules
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "scripts/ci"
 
       - name: Stamp
         id: stamp

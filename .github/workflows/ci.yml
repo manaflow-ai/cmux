@@ -140,13 +140,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ci
-      public: true
-
   changes:
     # Into feat-cmux-next, skip a label event for a label no job here reads
     # (risk:*, ...): the labels this workflow reacts to are full-ci, dev-build
@@ -263,7 +256,6 @@ jobs:
       pull-requests: read
       # head_tier.py's land carry rule reads the previous head's cmux/land-tier status.
       statuses: read
-    needs: ci-infra-overlay
     steps:
       - name: Publish the owned head repository allowlist
         id: owned-head-repos
@@ -318,12 +310,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
         working-directory: ${{ github.workspace }}
@@ -355,11 +345,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -483,15 +472,14 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -uo pipefail
-          # The selector and the HTTP transport it imports (deadline_http.py), from the laid ci-stable scripts/ci
-          # (RFD 0284): like the base revision it once came from, out of a pull request's reach.
+          # The selector and the HTTP transport it imports (deadline_http.py), from the base revision.
           mkdir -p "$RUNNER_TEMP/delta-selector"
           selector="$RUNNER_TEMP/delta-selector/delta_since_green.py"
-          if ! cp scripts/ci/delta_since_green.py "$selector" 2>/dev/null; then
-            echo "No delta selector in the laid scripts/ci; routing the pull request diff."
+          if ! git show HEAD^1:scripts/ci/delta_since_green.py > "$selector" 2>/dev/null; then
+            echo "The base revision has no delta selector; routing the pull request diff."
             exit 0
           fi
-          cp scripts/ci/deadline_http.py "$RUNNER_TEMP/delta-selector/deadline_http.py" 2>/dev/null || true
+          git show HEAD^1:scripts/ci/deadline_http.py > "$RUNNER_TEMP/delta-selector/deadline_http.py" 2>/dev/null || true
           python3 -I "$selector" --repository "$GITHUB_REPOSITORY" \
             --merge-sha "$MERGE_SHA" --head-sha "$HEAD_SHA" \
             --pull-request "$PR_NUMBER" --base-ref "$BASE_REF" \
@@ -1366,15 +1354,14 @@ jobs:
     # without a second runner polling another workflow. A pull request into
     # feat-cmux-next skips it, as it skips `guards` (cmux-next has its own lanes).
     if: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}
-    # CI_LINUX_SPLIT names this job's label first (#79936). Unset, it runs on the owned ctl-linux slots
-    # (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container jobs: the container is set exactly
-    # when the chosen label is the ctl one. Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/fast-guards'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/fast-guards'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64')) == (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
+    # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
+    # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 5
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1382,12 +1369,10 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1413,15 +1398,14 @@ jobs:
     # No package installs, submodules or app build: reject malformed inputs
     # before starting macOS and the other Linux stages. Guards and web run
     # beside it, because the macOS gate waits for them.
-    # CI_LINUX_SPLIT names this job's label first (#79936). Unset, it runs on the owned ctl-linux slots
-    # (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container jobs: the container is set exactly
-    # when the chosen label is the ctl one. Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/static-preflight'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/static-preflight'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64')) == (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
+    # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
+    # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 5
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1432,12 +1416,10 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -1667,11 +1649,11 @@ jobs:
     # router explicitly says macOS is irrelevant, skip the runner allocation.
     # Missing/invalid route output fails open by running the preflight.
     if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') }}
-    # CI_LINUX_SPLIT names this job's label first (#79936). Unset, it runs on the owned ctl-linux slots
-    # (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container jobs: the container is set exactly
-    # when the chosen label is the ctl one. Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/linux-preflight'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/linux-preflight'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64')) == (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
+    # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
+    # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 5
     steps:
       - name: Check routed Linux results
@@ -1795,11 +1777,10 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -2060,15 +2041,14 @@ jobs:
           sparse-checkout: |
             scripts/ci/ci_timing_readout.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash

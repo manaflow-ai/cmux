@@ -59,7 +59,9 @@ cleanly, so the slot compiles the PR's own change, not every commit between the 
 (LOOP_PR_ONTO_BASE=0: the bare head).
 
 `--json` prints one object; push's is
-  {"slot", "host", "sha", "rung", "ok", "phases": {name: seconds}, "total_s", "health", "error"}
+  {"slot", "host", "sha", "rung", "ok", "phases": {name: seconds}, "total_s", "health", "error",
+   "edit_to_running_s", "edit_to_running_target_s", "edit_to_running_target_met",
+   "receipt_schema", "harness", "owner"}
 """
 
 from __future__ import annotations
@@ -84,6 +86,26 @@ import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
+
+# The dev-build measurement is part of the loop's JSON contract. Existing `total_s` and phase fields
+# remain unchanged for older callers.
+DEV_BUILD_RECEIPT_SCHEMA = "cmux-next.dev-build/v1"
+DEV_BUILD_RECEIPT_HARNESS = "cmux-next-loop"
+DEV_BUILD_RECEIPT_OWNER = "Prism"
+DEV_BUILD_TARGET_S = 300.0
+
+
+def annotate_dev_build_receipt(out: dict) -> dict:
+    """Add stable edit-to-running fields to a completed loop result."""
+    out["receipt_schema"] = DEV_BUILD_RECEIPT_SCHEMA
+    out["harness"] = DEV_BUILD_RECEIPT_HARNESS
+    out["owner"] = DEV_BUILD_RECEIPT_OWNER
+    total = out.get("total_s")
+    if isinstance(total, (int, float)) and not isinstance(total, bool):
+        out["edit_to_running_s"] = total
+        out["edit_to_running_target_s"] = DEV_BUILD_TARGET_S
+        out["edit_to_running_target_met"] = bool(out.get("ok")) and total <= DEV_BUILD_TARGET_S
+    return out
 
 # A slot Mac's own sizing: `loop setup --size lean` writes these into HOST_ENV on the slot Mac, and every loop run there
 # (ssh calls and the keep-warm launchd agent alike) reads them before the disk bounds below are set; an explicit
@@ -828,6 +850,7 @@ def cmd_push(args) -> int:
     out["phases"] = {**phases, **out.get("phases", {})}
     out["total_s"] = out["seconds"] = round(time.monotonic() - t0, 2)
     out["host"] = host
+    annotate_dev_build_receipt(out)
     if args.json:
         print(json.dumps(out))
     else:
@@ -3056,6 +3079,7 @@ def remote_apply(args) -> int:
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
             out["error"] = str(e)[-2000:]
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
+        annotate_dev_build_receipt(out)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         # Why the push took its rung (history had only the rung, so a day of rebuilds could not say why).

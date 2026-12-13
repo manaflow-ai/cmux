@@ -86,7 +86,7 @@ jobs:
           path: .cmux-platform
           token: ${{ steps.platform-token.outputs.token }}
           persist-credentials: false
-          sparse-checkout: src
+          sparse-checkout: "src\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.platform-token.outputs.token != ''"
         timeout-minutes: 5

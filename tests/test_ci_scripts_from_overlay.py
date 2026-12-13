@@ -47,8 +47,8 @@ ANCHOR = "Run cmux-infra's CI scripts at ci-stable"
 LOCAL = "Use local cmux-infra scripts/ci"
 # The step after each lay: an artifact keeps no file modes, so every laid script is 0644 until it runs.
 RUNNABLE = "Make the laid scripts/ci runnable (RFD 0284)"
-# The token-free lay for jobs that cannot need ci-infra-overlay (no needs allowed, or no secret on the path).
-PUBLIC = "./.github/actions/ci-infra-stable"
+# The public action can run from a nested checkout. Its path input selects the destination.
+PUBLIC_LAY = re.compile(r"\./(?:[\w.-]+/)*\.github/actions/ci-infra-stable")
 # Reads of a commit's scripts/ci that are moot now, each with why (file, job) -> reason.
 ALLOW = {
     ("cmux-tui-artifacts.yml", "darwin-fallback-plan"): "compares the head's scripts/ci/macos-stubs with the base's; "
@@ -58,13 +58,22 @@ ALLOW = {
     ("cmux-tui-build-package.yml", "build"): "merges the base's macos-stubs only when MACOS_STUBS_REF is set, which "
     "darwin-fallback-plan no longer does",
 }
-# The one file cmux tracks under scripts/ci: the language-boundaries checker, which language-boundaries.yml runs from
-# the base commit by design (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md). It also marks a cmux checkout's
-# scripts/ci for nightly.yml's overlay step.
+# language-boundaries.yml runs the checker from the base commit. It also marks a cmux checkout's scripts/ci
+# for nightly.yml's overlay step (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md).
 MARKER = "scripts/ci/language_boundaries.py"
 # #75861's Claude Code PreToolUse hook (.claude/settings.json) runs in a developer's checkout, where no overlay
 # is laid, so it stays tracked here: self-contained, it imports no other scripts/ci module.
-TRACKED = {MARKER, "scripts/ci/base-red-fix-hook.sh", "scripts/ci/base_red_fix_dedup.py"}
+TRACKED = {
+    MARKER,
+    "scripts/ci/apfs_clone.py",
+    "scripts/ci/base-red-fix-hook.sh",
+    "scripts/ci/base_red_fix_dedup.py",
+    # ci.yml reads these from the base commit until cmux#75720 removes the delta CI job path.
+    "scripts/ci/deadline_http.py",
+    "scripts/ci/delta_since_green.py",
+    "scripts/ci/fresh_home_launch_smoke.py",
+    "scripts/ci/stable-next-smoke.sh",
+}
 # billing.yml is a base-owned workflow that this deletion PR deliberately leaves byte-for-byte unchanged. Its
 # scripts/ci steps are validated by the base workflow's own guard path; only skip this full-tree scan when the live
 # PR base proves the file is unchanged, so a future billing edit still has to add the overlay here.
@@ -75,7 +84,7 @@ NAMED = re.compile(r"(?<![\w.$/-])(?:\./)?(scripts/ci/[\w-]+(?:/[\w-]+)*\.(?:sh|
 FROM_COMMIT = re.compile(
     # A file under it: the directory itself stays in every commit (scripts/ci/language_boundaries.py), so nightly.yml's
     # `cat-file -e HEAD:scripts/ci` corrupt-workspace check still reads true.
-    r"git\b[^\n|;&]*\b(?:show|cat-file(?: blob| -e| -p)?)\s+\"?\$?[\w{}.^:\"-]*:\"?(?:\./)?scripts/ci/[\w.$-]"
+    r"git\b[^\n|;&]*\b(?:show|cat-file(?: blob| -e| -p)?)\s+\"?\$?[\w{}.^:\"-]*:\"?(?:\./)?(?P<git_object_path>scripts/ci/[\w./$-]+)"
     r"|git\b[^\n|;&]*\barchive\b[^\n|;&]*\sscripts/ci/[\w.-]"
     r"|git\b[^\n|;&]*\bcheckout\s+\"?\$?[\w{}.\"-]+\"?\s+--\s[^\n|;&]*scripts/ci/"
     r"|git\b[^\n|;&]*\brestore\b[^\n|;&]*--source[= ]\"?\$?[\w{}.\"-]+\"?[^\n|;&]*\sscripts/ci\b"
@@ -140,10 +149,33 @@ def body(step) -> str:
     return str(step.get("run", "")) + "\n" + str(w.get("script", ""))
 
 
-def composite_steps(uses: str) -> list[dict]:
-    if not uses.startswith("./.github/actions/"):
+def local_action(uses: str) -> tuple[Path, str] | None:
+    """Return a local composite action's definition and the checkout that owns it.
+
+    A workflow can check out the action into a secondary tree and invoke it as
+    ``./.fleet-client-src/.github/actions/fleet-client``.  The definition in
+    this checkout is the same file, while ``GITHUB_ACTION_PATH`` at runtime is
+    rooted in that secondary tree.
+    """
+    path = uses.split("@", 1)[0]
+    if not path.startswith("./"):
+        return None
+    rel = path.removeprefix("./")
+    d = ROOT / rel
+    owner = "."
+    if "/.github/actions/" in rel and not d.is_dir():
+        owner, action = rel.split("/.github/actions/", 1)
+        d = ROOT / ".github" / "actions" / action
+    elif rel.startswith(".github/actions/"):
+        owner = "."
+    else:
+        return None
+    return d, norm(owner)
+
+
+def composite_steps(d: Path | None) -> list[dict]:
+    if d is None:
         return []
-    d = ROOT / uses.removeprefix("./")
     for name in ("action.yml", "action.yaml"):
         if (d / name).exists():
             doc = yaml.safe_load((d / name).read_text()) or {}
@@ -246,7 +278,7 @@ def guarded(text: str, m: re.Match) -> bool:
     return bool(var and re.search(rf"-[fedx] \"?\$\{{?{var.group(1)}\b", text))
 
 
-def reads(step, cwd: str = ".") -> set[str]:
+def reads(step, cwd: str = ".", action_root: str = ".") -> set[str]:
     """The directories (workspace-relative) whose scripts/ci this step runs: '.' for the workspace root."""
     # Comment lines name scripts for the reader; they run nothing.
     # Comment lines, and echo lines (a message naming cmux-infra's cmux/scripts/ci, changed-tests.yml), run nothing.
@@ -281,7 +313,7 @@ def reads(step, cwd: str = ".") -> set[str]:
             if at is not None:
                 out.add(at)
         elif WORKSPACE.search(token.rstrip("/")):
-            out.add(".")
+            out.add(action_root)
         elif "$" in token:
             continue
         else:
@@ -383,7 +415,9 @@ def findings(name: str, text: str) -> list[str]:
             text_ = body(step)
             if not ("origin main" in text_ or "ci-infra/stable" in text_ or (name, job_name) in ALLOW):
                 for m in FROM_COMMIT.finditer(text_):
-                    if not any(t in m.group(0) for t in TRACKED):
+                    object_path = m.group("git_object_path")
+                    tracked = object_path in TRACKED if object_path else any(t in m.group(0) for t in TRACKED)
+                    if not tracked:
                         out.append(f"{name}:{job_name} step {label!r} reads scripts/ci from a commit "
                                    f"({m.group(0).strip()[:60]!r}); commits no longer carry it: read the laid "
                                    "overlay (or fetch ci-infra/stable)")
@@ -408,7 +442,7 @@ def findings(name: str, text: str) -> list[str]:
                 continue
             if step.get("name") == RUNNABLE:
                 continue  # marks the lay just before it runnable; reads nothing
-            if str(step.get("uses", "")) == PUBLIC:
+            if PUBLIC_LAY.fullmatch(uses):
                 lay(trees, norm(str((step.get("with") or {}).get("path", "."))), cond(step))
                 continue
             if str(step.get("name", "")).startswith((ANCHOR, LOCAL)):
@@ -450,15 +484,19 @@ def findings(name: str, text: str) -> list[str]:
                                    f"step cannot find it; add /{MARKER} to its sparse list")
                 continue
             cwd = norm(step.get("working-directory") or job_cwd)
-            parts = [(step, cwd)]
+            parts = [(step, cwd, ".")]
             uses = str(step.get("uses", ""))
-            if uses.startswith("./.github/actions/"):
-                # A composite action's run steps start in the workspace root.
-                parts += [(s, norm(s.get("working-directory"))) for s in composite_steps(uses) if s.get("run")]
+            action = local_action(uses)
+            if action is not None:
+                # A composite action's run steps start in the workspace root,
+                # but GITHUB_ACTION_PATH points at the checkout that owns it.
+                action_dir, action_root = action
+                parts += [(s, norm(s.get("working-directory")), action_root)
+                          for s in composite_steps(action_dir) if s.get("run")]
             c = cond(step)
             bad = None
-            for part, part_cwd in parts:
-                for at in sorted(reads(part, part_cwd)):
+            for part, part_cwd, action_root in parts:
+                for at in sorted(reads(part, part_cwd, action_root)):
                     if at == "@top":  # the checkout the step's working directory sits in
                         at = max((t for t in checkouts if under(part_cwd, t)), key=len, default=".")
                     owner = max((t for t in checkouts.keys() | other_checkouts if under(at, t)),
@@ -517,9 +555,6 @@ KNOWN_MISSING = {
     "scripts/ci/billing_nightly.py", "scripts/ci/delivery_workflows.py", "scripts/ci/display-suites.txt",
     "scripts/ci/gh_budget_wait.cjs", "scripts/ci/ios_internal_runner.py", "scripts/ci/job_token_floor.py",
     "scripts/ci/receipt-inputs/static-checks-STEP.txt",
-    # ci-stable 15b4b8c8a41 (cmux-infra ac2639b4) deleted it; ci.yml's delta step copies it under `if ! cp` and
-    # routes the pull request diff when it is gone.
-    "scripts/ci/delta_since_green.py",
 }
 
 
@@ -647,6 +682,37 @@ jobs:
             self.assertTrue(executes_directly([{"run": line}]), line)
         fixed = nightly.replace("/scripts/ci/nightly-steps/decide.cjs", "/scripts/ci/language_boundaries.py")
         self.assertEqual(findings("nightly.yml", fixed), [])
+
+    def test_nested_local_action_reads_its_checkout(self) -> None:
+        nested_lay = """      - name: Lay the fleet client's ci-stable scripts/ci
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@x
+        with:
+          path: .fleet-client-src/scripts/ci
+"""
+        wf = """on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@x
+      - uses: actions/checkout@x
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .fleet-client-src
+""" + nested_lay + """      - uses: ./.fleet-client-src/.github/actions/fleet-client
+        with:
+          controller: https://controller.example
+"""
+        self.assertEqual(findings("w.yml", wf), [])
+        without_nested_lay = wf.replace(nested_lay, "")
+        self.assertTrue(any(".fleet-client-src/scripts/ci" in finding
+                            for finding in findings("w.yml", without_nested_lay)))
+        public_lay = "      - uses: ./.fleet-client-src/.github/actions/ci-infra-stable\n"
+        public_lay_in_checkout = public_lay + """        with:
+          path: .fleet-client-src
+"""
+        self.assertEqual(findings("w.yml", wf.replace(nested_lay, public_lay_in_checkout)), [])
+        self.assertTrue(any(".fleet-client-src/scripts/ci" in finding
+                            for finding in findings("w.yml", wf.replace(nested_lay, public_lay))))
 
 
 if __name__ == "__main__":

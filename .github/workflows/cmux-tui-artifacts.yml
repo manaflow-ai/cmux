@@ -2354,6 +2354,14 @@ jobs:
               echo "::warning title=Linux leg lost::the $linux leg ended ${ended%%/*} with no failed step (a lost or preempted runner, not a build failure); the macOS fallback still runs, and \"Re-run failed jobs\" rebuilds $linux"
               continue
             fi
+            # COMPILE_GREEN_KEEPS_THE_FALLBACK: the warm compile check passed, so a Linux leg that failed in a
+            # step is the host's, not the source's. Run 49127343945 (2026-12-13): a host disk cleaner removed
+            # the aarch64 musl leg's warm target mid-build ("could not write output ... No such file"), the
+            # crowded-host aarch64 macOS leg had handed off, and this refusal left the run with neither.
+            if awk -F '\t' '$1 == "warm compile check beside the build legs" && $2 == "success" { f = 1 } END { exit !f }' <<<"$legs"; then
+              echo "::warning title=Linux leg failed, source compiles::the $linux leg failed but the warm compile check passed; the macOS fallback still runs, and the after-run retry rebuilds $linux"
+              continue
+            fi
             echo "::error title=no macOS fallback::the $linux build failed too; only a macOS cross-link failure falls back to a Mac"
             echo "target_set=" >> "$GITHUB_OUTPUT"
             echo "recovered=false" >> "$GITHUB_OUTPUT"
