@@ -9,6 +9,7 @@ import io
 import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -549,6 +550,82 @@ class Command(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             status = receipt.main(["manaflow-ai/cmux", "42", HEAD], run=run)
         self.assertEqual(status, 1, err.getvalue())
+
+
+BOT = {"__typename": "Bot", "login": "review-app"}
+FAKE_TRUST = """
+def trusts_bots_in(repo):
+    return repo == "owner/ours"
+
+
+def is_trusted_bot(author):
+    return (author or {}).get("__typename") == "Bot" and (author or {}).get("login") == "review-app"
+"""
+
+
+class BotTrustFromTheTrustModule(unittest.TestCase):
+    """The gate counts a bot's verdict only where the trust module beside the receipt readers says so (the one rule
+    router-review's "already" check reads: app_writer.trusts_bots_in and is_trusted_bot), with every other check
+    unchanged. Detector of drift between the gate and router-review's readers: this class."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        Path(self.dir.name, "app_writer.py").write_text(FAKE_TRUST)
+        self.env = unittest.mock.patch.dict("os.environ", {receipt.TRUST_DIR_ENV: self.dir.name})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        receipt._TRUST_MODULES.clear()
+        self.addCleanup(receipt._TRUST_MODULES.clear)
+
+    def bot_ship(self, head=HEAD, at="2026-10-21T05:00:00Z", author=BOT):
+        return comment(f"Review (claude, router-review): SHIP at {head}", at=at, author=author, association="NONE")
+
+    def run_main(self, repo, payload, sha=HEAD):
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
+            json.dump(payload, handle)
+            handle.flush()
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = receipt.main([repo, "42", sha, "--pr-file", handle.name])
+        return status, out.getvalue(), err.getvalue()
+
+    def test_a_trusted_bots_ship_on_the_exact_head_passes_in_a_repo_the_module_trusts_bots_in(self):
+        status, out, err = self.run_main("owner/ours", pr([self.bot_ship()]))
+        self.assertEqual(status, 0, err)
+        self.assertIn("review-app", out)
+
+    def test_the_same_ship_refuses_in_a_repo_the_module_does_not_trust_bots_in(self):
+        status, _, err = self.run_main("manaflow-ai/cmux", pr([self.bot_ship()]))
+        self.assertEqual(status, 1)
+        self.assertIn("no SHIP review receipt", err)
+
+    def test_every_other_check_still_applies_to_a_trusted_bot(self):
+        cases = {
+            "another head": pr([self.bot_ship(head=OTHER)]),
+            "a short sha": pr([comment(f"Review (claude): SHIP at {HEAD[:12]}", author=BOT, association="NONE")]),
+            "an untrusted bot": pr([self.bot_ship(author={"__typename": "Bot", "login": "someone-else"})]),
+            "a user posing as the bot's login": pr([comment(f"Review (claude): SHIP at {HEAD}",
+                                                           author={"__typename": "User", "login": "review-app"},
+                                                           association="NONE")]),
+            "a newer bot BLOCK": pr([self.bot_ship(), comment(f"Review (codex): BLOCK at {HEAD}",
+                                                              at="2026-10-21T06:00:00Z", author=BOT,
+                                                              association="NONE")]),
+        }
+        for name, payload in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.run_main("owner/ours", payload)[0], 1)
+
+    def test_no_trust_module_trusts_people_only(self):
+        with unittest.mock.patch.dict("os.environ", {receipt.TRUST_DIR_ENV: str(Path(self.dir.name, "absent"))}):
+            receipt._TRUST_MODULES.clear()
+            self.assertEqual(self.run_main("owner/ours", pr([self.bot_ship()]))[0], 1)
+
+    def test_a_trust_module_that_fails_to_load_trusts_people_only(self):
+        Path(self.dir.name, "app_writer.py").write_text("raise RuntimeError('broken')\n")
+        receipt._TRUST_MODULES.clear()
+        self.assertEqual(self.run_main("owner/ours", pr([self.bot_ship()]))[0], 1)
+        self.assertEqual(self.run_main("owner/ours", pr([comment(SHIP)]))[0], 0)
 
 
 if __name__ == "__main__":
