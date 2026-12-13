@@ -54,7 +54,7 @@ test("folded thoughts use the shared inline disclosure gap", async () => {
     /\.cv-tool__chevron \{[\s\S]*margin-inline-start: calc\(var\(--cv-disclosure-gap\) - var\(--cv-tool-gap\)\)/,
   );
   expect(css).toMatch(
-    /\.acpmux-row \.cv-tools > \.cv-tool > \.cv-disclosure-chevron\.cv-tool__chevron \{[\s\S]*order: 6[\s\S]*margin-inline-start: auto/,
+    /\.acpmux-row \.cv-tools > \.cv-tool > \.cv-disclosure-chevron\.cv-tool__chevron \{[\s\S]*order: 6[\s\S]*margin-inline-start: calc\(var\(--cv-disclosure-gap\) - var\(--cv-tool-gap\)\)/,
   );
 });
 
