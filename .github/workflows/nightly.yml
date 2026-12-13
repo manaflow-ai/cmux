@@ -8540,6 +8540,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      uploaded: ${{ steps.upload-modules.outputs.uploaded }}
     env: *live-code-variant-env
     steps:
       - *github-token-for-git
@@ -8548,8 +8550,11 @@ jobs:
         uses: *a-download
         with: *live-code-download
       - name: Upload the module outputs beside Apple's wait
+        id: upload-modules
         env: *r2-next-env
-        run: python3 .publish-tooling/scripts/ci/publish-nightly-next-r2.py upload --file "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz"
+        run: |
+          python3 .publish-tooling/scripts/ci/publish-nightly-next-r2.py upload --file "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz"
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
   # Why: 2026-12-13-live-code-variant-signer-split.md
   publish-live-code-variant:
@@ -8580,7 +8585,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: *next-r2-endpoint
-          LIVE_CODE_MODULES_UPLOADED: ${{ needs.upload-live-code-modules.result == 'success' }}
+          LIVE_CODE_MODULES_UPLOADED: ${{ needs.upload-live-code-modules.outputs.uploaded == 'true' }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" live-code-variant/*-live-code.dmg "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
   nightly-shipping-summary:
