@@ -721,7 +721,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         }
         // The footer may be outside the rendered range while the reader is scrolled up.
         await ended(page, marker);
-        await page.getByText(marker, { exact: false }).waitFor();
+        await page.locator(".acpmux-scroll .acpmux-row").filter({ hasText: marker }).first().waitFor();
         await rest(page);
         const frames = await page.evaluate(
           () => (window as unknown as { __returnFrames: [offset: number, end: number][] }).__returnFrames,
