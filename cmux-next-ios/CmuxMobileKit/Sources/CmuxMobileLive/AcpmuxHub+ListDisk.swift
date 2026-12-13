@@ -93,7 +93,18 @@ extension AcpmuxHub {
     }
 
     /// The newest `limit` chats a chat list shows, as the hub holds them, when its list is current.
-    func heldChats(limit: Int) -> (rows: [AcpmuxSession], complete: Bool)? { nil }
+    /// Nil while it is not: no connection, a list read under way (rows an earlier connection left
+    /// are still among them), rows from disk the Mac has not answered over, or a notice dropped
+    /// since the watch began. `complete`: the hub holds every chat of the Mac.
+    ///
+    /// This is what a Chats list starts from (`LiveAgentChats.swift`): the page has no rows of its
+    /// own from before this connection, so it cannot show one the hub has since learned is gone,
+    /// renamed or new.
+    func heldChats(limit: Int) -> (rows: [AcpmuxSession], complete: Bool)? {
+        guard isReady, connection != nil, !readingRest, restoredRows == nil, !droppedSinceWatch else { return nil }
+        let listed = Self.seedOrder(sessions.values.filter(\.listed))
+        return (Array(listed.prefix(limit)), listWhole)
+    }
 
     /// Stops keeping the list (sign-out): nothing is written after it.
     public func stopKeepingList() {

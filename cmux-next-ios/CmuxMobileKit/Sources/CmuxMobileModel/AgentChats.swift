@@ -364,7 +364,27 @@ extension AgentChatsHeld {
     /// `rows` (what a Chats list shows or kept from an earlier open, newest first; empty: nothing
     /// yet) brought to what the phone holds. `keepsCursor`: the rows' next-page cursor still reads
     /// after them.
+    ///
+    /// The held chats take the head's place, as a first page read again does: the rows after the
+    /// last held chat stay (the older pages the list had read), each with the state the phone
+    /// holds for it (`live`), and one the phone does not hold goes when the phone holds every
+    /// chat of the Mac (``complete``). Rows that do not reach the held head are replaced by it:
+    /// what follows it is not known until the list's own read.
     public func laid(over rows: [AgentChatListing], live: (String) -> AgentChatLive?) -> (chats: [AgentChatListing], keepsCursor: Bool) {
-        (rows, true)
+        var ids = Set<String>()
+        let head = chats.filter { ids.insert($0.id).inserted }
+        guard let last = head.last else {
+            // No listed chat held: every chat is gone when the phone holds them all, else nothing is said.
+            return complete ? ([], false) : (rows, true)
+        }
+        guard let at = rows.firstIndex(where: { $0.id == last.id }) else { return (head, false) }
+        let tail = rows[(at + 1)...].compactMap { row -> AgentChatListing? in
+            guard !ids.contains(row.id) else { return nil }
+            guard let state = live(row.id) else { return complete ? nil : row }
+            // A state older than the row's never takes a row back.
+            if let was = row.updatedAt, let told = state.updatedAt, told < was { return row }
+            return row.applying(state)
+        }
+        return (head + tail, true)
     }
 }
