@@ -27,7 +27,7 @@ import UIKit
         func send(_ intent: AgentClientIntent) {}
         var onAsk: (() -> String)?
         var askNotes: [String] = []
-        func loadEarlierHistory() { asks += 1; askNotes.append((onAsk?() ?? "none") + " | " + Thread.callStackSymbols.prefix(12).map { String($0.suffix(110)) }.joined(separator: " / ")) }
+        func loadEarlierHistory() { asks += 1; askNotes.append((onAsk?() ?? "none") + " | " + Thread.callStackSymbols.prefix(40).dropFirst(3).map { String($0.suffix(100)) }.joined(separator: " / ")) }
     }
 
     @MainActor struct Chat {
