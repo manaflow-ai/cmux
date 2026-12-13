@@ -177,11 +177,14 @@ it("reads TURN from the colo cache on an isolate miss only when ICE_COLO_CACHE=o
   }
   expect(on.readIce).toHaveBeenCalledTimes(1)
 
-  // Duress: 64 isolate-cold requests at once, each its own fresh isolate scope.
+  // Start each burst with an empty isolate cache and record timings for diagnosis.
+  off.readIce.mockClear()
   forgetIsolateIce()
-  const offBurst = await coldIsolate({ ...offEnv }, 64)
+  const offBurst = await coldIsolate(offEnv, 64)
+  expect(off.readIce).toHaveBeenCalled()
   forgetIsolateIce()
-  const onBurst = await coldIsolate({ ...onEnv }, 64)
+  const onBurst = await coldIsolate(onEnv, 64)
+  expect(on.readIce).toHaveBeenCalledTimes(1)
   offTimes.sort((a, b) => a - b)
   onTimes.sort((a, b) => a - b)
   console.log(JSON.stringify({
@@ -190,11 +193,9 @@ it("reads TURN from the colo cache on an isolate miss only when ICE_COLO_CACHE=o
     burst64OffP50: pct(offBurst, 0.5), burst64OffP95: pct(offBurst, 0.95),
     burst64OnP50: pct(onBurst, 0.5), burst64OnP95: pct(onBurst, 0.95)
   }))
-  // The proof that the colo cache serves the burst is the call count: none of the 64 reached the Durable Object.
-  // Wall-clock bounds stay below one modelled round trip; a 64-way burst on a loaded runner measured 61 ms once,
-  // so half a round trip was a scheduler race, not a cache miss.
-  expect(on.readIce).toHaveBeenCalledTimes(1)
-  expect(pct(onTimes, 0.5)).toBeLessThan(DO_RTT_MS / 2)
-  expect(pct(onBurst, 0.95)).toBeLessThan(DO_RTT_MS)
-  expect(pct(offTimes, 0.5)).toBeGreaterThanOrEqual(DO_RTT_MS - 5)
+
+  // The same key still has a colo entry. Disabling the flag sends the request to the Durable Object.
+  forgetIsolateIce()
+  await coldIsolate({ ...onEnv, ICE_COLO_CACHE: undefined }, 1)
+  expect(on.readIce).toHaveBeenCalledTimes(2)
 })

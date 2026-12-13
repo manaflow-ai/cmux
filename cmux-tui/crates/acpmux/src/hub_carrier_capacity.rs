@@ -6,11 +6,31 @@ use std::time::Duration;
 
 use super::{CircuitLane, CircuitService, DialReport, HubCarrier, HubStream};
 
+impl CircuitLane {
+    /// Pick the circuit before taking its open lock. Broker streams include whole git packs.
+    /// Waiting for the receiving broker to classify them lets those bytes block a health probe
+    /// on the same TCP stream. A health check opens with no bytes so it can hedge a silent dial.
+    pub(super) fn for_stream(self, service: CircuitService, early: &[u8]) -> Self {
+        if matches!(service, CircuitService::LaneGhBroker) && !early.is_empty() {
+            let line = early.split(|b| *b == b'\n').next().unwrap_or_default();
+            if super::broker::classify(line).cost == super::broker::Cost::Bulk {
+                return Self::Bulk;
+            }
+        }
+        self
+    }
+
+    /// A relay refusal must not put a bulk broker transfer back on the ping circuit.
+    pub(super) fn can_borrow_cheap(self, service: CircuitService) -> bool {
+        self == Self::Bulk && !matches!(service, CircuitService::LaneGhBroker)
+    }
+}
+
 impl HubCarrier {
     /// [`Self::dial_service_report`] whose stream starts with `early` (at most
     /// [`mux::EARLY_BYTES`]): behind the OPEN on a kept circuit, else written once answered.
     /// A relay capacity refusal ([`capacity_refusal`]) is not the dial's answer: the dial rides
-    /// the pair's open cheap kept circuit, which asks the relay for nothing, or tries again after
+    /// the pair's open cheap circuit if eligible, otherwise tries its own circuit again after
     /// each of [`CAPACITY_WAITS`] ([`dial_past_capacity`]). The relay refuses before any of
     /// `early` leaves, so a second try sends nothing twice. Every service dial comes here: a
     /// machine call, a peer link, a move's pages, a forwarded port.
@@ -22,6 +42,7 @@ impl HubCarrier {
         early: &[u8],
         report: &mut DialReport,
     ) -> Result<HubStream, String> {
+        let lane = lane.for_stream(service, early);
         let (stream, last) = dial_past_capacity(
             || async move {
                 let mut try_report = DialReport::default();
@@ -30,7 +51,7 @@ impl HubCarrier {
                     .map(|stream| (stream, try_report))
             },
             || async move {
-                if lane == CircuitLane::Cheap || !self.kept_live(daemon, CircuitLane::Cheap) {
+                if !lane.can_borrow_cheap(service) || !self.kept_live(daemon, CircuitLane::Cheap) {
                     return None;
                 }
                 let mut try_report = DialReport::default();

@@ -68,6 +68,18 @@
     }
   },
   "workflows": {
+    "app-pointer-shadow.yml": {
+      "kind": "publish",
+      "why": "writes the post-landing shadow NIGHTLY feed and timing row to R2; advisory publication of live build manifests, with no PR verdict"
+    },
+    "cloud-vm-image-qcow2.yml": {
+      "kind": "publish",
+      "why": "exports a promoted Cloud VM image on dispatch; a push registers the workflow without running its export jobs"
+    },
+    "cmux-tui-tree-loop.yml": {
+      "kind": "publish",
+      "why": "a scheduler that dispatches publication of the newest landed cmux-tui tree and waits for its published receipt; PR compilation and tests run separately"
+    },
     "agent-pane-acpmux-cache.yml": {
       "kind": "publish",
       "why": "saves the base's acpmux cargo build under the rust-cache key that pr-pipeline.yml's web-browser job restores for the agent-pane-real-acpmux step (#54935); it only builds, no verdict on a change"
@@ -327,6 +339,10 @@
     "chat-move-nightly-readback.yml": {
       "kind": "publish",
       "why": "a probe of a published NIGHTLY: moves a chat Local/Cloud/AutoCloud by the CLI on the build fleet and times it"
+    },
+    "screen-share-ultra-presented.yml": {
+      "kind": "publish",
+      "why": "a probe of a published NIGHTLY: times a key press to the presented frame with the ultra profile on a wired fleet Mac pair; the push on its own path only registers it for dispatch"
     },
     "cmux-next-web-perf.yml": {
       "kind": "publish",

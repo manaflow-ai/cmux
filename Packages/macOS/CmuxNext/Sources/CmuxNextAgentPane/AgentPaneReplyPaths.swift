@@ -37,7 +37,7 @@ nonisolated struct AgentPaneReplyPaths {
     init(roots: [String], imageRoots: [String] = [], home: String = NSHomeDirectory(), base: String?) {
         self.roots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
         self.imageRoots = imageRoots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        self.home = AcpmuxPathPolicy.canonical(home) ?? home
+        self.home = AcpmuxPathPolicy.stableCanonical(home) ?? home
         self.base = base
     }
 
@@ -59,7 +59,7 @@ nonisolated struct AgentPaneReplyPaths {
     /// ``AgentPaneModel/sessionRoots()``'s rule), and for images and videos also the chat's folder
     /// (the session's, else the workspace's), `/tmp` and home.
     init(_ scope: Scope) {
-        let home = AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()
+        let home = AcpmuxPathPolicy.stableCanonical(NSHomeDirectory()) ?? NSHomeDirectory()
         let session = scope.session.flatMap(AcpmuxPathPolicy.canonical).flatMap { $0 != "/" && $0 != home ? $0 : nil }
         let base = session ?? scope.primary.resolve()
         guard scope.local else {
@@ -217,6 +217,20 @@ nonisolated struct AgentPaneReplyPaths {
     /// screen recording lands on the Desktop, outside the project. Read-only, like an image.
     func resolveVideo(_ text: String) -> Resolved? {
         guard Self.isVideoPath(text) else { return nil }
+        return resolve(text, inside: roots + imageRoots)
+    }
+
+    static let htmlExtensions: Set<String> = ["html", "htm"]
+
+    static func isHTMLPath(_ text: String) -> Bool {
+        guard let path = imagePath(text) else { return false }
+        return htmlExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    /// Resolves a local HTML file for a path-backed `render` card (`render.load`) with the
+    /// read-only image roots (workspace/session, `/tmp`, home) while keeping deny-list checks.
+    func resolveRenderHTML(_ text: String) -> Resolved? {
+        guard Self.isHTMLPath(text) else { return nil }
         return resolve(text, inside: roots + imageRoots)
     }
 

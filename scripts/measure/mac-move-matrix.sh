@@ -135,7 +135,7 @@ else
 fi
 cli="$home/.local/bin/acpmux"
 chmod +x "$cli"
-version="$(perl -e 'alarm 60; exec @ARGV' "$cli" --version 2>&1 | head -1)"
+version="$(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 60 "$cli" --version 2>&1 | head -1)"
 say "client $client; $version; $(( $(ms) - t0 )) ms"
 
 # --- this side's scratch HOME: its acpmux daemon, model stubs and harness profiles ------------------------------
@@ -151,7 +151,7 @@ write_config() { # $1: peers JSON
 write_config '{}'
 setup_harnesses() {
   if [[ ",$harness," == *",codex,"* ]]; then
-    perl -e 'alarm 600; exec @ARGV' "$cli" harness install codex --json >"$work/harness-install-codex.log" 2>&1
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 "$cli" harness install codex --json >"$work/harness-install-codex.log" 2>&1
     codex_bin="$(tail -n 1 "$work/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null)"
     [[ -x "$codex_bin" ]] || { say "FAIL rig: codex install: $(tail -n 1 "$work/harness-install-codex.log")"; return 1; }
     # A move reads and restores the Codex transcript under $HOME/.codex, so the stub's Codex home is that.
@@ -163,7 +163,7 @@ setup_harnesses() {
   fi
   if [[ ",$harness," == *",claude,"* ]]; then
     if ! command -v claude >/dev/null; then
-      perl -e 'alarm 900; exec @ARGV' "$cli" harness install claude --json >"$work/harness-install-claude.log" 2>&1 \
+      perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 900 "$cli" harness install claude --json >"$work/harness-install-claude.log" 2>&1 \
         || { say "FAIL rig: claude install: $(tail -n 1 "$work/harness-install-claude.log")"; return 1; }
     fi
     cstub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/claude-stub" "$work" 2>"$work/claude-stub.err")" \
@@ -183,7 +183,7 @@ start_daemon() {
   daemon_pid=$!
   local i
   for i in $(seq 1 60); do
-    perl -e 'alarm 10; exec @ARGV' "$cli" daemon status --json >/dev/null 2>&1 && return 0
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 10 "$cli" daemon status --json >/dev/null 2>&1 && return 0
     perl -e 'select(undef,undef,undef,0.5)'
   done
   say "FAIL rig: the daemon did not answer in 30 s: $(tail -n 2 "$work/daemon.log")"; return 1
@@ -274,7 +274,7 @@ EOF
 for tool in ssh scp; do
   printf '#!/bin/sh\nexec /usr/bin/%s -F %s "$@"\n' "$tool" "$work/ssh/config" >"$work/bin/$tool"; chmod 755 "$work/bin/$tool"
 done
-perl -e 'alarm 30; exec @ARGV' ssh mmxb 'echo ok' >/dev/null 2>"$work/ssh-first.err" \
+perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 30 ssh mmxb 'echo ok' >/dev/null 2>"$work/ssh-first.err" \
   || { say "FAIL rig: ssh to the target: $(tail -n 2 "$work/ssh-first.err")"; exit 3; }
 write_config "{\"mac-b\": {\"url\": \"ssh://$t_user@mmxb:$t_ws_port\"}}"
 export ACPMUX_MOVE_PEERS="{\"$t_user@mmxb\": {\"binary\": \"$t_acpmux\", \"acpmux_home\": \"$t_home/.acpmux\"}}"
@@ -283,7 +283,7 @@ start_daemon || exit 3
 # and only a connected link lists it (session_move.rs await_arrival); an idle one is dialed only on use.
 t0=$(ms) link=""
 for i in $(seq 1 60); do
-  link="$(perl -e 'alarm 10; exec @ARGV' "$cli" --json machine ls 2>"$work/machine-ls.err" | python3 -c '
+  link="$(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 10 "$cli" --json machine ls 2>"$work/machine-ls.err" | python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)

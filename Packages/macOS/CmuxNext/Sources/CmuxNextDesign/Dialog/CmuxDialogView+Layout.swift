@@ -1,14 +1,14 @@
 import AppKit
 
 extension CmuxDialogView {
-    /// The scrolling box's height: at most ``CmuxDialogMetrics/linesMaxHeight``, ending halfway through a line, so the
-    /// person sees the message goes on (a box that ends on a line's edge reads as the whole list, with no scroller
-    /// shown until they scroll).
-    static func cutHeight(_ font: NSFont, spacing: CGFloat) -> CGFloat {
-        let line = ceil(NSLayoutManager().defaultLineHeight(for: font))
-        let pitch = line + spacing
-        let whole = max(floor((CmuxDialogMetrics.linesMaxHeight - line / 2) / pitch), 1)
-        return whole * pitch + line / 2
+    /// The scrolling box's height: ``CmuxDialogMetrics/linesMaxHeight``, or less to end halfway through a line (the lines'
+    /// own `heights`; a font's pitch drifted onto a line's edge), so the person sees the message goes on: a box ending
+    /// on an edge reads as the whole list. A message that fits whole under the bound keeps the bound and cuts none.
+    static func cutHeight(_ heights: [CGFloat], spacing: CGFloat) -> CGFloat {
+        var top: CGFloat = 0
+        let middles = heights.map { height in defer { top += height + spacing }; return top + height / 2 }
+        guard top - spacing > CmuxDialogMetrics.linesMaxHeight else { return CmuxDialogMetrics.linesMaxHeight }
+        return middles.last { $0 <= CmuxDialogMetrics.linesMaxHeight } ?? middles.first ?? CmuxDialogMetrics.linesMaxHeight
     }
 
     /// The buttons on one line, right-aligned, when they fit in `width`; else stacked, each `width` wide and the

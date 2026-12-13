@@ -18,6 +18,9 @@ public actor AcpmuxConnection {
         public var reason: String?
         /// `error.data.retryAfterMs`: when acpmux paces a request (`list.paced`), how long to wait.
         public var retryAfterMs: Int? = nil
+        /// `error.data.cwd`: the folder a refusal is about as acpmux resolved it (links followed),
+        /// for a start refused for its folder's trust (`trust.pending`) and a refused trust answer.
+        public var cwd: String? = nil
     }
 
     public struct Notification: Sendable {
@@ -359,7 +362,8 @@ public actor AcpmuxConnection {
                     code: Int(error["code"]?.numberValue ?? 0),
                     message: error["message"]?.stringValue ?? "error",
                     reason: error["data"]?["reason"]?.stringValue,
-                    retryAfterMs: error["data"]?["retryAfterMs"]?.numberValue.map { Int(min(max($0, 0), 60_000)) }
+                    retryAfterMs: error["data"]?["retryAfterMs"]?.numberValue.map { Int(min(max($0, 0), 60_000)) },
+                    cwd: error["data"]?["cwd"]?.stringValue
                 ))
             } else {
                 outcome = .success(value["result"] ?? .null)
@@ -592,6 +596,10 @@ public actor AcpmuxConnection {
 /// sentence, or a plain fallback. Never the JSON-RPC code or the type.
 extension AcpmuxConnection.RPCError: LocalizedError {
     public var errorDescription: String? {
+        // The Mac refuses this iPhone's agent chats (the person removed it from the Mac, or the
+        // Mac's cmux is older than this iPhone's lane): the phone's own sentence, never the Mac's
+        // English.
+        if let refused = AgentStartCopy.refusal(reason) { return refused }
         switch reason {
         case "permission.person_required":
             return "Allow this iPhone in the Mac's Settings → Mobile, or approve on the Mac."
@@ -612,5 +620,12 @@ extension AcpmuxConnection.RPCError: LocalizedError {
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         if retryAfterMs != nil { return "Your Mac is busy. Try again in a moment." }
         return "Your Mac couldn't do that. Try again."
+    }
+
+    /// The refusal where a chat action shows the Mac's message as it comes: the phone's own
+    /// sentence when the Mac refuses this iPhone's agent chats, naming `mac` when known
+    /// (``AgentStartCopy/refusal(_:mac:)``), else the Mac's message.
+    public func shownMessage(mac: String? = nil) -> String {
+        AgentStartCopy.refusal(reason, mac: mac) ?? message
     }
 }
