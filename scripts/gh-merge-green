@@ -1203,6 +1203,10 @@ if [ "$has_ci" -eq 0 ]; then
   fi
   all_verdicts="$runs"$'\n'"$statuses"
   reported=0
+  # 2026-12-13, cmuxterm-hq#56795: a check still running listed before a completed red was named
+  # as the reason ("'Skill test scope' is in_progress") while the waiter had ended on the red.
+  # A completed red refuses whatever the order; a pending check is named only when nothing failed.
+  first_pending=''
   while IFS=$'\t' read -r name st co; do
     [ -n "$name" ] || continue
     reported=$((reported + 1))
@@ -1215,10 +1219,8 @@ if [ "$has_ci" -eq 0 ]; then
       continue
     fi
     if [ "$st" != completed ]; then
-      gate_pending \
-        "not green: '$name' is $st/$co on $sha (no ci-status workflow on base $base)" \
-        "wait for or repair '$name'; every reported exact-head check must complete without the aggregate workflow"
-      return 0
+      [ -n "$first_pending" ] || first_pending=$name$'\t'$st$'\t'$co
+      continue
     fi
     case "$co" in
       success|neutral|skipped) ;;
@@ -1240,6 +1242,13 @@ if [ "$has_ci" -eq 0 ]; then
         ;;
     esac
   done <<<"$all_verdicts"
+  if [ -n "$first_pending" ]; then
+    IFS=$'\t' read -r name st co <<<"$first_pending"
+    gate_pending \
+      "not green: '$name' is $st/$co on $sha (no ci-status workflow on base $base)" \
+      "wait for or repair '$name'; every reported exact-head check must complete without the aggregate workflow"
+    return 0
+  fi
   if [ "$reported" -eq 0 ]; then
     gate_pending \
       "not green: no checks have reported on $sha" \

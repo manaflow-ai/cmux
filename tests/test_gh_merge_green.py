@@ -2026,6 +2026,26 @@ class WorkflowPresenceRegression(unittest.TestCase):
                 self.assertFalse(merged)
                 self.assertIn('REPAIR.md#merging', result.stderr)
 
+    def test_no_ci_workflow_refusal_names_the_failed_check_before_a_pending_one(self):
+        """cmuxterm-hq#56795 (2026-12-13): 'Unbounded calls' failed and the waiter ended on it ("1 check(s) failed"),
+        but the refusal named the still-running 'Skill test scope', listed first, so the red read as a wait that
+        gave up early. A completed red is the verdict: it is named whatever order the checks come in."""
+        pending = {"id": 1, "name": "Skill test scope", "status": "in_progress"}
+        red = {"id": 2, "name": "Unbounded calls", "status": "completed", "conclusion": "failure"}
+        for checks in ([pending, red], [red, pending]):
+            with self.subTest(first=checks[0]["name"]):
+                result, merged, _ = self.run_case(checks=checks)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(merged)
+                self.assertIn("not green: 'Unbounded calls' is completed/failure", result.stderr)
+                self.assertNotIn("'Skill test scope' is in_progress", result.stderr)
+
+    def test_no_ci_workflow_with_only_a_pending_check_still_names_it(self):
+        result, merged, _ = self.run_case(checks=[{"id": 1, "name": "Skill test scope", "status": "in_progress"}])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(merged)
+        self.assertIn("not green: 'Skill test scope' is in_progress", result.stderr)
+
     def test_no_ci_workflow_with_an_advisory_red_vercel_check_merges(self):
         # bash 3.2 (macOS /bin/bash) treats an empty array as unset under set -u: the
         # "other failing checks" note died on ${must[*]} with no refusal reason.
