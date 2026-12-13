@@ -167,7 +167,8 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
         const row = scroller.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${CSS.escape(id)}"]`);
         return row ? row.getBoundingClientRect().top - view.top : null;
       };
-      const tops: (number | null)[] = [at()];
+      const first = at();
+      const tops: (number | null)[] = first === null ? [] : [first];
       const own = window as unknown as { __rowTops: typeof tops; __stopRowTops: () => void };
       own.__rowTops = tops;
       own.__stopRowTops = window.cmuxAfterPaint(() => {
@@ -342,7 +343,10 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
       const inserted = [divider, date];
 
       const showRaw = (rows: Row[]) =>
-        page.evaluate((shown) => (window as unknown as { __showRawRows(rows: unknown): void }).__showRawRows(shown), rows);
+        page.evaluate(
+          (shown) => (window as unknown as { __showRawRows(rows: unknown): void }).__showRawRows(shown),
+          rows,
+        );
       const tailSelector = `.acpmux-row[data-row-id="${tail.id}"]`;
 
       await showRaw(opened);
