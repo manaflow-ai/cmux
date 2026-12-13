@@ -272,7 +272,9 @@ impl Hub {
         if !self.host_moves(session) {
             if self.pool_pressure_sleeps(session) {
                 super::pool_pressure::SHED_IDLE.min(idle)
-            } else if idle_on_load() && crate::gauges::host_overloaded() {
+            } else if idle_on_load()
+                && (*self.host_overloaded.lock().unwrap_or_else(|e| e.into_inner()))()
+            {
                 // An overloaded host (load at or over its cores) pauses its idle chats sooner:
                 // the same gate as ever (no turn, nothing queued or pending), so no turn is
                 // cut, and the next prompt, tool result or person wakes the chat.

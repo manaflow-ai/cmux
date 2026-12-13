@@ -256,6 +256,7 @@ impl Hub {
             probe_errors: StdMutex::new(HashMap::new()),
             clock: StdMutex::new(crate::clock::TokioClock::new()),
             idle_child: StdMutex::new(Some(IDLE_CHILD)),
+            host_overloaded: StdMutex::new(crate::gauges::host_overloaded),
             idle_policy: std::sync::atomic::AtomicU8::new(IdlePolicyKind::Static as u8),
             start_hung: StdMutex::new(start_watch::START_HUNG),
             workflow_runs: crate::workflow_runs::Service::default(),
@@ -472,6 +473,11 @@ impl Hub {
     }
 
     /// How long an unused session harness lives; None keeps it forever.
+    /// Where this hub reads whether the host is overloaded (`Hub::host_overloaded`).
+    pub fn set_host_overloaded(&self, read: fn() -> bool) {
+        *self.host_overloaded.lock().unwrap_or_else(|e| e.into_inner()) = read;
+    }
+
     pub fn set_idle_child(&self, idle: Option<std::time::Duration>) {
         *self.idle_child.lock().unwrap() = idle;
         self.idle_wake.notify_one();
