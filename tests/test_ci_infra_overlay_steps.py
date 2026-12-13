@@ -100,6 +100,12 @@ def only_called(doc: dict) -> bool:
     return len(on) == 1 or bool(isinstance(call, dict) and call.get("secrets"))
 
 
+def lay_action(step: dict) -> bool:
+    """The composite lay action (.github/actions/ci-infra-lay, local or by sha), whatever the step is named."""
+    uses = step.get("uses")
+    return isinstance(uses, str) and uses.split("@")[0].rstrip("/").endswith(".github/actions/ci-infra-lay")
+
+
 def own_copy(step: dict) -> bool:
     """A sparse checkout of a few files into its own nested path (the CI pool mint, #80357, which runs the base's copy
     on purpose): it leaves the job's tree, and the scripts/ci laid over it, as they were."""
@@ -154,7 +160,8 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             if step.get("name") == LAY:
                 laid = True
                 destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
-                if not called and JOB not in upstream(job_name):
+                # The lay action under the same name (#81601's batches) fetches ci-stable itself: no job to need.
+                if not called and JOB not in upstream(job_name) and not lay_action(step):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
             if own_copy(step):
@@ -175,7 +182,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 continue
             # The composite lay action (.github/actions/ci-infra-lay, called locally or by sha) fetches ci-infra/stable
             # itself inside the job, so it lays with no ci-infra-overlay job to need (#81419's smoke job).
-            if isinstance(download, str) and download.split("@")[0].rstrip("/").endswith(".github/actions/ci-infra-lay"):
+            if lay_action(step):
                 laid = True
                 destinations.add(str(with_args.get("path", "")).rstrip("/"))
                 continue
@@ -470,6 +477,10 @@ jobs:
         self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
         by_sha = wf.replace("./.github/actions/ci-infra-lay", "manaflow-ai/cmux/.github/actions/ci-infra-lay@abc")
         self.assertEqual(findings("w.yml", by_sha, {"scripts/ci"}), [])
+        # #82199 names the action step as the artifact lay was named; it still needs no ci-infra-overlay job
+        named = wf.replace("      - name: Lay scripts/ci\n", f"      - name: \"{LAY}\"\n")
+        self.assertNotEqual(named, wf)
+        self.assertEqual(findings("w.yml", named, {"scripts/ci"}), [])
         other_action = wf.replace("./.github/actions/ci-infra-lay", "./.github/actions/other")
         self.assertEqual(len(findings("w.yml", other_action, {"scripts/ci"})), 1)
         real_read = wf.replace("# no scripts/ci", "cat scripts/ci")
