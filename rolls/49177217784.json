@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49177217784",
+  "recorded_at": "2026-12-13T23:24:35Z",
+  "reason": "cmux-tui 63e0a7fb8013 changes the image's cmux-tui (pinned 13a3af8aa17c)",
+  "dry_run": false,
+  "cmux_tui": "63e0a7fb8013e268ac6f510a507ce03fd74f15bb",
+  "fixes": [
+    {
+      "sha": "fdf704ab030d60c74ffbdc1cecb50aef8fd521a5",
+      "mergedAt": "2026-12-13T22:49:27Z",
+      "subject": "screen-share-vs: a presented pane with no picture keeps both Macs' Mac Screen logs (#82615)"
+    },
+    {
+      "sha": "aa18c4942f434e928ad0239350b563a08e8ccd9e",
+      "mergedAt": "2026-12-13T22:32:34Z",
+      "subject": "test(acpmux): align relay CLI fixture and stall output (#79042)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T23:24:35Z",
+    "snapshot_id": "sh-5ef9c50f282046c7962287c962de5e38",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49177217784): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "353e7f50b1ea8625500d1f320116ae50f8f68582",
+    "image": "cloud-native-auto-63e0a7fb-49177217784-1",
+    "revision": "ci-49177217784-1",
+    "at": "2026-12-13T23:24:35Z"
+  },
+  "rolled_back": false
+}
