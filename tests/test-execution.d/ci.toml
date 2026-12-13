@@ -133,6 +133,10 @@ path = "tests/test_ci_bun_pin.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_bwrap_jobs_ask_userns.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_cache_restore_receipt.py"
 lane = "linux-guard"
 
@@ -485,6 +489,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_github_token_budget.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_golden_swiftpm_seed.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_golden_swiftpm_seed.py"
 
 [[test]]
 path = "tests/test_ci_guard_attribution.py"
@@ -955,6 +964,10 @@ lane = "linux-guard"
 path = "tests/test_ci_overflow_pick_reads_pool.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). #30878 registered it as linux-guard with no ci-guards.yml step, which reddened tooling-tests on every pull request. Checks that no Linux runs-on picks a fixed Blacksmith size where the live pool (RUNNER_POOLS.linux) would pick; run python3 tests/test_ci_overflow_pick_reads_pool.py yourself after changing a Linux runs-on or the pool picker (about 2 s, no build)."
+
+[[test]]
+path = "tests/test_ci_overlay_lay_every_event.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overlay_not_committed.py"
@@ -1806,6 +1819,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_warm_sources.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_warm_target_namespaces.py"
 lane = "linux-guard"
 
 [[test]]
