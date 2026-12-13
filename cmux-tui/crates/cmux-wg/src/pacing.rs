@@ -56,6 +56,8 @@ use crate::delay_window::DelayWindow;
 mod outage;
 #[path = "pacing_ranks.rs"]
 mod ranks;
+#[cfg(test)]
+use ranks::LINGER;
 pub(crate) use ranks::STARVE_AFTER;
 pub use ranks::{ABSOLUTE_RANKS, GUARD_SHARE_ENV, GUARD_SHARE_PERCENT, STRICT_RANKS, UNRANKED};
 use ranks::{GUARD_MAX, GuardShare, Holders, VTIME_SCALE, rank_of, weight_of};

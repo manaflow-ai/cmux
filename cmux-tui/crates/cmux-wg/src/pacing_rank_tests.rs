@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{Pacer, STARVE_AFTER, segment};
+use super::{LINGER, Pacer, STARVE_AFTER, segment};
 
 const SEGMENT: u32 = 1200;
 /// The ports of a better and a worse stream, and one no rank names.
@@ -418,4 +418,94 @@ fn a_few_packets_on_a_worse_rank_do_not_wait() {
     let first: Vec<u16> =
         (0..2).filter_map(|_| pop_data(&mut pacer, now)).map(|(port, _)| port).collect();
     assert_eq!(first, [BODY, BODY]);
+}
+
+/// The peer's acknowledgement of the stream to `port`, up to data segment `upto` (not included).
+fn acknowledge(pacer: &mut Pacer, port: u16, upto: u32, now: Instant) {
+    let mut ack = tcp(port, local(port), 1, Some(1 + upto * SEGMENT), 0);
+    ack[12..20].rotate_left(4); // The peer's: the addresses the other way round.
+    pacer.received(&ack, now);
+}
+
+/// Queue the first window (ten segments) of the stream to `port`, with its handshake
+/// acknowledged (so what left counts as unacknowledged), and let it leave.
+fn first_window(pacer: &mut Pacer, port: u16, now: Instant) {
+    push(pacer, port, 0, 10, now);
+    acknowledge(pacer, port, 0, now);
+    assert_eq!(drain(pacer, now), [port; 10]);
+}
+
+/// Measured (bench, a 2000 KB list with 8 background chats and no tab open): in the list's first
+/// two seconds its window is small, so between two windows it has nothing queued here while it
+/// waits for acknowledgements, and 144 KB of background left through those gaps. With no tab
+/// open the full list read is first (Aziz, 2026-12-13): the gaps are the list's too.
+#[test]
+fn between_two_windows_the_list_still_holds_the_weighted_ranks() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    first_window(&mut pacer, LIST, start);
+    // The list's window is on the wire, unacknowledged; its next one is not queued yet.
+    let gap = start + Duration::from_millis(50);
+    push(&mut pacer, PLAIN, 0, 100, gap);
+    push(&mut pacer, BODY, 0, 100, gap);
+    assert_eq!(pop_data(&mut pacer, gap), None, "the background left in the list's gap");
+    // Its next window comes: still first, and the hold starts over.
+    push(&mut pacer, LIST, 10, 20, gap);
+    assert_eq!(drain(&mut pacer, gap), [LIST; 10]);
+    assert_eq!(pop_data(&mut pacer, gap + Duration::from_millis(100)), None);
+}
+
+/// The hold never freezes the background: each held stream still sends its one packet of the
+/// starve rule, as it does under a list with a backlog.
+#[test]
+fn the_lists_gap_still_lets_the_starve_rules_packet_through() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    first_window(&mut pacer, LIST, start);
+    let later = start + Duration::from_millis(100);
+    push(&mut pacer, PLAIN, 0, 100, later);
+    assert_eq!(pop_data(&mut pacer, later), None, "held in the list's gap");
+    assert_eq!(pop_data(&mut pacer, later + Duration::from_millis(10)), None);
+    // The list keeps sending windows, so the hold goes on; the starve rule's packet still leaves.
+    let next = later + STARVE_AFTER - Duration::from_millis(50);
+    push(&mut pacer, LIST, 10, 20, next);
+    assert_eq!(drain(&mut pacer, next), [LIST; 10]);
+    assert_eq!(drain(&mut pacer, later + STARVE_AFTER), [PLAIN]);
+}
+
+/// The hold's bounds: once the peer acknowledged everything, or the list queued no window for
+/// [`LINGER`], the weighted ranks go.
+#[test]
+fn the_lists_hold_ends_when_all_is_acknowledged_or_after_the_linger() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    first_window(&mut pacer, LIST, start);
+    let done = start + Duration::from_millis(300);
+    push(&mut pacer, PLAIN, 0, 100, done);
+    acknowledge(&mut pacer, LIST, 10, done);
+    assert_eq!(
+        pop_data(&mut pacer, done).map(|(port, _)| port),
+        Some(PLAIN),
+        "the list is done: nothing is held"
+    );
+
+    let mut pacer = ranked();
+    first_window(&mut pacer, LIST, start);
+    // A list that stalls (its peer says nothing) does not hold the rest past the linger.
+    push(&mut pacer, PLAIN, 0, 100, start + LINGER);
+    assert_eq!(drain(&mut pacer, start + LINGER).len(), 100);
+}
+
+/// The hold's other bound: only the list's rank lingers. A tab on screen sends as its program
+/// writes: its gaps are idle time, and the list and the background use them.
+#[test]
+fn a_tab_on_screen_between_two_bursts_holds_nothing() {
+    let start = Instant::now();
+    for waiting in [LIST, PLAIN] {
+        let mut pacer = ranked();
+        first_window(&mut pacer, CHAT, start);
+        let gap = start + Duration::from_millis(50);
+        push(&mut pacer, waiting, 0, 100, gap);
+        assert_eq!(pop_data(&mut pacer, gap).map(|(port, _)| port), Some(waiting));
+    }
 }

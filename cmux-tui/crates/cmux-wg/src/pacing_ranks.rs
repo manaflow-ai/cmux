@@ -32,6 +32,10 @@ pub const UNRANKED: u8 = 100;
 /// How long a connection a better rank holds goes without sending data
 /// before it sends one packet anyway (about 38 kbit/s at 1200 bytes).
 pub(crate) const STARVE_AFTER: Duration = Duration::from_millis(250);
+/// How long the last strict rank ([`STRICT_RANKS`], the Workspaces list) goes on holding the
+/// weighted ranks after its queue here emptied, while it still has data unacknowledged: red, no
+/// hold yet.
+pub(crate) const LINGER: Duration = Duration::from_millis(500);
 /// Ranks up to this one are strict; the ranks past it share by weight.
 pub const STRICT_RANKS: u8 = 50;
 /// Strict ranks up to this one hold every worse rank outright. A strict rank past it leaves
