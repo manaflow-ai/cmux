@@ -182,14 +182,29 @@ def fetch_tip(name: str) -> str | None:
     private = PRIVATE_REFS + name
     git("update-ref", "-d", private)
     if ON_CI and already_shallow_and_partial():
-        git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
+        done = git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
     elif ON_CI and is_shallow():
         # A shallow full checkout (the PR pipeline's fetch-depth 2): a plain fetch walks the other branch's whole
         # history into it (45 s, then refused, in the 11-28 probe) and --depth=1 keeps it as shallow as it was.
-        git("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{name}:{private}")
+        done = git("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{name}:{private}")
     else:
-        git("fetch", "--no-tags", "origin", f"+refs/heads/{name}:{private}")
-    return private if has_ref(private) else None
+        done = git("fetch", "--no-tags", "origin", f"+refs/heads/{name}:{private}")
+    if has_ref(private):
+        return private
+    # Why it failed, for the "is not available" failures: the base re-run of new_red_only.sh (12-13, run 49068474539)
+    # could fetch neither branch and said nothing more.
+    FETCH_ERRORS[name] = " ".join((done.stderr or done.stdout or f"git fetch exit {done.returncode}").split())[-400:]
+    print(f"owned pool sources: fetching {name} failed: {FETCH_ERRORS[name]}", file=sys.stderr)
+    return None
+
+
+# {branch: the failed fetch's last words}, filled by fetch_tip().
+FETCH_ERRORS: dict[str, str] = {}
+
+
+def fetch_error(ref: str) -> str:
+    name = next((name for name, known in BRANCHES.items() if known == ref), ref)
+    return f" (git fetch: {FETCH_ERRORS[name]})" if name in FETCH_ERRORS else ""
 
 
 @functools.cache
@@ -249,7 +264,7 @@ class OwnedPoolSources(unittest.TestCase):
         if self.other is None:
             message = f"{self.ref} is not available, so its workflows were not checked"
             if ON_CI:
-                self.fail(f"{message}; the guard job must be able to fetch it")
+                self.fail(f"{message}; the guard job must be able to fetch it{fetch_error(self.ref)}")
             self.skipTest(message)
 
     def test_every_owned_workflow_is_watched(self) -> None:
@@ -600,7 +615,8 @@ class MainTwinsAgree(unittest.TestCase):
         fresh = fetch(cls.ref)
         if fresh is None:
             if ON_CI:
-                raise AssertionError(f"{cls.ref} is not available, so the main twins were not compared")
+                raise AssertionError(f"{cls.ref} is not available, so the main twins were not compared"
+                                     f"{fetch_error(cls.ref)}")
             raise unittest.SkipTest(f"{cls.ref} is not available")
         cls.here, cls.other = sources.Tree(ROOT), sources.Tree(ROOT, fresh)
 
