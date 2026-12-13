@@ -569,7 +569,9 @@
     "maxBytes": 1,
     "kinds": 1,
     "promptIndex": 1,
-    "subagent": 1
+    "subagent": 1,
+    "turns": 1,
+    "cursor": 1
    }
   },
   "mode_fields": null,
