@@ -6,7 +6,11 @@
 #include <string>
 
 namespace cmux_shim {
-inline constexpr char kArtifactFrameURL[] = "cmux-page://cmux.agent/__artifact";
+// The frame lives on a host of its own, a different site from the pages that embed it
+// (cmux.agent, cmux.artifacts), so the agent's code runs in a renderer apart from the chat's
+// (shim_page_scheme.mm's ArtifactFrameFactory answers it; no page is served there).
+inline constexpr char kArtifactFrameHost[] = "cmux.render";
+inline constexpr char kArtifactFrameURL[] = "cmux-page://cmux.render/__artifact";
 inline constexpr char kArtifactCSP[] =
     "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; "
@@ -164,7 +168,7 @@ inline char kArtifactDocument[] = R"HTML(<!doctype html>
     } catch (e) {}
     return false;
   }
-  function buildActionMsg(token, action, command, cwd, url) {
+  function buildActionMsg(token, action, command, cwd, url, text) {
     var msg = createNull(null);
     defineProp(msg, "type", dataDesc("cmux-render-action"));
     defineProp(msg, "token", dataDesc(token));
@@ -172,6 +176,7 @@ inline char kArtifactDocument[] = R"HTML(<!doctype html>
     if (command !== undefined) defineProp(msg, "command", dataDesc(command));
     if (cwd !== undefined) defineProp(msg, "cwd", dataDesc(cwd));
     if (url !== undefined) defineProp(msg, "url", dataDesc(url));
+    if (text !== undefined) defineProp(msg, "text", dataDesc(text));
     return msg;
   }
   function installActions(token) {
@@ -179,11 +184,15 @@ inline char kArtifactDocument[] = R"HTML(<!doctype html>
     defineProp(api, "runCommand", dataDesc(function (command, options) {
       if (typeof command !== "string" || !hasActivation()) return;
       var cwd = options && typeof options.cwd === "string" ? options.cwd : undefined;
-      post(buildActionMsg(token, "run-command", command, cwd, undefined), "*");
+      post(buildActionMsg(token, "run-command", command, cwd, undefined, undefined), "*");
     }));
     defineProp(api, "openUrl", dataDesc(function (url) {
       if (typeof url !== "string" || !hasActivation()) return;
-      post(buildActionMsg(token, "open-url", undefined, undefined, url), "*");
+      post(buildActionMsg(token, "open-url", undefined, undefined, url, undefined), "*");
+    }));
+    defineProp(api, "draftReply", dataDesc(function (text) {
+      if (typeof text !== "string" || !hasActivation()) return;
+      post(buildActionMsg(token, "draft-reply", undefined, undefined, undefined, text), "*");
     }));
     freezeObj(api);
     var winDesc = dataDesc(api);
@@ -194,19 +203,25 @@ inline char kArtifactDocument[] = R"HTML(<!doctype html>
       if (!isEventTrusted(ev) || !hasActivation()) return;
       var target = getTarget ? callFn(getTarget, ev) : null;
       if (!target || !getNodeType || callFn(getNodeType, target) !== 1) return;
-      var el = callFn(closestEl, target, "[data-cmux-run], [data-cmux-open]");
+      var el = callFn(closestEl, target, "[data-cmux-run], [data-cmux-open], [data-cmux-draft]");
       if (!el) return;
       var runCmd = callFn(getAttr, el, "data-cmux-run");
       if (typeof runCmd === "string" && runCmd.length > 0) {
         if (preventDef) callFn(preventDef, ev);
         var cwd = callFn(getAttr, el, "data-cmux-cwd");
-        post(buildActionMsg(token, "run-command", runCmd, typeof cwd === "string" && cwd.length > 0 ? cwd : undefined, undefined), "*");
+        post(buildActionMsg(token, "run-command", runCmd, typeof cwd === "string" && cwd.length > 0 ? cwd : undefined, undefined, undefined), "*");
         return;
       }
       var openUrl = callFn(getAttr, el, "data-cmux-open");
       if (typeof openUrl === "string" && openUrl.length > 0) {
         if (preventDef) callFn(preventDef, ev);
-        post(buildActionMsg(token, "open-url", undefined, undefined, openUrl), "*");
+        post(buildActionMsg(token, "open-url", undefined, undefined, openUrl, undefined), "*");
+        return;
+      }
+      var draftText = callFn(getAttr, el, "data-cmux-draft");
+      if (typeof draftText === "string" && draftText.length > 0) {
+        if (preventDef) callFn(preventDef, ev);
+        post(buildActionMsg(token, "draft-reply", undefined, undefined, undefined, draftText), "*");
       }
     }, true);
   }

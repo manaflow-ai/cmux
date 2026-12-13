@@ -67,11 +67,14 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         guard url.scheme?.lowercased() == PageDescriptor.scheme,
               let host = url.host?.lowercased() else { return nil }
         if let served = resolve(host) { return served }
-        // The Artifacts pane reuses the exact agent bootstrap. No other cross-origin
-        // path (including query/fragment variants) is resolved through its bundle.
-        guard PageArtifactFrame.isFrame(url), let served = resolve("cmux.artifacts"),
-              served.page.id.lowercased() == "cmux.artifacts" else { return nil }
-        return served
+        // The artifact frame's own host serves no page: its one exact document is answered by the
+        // parent page's handler (the agent page or the Artifacts pane). No other path (including
+        // query/fragment variants) on that host is resolved through a parent's bundle.
+        guard PageArtifactFrame.isFrame(url) else { return nil }
+        for parent in PageArtifactFrame.parentIDs.sorted() {
+            if let served = resolve(parent), served.page.id.lowercased() == parent { return served }
+        }
+        return nil
     }
 
     /// The page's directory inside this module's resource bundle (`Resources/pages/<resource>`).

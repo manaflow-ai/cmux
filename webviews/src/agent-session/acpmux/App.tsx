@@ -11549,6 +11549,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         }
         return;
       }
+      if (payload.action === "draft-reply") {
+        // A page's reply chip fills an empty composer only. Words or chips the person has not sent
+        // stay as they are: the page never overwrites, prepends to or appends to them.
+        const composer = composerHandle.current;
+        const unsent = composer?.draft();
+        if (!composer || !unsent || unsent.text.trim() || unsent.attachments.length) return;
+        composer.restore(payload.text, []);
+        return;
+      }
       await callNative("renderAction.openUrl", {
         url: payload.url,
         ...(sessionId ? { sessionId } : {}),

@@ -1,16 +1,21 @@
 import Foundation
 
-/// The one-shot offline document used by HTML/SVG artifact cards. It lives on the agent page's
-/// origin so both supported parents can name the same exact endpoint, while the response sandbox
-/// gives the rendered document an opaque origin even when the iframe's HTML is rewritten.
+/// The one-shot offline document used by HTML/SVG artifact cards and inline render pages. It lives
+/// on a host of its own (`cmux.render`), a different site from both supported parents, so Chromium
+/// runs the agent's code in a renderer apart from the chat's: a busy loop there cannot freeze the
+/// chat. The response sandbox gives the rendered document an opaque origin even when the iframe's
+/// HTML is rewritten.
 public nonisolated struct PageArtifactFrame {
     public nonisolated init() {}
-    static let endpoint = "cmux-page://cmux.agent/__artifact"
-    static let pageID = "cmux.agent"
-    public static let parentIDs: Set<String> = [pageID, "cmux.artifacts"]
+    static let endpoint = "cmux-page://cmux.render/__artifact"
+    /// The frame's own host: no page is served there, only this document.
+    static let host = "cmux.render"
+    public static let parentIDs: Set<String> = ["cmux.agent", "cmux.artifacts"]
     public static let prefix = "__artifact"
+    /// Every page's shared chunks. The frame is no longer a path of its parents (it is served on
+    /// `cmux.render` alone), so a parent's `__artifact` path is not dynamic and answers nothing.
     public static func extraDynamicPrefixes(for pageID: String) -> Set<String> {
-        parentIDs.contains(pageID.lowercased()) ? ["__shared", prefix] : ["__shared"]
+        ["__shared"]
     }
     static let path = "/__artifact"
     static let csp = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors cmux-page://cmux.agent cmux-page://cmux.artifacts"
@@ -21,7 +26,7 @@ public nonisolated struct PageArtifactFrame {
     static func isArtifactURL(_ url: URL?) -> Bool {
         guard let url,
               url.scheme?.lowercased() == PageDescriptor.scheme,
-              url.host?.lowercased() == pageID,
+              url.host?.lowercased() == host,
               url.port == nil, url.user == nil, url.password == nil,
               url.path == path else { return false }
         return true
@@ -110,7 +115,7 @@ public nonisolated struct PageArtifactFrame {
         } catch (e) {}
         return false;
       }
-      function buildActionMsg(token, action, command, cwd, url) {
+      function buildActionMsg(token, action, command, cwd, url, text) {
         var msg = createNull(null);
         defineProp(msg, "type", dataDesc("cmux-render-action"));
         defineProp(msg, "token", dataDesc(token));
@@ -118,6 +123,7 @@ public nonisolated struct PageArtifactFrame {
         if (command !== undefined) defineProp(msg, "command", dataDesc(command));
         if (cwd !== undefined) defineProp(msg, "cwd", dataDesc(cwd));
         if (url !== undefined) defineProp(msg, "url", dataDesc(url));
+        if (text !== undefined) defineProp(msg, "text", dataDesc(text));
         return msg;
       }
       function installActions(token) {
@@ -125,11 +131,15 @@ public nonisolated struct PageArtifactFrame {
         defineProp(api, "runCommand", dataDesc(function (command, options) {
           if (typeof command !== "string" || !hasActivation()) return;
           var cwd = options && typeof options.cwd === "string" ? options.cwd : undefined;
-          post(buildActionMsg(token, "run-command", command, cwd, undefined), "*");
+          post(buildActionMsg(token, "run-command", command, cwd, undefined, undefined), "*");
         }));
         defineProp(api, "openUrl", dataDesc(function (url) {
           if (typeof url !== "string" || !hasActivation()) return;
-          post(buildActionMsg(token, "open-url", undefined, undefined, url), "*");
+          post(buildActionMsg(token, "open-url", undefined, undefined, url, undefined), "*");
+        }));
+        defineProp(api, "draftReply", dataDesc(function (text) {
+          if (typeof text !== "string" || !hasActivation()) return;
+          post(buildActionMsg(token, "draft-reply", undefined, undefined, undefined, text), "*");
         }));
         freezeObj(api);
         var winDesc = dataDesc(api);
@@ -140,19 +150,25 @@ public nonisolated struct PageArtifactFrame {
           if (!isEventTrusted(ev) || !hasActivation()) return;
           var target = getTarget ? callFn(getTarget, ev) : null;
           if (!target || !getNodeType || callFn(getNodeType, target) !== 1) return;
-          var el = callFn(closestEl, target, "[data-cmux-run], [data-cmux-open]");
+          var el = callFn(closestEl, target, "[data-cmux-run], [data-cmux-open], [data-cmux-draft]");
           if (!el) return;
           var runCmd = callFn(getAttr, el, "data-cmux-run");
           if (typeof runCmd === "string" && runCmd.length > 0) {
             if (preventDef) callFn(preventDef, ev);
             var cwd = callFn(getAttr, el, "data-cmux-cwd");
-            post(buildActionMsg(token, "run-command", runCmd, typeof cwd === "string" && cwd.length > 0 ? cwd : undefined, undefined), "*");
+            post(buildActionMsg(token, "run-command", runCmd, typeof cwd === "string" && cwd.length > 0 ? cwd : undefined, undefined, undefined), "*");
             return;
           }
           var openUrl = callFn(getAttr, el, "data-cmux-open");
           if (typeof openUrl === "string" && openUrl.length > 0) {
             if (preventDef) callFn(preventDef, ev);
-            post(buildActionMsg(token, "open-url", undefined, undefined, openUrl), "*");
+            post(buildActionMsg(token, "open-url", undefined, undefined, openUrl, undefined), "*");
+            return;
+          }
+          var draftText = callFn(getAttr, el, "data-cmux-draft");
+          if (typeof draftText === "string" && draftText.length > 0) {
+            if (preventDef) callFn(preventDef, ev);
+            post(buildActionMsg(token, "draft-reply", undefined, undefined, undefined, draftText), "*");
           }
         }, true);
       }

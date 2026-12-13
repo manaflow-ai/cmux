@@ -1,0 +1,54 @@
+/* A render tool call drawn in the reply (RenderInline.tsx): no card, no header. The frame is
+   transparent, so the page reads as part of the reply; Open preview (and Collapse) show on hover. */
+.acpmux-render-inline {
+  position: relative;
+  margin: 0 0 var(--ds-space-2);
+}
+.acpmux-render-inline-tools {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.acpmux-render-inline:hover .acpmux-render-inline-tools,
+.acpmux-render-inline:focus-within .acpmux-render-inline-tools {
+  opacity: 1;
+}
+/* A page taller than the fold: its bottom fades into the reply, with Expand and Open preview. */
+.acpmux-render-inline-fade {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-2);
+  margin-top: -40px;
+  padding: 28px 0 6px;
+  background: linear-gradient(to bottom, transparent, var(--agent-page-bg) 72%);
+  pointer-events: none;
+}
+.acpmux-render-inline-more {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--agent-text) 14%, transparent);
+  background: var(--agent-page-bg);
+  color: var(--agent-muted);
+  font: inherit;
+  font-size: calc(var(--cv-font-size) * 12 / 14);
+  font-weight: 500;
+  pointer-events: auto;
+  transition:
+    color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+.acpmux-render-inline-more:hover {
+  color: var(--agent-text);
+  border-color: color-mix(in srgb, var(--agent-text) 28%, transparent);
+}

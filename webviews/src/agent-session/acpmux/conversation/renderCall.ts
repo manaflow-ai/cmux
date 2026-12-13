@@ -191,8 +191,9 @@ export function renderId(html: string): string {
 const ids = new Map<string, string>();
 
 /// A render card: the call that drew it (its key, a tool-call id), the render id it answers to (its
-/// first page's), and every page it showed, oldest first.
-export type RenderPage = { first: string; id: string; calls: RenderCall[] };
+/// first page's), every page it showed, oldest first, and the call that showed the newest (`last`,
+/// where an inline page draws: RenderInline.tsx).
+export type RenderPage = { first: string; id: string; calls: RenderCall[]; last: string };
 
 /// Each render call's card, by the call's tool-call id. A render without an id is always a card of
 /// its own, even for a page the chat showed before. A render with an id (an update, cx-ncc.94) joins
@@ -222,10 +223,11 @@ export function renderPages(rows: readonly AcpmuxRow[]): Map<string, RenderPage>
       const prev = card.calls.at(-1)!;
       if (prev.html === call.html && prev.path === call.path) card.calls[card.calls.length - 1] = call;
       else card.calls.push(call);
+      card.last = id;
       pages.set(id, card);
       continue;
     }
-    const page = { first: id, id: call.id!, calls: [call] };
+    const page = { first: id, id: call.id!, calls: [call], last: id };
     pages.set(id, page);
     latest.set(page.id, page);
   }
