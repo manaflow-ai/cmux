@@ -167,7 +167,8 @@ def run(step_: dict, outcomes: dict, resets: dict | None = None):
                    GITHUB_STEP_SUMMARY=str(summary), GITHUB_REPOSITORY="manaflow-ai/cmux", BRANCH="lane/x",
                    GITHUB_SERVER_URL="https://github.com", RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux",
                    PR="42", SHA="a" * 40, ACTION="ready_for_review", BEFORE="", SIZE_EDIT="false",
-                   UI_EDIT="false", DRAFT="false", **IDENTITIES)
+                   UI_EDIT="false", DRAFT="false",
+                   TOKENS="p1 p2 job", **IDENTITIES)
         proc = subprocess.run(["bash", "-e", "-c", step_["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         read = lambda n: (tmp / n).read_text().split() if (tmp / n).exists() else []  # noqa: E731
         return proc, read("tries"), read("slept")
