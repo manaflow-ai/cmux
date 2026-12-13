@@ -131,6 +131,31 @@ import Testing
         #expect(pane.stripModel.selectedID?.rawValue == "tab_1")
     }
 
+    @Test func backgroundStandInAtTrailingEdgeAppearsAndAnimatesInVisibleStrip() throws {
+        let fixture = try Shown(surfaces: Array(1...40))
+        defer { fixture.close() }
+        let (services, model, pane) = (fixture.services, fixture.model, fixture.pane)
+        let strip = pane.view.stripView
+        let opener = SurfaceID(rawValue: 40)
+
+        strip.scrollOffset = max(0, strip.result.contentWidth - strip.viewportWidth)
+        strip.layoutSubtreeIfNeeded()
+        let offsetBeforeOpen = strip.scrollOffset
+        let provisional = ProvisionalTab()
+        _ = NewBrowserTabCommand(pane: model.handle, url: "https://trailing.example/", engine: "webkit", profile: nil,
+                                 after: opener).intendNow(on: services.daemon, provisional: provisional)
+
+        pane.apply(pane.snapshot())
+        strip.syncFromModel()
+
+        let provisionalID = StripTabID(provisional.id)
+        #expect(strip.displayedOrder.contains(provisionalID))
+        #expect(strip.cells[provisionalID] != nil)
+        #expect(pane.stripModel.selectedID?.rawValue == "tab_1")
+        #expect(strip.scrollOffset > offsetBeforeOpen, "a trailing background tab must reveal itself")
+        #expect(!strip.movesInFlight.isEmpty, "a visible background tab must start the open animation")
+    }
+
     @Test func adoptedPageInstallsOnStandInImmediatelyAndMovesToDaemonTabWithoutReload() async throws {
         let fixture = try Shown(surfaces: [1, 2])
         defer { fixture.close() }
