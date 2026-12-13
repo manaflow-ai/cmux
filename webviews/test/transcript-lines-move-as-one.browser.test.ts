@@ -7,6 +7,8 @@
 //   (conversation/DateLine.tsx): the send, its echo and its reply each move the layout once, the
 //   timestamp row with the rest;
 // - new lines (Shift+Enter) and a soft-wrapped line typed and cleared under that timestamp;
+// - a return to a chat that worked while away: "New since you looked" (conversation/SinceDivider.tsx) draws
+//   over the gap, the daemon's recap arrives a moment later and draws under it, then the line dissipates;
 // each on the three lists that can draw the chat, in Chromium and WebKit.
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -48,6 +50,10 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
     return event;
   };
   let opened = 0;
+  /// The person's read cursor acpmux keeps (`readThrough`): set, a return draws "New since you looked".
+  let readThrough: number | undefined;
+  /// The seq the person last read through: the end of the long first turn.
+  let firstTurnEnd = 0;
   const chunk = (text: string) => ({
     method: "session/update",
     params: { sessionId: "agent-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
@@ -60,7 +66,7 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
     record("mux", "turn_started", {});
     for (let index = 0; index < 14; index++)
       record("in", "agent_message_chunk", chunk(`History paragraph ${index}. Words that fill the view.\n\n`));
-    record("mux", "turn_result", { status: "completed" });
+    firstTurnEnd = record("mux", "turn_result", { status: "completed" }).seq;
     record("mux", "user_message", { text: "Earlier question", promptId: "p-1" });
     record("mux", "turn_started", {});
     record("in", "agent_message_chunk", chunk("Earlier answer."));
@@ -77,7 +83,12 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
       case "_acpmux/watch":
         return { sessions: [summary()] };
       case "_acpmux/attach":
-        return { session: summary(), lastSeq: opened, events: events.slice(0, opened) };
+        return {
+          session: summary(),
+          lastSeq: opened,
+          events: events.slice(0, opened),
+          ...(readThrough === undefined ? {} : { readThrough }),
+        };
       case "_acpmux/events":
         return { events: [], hasMore: false, lastSeq: events.length };
       case "_acpmux/process/list":
@@ -368,6 +379,31 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
         for (const result of results) {
           expect(result.frames).toBeGreaterThan(20);
           expect(result.splits).toEqual([]);
+        }
+      });
+  for (const [name] of engines)
+    for (const [list, hash] of Object.entries(LISTS))
+      test(`${name}, ${list} list: a return's unread line, its late recap and its dissipation each move the layout as one`, async () => {
+        history(0);
+        readThrough = firstTurnEnd;
+        const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
+        try {
+          await installPaintedFrames(page);
+          await open(page, hash);
+          await probe(page);
+          // The daemon's recap of the time away comes after the page drew the return (hub/away_recap.rs).
+          send("recap", { text: "While you were away the agent answered one earlier question.", since: firstTurnEnd });
+          await page.getByText("While you were away").first().waitFor({ timeout: 10_000 });
+          // fixed-wait: the recap's arrival and the line's dwell and dissipation (SINCE_DWELL_MS 3000) come to rest.
+          await page.waitForTimeout(4500);
+          const result = await judge(page, `${name}/${list}/return`);
+          const since = await page.locator(".cv-since").count();
+          expect(since).toBeGreaterThan(0);
+          expect(result.frames).toBeGreaterThan(20);
+          expect(result.splits).toEqual([]);
+        } finally {
+          readThrough = undefined;
+          await page.close();
         }
       });
 });
