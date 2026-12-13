@@ -66,21 +66,15 @@ pub(crate) fn history_of(doc: &Value) -> bool {
     crate::user_settings::value(doc, SETTING_HISTORY) != Some(Value::Bool(false))
 }
 
-/// [`history_of`] of the settings file as it is now; on when it does not read.
+/// [`history_of`] of the settings file as it is now; off if the file is unreadable.
 #[cfg(not(test))]
 fn history_now() -> bool {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => history_of(&doc),
-        _ => true,
-    }
+    crate::user_settings::read().into_document_or_default().as_ref().is_some_and(history_of)
 }
 
 /// [`level_of`] of the settings file as it is now.
 fn level_now() -> Option<i32> {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => level_of(&doc),
-        _ => None,
-    }
+    level_of(&crate::user_settings::read().into_document_or_default()?)
 }
 
 impl Hub {

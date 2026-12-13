@@ -179,12 +179,8 @@ pub(crate) fn auto_closed_after(doc: &Value) -> Option<std::time::Duration> {
 
 /// [`auto_after`] and [`auto_closed_after`] of the settings file as it is now.
 fn auto_after_now() -> Option<(std::time::Duration, std::time::Duration)> {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => {
-            Some((auto_after(&doc)?, auto_closed_after(&doc)?))
-        }
-        _ => None,
-    }
+    let doc = crate::user_settings::read().into_document_or_default()?;
+    Some((auto_after(&doc)?, auto_closed_after(&doc)?))
 }
 
 /// A preview's messages: each of `entries` (the log's last ones) cut to [`PREVIEW_CHARS`].

@@ -30,6 +30,17 @@ pub enum Settings {
     Unreadable(String),
 }
 
+impl Settings {
+    /// A missing file uses every key's default. An unreadable file may contain explicit opt-outs.
+    pub(crate) fn into_document_or_default(self) -> Option<Value> {
+        match self {
+            Self::Missing => Some(Value::Object(Default::default())),
+            Self::Parsed(doc) => Some(doc),
+            Self::Unreadable(_) => None,
+        }
+    }
+}
+
 /// The single NEXT settings file `read` looks at. The settings watcher
 /// (`hub/settings_watch.rs`) watches it.
 pub fn paths() -> Vec<PathBuf> {
@@ -141,6 +152,15 @@ pub fn value(doc: &Value, key: &str) -> Option<Value> {
     }
     let pointer = format!("/{}", key.replace('.', "/"));
     doc.pointer(&pointer).cloned()
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[test]
+fn missing_settings_use_defaults_but_unreadable_settings_do_not() {
+    let disabled = serde_json::json!({"agents.chats.coldArchive": false});
+    assert_eq!(Settings::Missing.into_document_or_default(), Some(serde_json::json!({})));
+    assert_eq!(Settings::Parsed(disabled.clone()).into_document_or_default(), Some(disabled));
+    assert_eq!(Settings::Unreadable("invalid JSONC".into()).into_document_or_default(), None);
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
