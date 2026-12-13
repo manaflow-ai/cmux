@@ -527,6 +527,11 @@ jobs:
     if: needs.promote.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && needs.plan.outputs.dry_run != 'true'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     timeout-minutes: 5
+    # The cmux-bot App key below is the ci-bot environment's, as cloud-vm-image-qcow2.yml's gate reads it: a
+    # dispatchable job that reads a secret names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-bot
+      deployment: false
     permissions:
       actions: write
     steps:
