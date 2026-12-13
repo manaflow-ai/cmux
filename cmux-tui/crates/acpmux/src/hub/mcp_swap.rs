@@ -1,14 +1,14 @@
 //! Part of `Hub`; see `hub/mod.rs`. A running Claude Code chat moves onto a user MCP server's new
 //! registration in place: a server the person's `~/.claude.json` now reaches by URL (the host's
-//! tool-hub, leo-workspace RFD 0233) replaces the stdio copy the chat started with, and that copy
+//! tool-hub registration) replaces the stdio copy the chat started with, and that copy
 //! ends.
 //!
 //! Claude Code reads its MCP registrations once, at its start, and a stdio server's death is final
 //! to it (it reconnects only the other transports; `mcp_reconnect` starts the same config again,
 //! never reading the file). So when a host switched a server to the hub, every chat started before
 //! kept its own stdio process until it ended, and a coordinator lives for days:
-//! gcp-agent-lane-19, 2026-11-29 08:0xZ, 42 `slack_mcp.py`, 959 MB PSS, all from chats started
-//! before the switch (leo-workspace mcp_health `left_over`).
+//! one agent host, 2026-11-29 08:0xZ, 42 MCP server processes, 959 MB PSS, all from chats started
+//! before the switch (the health report's `left_over` count).
 //!
 //! Claude Code's `mcp_set_servers` control request swaps a server in a running process with no
 //! model turn (measured on 2.1.332, 2026-11-29): the set it gives replaces the set an earlier one
