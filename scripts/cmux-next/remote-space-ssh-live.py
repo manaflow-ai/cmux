@@ -1147,6 +1147,8 @@ def chat_after():
     text = (done.get("lastAssistant") or {}).get("text") or ""
     ticks = [int(n) for n in re.findall(r"tick-(\d+)", text)]
     complete = ticks == list(range(1, S["ticks"] + 1)) and "RSPROOF-DONE" in text
+    if S.get("dropped") is None:  # round 22: the link drop was not made (no ssh of the link found): C4 has no drop to judge
+        return record("chat", "C4", "UNVERIFIED", why="the link drop was not made", ticks=len(ticks), tail=text[-160:])
     if complete and S.get("chat_working_at_drop") is False:  # rs-int-17 run 6: the turn ended 2 s before the drop
         return record("chat", "C4", "UNVERIFIED", why="the turn had ended before the link drop: the drop was not reached mid-turn",
                       ticks=len(ticks), tail=text[-160:], working_at_drop=False)
@@ -2079,8 +2081,8 @@ def offline():
 
 @owns("R17")
 def live_link_state():
-    """R17 (round 21): a Connect over the live link (`remote.connect`) and an install over it (`remote.install`: the
-    app refuses the build the host already runs, or installs it and hands the daemon over) leave the link machine at
+    """R17 (round 21): a Connect over the live link (`remote.connect`) and, with --r17-install only, an install over it
+    (`remote.install`: the app refuses the build the host already runs, or installs it and hands the daemon over) left the link machine at
     `connecting` while the same link client keeps running; rs-int-19 run 3 read "connecting" for 12 minutes while
     terminals worked. After each, remote.machines must read the link connected within 20 s. The link's states are
     sampled every 0.25 s from the act to the end of the bound."""
@@ -2747,7 +2749,7 @@ try:
                   d3_page_pick, d3_typed_command, d3_divider_insert, chat_in_mac_workspace)
     # R14 and R15 need the host connected: after offline (R3 connects it again, as a person does, so connect at launch
     # stays on), R14 first (a relaunch that ends with the host connected), then R15 (a host daemon restart: a failed
-    # one leaves the link down, which R13 does on purpose anyway), R17 (a Connect and an install over the live link), R13 (it ends with the host disconnected), and R16
+    # one leaves the link down, which R13 does on purpose anyway), R17 (a Connect over the live link; an install too with --r17-install), R13 (it ends with the host disconnected), and R16
     # last (a real Forget removes the host's record and its follows, so no check runs after it; it ends with the host
     # added back through remote.connect).
     reconnect_steps = (carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,

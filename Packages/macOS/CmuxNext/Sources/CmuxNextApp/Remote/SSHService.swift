@@ -30,7 +30,7 @@ final class SSHService {
     @ObservationIgnored private let installer: RemoteInstaller
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.ssh")
-    @ObservationIgnored var offerInstall: ((SSHMachineSession) -> Void)? // runs `remote.install` through the registry's confirmation (set by the handlers)
+    @ObservationIgnored var offerInstall: ((SSHMachineSession) -> Void)? // runs `remote.install` through the registry (set by the handlers); the catalog marks it not destructive, so no confirmation
     @ObservationIgnored var recorded: (String) async -> Bool = { _ in true } // home's put-session of a machine's record (`SessionRegistrar.recorded`, set by the handlers)
     @ObservationIgnored var actingWindow: () -> String? = { nil } // the acting window (`WindowManager.active`): a connect records it as `connectingWindow`
     /// A written Forget's acpmux peer removal (HQ #4877 break 8); tests replace its `remove`.
@@ -421,8 +421,7 @@ final class SSHService {
             session.installPhase = .manifest
             var plan = try await installer.plan(commit: commit, treeKey: BundledCmuxTUI.treeKey(binary: binary), platform: platform,
                                                 remoteBinary: host.remoteBinary)
-            var installed = false; if case .installed? = report?.binary { installed = true }
-            let check = try await host.installCheck(installed: installed, given: check, binary: binary, environment: environment)
+            let check = try await host.installCheck(report: report, given: check, binary: binary, environment: environment) // a cmux-tui whose build cannot be read: refused
             if let check, let refusal = plan.refusal(on: check.probe, need: check.need, own: commit) { throw refusal }
             if automatic == nil { await link.handle(.installStarted) } // after the refusal: a refused Install keeps the link's state
             if let automatic {

@@ -126,13 +126,14 @@ extension SSHHost {
         await updateCheck(remoteBinary: remoteBinary, binary: binary, environment: environment)
     }
 
-    /// The update check an Install needs: `given` when the caller has one; else, when the machine has a cmux-tui
-    /// (`installed`), this machine's, and ``RemoteInstallError/updateCheckFailed`` when it cannot be read. A
-    /// failed probe never installs over a build it could not read. nil only for a machine with no cmux-tui.
-    public func installCheck(installed: Bool, given: (probe: RemoteProbe, need: RemoteUpdateNeed)?, binary: URL,
+    /// The update check an Install needs: `given` when the caller has one; else, when the probe `report` found a
+    /// cmux-tui at the path, this machine's, and ``RemoteInstallError/updateCheckFailed`` when it cannot be read. A
+    /// failed probe never installs over a build it could not read. nil when no cmux-tui is there (missing,
+    /// unrunnable, or another program at the path, which an Install replaces as before): nothing to read.
+    public func installCheck(report: SSHProbeReport?, given: (probe: RemoteProbe, need: RemoteUpdateNeed)?, binary: URL,
                              environment: [String: String]) async throws -> (probe: RemoteProbe, need: RemoteUpdateNeed)? {
         if let given { return given }
-        guard installed else { return nil }
+        guard case .installed(let probe)? = report?.binary, probe.app == "cmux-tui" else { return nil }
         guard let check = await updateCheck(binary: binary, environment: environment) else { throw RemoteInstallError.updateCheckFailed }
         return check
     }

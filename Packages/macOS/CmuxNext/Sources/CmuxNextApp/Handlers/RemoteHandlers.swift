@@ -103,7 +103,7 @@ enum RemoteHandlers {
         CloudHandlers.bind("remote.disconnect", registry, reason: hasMachine) { invocation in
             registry.trackOrRefuse(ssh.disconnect(try machine(invocation, context)))
         }
-        // Destructive: the registry confirmed it (sheet, or `confirm: true`).
+        // Not destructive in the action catalog: it runs with no confirmation sheet (an unreadable build is refused).
         CloudHandlers.bind("remote.install", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
             let interactive = !registry.isCapturingRefusal
