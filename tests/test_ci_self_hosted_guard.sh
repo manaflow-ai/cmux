@@ -1175,6 +1175,11 @@ for f in sorted(root.rglob("*.y*ml")):
         print(f"FAIL: multi-line runner selection (write it on one line so this guard can read it): "
               f"{str(f).removeprefix(repo + '/')}:{line}: {name}"[:260])
 PY
+    # Only lines naming a hosted label reach the per-line loop: stripping the
+    # fork branch, the trusted list or the nightly image only removes text, so
+    # a line with no hosted label cannot gain one. The loop forks a few times
+    # per line; over every candidate line it took this guard past its 240 s on
+    # a contended CI runner (cmux#82088).
     while IFS= read -r line; do
       file="${line%%:*}"
       line_number="${line#*:}"
@@ -1196,7 +1201,7 @@ PY
       done
       [[ "$allowed" -eq 1 ]] && continue
       echo "FAIL: GitHub-hosted runner label: ${line#"$ROOT_DIR"/}" | cut -c1-260
-    done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*:[[:space:]]|[A-Za-z0-9_-]*_LABEL:[[:space:]]|FLEET_LINUX:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir")
+    done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*:[[:space:]]|[A-Za-z0-9_-]*_LABEL:[[:space:]]|FLEET_LINUX:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir" | grep -E "$hosted")
   }
   local fixture scan_out failed=0
   fixture="$(mktemp -d)"
