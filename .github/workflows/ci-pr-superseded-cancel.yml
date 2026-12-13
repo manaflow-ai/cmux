@@ -24,7 +24,7 @@ jobs:
   cancel:
     name: Cancel runs on older heads
     if: github.repository == 'manaflow-ai/cmux' && github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.pull_request.head.ref, 'rc/') && !startsWith(github.event.pull_request.head.ref, 'rc-dry/') && !contains(github.event.pull_request.labels.*.name, 'no-janitor') && vars.CI_CONTROLLER_SUPERSEDED_CANCEL != '1'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16') }} # frozen-label: holds a secret, the CI owner keeps it on our runners; a one-job owned VM, never the shared cmux-linux queue it drains
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4') }} # frozen-label: holds a secret, the CI owner keeps it on our runners; a one-job owned VM, never the shared cmux-linux queue it drains
     timeout-minutes: 3
     permissions:
       actions: write

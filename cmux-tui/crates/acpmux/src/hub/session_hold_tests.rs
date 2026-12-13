@@ -389,7 +389,7 @@ async fn a_warm_starts_no_stopped_chat() {
     let (hub, s) = chat().await;
     hub.kill(&s, false).await.unwrap();
     hub.hold_stopped(&s).await;
-    let warmed = hub.warm_sessions(&[s.id.clone()], 4, false, true).await;
+    let warmed = hub.warm_sessions(std::slice::from_ref(&s.id), 4, false, true).await;
     assert!(warmed.is_empty(), "{warmed:?}");
     assert_eq!(s.status(), SessionStatus::Closed, "a warm reopened a stopped chat");
 }

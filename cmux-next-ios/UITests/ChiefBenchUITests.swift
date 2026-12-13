@@ -427,8 +427,8 @@ final class ChiefBenchTopTapUITests: ChiefBenchCase {
             let before = try XCTUnwrap(state()?["oldest"] as? Int, "the oldest loaded message (state \(state() ?? [:]))")
             send("begin", ["name": name, "trace": true])
             tapStatusBar()
-            // The scroll, then the pages the top asks for (it asks until the reader is four
-            // screens from the top of what is loaded).
+            // The scroll, then the page the top asks for (it lands once the reader is within
+            // `ConversationHistoryPrefetch.landWithin` points of the top of what is loaded).
             send("wait", ["ms": 3000 + 5 * pageDelayMs], timeout: 40)
             send("end")
             shot(name)
@@ -458,6 +458,78 @@ final class ChiefBenchTopTapUITests: ChiefBenchCase {
     private func tapStatusBar() {
         let bar = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch
         if bar.waitForExistence(timeout: 2) { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+    }
+}
+
+/// The page above lands near the top of what is loaded, not screens before it. A reader going up
+/// saw the scroll indicator jump down while still three quarters of the way up (Aziz, on his
+/// phone, 2026-12-12: "the scroll indicator position changes early before I reach the top"): the
+/// page was asked for four screens ahead and landed there, and the content grew under the
+/// indicator. Now it is read four screens ahead and held, and lands within 800 pt of the top.
+final class ChiefOlderPageLandsNearTheTopUITests: ChiefBenchCase {
+    /// `ConversationHistoryPrefetch.landWithin`.
+    static let landWithin = 800.0
+
+    @MainActor
+    func testAPageLandsOnlyNearTheTopOfWhatIsLoaded() throws {
+        try walkUp(pageDelayMs: 0, name: "older-lands-near-top")
+    }
+
+    /// With the server 700 ms away the page is read while the reader is still screens from the
+    /// top, so it is there when they come near it.
+    @MainActor
+    func testASlowPageIsReadAheadAndLandsNearTheTop() throws {
+        try walkUp(pageDelayMs: 700, name: "older-read-ahead")
+    }
+
+    @MainActor
+    private func walkUp(pageDelayMs: Int, name: String) throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 6_000, pageDelayMs: pageDelayMs)
+        send("open")
+        send("wait", ["ms": 2500])
+        func number(_ key: String) throws -> Double {
+            try XCTUnwrap((state()?[key] as? NSNumber)?.doubleValue, "\(key) (state \(state() ?? [:]))")
+        }
+        let viewport = try number("viewport")
+        XCTAssertGreaterThan(viewport, 300, "the transcript is on screen")
+        // Half a screen at a time, as a reader dragging up: each step's place and what the
+        // rows showed before it and after it settled. A page of the bench's messages is about
+        // ten screens tall, so three pages are some sixty steps.
+        let step = 0.5
+        var landings: [(gapBefore: Double, oldest: Int)] = []
+        var farSteps = 0
+        send("begin", ["name": name, "trace": true])
+        for _ in 0..<120 where landings.count < 3 {
+            let gapBefore = try number("topGap"), oldestBefore = Int(try number("rowsOldest"))
+            send("scroll", ["screens": -step, "times": 1, "gapMs": 60])
+            // The page's rows are measured before they show, and a slow page was read ahead.
+            send("wait", ["ms": 250])
+            // Where the step ended, before any page moved the top.
+            let reached = max(0, gapBefore - step * viewport)
+            var oldestAfter = Int(try number("rowsOldest"))
+            // Near the top the page is due: its rows are measured off the main thread first,
+            // which a busy host stretches.
+            let due = Date().addingTimeInterval(2)
+            while reached < Self.landWithin, oldestAfter == oldestBefore, Date() < due {
+                send("wait", ["ms": 100])
+                oldestAfter = Int(try number("rowsOldest"))
+            }
+            if oldestAfter < oldestBefore {
+                landings.append((gapBefore, oldestAfter))
+                XCTAssertLessThan(reached, Self.landWithin + 1,
+                                  "a page landed with the reader \(Int(reached)) pt from the top of what was loaded (\(oldestBefore) → \(oldestAfter)); it lands within \(Int(Self.landWithin)) pt")
+            } else if reached >= Self.landWithin {
+                farSteps += 1
+            } else {
+                XCTFail("the reader came within \(Int(reached)) pt of the top of what was loaded and no page landed (oldest \(oldestBefore), state \(state() ?? [:]))")
+            }
+        }
+        send("end")
+        shot(name)
+        XCTAssertEqual(landings.count, 3, "three pages landed on the way up (state \(state() ?? [:]))")
+        XCTAssertGreaterThan(farSteps, 4, "the reader crossed screens of loaded history with no page landing")
+        judge(try finish(name), still: [])
     }
 }
 

@@ -821,10 +821,11 @@ fn legacy_cloud_open_port_alias_uses_open_browser() {
         ])),
     );
     for flag in ["--json", "--jsonl", "--quiet", "-q"] {
+        let expected_flag = if flag == "-q" { "--quiet" } else { flag };
         assert_eq!(
             cloud_open_alias(&args(&["cloud", flag, "open", "brave-otter:port/49374"])),
             Some(args(&[
-                flag,
+                expected_flag,
                 "cloud",
                 "open-browser",
                 "--target",
@@ -835,6 +836,34 @@ fn legacy_cloud_open_port_alias_uses_open_browser() {
             "{flag}",
         );
     }
+    assert_eq!(
+        cloud_open_alias(&args(
+            &["cloud", "open", "brave-otter:port/49374", "--jsonl", "--quiet",]
+        )),
+        Some(args(&[
+            "--jsonl",
+            "--quiet",
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&["cloud", "open", "brave-otter:port/49374", "--", "--quiet",])),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+            "--",
+            "--quiet",
+        ])),
+    );
 }
 
 #[test]
@@ -864,19 +893,23 @@ fn legacy_cloud_open_port_alias_keeps_vm_alias_and_current_syntax() {
         None
     );
     for flag in ["--json", "--jsonl", "--quiet", "-q"] {
+        let expected_flag = if flag == "-q" { "--quiet" } else { flag };
         let vm = args(&["vm", flag, "open", "brave-otter:port/49374"]);
         let cloud = cloud_alias(&vm).expect("vm open is a Cloud action");
         assert_eq!(
             cloud,
-            args(&[
-                flag,
-                "cloud",
-                "open",
-                "brave-otter:port/49374",
-            ]),
+            args(&[expected_flag, "cloud", "open", "brave-otter:port/49374",]),
             "{flag}",
         );
     }
+    assert_eq!(
+        cloud_alias(&args(&["vm", "open", "brave-otter:port/49374", "--jsonl",])),
+        Some(args(&["--jsonl", "cloud", "open", "brave-otter:port/49374",])),
+    );
+    assert_eq!(
+        cloud_alias(&args(&["vm", "open", "brave-otter:port/49374", "--", "--quiet",])),
+        Some(args(&["cloud", "open", "brave-otter:port/49374", "--", "--quiet",])),
+    );
 }
 
 #[test]
