@@ -3,7 +3,7 @@
 
 cmux-next-ios-sim.sh pair-e2e builds a tagged Mac app (reload.sh --tag iospair-<sha8>-<pid>), and used to build it
 in $work/mac-dd and delete it at the end of every run. The tag carried the run's PID, so a rerun of the same tree
-paid the whole Mac build again (#74771 run 21 at f2e6e6dd, the tree of run 20's f9726c71: about 46 min on cmux25,
+paid the whole Mac build again (#74771 run 21 at f2e6e6dd, the tree of run 20's f9726c71: about 46 min on a fleet mini,
 2026-12-06). Now the step keeps the last Mac DerivedData of its slot in DD_ROOT/mac-dd (DD_ROOT is the step's kept
 DerivedData root: CMUX_DERIVED_DATA_SLOT, an ios-live slot's test-dd, or the checkout's .build/ios-sim-dd), with
 DD_ROOT/mac-dd.key naming the tree (`git rev-parse HEAD^{tree}`), the Xcode and the tag it was built with. A run of

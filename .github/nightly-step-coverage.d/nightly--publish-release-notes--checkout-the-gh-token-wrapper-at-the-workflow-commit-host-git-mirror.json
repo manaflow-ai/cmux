@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-release-notes",
+  "step": "Checkout the gh token wrapper at the workflow commit (host git mirror)",
+  "plumbing": true
+}

@@ -9,7 +9,11 @@ use crate::config::{
 /// never becomes the default. Chief and UniiChat harnesses also require explicit selection:
 /// UniiChat is built in and needs its own sign-in, so on a Mac with no Claude Code or Codex it
 /// became every new chat's default and a first tab opened signed out of it (onboarding probe
-/// 2026-11-22). With none usable there is no default, and New Tab offers Add harness. Before this,
+/// 2026-11-22). The Cloud v2 bridge (`cloud-v2`, built in beside the app since 2026-12-04) is
+/// not a computer's own agent either: as the default, `cmux chat --on here` on a runner Mac
+/// with no Claude Code or Codex started a Cloud chat, and the chat-move read-back's first move
+/// to Cloud answered "this chat is already a Cloud chat" (run 48209129703). With none usable
+/// there is no default, and New Tab offers Add harness. Before this,
 /// the alphabetically first profile won, so any discovered agent sorting before "claude"
 /// silently made new chats start elsewhere
 /// (dogfood 2026-10-26: "It was codex? Not claude?").

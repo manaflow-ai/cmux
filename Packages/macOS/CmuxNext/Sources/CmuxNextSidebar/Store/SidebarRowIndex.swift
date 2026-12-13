@@ -125,7 +125,10 @@ extension SidebarListView {
         // provisional rows swap in place, as on any reload (`SidebarView.animatesReload`).
         // A changed height leaves the shown layout behind the model until that reload: no insert splices onto it. The
         // reload moves the rows below the changed ones (`spliceHeights`), laying out none (cmuxterm-hq#13493).
+        // A Pin or Unpin inside a group that moves no row comes as a patch: it flies as a reload's does (+PinFlight).
+        let flies = startPatchedPinFlight(patched)
         if SidebarPerfCounters.timed({ patchRowsNow(patched) }) { spliceBase = nil; showModelChange(animates: !model.sections.contains(where: \.hasProvisionalRows)) }
+        if flies { followPinFlight() }
     }
 
     /// Whether the model's last set only closed or moved one loose row of section `id` and the list has yet to show it
@@ -210,6 +213,7 @@ extension SidebarListView {
             }
             pendingHeights?.rows[row.key] = nil // back to the height it shows: nothing left to move for it
             displayed.setContent(content, for: row.key)
+            keepPatch(content, for: row.key) // a held drag's look keeps it (`SidebarListView+HeldDragChange`)
             reconfigure(row.key)
         }
         return heightChanged

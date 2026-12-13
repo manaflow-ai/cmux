@@ -103,6 +103,67 @@ extension PaneLayoutCommitTests {
         #expect(left.showsNowAsks == 1, "a surface that reported is asked again: \(left.showsNowAsks) asks")
     }
 
+    /// A split's new pane comes in with its picture (Aziz, 2026-12-07: "atomic with the pane resizing and introduction
+    /// of new panes"): while its surface has drawn no first picture, the split waits for it as it waits for a resized
+    /// pane's surface, and the first frame tick at which it is drawn shows the split, the new surface told in that
+    /// step. Red before: the split showed at the tick its resized pane reported, its new pane on its ground alone.
+    @Test(arguments: [1, 2])
+    func aSplitWaitsForItsNewPanesFirstPicture(ticksToItsPicture: Int) throws {
+        let harness = Harness(Self.pair, focused: Self.left, holds: false, surfaces: true)
+        defer { harness.window.closeAfterTest() }
+        Self.rest(harness)
+        let screen = try #require(harness.screen)
+        let style = harness.root.context.style
+        let old = Rest(harness.model.screens, in: screen, style: style)
+        let left = try #require(harness.provider.surface(Self.left))
+        left.reportsAtAsk = 1
+
+        harness.model.apply(screens: Self.pairSplit(.horizontal))
+        let new = Rest(harness.model.screens, in: screen, style: style)
+        harness.root.syncWithModel()
+        let added = try #require(harness.provider.surface(Self.added))
+        added.awaitsFirstPicture = true
+        #expect(added.asks.isEmpty, "the new pane's surface heard a size change: it had no size before: \(added.asks)")
+        for tick in 1...ticksToItsPicture {
+            #expect(harness.root.advanceFrame(PaneMotionBench.frameBudget), "tick \(tick): the split stopped asking for frames while its new pane had no picture")
+            #expect(old.isShown(by: Self.shown(screen)), "tick \(tick): the split showed before its new pane's first picture")
+            #expect(added.shows == 0, "tick \(tick): the new pane's surface was told the split shows while it waited")
+        }
+        added.awaitsFirstPicture = false
+        #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "frames run on after the split showed")
+        #expect(new.isShown(by: Self.shown(screen)), "the first tick with the new pane's picture drawn does not show the split")
+        #expect(added.shows == 1, "the new pane's surface was told the split shows \(added.shows) times, not once")
+        #expect(screen.lateSurfaceCommits == 0, "a new pane that had its picture in time counts as late")
+    }
+
+    /// That wait is inside the split's own bound: a new pane whose first picture does not come shows at the tick after
+    /// the bound, on its ground as before, and never later. A new pane that has its picture adds no tick to a split.
+    @Test func aNewPaneWithNoPictureShowsAtTheSplitsBoundAndOneWithItAddsNoTick() throws {
+        for waits in [true, false] {
+            let harness = Harness(Self.pair, focused: Self.left, holds: false, surfaces: true)
+            defer { harness.window.closeAfterTest() }
+            Self.rest(harness)
+            let screen = try #require(harness.screen)
+            let style = harness.root.context.style
+            let old = Rest(harness.model.screens, in: screen, style: style)
+            let left = try #require(harness.provider.surface(Self.left))
+            left.reportsAtAsk = 1
+
+            harness.model.apply(screens: Self.pairSplit(.horizontal))
+            let new = Rest(harness.model.screens, in: screen, style: style)
+            harness.root.syncWithModel()
+            let added = try #require(harness.provider.surface(Self.added))
+            added.awaitsFirstPicture = waits
+            for tick in 0..<(waits ? ScreenContentView.commitBound : 0) {
+                #expect(harness.root.advanceFrame(PaneMotionBench.frameBudget), "tick \(tick + 1): the split stopped asking for frames inside its bound")
+                #expect(old.isShown(by: Self.shown(screen)), "tick \(tick + 1): the split showed inside its bound with no picture in its new pane")
+            }
+            #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "waits \(waits): a frame tick is asked for after the split showed")
+            #expect(new.isShown(by: Self.shown(screen)), "waits \(waits): the split did not show at the tick it must")
+            #expect(added.shows == 1, "waits \(waits): the new pane's surface was told the split shows \(added.shows) times, not once")
+        }
+    }
+
     /// A producer that does not report: the change shows at its bound, counted in frame ticks (the bound, then the tick
     /// that shows it), never later. That pane shows its own ground, counted as late; every other pane is whole. No frame
     /// tick runs after it. The ground goes when the producer reports, with no frame tick.
@@ -141,6 +202,34 @@ extension PaneLayoutCommitTests {
         #expect(hosts[Self.left]?.showsLateGround == true, "the ground went before the surface reported")
         left.report()
         #expect(hosts[Self.left]?.showsLateGround == false, "the ground stays after the surface reported")
+    }
+
+    /// A painted producer keeps its last picture visible when its next-size report is late. The commit still lands at its
+    /// bound, but the pane does not flash its opaque ground before the producer reports.
+    @Test func aPaintedSurfaceKeepsItsPictureWhenItsCommitIsLate() throws {
+        let harness = Harness(Self.pair, focused: Self.left, holds: false, surfaces: true)
+        defer { harness.window.closeAfterTest() }
+        Self.rest(harness)
+        let screen = try #require(harness.screen)
+        let style = harness.root.context.style
+        let old = Rest(harness.model.screens, in: screen, style: style)
+        let left = try #require(harness.provider.surface(Self.left))
+        left.keepsLastPicture = true
+
+        harness.model.apply(screens: Self.pairSplit(.horizontal))
+        let new = Rest(harness.model.screens, in: screen, style: style)
+        harness.root.syncWithModel()
+        for tick in 1...ScreenContentView.commitBound {
+            #expect(harness.root.advanceFrame(PaneMotionBench.frameBudget), "tick \(tick): the late painted surface stopped the commit early")
+            #expect(old.isShown(by: Self.shown(screen)), "tick \(tick): the commit showed before its bound")
+        }
+        #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "the commit kept running after its bound")
+        #expect(new.isShown(by: Self.shown(screen)), "the commit did not show at its bound")
+        let host = try #require(harness.root.context.hosts[Self.left])
+        #expect(!host.showsLateGround, "a painted surface was covered by late ground")
+        #expect(screen.lateSurfaceCommits == 0, "a painted surface counted as a late ground transition")
+        left.report()
+        #expect(!host.showsLateGround, "the painted surface changed to ground after reporting")
     }
 
     /// A held key (10 layout changes in a row, one each frame tick: zooms and splits) with a producer that never
@@ -238,6 +327,42 @@ extension PaneLayoutCommitTests {
         left.report()
         #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "frames run on after the change showed")
         #expect(new.isShown(by: Self.shown(screen)), "the first frame tick after the report does not show the new layout")
+    }
+
+    /// A pane whose content names another producer before the one its change asked reported: the pane's shown tab
+    /// changed in the change's own turn, after the layout asked (a tab dragged out of its pane into a split of that
+    /// pane: the layout is applied first, then the pane shows its next tab), and the producer that was asked hides and
+    /// is never asked again. The change waits for no report its pane's content no longer names: it shows at the next
+    /// frame tick, and the pane shows its content, with 0 panes counted late. Red before: the change waited its whole
+    /// bound, then the pane showed its ground (1 late pane) over every tab shown in it, until a later change resized it.
+    @Test func aPaneOwesNothingForASurfaceItsContentNoLongerNames() throws {
+        let harness = Harness(Self.pair, focused: Self.left, holds: false, hosted: true)
+        defer { harness.window.closeAfterTest() }
+        Self.rest(harness)
+        let screen = try #require(harness.screen)
+        let content = try #require(harness.provider.contents[Self.left] as? Hosting)
+        let asked = content.inner
+
+        harness.model.apply(screens: Self.pairSplit(.horizontal))
+        let new = Rest(harness.model.screens, in: screen, style: harness.root.context.style)
+        harness.root.syncWithModel()
+        try #require(asked.asks.count == 1, "set-up: the change asked the surface its pane's content named \(asked.asks.count) times, not once")
+        // The pane shows another tab in the same turn: its content names that tab's surface, and the asked one hides.
+        let next = Surface(frame: content.bounds)
+        next.autoresizingMask = [.width, .height]
+        content.addSubview(next)
+        content.next = next
+        asked.isHidden = true
+
+        #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "the change waits for a surface its pane's content no longer names")
+        #expect(new.isShown(by: Self.shown(screen)), "the first frame tick does not show the new layout")
+        let host = try #require(harness.root.context.hosts[Self.left])
+        #expect(!host.showsLateGround, "the pane shows its ground for a surface its content no longer names")
+        #expect(screen.lateSurfaceCommits == 0, "\(screen.lateSurfaceCommits) panes count as late, not 0")
+        #expect(asked.awaitedAsks == 0, "the surface that left was asked at \(asked.awaitedAsks) frame ticks, not 0")
+        // Its report, should it still come, changes nothing: no ground comes or goes for it.
+        asked.report()
+        #expect(!host.showsLateGround && screen.lateSurfaceCommits == 0, "a void report changed what the pane shows")
     }
 
     /// The layout asks a pane's content for its producers and walks no view tree for them: a view inside the content

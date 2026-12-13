@@ -16,7 +16,7 @@ extension SidebarListViewComponents {
     /// The list's own view of `row`, taken out of the list for a lifted group's card, as it draws the row now; nil
     /// when the list has none to give: the row has no view, or its view is held by something that follows it (the
     /// stuck header, a rename in place, the group editor, a close or a fade that still runs). The view leaves
-    /// `rowViews`: the list draws no view of the row until it gets one again (`refillLiftRows`, a reload).
+    /// `rowViews`: the list draws no view of the row until it gets one again (`fillDragRows`, a reload).
     func lendRowView(_ row: SidebarRow) -> SidebarRowView? {
         guard let view = rowViews[row.key], view.superview === self, !view.isHidden, !(view is SidebarBlockRowView),
               row.key != stuckHeader?.key, inlineRename.session?.key != row.key,
@@ -53,21 +53,68 @@ extension SidebarListViewComponents {
         shownDrag?.hiddenKeys.contains(key) == true
     }
 
-    /// Gives the list a view of its own for the rows `drag`'s card took (`SidebarLiftBlockView.owed`): one after
-    /// each committed frame while the drag is held, so no pass makes more than one row view. The spares wait
-    /// meanwhile (`wantsSpareRow`) and go on when the last owed row has its view, or the drag has ended.
-    func refillLiftRows(_ drag: Drag) {
-        guard let block = drag.liftBlock, !block.owed.isEmpty, !block.refillScheduled else { return }
-        block.refillScheduled = true
+    /// Whether rows of held drag `drag` wait for a view its passes give them (`fillDragRows`): a row its look brought
+    /// in, a lifted row whose view the list gave away (`SidebarLiftBlockView.owed`), a row of the card past its cut
+    /// that a landing in this window can show.
+    func dragRowsWait(_ drag: Drag) -> Bool {
+        if drag.lookRowsWait { return true }
+        guard let block = drag.liftBlock else { return false }
+        return !block.owed.isEmpty || block.waits(above: SidebarListLift.landingDepth(self))
+    }
+
+    /// Gives a held drag's rows the views they wait for, after each committed frame while the drag is held: first the
+    /// rows its look brought into the window (`lookRowsWait`, `fillLookRows`), then the card's rows past its cut
+    /// (`showCardRows`), then the lifted rows whose own views the list gave away (`SidebarLiftBlockView.owed`), one a
+    /// frame, so no pass makes more row views than a frame has time for. None of the last two kinds can be seen
+    /// while the drag is held; the card's come first because its landing shows them in the turn the pointer lets
+    /// go, and the lifted rows' own are for the reload that follows the drop. The spares wait meanwhile
+    /// (`wantsSpareRow`) and go on when the last row has its view, or the drag has ended.
+    func fillDragRows(_ drag: Drag) {
+        guard !drag.fillScheduled, dragRowsWait(drag) else { return }
+        drag.fillScheduled = true
         afterFrameCommit { [weak self, weak drag] in
             guard let self else { return }
             defer { self.scheduleSpareRow() }
-            guard let drag, let block = drag.liftBlock else { return }
-            block.refillScheduled = false
+            guard let drag else { return }
+            drag.fillScheduled = false
             // The drag ended: its drop's reload draws the rows that still have no view.
             guard self.drag === drag else { return }
-            self.refillLiftRow(block)
-            self.refillLiftRows(drag)
+            if drag.lookRowsWait {
+                self.fillLookRows(drag)
+            } else if let block = drag.liftBlock {
+                if !self.showCardRows(block) { self.refillLiftRow(block) }
+            }
+            self.fillDragRows(drag)
+        }
+    }
+
+    /// The rows a frame gives a held group's card while parked row views wait for them: such a row takes its view,
+    /// it makes none.
+    static let cardRowsPerFrame = 4
+
+    /// One frame's rows of the card past its cut, ahead of its landing: one, and up to `cardRowsPerFrame` while
+    /// parked workspace row views wait (a row then takes one and makes none), so a card whose rows wait in the pool
+    /// has them a few frames after its lift and a drop soon after it makes no row view. False when no row of the
+    /// card waits.
+    private func showCardRows(_ block: SidebarLiftBlockView) -> Bool {
+        let depth = SidebarListLift.landingDepth(self)
+        guard block.showNext(above: depth) else { return false }
+        var shown = 1
+        while shown < Self.cardRowsPerFrame, rowPool.parkedWorkspaceRows > 0, block.showNext(above: depth) { shown += 1 }
+        return true
+    }
+
+    /// A landed drag's card leaves the list, and the row views a group's card got for its rows park, as a row view
+    /// that leaves the list does (`recycle`). They went with the card before: every drag of an open group then
+    /// made a window of row views again while it was held, a frame at a time, and a drop sooner than that made the
+    /// rest in its own turn. The next card takes them (`SidebarListLift.content`), as do the rows a lift brings in.
+    func removeCard(_ drag: Drag) {
+        drag.lift.removeFromSuperview()
+        for view in drag.liftBlock?.takeRowViews() ?? [] {
+            view.reuseGeneration &+= 1 // as a view that leaves the list: nothing it left may reach it
+            view.removeFromSuperview()
+            view.autoresizingMask = [] // the card's; the list places its rows itself
+            for evicted in rowPool.put(view) where evicted.superview === self { evicted.removeFromSuperview() }
         }
     }
 

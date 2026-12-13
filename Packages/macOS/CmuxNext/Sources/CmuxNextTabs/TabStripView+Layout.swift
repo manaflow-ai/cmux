@@ -37,7 +37,7 @@ extension TabStripView {
     /// goes when its own move ends (its pane's width changed while it closed).
     func relayout(animated: Bool, added: Set<TabID> = [], growsAdded: Bool = false, token: MotionTween? = nil, keepsSelectedInView: Bool = false,
                   keepsClosing: Bool = false) {
-        let grows = growsAdded
+        let grows = growsAdded, previousResult = result
         rowPasses.layouts &+= 1
         result = TabLayoutEngine.layout(
             items: layoutItems(),
@@ -58,10 +58,10 @@ extension TabStripView {
         // previous tab's current bounds): a new tab opens there and slides with it to its slot, so the
         // two move in lockstep on the same tween and never overlap (the proof's open overlap and the
         // cx-4t1tc hit test: a slot-based start sat under the still-shrinking previous tab).
-        var previousMaxX: CGFloat?
+        var previousMaxX: CGFloat?, previousPinned = false
         var starts: [TabID: TabPlace] = [:]
         for slot in result.slots where slot.id != Self.placeholderID {
-            defer { if grows { previousMaxX = starts[slot.id]?.maxX ?? shownMaxX(slot.id, at: move?.begin) ?? slot.maxX } }
+            defer { if grows { (previousMaxX, previousPinned) = (starts[slot.id]?.maxX ?? shownMaxX(slot.id, at: move?.begin) ?? slot.maxX, slot.isPinned) } }
             guard var place = placed[slot.id] else { continue }
             if added.contains(slot.id), move != nil {
                 if let pendingDrop, pendingDrop.id == slot.id {
@@ -75,7 +75,11 @@ extension TabStripView {
                     // A new first tab (index 0) opens at its slot from that width while the old first tab
                     // slides right; only a strip's very first tab is there at once (Chrome).
                     let alone = result.slots.count(where: { $0.id != Self.placeholderID }) == 1
-                    starts[slot.id] = previousMaxX.map { TabPlace(x: $0 - open, width: open) }
+                    // The first tab after the pinned ones opens past their gap, where its slot is (the close's
+                    // mirror, `closingGap`): from the pinned tab's own edge it slid over the divider to its
+                    // slot, that gap opening before it and closing after it while it grew.
+                    let gap = previousPinned && !slot.isPinned ? metrics.pinnedGroupGap : 0
+                    starts[slot.id] = previousMaxX.map { TabPlace(x: $0 + gap - open, width: open) }
                         ?? TabPlace(x: slot.x, width: alone ? slot.width : open)
                 }
             }
@@ -95,7 +99,7 @@ extension TabStripView {
         if keepsSelectedInView, drag == nil, let slot = model.selectedID.flatMap({ result.slot($0) }) {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
                                                 margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
-        }
+        } else { revealAddedBackgroundTabIfNeeded(added: added, previousResult: previousResult, mappingBefore: mappingBefore) }
         // No motion (not animated, a tab there at once, a window with no screen): a closing tab's room is
         // already given away, so it goes now too, one consistent frame.
         if move == nil, !keepsClosing { for id in dying { removeTab(id) } }
@@ -134,7 +138,7 @@ extension TabStripView {
         if let anchor = closingAnchors[id] {
             // The left neighbour's slot, or its own closing geometry (pinned first) when it is closing too.
             if let anchor, anchor.chipGroupID == nil, dying.contains(anchor) { pinClosingTab(anchor, pinned: &pinned) }
-            previousMaxX = anchor.flatMap { a in result.slot(a)?.maxX ?? placed[a]?.maxX }
+            previousMaxX = anchor.flatMap { a in result.slot(a).map { $0.maxX + closingGap(after: $0, of: id) } ?? placed[a]?.maxX }
         } else {
             previousMaxX = result.slots.last { $0.id != Self.placeholderID && $0.x < place.x - 0.5 }?.maxX
         }
@@ -160,18 +164,14 @@ extension TabStripView {
     /// clips that only that motion needed come off.
     func moveEnded(_ generation: Int) {
         movesInFlight.remove(generation)
-        if movesInFlight.isEmpty, !stillWaiters.isEmpty {
-            let waiting = stillWaiters
-            stillWaiters.removeAll()
-            waiting.forEach { $0() }
-        }
-        let now = CACurrentMediaTime()
-        // The move that ends last carries it; a little slack for the completion's own frame.
-        for id in dying where (goesAt[id] ?? .infinity) <= now + 0.02 { removeTab(id) }
-        // A tab's parts at rest again: placed, the parts they no longer need removed.
+        let now = CACurrentMediaTime(), allEnded = movesInFlight.isEmpty
+        // The move that ends last carries it (slack for completion's frame); when none remain in flight, retire any left.
+        for id in dying where allEnded || (goesAt[id] ?? .infinity) <= now + 0.02 { removeTab(id) }
         for cell in cells.values where (cell.innerPath?.end ?? .infinity) <= now + 0.02 { cell.layoutLayers() }
-        // Masks whose path ended come off (or stay, exact, for what still moves).
-        if occlusionEnds.values.contains(where: { $0 <= now + 0.02 }) { updateOcclusion(settle: 0.02) }
+        if !occlusionEnds.isEmpty, allEnded || occlusionEnds.values.contains(where: { $0 <= now + 0.02 }) { updateOcclusion(settle: 0.02) }
+        if allEnded, !stillWaiters.isEmpty {
+            let waiting = stillWaiters; stillWaiters.removeAll(); waiting.forEach { $0() }
+        }
         if movesInFlight.isEmpty { reportCornerLead() }
     }
 
@@ -233,8 +233,8 @@ extension TabStripView {
     /// the change did not move goes when this change ends.
     func noteClosing(_ id: TabID, moved: Bool, move: TabStripMove) {
         guard dying.contains(id) else { return }
-        // A reveal's spring only scrolls it (it may be cut short by a wheel): the close decides when it goes.
-        let end = CACurrentMediaTime() + (moved && !move.isScroll ? move.duration(closing: id.chipGroupID == nil) : 0)
+        // A reveal's spring only scrolls it; anchor to `move.begin` (the CA start time) so slow relayouts never drift `goesAt`.
+        let end = move.begin + (moved && !move.isScroll ? move.duration(closing: id.chipGroupID == nil) : 0)
         goesAt[id] = max(goesAt[id] ?? 0, end)
     }
 

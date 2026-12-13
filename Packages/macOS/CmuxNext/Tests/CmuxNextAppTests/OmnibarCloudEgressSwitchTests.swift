@@ -77,6 +77,22 @@ import Testing
         #expect(chosen == [.automatic, .local])
     }
 
+    /// cmux#76980: an SSH host is a computer like this Mac, in the switch and in its menu; a Cloud machine keeps the cloud.
+    @Test func anSSHHostDrawsAComputerNotTheCloud() throws {
+        let (chrome, window) = chrome(url: "https://example.com/")
+        defer { window.close() }
+        let bar = chrome.addressBar
+        bar.setEgressSwitch(BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "macbook-pro-171", machineIsCloud: false))
+        #expect(bar.egressButton.shownIcon == .machineRemote)
+        let menu = try #require(bar.egressButton.choicesMenu())
+        #expect(menu.items.map(\.title) == ["Automatic: localhost from macbook-pro-171", "Every Site from macbook-pro-171", "Every Site from This Mac"])
+        #expect(menu.items.map { $0.image != nil } == [false, true, true])
+        bar.setEgressSwitch(BrowserEgressSwitch(choice: .local, leavesFromCloud: false, machineName: "macbook-pro-171", machineIsCloud: false))
+        #expect(bar.egressButton.shownIcon == .machineLocal)
+        bar.setEgressSwitch(BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud"))
+        #expect(bar.egressButton.shownIcon == .cloud)
+    }
+
     @Test func theTabStateDrivesTheSwitchForEachPage() {
         let (chrome, window) = chrome(url: "http://localhost:3000/")
         defer { window.close() }

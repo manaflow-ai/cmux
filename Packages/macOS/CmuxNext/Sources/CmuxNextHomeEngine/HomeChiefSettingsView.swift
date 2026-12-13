@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeModel
+package import CmuxNextSettings
 import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
@@ -62,8 +63,6 @@ public final class HomeChiefSettingsView: NSView {
     let effort = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Default or Fast; its row shows only where the turns' harness runs Fast (``HomeChiefEngineTitles/offersFast``).
     let speed = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
-    /// The models picked per harness, the Model menu's Recent section; the app passes its defaults.
-    public var recents = HomeChiefModelRecents()
     /// Kept for backward-compatible wiring by `CmuxNextApp`; Vault is cut from the V3 popover.
     public let vault = HomeChiefVaultSection()
     /// Gmail and Google Calendar (cmux issue 34263); the app sets ``HomeChiefConnectionsSection/source``.
@@ -114,17 +113,20 @@ public final class HomeChiefSettingsView: NSView {
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
-    /// The harness whose backend check is running (`pickHarness`); nil when none is.
-    var checkingHarness: String?
-    /// Runs harness `id`'s backend check on this Mac's acpmux (`_acpmux/harness/doctor`, one real
-    /// hello turn); true when it passed. The app sets it; unset, every harness passes.
-    public var checkHarness: @MainActor (String) async -> Bool = { _ in true }
-    /// The ids of this Mac's acpmux harnesses (`_acpmux/harnesses`), which the Harness picker
-    /// offers after the official engines for a Chief whose brain runs on this Mac. The app sets
-    /// it; unset, the picker offers only the official engines.
-    public var listHarnesses: @MainActor () async -> [String] = { [] }
+    /// This Mac's `_acpmux/harnesses` answer, which the Harness picker lists as Settings > Chief's
+    /// Backend menu does (``HomeChiefBackendList``) for a Chief whose brain runs on this Mac. The app
+    /// sets it; nil (unset, or no answer) offers the official engines.
+    package var listHarnesses: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
     /// What ``listHarnesses`` last returned.
-    var listedHarnesses: [String] = []
+    var listedAnswer: CmuxNextSettings.JSONValue?
+    /// The harness ids ``listedAnswer`` offers, for the brain's own titles.
+    var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0).map(\.id) } ?? [] }
+    /// This Mac's model catalog (`_acpmux/models`): the Model and Effort rows until the brain lists its own.
+    package var listModels: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
+    /// What ``listModels`` last returned, as the daemon's JSON type the catalog readers take.
+    var catalog: CmuxNextDaemon.JSONValue?
+    /// Connect other models…, the Harness picker's last item: the app opens Settings > Models.
+    public var onConnectModels: () -> Void = {}
     /// Renames the Chief: the daemon's set-title op for a Chief of this Mac, the account's
     /// `chief.update` for a cloud Chief. Nil when the name was saved, else why it was not.
     public var onRename: @MainActor (String) async -> HomeChiefRenameFailure? = { _ in nil }
@@ -265,7 +267,6 @@ public final class HomeChiefSettingsView: NSView {
         self.source = source
         shownEngine = nil
         changeFailed = false
-        checkingHarness = nil
         // A named Chief's panel keeps its own files (cx-327wl), never the default's.
         let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
         if let files, files.muxHome != muxHome {
@@ -293,18 +294,6 @@ public final class HomeChiefSettingsView: NSView {
         hostSeparator.isHidden = hidden
         guard hostSwitch.isHidden != hidden else { return }
         hostSwitch.isHidden = hidden
-        onResize()
-    }
-
-    /// The Harness row only for a brain whose harness the owner picks (not a hosted cloud Chief's).
-    func showHarnessRow() {
-        let hidden = !source.choosesHarness
-        guard let row = harness.superview, row.isHidden != hidden else { return }
-        row.isHidden = hidden
-        if hidden {
-            harnessHint.isHidden = true
-            harnessHintContainer?.isHidden = true
-        }
         onResize()
     }
 

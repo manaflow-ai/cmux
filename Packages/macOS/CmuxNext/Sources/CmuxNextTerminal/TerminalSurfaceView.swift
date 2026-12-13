@@ -264,7 +264,12 @@ public final class TerminalSurfaceView: NSView {
         TerminalFontScale(self).installCallback()
         GhosttyRuntime.shared.registerColorScheme(of: self)
         let outputLane = TerminalOutputLane(surface: surface, label: "com.cmuxterm.next.terminal.output",
-                                            frameLayer: layer.map(ObjectIdentifier.init), prediction: bridge.takeUnretainedValue().prediction)
+                                            frameLayer: layer.map(ObjectIdentifier.init), prediction: bridge.takeUnretainedValue().prediction,
+                                            afterSurfaceChange: { [weak self] in
+                                                MainDelivery().later { [weak self] in
+                                                    self?.linkPointer.viewportMoved()
+                                                }
+                                            })
         lane = outputLane
         teardownSlot.set(teardown: TerminalSurfaceTeardown(surface: surface, bridge: bridge), lane: outputLane, viewID: ObjectIdentifier(self))
         registerForDraggedTypes([.fileURL, .URL, .string, .png, .tiff])
@@ -530,6 +535,7 @@ public final class TerminalSurfaceView: NSView {
             if !coalescedLive { gridReports.flush() }
             return true
         }
+        gridGoes(report)
         if forceReport || !coalescedLive {
             gridReports.now(report)
         } else {

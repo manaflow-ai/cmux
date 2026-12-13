@@ -11,9 +11,9 @@ import CmuxNextWakeups
 extension ShellWindow: AfterLayoutPassScheduling {}
 
 /// A page tab: transparent until its document paints, like an agent page
-/// (no-flicker audit). Content that is not a page has nothing to wait for.
+/// (no-flicker audit). Content that is not a page has nothing to wait for, and neither has a tab that came back and stands in for its page (`PageUnseenPlacement.standIn`).
 extension InternalPageView: PaneFirstPaintGated, PanePaintHoldPagePlacing {
-    public var awaitsFirstPaint: Bool { (content as? PageWebView).map { !$0.hasPainted } ?? false }
+    public var awaitsFirstPaint: Bool { (content as? PageWebView).map { !$0.hasPainted && !pagePlacement.standsIn } ?? false }
 
     public func whenFirstPainted(_ body: @escaping () -> Void) {
         guard let page = content as? PageWebView else { return body() }

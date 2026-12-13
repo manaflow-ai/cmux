@@ -1,6 +1,7 @@
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 
 /// Settings > Accounts > Billing & Settings > Cloud > Billing & Usage: the plan and this period's
 /// usage meters, the bundled `cmux --json billing usage` answer passed through (cmux-tui
@@ -106,7 +107,7 @@ public final class SettingsBillingUsage: PageProvider {
         let usageTask = Task<JSONValue?, Never> { @MainActor in
             await readUsage()
         }
-        let reply = try? await runCLI(cli, ["--json", "billing", "usage"])
+        let reply = try? await awaitConcurrently({ try await runCLI(cli, ["--json", "billing", "usage"]) })
         guard let reply, reply.0 == 0, let summary = SettingsIntegrationsHub.lastLine(reply.1),
               summary["plan_id"] != nil else {
             usageTask.cancel()
