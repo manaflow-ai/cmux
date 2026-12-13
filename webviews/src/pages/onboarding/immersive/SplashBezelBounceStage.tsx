@@ -315,7 +315,6 @@ export function SplashBezelBounceStage({
   send: (action: string, extra?: Record<string, unknown>) => void;
   strings?: Strings;
   dots: ReactNode;
-  onScrubTopChromeHiddenChange?: (hidden: boolean) => void;
   onSplashIdleChange?: (idle: boolean) => void;
 }) {
   const [viewport, setViewport] = useState(() => ({

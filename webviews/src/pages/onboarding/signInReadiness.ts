@@ -6,9 +6,9 @@
 // signed in) from the shared controller (shared/signIn/useAccountSignIn.ts) that Settings runs too,
 // here over `cmux.onboarding.accounts.run`. A host without `signInReadiness` gets nothing, and the
 // list is as it was.
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Strings } from "../shared/i18n";
-import type { AccountFamily, AccountRunParams, SignInView, SignInFamily } from "../shared/signIn/accountSignIn";
+import type { AccountFamily, AccountRunParams, SignInFamily, SignInView } from "../shared/signIn/accountSignIn";
 import type { ActiveSignIn } from "../shared/signIn/AccountSwitcher";
 import { agentFamily, type ProviderReadinessProps, type ReadinessRow } from "../shared/signIn/ProviderReadiness";
 import { useSignInStrings } from "../shared/signIn/strings";
@@ -25,15 +25,18 @@ function failureReason(strings: Strings, view: SignInView): string {
 }
 
 /** The agent row that installs or signs in to a provider (Claude Code: Claude, Codex: ChatGPT). */
-function agentFor(state: OnboardingState, family: SignInFamily) {
+type ReadinessState = Pick<OnboardingState, "agents" | "signInAccounts" | "signInReadiness">;
+
+function agentFor(state: ReadinessState, family: SignInFamily) {
   return state.agents?.rows.find((row) => agentFamily(row.id) === family);
 }
 
 /** The rows, or null when the host does not send the providers' readiness. */
 export function readinessRows(
-  state: OnboardingState | null,
+  state: ReadinessState | null,
   running: ActiveSignIn | null,
   strings: Strings,
+  preferAgentAuth = false,
 ): ReadinessRow[] | null {
   const providers = state?.signInReadiness?.providers;
   if (!state || !Array.isArray(providers)) return null;
@@ -49,7 +52,7 @@ export function readinessRows(
         case "waiting":
           return { family, state: "signingIn", view };
         case "signedIn":
-          return { family, state: "ready", account: view.account ?? shown };
+          return { family, state: "ready", account: view.account ?? shown, view };
         case "notInstalled":
           return { family, state: "notInstalled" };
         case "expired":
@@ -61,7 +64,7 @@ export function readinessRows(
     }
     const agent = agentFor(state, family);
     if (agent?.install?.state === "installing") return { family, state: "installing" };
-    if (provider.state === "ready") return { family, state: "ready", account: shown };
+    if (provider.state === "ready" || (preferAgentAuth && agent?.auth === "signedIn")) return { family, state: "ready", account: shown };
     // Installed is the agents list's (acpmux's discovery, the model picker's list): a listed agent is never
     // offered Install (Leo: "i saw "install" for claude and codex and it was a bit weird since they were
     // already installed").
@@ -73,15 +76,23 @@ export function readinessRows(
 /** The agents step's readiness and its gestures; undefined on a host without it. */
 export function useOnboardingReadiness(
   store: OnboardingStore,
-  state: OnboardingState | null,
+  state: ReadinessState | null,
+  { onInlineSignInChange, preferAgentAuth }: {
+    onInlineSignInChange?: (active: boolean) => void;
+    preferAgentAuth?: boolean;
+  } = {},
 ): ProviderReadinessProps | undefined {
   const strings = useSignInStrings();
+  const latestState = useRef(state);
+  latestState.current = state;
+  const onInlineChange = useRef(onInlineSignInChange);
+  onInlineChange.current = onInlineSignInChange;
   const transport = useMemo<AccountSignInTransport>(
     () => ({
       run: (params: AccountRunParams) => store.runAccountSignIn(params),
       // A host that answers a start without a sign-in: the agent's own Sign In (its terminal tab).
       fallback: (family) => {
-        const now = store.getSnapshot();
+        const now = latestState.current;
         const agent = now ? agentFor(now, family) : undefined;
         if (agent) store.call(OPS.signIn, { id: agent.id });
       },
@@ -89,7 +100,12 @@ export function useOnboardingReadiness(
     [store],
   );
   const signIn = useAccountSignIn(transport);
-  const rows = readinessRows(state, signIn.running, strings);
+  const inlineActive = signIn.running != null;
+  useEffect(() => {
+    onInlineChange.current?.(inlineActive);
+  }, [inlineActive]);
+  useEffect(() => () => onInlineChange.current?.(false), []);
+  const rows = readinessRows(state, signIn.running, strings, preferAgentAuth);
   if (!rows || !state) return undefined;
   const accountFor = (family: AccountFamily) => {
     const account = state.signInReadiness?.providers.find((provider) => provider.family === family)?.account;

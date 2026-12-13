@@ -5,8 +5,7 @@ import Foundation
 import Testing
 
 /// The immersive Agents stage answers the card's Agents ops under the card's rule (`OnboardingPageProvider`): an
-/// Install, a Sign In or a link runs only on the person's own click or key, one op per click, and a link is any web
-/// page in the list (the sign-in card's Manage too), never dropped without a word (review of manaflow-ai/cmux#77041).
+/// Install, a Sign In or a link spends one click or key. Setup and account links yield the overlay before opening.
 @MainActor
 @Suite struct ImmersiveAgentsGestureTests {
     private static let scripted = PageCallContext(page: "cmux.onboarding.immersive")
@@ -14,15 +13,15 @@ import Testing
         PageCallContext(page: "cmux.onboarding.immersive", userGesture: true, gestureEvent: event)
     }
 
-    private func agentsStage() -> (MockOnboardingServices, ImmersiveOnboardingPageProvider) {
+    private func agentsStage() -> (MockOnboardingServices, OnboardingHandoffRouter, ImmersiveOnboardingPageProvider) {
         let services = MockOnboardingServices()
         let state = ImmersiveOnboardingState(model: OnboardingModel(services: services, step: .agents), host: nil, showDevBar: false)
         state.stage = .agents
-        return (services, ImmersiveOnboardingPageProvider(state: state, surface: .overlay))
+        return (services, state.model.handoff, ImmersiveOnboardingPageProvider(state: state, surface: .overlay))
     }
 
     @Test func installSignInAndLinksRunOnlyOnTheirOwnClick() async throws {
-        let (services, provider) = agentsStage()
+        let (services, handoff, provider) = agentsStage()
         let guide = "https://docs.anthropic.com/en/docs/claude-code/setup"
         let manage = "https://chatgpt.com/settings/usage"
         let ops: [(String, JSONValue)] = [
@@ -42,8 +41,11 @@ import Testing
         }
         _ = try await provider.call("cmux.onboarding.agents.openPage", params: ["url": .string(manage)], context: Self.clicked(2))
         #expect(services.opened.map { $0.absoluteString } == [guide, manage])
-        await #expect(throws: PageError.self, "not a web page") {
-            _ = try await provider.call("cmux.onboarding.agents.openPage", params: ["url": "file:///etc/hosts"], context: Self.clicked(3))
+        #expect(handoff.log == [.externalLink, .externalLink])
+        await #expect(throws: PageError.self, "a link outside onboarding's setup and account pages") {
+            _ = try await provider.call("cmux.onboarding.agents.openPage", params: ["url": "https://example.com"], context: Self.clicked(3))
         }
+        #expect(handoff.log == [.externalLink, .externalLink])
+        #expect(services.opened.map(\.absoluteString) == [guide, manage])
     }
 }

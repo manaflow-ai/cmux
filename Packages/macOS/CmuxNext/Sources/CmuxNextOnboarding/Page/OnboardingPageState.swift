@@ -423,12 +423,20 @@ extension OnboardingPageState {
     }
 
     @MainActor // The card's and the immersive Agents stage's rows (`ops.ts` `AgentsState`).
-    static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
-        let installed = model.agents.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn, problem: agent.problem,
-                     icon: images.agent(agent, source: model.source), install: nil)
+    static func agents(
+        _ model: AgentsStepModel, _ images: OnboardingPageImages,
+        immersiveSignIn: ((OnboardingAgent) -> Bool)? = nil
+    ) -> Agents {
+        func include(_ agent: OnboardingAgent) -> Bool {
+            immersiveSignIn == nil || agent.id.lowercased() != "github-copilot"
         }
-        let installable = model.installable.map { agent in
+        let installed = model.agents.filter(include).map { agent in
+            let connected = immersiveSignIn?(agent) == true
+            return AgentRow(id: agent.id, name: agent.name, auth: connected ? "signedIn" : agent.auth.rawValue,
+                            offersSignIn: !connected && agent.offersSignIn, problem: agent.problem,
+                            icon: images.agent(agent, source: model.source), install: nil)
+        }
+        let installable = model.installable.filter(include).map { agent in
             AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false, problem: nil,
                      icon: images.agent(agent, source: model.source), install: install(model.installs[agent.id], page: agent.installPage))
         }

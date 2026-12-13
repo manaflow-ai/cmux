@@ -33,7 +33,6 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
-    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1200, height: 800 },
     memberName: "Ada",
@@ -133,7 +132,7 @@ async function expectSends(
 }
 
 describe("immersive onboarding buttons keep their look and behavior", () => {
-  test("no button takes ui/Button's look", async () => {
+  test("immersive chrome retains its bare buttons", async () => {
     for (const state of [
       payload(),
       payload({ stageIndex: 3 }),
@@ -143,7 +142,9 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     ]) {
       const { root, done } = await mount(state);
       expect(root.querySelectorAll("button").length).toBeGreaterThan(0);
-      for (const el of root.querySelectorAll("button")) expectRawLook(el);
+      for (const el of root.querySelectorAll("button")) {
+        if (!el.closest(".imm-agents")) expectRawLook(el);
+      }
       await done();
     }
   });
@@ -161,13 +162,13 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect([...root.querySelectorAll("button")].some((el) => el.textContent?.trim() === "Dev")).toBe(false);
     await done();
 
-    // No Back button on Live Tour or Permissions (cannot go back into the interactive demo)
+    // Live Tour has no Back button. Permissions can go back to Agents.
     const tour = await mount(payload({ surface: "tourTop", stageIndex: 1, beat: 2 }));
     expect(tour.root.querySelector(".imm-back-btn")).toBeNull();
     expect(tour.root.querySelector(".imm-dev-bar")).toBeNull();
     await tour.done();
     const perms = await mount(payload({ stageIndex: 3 }));
-    expect(perms.root.querySelector(".imm-back-btn")).toBeNull();
+    expect(perms.root.querySelector(".imm-back-btn") !== null).toBe(true);
     await perms.done();
   });
 
@@ -184,14 +185,15 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     const { root, sent, done } = await mount(payload({ stageIndex: 3 }));
     const dots = [...root.querySelectorAll<HTMLButtonElement>("button.imm-dot-btn")];
     expect(dots.map((dot) => dot.getAttribute("aria-label"))).toEqual([
-      "Step 1: Permissions",
-      "Step 2: Import",
-      "Step 3: Make Yours",
-      "Step 4: Card",
+      "Step 1: Agents",
+      "Step 2: Permissions",
+      "Step 3: Import",
+      "Step 4: Make Yours",
+      "Step 5: Card",
     ]);
-    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual(["step", null, null, null]);
-    expectKeyboardActivation(dots[1]!);
-    await expectSends(sent, dots[1]!, "goTo", { stageIndex: 4 });
+    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual([null, "step", null, null, null]);
+    expectKeyboardActivation(dots[2]!);
+    await expectSends(sent, dots[2]!, "goTo", { stageIndex: 4 });
     await done();
   });
 
@@ -249,7 +251,6 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await beat4Ready.done();
   });
 
-  // The agent rows (Install, Sign In) are the card's own Agents list (ImmersiveAgents.tsx); agents.test.tsx covers them.
   test("agents: Launch at Login and Next", async () => {
     const { root, sent, done } = await mount(payload());
     const launch = root.querySelector<HTMLButtonElement>("button.imm-switch")!;
