@@ -26,44 +26,44 @@ import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserL
 import { warmViteServer } from "./support/warmDevServer";
 import { COMPOSER_MD, COMPOSER_MD_FIELD } from "../src/agent-session/acpmux/composerSelectors";
 
-type Frame = {
-  t: number;
-  card: number;
-  field: number;
-  viewThumb: boolean;
-  viewScrollTop: number;
-  viewScrollHeight: number;
-  viewClientHeight: number;
-  fieldThumb: boolean;
-  viewMarked: boolean;
-  fieldMarked: boolean;
-};
-
-const REFRESH_MS = 1000 / 60;
-const BURN_MS = 10;
-const BURN_PERIOD_MS = 20;
-const PRESSES = 6;
-const PRESS_GAP_MS = 300;
-/// Runs per case: the budget reads their median.
-const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS) || 5);
-/// The growth's budget under load, the median over `RUNS`: the frames the page skips while the card
-/// moves over the six keys, and the longest gap between two painted frames of the motion. Measured
-/// on one host at load average 14 to 41 (96 cores), nine runs a side, all sides at once, one line:
-///   the growth that rendered the transcript in its own frame (525d307): Chromium median 12 and 13
-///   (p90 14 and 19), WebKit 11 and 13 (p90 14 and 15); worst gap 50.1 ms;
-///   rows riding the growth on `translate`, the room taken on the idle lane after the field lands
-///   (listDockMotion.ts `riseFirst`, `takeRoom`): Chromium 6 and 9 (p90 10 and 14), WebKit 8 and
-///   10 (p90 12); worst gap 33.4 ms.
-/// Again, nine runs a side, both sides at once, each pinned to its own 16 cores, every "one line" case
-/// (before: dba34d2b, the base the idle-room change starts from):
-///   Chromium 13 (p90 14) -> 5 (6); Chromium TranscriptView 12 (12) -> 5 (9);
-///   WebKit 16 (50) -> 10 (49); WebKit TranscriptView 8 (15) -> 8 (13).
-/// WebKit's p90 runs (43 to 50 dropped, a 150 to 300 ms gap) come on both sides and only while the other
-/// side's browsers run beside it: alone, the same rev read WebKit 5 (p90 11), worst gap 43 ms.
-const DROPPED_BUDGET = { chromium: 10, webkit: 10 } as const;
-const WORST_GAP_BUDGET_MS = { chromium: 45, webkit: 50 } as const;
-
 await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
+  type Frame = {
+    t: number;
+    card: number;
+    field: number;
+    viewThumb: boolean;
+    viewScrollTop: number;
+    viewScrollHeight: number;
+    viewClientHeight: number;
+    fieldThumb: boolean;
+    viewMarked: boolean;
+    fieldMarked: boolean;
+  };
+
+  const REFRESH_MS = 1000 / 60;
+  const BURN_MS = 10;
+  const BURN_PERIOD_MS = 20;
+  const PRESSES = 6;
+  const PRESS_GAP_MS = 300;
+  /// Runs per case: the budget reads their median.
+  const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS) || 5);
+  /// The growth's budget under load, the median over `RUNS`: the frames the page skips while the card
+  /// moves over the six keys, and the longest gap between two painted frames of the motion. Measured
+  /// on one host at load average 14 to 41 (96 cores), nine runs a side, all sides at once, one line:
+  ///   the growth that rendered the transcript in its own frame (525d307): Chromium median 12 and 13
+  ///   (p90 14 and 19), WebKit 11 and 13 (p90 14 and 15); worst gap 50.1 ms;
+  ///   rows riding the growth on `translate`, the room taken on the idle lane after the field lands
+  ///   (listDockMotion.ts `riseFirst`, `takeRoom`): Chromium 6 and 9 (p90 10 and 14), WebKit 8 and
+  ///   10 (p90 12); worst gap 33.4 ms.
+  /// Again, nine runs a side, both sides at once, each pinned to its own 16 cores, every "one line" case
+  /// (before: dba34d2b, the base the idle-room change starts from):
+  ///   Chromium 13 (p90 14) -> 5 (6); Chromium TranscriptView 12 (12) -> 5 (9);
+  ///   WebKit 16 (50) -> 10 (49); WebKit TranscriptView 8 (15) -> 8 (13).
+  /// WebKit's p90 runs (43 to 50 dropped, a 150 to 300 ms gap) come on both sides and only while the other
+  /// side's browsers run beside it: alone, the same rev read WebKit 5 (p90 11), worst gap 43 ms.
+  const DROPPED_BUDGET = { chromium: 10, webkit: 10 } as const;
+  const WORST_GAP_BUDGET_MS = { chromium: 45, webkit: 50 } as const;
+
   setDefaultTimeout(560_000);
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
