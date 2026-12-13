@@ -44,40 +44,35 @@ nonisolated final class HomeSummaryCache: Sendable {
     /// Every head of an inbox read as its Home row, in order. Heads equal to the ones read before
     /// (same Chief name) make no Rust call; conversations the read no longer lists are dropped.
     func rows(_ heads: [CmuxNextDaemon.ConversationSummary]) -> [CmuxHomeCore.ConversationSummary] {
-        let chief = chiefName()
-        let (known, revision) = state.withLock { ($0.rows, $0.revision) }
-        var next: [String: Entry] = [:]
-        next.reserveCapacity(heads.count)
-        var crossed = 0
-        let rows = heads.map { head -> CmuxHomeCore.ConversationSummary in
-            if let entry = known[head.id], entry.chiefName == chief, entry.head == head {
-                next[head.id] = entry
-                return entry.row
-            }
-            crossed += 1
-            let row = map(head)
-            next[head.id] = Entry(head: head, chiefName: chief, row: row)
-            return row
-        }
-        state.withLock {
-            if $0.revision == revision {
-                $0.rows = next
-            } else {
-                for (id, entry) in next {
-                    if $0.rows[id] == known[id] {
-                        $0.rows[id] = entry
-                    }
+        while true {
+            let chief = chiefName()
+            let (known, revision) = state.withLock { ($0.rows, $0.revision) }
+            var next: [String: Entry] = [:]
+            next.reserveCapacity(heads.count)
+            var crossed = 0
+            let rows = heads.map { head -> CmuxHomeCore.ConversationSummary in
+                if let entry = known[head.id], entry.chiefName == chief, entry.head == head {
+                    next[head.id] = entry
+                    return entry.row
                 }
-                for id in known.keys where !next.keys.contains(id) {
-                    if $0.rows[id] == known[id] {
-                        $0.rows.removeValue(forKey: id)
-                    }
+                if let entry = known[head.id], entry.chiefName == chief, entry.head.rev > head.rev {
+                    next[head.id] = entry
+                    return entry.row
                 }
+                crossed += 1
+                let row = map(head)
+                next[head.id] = Entry(head: head, chiefName: chief, row: row)
+                return row
             }
-            $0.bridgeCalls += crossed
-            $0.revision &+= 1
+            let committed = state.withLock { state -> Bool in
+                guard state.revision == revision else { return false }
+                state.rows = next
+                state.bridgeCalls += crossed
+                state.revision &+= 1
+                return true
+            }
+            if committed { return rows }
         }
-        return rows
     }
 
     /// One head (an owner event's) as its Home row; an unchanged head makes no Rust call.
