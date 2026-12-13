@@ -1,5 +1,9 @@
 import CmuxSurfaceLatency
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 /// Sends a file to the Mac over the link's `upload` service (PROTOCOL.md):
