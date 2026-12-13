@@ -491,6 +491,32 @@ fn a_wake_during_a_busy_turn_resumes_once_after_the_turn_completes() {
     }
 }
 
+/// A resume held for its thread's running turn when the server ends is the chat's unanswered
+/// request: the new server gets it once (with the cut turn's retry), and nothing stays held
+/// to fire again later.
+#[test]
+fn a_resume_held_for_a_busy_turn_goes_once_to_the_next_server() {
+    let mut rejoin = Rejoin::default();
+    running(&mut rejoin, &[]);
+    let mut resume = json!({"id": 50, "method": "thread/resume", "params": {"threadId": "t"}});
+    rejoin.from_client(&mut resume);
+    let refused = json!({"id": 50, "error": {"message": "thread t already has an active writer"}});
+    let (pass, _, _) = server(&mut rejoin, refused);
+    assert!(!pass);
+    assert!(rejoin.next_due().is_none(), "held for the turn, not on a clock");
+    let (to_server, _) = rejoin.server_ended(true);
+    let resumes: Vec<_> =
+        to_server.iter().filter(|m| m["method"] == "thread/resume").cloned().collect();
+    assert_eq!(resumes, vec![resume], "sent once to the new server");
+    // The old turn's end, should it still arrive, releases nothing more.
+    server(
+        &mut rejoin,
+        json!({"method": "turn/completed",
+                               "params": {"threadId": "t", "turn": {"id": "turn-1"}}}),
+    );
+    assert!(rejoin.next_due().is_none());
+}
+
 #[test]
 fn the_pool_needs_codex_0_154_or_later() {
     for (text, pools) in [
