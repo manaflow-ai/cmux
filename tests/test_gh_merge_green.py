@@ -3195,7 +3195,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         # status" on screen; the row's why (checks_running: merge lints running detached) was in land status alone.
         why = ("gh-quota: waiting up to 80s for the gh hub (pid 1733472) to judge this call; the judgment runs there, not here "
                "land-judge (step): _controller_fetch 1.1 s (at 1.5 s) checks still running: merge lints running detached "
-               "on datapacket-1 for 3 s under its own bound")
+               "on HOST for 3 s under its own bound")
         status = {"entries": [{"key": "a", "state": "merged", "refused": {"code": "old", "why": "an older row"}},
                               {"key": "b", "state": "waiting", "refused": {"code": "checks_running", "why": why}}]}
         result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
@@ -3205,7 +3205,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         line = self.summary(result)[0]
         self.assertIn("handed off to the land executor", line)
         self.assertIn("the land row's newest refusal: waiting: checks_running: checks still running: merge lints running "
-                      "detached on datapacket-1", line)
+                      "detached on HOST", line)
         self.assertNotIn("gh hub", line)
         self.assertNotIn("_controller_fetch", line)
 
