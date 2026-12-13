@@ -6,16 +6,17 @@ import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } 
 import { Button } from "../../ui/Button";
 import { keyedIconProps } from "../../ui/DialogButton";
 import { focusRoute } from "../../ui/focusRoute";
-import { CLOUD_PLAN_IDS, CLOUD_PLANS, CLOUD_RECOMMENDED_PLAN, primaryCloudPlan, type CloudPlanId } from "./cloudPlans";
-import type { StringKey, Translate } from "./i18n";
+import {
+  CLOUD_PLAN_IDS,
+  CLOUD_PLANS,
+  CLOUD_RECOMMENDED_PLAN,
+  cloudPlanCardCopy,
+  primaryCloudPlan,
+  type CloudPlanId,
+} from "./cloudPlans";
+import type { Translate } from "./i18n";
 import { Icon } from "./icons/Icon";
 import "./cloudPricing.css";
-
-function planTaglineKey(plan: CloudPlanId): StringKey {
-  if (plan === "next_plus") return "pricing.tagline.plus";
-  if (plan === "next_max" || plan === "max") return "pricing.tagline.max";
-  return "pricing.tagline.pro";
-}
 
 export interface CloudPricingCardsProps {
   t: Translate;
@@ -97,10 +98,7 @@ export function CloudPricingCards({
           const isFeatured = plan === active;
           const isPopular = plan === CLOUD_RECOMMENDED_PLAN;
           const isPending = pendingPlan === plan;
-          const machinesLine =
-            offer.maxActive === 1
-              ? t("pricing.spec.machines.one")
-              : t("pricing.spec.machines.many", { count: String(offer.maxActive) });
+          const { tagline, specs } = cloudPlanCardCopy(plan, t);
 
           return (
             <article
@@ -125,27 +123,15 @@ export function CloudPricingCards({
                 </bdi>
               </div>
 
-              <p className="acpmux-pricing-card__tagline">{t(planTaglineKey(plan))}</p>
+              <p className="acpmux-pricing-card__tagline">{tagline}</p>
 
               <ul className="acpmux-pricing-card__specs">
-                <li>
-                  <Icon name="status.check" size={12} />
-                  <span>{t("pricing.spec.compute", { cpu: String(offer.cpu), memory: String(offer.memory) })}</span>
-                </li>
-                <li>
-                  <Icon name="status.check" size={12} />
-                  <span>{t("pricing.spec.disk", { disk: String(offer.disk) })}</span>
-                </li>
-                <li>
-                  <Icon name="status.check" size={12} />
-                  <span>{machinesLine}</span>
-                </li>
-                {offer.machineMinutes !== undefined && (
-                  <li>
+                {specs.map((spec) => (
+                  <li key={spec}>
                     <Icon name="status.check" size={12} />
-                    <span>{t("pricing.spec.machineMinutes", { minutes: offer.machineMinutes.toLocaleString() })}</span>
+                    <span>{spec}</span>
                   </li>
-                )}
+                ))}
               </ul>
 
               <div className="acpmux-pricing-card__cta">

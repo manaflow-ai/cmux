@@ -98,6 +98,25 @@ export const CLOUD_PLANS: Record<
   max: { name: "Max", shortName: "Max", price: "$200", cpu: 32, memory: 64, disk: 256, maxActive: 5 },
 };
 
+/// The pricing dialog, upgrade sheet, and onboarding all describe the same offer.
+export function cloudPlanCardCopy(plan: CloudPlanId, t: Translate) {
+  const offer = CLOUD_PLANS[plan];
+  const count = offer.maxActive;
+  const tagline =
+    plan === "max" || plan === "next_max"
+      ? t("pricing.tagline.max", { count })
+      : t(plan === "next_plus" ? "pricing.tagline.plus" : "pricing.tagline.pro");
+  const specs = [
+    t("pricing.spec.compute", { cpu: offer.cpu, memory: offer.memory }),
+    t("pricing.spec.disk", { disk: offer.disk }),
+    count === 1 ? t("pricing.spec.machines.one") : t("pricing.spec.machines.many", { count }),
+  ];
+  if (offer.machineMinutes !== undefined) {
+    specs.push(t("pricing.spec.machineMinutes", { minutes: offer.machineMinutes.toLocaleString() }));
+  }
+  return { tagline, specs };
+}
+
 /// The largest machine a plan includes, in plain words ("4 vCPU and 16 GB memory"), in the person's language.
 export function cloudPlanMachineWords(plan: CloudPlanId, t: Translate = translate): string {
   const offer = CLOUD_PLANS[plan];

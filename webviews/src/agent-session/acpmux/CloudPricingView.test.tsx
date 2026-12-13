@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { CloudPricingView } from "./CloudPricingView";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
-import type { CloudPlanView } from "./cloudPlans";
+import type { CloudPlanId, CloudPlanView } from "./cloudPlans";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -68,7 +68,7 @@ const press = (target: Element, key: string) =>
     target.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   });
 
-async function mount() {
+async function mount(plans?: readonly CloudPlanId[]) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const opened: string[] = [];
   let dismissals = 0;
@@ -86,6 +86,7 @@ async function mount() {
   await act(async () =>
     root?.render(
       <CloudPricingView
+        plans={plans}
         planStore={store}
         runHereLabel="Run on This Mac"
         onRunHere={() => void localRuns++}
@@ -102,6 +103,7 @@ test("Pro is featured and focused first with three direct plan cards", async () 
   expect(card("next_pro").dataset.featured).toBe("true");
   expect(card("next_plus").dataset.featured).toBeUndefined();
   expect(card("next_max").dataset.featured).toBeUndefined();
+  expect(card("next_max").querySelector(".acpmux-pricing-card__tagline")?.textContent).toContain("up to 64 machines");
   expect(document.activeElement).toBe(planButton("next_pro"));
   expect(planButton("next_plus").textContent).toContain("Get Plus");
   expect(planButton("next_pro").textContent).toContain("Get Pro");
@@ -120,6 +122,13 @@ test("Pro is featured and focused first with three direct plan cards", async () 
     ["8 vCPU, 32 GB RAM", "128 GB disk per VM", "Up to 32 machines", "75,000 machine minutes"],
     ["32 vCPU, 64 GB RAM", "256 GB disk per VM", "Up to 64 machines", "300,000 machine minutes"],
   ]);
+});
+
+test("a Classic Max offer shows its own concurrency limit and no NEXT minutes", async () => {
+  await mount(["pro", "max"]);
+  expect(card("max").querySelector(".acpmux-pricing-card__tagline")?.textContent).toContain("up to 5 machines");
+  expect(card("max").textContent).toContain("Up to 5 machines");
+  expect(card("max").textContent).not.toContain("machine minutes");
 });
 
 test("arrow keys move focus and featured state across cards", async () => {
