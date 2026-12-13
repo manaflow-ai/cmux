@@ -127,6 +127,24 @@ import Testing
         #expect(creates.made[0].split == nil)
     }
 
+    /// An automated open on an older daemon marks the returned surface before the fallback move starts,
+    /// so its first page cannot load as a person-driven tab.
+    @Test(.timeLimit(.minutes(1))) func anAutomatedOlderDaemonOpenMarksItsSurfaceBeforeTheMove() async throws {
+        let (services, pane, creates) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
+        defer { pane.teardown() }
+        creates.reply = SurfaceID(rawValue: 7)
+        services.linkOpener.placement = { .splitRight }
+        let url = try #require(URL(string: "https://example.com/"))
+
+        try ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
+            #expect(services.linkOpener.openWeb(url, from: pane, background: true))
+        }
+        if creates.made.isEmpty { for await _ in creates.heard { break } }
+        try #require(creates.made.count == 1)
+        #expect(services.cache.agentDrivenSurfaces.contains(SurfaceID(rawValue: 7)),
+                "the fallback marked the surface only after the move began")
+    }
+
     /// A column is no daemon split: `.newColumn` keeps the move, and a split maker is not asked.
     @Test func aNewColumnStillMoves() throws {
         let (services, pane, _) = try Self.pane(capabilities: Self.served)

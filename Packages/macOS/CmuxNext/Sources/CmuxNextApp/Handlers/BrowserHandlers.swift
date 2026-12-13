@@ -160,8 +160,8 @@ enum BrowserHandlers {
         // action-wait-allow: an older daemon (no frontend-browser-tab-split-v1) has no provisional browser split; the tab is made, then moved.
         return .waiting(.daemonEcho) {
             do {
-                let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile, activate: false)
-                if agentDriven { context.services.cache.markAgentDriven(surface: surface) }
+                let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile, activate: false,
+                                                         onCreated: agentDriven ? { surface in context.services.cache.markAgentDriven(surface: surface) } : nil)
                 outbound.made(surface)
                 let target = try await daemon.store.daemonTarget(model.handle)
                 try await connection.split(target, direction: direction, movingTab: surface)
