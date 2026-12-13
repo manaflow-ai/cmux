@@ -4,13 +4,14 @@ import AppKit
 import CmuxNextDesignTokens
 import CmuxNextSettings
 @testable import CmuxNextTabs
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `appearance.gooeyTabs` (plans/cmux-next/gooey-tabs.md, "Levels"). Leo, 2026-11-23: "presumably a less intense
 /// version should have a better case to be the default. so you guys need to try that. like. subtle goo." Off stays
 /// the default and changes nothing; subtle and full resolve the corner to flush-goo and the tone to Subtle Tone as
 /// effective values, never writing the user's own corner and tone settings.
-@MainActor @Suite(.serialized) struct GooeyTabsSettingTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct GooeyTabsSettingTests {
     func snapshot(_ appearance: [String: JSONValue]) -> CmuxConfigSnapshot {
         CmuxConfigSnapshot.parse(.object(["appearance": .object(appearance)]), validDensities: SettingsApplier.validDensities,
                                  validMetrics: SettingsApplier.validMetrics)
@@ -23,7 +24,7 @@ import Testing
         let before = (design.densityTokens, design.chromeStyle, design.cornerFlush, design.titleAreaTone, design.gooeyTabs)
         defer { (design.densityTokens, design.chromeStyle, design.cornerFlush, design.titleAreaTone, design.gooeyTabs) = before }
         design.densityTokens = DensityPreset.cozy.tokens
-        design.chromeStyle = .flat
+        design.chromeStyle = .shell
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor])
         if !store.isActive { store.activate(file: nil) }
@@ -102,6 +103,7 @@ import Testing
     @Test func compactKeepsThePill() {
         withStockChrome {
             let design = DesignSettings.shared
+            design.chromeStyle = .flat
             design.gooeyTabs = .full
             design.densityTokens = .compact
             #expect(CornerFlush.current == .off)
@@ -116,7 +118,7 @@ import Testing
 }
 
 /// `GooTunables`: the goo knobs per level, defaulting to the contract's table and overridable live.
-@MainActor @Suite(.serialized) struct GooTunablesTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct GooTunablesTests {
     @Test func theDefaultsFollowTheContract() {
         #expect(GooTunables.tuning(for: .off) == GooTuning.off)
         #expect(GooTuning.off.stretch == 0 && GooTuning.off.wobbleAmplitude == 0)

@@ -481,22 +481,28 @@ def cmd_for_paths(argv: list[str]) -> int:
         for name, why in sorted(missing.items()):
             print(f"cmux-bench: for-paths: warning: {name}: {why}; its benches pass on budget_s alone (fail open)",
                   file=sys.stderr)
-    base_root = None
-    tmp = None
+    made: list[str] = []
+
+    def base_root() -> Path | None:
+        # Made on first use: a bench with no baseline for this machine class, or one over its nightly baseline,
+        # runs at the base on this runner too (relevance.run_benches); a run with every bench inside its baseline
+        # checks out nothing.
+        tmp, why = _base_worktree(a.base_ref, _base_dirs(plan))
+        if tmp is None:
+            print(f"cmux-bench: for-paths: warning: no worktree at {a.base_ref}: {why}; benches compare with their "
+                  f"nightly baseline alone, and benches with no baseline pass on budget_s alone (fail open)",
+                  file=sys.stderr)
+            return None
+        made.append(tmp)
+        print(f"cmux-bench: for-paths: benches with no baseline for this machine class, or over their nightly "
+              f"baseline, compare with {a.base_ref} on this runner", file=sys.stderr)
+        return Path(tmp)
+
     try:
-        if docs is not None and a.base_ref and any(
-                not docs.get(ar["name"]) for ar in plan["areas"] if ar.get("run")):
-            tmp, why = _base_worktree(a.base_ref, _base_dirs(plan))
-            if tmp is None:
-                print(f"cmux-bench: for-paths: warning: no worktree at {a.base_ref}: {why}; benches with no "
-                      f"baseline pass on budget_s alone (fail open)", file=sys.stderr)
-            else:
-                base_root = Path(tmp)
-                print(f"cmux-bench: for-paths: benches with no baseline for this machine class compare with "
-                      f"{a.base_ref} on this runner", file=sys.stderr)
-        results = relevance.run_benches(plan, a.timeout, repeats=a.repeats, baseline_docs=docs, base_root=base_root)
+        results = relevance.run_benches(plan, a.timeout, repeats=a.repeats, baseline_docs=docs,
+                                        base_root=base_root if docs is not None and a.base_ref else None)
     finally:
-        if tmp is not None:
+        for tmp in made:
             subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=relevance.ROOT, capture_output=True)
     return _report_runs(results, a.markdown, a.json)
 
@@ -566,6 +572,11 @@ def _report_runs(results: list[dict], markdown: bool, as_json: bool) -> int:
         elif r["status"] == relevance.OVER:
             print(f"cmux-bench: for-paths: {r['cmd']} took {r['seconds']} s, over its {r['budget_s']:g} s budget "
                   f"({', '.join(r['areas'])})", file=sys.stderr)
+        elif r.get("verdict") == "over-nightly-base-too":
+            print(f"::notice title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is more than 15% over "
+                  f"the {r['baseline_area']} nightly baseline {r['baseline_s']} s, but within 15% of its base on this "
+                  f"runner ({r['base_s']} s; base repeats {r['base_repeats_s']}): this runner is slow, not the "
+                  f"change, so this is a notice, not a red", file=sys.stderr)
         elif r.get("verdict") == "slower-than-base":
             print(f"::notice title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is more than 15% over "
                   f"its base on this runner ({r['baseline_s']} s; base repeats {r['base_repeats_s']}); no nightly "

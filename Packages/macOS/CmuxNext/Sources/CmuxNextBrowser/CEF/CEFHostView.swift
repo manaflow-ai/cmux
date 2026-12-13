@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 
@@ -29,7 +30,8 @@ final class CEFHostView: NSView {
             if frameAtUpdate != nil { occlusionPostPending = true } else { postGeometryChange() }
         }
     }
-    private var windowObserver: (any NSObjectProtocol)?
+    private var windowObserver: MainActorObservation?
+    var needsCatchUpGeometry = false
     private weak var cardClipArea: PaneContentAreaView?
     /// The shown page's own background (`CEFTab.pageBackdropColor`). While
     /// the window live-resizes, this view fills with it instead of the pane
@@ -51,6 +53,8 @@ final class CEFHostView: NSView {
     let fileDrag = CEFFileDragRelay()
     /// Layer hosting (fork API 26) of the page window over this view (`CEFLayerHosting`).
     let layerHosting = CEFLayerHosting()
+    /// In-tree hosting (fork API 39) of the page over this view: its own view in this view, no page window.
+    let inTree = CEFInTreeHosting()
     /// At most one geometry post a display frame while the page is detached for a drag (``postGeometryChange()``).
     private(set) lazy var postCoalescer = CEFGeometryPostCoalescer(view: self)
 
@@ -60,6 +64,7 @@ final class CEFHostView: NSView {
         updateBackground()
         fileDrag.view = self
         layerHosting.view = self
+        inTree.view = self
         // An owed post goes before the page window attaches again: the landing places it at the final geometry.
         layerHosting.willAttach = { [weak self] in self?.postCoalescer.flush() }
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -101,8 +106,8 @@ final class CEFHostView: NSView {
 
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
+        guard !CEFHiddenDiscipline.isHidden(self) else { needsCatchUpGeometry = true; return }
         liveResizeWillStart?()
-        // Only a resize a person drags (a mouse button down) detaches the page; a display change also starts one.
         layerHosting.windowLiveResize(active: true, byPerson: NSEvent.pressedMouseButtons != 0)
         updateBackground()
     }
@@ -110,23 +115,21 @@ final class CEFHostView: NSView {
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         layerHosting.windowLiveResize(active: false)
-        updateBackground()
+        if !CEFHiddenDiscipline.isHidden(self) { updateBackground() }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         let wasEmpty = bounds.isEmpty
-        // Before super, whose frame notice makes the fork's tracker resize the page window: a drag that moves this page
-        // for the first time detaches it now (``CEFTabContentView/pageWillMoveInMotion()``). The flight recorder (DEBUG and
-        // bench builds) keeps the page this sends its new size (``ResizeStepTimes/notePage(_:width:height:)``).
+        if CEFHiddenDiscipline.isHidden(self) { super.setFrameSize(newSize); needsCatchUpGeometry = true; return }
         if newSize != frame.size {
             (superview as? CEFTabContentView)?.pageWillMoveInMotion()
             if let browser = layerHosting.browser { ResizeStepTimes.notePage(browser, width: newSize.width, height: newSize.height) }
         }
         super.setFrameSize(newSize)
-        // After super: the fork's tracker resized the page window in the frame notice, so its compositor has the new
-        // size the window's resize fence asks for (fork API 32, ``CEFLayerHosting/pageViewResized()``).
-        if !wasEmpty, newSize.width > 0, newSize.height > 0 { layerHosting.pageViewResized() }
+        if !wasEmpty, newSize.width > 0, newSize.height > 0 { layerHosting.pageViewResized(); inTree.pageViewResized() }
     }
+
+    override func viewDidUnhide() { super.viewDidUnhide(); CEFHiddenDiscipline.flushHost(self) }
 
     override func setFrameOrigin(_ newOrigin: NSPoint) {
         if newOrigin != frame.origin { (superview as? CEFTabContentView)?.pageWillMoveInMotion() }
@@ -148,14 +151,6 @@ final class CEFHostView: NSView {
         }
         performWithTheme {
             layer?.backgroundColor = Palette.paneFill.cgColor
-        }
-    }
-
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         }
     }
 
@@ -296,7 +291,6 @@ final class CEFHostView: NSView {
         // here, once (the window's page update in the same frame then finds the fork's read current).
         enclosingFrameNoticeReaders?.add(self) { [weak self] in self?.pagesNeedUpdate(force: false) }
         postCoalescer.flush()
-        if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
         windowObserver = nil
         cardClipArea?.chromeClipReaders.remove(self)
         cardClipArea = nil
@@ -306,18 +300,17 @@ final class CEFHostView: NSView {
         // A resize-wait tunable edit made while out of a window applies (CEFResizeSyncDeadline).
         layerHosting.windowDidChange()
         guard let window else { return }
-        let area = superview.flatMap { parent in
-            sequence(first: parent, next: \.superview).first { $0 is PaneContentAreaView } as? PaneContentAreaView
-        }
-        if let area {
+        if let area = superview.flatMap({ sequence(first: $0, next: \.superview).first { $0 is PaneContentAreaView } as? PaneContentAreaView }) {
             cardClipArea = area
             area.chromeClipReaders.add(self) { [weak self] in self?.pagesNeedUpdate(force: false) }
         }
-        windowObserver = NotificationCenter.default.addObserver(forName: Notification.Name.browserChildWindowPagesNeedUpdate, object: window, queue: .main) { [weak self] note in
-            let force = note.userInfo?[browserPagesForceUpdateKey] as? Bool ?? false
-            let geometryOnly = note.userInfo?[browserPagesGeometryOnlyKey] as? Bool ?? false
-            MainActor.assumeIsolated { self?.pagesNeedUpdate(force: force, geometryOnly: geometryOnly) } // main-proof: observer on queue: .main
+        windowObserver = MainActorObservation(
+            Notification.Name.browserChildWindowPagesNeedUpdate, object: window,
+            read: { ($0.userInfo?[browserPagesForceUpdateKey] as? Bool ?? false, $0.userInfo?[browserPagesGeometryOnlyKey] as? Bool ?? false) }
+        ) { [weak self] force, geometryOnly in
+            self?.pagesNeedUpdate(force: force, geometryOnly: geometryOnly)
         }
+        CEFHiddenDiscipline.flushHost(self)
     }
 
     /// What the fork read on its last update of this page (`cmuxOcclusionRects`);
@@ -336,12 +329,21 @@ final class CEFHostView: NSView {
     func pagesNeedUpdate(force: Bool, geometryOnly: Bool = false) { // perf-hot: 0.05ms cef-geometry (every page, every motion frame)
         // A page parked away comes back when its view does (`CEFLayerHosting.isParkedAway`): its geometry no fork reads.
         if layerHosting.isParkedAway { layerHosting.placementChanged() }
-        // A page the fork last read hidden that is still hidden has nothing new, whatever moved: a hidden workspace's
-        // pages stay in the window (`WindowRootView.withdraw`) and hear every motion frame of the shown one. Without
-        // this each built its whole key per frame, so a 9-pane divider drag cost O(pages of every workspace)
-        // (instant-splits: s9-browser-w30 divider_drag 1520 ms against 820 ms at w1). Shown again, the key it last
-        // read (hidden) differs and it works out its geometry in full.
-        if !force, readPlacement?.hidden == true, readGeometry?.hidden == true, isHiddenOrHasHiddenAncestor {
+        // In tree the page is this view's own subview: the fork's update of it (`-updateDetached`) reads no occlusion or
+        // clip, and the fork already observes the frame notices of this view and its ancestors and the window's move,
+        // resize and screen notices itself. Since cef-157.0.0-cmux.59 it queues that update to one pass per run-loop
+        // turn, before the Core Animation commit, and moves the hidden Browser's headless widget only once the rect
+        // has rested 100 ms (at least every 500 ms; input, the end of a live resize, page focus and the active call
+        // bring it up to date first: the fork's CMUX.md G5). A post here only queued that update (a headless window
+        // frame and a Views layout of the hidden Browser view) once more per page per motion frame. A show
+        // (`CEFPaneHost.showBrowser`) and a spring's landing (`paneMotionSettled`) still post.
+        if inTree.isInTree, !force {
+            Self.trackerStats.inTreeGeometrySkips += 1
+            return
+        }
+        // Hidden or parked pages do O(1) work per motion frame once the fork already knows they are hidden.
+        if !force, CEFHiddenDiscipline.isHidden(self), readGeometry?.hidden == true, readPlacement?.hidden == true {
+            needsCatchUpGeometry = true
             Self.trackerStats.geometrySkips += 1
             return
         }
@@ -357,8 +359,9 @@ final class CEFHostView: NSView {
             return
         }
         postGeometryChange()
-        // The fork updates inside the post; a hidden or not yet created page reads nothing
-        // there, so what it was told is recorded here (a still hidden page has nothing new).
+        // The post hands the fork its update, which it applies in the turn's pass before the Core Animation commit
+        // (cef-157.0.0-cmux.59, CMUX.md G5); a hidden or not yet created page reads nothing then, so what it was
+        // told is recorded here (a still hidden page has nothing new).
         readGeometry = now
         readPlacement = key
     }
@@ -455,6 +458,8 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     var commitAheadSize: CGSize?
     /// The wait for the page's layout at ``commitAheadSize``; nil when none runs.
     var commitWait: CEFCommitPageWait?
+    var needsCatchUpLayout = false
+    var wasEmptyBeforeHiddenResize = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -480,6 +485,11 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     override func setFrameSize(_ newSize: NSSize) {
         let wasEmpty = bounds.isEmpty
         super.setFrameSize(newSize)
+        if CEFHiddenDiscipline.isHidden(self) {
+            if wasEmpty { wasEmptyBeforeHiddenResize = true }
+            needsCatchUpLayout = true
+            return
+        }
         // The pane's commit showed: the page has the size it took ahead (or lays out at this one).
         if commitAheadSize != nil { endCommitAhead() }
         tab?.deviceEmulationViewDidResize()
@@ -499,7 +509,8 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
         tab.pageThemeDidChange()
         // A tab parked hidden in its pane (PaneContentView+Parking) shows
         // when it is unhidden, not when it enters the window.
-        if window != nil, !isHiddenOrHasHiddenAncestor {
+        if window != nil, !CEFHiddenDiscipline.isHidden(self) {
+            CEFHiddenDiscipline.flushContainer(self)
             tab.contentDidAppear(in: self)
         } else {
             tab.contentDidDisappear()
@@ -519,15 +530,18 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// The pane shows this parked tab again: it takes the host view.
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        guard let tab, window != nil, !isHiddenOrHasHiddenAncestor else { return }
+        guard !CEFHiddenDiscipline.isHidden(self) else { return }
+        CEFHiddenDiscipline.flushContainer(self)
+        guard let tab, window != nil else { return }
         refreshSyncedDrag()
         tab.pageThemeDidChange()
-        tab.contentDidAppear(in: self)
+        if tab.host.visibleTab !== tab || tab.host.hostView.superview !== self { tab.contentDidAppear(in: self) }
         resumePageHold()
     }
 
     override func layout() {
         super.layout()
+        if CEFHiddenDiscipline.isHidden(self) { needsCatchUpLayout = true; return }
         if layoutAfterResizePending, bounds.size == layoutAfterResizeSize,
            layoutInvalidationGeneration == layoutAfterResizeGeneration {
             layoutAfterResizePending = false
@@ -539,6 +553,7 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         super.resizeSubviews(withOldSize: oldSize)
+        if CEFHiddenDiscipline.isHidden(self) { needsCatchUpLayout = true; return }
         layoutContent()
         layoutAfterResizePending = true
         layoutAfterResizeSize = bounds.size

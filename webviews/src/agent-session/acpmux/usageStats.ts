@@ -36,7 +36,7 @@ export type SessionUsageStats = {
   /** Model calls of the last 24 hours, subagents' included. */
   calls24h?: number;
   /** Of those calls' prompt tokens (input, cache reads and cache writes), the share the prompt
-   *  cache served, 0 to 1. Leo, 2026-11-03, on the hour-long prompt cache: "holy shit that's such a
+   *  cache served, 0 to 1. Leo, 2026-11-03, on the hour-long prompt cache: "wow that's such a
    *  big win that cmux-next/acpmux can get....": the share and the cost per call show the win. */
   cacheReadShare24h?: number;
   /** `costUsd24h` over the priced calls: what one call costs at list prices. */

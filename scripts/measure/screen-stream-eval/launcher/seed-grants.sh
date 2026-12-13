@@ -24,11 +24,11 @@ trap 'rm -rf "$work"' EXIT
 csreq_hex=""
 csreq_why=""
 req=$(codesign -d -r- "$app" 2>&1)
-designated=$(sed -n 's/^designated => //p' <<<"$req" | head -1)
+designated=$(sed -n 's/^designated => //p' < <(printf '%s\n' "$req") | head -1)
 if [[ -z "$designated" ]]; then
-  csreq_why="codesign gave no designated requirement ($(one_line <<<"$req"))"
-elif ! said=$(csreq -r- -b "$work/app.csreq" <<<"$designated" 2>&1) || [[ ! -s "$work/app.csreq" ]]; then
-  csreq_why="csreq: $(one_line <<<"$said")"
+  csreq_why="codesign gave no designated requirement ($(one_line < <(printf '%s\n' "$req")))"
+elif ! said=$(csreq -r- -b "$work/app.csreq" < <(printf '%s\n' "$designated") 2>&1) || [[ ! -s "$work/app.csreq" ]]; then
+  csreq_why="csreq: $(one_line < <(printf '%s\n' "$said"))"
 else
   csreq_hex=$(od -An -v -tx1 "$work/app.csreq" | tr -d ' \n')
 fi
@@ -38,12 +38,12 @@ for pair in screen_recording:kTCCServiceScreenCapture accessibility:kTCCServiceA
   key="${pair%%:*}" service="${pair#*:}"
   held=$(sudo -n sqlite3 "$tcc" "SELECT auth_value FROM access WHERE service='$service' AND client='$ident' AND client_type=0;" 2>&1)
   read_status=$?
-  if [[ "$read_status" == 0 ]] && grep -qx 2 <<<"$held"; then
+  if [[ "$read_status" == 0 ]] && grep -qx 2 < <(printf '%s\n' "$held"); then
     results+=("$key" held)
     continue
   fi
   if [[ "$read_status" != 0 ]]; then
-    results+=("$key" "refused: sudo -n sqlite3 TCC.db read exit $read_status: $(one_line <<<"$held")")
+    results+=("$key" "refused: sudo -n sqlite3 TCC.db read exit $read_status: $(one_line < <(printf '%s\n' "$held"))")
     ok=1
     continue
   fi
@@ -54,12 +54,12 @@ for pair in screen_recording:kTCCServiceScreenCapture accessibility:kTCCServiceA
   fi
   sql="INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('$service','$ident',0,2,4,1,X'$csreq_hex',NULL,0,'UNUSED',NULL,0,CAST(strftime('%s','now') AS INTEGER));"
   if ! said=$(sudo -n sqlite3 "$tcc" "$sql" 2>&1); then
-    results+=("$key" "refused: sudo -n sqlite3 TCC.db write: $(one_line <<<"$said")")
+    results+=("$key" "refused: sudo -n sqlite3 TCC.db write: $(one_line < <(printf '%s\n' "$said"))")
     ok=1
     continue
   fi
   back=$(sudo -n sqlite3 "$tcc" "SELECT auth_value FROM access WHERE service='$service' AND client='$ident' AND client_type=0;" 2>/dev/null)
-  if grep -qx 2 <<<"$back"; then
+  if grep -qx 2 < <(printf '%s\n' "$back"); then
     results+=("$key" seeded)
   else
     results+=("$key" "refused: the row it wrote does not read back")

@@ -1,4 +1,4 @@
-use super::api_error::{failure, text};
+use super::api_error::{failure, soft_errors, text};
 use serde_json::json;
 
 const REPEATED_529: &str = "API Error: Repeated 529 Overloaded errors · check status.claude.com";
@@ -42,7 +42,14 @@ fn a_success_result_after_an_error_line_fails_with_the_errors_text() {
     assert_eq!(failure(&ok, Some(REPEATED_529.into())).as_deref(), Some(REPEATED_529));
     let empty = json!({"type": "result", "subtype": "success", "is_error": false, "result": ""});
     assert_eq!(failure(&empty, Some("API Error: 529".into())).as_deref(), Some("API Error: 529"));
-    assert_eq!(failure(&ok, None), None, "no error line, no failure");
+    assert_eq!(failure(&ok, None).as_deref(), Some(REPEATED_529), "the result carries the error");
+    let clean =
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done"});
+    assert_eq!(
+        failure(&clean, None),
+        None,
+        "a clean result without an error line is not a failure"
+    );
 }
 
 /// The whole turn as Claude Code prints it: the prompt's echo, its own error line, then a result
@@ -92,4 +99,67 @@ async fn a_turn_ended_as_success_on_claude_codes_api_error_fails() {
     let (result, error) = answer(&msgs, 2).expect("the result ended the prompt");
     assert_eq!(error, None, "{msgs:?}");
     assert_eq!(result.unwrap()["stopReason"], "end_turn");
+}
+
+const UNCHECKED: &str = "Auto mode could not check some actions Claude tried, so they did not run: \
+Bash. To run them, try again or use another permission mode. [auto_mode_unchecked]";
+
+/// Claude Code 2.1.337's result for a turn that answered after auto mode refused a call it could
+/// not check: `is_error`, yet a `success` that stopped at `end_turn`, its `result` the reply.
+fn unchecked_result(reply: &str) -> serde_json::Value {
+    json!({"type": "result", "subtype": "success", "is_error": true, "stop_reason": "end_turn",
+        "terminal_reason": "completed", "num_turns": 8, "duration_api_ms": 9000,
+        "errors": [UNCHECKED], "result": reply})
+}
+
+#[test]
+fn only_a_finished_turns_soft_errors_are_soft() {
+    assert_eq!(soft_errors(&unchecked_result("done")), Some(vec![UNCHECKED.to_owned()]));
+    let mut other = unchecked_result("done");
+    other["errors"] = json!([UNCHECKED, "Usage limit reached"]);
+    assert_eq!(soft_errors(&other), None, "any other error still fails the turn");
+    let mut cut = unchecked_result("done");
+    cut["stop_reason"] = json!("tool_use");
+    assert_eq!(soft_errors(&cut), None, "a turn that did not end as an answer");
+    let mut no_errors = unchecked_result("API Error: 500");
+    no_errors.as_object_mut().unwrap().remove("errors");
+    assert_eq!(soft_errors(&no_errors), None, "is_error with no errors is a failure");
+    let mut clean = unchecked_result("done");
+    clean["is_error"] = json!(false);
+    assert_eq!(soft_errors(&clean), None, "nothing to carry on a clean result");
+}
+
+/// The turn ends with its reply, not an error whose message is the reply (2026-12-06: the pane
+/// drew "ran into a problem and stopped" over a finished answer). The errors ride in `_meta`.
+#[tokio::test]
+async fn a_turn_that_answered_after_auto_mode_refused_a_call_ends_as_its_reply() {
+    use super::{Outbound, Translator};
+    use crate::rpc::{Message, method};
+    let t = Translator::new("acp-1".into(), "default", "opus", "default");
+    let prompt = Message::request(
+        1,
+        method::SESSION_PROMPT,
+        json!({"sessionId": "acp-1", "prompt": [{"type": "text", "text": "go on"}]}),
+    );
+    let Outbound::Lines(first) = t.outbound(&prompt).await else { panic!() };
+    t.inbound(&json!({"type": "user", "isReplay": true, "uuid": first[0]["uuid"],
+        "message": first[0]["message"]}))
+        .await;
+    t.inbound(&json!({"type": "assistant", "message": {"id": "a1", "model": "claude-opus-5-5",
+        "role": "assistant", "content": [{"type": "text", "text": "va27 is still building."}]}}))
+        .await;
+    let msgs = t.inbound(&unchecked_result("va27 is still building.")).await;
+    let (result, error) = msgs
+        .iter()
+        .find_map(|m| match m {
+            Message::Response { id, result, error, .. } if *id == json!(1) => {
+                Some((result.clone(), error.as_ref().map(|e| e.message.clone())))
+            }
+            _ => None,
+        })
+        .expect("the result ended the prompt");
+    assert_eq!(error, None, "{msgs:?}");
+    let result = result.unwrap();
+    assert_eq!(result["stopReason"], "end_turn");
+    assert_eq!(result["_meta"]["claude"]["errors"], json!([UNCHECKED]));
 }

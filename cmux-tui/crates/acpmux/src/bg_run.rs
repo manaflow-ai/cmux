@@ -45,8 +45,11 @@
 //!
 //! So a task runs while anything it started still holds its output, a daemon that left its group
 //! (`setsid cmd &`) included: that output is still the task's, and the task shows as running
-//! until it ends or a stop ends the wait. This is on purpose, never a timer: a task has no
-//! deadline (a dev server runs for days).
+//! until it ends or a stop ends the wait. Ordinary jobs such as dev servers have no deadline.
+//! A bounded wait carries its own deadline in the runner spec.
+
+#[path = "bg_wait_command.rs"]
+pub(crate) mod wait_command;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -87,6 +90,9 @@ pub(crate) fn leader_state(pid: u32) -> Result<bool, ()> {
     }
 }
 
+/// The default upper bound on a background wait. Other tasks may run indefinitely.
+pub(crate) const MAX_TIMEOUT_SECONDS: u64 = 1800;
+
 /// What the daemon hands the runner.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +109,9 @@ pub struct Spec {
     /// Stable workflow tasks need their complete final result, rather than a bounded tail.
     #[serde(default)]
     pub retain_all: bool,
+    /// A wait's deadline, enforced by the supervisor even if the daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
     /// The chat folder's generation (`hub/bg_tasks.rs`): its records carry it, so a runner that
     /// outlived a purge never shows in a later folder of the same name.
     #[serde(default)]
@@ -396,7 +405,7 @@ pub fn exit_warning(view: &serde_json::Value) -> Option<String> {
     if view.get("resultLine") == Some(&serde_json::Value::Bool(true)) {
         return None;
     }
-    crate::bg_exit_masking::check(view.get("command")?.as_str()?)
+    crate::bg_exit_masking::check_end(view.get("command")?.as_str()?)
 }
 
 /// A task's view (`hub/bg_tasks.rs` `bg_view`) as one summary line and a status: `running`,

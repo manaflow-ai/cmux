@@ -2,6 +2,10 @@
 //! driver. Run alone: cargo test -p acpmux --release --test v2_connection -- --ignored --nocapture --test-threads=1
 #![cfg(target_os = "linux")]
 
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
+const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&["V2_GATE_OUT"]);
+
 use acpmux_book::gate_rounds::{self, all_p95, best_p95};
 use acpmux_book::index::{Summary, SummaryIndex};
 use acpmux_core::conn::{self, ConnectionState, HubSource, Offer};
@@ -496,4 +500,115 @@ async fn v2_pr04_list_resume_end() {
     let small = resume_marks(home::small()).await;
     let god = resume_marks(home::god()).await;
     report("v2.pr04.list_resume_end", small as f64, god as f64, "frames");
+}
+
+/// A daemon home of `shape` with the v2 actor service on (`acpmux.v2: ["start"]`).
+fn start_home(shape: &acpmux::god_fixture::Shape) -> tempfile::TempDir {
+    let scratch = tempfile::tempdir().expect("fixture scratch");
+    let config = json!({"acpmux.v2": ["start"]}).to_string();
+    std::fs::write(scratch.path().join("config.json"), config).expect("v2 config");
+    let (claude, work) = (scratch.path().join("claude"), scratch.path().join("work"));
+    let made = acpmux::god_fixture::write_home(scratch.path(), &claude, &work, shape)
+        .expect("store-backed fixture");
+    assert_eq!(made.others.len() + 1, shape.chats, "fixture chat count");
+    scratch
+}
+
+fn tree_bytes(path: &std::path::Path) -> u64 {
+    let meta = std::fs::symlink_metadata(path).expect("fixture metadata");
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    std::fs::read_dir(path).expect("fixture dir").map(|e| tree_bytes(&e.unwrap().path())).sum()
+}
+
+/// After the clock: a v2 chat connection works, and `_acpmux/status` has the startup phases.
+async fn after_ready(socket: &std::path::Path) -> serde_json::Value {
+    async fn line(client: &mut UnixStream, request: serde_json::Value) -> serde_json::Value {
+        client.write_all(format!("{request}\n").as_bytes()).await.expect("send request");
+        let mut bytes = Vec::new();
+        loop {
+            match client.read_u8().await.expect("read reply") {
+                b'\n' => break,
+                byte => bytes.push(byte),
+            }
+        }
+        serde_json::from_slice(&bytes).expect("reply JSON")
+    }
+    let mut status = UnixStream::connect(socket).await.expect("connect status");
+    let reply =
+        line(&mut status, json!({"jsonrpc":"2.0","id":1,"method":"_acpmux/status","params":{}}))
+            .await;
+    let phases = reply.pointer("/result/gauges/startup").cloned().expect("startup phases");
+    let mut client = UnixStream::connect(socket).await.expect("connect v2");
+    let params = json!({"protocol": 2, "surfaces": ["chat"]});
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"_acpmux/v2","params":params});
+    let reply = line(&mut client, request).await;
+    assert_eq!(reply.pointer("/result/upgrade"), Some(&json!(true)), "{reply}");
+    assert!(reply["result"]["surfaces"].as_array().is_some_and(|s| s.contains(&json!("chat"))));
+    hello(&mut client).await;
+    phases
+}
+
+/// Row 9a: spawn to the readiness line (the listener bound and requests served), one chat
+/// against 527 chats and a 4 GB store. The hello and the status read come after the clock.
+#[test]
+#[ignore = "release startup gate; run through scripts/cmux-next/run-v2-gates.sh"]
+fn v2_pr09_listen_start() {
+    const ROUNDS: usize = 5;
+    const SAMPLES: usize = 20;
+    let built = Instant::now();
+    let small = start_home(&acpmux::god_fixture::Shape { chats: 1, ..home::small() });
+    let god_shape = acpmux::god_fixture::Shape { chats: 527, god_bytes: 4 << 30, ..home::god() };
+    let god = start_home(&god_shape);
+    assert!(tree_bytes(&god.path().join("sessions")) >= 4 << 30, "god store size");
+    eprintln!("v2.pr09.listen_start fixtures built in {:?}", built.elapsed());
+    let runtime = tokio::runtime::Runtime::new().expect("gate runtime");
+    let (mut sides, mut forced) = ([vec![], vec![]], 0);
+    // The startup phases of each side's slowest start: where a tail went.
+    let mut phases = [(0, None), (0, None)];
+    for round in 0..ROUNDS {
+        for side in [round % 2, 1 - round % 2] {
+            let home = if side == 0 { &small } else { &god };
+            let mut samples = Vec::with_capacity(SAMPLES);
+            for _ in 0..SAMPLES {
+                let daemon = daemon_env::ReadyDaemon::start(home.path(), &[]);
+                samples.push(daemon.startup.as_nanos());
+                let read = runtime.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), after_ready(&daemon.socket)).await
+                });
+                let read = read.expect("after-ready reads timed out");
+                if daemon.startup.as_nanos() >= phases[side].0 {
+                    phases[side] = (daemon.startup.as_nanos(), Some(read));
+                }
+                forced += usize::from(daemon.stop());
+            }
+            sides[side].push(samples);
+        }
+    }
+    let [small_rounds, god_rounds] = sides;
+    gate_rounds::report("v2.pr09.listen_start", &[("small", &small_rounds), ("god", &god_rounds)]);
+    let (small_p95, god_p95) = (best_p95(&small_rounds), best_p95(&god_rounds));
+    let god_p95_all = all_p95(&god_rounds);
+    eprintln!("v2.pr09.listen_start slowest phases small={:?} god={:?}", phases[0], phases[1]);
+    let line = json!({
+        "name": "v2.pr09.listen_start",
+        "small_p95": small_p95,
+        "god_p95": god_p95,
+        "god_p95_all": god_p95_all,
+        "unit": "ns",
+    });
+    println!("{line}");
+    if let Some(path) = std::env::var_os("V2_GATE_OUT") {
+        let mut out = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        writeln!(out, "{line}").unwrap();
+    }
+    assert_eq!(forced, 0, "a daemon needed a kill to stop");
+    assert!(god_p95 * 10 <= small_p95 * 12, "god/small over 1.2x: {small_p95} ns, {god_p95} ns");
+    assert!(god_p95 <= 100_000_000, "god listener start over 100 ms: {god_p95} ns");
+    // All rounds are reported, not judged: on the shared fleet a stalled host slows every phase
+    // of a start, small side too (2.4 s with socket ready at 573 ms), as gate_rounds notes.
+    if god_p95_all > 100_000_000 {
+        eprintln!("v2.pr09.listen_start notice: all-round god p95 {god_p95_all} ns over 100 ms");
+    }
 }

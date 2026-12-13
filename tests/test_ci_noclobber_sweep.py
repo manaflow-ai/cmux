@@ -137,8 +137,6 @@ ALLOWED = {
         "the -L test of the run's own tag link: it reads the entry, never writes through it",
     ("scripts/ci/cmux-next-ios-sim.sh", 'if [[ -L "/tmp/cmux-$mac_tag" ]]; then rm -f "/tmp/cmux-$mac_tag"', 2):
         "removes the run's own tag link only when it is a link; nothing is written through it",
-    ("scripts/cmux-next/bench_launch.py", 'f"/tmp/{name}"]'):
-        "a candidate path of the tagged app's own socket (name is cmux-debug-<tag>.sock), connected to, not made",
     ("scripts/cmux-next/classic-to-next-live.py", 'return f"/tmp/cmux-{channel}.sock"'):
         "the app's control socket by channel (ControlSocketPath.swift), connected to, not made",
     ("scripts/cmux-next/classic-to-next-live.py", 'return f"/tmp/cmux-{channel}-{slug('):
@@ -573,11 +571,11 @@ class NoclobberSweep(unittest.TestCase):
     def test_the_corpus_is_shell(self):
         self.assertTrue(shutil.which("bash"), "bash is needed to read the corpus; a host without it fails, never skips")
         bad = [line for line, _ in shell_tree.corpus() if line not in shell_tree.NOT_SHELL
-               and subprocess.run(["bash", "-n", "-c", line], capture_output=True).returncode != 0]
+               and subprocess.run(["bash", "-n", "-c", line], capture_output=True, stdin=subprocess.DEVNULL).returncode != 0]
         # -O extglob: bash -n runs no shopt, and a FILES case turns extglob on (the upstream's extglob rows).
         bad += [path for path, text, _ in shell_tree.FILES if not path.endswith(".yml")
                 and subprocess.run(["bash", "-O", "extglob", "-n"], input=text, capture_output=True,
-                                   text=True).returncode != 0]
+                                   text=True, timeout=60).returncode != 0]
         self.assertEqual(bad, [])
 
     def test_a_whole_file_is_read_in_context(self):

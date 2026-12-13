@@ -18,12 +18,18 @@
 //!
 //! The top region is its own tier for workspaces and groups, as pinned
 //! workspaces are in classic cmux (`pinned`): a drag never pins or unpins. A
-//! workspace or group in a top section (Pinned, or the Top section above it,
-//! which Add to Top fills) lands only in that same section, so it reorders
-//! there and never crosses between Pinned and Top; every other one lands in
-//! no top section. A drag that holds both, or items of two top sections,
-//! refuses everywhere. Pin, Unpin and Add to Top are menu actions. Links,
-//! tabs and apps are not in the tier.
+//! pinned row is a workspace or group at the top level of a top section
+//! (Pinned, or the Top section above it, which Add to Top fills). It lands
+//! only at the top level of that same section, so it reorders there and never
+//! crosses between Pinned and Top. Every other workspace or group is an
+//! unpinned row, a member of a pinned group too (pinning-DESIGN rule 6: "a
+//! member of a pinned tree is not pinned itself"): it lands in the list and
+//! inside any group, pinned or not, and never at the top level of a top
+//! section. So a workspace of the list dropped into a pinned group is its
+//! member and not pinned, and a member dragged out of one is a plain
+//! workspace of the list. A drag that holds both kinds, or pinned rows of two
+//! top sections, refuses everywhere. Pin, Unpin and Add to Top are menu
+//! actions. Links, tabs and apps are not in the tier.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -52,17 +58,19 @@ struct Dragged {
     /// every group above it, and the top level (`None`). `None` when no group is
     /// dragged (a workspace or link lands beside any row it is allowed by).
     group_levels: Option<HashSet<Option<String>>>,
-    /// Some dragged workspace or group is in a top section.
+    /// Some dragged workspace or group is a pinned row (the top level of a top section).
     top: bool,
-    /// The top sections the dragged workspaces and groups sit in: such a drag lands only in its one section.
+    /// The top sections the dragged pinned rows sit in: such a drag lands only in its one section.
     top_sections: HashSet<String>,
-    /// Some dragged workspace or group is not (an unplaced live workspace counts).
+    /// Some dragged workspace or group is not (a member of a pinned group and an unplaced live workspace count).
     below: bool,
 }
 
-/// Whether `item` sits in a section of the top region.
+/// Whether `item` is a pinned row: at the top level of a section of the top region. A member of a group there is
+/// not (see the module doc).
 fn is_top(doc: &Doc, item: &Item) -> bool {
-    doc.section(&item.section).is_some_and(|section| matches!(section.region, Region::Top))
+    item.parent.is_none()
+        && doc.section(&item.section).is_some_and(|section| matches!(section.region, Region::Top))
 }
 
 fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
@@ -158,8 +166,9 @@ fn can_place<'a>(
     if matches!(target.kind, SectionKind::App { .. }) {
         return Err(Refusal::ProviderOwned);
     }
-    // The top tier: a workspace or group lands only in its own tier (see the module doc).
-    let into_top = matches!(target.region, Region::Top);
+    // The top tier: a workspace or group lands only in its own tier (see the module doc). The tier is the top
+    // level of a top section; inside a group there (a pinned group's members) is not.
+    let into_top = matches!(target.region, Region::Top) && parent.is_none();
     if (into_top && dragged.below) || (!into_top && dragged.top) {
         return Err(Refusal::Pinned);
     }

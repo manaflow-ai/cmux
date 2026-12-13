@@ -19,13 +19,22 @@ import Testing
         var pinned: Bool
         var range: ExpectedRange
         var deletedID: String
+        /// What `scroll_knob` holds for the conversation (v2 on): a nil height was never measured.
+        var scrollKnob: ExpectedScrollKnob?
 
         enum CodingKeys: String, CodingKey {
             case userVersion = "user_version"
             case sql
             case newerBuildSQL = "newer_build_sql"
-            case conversation, messages, title, meID, participants, pinned, range, deletedID
+            case conversation, messages, title, meID, participants, pinned, range, deletedID, scrollKnob
         }
+    }
+
+    struct ExpectedScrollKnob: Decodable {
+        var layout: String
+        var base: Int
+        var estimate: Double
+        var heights: [Float?]
     }
 
     struct ExpectedMessage: Decodable {
@@ -94,6 +103,15 @@ import Testing
                 oldestSeq: fixture.range.oldestSeq, newestSeq: fixture.range.newestSeq, complete: fixture.range.complete
             ), "\(label): range")
             #expect(try database.conversations() == [conversation], "\(label): conversations")
+            // What the transcript measured for its scroll indicator: there from v2 on, and an
+            // older file gains the empty table.
+            let knob = try database.scrollKnob(conversation)
+            if let want = fixture.scrollKnob {
+                #expect(knob == ConversationStoredScrollKnob(layout: want.layout, base: want.base, estimate: want.estimate,
+                                                             heights: want.heights.map { $0 ?? .nan }), "\(label): scroll_knob")
+            } else {
+                #expect(knob == nil, "\(label): no scroll_knob row in a file written before it")
+            }
 
             // A message deleted for me stays deleted when a sync brings it again.
             var again = try #require(messages.last)

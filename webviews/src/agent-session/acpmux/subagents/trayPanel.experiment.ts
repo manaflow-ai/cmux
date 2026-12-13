@@ -29,7 +29,7 @@ export const trayPanelLook = defineExperiment({
 });
 
 /// Where a tray line's spent work (tokens, tool uses, a workflow's agents) sits beside its one
-/// glyph, its title and its time (Leo 2026-10-31: "why is this still so ass in latest nightly"; the
+/// glyph, its title and its time (Leo 2026-10-31: "why is this still so bad in latest nightly"; the
 /// running row read its stats on a second line under a kind subtitle). Every arm draws one leading
 /// glyph, no agent-type subtitle and no Done or Running word; they differ in the stats' place and in
 /// whether the time keeps its column. Compare them in the gallery's `agent-pane.subagent-tray`

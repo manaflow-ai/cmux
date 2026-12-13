@@ -3,7 +3,7 @@
 // 05:47Z, on a running turn whose runs folded into "Ran 4 commands, used 2 tools, received 4
 // messages" and "Ran 10 commands and used a tool" around his steer: "why are you folding these after
 // my message while you're in teh middle of a turn? i thought we dont fold while you're still going.
-// but my steers affect these. they shouldn't be like this. it's fucking weird. the behaiour is odd."
+// but my steers affect these. they shouldn't be like this. it's weird. the behaiour is odd."
 //
 // - While the turn runs, every finished call keeps its own line: no run is a folded run (`foldRun`)
 //   and no message run folds them, before a steer, after it, and after more calls.

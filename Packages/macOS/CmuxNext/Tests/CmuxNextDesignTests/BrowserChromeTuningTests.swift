@@ -30,18 +30,20 @@ import Testing
         }
         func half(_ value: Double) -> Double { (value * 2).rounded() / 2 }
         #expect(derived(.rowHeight) == preset.tokens.tokens["browserRowHeight"])
-        // Default's own 5 (`defaultStripPadding`) times the factor from Default up (Spacious a half point more,
+        // Default's own 3.5 (`defaultStripPadding`) times the factor from Default up (Spacious a half point more,
         // `spaciousGapNudge`); below Default, Default's 3 times it.
         let nudge = preset == .spacious ? DensityPreset.spaciousGapNudge : 0
         let rowGap: Double = preset.scaleFactor >= 1 ? half(DensityPreset.defaultStripPadding * preset.scaleFactor) + nudge : half(3 * preset.scaleFactor)
         #expect(derived(.rowGap) == rowGap)
-        // Helium's x in its own points (Lawrence 2026-11-28: "size and icon size etc must perfectly match helium"): the
-        // 14 pt square and icon, 7.83 pt of ink, a 4 pt corner, 6 pt from the end below a 32 pt row and 8 pt from it.
-        let row = preset.tokens.tokens["browserRowHeight"] ?? 0
-        #expect(derived(.closeSize) == 14)
-        #expect(derived(.closeCorner) == 4)
-        #expect(abs((derived(.closeInk) ?? 0) - 14 * 13.42 / 24) < 0.0001)
-        #expect(derived(.closeTrailing) == (row >= 32 ? 8 : 6), "\(preset): row \(row)")
+        // Close button matches workspace row controls: square `2/3` of the row height, proportional corner,
+        // row-matched icon-pack glyph side, and even trailing padding inside the tab pill.
+        let row = CGFloat(preset.tokens.tokens["browserRowHeight"] ?? 0)
+        let expectedSide = Metrics.rowControlSize(rowHeight: row)
+        let expectedCorner = DensityTokens.$scoped.withValue(preset.tokens) { Metrics.buttonCornerRadius(proportionalTo: expectedSide) }
+        #expect(derived(.closeSize) == Double(expectedSide))
+        #expect(derived(.closeCorner) == Double(expectedCorner))
+        #expect(derived(.closeInk) == Double(Metrics.rowCloseGlyphSide(tokens: preset.tokens, rowHeight: row)))
+        #expect(derived(.closeTrailing) == Double(Metrics.rowCloseTrailingInset(rowHeight: row)), "\(preset): row \(row)")
         let o = preset.omnibarScaleFactor // Default's omnibar is Compact's
         #expect(derived(.chipLeading) == half(2 * o))
         let bar = preset == .cozy ? 34 : half(28 / 0.9 * o) // Default: Chrome's 34 pt bar

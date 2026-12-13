@@ -45,6 +45,7 @@ public struct PushSnapshots {
         case .image: count == 1 ? String(localized: "Photo") : String(localized: "\(count) Photos")
         case .audio: String(localized: "Audio Message")
         case .file: count == 1 ? String(localized: "Attachment") : String(localized: "\(count) Attachments")
+        case .video: count == 1 ? String(localized: "Video") : String(localized: "\(count) Videos")
         }
     }
 
@@ -52,7 +53,7 @@ public struct PushSnapshots {
     /// with the name and avatar the Mac set: the long look of a Chief push draws them.
     static func chief(_ session: ChiefSession) -> PushSnapshot? {
         guard let mac = session.macID, !mac.isEmpty else { return nil }
-        let messages = chiefMessages(session.store.messages, chiefID: session.identity.chiefID)
+        let messages = chiefMessages(session.store.newestLoaded, chiefID: session.identity.chiefID)
         guard !messages.isEmpty else { return nil }
         return PushSnapshot(mac: mac, session: PushSnapshot.chiefSession, title: session.title ?? session.identity.title,
                             avatar: session.avatar, messages: messages)

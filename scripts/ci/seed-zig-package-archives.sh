@@ -61,7 +61,7 @@ if [[ "${1:-}" == --one ]]; then
   part="$cache/p/.seed-$hash-$$"
   trap 'rm -f "$part" "$part.raw"' EXIT
   trap 'exit 143' TERM
-  IFS='|' read -r -a candidates <<<"$urls"
+  IFS='|' read -r -a candidates < <(printf '%s\n' "$urls")
   for url in "${candidates[@]}"; do
     rm -f "$part" "$part.raw"
     # --retry-max-time caps a server's Retry-After too (it can ask for an hour).
@@ -289,7 +289,7 @@ fi
 # One read of the mirror release's asset list before the parallel downloads, so they share it
 # (github_release_asset.py caches it per job) instead of each asking the API.
 if (( mirror_wanted > 0 )) && [[ "$mirror" == https://github.com/* ]] && command -v python3 >/dev/null 2>&1; then
-  python3 -I "$(cd "$(dirname "$0")" && pwd)/github_release_asset.py" "$(awk 'NR == 1 { print $2 }' <<<"$todo")" >/dev/null 2>&1 || true
+  python3 -I "$(cd "$(dirname "$0")" && pwd)/github_release_asset.py" "$(awk 'NR == 1 { print $2 }' < <(printf '%s\n' "$todo"))" >/dev/null 2>&1 || true
 fi
 (( mirror_wanted > 0 )) && run_round
 # A mirror round GitHub refused (403s or a spent rate limit: nightly run 45776501690, job 139764481921)
@@ -297,13 +297,13 @@ fi
 mirror_missing=0
 while read -r hash _url _sha; do
   [[ -n "$hash" && ! -e "$cache/p/$hash.tar.gz" ]] && mirror_missing=$((mirror_missing + 1))
-done <<<"$todo"
+done < <(printf '%s\n' "$todo")
 if (( mirror_missing > 0 )); then
   CMUX_ZIG_LOCK="$lock" bash "$(dirname "${BASH_SOURCE[0]}")/zig-packages-r2.sh" restore "$cache" || true
 fi
 while read -r hash _url _sha; do
   [[ -n "$hash" && -e "$cache/p/$hash.tar.gz" ]] && mirror_seeded=$((mirror_seeded + 1))
-done <<<"$todo"
+done < <(printf '%s\n' "$todo")
 echo "Seeded $mirror_seeded of $mirror_wanted Zig package archives from the mirror ($((mirror_total - mirror_wanted)) of $mirror_total tagged $lock_tag already here)."
 if (( mirror_seeded < mirror_wanted )); then
   echo "seed: $((mirror_wanted - mirror_seeded)) mirrored package(s) could not be downloaded from $mirror" >&2
@@ -315,7 +315,7 @@ fi
 
 todo="" total=0 present=0 wanted=0 seeded=0 deep_wanted=0 deep_seeded=0
 seen="$(printf '%s\n' "$pairs" | awk 'NF { print $1 }')"
-plan_round <<<"$pairs"
+plan_round < <(printf '%s\n' "$pairs")
 round=1 top_total=$total top_present=$present round_set="$seen"
 while :; do
   count="$(printf '%s' "$todo" | grep -c . || true)"
@@ -324,17 +324,17 @@ while :; do
   while read -r hash _urls; do
     [[ -n "$hash" && -e "$cache/p/$hash.tar.gz" ]] || continue
     (( round == 1 )) && seeded=$((seeded + 1)) || deep_seeded=$((deep_seeded + 1))
-  done <<<"$todo"
+  done < <(printf '%s\n' "$todo")
   (( round <= depth && SECONDS < deadline )) || break
   # What the packages of this round name (those here: seeded now or already), once each.
-  named="$(while read -r hash; do [[ -z "$hash" ]] || package_manifest "$hash" | zon_pairs; done <<<"$round_set" | sort -u)"
+  named="$(while read -r hash; do [[ -z "$hash" ]] || package_manifest "$hash" | zon_pairs; done < <(printf '%s\n' "$round_set") | sort -u)"
   new="$(printf '%s\n' "$named" | SEEN="$seen" awk 'BEGIN { n = split(ENVIRON["SEEN"], s, "\n"); for (i = 1; i <= n; i++) known[s[i]] = 1 }
     NF && !($1 in known) && !($1 in done) { done[$1] = 1; print }')"
   [[ -n "$new" ]] || break
   round_set="$(printf '%s\n' "$new" | awk 'NF { print $1 }')"
   seen="$seen"$'\n'"$round_set"
   total=0 present=0
-  plan_round <<<"$new"
+  plan_round < <(printf '%s\n' "$new")
   round=$((round + 1))
 done
 echo "Seeded $seeded of $wanted Zig package archives with curl ($top_present of $top_total already here)."

@@ -27,8 +27,8 @@ enum AppActions {
         FilesPaneHandlers.bind(into: registry, context: context); laps.lap("FilesPaneHandlers.bind")
         TabSearchHandlers.bind(into: registry, context: context); laps.lap("TabSearchHandlers.bind")
         PaletteScopeHandlers.bind(into: registry, context: context); laps.lap("PaletteScopeHandlers.bind")
-        AppStoreHandlers.bind(into: registry, context: context); laps.lap("AppStoreHandlers.bind")
-        CustomSidebarToggle(apps: { [weak services] in services?.apps.client }, environment: ProcessInfo.processInfo.environment, window: { [weak services] in services?.windows.active?.window }).bind(into: registry); laps.lap("CustomSidebarToggle")
+        AppStoreHandlers.bind(into: registry, context: context); laps.lap("AppStoreHandlers.bind"); registry.addReleaseGates(cloudOpen: { DesignSettings.shared.releaseGate("cloudRelease") }, pricingOpen: { DesignSettings.shared.releaseGate("pricingRelease") }) // Cloud and pricing actions leave every surface while their server release gates are closed
+        CustomSidebarToggle(apps: { [weak services] in services?.apps.client }).bind(into: registry); laps.lap("CustomSidebarToggle")
         TasksHandlers.bind(into: registry, context: context); laps.lap("TasksHandlers.bind")
         TaskManagerHandlers.bind(into: registry, context: context); laps.lap("TaskManagerHandlers.bind")
         KeybindingHandlers.bind(into: registry, context: context); laps.lap("KeybindingHandlers.bind")
@@ -120,7 +120,7 @@ enum AppActions {
         // Last: a catalog row with a daemon request and no handler above sends it (cmux-action-catalog `Action::request`); deferring, a fallback the deferred binder replaces.
         registry.bindingFallbacks(deferring) { CatalogRequestHandlers(host: services).bind(into: registry); laps.lap("CatalogRequestHandlers"); HandlerPlaceholders.bind(into: registry); laps.lap("HandlerPlaceholders.bind") }
         IconMenuVisibility.install(registry, context: context); laps.lap("IconMenuVisibility.install")
-        SpacesMenuVisibility { [weak services] in services.map { SidebarSpaceBar.profiles($0.machines.local, window: $0.windows.active?.state.id ?? "", windows: $0.windows).count } ?? 0 }.install(in: registry); laps.lap("SpacesMenuVisibility")
+        SpacesMenuVisibility(switcherShown: { [weak services] in services?.windows.spacesShown ?? true }) { [weak services] in services.map { SidebarSpaceBar.profiles($0.machines.local, window: $0.windows.active?.state.id ?? "", windows: $0.windows).count } ?? 0 }.install(in: registry); laps.lap("SpacesMenuVisibility")
         TabSelectionTitles(context: context).install(in: registry); laps.lap("TabSelectionTitles")
         TopPages.installActionRules(services); laps.lap("TopPages.installActionRules")
         ActionTargetReasons.refuseHeadlessNameEditors(in: registry) { RefusalStrings.nameArgumentRequired }; laps.lap("ActionTargetReasons.refuseHeadlessNameEditors")
@@ -134,7 +134,7 @@ enum AppActions {
     }
 
     /// After the first frame at launch (startup-under-100ms): binders no setting, restored tab (no page provider) or first-frame view reads, and no rule amends.
-    static func bindDeferred(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps()) { let registry = services.registry, context = AppActionContext(services: services)
+    static func bindDeferred(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps()) { let registry = services.registry, context = AppActionContext(services: services); let before = Set(registry.actions.map(\.id))
         HistoryHandlers.bind(into: registry, context: context); laps.lap("post_frame.HistoryHandlers"); StashHandlers.bind(into: registry, context: context); laps.lap("post_frame.StashHandlers")
         BookmarkHandlers.bind(into: registry, context: context); laps.lap("post_frame.BookmarkHandlers"); BookmarkIconHandlers.bind(into: registry, context: context); laps.lap("post_frame.BookmarkIconHandlers")
         ServerHandlers.bind(into: registry, context: context); laps.lap("post_frame.ServerHandlers"); VaultHandlers.bind(into: registry, context: context); laps.lap("post_frame.VaultHandlers")
@@ -144,7 +144,7 @@ enum AppActions {
         PictureInPictureHandlers.bind(into: registry, context: context); laps.lap("post_frame.PictureInPictureHandlers"); StatsPageTab.bind(into: registry, context: context); laps.lap("post_frame.StatsPageTab")
         AccountsHandlers.bind(into: registry, context: context); laps.lap("post_frame.AccountsHandlers"); ProfileMenuHandlers.bind(into: registry, context: context); laps.lap("post_frame.ProfileMenuHandlers")
         TerminalHandlers.bind(into: registry, context: context); laps.lap("post_frame.TerminalHandlers") // read only by keys, menus and palette rows opened after the frame; the gate runs this before any input
-    }
+        registry.applyTopPageRules(to: registry.actions.map(\.id).filter { !before.contains($0) }); TabSelectionTitles(context: context).install(in: registry) } // the rules `bind` set before these binds (DeferredBindersTests)
 
     static func scope(_ services: AppServices, _ invocation: ActionInvocation = ActionInvocation()) -> ActionScope {
         ActionScope(services: services, invocation: invocation)
