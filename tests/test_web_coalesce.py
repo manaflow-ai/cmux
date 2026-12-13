@@ -694,10 +694,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.lint["concurrency"]["group"], "cmux-next-web-lint-${{ github.sha }}")
         self.assertNotIn("web-lint", self.web["jobs"])
         # #53869 (Leo, 11-24): push runs coalesce to one per 30-minute window, so web-lint waits on `coalesce` and on
-        # nothing else but the ci-infra-overlay call its "Lay ci-stable scripts/ci" step downloads from (#78543,
-        # RFD 0284 step 2).
-        self.assertEqual(self.lint["jobs"]["web-lint"].get("needs"), ["ci-infra-overlay", "coalesce"])
-        self.assertEqual(self.lint["jobs"]["ci-infra-overlay"].get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+        # nothing else but, while the workflow has one, the ci-infra-overlay call its "Lay ci-stable scripts/ci" step
+        # downloads from (#78543, RFD 0284 step 2); once the step lays ci-stable itself (.github/actions/ci-infra-lay,
+        # #81601's batches) there is no overlay job to wait on.
+        needs = self.lint["jobs"]["web-lint"].get("needs")
+        needs = [needs] if isinstance(needs, str) else needs
+        if "ci-infra-overlay" in self.lint["jobs"]:
+            self.assertEqual(needs, ["ci-infra-overlay", "coalesce"])
+            self.assertEqual(self.lint["jobs"]["ci-infra-overlay"].get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+        else:
+            self.assertEqual(needs, ["coalesce"])
 
     def test_every_push_typechecks_the_whole_webviews_tree(self):
         # cmux#49052 (2026-11-22): a rename elsewhere broke webviews' types, and the range lint skips webviews on a

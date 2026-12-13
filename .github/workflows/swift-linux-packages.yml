@@ -216,23 +216,36 @@ jobs:
       # The listed group's fleet client reads the head commit's test sources from this checkout to tell which
       # suites need a display (below); a pull request's checkout is its merge commit, so depth 2 brings the head
       # (the merge's second parent) too.
+      # Every other group builds from the whole tree: no sparse list at all. An empty expression branch with the lay
+      # action appended after it is a sparse set of that one directory (cmux#82199: every group's swift build found
+      # no Package.swift, run 49111515620), so the shared group's sparse checkout is a step of its own
+      # (tests/test_swift_linux_packages_checkout.py).
       - name: Checkout
         id: checkout
-        if: env.REACHED == '1'
+        if: env.REACHED == '1' && matrix.group != 'shared'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
-          sparse-checkout: "${{ matrix.group == 'shared' && env.SHARED_SPARSE_CHECKOUT || '' }}\n.github/actions/ci-infra-lay"
-          sparse-checkout-cone-mode: ${{ matrix.group != 'shared' }}
+
+      - name: Checkout (shared, sparse)
+        id: checkout-shared
+        if: env.REACHED == '1' && matrix.group == 'shared'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: "${{ env.SHARED_SPARSE_CHECKOUT }}\n.github/actions/ci-infra-lay"
+          sparse-checkout-cone-mode: false
 
       - name: Discard the workspace repository after a failed checkout
-        if: steps.checkout.outcome == 'failure'
+        if: steps.checkout.outcome == 'failure' || steps.checkout-shared.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 
       - name: Retry checkout in a fresh repository
-        if: steps.checkout.outcome == 'failure'
+        if: steps.checkout.outcome == 'failure' || steps.checkout-shared.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -565,10 +578,14 @@ jobs:
     steps:
       - name: Job clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      # The fleet route needs only scripts/ci and the lay action; a fork's Mac runs select-ci-xcode.sh and swift test
+      # on the whole tree (`/*`), never an empty branch that leaves only the lay action
+      # (tests/test_swift_linux_packages_checkout.py).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: "${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}\n.github/actions/ci-infra-lay"
+          sparse-checkout: "${{ env.VIA_STEP == '1' && '/scripts/ci/' || '/*' }}\n/scripts/select-ci-xcode.sh\n/.github/actions/ci-infra-lay/"
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: linux-fallback-*
@@ -598,10 +615,19 @@ jobs:
           # sent (run 48502269885). The run's OIDC token on the public route (RFD 0253) carries all of .
           CMUX_CI_REACH: public
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
           # This job's timeout-minutes (above); tests/test_ci_fleet_waits_fit_the_job.py keeps them equal.
           JOB_MINUTES: "40"
         run: |
           set -uo pipefail
+          # A base push's rows are that commit's own verdict: they ask the fleet's base-verdict class, as
+          # fleet-compile-check.yml and stable-next.yml do. At pr, every row of every base run from 2026-12-12
+          # 20:11Z to 12-13 15:00Z sat "still queued after 30 min" behind the fleet's ci-step backlog and ended
+          # exit 124 having run nothing (runs 49020702995 to 49124718186). A pull request's rows keep pr; a
+          # controller that refuses the class gets the row again at pr.
+          priority=pr
+          [[ "${EVENT_NAME:-}" != pull_request* && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] && priority=base-verdict
+          echo "request class: $priority"
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client" "$RUNNER_TEMP/mac-rows"
           # A runner the tailnet controller does not answer (a cmux-runner-pool-* VM is off the tailnet: job
@@ -630,11 +656,29 @@ jobs:
               # Mac fallback rows are pull-request recovery work. Rank them with PR jobs and give each row the
               # same deadline as its timeout budget, so a busy Mac queue cannot consume the whole job before the
               # row gets a chance to run.
-              bash scripts/ci/timeout.sh --kill-after=30 "$left" \
-                python3 "$client/ci-client.py" run --class light --kinds mac --priority pr --deadline "${budget}s" \
-                --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" ${extra:+"--arg=$extra"} \
-                --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
-                --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?
+              # The controller takes only [A-Za-z0-9._/@+=,:-] in a ci-step arg: the stack-auth filter's `|`, `[`
+              # and `*` got HTTP 400 "invalid ci-step: arg" (run 49118674528). Such a filter goes base64 under a
+              # b64: prefix, which swift-mac-fallback-rerun.sh decodes.
+              if [[ -n "$extra" && ! "$extra" =~ ^[A-Za-z0-9._/@+=,:-]+$ ]]; then
+                extra="b64:$(printf '%s' "$extra" | base64 | tr -d '\n')"
+              fi
+              local class="$priority"
+              while :; do
+                rc=0
+                bash scripts/ci/timeout.sh --kill-after=30 "$left" \
+                  python3 "$client/ci-client.py" run --class light --kinds mac --priority "$class" --deadline "${budget}s" \
+                  --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" ${extra:+"--arg=$extra"} \
+                  --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
+                  --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?
+                if [ "$rc" -ne 0 ] && [ "$class" != pr ] && grep -q 'request_class base-verdict' "$RUNNER_TEMP/mac-rows/$n.log"; then
+                  echo "::warning::$package: the controller refused request class $class; asking again at pr"
+                  class=pr
+                  left=$(( deadline - $(date +%s) ))
+                  budget=$(( left < 2100 ? left : 2100 ))
+                  [ "$left" -ge 300 ] && continue
+                fi
+                break
+              done
             fi
             printf '%s\t%s\t%s\n' "$rc" "$kind" "$package" > "$RUNNER_TEMP/mac-rows/$n.exit"
           }

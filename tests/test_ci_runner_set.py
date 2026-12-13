@@ -36,8 +36,9 @@ POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
 # Secret-free guard jobs #78308 moved to the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"). Those
-# slots take only container jobs, so each must carry a job container; CI_CTL_LINUX is the overflow tail.
-CTL_TAIL = "|| vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}"
+# slots take only container jobs, so each must carry a job container. The label is named, not read from a variable
+# (goal linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py).
+CTL_TAIL = "|| 'cmux-ctl-linux-x64' }}"
 CTL_POOL_JOBS = {("web-validation.yml", "changes")}
 TARGETS = {
     "app-platform.yml": {"check"},

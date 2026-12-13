@@ -4542,11 +4542,25 @@
     "CreatedBy": {
       "description": "Who created a session (`hub/created_by.rs`), the shape cmux-tui's\n`workspace.create {created_by}` takes.",
       "properties": {
+        "by": {
+          "description": "For a `script`: the program that ran the create, as this machine's kernel shows the unix\nsocket peer's process chain (`hub/created_by.rs`, named as `sender_program.rs` names a\nsend's): `backup.py`, `rotate.py`. Provenance only, never proof.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/types/CreatorKind"
         },
         "session": {
           "description": "The acpmux session whose agent created it; only for `agent`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "description": "For a `script`: the service-manager job that started it, a launchd label\n(`com.example.backup`) or a systemd unit (`backup.service`).",
           "type": [
             "string",
             "null"
