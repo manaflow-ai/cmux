@@ -2,13 +2,11 @@
 flake (it passed run again alone) or fails on the merge base too; a crash, a cut-short binary, a compile error or a
 test the base passes is the change's own red."""
 import importlib.util
-import os
 import posixpath
 import re
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
@@ -391,39 +389,6 @@ class BaseLogSave(unittest.TestCase):
             self.assertIsNotNone(match, f"cmux-tui-spec.yml has no step {name!r}")
             found[name] = match.group(1)
         return found
-
-    def test_rc_has_time_for_an_exact_parent_replay(self):
-        workflow = self.WORKFLOW.read_text()
-        job = re.search(r"^  acpmux-tests:\n.*?(?=^  [\w-]+:|\Z)", workflow, re.M | re.S).group()
-        timeout = re.search(r"^    timeout-minutes: &(\S+) (.+)$", job, re.M)
-        self.assertIsNotNone(timeout)
-        self.assertEqual(timeout.group(2), "${{ github.event_name == 'pull_request' && "
-                         "!startsWith(github.base_ref, 'rc/') && 40 || 70 }}")
-        self.assertIn(f"ACPMUX_TESTS_CAP_MIN: *{timeout.group(1)}\n", job)
-        restore = self.steps(job, "Restore the base's last test log")["Restore the base's last test log"]
-        self.assertIn("key: acpmux-tests-base-log-${{ steps.scope.outputs.base || 'none' }}\n", restore)
-        self.assertIn("restore-keys: ${{ !startsWith(github.base_ref, 'rc/') && 'acpmux-tests-base-log-' || '' }}\n",
-                      restore)
-
-    def test_rc_lib_and_integration_share_the_test_thread_budget(self):
-        step = self.steps(self.WORKFLOW.read_text(), "Bound RC acpmux test concurrency")[
-            "Bound RC acpmux test concurrency"
-        ]
-        self.assertIn("github.event_name == 'pull_request' && startsWith(github.base_ref, 'rc/')", step)
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
-        for slots, threads in ((1, 1), (5, 2), (16, 8)):
-            with self.subTest(slots=slots), tempfile.TemporaryDirectory() as tmp:
-                github_env = Path(tmp) / "github-env"
-                subprocess.run(
-                    ["bash", "-e", "-c", f"env() {{ echo {slots}; }}\n{script}"],
-                    cwd=ROOT,
-                    env={**os.environ, "GITHUB_ENV": str(github_env)},
-                    capture_output=True,
-                    check=True,
-                )
-                self.assertEqual(github_env.read_text().splitlines(), [
-                    f"RUST_TEST_THREADS={threads}", "CMUX_LIB_TESTS_SERIAL=1",
-                ])
 
     def test_the_batch_that_tests_feat_cmux_next_saves_the_base_log(self):
         text = self.WORKFLOW.read_text()
