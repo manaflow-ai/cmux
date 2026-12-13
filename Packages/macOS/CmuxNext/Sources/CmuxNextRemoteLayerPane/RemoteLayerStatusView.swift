@@ -19,7 +19,7 @@ final class RemoteLayerStatusView: NSView {
     private let symbol = NSImageView()
     private let spinner = StatusIndicatorView.spinner()
     private let title = NSTextField(labelWithString: "")
-    private let detail = NSTextField(wrappingLabelWithString: "")
+    let detail = NSTextField(wrappingLabelWithString: "")
     private let primary = NSButton(title: "", target: nil, action: nil)
     private let banner = NSTextField(labelWithString: "")
     /// The Preview strip, along the pane's top over the helper's picture: cmux's own view, which the helper cannot
@@ -212,7 +212,8 @@ final class RemoteLayerStatusView: NSView {
             symbol.isHidden = true
         }
         title.stringValue = text
-        detail.stringValue = detailText
+        detail.stringValue = Self.keepingCommandsWhole(detailText)
+        detail.setAccessibilityValue(detailText)
         detail.isHidden = detailText.isEmpty
         primary.title = label ?? ""
         primary.isHidden = label == nil
@@ -220,6 +221,19 @@ final class RemoteLayerStatusView: NSView {
     }
 
     @objc private func primaryPressed() { primaryAction?() }
+
+    /// The commands a status names, which every language keeps as written (the strings' comments say so).
+    static let commands = ["codesign --sign -"]
+
+    /// `text` with each command it names drawn as one unbreakable word: a line breaks before or after the command,
+    /// never at its spaces or hyphens ("codesign --" / "sign -" read as two other commands). What is read aloud
+    /// stays the plain text.
+    static func keepingCommandsWhole(_ text: String) -> String {
+        commands.reduce(text) { text, command in
+            let whole = command.replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "-", with: "-\u{2060}")
+            return text.replacingOccurrences(of: command, with: whole)
+        }
+    }
 
     private func choose() {
         let panel = NSOpenPanel()
