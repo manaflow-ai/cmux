@@ -631,9 +631,11 @@ class LocalCheckPathsReadTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_a_404_with_no_checkout_named_is_still_no_list(self):
-        api = gate.Api("manaflow-ai/cmux")
-        api.gh = lambda *args: (_ for _ in ()).throw(gate.Refused("gh api repos/x/contents failed: HTTP 404"))
-        self.assertIsNone(api.check_paths(gate.BRANCH))
+        for repo_dir in (None, str(Path(self.tmp.name) / "missing")):
+            with self.subTest(repo_dir=repo_dir):
+                api = gate.Api("manaflow-ai/cmux", repo_dir=repo_dir)
+                api.gh = lambda *args: (_ for _ in ()).throw(gate.Refused("gh api repos/x/contents failed: HTTP 404"))
+                self.assertIsNone(api.check_paths(gate.BRANCH))
 
     def test_main_exits_4_with_couldnt_read_for_an_unreadable_list(self):
         original = gate.Api

@@ -53,6 +53,7 @@ import argparse
 import fnmatch
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -86,7 +87,7 @@ GH_TIMEOUT = 150
 GH_ATTEMPTS = 3
 # The local fetch of the base for the check-path list; past it the contents API is asked instead.
 GIT_TIMEOUT = 60
-NO_CHECKOUT = "no local cmux checkout named"
+NO_CHECKOUT = "no local cmux checkout named, or none at that path"
 GH_RETRY_PAUSE = 5
 
 
@@ -161,7 +162,7 @@ class Api:
 
     def _local_check_paths(self, branch: str) -> tuple[bool, str | None]:
         """(True, the list or None when the base has none) from local git, or (False, why it could not)."""
-        if not self.repo_dir:
+        if not self.repo_dir or not os.path.isdir(self.repo_dir):
             return False, NO_CHECKOUT
         ref = f"refs/gh-merge-green/check-paths/{branch}"
         try:
