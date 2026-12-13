@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49148934652",
+  "recorded_at": "2026-12-13T19:00:43Z",
+  "reason": "cmux-tui f980d5a73c27 changes the image's cmux-tui (pinned c48a0f36edf4)",
+  "dry_run": false,
+  "cmux_tui": "f980d5a73c27203cfc2cc81d0405d008b8803ea8",
+  "fixes": [
+    {
+      "sha": "b021b733b6d68ad7c6aec35fcc9c86c2d77ad1fd",
+      "mergedAt": "2026-12-13T10:25:57-08:00",
+      "subject": "acpmux: the gateway batch test proves its calls run at once without a clock (#82458)"
+    },
+    {
+      "sha": "5472fc2aa9c1ce611c8edb0e7948cde203de59a9",
+      "mergedAt": "2026-12-13T10:25:01-08:00",
+      "subject": "acpmux: a hub-relayed send held in an idle inbox reports heldInInbox, not plain delivered (#82468)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T19:00:43Z",
+    "snapshot_id": "sh-66ee9b6d365d4932845ff984208f71b1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49148934652): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ed3ed262206eee71f35e93489465c67fd3db554f",
+    "image": "cloud-native-auto-f980d5a7-49148934652-1",
+    "revision": "ci-49148934652-1",
+    "at": "2026-12-13T19:00:43Z"
+  },
+  "rolled_back": false
+}
