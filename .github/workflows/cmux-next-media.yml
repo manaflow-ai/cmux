@@ -1096,6 +1096,12 @@ jobs:
           name: cmux-next-media
           path: ${{ runner.temp }}/media
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install the clip encoder
         timeout-minutes: 4
         env:
@@ -1376,6 +1382,12 @@ jobs:
               print(f"{key}={' '.join(str(data.get(key, '')).split())}")
           PY
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Without ffmpeg the comment still carries the screenshots, only no
       # video, so a slow or stuck apt never holds the comment back.
       - name: Install ffmpeg

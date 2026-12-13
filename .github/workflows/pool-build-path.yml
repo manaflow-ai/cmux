@@ -74,6 +74,13 @@ jobs:
             echo "the change does not reach $ROOT: nothing to compile"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install Linux build dependencies
         if: ${{ steps.reach.outputs.hit == 'true' }}
         run: |
@@ -106,13 +113,6 @@ jobs:
           key: ${{ env.ROOT }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/crates/cmux-app-ffi/Cargo.lock', 'cmux-tui/crates/cmux-app-ffi/rust-toolchain.toml', '.cargo/config.toml') }}
           save-if: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.reach.outputs.hit == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: cargo check --workspace --all-targets
         if: ${{ steps.reach.outputs.hit == 'true' }}
         working-directory: ${{ env.ROOT }}
