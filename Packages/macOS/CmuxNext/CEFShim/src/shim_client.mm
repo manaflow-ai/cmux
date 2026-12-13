@@ -584,9 +584,10 @@ class Client : public CefClient,
     // Chromium window and the host moves the tab into a pane. window.opener
     // stays either way. AFTER_CREATED carries the disposition and features.
     window_info = CefWindowInfo();
-    // A page opened by a page is past a new tab's first paint: Chromium's
-    // white default (PageBackground; cmux also sets it on adoption).
-    settings.background_color = 0xFFFFFFFF;
+    // Keep the browser on cmux's current pane ground until adoption reads the
+    // document's own background. A page with no background still settles to
+    // Chromium white after its first paint.
+    settings.background_color = BackgroundColor();
     // A popup's tab draws its hovered link in cmux too (cmux_shim_create_window).
     settings.chrome_status_bubble = STATE_DISABLED;
     RememberPopup(browser->GetIdentifier(), popup_id, target_url.ToString(), disposition, user_gesture, features);
