@@ -2603,7 +2603,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
         return work, head, directory / "bin"
 
     def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None,
-                  partial=False, no_local_git=False, **kwargs):
+                  partial=False, no_local_git=False, broken_origin=False, **kwargs):
         global HEAD
         work, head, bin_dir = self.fixture(directory, pr_files, **kwargs)
         lazy = os.environ.get("GIT_NO_LAZY_FETCH")
@@ -2624,6 +2624,9 @@ class MergedHeadChecksRegression(unittest.TestCase):
             work = Path(directory) / "partial"
             self.git("clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(work), cwd=directory)
             os.environ["GIT_NO_LAZY_FETCH"] = "1"
+        if broken_origin:
+            # 2026-12-13: #81602 and #81495 read "cannot fetch feat-cmux-next ..." with git's own reason dropped.
+            self.git("remote", "set-url", "origin", str(Path(directory) / "no-such-origin.git"), cwd=work)
         Path(directory, "pr-head").write_text(head)
         log = Path(directory) / "checks.log"
         log.touch()
@@ -2795,6 +2798,25 @@ class MergedHeadChecksRegression(unittest.TestCase):
             refs = subprocess.run(["git", "for-each-ref", "refs/gh-merge-green"], cwd=Path(directory) / "work",
                                   capture_output=True, text=True).stdout
             self.assertEqual(refs, "", "fetched on a no-local-git host")
+
+    def test_a_failed_merged_head_fetch_shows_gits_own_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"},
+                                                 broken_origin=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("cannot fetch", result.stderr)
+            self.assertIn("no-such-origin.git", result.stderr)
+
+    def test_the_merged_head_refs_are_keyed_by_pull_request(self):
+        # Parallel runs in one checkout (three merges at once, 2026-12-13) each wrote refs/gh-merge-green/head.
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            refs = subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/gh-merge-green"],
+                                  cwd=Path(directory) / "work", capture_output=True, text=True).stdout.split()
+            self.assertIn("refs/gh-merge-green/42/head", refs)
+            self.assertNotIn("refs/gh-merge-green/head", refs)
 
     def test_a_merged_head_that_grows_a_god_type_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
