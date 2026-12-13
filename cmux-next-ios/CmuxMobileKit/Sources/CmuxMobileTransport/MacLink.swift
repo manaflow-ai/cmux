@@ -111,6 +111,8 @@ public protocol MacLink: AnyObject, Sendable {
     /// (the real link). A link without one (a mock, a preview) says no, and what would use a lane
     /// stays on the channels it has: the Workspaces list reads its pages on its bound channel.
     var hasInputLane: Bool { get }
+    /// Whether the link has the open chat's own stream now (PROTOCOL.md "Lanes", `chat`).
+    var hasChatLane: Bool { get }
     func ping() async throws -> UInt32
     /// Whether the link is alive within `timeout`: the round trip on the pong,
     /// nil when other frames from the Mac came first (the pong trails a busy
@@ -298,6 +300,7 @@ extension MacLink {
     public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }
     public var hasInputLane: Bool { false }
+    public var hasChatLane: Bool { false }
     public var trafficAgo: Duration? { nil }
 
     /// A link that only pings: the pong or nothing.

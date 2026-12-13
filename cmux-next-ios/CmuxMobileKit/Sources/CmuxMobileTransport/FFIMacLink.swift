@@ -197,6 +197,8 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
 
     var hasInputLane: Bool { true }
 
+    var hasChatLane: Bool { handle.hasChatLane() }
+
     var connectedPath: LinkPathKind? { handle.path().kind }
 
     var peerScope: String { handle.peerScope() }
