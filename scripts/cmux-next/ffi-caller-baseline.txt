@@ -78,6 +78,7 @@ cmux-tui/crates/cmux-app-ffi/include/cmux_wallpaper_ffi.h	cmux_wallpaper_activit
 cmux-tui/crates/cmux-app-ffi/include/cmux_wallpaper_ffi.h	cmux_wallpaper_activity_since_event
 cmux-tui/crates/cmux-app-ffi/include/cmux_wallpaper_ffi.h	cmux_wallpaper_scene_new
 cmux-tui/crates/cmux-app-ffi/include/cmux_wallpaper_ffi.h	cmux_wallpaper_string_free
+cmux-tui/crates/cmux-browser-profile/include/cmux_browser_profile.h	cmux_browser_profile_snapshot
 cmux-tui/crates/cmux-chat-markdown/include/cmux_chat_markdown.h	cmux_chat_markdown_abi_version
 cmux-tui/crates/cmux-chat-markdown/include/cmux_chat_markdown.h	cmux_chat_markdown_free
 cmux-tui/crates/cmux-chat-markdown/include/cmux_chat_markdown.h	cmux_chat_markdown_might_contain

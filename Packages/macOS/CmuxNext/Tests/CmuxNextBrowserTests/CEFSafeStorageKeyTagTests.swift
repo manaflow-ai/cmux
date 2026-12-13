@@ -302,7 +302,11 @@ import Testing
     @Test func runtimeRunsTheKeyStepBeforeCefInitialize() throws {
         let runtime = try String(contentsOf: Self.repoRoot.appending(path: "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFRuntime.swift"),
                                  encoding: .utf8)
-        #expect(runtime.contains("CEFKeyTagMigration.prepareKeychain("))
+        // The step runs the profile root's owner around the key step (CEFProfileStep.swift).
+        let step = try String(contentsOf: Self.repoRoot.appending(path: "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFProfileStep.swift"),
+                              encoding: .utf8)
+        #expect(step.contains("CEFKeyTagMigration.prepareKeychain("))
+        #expect(runtime.contains("beginKeychainStep(layout:"))
         let awaitKeychain = try #require(runtime.range(of: "await keychain.value"))
         let finishStart = try #require(runtime.range(of: "try finishStart("))
         #expect(awaitKeychain.lowerBound < finishStart.lowerBound)

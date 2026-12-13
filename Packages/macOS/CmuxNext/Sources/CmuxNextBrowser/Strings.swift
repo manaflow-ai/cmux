@@ -225,6 +225,27 @@ nonisolated enum Strings {
         String(localized: "browser.engine.profileInUse",
                defaultValue: "Another copy of cmux is using the browser profile. Quit that copy, then quit and reopen this one.", bundle: .localizedModule)
     }
+    /// The first browser tab's notice when another copy of cmux holds the browser profile: this launch's browser runs
+    /// on a throwaway profile (`CEFProfileLaunch.Mode.heldElsewhere`).
+    static var cefProfileHeldElsewhere: String {
+        String(localized: "browser.profile.heldElsewhere",
+               defaultValue: "Another copy of cmux is using your browser profile, so this window uses a temporary one. Sign-ins here aren’t kept after you quit.",
+               bundle: .localizedModule)
+    }
+    /// The first browser tab's notice when the Safe Storage key changed since the profile was written: Chromium runs
+    /// with encryption unavailable and keeps every saved sign-in as it is (`CEFProfileLaunch.Mode.refused`).
+    static var cefProfileKeyChanged: String {
+        String(localized: "browser.profile.keyChanged",
+               defaultValue: "cmux couldn’t unlock your saved sign-ins, so it left them as they are. Sites may ask you to sign in again for now.",
+               bundle: .localizedModule)
+    }
+    /// The first browser tab's notice when a newer cmux last wrote the browser profile: this launch runs on a copy and
+    /// the original stays for the newer version (`CEFProfileLaunch.Mode.downgradeCopy`).
+    static var cefProfileDowngradeCopy: String {
+        String(localized: "browser.profile.downgradeCopy",
+               defaultValue: "A newer version of cmux last used your browser profile, so this version uses a copy. The original stays as it was.",
+               bundle: .localizedModule)
+    }
     static var loadFailedTitle: String {
         String(localized: "browser.error.loadFailed", defaultValue: "Can’t open this page", bundle: .localizedModule)
     }

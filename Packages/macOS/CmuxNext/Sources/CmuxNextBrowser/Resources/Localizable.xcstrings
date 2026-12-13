@@ -38499,6 +38499,402 @@
           }
         }
       }
+    },
+    "browser.profile.heldElsewhere": {
+      "comment": "The first browser tab's notice when another copy of cmux holds the browser profile, so this launch's browser uses a temporary profile that is removed at quit.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of cmux is using your browser profile, so this window uses a temporary one. Sign-ins here aren’t kept after you quit."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تستخدم نسخة أخرى من cmux ملف تعريف المتصفح، لذا تستخدم هذه النافذة ملفًا مؤقتًا. لا يُحتفظ بعمليات تسجيل الدخول هنا بعد الإنهاء."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Druga kopija cmuxa koristi vaš profil preglednika, pa ovaj prozor koristi privremeni. Prijave ovdje se ne čuvaju nakon zatvaranja."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En anden kopi af cmux bruger din browserprofil, så dette vindue bruger en midlertidig. Logins her gemmes ikke, når du afslutter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eine andere Kopie von cmux verwendet dein Browserprofil, daher nutzt dieses Fenster ein temporäres. Anmeldungen hier bleiben nach dem Beenden nicht erhalten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otra copia de cmux está usando tu perfil del navegador, así que esta ventana usa uno temporal. Los inicios de sesión aquí no se conservan al salir."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une autre copie de cmux utilise votre profil de navigateur : cette fenêtre en utilise donc un temporaire. Les connexions faites ici ne sont pas conservées après avoir quitté."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un’altra copia di cmux sta usando il tuo profilo del browser, quindi questa finestra ne usa uno temporaneo. Gli accessi fatti qui non vengono conservati dopo l’uscita."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "別の cmux がブラウザプロファイルを使用中のため、このウインドウは一時プロファイルを使います。ここでのサインインは終了後に保持されません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ច្បាប់ចម្លងផ្សេងទៀតនៃ cmux កំពុងប្រើប្រវត្តិរូបកម្មវិធីរុករករបស់អ្នក ដូច្នេះបង្អួចនេះប្រើប្រវត្តិរូបបណ្ដោះអាសន្ន។ ការចូលគណនីនៅទីនេះមិនត្រូវបានរក្សាទុកបន្ទាប់ពីអ្នកចាកចេញទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 cmux 사본이 브라우저 프로필을 사용 중이므로 이 윈도우는 임시 프로필을 사용합니다. 여기서 한 로그인은 종료 후 유지되지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En annen kopi av cmux bruker nettleserprofilen din, så dette vinduet bruker en midlertidig. Pålogginger her beholdes ikke etter at du avslutter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Inna kopia cmux używa Twojego profilu przeglądarki, więc to okno używa tymczasowego. Logowania tutaj nie zostaną zachowane po zamknięciu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Outra cópia do cmux está usando seu perfil do navegador, então esta janela usa um temporário. Os logins feitos aqui não são mantidos depois que você sair."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Другая копия cmux использует ваш профиль браузера, поэтому это окно использует временный. Входы здесь не сохранятся после выхода."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "สำเนาอื่นของ cmux กำลังใช้โปรไฟล์เบราว์เซอร์ของคุณ หน้าต่างนี้จึงใช้โปรไฟล์ชั่วคราว การลงชื่อเข้าใช้ที่นี่จะไม่ถูกเก็บไว้หลังจากออก"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux’un başka bir kopyası tarayıcı profilinizi kullanıyor, bu yüzden bu pencere geçici bir profil kullanıyor. Buradaki oturum açmalar çıkıştan sonra saklanmaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Інша копія cmux використовує ваш профіль браузера, тому це вікно використовує тимчасовий. Входи тут не збережуться після виходу."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Một bản cmux khác đang dùng hồ sơ trình duyệt của bạn, nên cửa sổ này dùng hồ sơ tạm thời. Các lần đăng nhập ở đây sẽ không được giữ sau khi thoát."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一个 cmux 正在使用你的浏览器配置文件，因此此窗口使用临时配置文件。在这里的登录在退出后不会保留。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一個 cmux 正在使用你的瀏覽器設定檔，因此此視窗使用暫時設定檔。在這裡的登入在結束後不會保留。"
+          }
+        }
+      }
+    },
+    "browser.profile.keyChanged": {
+      "comment": "The first browser tab's notice when the key that encrypts saved sign-ins changed since the browser profile was written: the browser keeps every saved sign-in untouched instead of deleting it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux couldn’t unlock your saved sign-ins, so it left them as they are. Sites may ask you to sign in again for now."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تعذّر على cmux فتح عمليات تسجيل الدخول المحفوظة، لذا تركها كما هي. قد تطلب منك المواقع تسجيل الدخول مجددًا مؤقتًا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nije mogao otključati vaše sačuvane prijave, pa ih je ostavio kakve jesu. Stranice vas za sada mogu ponovo tražiti prijavu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke låse dine gemte logins op, så de er ladt som de er. Websteder beder dig måske om at logge ind igen indtil videre."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux konnte deine gespeicherten Anmeldungen nicht entsperren und hat sie unverändert gelassen. Websites fragen eventuell vorerst erneut nach einer Anmeldung."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no pudo desbloquear tus inicios de sesión guardados, así que los dejó como estaban. Por ahora, los sitios pueden pedirte que vuelvas a iniciar sesión."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux n’a pas pu déverrouiller vos connexions enregistrées et les a laissées telles quelles. Les sites peuvent vous demander de vous reconnecter pour l’instant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non è riuscito a sbloccare gli accessi salvati, quindi li ha lasciati com’erano. Per ora i siti potrebbero chiederti di accedere di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux は保存済みのサインイン情報を解除できなかったため、そのまま残しました。当面はサイトで再度サインインを求められることがあります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនអាចដោះសោការចូលគណនីដែលបានរក្សាទុករបស់អ្នកបានទេ ដូច្នេះវាទុកវាដដែល។ គេហទំព័រអាចសុំឱ្យអ្នកចូលម្ដងទៀតសម្រាប់ពេលនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 저장된 로그인을 잠금 해제하지 못해 그대로 두었습니다. 당분간 사이트에서 다시 로그인하라고 요청할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke låse opp de lagrede påloggingene dine, så de ble latt være som de er. Nettsteder kan be deg logge på igjen inntil videre."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie mógł odblokować zapisanych logowań, więc pozostawił je bez zmian. Na razie strony mogą prosić o ponowne zalogowanie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não conseguiu desbloquear seus logins salvos, então os deixou como estavam. Por enquanto, os sites podem pedir que você entre novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не удалось разблокировать сохранённые входы, поэтому они оставлены как есть. Пока сайты могут снова попросить вас войти."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ไม่สามารถปลดล็อกการลงชื่อเข้าใช้ที่บันทึกไว้ได้ จึงปล่อยไว้ตามเดิม ตอนนี้เว็บไซต์อาจขอให้คุณลงชื่อเข้าใช้อีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kayıtlı oturum açmalarınızın kilidini açamadı, bu yüzden onları olduğu gibi bıraktı. Siteler şimdilik yeniden oturum açmanızı isteyebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не вдалося розблокувати збережені входи, тому їх залишено як є. Поки що сайти можуть знову попросити вас увійти."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không mở khóa được các thông tin đăng nhập đã lưu nên đã giữ nguyên chúng. Tạm thời các trang có thể yêu cầu bạn đăng nhập lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 无法解锁你保存的登录信息，因此保持原样。网站暂时可能会要求你重新登录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 無法解鎖你儲存的登入資訊，因此保持原樣。網站暫時可能會要求你重新登入。"
+          }
+        }
+      }
+    },
+    "browser.profile.downgradeCopy": {
+      "comment": "The first browser tab's notice when a newer cmux version last wrote the browser profile: this older version runs on a copy and leaves the original for the newer version.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A newer version of cmux last used your browser profile, so this version uses a copy. The original stays as it was."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "استخدم إصدار أحدث من cmux ملف تعريف المتصفح آخر مرة، لذا يستخدم هذا الإصدار نسخة منه. يبقى الأصل كما كان."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Novija verzija cmuxa je posljednja koristila vaš profil preglednika, pa ova verzija koristi kopiju. Original ostaje kakav je bio."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En nyere version af cmux brugte senest din browserprofil, så denne version bruger en kopi. Originalen forbliver som den var."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eine neuere Version von cmux hat dein Browserprofil zuletzt verwendet, daher nutzt diese Version eine Kopie. Das Original bleibt unverändert."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Una versión más reciente de cmux usó tu perfil del navegador por última vez, así que esta versión usa una copia. El original se queda como estaba."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une version plus récente de cmux a utilisé votre profil de navigateur en dernier : cette version en utilise donc une copie. L’original reste tel quel."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Una versione più recente di cmux ha usato per ultima il tuo profilo del browser, quindi questa versione ne usa una copia. L’originale resta com’era."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新しいバージョンの cmux が最後にブラウザプロファイルを使用したため、このバージョンはコピーを使います。元のプロファイルはそのまま残ります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កំណែថ្មីជាងនៃ cmux បានប្រើប្រវត្តិរូបកម្មវិធីរុករករបស់អ្នកចុងក្រោយ ដូច្នេះកំណែនេះប្រើច្បាប់ចម្លង។ ច្បាប់ដើមនៅដដែល។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "최신 버전의 cmux가 마지막으로 브라우저 프로필을 사용했으므로 이 버전은 사본을 사용합니다. 원본은 그대로 유지됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En nyere versjon av cmux brukte nettleserprofilen din sist, så denne versjonen bruker en kopi. Originalen forblir som den var."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nowsza wersja cmux jako ostatnia używała Twojego profilu przeglądarki, więc ta wersja używa kopii. Oryginał pozostaje bez zmian."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uma versão mais nova do cmux usou seu perfil do navegador por último, então esta versão usa uma cópia. O original continua como estava."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Более новая версия cmux последней использовала ваш профиль браузера, поэтому эта версия использует копию. Оригинал остаётся без изменений."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux เวอร์ชันที่ใหม่กว่าใช้โปรไฟล์เบราว์เซอร์ของคุณเป็นครั้งล่าสุด เวอร์ชันนี้จึงใช้สำเนา ต้นฉบับยังคงเหมือนเดิม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tarayıcı profilinizi en son cmux’un daha yeni bir sürümü kullandı, bu yüzden bu sürüm bir kopya kullanıyor. Orijinal olduğu gibi kalır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Новіша версія cmux останньою використовувала ваш профіль браузера, тому ця версія використовує копію. Оригінал залишається без змін."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Một phiên bản cmux mới hơn đã dùng hồ sơ trình duyệt của bạn lần cuối, nên phiên bản này dùng một bản sao. Bản gốc được giữ nguyên."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "较新版本的 cmux 上次使用了你的浏览器配置文件，因此此版本使用副本。原始配置文件保持不变。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "較新版本的 cmux 上次使用了你的瀏覽器設定檔，因此此版本使用副本。原始設定檔保持不變。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
