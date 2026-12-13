@@ -155,6 +155,15 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(len(named), 2, calls)
         self.assertTrue(all(c[-1].endswith(f"tok={token}]") for c in named), calls)
 
+    def test_gh_api_include_names_its_path(self) -> None:
+        # `gh api -i` is --include, a flag with no value: the path after it (or after -H's value) is the endpoint.
+        done = self.step("gh api -i -H 'If-None-Match: \"abc\"' repos/o/r/pulls/7/files >/dev/null; "
+                         "gh api -i repos/o/r/pulls/7 >/dev/null; gh run watch -i 5 9 >/dev/null")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        named = [c[-1].split(" [", 1)[0] for c in self.lines(done) if "gh-bucket" not in c[-1]]
+        self.assertEqual(named[:2], ["GET /repos/o/r/pulls/{n}/files", "GET /repos/o/r/pulls/{n}"], named)
+        self.assertTrue(named[2].startswith("GH run watch"), named)
+
     def spill_gh(self) -> None:
         """A gh whose hour depends on the token: the job token is on a 5,000 hour, pool-a has 9000 left, pool-b
         12000, pool-bad 11000 but answers every call 403. Anything else prints the token it ran with."""

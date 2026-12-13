@@ -36,10 +36,9 @@ jobs:
   compile-check:
     name: fleet compile-check
     if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_COMPILE_CHECK_GATEWAY != '' }}
-    # frozen-label: CI_COMPILE_CHECK_GATEWAY, written out as RFD 0185's unified gateway label as on
-    # feat-cmux-next (#54437, #61222; goal linux-pickers-gone: no runs-on reads a variable). The if: still
-    # skips the job when the variable is unset.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}
+    # The literal fallbacks never schedule: the job's if: skips outside manaflow-ai and when the variable is unset.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       statuses: write
     timeout-minutes: 35  # the client waits up to 600 + 1200 s plus its own slack

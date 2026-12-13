@@ -313,7 +313,12 @@ def test_the_tick_is_the_only_promoter_and_the_rolling_rule_gates_its_events() -
     rolling = by_name["Apply the rolling rule"]
     request = by_name["Request nightly-next promotion on main"]
     assert steps.index("Apply the rolling rule") < steps.index("Request nightly-next promotion on main")
-    assert "inputs.sha == ''" in rolling["if"], "a dispatch for one commit skips the rule"
+    # A dispatch for one commit gets the rule's hold alone (2026-11-29: one that skipped the rule superseded
+    # 98fdc253's push run); its spare read token is minted for it too.
+    assert "inputs.sha" not in rolling["if"], "a dispatch for one commit is held by a running build too"
+    assert "--hold-only" in rolling["env"]["HOLD_ONLY"] and "inputs.sha != ''" in rolling["env"]["HOLD_ONLY"]
+    assert rolling["run"].rstrip().endswith("$HOLD_ONLY")
+    assert "inputs.sha" not in by_name["Mint the rolling rule's spare read token"]["if"]
     assert rolling.get("continue-on-error") is True, "a failed rule never holds the promotion"
     assert "nightly_next_rolling.py" in rolling["run"]
     # One build per signer Mac (design manaflow-ai/cmuxterm-hq#17011): the cap is a variable, 1 when unset.
