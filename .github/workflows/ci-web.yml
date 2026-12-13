@@ -129,6 +129,12 @@ jobs:
           PUSH_BASE: ${{ inputs.push_base }}
         run: git fetch --no-recurse-submodules --no-tags --depth=1 origin "$PUSH_BASE" || echo "::warning title=web routing::push base $PUSH_BASE is not fetchable; every web subarea runs"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A post-merge batch call (inputs.sha set) runs every subarea, as a push base of `all` does.
       - name: Classify web subareas
         id: scope
@@ -140,11 +146,11 @@ jobs:
       # A pull request whose React inputs (this head's and its merge parent's, web_subareas.py green_key) match a head
       # whose react-apps-check, or agent pane check, already passed has nothing new to prove: the area is
       # routed off, exactly as for a pull request touching no React input. The passing run saves the marker (react-apps-check,
-      # agent-pane-real-acpmux). Never on a push, a post-merge batch or a full-ci pull request. ci500k, Leo: "de facto,
+      # agent-pane-real-acpmux). Also on a feat-cmux-next push (not a post-merge batch call, RFD 0165): a push whose inputs and parent inputs match a passed head skips the shard, and a green push saves the marker. Never on a post-merge batch or a full-ci pull request. ci500k, Leo: "de facto,
       # im asking for 99% fewer minutes of ci time, period."
       - name: Look up a green marker for the React inputs
         id: react-green
-        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.react_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+        if: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && steps.scope.outputs.react_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -154,7 +160,7 @@ jobs:
 
       - name: Look up a green marker for the agent pane inputs
         id: agent-green
-        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.agent_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+        if: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && steps.scope.outputs.agent_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -283,7 +289,7 @@ jobs:
           CI_WEBVIEWS_FULL_TO_BATCH: ${{ vars.CI_WEBVIEWS_FULL_TO_BATCH || '1' }}
           CMUX_WEB_TEST_DURATIONS: ${{ runner.temp }}/webviews-durations/manifest.json
           CMUX_WEB_TEST_JOBS: "8"
-          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_DEV_JOBS: ${{ github.base_ref == 'feat-cmux-next' && '6' || '4' }}
           CMUX_WEB_TEST_SHARD_HEAD_START: "1:120"
           # Where react-apps-check runs (scripts/ci/react_apps_fleet.py): a feat-cmux-next pull request whose pick
           # runs only touched tests runs it on the fleet (ci/steps.toml's react-apps-check, pr-pipeline.yml).
@@ -415,6 +421,13 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -562,6 +575,13 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -584,6 +604,7 @@ jobs:
         id: fsr-bun-cache
         timeout-minutes: 2
         if: ${{ startsWith(runner.name, 'fsr-') }}
+        working-directory: .
         run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
@@ -690,6 +711,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -784,6 +812,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -896,6 +931,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -918,6 +960,7 @@ jobs:
         id: fsr-bun-cache
         timeout-minutes: 2
         if: ${{ startsWith(runner.name, 'fsr-') }}
+        working-directory: .
         run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
@@ -997,7 +1040,7 @@ jobs:
 
       - name: Install headless engines
         working-directory: webviews
-        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && bash "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && bash "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       - name: Run the real-daemon pane checks
         working-directory: webviews
@@ -1020,12 +1063,12 @@ jobs:
           exit "$status"
 
       - name: Mark these agent pane inputs green
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.agent_key != '' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.agent_key != '' }}
         continue-on-error: true
         run: mkdir -p "$RUNNER_TEMP/agent-green-marker" && date -u > "$RUNNER_TEMP/agent-green-marker/passed"
 
       - name: Save the agent pane green marker
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.agent_key != '' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.agent_key != '' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1059,6 +1102,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -1296,6 +1346,13 @@ jobs:
             echo "warm=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (vars.CI_REACT_SHARD_RECEIPT || '1') != '0'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Same-input receipt (scripts/ci/react_shard_receipt.py): this shard already went green on exactly these inputs
       # (the merge commit's and its parent's input files (the ones whose change runs this check), this run's shard handoff, the shard and the run's
       # configuration), so it restores that run's head results and skips every step that would compute them again.
@@ -1357,6 +1414,7 @@ jobs:
         id: fsr-bun-cache
         timeout-minutes: 2
         if: ${{ startsWith(runner.name, 'fsr-') }}
+        working-directory: .
         run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
@@ -1420,10 +1478,20 @@ jobs:
           ref: ${{ github.sha }}
           path: .build/node-pin
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.receipt.outputs.hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
       - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.receipt.outputs.hit != 'true' }}
@@ -1739,7 +1807,7 @@ jobs:
         if: ${{ steps.receipt.outputs.hit != 'true' && steps.shard-tests.outputs.none != 'true' }}
         continue-on-error: true
         working-directory: webviews
-        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$(git rev-parse --show-toplevel)/scripts/ci/pin-browser-test-font.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$(git rev-parse --show-toplevel)/scripts/ci/pin-browser-test-font.sh"
 
       # The fixture copies the real webviews tree, so a finding already on the base fails it too: #48230's experiment
       # id agent-pane.high-contrast-look made it red on feat-cmux-next, and every web-view pull request's shard 1 went
@@ -1896,7 +1964,11 @@ jobs:
           # needed to narrow them: they ran 4 at a time on 16 vCPU before it, and its jobs / 4
           # took them to 2, which doubled the phase that is most of a shard's wall time. The
           # shard split reads these widths (run-webviews-tests.sh), so it balances on them.
-          CMUX_WEB_TEST_DEV_JOBS: "4"
+          # A pull request into feat-cmux-next runs them 6 at a time: on run 42520388932 a dev file
+          # took about as long 4 at once as alone (35 -> 17 s, 224 -> 196, 24 -> 22), and the split's
+          # model of that run puts the slowest shard at 564 s at 6 against 655 s at 4, on every
+          # webview head's verdict (pr-verdict-fast). Pushes and main keep 4.
+          CMUX_WEB_TEST_DEV_JOBS: ${{ github.base_ref == 'feat-cmux-next' && '6' || '4' }}
           # A pull request's red files run again 3 at a time before any alone retry (run-webviews-tests.sh); a file red
           # again on the same tests gets no alone retry, react-apps-base-check judges it. In 14 shard logs after #49329
           # the one-at-a-time retries were 31% of the test step and 108 of 113 failed the same tests again. A push keeps
@@ -2294,6 +2366,12 @@ jobs:
           name: ${{ needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.outputs.web_bundle_artifact || needs.react-apps-base-bundles.outputs.web_bundle_artifact }}
           path: ${{ runner.temp }}/ci-web-base-bundles
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The head's runner and font pin, as the base check's replay uses them; then the merge parent, as it does.
       - name: Pick this shard's base reds
         id: pick
@@ -2307,7 +2385,7 @@ jobs:
           mkdir -p "$runner"
           cp scripts/ci/run-webviews-tests.sh scripts/ci/timeout.sh scripts/ci/webviews_test_results.py scripts/ci/webviews_test_shards.py \
             scripts/ci/guards_new_reds.py scripts/ci/webviews_test_history.py scripts/ci/test_reds.py "$runner/"
-          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/playwright-install.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
           # The head's Node pin: the base checked out next may predate .node-version.
           echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
           # The head shards run only the change's affected files (empty: every file), so only those can be red there.
@@ -2431,7 +2509,7 @@ jobs:
       - name: Install headless engines
         if: ${{ steps.pick.outputs.files != '0' }}
         working-directory: webviews
-        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
+        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && bash "$RUNNER_TEMP/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
 
       # The base check's replay with the head's runner and no retry, at the head shards' widths (the base check
       # replays one at a time; one at a time here, shard 1's 600 s file plus the others ran past the head shards).
@@ -2441,7 +2519,7 @@ jobs:
         env:
           CMUX_NEXT_STYLE_GUARDS: warn
           CMUX_WEB_TEST_JOBS: "8"
-          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_DEV_JOBS: ${{ github.base_ref == 'feat-cmux-next' && '6' || '4' }}
           CMUX_WEB_TEST_SIZED_FOR_VCPU: "16"
           CMUX_WEB_TEST_RETRIES: "0"
           SHARD: ${{ matrix.shard }}
@@ -2521,6 +2599,12 @@ jobs:
           pattern: react-apps-head-results-shard*
           path: ${{ runner.temp }}/head-shards
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A shard that published no results fails the check here, as its missing download failed its own base check.
       - name: Join the head shards' results
         env:
@@ -2579,7 +2663,7 @@ jobs:
           date +%s > "$RUNNER_TEMP/job-started"
           # The head's font pin, kept for the base's engines: a base from before it has no such script, and the
           # comparison has to draw the same face as the head did (pin-browser-test-font.sh needs no checkout).
-          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/playwright-install.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
           # The head's Node pin: the base checked out next may predate .node-version.
           echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
           git checkout -q --detach HEAD^1
@@ -2789,7 +2873,7 @@ jobs:
       - name: Install headless engines
         if: ${{ steps.head.outputs.reds != '0' && steps.history.outputs.replay != '0' }}
         working-directory: webviews
-        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
+        run: bash "$RUNNER_TEMP/apt-no-service-restarts.sh" && bash "$RUNNER_TEMP/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$RUNNER_TEMP/pin-browser-test-font.sh"
 
       # Its compare exits red on the change's reds and lists their files for the head re-run below;
       # the job's verdict is the last step's. A red the base passed is replayed there again, at most
@@ -2997,7 +3081,7 @@ jobs:
       - name: Install head headless engines
         if: ${{ steps.base.outputs.rerun == 'true' }}
         working-directory: webviews
-        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$(git rev-parse --show-toplevel)/scripts/ci/pin-browser-test-font.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh" && "$(git rev-parse --show-toplevel)/scripts/ci/pin-browser-test-font.sh"
 
       - name: Re-run the change's reds alone on the head
         id: rerun
@@ -3105,11 +3189,11 @@ jobs:
           PY
 
       - name: Save the green marker for these React inputs
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
         continue-on-error: true
         run: mkdir -p "$RUNNER_TEMP/react-green-marker" && date -u > "$RUNNER_TEMP/react-green-marker/passed"
       - name: Save the green marker (cache)
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -3151,6 +3235,13 @@ jobs:
           pattern: webviews-test-durations*
           path: ${{ runner.temp }}/durations
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.durations-download.outcome == 'success'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge the duration manifest
         id: durations-merge
         if: ${{ steps.durations-download.outcome == 'success' }}
@@ -3235,6 +3326,15 @@ jobs:
           key: webviews-test-history-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: webviews-test-history-${{ github.ref_name }}-
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.history-download.outcome == 'success'"
+        # Optional upkeep, as every step before the stuck-reds one: a missed lay never reddens a push.
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The artifact first; when its list or download answers no (a 403 from the repository's spent token quota), wait
       # up to 25 min for its reset, then use the cached copy. When neither reads, a fresh history of this push alone goes
       # to the cache only (fresh=true): saving it as the artifact would replace the whole accumulated history with one
@@ -3362,6 +3462,13 @@ jobs:
       - name: Install Rust
         run: ./scripts/install-rust-ci.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.
@@ -3486,6 +3593,13 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A job that never checked out has no script; skip like its checkout did.

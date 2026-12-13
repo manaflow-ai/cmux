@@ -69,7 +69,7 @@ enum HomeChiefOnboardingStrings {
     /// A typed answer on the harness step that names no harness.
     static var harnessUnknown: String {
         String(localized: "home.chiefOnboarding.harness.unknown",
-               defaultValue: "Reply with Claude, Codex, Antigravity or Particle-1, or tap a card below.", bundle: .localizedModule)
+               defaultValue: "Reply with Claude, Codex, Antigravity or OpenCode, or tap a card below.", bundle: .localizedModule)
     }
 
     // What Chief does (the first step).
@@ -98,8 +98,8 @@ enum HomeChiefOnboardingStrings {
         case HomeChiefOnboardingEngine.antigravity:
             String(localized: "home.chiefOnboarding.harness.antigravity", defaultValue: "Runs on this Mac with your Google account.",
                    bundle: .localizedModule)
-        case HomeChiefOnboardingEngine.particle:
-            String(localized: "home.chiefOnboarding.harness.particle", defaultValue: "Free hosted inference. Non-ZDR, shared for training.",
+        case HomeChiefOnboardingEngine.opencode:
+            String(localized: "home.chiefOnboarding.harness.opencode", defaultValue: "Runs on this Mac with your OpenCode key.",
                    bundle: .localizedModule)
         case ChiefBackend.muse.id:
             String(localized: "home.chiefOnboarding.harness.muse", defaultValue: "Runs on this Mac with your Muse sign-in.", bundle: .localizedModule)
@@ -109,17 +109,131 @@ enum HomeChiefOnboardingStrings {
         }
     }
     static var antigravity: String { String(localized: "home.chiefOnboarding.harness.antigravity.title", defaultValue: "Antigravity", bundle: .localizedModule) }
-    static var particle: String { String(localized: "home.chiefOnboarding.harness.particle.title", defaultValue: "Particle-1", bundle: .localizedModule) }
-    static var freeTag: String { String(localized: "home.chiefOnboarding.harness.free", defaultValue: "Free", bundle: .localizedModule) }
-    /// Particle-1's model, as the person's answer names it.
-    static var particleModel: String { String(localized: "home.chiefOnboarding.harness.particle.model", defaultValue: "Non-ZDR", bundle: .localizedModule) }
-    /// The notice under the harness cards while Particle-1 is picked: its title, in bold, then its line.
-    static var particleNoticeTitle: String {
-        String(localized: "home.chiefOnboarding.harness.particle.noticeTitle", defaultValue: "Free non-ZDR inference.", bundle: .localizedModule)
+    static var opencode: String { String(localized: "home.chiefOnboarding.harness.opencode.title", defaultValue: "OpenCode", bundle: .localizedModule) }
+    // The harness step's setup (outputs/2026-12-09-chief-onboarding-harnesses, A Tiles).
+    /// Chief's line on the harness step while no offered harness is signed in on this Mac.
+    static var harnessNoneReady: String {
+        String(localized: "home.chiefOnboarding.harness.noneReady",
+               defaultValue: "I run on a coding agent, and none is signed in on this Mac yet. Pick one: I install it, then you sign in with your account.",
+               bundle: .localizedModule)
     }
-    static var particleNotice: String {
-        String(localized: "home.chiefOnboarding.harness.particle.notice",
-               defaultValue: "Particle may retain prompts, files and outputs for training. Switch harnesses any time.", bundle: .localizedModule)
+    /// A harness card's state, at its trailing edge.
+    static var stateReady: String { String(localized: "home.chiefOnboarding.setup.ready", defaultValue: "Ready", bundle: .localizedModule) }
+    static var stateSignIn: String { String(localized: "home.chiefOnboarding.setup.signIn", defaultValue: "Sign in", bundle: .localizedModule) }
+    static var stateSetUp: String { String(localized: "home.chiefOnboarding.setup.setUp", defaultValue: "Set up", bundle: .localizedModule) }
+    static var stateInstalling: String { String(localized: "home.chiefOnboarding.setup.installing", defaultValue: "Installing", bundle: .localizedModule) }
+    static var stateSigningIn: String { String(localized: "home.chiefOnboarding.setup.signingIn", defaultValue: "Signing in", bundle: .localizedModule) }
+    /// A harness card's line for its setup.
+    static func setupLine(_ setup: HomeChiefOnboardingEngine.Setup) -> String {
+        switch setup.state {
+        case .ready:
+            setup.label.map { String(format: String(localized: "home.chiefOnboarding.setup.signedInAs", defaultValue: "Signed in as %@.",
+                                                    bundle: .localizedModule), $0) }
+                ?? String(localized: "home.chiefOnboarding.setup.signedIn", defaultValue: "Signed in on this Mac.", bundle: .localizedModule)
+        case .signInRequired:
+            String(localized: "home.chiefOnboarding.setup.notSignedIn", defaultValue: "Installed. Not signed in yet.", bundle: .localizedModule)
+        case .notInstalled:
+            String(localized: "home.chiefOnboarding.setup.notInstalled", defaultValue: "Not on this Mac yet.", bundle: .localizedModule)
+        }
+    }
+    /// The CLI a harness installs ("Claude Code").
+    static func product(_ id: String) -> String {
+        switch id {
+        case ChiefBackend.claude.id: "Claude Code" // l10n-allow: a product name, never translated
+        case ChiefBackend.codex.id: ChiefBackend.codex.title
+        case HomeChiefOnboardingEngine.antigravity: antigravity
+        case HomeChiefOnboardingEngine.opencode: opencode
+        default: id
+        }
+    }
+    static func installTitle(_ product: String) -> String {
+        String(format: String(localized: "home.chiefOnboarding.setup.install.title", defaultValue: "Install %@", bundle: .localizedModule), product)
+    }
+    static func installingTitle(_ product: String) -> String {
+        String(format: String(localized: "home.chiefOnboarding.setup.installing.title", defaultValue: "Installing %@", bundle: .localizedModule), product)
+    }
+    static func installedTitle(_ product: String) -> String {
+        String(format: String(localized: "home.chiefOnboarding.setup.installed.title", defaultValue: "%@ is installed", bundle: .localizedModule), product)
+    }
+    static var installDetail: String {
+        String(localized: "home.chiefOnboarding.setup.install.detail", defaultValue: "cmux runs its official installer.", bundle: .localizedModule)
+    }
+    static var install: String { String(localized: "home.chiefOnboarding.setup.install", defaultValue: "Install", bundle: .localizedModule) }
+    // retry-prompt-ok: runs the installer again, which installs software on this Mac: the person chooses
+    static var tryAgain: String { String(localized: "home.chiefOnboarding.setup.tryAgain", defaultValue: "Try again", bundle: .localizedModule) }
+    static var cancel: String { String(localized: "home.chiefOnboarding.setup.cancel", defaultValue: "Cancel", bundle: .localizedModule) }
+    static func signInTitle(_ harness: String) -> String {
+        String(format: String(localized: "home.chiefOnboarding.setup.signIn.title", defaultValue: "Sign in to %@", bundle: .localizedModule), harness)
+    }
+    /// The sign-in row's line before the install is done.
+    static var signInNext: String {
+        String(localized: "home.chiefOnboarding.setup.signIn.next", defaultValue: "Next, you sign in with your account. It stays on this Mac.",
+               bundle: .localizedModule)
+    }
+    /// The way tabs.
+    static func wayTitle(_ way: String) -> String {
+        switch way {
+        case "device": String(localized: "home.chiefOnboarding.setup.way.device", defaultValue: "Device code", bundle: .localizedModule)
+        case "key": String(localized: "home.chiefOnboarding.setup.way.key", defaultValue: "API key", bundle: .localizedModule)
+        default: String(localized: "home.chiefOnboarding.setup.way.browser", defaultValue: "Browser", bundle: .localizedModule)
+        }
+    }
+    /// The grey line under the ways, for `way` on harness `id`, while nothing runs.
+    static func wayHelp(_ way: String, harness id: String) -> String {
+        switch way {
+        case "device":
+            String(localized: "home.chiefOnboarding.setup.help.device", defaultValue: "Shows a code to enter on the ChatGPT page.", bundle: .localizedModule)
+        // Only OpenCode signs in with a key here (HomeChiefOnboardingChief.ways).
+        case "key":
+            String(localized: "home.chiefOnboarding.setup.help.opencodeKey", defaultValue: "Paste a key from your OpenCode account.",
+                   bundle: .localizedModule)
+        default:
+            String(localized: "home.chiefOnboarding.setup.help.browser", defaultValue: "Opens sign-in in your browser.", bundle: .localizedModule)
+        }
+    }
+    /// The grey line while a sign-in waits: the device code to type, else the browser's approve.
+    static func waitHelp(code: String?) -> String {
+        if let code {
+            return String(format: String(localized: "home.chiefOnboarding.setup.wait.code", defaultValue: "Enter %@ on the page that opened.",
+                                         bundle: .localizedModule), code)
+        }
+        return String(localized: "home.chiefOnboarding.setup.wait.browser", defaultValue: "Approve on the page that opened in your browser.",
+                      bundle: .localizedModule)
+    }
+    /// The sign-in row's button for `way` on harness `id`.
+    static func signInButton(_ way: String, harness id: String) -> String {
+        switch way {
+        case "device": return String(localized: "home.chiefOnboarding.setup.button.code", defaultValue: "Get a code", bundle: .localizedModule)
+        case "key": return String(localized: "home.chiefOnboarding.setup.button.key", defaultValue: "Save key", bundle: .localizedModule)
+        default:
+            let account = switch id {
+            case ChiefBackend.codex.id: "ChatGPT" // l10n-allow: a brand name, never translated
+            case HomeChiefOnboardingEngine.antigravity: "Google" // l10n-allow: a brand name, never translated
+            default: ChiefBackend.claude.title
+            }
+            return String(format: String(localized: "home.chiefOnboarding.setup.button.browser", defaultValue: "Sign in with %@", bundle: .localizedModule),
+                          account)
+        }
+    }
+    /// The grey line while a sign-in waits for the code its page shows (Claude, Antigravity); `wrong`, after a code
+    /// that did not work.
+    static func codeHelp(wrong: Bool) -> String {
+        wrong ? String(localized: "home.chiefOnboarding.setup.code.wrong", defaultValue: "That code did not work. Copy it again from the page.",
+                       bundle: .localizedModule)
+            : String(localized: "home.chiefOnboarding.setup.code.help", defaultValue: "Sign in on the page that opened, then paste the code it shows.",
+                     bundle: .localizedModule)
+    }
+    /// The link to OpenCode's key page.
+    static var getKey: String { String(localized: "home.chiefOnboarding.setup.getKey", defaultValue: "Get a key", bundle: .localizedModule) }
+    static var codePlaceholder: String {
+        String(localized: "home.chiefOnboarding.setup.code.placeholder", defaultValue: "Paste the code", bundle: .localizedModule)
+    }
+    static var keyPlaceholder: String {
+        String(localized: "home.chiefOnboarding.setup.key.placeholder", defaultValue: "Paste your key", bundle: .localizedModule)
+    }
+    static var signInFailed: String {
+        // retry-prompt-ok: the person starts it again only when they choose
+        String(localized: "home.chiefOnboarding.setup.signIn.failed", defaultValue: "The sign-in did not finish. Try again.", bundle: .localizedModule)
     }
     static var defaultTag: String { String(localized: "home.chiefOnboarding.harness.default", defaultValue: "Default", bundle: .localizedModule) }
     static var model: String { String(localized: "home.chiefOnboarding.model", defaultValue: "Model", bundle: .localizedModule) }

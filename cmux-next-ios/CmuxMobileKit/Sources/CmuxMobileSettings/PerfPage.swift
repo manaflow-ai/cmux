@@ -19,6 +19,8 @@ struct PerfPage: View {
 
     var body: some View {
         List {
+            ListLoadSection()
+
             Section {
                 Toggle(isOn: Binding(get: { monitor == "on" }, set: { tools.setMonitoring($0) })) {
                     SettingsLabel(verbatim: "Performance Monitor", symbol: "gauge.with.dots.needle.67percent")
@@ -123,6 +125,56 @@ struct PerfPage: View {
             }
         }
         .settingsPage("Performance")
+    }
+}
+
+/// The last cold Workspaces list load, read every 2 s: its total, the phase that took longest, the
+/// bytes, and what the phone and the Mac agreed on (`WorkspaceListLoad`). The dashboard draws each
+/// load's phases; this is the one line to read on the phone itself.
+private struct ListLoadSection: View {
+    @State private var load: WorkspaceListLoad?
+
+    var body: some View {
+        Section {
+            if let load {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: Self.headline(load)).font(theme.type.rowTitle.monospacedDigit())
+                        .foregroundStyle(theme.colors.label)
+                    Text(verbatim: Self.detail(load)).font(theme.type.meta.monospacedDigit())
+                        .foregroundStyle(theme.colors.label2)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settings.perf.listload")
+            } else {
+                Text(verbatim: "No list load yet. Relaunch the app to measure a cold one.")
+                    .foregroundStyle(theme.colors.label2)
+            }
+        } header: {
+            Text(verbatim: "Last Workspaces List Load")
+        } footer: {
+            Text(verbatim: "From launch to the moment \u{201C}Updating\u{2026}\u{201D} goes. Developer \u{2192} Switches \u{2192} Workspaces Compression, Omit Empty and Slim Rows turn each part off to compare.")
+        }
+        .task {
+            while !Task.isCancelled {
+                let latest = WorkspaceListLoadRecorder.shared.lastCold() ?? WorkspaceListLoadRecorder.shared.loads().last
+                if latest != load { load = latest }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    static func headline(_ load: WorkspaceListLoad) -> String {
+        let total = load.totalMs.map { String(format: "%.1f s", $0 / 1000) } ?? "running"
+        let biggest = load.biggestPhase.map { " \u{00B7} most in \($0.name) \(String(format: "%.1f s", $0.ms / 1000))" } ?? ""
+        return "\(total) for \(load.rows.map(String.init) ?? "?") rows\(biggest)"
+    }
+
+    static func detail(_ load: WorkspaceListLoad) -> String {
+        let wire = ByteCountFormatter.string(fromByteCount: Int64(load.wireBytes), countStyle: .file)
+        let text = ByteCountFormatter.string(fromByteCount: Int64(load.bytes), countStyle: .file)
+        let caps = load.capabilities.filter { $0 != .pages }.map { $0.rawValue.replacingOccurrences(of: "list-workspaces-", with: "") }
+        return "\(load.kind.rawValue), \(load.network ?? "?") via \(load.path ?? "?") \u{00B7} \(load.pageCount) pages, "
+            + "\(wire) on the wire (\(text) text) \u{00B7} \(caps.isEmpty ? "no compression or slim rows" : caps.joined(separator: ", "))"
     }
 }
 #endif

@@ -137,7 +137,7 @@ final class CloseUndoToasts {
         if let workspace = first.workspace?.workspace, parts.allSatisfy({ $0.pane.workspace?.workspace === workspace }), TabCloseKind(panes: workspace.screens.flatMap(\.panes).map { model in
             let closing = parts.filter { $0.pane.pane === model }.flatMap(\.ids)
             return (!closing.isEmpty, services.paneController(for: model).map { TabCloseGuard.empties($0, closing: closing) } ?? model.tabs.isEmpty)
-        }, home: workspace.isAnyHome) == .workspace {
+        }, home: workspace.isAnyHome || services.windowController(showing: first)?.state.docks.isDocked(workspace.id) == true) == .workspace { // a dock keeps its empty Dock page
             var run = user ? ActionInvocation(closingRow: workspace.id) : ActionInvocation(target: .init(kind: .workspace, id: workspace.id), origin: ActionRunScope.current?.origin ?? .cli).confirmed()
             run.closesRowOnly = true
             _ = services.registry.perform("closeWorkspace", invocation: run.onMachine(daemon.machineID)); return

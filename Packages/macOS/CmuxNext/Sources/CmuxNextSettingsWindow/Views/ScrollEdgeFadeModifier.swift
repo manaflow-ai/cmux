@@ -8,14 +8,19 @@ import SwiftUI
 /// crossfade under Reduce Motion). A mask, not a color, so it matches every
 /// theme. Content insets are not visible
 /// area, and overscroll past an end counts as that end.
+///
+/// Bottom only (`fading`): the top edge is the system's scroll edge under the bar (`scrollTopBar`,
+/// Aziz 2026-12-06: "i only care about the scroll edge effect from the top").
 struct ScrollEdgeFadeModifier: ViewModifier {
+    /// The edges this modifier may fade.
+    var fading: ScrollEdges = [.top, .bottom]
     @State private var edges: ScrollEdges = []
 
     func body(content: Content) -> some View {
         tracked(content)
             .mask {
                 GeometryReader { proxy in
-                    LinearGradient(stops: Self.stops(edges: edges, height: proxy.size.height), startPoint: .top, endPoint: .bottom)
+                    LinearGradient(stops: Self.stops(edges: edges.intersection(fading), height: proxy.size.height), startPoint: .top, endPoint: .bottom)
                 }
             }
     }
@@ -62,6 +67,6 @@ struct ScrollEdgeFadeModifier: ViewModifier {
 
 extension View {
     /// Fades the scroll view's edges that have content hidden beyond them.
-    func scrollEdgeFade() -> some View { modifier(ScrollEdgeFadeModifier()) }
+    func scrollEdgeFade(_ fading: ScrollEdges = [.top, .bottom]) -> some View { modifier(ScrollEdgeFadeModifier(fading: fading)) }
 
 }

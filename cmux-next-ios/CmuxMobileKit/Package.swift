@@ -108,6 +108,8 @@ let package = Package(
         .target(name: "CmuxMobileTransport", dependencies: [
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
+            // The session timeline (SessionTimeline): link, channel and request steps.
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
         ], resources: [.process("Resources")]),
         // Markdown: native block renderer for transcripts, WKWebView renderer (pooled) for the Feed and math.
         .target(name: "CmuxMobileMarkdown", dependencies: ["CmuxMobileDesign", "CmuxMobileModel"], resources: [.copy("Resources/web")]),

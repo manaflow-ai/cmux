@@ -749,8 +749,12 @@
     "param:_acpmux/watch#limit",
     "param:_acpmux/watch#listEpoch",
     "param:_acpmux/watch#withTools",
+    "param:_acpmux/watch_take_over#endsOwner",
+    "param:_acpmux/watch_take_over#endsTerminal",
     "param:_acpmux/watch_take_over#ifLive",
     "param:_acpmux/watch_take_over#sessionId",
+    "param:_acpmux/watch_take_over#stopsWork",
+    "param:_acpmux/watch_take_over#waitWhileLive",
     "param:acp.session.fork#beforePromptId",
     "param:acp.session.fork#cancelToken",
     "param:acp.session.fork#harness",
@@ -789,6 +793,12 @@
     "param:session/signature#sessionIds"
   ],
   "capabilities": {
+    "accounts-events-v1": [
+      "method:_acpmux/accounts/models",
+      "method:_acpmux/accounts/state",
+      "method:_acpmux/chat/select",
+      "notify:_acpmux/accounts_changed"
+    ],
     "acp.session.fork.subagent.v1": [
       "method:acp.session.fork"
     ],

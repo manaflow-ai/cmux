@@ -2,51 +2,15 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 static HOME_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-pub const V2_SURFACES: [&str; 5] = ["books", "list", "chat", "peers", "start"];
-
-/// The opt-in v2 surfaces. Unknown names are intentionally ignored so a newer
-/// config remains readable by an older daemon.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(transparent)]
-pub struct V2Surfaces(pub Vec<String>);
-
-impl V2Surfaces {
-    pub fn enabled(&self) -> BTreeSet<&str> {
-        let mut known = BTreeSet::new();
-        for name in &self.0 {
-            if V2_SURFACES.contains(&name.as_str()) {
-                known.insert(name.as_str());
-            } else {
-                log_unknown_surface(name);
-            }
-        }
-        if known.contains("chat") || known.contains("start") {
-            known.insert("books");
-        }
-        known
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-fn log_unknown_surface(name: &str) {
-    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
-        std::sync::OnceLock::new();
-    let seen = SEEN.get_or_init(|| std::sync::Mutex::new(HashSet::new()));
-    if let Ok(mut names) = seen.lock()
-        && names.insert(name.to_owned())
-    {
-        tracing::warn!(surface = name, "ignoring unknown acpmux.v2 surface");
-    }
-}
+// The opt-in `acpmux.v2` surfaces (`config/v2_surfaces.rs`).
+mod v2_surfaces;
+pub use v2_surfaces::{V2_SURFACES, V2Surfaces};
 
 /// Set the state directory for this process, below `ACPMUX_HOME` in
 /// precedence. A host binary uses it to keep a tagged build's daemon apart
@@ -1066,6 +1030,13 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
     if let Some(f) = &profile.family {
         return f.clone();
     }
+    // A registry profile without an explicit family would otherwise be
+    // grouped with GitHub CLI accounts by its first word.
+    if name == "github-copilot-cli"
+        && crate::registry::copilot_login_argv(name, &profile.argv).is_some()
+    {
+        return name.to_owned();
+    }
     program_agent(profile).map(str::to_owned).unwrap_or_else(|| name_agent(name))
 }
 
@@ -1295,6 +1266,20 @@ impl Default for TuiConfig {
     }
 }
 
+/// The `artifacts` and `meshRelay` keys of config.json, read on their own (the server loads no
+/// profiles to answer `tools/list`).
+pub fn artifacts_settings_from(
+    text: &str,
+) -> (ArtifactsConfig, Option<crate::mesh_http::MeshRelayConfig>) {
+    let value: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
+    let artifacts = value
+        .get("artifacts")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let relay = value.get("meshRelay").and_then(|v| serde_json::from_value(v.clone()).ok());
+    (artifacts, relay)
+}
+
 /// `artifacts` in the config: the agent artifact tools (`acpmux_mcp_artifacts.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1415,7 +1400,7 @@ pub struct TransportConfig {
     pub wireguard: bool,
     /// Static Labs mesh interface; ignored while wireguard is disabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wireguard_static: Option<crate::wireguard::StaticConfig>,
+    pub wireguard_static: Option<crate::wireguard_config::StaticConfig>,
 }
 
 impl TitlesConfig {
