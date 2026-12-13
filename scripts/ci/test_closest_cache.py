@@ -119,7 +119,7 @@ class ClosestCacheTest(unittest.TestCase):
         self.store(self.shas[4])  # DEST's marker now says shas[4]
         (self.dest / "out.o").write_text("local edits")
         # remove the shas[4] snapshot so the best snapshot is shas[1]
-        subprocess.run(["rm", "-rf", str(self.root / "dd" / "trusted" / self.shas[4])])
+        subprocess.run(["rm", "-rf", str(self.root / "dd" / "trusted" / cc.snapshot_name(self.shas[4], str(self.dest), str(self.repo.resolve())))])
         r = self.pick(self.shas[5])
         self.assertFalse(r["hit"])
         self.assertTrue(r["kept_dest"])
@@ -141,7 +141,7 @@ class ClosestCacheTest(unittest.TestCase):
         time.sleep(1.05)
         self.store(self.shas[4], keep=10)
         # a PR based at shas[0] picks shas[0] after the newer ones exist: it is not superseded
-        meta_path = self.root / "dd" / "trusted" / self.shas[0] / cc.META
+        meta_path = self.root / "dd" / "trusted" / cc.snapshot_name(self.shas[0], str(self.dest), str(self.repo.resolve())) / cc.META
         meta = json.loads(meta_path.read_text())
         meta["last_used"] = int(time.time()) + 5
         meta_path.write_text(json.dumps(meta))
@@ -160,6 +160,54 @@ class ClosestCacheTest(unittest.TestCase):
         self.assertFalse(r["stored"])
         self.assertEqual(r["reason"], "already stored")
 
+    def test_same_commit_can_seed_multiple_build_slots(self):
+        sha = self.shas[-1]
+        first = self.dest
+        self.assertTrue(self.store(sha)["stored"])
+        self.dest = self.tmp / "dd-second"
+        self.assertTrue(self.store(sha)["stored"])
+        rows = self.run_cc("list", "--kind", "dd")["snapshots"]
+        self.assertEqual({s["built_path"] for s in rows}, {str(first), str(self.dest)})
+        for slot in (first, self.dest):
+            subprocess.run(["rm", "-rf", str(slot)], check=True)
+            result = self.pick(sha, dest=slot)
+            self.assertTrue(result["hit"], result)
+            self.assertEqual(result["candidates"], 1)
+            self.assertEqual((slot / "out.o").read_text(), f"built {sha}")
+
+    def test_same_commit_and_build_path_can_seed_multiple_checkouts(self):
+        sha = self.shas[-1]
+        first = self.repo
+        self.assertTrue(self.store(sha)["stored"])
+        second = self.tmp / "second-src"
+        sh(self.tmp, "git", "clone", "-q", str(first), str(second))
+        self.repo = second
+        self.assertTrue(self.store(sha)["stored"])
+        rows = self.run_cc("list", "--kind", "dd")["snapshots"]
+        self.assertEqual({s["src_path"] for s in rows}, {str(first.resolve()), str(second.resolve())})
+        for checkout in (first, second):
+            self.repo = checkout
+            subprocess.run(["rm", "-rf", str(self.dest)], check=True)
+            result = self.pick(sha)
+            self.assertTrue(result["hit"], result)
+            self.assertEqual(result["candidates"], 1)
+
+    def test_legacy_commit_only_snapshot_remains_readable(self):
+        sha = self.shas[-1]
+        self.store(sha)
+        ns = self.root / "dd" / "trusted"
+        (ns / cc.snapshot_name(sha, str(self.dest), str(self.repo.resolve()))).rename(ns / sha)
+        subprocess.run(["rm", "-rf", str(self.dest)], check=True)
+        self.assertTrue(self.pick(sha)["hit"])
+
+    def test_existing_snapshot_refreshes_live_build_marker(self):
+        sha = self.shas[-1]
+        self.store(sha)
+        (self.dest / cc.MARKER).unlink()
+        self.assertFalse(self.store(sha)["stored"])
+        marker = json.loads((self.dest / cc.MARKER).read_text())
+        self.assertEqual(marker["sha"], sha)
+        self.assertEqual(marker["origin"], "build")
 
     def test_trusted_store_refuses_a_pr_head(self):
         side = self.side_commit()
