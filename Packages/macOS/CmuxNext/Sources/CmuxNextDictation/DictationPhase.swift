@@ -4,6 +4,7 @@ public import Foundation
 public enum DictationPermission: String, Equatable, Sendable {
     case microphone
     case speechRecognition
+    case accessibility
 }
 
 /// Where a dictation session is.

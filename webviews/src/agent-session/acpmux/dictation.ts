@@ -9,8 +9,8 @@ import {
   type DictationUpdate,
 } from "./dictationText";
 import type { MarkdownFieldHandle } from "./MarkdownField";
-import { composerSettingsSnapshot } from "./composerSettings";
-import { handoffFailure } from "./dictationSources";
+import { composerSettingsSnapshot, type DictationSource } from "./composerSettings";
+import { handoffNotice } from "./dictationSources";
 import { useT } from "./i18n";
 import { NativeError } from "./nativeError";
 import { focusRoute } from "../../ui/focusRoute";
@@ -84,6 +84,8 @@ export type Dictation = {
   /// The denied or failed state the composer shows until dismissed or the next start.
   notice: DictationUpdate | null;
   toggle(): void;
+  /// Starts dictation with `source` right after choosing it from the mic's context menu.
+  startWithSource?(source: DictationSource): void;
   /// Ends the session and keeps its words; `then` runs once they have landed in the prompt (the
   /// composer's Send, which ends dictation and sends), never after Esc cancels it.
   finish(then?: () => void): void;
@@ -255,14 +257,7 @@ export function useDictation(
 
   // A hand-off the shortcut asked for and the host could not make.
   useEffect(() => {
-    const listener = (code: string) =>
-      setNotice({
-        state: "failed",
-        text: "",
-        level: 0,
-        cancelled: false,
-        message: handoffFailure(code, composerSettingsSnapshot().dictationSource, t),
-      });
+    const listener = (code: string) => setNotice(handoffNotice(code, composerSettingsSnapshot().dictationSource, t));
     handoffListeners.add(listener);
     return () => {
       handoffListeners.delete(listener);
@@ -308,13 +303,7 @@ export function useDictation(
           setNotice(null);
           void call("dictation.handoff").catch((error: unknown) => {
             const code = error instanceof NativeError ? error.code : undefined;
-            setNotice({
-              state: "failed",
-              text: "",
-              level: 0,
-              cancelled: false,
-              message: handoffFailure(code, source, t),
-            });
+            setNotice(handoffNotice(code, source, t));
           });
           return;
         }
@@ -323,6 +312,25 @@ export function useDictation(
           requested.current = false;
           // The host's refusal reads as "Dictation is not available." (its words go to the log);
           // a page with no host to ask says the same, never "Request failed".
+          if (!(error instanceof NativeError && error.code === "native.not_connected"))
+            console.warn("agent pane: dictation did not start", error);
+          setNotice({ state: "failed", text: "", level: 0, cancelled: false, message: t("dictation.unavailable") });
+        });
+      },
+      startWithSource(source) {
+        focusRoute(prompt.current, "system", "dictation started");
+        setNotice(null);
+        if (source !== "cmux") {
+          void call("dictation.handoff").catch((error: unknown) => {
+            const code = error instanceof NativeError ? error.code : undefined;
+            setNotice(handoffNotice(code, source, t));
+          });
+          return;
+        }
+        if (active) return;
+        requested.current = true;
+        void call("dictation.toggle").catch((error: unknown) => {
+          requested.current = false;
           if (!(error instanceof NativeError && error.code === "native.not_connected"))
             console.warn("agent pane: dictation did not start", error);
           setNotice({ state: "failed", text: "", level: 0, cancelled: false, message: t("dictation.unavailable") });
