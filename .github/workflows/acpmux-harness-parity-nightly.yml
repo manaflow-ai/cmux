@@ -20,6 +20,7 @@ on:
       - scripts/measure/acpmux-overhead-budgets.json
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/fleet-client/action.yml
+      - .github/actions/ci-infra-lay/action.yml
   workflow_dispatch:
     inputs:
       n:
@@ -63,10 +64,17 @@ jobs:
           sparse-checkout: |
             /.gitmodules
             /.github/actions/fleet-client/
+            /.github/actions/ci-infra-lay/
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
             /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci in this job (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
 
       - uses: ./.github/actions/fleet-client
         with:
