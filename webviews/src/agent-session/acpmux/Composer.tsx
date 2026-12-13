@@ -220,6 +220,7 @@ import {
   clearAnnotations,
   annotationFilesReading,
   annotationReadsSettled,
+  sendAfterReads,
   filesTooLargeForMessage,
   parseAnnotatedPrompt,
   restoreAnnotations,
@@ -2651,16 +2652,25 @@ function ComposerFrame({
   useInsertionEffect(() => {
     annotationSend.current = (annotations, onTaken) => {
       if (!remote.canSend || sending.current) return false;
-      const taken = onSend(
-        withAnnotations("", annotations),
-        annotationShots(annotations),
-        followUpSteers("return", followUpMode, followUp),
-      );
-      if (taken === false) return false;
-      // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
-      if (taken instanceof Promise) taken.then(onTaken, () => undefined);
-      else onTaken();
-      return true;
+      const go = (ready: readonly ResponseAnnotation[]) => {
+        const taken = onSend(
+          withAnnotations("", ready),
+          annotationShots(ready),
+          followUpSteers("return", followUpMode, followUp),
+        );
+        if (taken === false) return false;
+        // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
+        if (taken instanceof Promise) taken.then(onTaken, () => undefined);
+        else onTaken();
+        return true;
+      };
+      // A file still being read is not on its comment yet: this send waits for it (not the editor, which
+      // may be closed or reopened meanwhile), then goes with the file.
+      if (sessionId && annotationFilesReading(sessionId) > 0) {
+        sendAfterReads(sessionId, annotations, go, () => setAttachError(t("annotation.readTimedOut")));
+        return true;
+      }
+      return go(annotations);
     };
   });
   useEffect(

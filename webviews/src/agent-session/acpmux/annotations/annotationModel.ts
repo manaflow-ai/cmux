@@ -550,6 +550,28 @@ export function annotationReadsSettled(session: string, ms = READ_WAIT_MS): Prom
   });
 }
 
+/** Sends `annotations` once the files being read for this chat are on their comments, with the files as
+ *  the draft has them then (the editor that began a read may be closed or reopened by now). A read that
+ *  never ends calls `onTimeout` and sends nothing. */
+export function sendAfterReads(
+  session: string,
+  annotations: readonly ResponseAnnotation[],
+  send: (ready: readonly ResponseAnnotation[]) => void,
+  onTimeout: () => void,
+): void {
+  if (annotationFilesReading(session) === 0) return send(annotations);
+  void annotationReadsSettled(session).then((settled) => {
+    if (!settled) return onTimeout();
+    const now = annotationDraft(session).annotations;
+    send(
+      annotations.map((one) => {
+        const current = now.find((item) => item.id === one.id);
+        return current ? { ...one, attachments: current.attachments } : one;
+      }),
+    );
+  });
+}
+
 /** The most characters of files and crops one message carries: acpmux's 31 MiB bound less room for the words. */
 export const MAX_MESSAGE_FILE_CHARS = 30 * 1024 * 1024;
 

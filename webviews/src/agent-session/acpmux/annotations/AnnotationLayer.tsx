@@ -65,7 +65,6 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
     attach: t("composer.attach"),
     removeAttachment: (name) => t(ATTACHMENT_LABELS.removeAttachment, { name }),
     reading: t("annotation.fileReading"),
-    stillReading: t("annotation.stillReading"),
   };
   const session = sessionId ?? "";
   const store: AnnotationOverlayStore<ResponseAnnotation, SelectionCandidate> = {

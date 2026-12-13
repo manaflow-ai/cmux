@@ -114,7 +114,6 @@ export type AnnotationLabels = {
   /** A chip standing for a file still being read. */
   reading?: string;
   /** The Send button's title while a file is still being read. */
-  stillReading?: string;
 };
 
 type Watched = { root: Element | null; rows?: string; mounts?: Element | null };
@@ -645,7 +644,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   );
 }
 
-function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidate>({
+export function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidate>({
   store,
   surface,
   focusTick,
@@ -853,9 +852,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // ⌘Return sends in both modes; an opened annotation also shows Send beside Save (Lucas, 2026-12-06:
   // "introduce send button to individual annotations (keep save there too)").
   const canSend = Boolean(store.send);
-  // A file still being read is not on the comment yet: sending then would drop it.
-  const sendReady = canSend && reading === 0;
-  const sending = commandHeld && sendReady;
+  // A send while a file is still being read waits for it (the composer's annotation send), so it keeps the file.
+  const sending = commandHeld && canSend;
   return (
     <Surface
       role="card"
@@ -905,7 +903,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             // A pasted file or picture goes on the comment; pasted words stay the field's.
             const pasted = Array.from(event.clipboardData?.files ?? []);
             if (!attaches || !pasted.length) return;
-            event.preventDefault();
+            // Words pasted with the file (a copied picture's name) still go in the field.
+            if (!event.clipboardData?.getData("text/plain")) event.preventDefault();
             event.stopPropagation();
             attach(pasted);
           }}
@@ -915,7 +914,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
-              if ((isMac ? event.metaKey : event.ctrlKey) && sendReady) sendNow();
+              if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
               else save();
             }
           }}
@@ -980,8 +979,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             <Button
               bare
               className="cv-annotation-editor__send"
-              title={reading ? (labels.stillReading ?? labels.send) : `${labels.send} ${modifier}⏎`}
-              disabled={!sendReady}
+              title={`${labels.send} ${modifier}⏎`}
               onMouseDown={(event) => event.preventDefault()}
               onClick={sendNow}
             >

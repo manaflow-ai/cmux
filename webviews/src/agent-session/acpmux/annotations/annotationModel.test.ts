@@ -34,6 +34,7 @@ import {
   type ResponseAnnotation,
   annotationFilesReading,
   annotationReadsSettled,
+  sendAfterReads,
   beginAnnotationRead,
   filesTooLargeForMessage,
 } from "./annotationModel";
@@ -694,5 +695,87 @@ test("files read for an annotation whose editor closed still land; a message pas
   expect(filesTooLargeForMessage([{ data: "x".repeat(20 * 1024 * 1024) }, { data: "y".repeat(2 * 1024 * 1024) }])).toBe(
     false,
   );
+  resetAnnotationStore();
+});
+
+test("a send while a file is read waits, then goes with the file as the draft has it (the editor closed and reopened meanwhile)", async () => {
+  resetAnnotationStore();
+  const id = addAnnotation("chat", "words", source);
+  const snapshot = annotationDraft("chat").annotations[0]!;
+  const done = beginAnnotationRead("chat");
+  const sent: unknown[][] = [];
+  let timedOut = false;
+  sendAfterReads(
+    "chat",
+    [{ ...snapshot, annotation: "mine" }],
+    (ready) => sent.push([...ready]),
+    () => (timedOut = true),
+  );
+  // The editor closes and reopens mid-read: nothing goes, the read is the chat's.
+  openAnnotationEditor("chat", undefined);
+  openAnnotationEditor("chat", { id, mode: "edit" });
+  await Promise.resolve();
+  expect(sent).toEqual([]);
+  addAnnotationAttachments("chat", id, [png("r1", "R".repeat(100))]);
+  done();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(timedOut).toBe(false);
+  const [ready] = sent[0] as Array<{ annotation?: string; attachments?: { id: string }[] }>;
+  expect(ready?.annotation).toBe("mine");
+  expect(ready?.attachments?.map((file) => file.id)).toEqual(["r1"]);
+  resetAnnotationStore();
+});
+
+test("a send with no read under way goes at once; one whose annotation was deleted mid-read goes as it was", async () => {
+  resetAnnotationStore();
+  const id = addAnnotation("chat", "words", source);
+  const snapshot = annotationDraft("chat").annotations[0]!;
+  const sent: unknown[][] = [];
+  sendAfterReads(
+    "chat",
+    [snapshot],
+    (ready) => sent.push([...ready]),
+    () => undefined,
+  );
+  expect(sent.length).toBe(1);
+  const done = beginAnnotationRead("chat");
+  sendAfterReads(
+    "chat",
+    [snapshot],
+    (ready) => sent.push([...ready]),
+    () => undefined,
+  );
+  removeAnnotation("chat", id);
+  done();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(sent.length).toBe(2);
+  resetAnnotationStore();
+});
+
+test("a send held by a read that never ends says so after the wait and sends nothing", async () => {
+  resetAnnotationStore();
+  const id = addAnnotation("chat", "words", source);
+  const snapshot = annotationDraft("chat").annotations[0]!;
+  expect(id).toBe(snapshot.id);
+  beginAnnotationRead("chat");
+  const sent: unknown[] = [];
+  let timedOut = false;
+  const original = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void) => original(fn, 5)) as unknown as typeof setTimeout;
+  try {
+    sendAfterReads(
+      "chat",
+      [snapshot],
+      (ready) => sent.push(ready),
+      () => (timedOut = true),
+    );
+    await new Promise((resolve) => original(resolve, 30));
+  } finally {
+    globalThis.setTimeout = original;
+  }
+  expect(timedOut).toBe(true);
+  expect(sent).toEqual([]);
   resetAnnotationStore();
 });
