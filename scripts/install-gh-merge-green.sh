@@ -19,7 +19,9 @@
 # and gh-merge-green.tar.gz), requires the archive's size and SHA-256 and every
 # file's SHA-256 from release.json, and unpacks it into a plain directory
 # (scripts/ci/gh_merge_green_bundle.py), the way glaeda-update installs a
-# release. `git worktree add` is refused on a person's Mac, so the git route
+# release. The release is not trusted alone: every file must also match
+# GitHub's git tree of the commit release.json names, which must be on main
+# (cmux#81933 F1), so rewriting both release files is refused. `git worktree add` is refused on a person's Mac, so the git route
 # never updated there (12-12: "source's origin is not github.com/manaflow-ai/cmux"
 # every ten minutes). GH_MERGE_GREEN_TESTS=local|ci overrides the choice;
 # GH_MERGE_GREEN_INSTALL_FROM=git|bundle overrides the route.
@@ -142,7 +144,10 @@ set_files_writable() { # SNAPSHOT MODE(+w|-w)
 remove_snapshot() { # REPO SNAPSHOT
   local repo="$1" snap="$2"
   [ -d "$snap" ] || return 0
-  if [ -f "$snap/$BUNDLE_MANIFEST" ]; then  # an unpacked bundle: a plain directory this installer made
+  # An unpacked bundle, a leftover *.part of a failed unpack, or any snapshot on a Mac that installs bundles:
+  # a plain rm, never git (a person's Mac refuses `git worktree`; cmux#81933 F3).
+  if [ -f "$snap/$BUNDLE_MANIFEST" ] || [ "${snap%.part}" != "$snap" ] || [ -z "$repo" ] ||
+     [ "$(install_from)" = bundle ]; then
     chmod -R u+w "$snap" 2>/dev/null || true
     rm -rf "$snap"
     return 0
@@ -194,7 +199,7 @@ cmd_install_bundle() { # [--bin DIR] [--force]: download, check and unpack the r
   bin="${bin:-$(saved bin)}"
   bin="${bin:-$HOME/.local/bin}"
   [ -f "$BUNDLE_TOOL" ] || die "no $BUNDLE_TOOL next to this installer"
-  acquire_lock || { say "another install is running; leaving it to finish"; return 0; }
+  acquire_lock || { say "another install is running; leaving it to finish"; return "${GMG_LOCK_HELD_STATUS:-0}"; }
   mkdir -p "$GMG_HOME/snapshots"
   printf '%s\n' "$bin" > "$GMG_HOME/bin"
   touch "$GMG_HOME/last-check"
@@ -218,9 +223,9 @@ print(s if re.fullmatch("[0-9a-f]{40}", str(s)) else "")' "$tmp/release.json" 2>
     return 0
   fi
   snap="$GMG_HOME/snapshots/$sha-$(date +%Y%m%d%H%M%S)-$$"
-  if ! python3 -I "$BUNDLE_TOOL" unpack --release-json "$tmp/release.json" \
-       --archive "$tmp/gh-merge-green.tar.gz" --dest "$snap" >/dev/null; then
-    rm -rf "$tmp"
+  if ! GH_MERGE_GREEN_GH="${GH_MERGE_GREEN_GH:-gh}" python3 -I "$BUNDLE_TOOL" unpack --release-json "$tmp/release.json" \
+       --archive "$tmp/gh-merge-green.tar.gz" --dest "$snap" --repo "$CI_TESTS_REPO" >/dev/null; then
+    rm -rf "$tmp" "$snap.part"
     die "release $RELEASE_TAG at ${sha:0:10} failed its hash check; kept the current install"
   fi
   rm -rf "$tmp"
@@ -448,8 +453,16 @@ cmd_repair() { # SNAPSHOT: restore an in-place edit from the snapshot's own comm
   [ -d "$snap" ] || die "no snapshot at $snap"
   if [ -f "$snap/$BUNDLE_MANIFEST" ]; then  # a bundle has no git to restore from: install it again
     python3 -I "$BUNDLE_TOOL" verify "$snap" 2>/dev/null && return 0
-    cmd_install_bundle --force
-    return
+    # Repaired means current is now another snapshot that verifies; a held lock installs nothing (F2).
+    GMG_LOCK_HELD_STATUS=1 cmd_install_bundle --force || return 1
+    local fresh
+    fresh="$(cd "$GMG_HOME/current" 2>/dev/null && pwd -P || true)"
+    if [ -z "$fresh" ] || [ "$fresh" = "$(cd "$snap" && pwd -P)" ] ||
+       ! python3 -I "$BUNDLE_TOOL" verify "$fresh" 2>/dev/null; then
+      say "could not restore $snap: current is not a fresh, verified bundle"
+      return 1
+    fi
+    return 0
   fi
   set_files_writable "$snap" +w
   git -C "$snap" checkout --quiet HEAD -- "${PINNED_PATHS[@]}" 2>/dev/null ||
