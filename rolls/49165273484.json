@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49165273484",
+  "recorded_at": "2026-12-13T21:38:38Z",
+  "reason": "cmux-tui a1888788af00 changes the image's cmux-tui (pinned 2da295569058)",
+  "dry_run": false,
+  "cmux_tui": "a1888788af009782c55a6c18780296abc2123a7c",
+  "fixes": [
+    {
+      "sha": "c389be64a8ac3c123d8320b74f59a9878ecf689a",
+      "mergedAt": "2026-12-13T12:49:44-08:00",
+      "subject": "acpmux: test builds read no live host load for the idle period (#82479)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T21:38:38Z",
+    "snapshot_id": "sh-7e54f7713f744ad2a2c007a56d8a2872",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49165273484): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "36af547a727d2b8fda3a9ea4bd9eaf910deb6002",
+    "image": "cloud-native-auto-a1888788-49165273484-1",
+    "revision": "ci-49165273484-1",
+    "at": "2026-12-13T21:38:38Z"
+  },
+  "rolled_back": false
+}
