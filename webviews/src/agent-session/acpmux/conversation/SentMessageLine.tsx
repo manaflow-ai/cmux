@@ -49,7 +49,7 @@ import { sentMessageLook } from "./sentMessageLook.experiment";
 import { SubsessionContext, SubsessionStore } from "../subagents/subsessions";
 import "./AgentMessageRow.css";
 import "./SubsessionCallCard.css";
-import { look, listeners, recipientPlace, SEND_PAGE_SIZE, targetChat } from "./sentMessageLineModel";
+import { look, listeners, recipientPlace, sentPageBounds, SEND_PAGE_SIZE, targetChat } from "./sentMessageLineModel";
 import { sentPageMatches } from "./sentPageMatches";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -562,10 +562,7 @@ function SentPages({ entries, children }: { entries: readonly SentEntry[]; child
         ))}
       </>
     );
-  const lastPage = Math.max(0, Math.ceil(rows.length / SEND_PAGE_SIZE) - 1);
-  const current = Math.min(page, lastPage);
-  const start = current * SEND_PAGE_SIZE;
-  const end = Math.min(start + SEND_PAGE_SIZE, rows.length);
+  const { current, lastPage, start, end } = sentPageBounds(rows.length, page);
   return (
     <>
       {rows.slice(start, end).map((row, at) => (

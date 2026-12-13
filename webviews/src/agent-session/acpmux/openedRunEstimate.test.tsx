@@ -21,7 +21,7 @@ import {
   type DisclosureSetter,
 } from "./conversation/transcriptDisclosureModel";
 import { groupDisclosureKey, runDisclosureKey } from "./conversation/turnRowsModel";
-import { SEND_PAGE_SIZE } from "./conversation/sentMessageLineModel";
+import { SEND_PAGE_SIZE, sentPageBounds } from "./conversation/sentMessageLineModel";
 import { runStretches, toolGroups } from "./conversation/toolGroups";
 import { settleReact } from "../../../test/support/domTeardown";
 import { setExperimentSwitches } from "../../experiments/switches";
@@ -138,14 +138,15 @@ test("an opened send group is estimated at its header plus its child message row
   expect(estimate(row, sessionId)).toBe(3 * LINE);
 });
 
-test("an opened paged send group is estimated with its pager row", async () => {
+test("an opened paged send group estimates the mounted first page and pager", async () => {
   const row = run(
     "paged-sends",
     Array.from({ length: SEND_PAGE_SIZE + 1 }, (_, at) => send(`send-${at}`, `lane-${at}`, `Message ${at}`)),
   );
   const sessionId = "paged-sends-chat";
   await setLine(sessionId, keyOf(row), true);
-  expect(estimate(row, sessionId)).toBe((SEND_PAGE_SIZE + 3) * LINE);
+  expect(estimate(row, sessionId)).toBe((SEND_PAGE_SIZE + 2) * LINE);
+  expect(sentPageBounds(SEND_PAGE_SIZE + 1, 0)).toEqual({ current: 0, lastPage: 1, start: 0, end: SEND_PAGE_SIZE });
 });
 
 test("a folded run line the reader opened is estimated at its open height, and closed again at its line", async () => {

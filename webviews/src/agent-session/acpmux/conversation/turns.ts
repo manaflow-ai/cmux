@@ -4,6 +4,7 @@
 // Stop-gap seam: acpmux owns turn structure (acp-ui.md, OWNERSHIP-PRINCIPLES.md). Once it serves turn-structured rows (`acp.view.subscribe`, `_acpmux/view`), `turnView` maps them field-for-field and nothing else changes.
 import {
   isLineRow,
+  pathKey,
   SINCE_DIVIDER,
   TURN_RETRY,
   type AcpmuxActivity,
@@ -12,7 +13,6 @@ import {
   onlyQuietThoughts,
   sentByPerson,
 } from "../model";
-import { pathKey } from "../toolPaths";
 import type { Folds } from "./viewFolds";
 import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
