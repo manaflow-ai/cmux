@@ -173,6 +173,16 @@ public final class PushKeys: @unchecked Sendable { // crash-allow: immutable aft
         try lock.withLock { try key(user: user, create: true).publicKey }
     }
 
+    /// Computes the P-256 shared secret for a relay viewer without exposing this phone's private key.
+    /// The relay protocol uses the raw 32-byte shared-secret value.
+    public func agree(user: String, peer: Data) throws -> Data {
+        try lock.withLock {
+            let peerKey = try P256.KeyAgreement.PublicKey(x963Representation: peer)
+            let shared = try key(user: user, create: false).agree(peerKey)
+            return shared.withUnsafeBytes { Data($0) }
+        }
+    }
+
     /// Opens a box sealed to this account's push key.
     public func open(_ sealed: String, user: String, context: Data) throws -> Data {
         let stored: Key = try lock.withLock { try self.key(user: user, create: false) }
