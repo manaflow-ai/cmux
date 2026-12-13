@@ -162,7 +162,7 @@ PERSON_ACTIONS = re.compile(
     # A web form the unit draws with its own submit handler: its submit button (Try again in a sign-in form's
     # footer, ChatGPTDeviceForm) is the person's action for the failure drawn above it.
     r"|<form\b[^>]*?\bonSubmit\s*="
-    r"|\bButton\s*[({]|\bNSButton\b|\.onTapGesture\b|\baddAction\b|#selector\(|\bUIAction\b|\.swipeActions\b"  # Swift
+    r"|\bButton\s*[({]|\bToggle\s*\(|\bNSButton\b|\.onTapGesture\b|\baddAction\b|#selector\(|\bUIAction\b|\.swipeActions\b"  # Swift
     r"|\baction:\s*\{|\bactions:\s*\[|\baction:\s*\."
     # A Swift model that names the person's action for its state (`var action: Action?`), drawn by a view.
     # The type may be qualified (`var action: HomeChiefConnection.Action?`, a Rust view's row in Swift, #70307).
@@ -175,7 +175,7 @@ PERSON_ACTIONS = re.compile(
     r"|\brun:\s*(?:\(\s*\)\s*=>(?!\s*(?:void|Promise\b|unknown\b))|\w+(?:\.\w+)*\.on[A-Z]\w*\b))"
 )
 # A literal piece of every PERSON_ACTIONS match: text with none of them skips its (slow, unanchored) search.
-PERSON_ACTION_STEMS = ("onClick", "onPress", "onSubmit", "Button", "button", "Action", "action", "#selector(",
+PERSON_ACTION_STEMS = ("onClick", "onPress", "onSubmit", "Button", "button", "Toggle", "Action", "action", "#selector(",
                        ".onTapGesture", "activate", "run:")
 # Lines that are not UI text: logs, errors, assertions.
 NOT_UI_LINE = re.compile(

@@ -738,6 +738,19 @@ class NativeShapes(unittest.TestCase):
         code, out = tree.check()
         self.assertEqual(code, 0, out)
 
+    def test_a_swiftui_toggle_is_an_action(self):
+        """A SwiftUI Toggle is an interactive control, so its connection wording needs no extra quiet gate."""
+        settings = ("struct SettingsScreen: View {\n"
+                    "    @State private var keepSendsOffline = false\n"
+                    "    var body: some View {\n"
+                    "        Toggle(\"Keep Sends While Offline\", isOn: $keepSendsOffline)\n"
+                    "    }\n"
+                    "}\n")
+        tree = Tree(self)
+        tree.write(f"{IOS}/SettingsScreen.swift", settings)
+        code, out = tree.check()
+        self.assertEqual(code, 0, out)
+
     # The iOS terminal's stalled cover (TerminalLoadStalledPanel, cmux#57933): failure copy with the shared
     # `RetryButton(action: retry)` beside it, the Button inside RetryButton, in another module.
     RETRY_BUTTON = ("public struct RetryButton: View {\n"
