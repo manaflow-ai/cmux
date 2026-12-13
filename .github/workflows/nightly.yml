@@ -9227,7 +9227,11 @@ jobs:
     # Why: 2026-11-26-report-nightly-failure-3.md
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
-    environment: *routing-agent-environment
+    # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
+    # (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       contents: read
       issues: write

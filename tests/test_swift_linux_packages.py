@@ -214,11 +214,23 @@ def check_mac_fallback_args(failures: list[str]) -> None:
     """The mac-fallback job's fleet submission, run with a stand-in client: a `whole` row with no test filter sends
     no empty --arg. The controller refuses one (HTTP 400 `arg "" is not allowed`), so before 2026-12-05 every such
     row (CmuxConnectivityTelemetry, CmuxMobileKit) failed before it was sent and the run went red on the fallback
-    itself (run 47550391938)."""
+    itself (run 47550391938).
+
+    Every --arg also matches the controller's ci-step arg pattern (build-fleet ci_step.go ciStepArgPattern): the
+    stack-auth group's filter has `|`, `[` and `*`, and the controller refused that row outright (HTTP 400 `invalid
+    ci-step: arg "RefreshLifecycleTests|..."`, run 49118674528). The rerun script decodes it back to the same filter.
+
+    A base push's rows ask the fleet's base-verdict class, a pull request's keep pr. At pr, every row of every base
+    run from 2026-12-12 20:11Z on sat "still queued after 30 min" behind the fleet's ci-step backlog and ended exit
+    124 having run nothing (runs 49020702995 to 49124718186)."""
+    import base64
     import json
     import yaml
 
-    job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["mac-fallback"]
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    job = workflow["jobs"]["mac-fallback"]
+    stack_filter = next((row.get("test_filter") for row in workflow["jobs"]["swift-linux-packages"]["strategy"]["matrix"]["include"]
+                         if row.get("group") == "stack-auth"), None) or "RefreshLifecycleTests"
     step = next((st for st in job["steps"] if st.get("name") == "Rerun the Linux failures on a fleet Mac"), None)
     if step is None:
         failures.append(f"{WORKFLOW.name}: mac-fallback has no 'Rerun the Linux failures on a fleet Mac' step")
@@ -236,7 +248,7 @@ def check_mac_fallback_args(failures: list[str]) -> None:
         (scratch / "handed").mkdir()
         (scratch / "handed/linux-failed-x.tsv").write_text(
             "whole\tPackages/Shared/Nothing\t\n"
-            "whole\tvendor/stack-auth-swift-sdk-prerelease\tRefreshLifecycleTests\n"
+            f"whole\tvendor/stack-auth-swift-sdk-prerelease\t{stack_filter}\n"
             "suite\tPackages/Shared/Listed\tListedTests\n")
         log = scratch / "client.log"
         env = {**os.environ, "FAKE_CLIENT_LOG": str(log), "RUNNER_TEMP": str(scratch / "tmp"),
@@ -244,17 +256,34 @@ def check_mac_fallback_args(failures: list[str]) -> None:
                "JOB_MINUTES": "40", "HEAD_SHA": "0" * 40, "CONTROLLER": "http://controller.invalid",
                "CMUX_CI_CONTROLLER": "http://controller.invalid"}
         (scratch / "tmp").mkdir()
-        r = subprocess.run(["bash", "-uo", "pipefail", "-c", step["run"]], cwd=scratch, env=env,
-                           capture_output=True, text=True, timeout=120)
-        sent = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        sent_by_event = {}
+        for event in ("push", "pull_request"):
+            log.unlink(missing_ok=True)
+            r = subprocess.run(["bash", "-uo", "pipefail", "-c", step["run"]], cwd=scratch,
+                               env={**env, "EVENT_NAME": event}, capture_output=True, text=True, timeout=120)
+            sent_by_event[event] = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        for event, want in (("push", "base-verdict"), ("pull_request", "pr")):
+            for argv in sent_by_event[event]:
+                got = argv[argv.index("--priority") + 1] if "--priority" in argv else None
+                if got != want:
+                    failures.append(f"mac-fallback on a {event} asked --priority {got}, not {want}: {argv}")
+        sent = sent_by_event["pull_request"]
         if r.returncode != 0 or len(sent) != 3:
             failures.append(f"mac-fallback sent {len(sent)} of 3 rows (exit {r.returncode}): {r.stdout[-600:]}{r.stderr[-600:]}")
         for argv in sent:
             args = [a.split("=", 1)[1] for a in argv if a.startswith("--arg=")]
             if "" in args:
                 failures.append(f"mac-fallback sent an empty --arg, which the controller refuses: {argv}")
-            if args[1:2] == ["vendor/stack-auth-swift-sdk-prerelease"] and args[2:] != ["RefreshLifecycleTests"]:
-                failures.append(f"mac-fallback dropped a row's test filter: {argv}")
+            bad = [a for a in args if not re.fullmatch(r"[A-Za-z0-9._/@+=,:-]+", a) or ".." in a.split("/")]
+            if bad:
+                failures.append(f"mac-fallback sent an --arg the controller refuses (ciStepArgPattern): {bad}")
+            if args[1:2] == ["vendor/stack-auth-swift-sdk-prerelease"]:
+                extra = args[2] if len(args) > 2 else ""
+                decoded = subprocess.run(["bash", "-c", 'eval "$(sed -n "/^# decode-extra-begin/,/^# decode-extra-end/p" '
+                                          '"$0")"; printf %s "$extra"', str(ROOT / "scripts/ci/swift-mac-fallback-rerun.sh")],
+                                         env={**os.environ, "extra": extra}, capture_output=True, text=True).stdout
+                if decoded != stack_filter:
+                    failures.append(f"mac-fallback's stack-auth filter reads back as {decoded!r}, not {stack_filter!r}: {argv}")
             if args[1:2] == ["Packages/Shared/Nothing"] and args != ["whole", "Packages/Shared/Nothing"]:
                 failures.append(f"mac-fallback sent a filterless row with more than its kind and package: {argv}")
     finally:
