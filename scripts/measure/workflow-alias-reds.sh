@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# workflow-alias-reds.sh BASE_SHA [TEST_FILE...]: the reds an aliasing change to .github/workflows/cmux-next.yml causes.
+# workflow-alias-reds.sh BASE_SHA_OR_FILE [TEST_FILE...]: the reds an aliasing change to .github/workflows/cmux-next.yml causes.
 # Runs the same test set twice, once on this head and once with BASE_SHA's cmux-next.yml, and prints the reds only the
 # head has. Both runs are the same full set, so test-order effects show on both sides. Default set: every test that
 # names cmux-next.yml.
@@ -16,7 +16,7 @@ W=$(mktemp -d)
 run "$W/head"
 echo "head reds: $(wc -l < "$W/head.fail")"
 cp .github/workflows/cmux-next.yml "$W/head.yml"
-git show "$base:.github/workflows/cmux-next.yml" > .github/workflows/cmux-next.yml
+if [ -f "$base" ]; then cp "$base" .github/workflows/cmux-next.yml; else git show "$base:.github/workflows/cmux-next.yml" > .github/workflows/cmux-next.yml || exit 3; fi
 run "$W/base"
 cp "$W/head.yml" .github/workflows/cmux-next.yml
 echo "base reds: $(wc -l < "$W/base.fail")"
