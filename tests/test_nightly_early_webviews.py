@@ -64,12 +64,13 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         # Leo, 2026-11-25: publish blocks on four things; the early webview check no longer holds the signer.
         self.assertNotIn(EARLY, self.needs("nightly-next-one"))
         self.assertIn("steps.webview-checks.outcome == 'failure'",
-                      self.jobs["nightly-next-one"]["outputs"]["webview_red"])
+                      self.jobs["nightly-next-one-presign"]["outputs"]["webview_red"])
 
     def test_retry_skips_a_webview_red(self) -> None:
         self.assertIn(EARLY, self.needs("retry-nightly-next"))
         cond = one_line(self.jobs["retry-nightly-next"]["if"])
-        self.assertIn("needs.nightly-next-one.outputs.webview_red != 'true'", cond)
+        self.assertIn("nightly-next-one-presign", self.needs("retry-nightly-next"))
+        self.assertIn("needs.nightly-next-one-presign.outputs.webview_red != 'true'", cond)
         self.assertIn(RED_ON_BUILT, cond)
 
     def test_retry_skips_a_compile_red_on_the_same_commit(self) -> None:
