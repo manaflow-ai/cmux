@@ -13,6 +13,8 @@ cmux-need-gate-queue
 cmux-need-secret-repair
 cmux-need-secret
 cmux-has-netem
+# The guard-status rollup keeps its dedicated attempt-1 lane and spills reruns to the vendor gate.
+cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
 cmux-linux-nightly
