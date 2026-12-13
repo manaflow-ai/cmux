@@ -105,7 +105,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         id: ci-infra-scripts-1
         timeout-minutes: 5
@@ -2356,11 +2356,10 @@ jobs:
           # 45305463226), and sparse settings in the workspace's own .git would leak into the next job on a reused
           # pool VM; the next job's checkout removes this folder as untracked.
           path: .base-red-src
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         id: ci-infra-scripts-1
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        timeout-minutes: 5
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: .base-red-src/scripts/ci
@@ -3133,7 +3132,7 @@ jobs:
         with:
           persist-credentials: false
           path: .base-red-src
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         id: ci-infra-scripts-1
         timeout-minutes: 5

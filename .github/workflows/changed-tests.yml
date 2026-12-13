@@ -87,8 +87,10 @@ env:
 
 # A newer push cancels the older head's run. ready_for_review gets a group of its own: in the shared group the run it
 # starts cancelled the draft's run at the same head (tests/test_ci_pr_runs_cancel_superseded.py).
+# A docs-only-fallback call evaluates this group in the caller's context, so it keys itself by the caller's run:
+# sharing the direct run's group, the call cancelled it (tests/test_ci_fallback_call_keeps_direct_run.py).
 concurrency:
-  group: changed-tests-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: changed-tests-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.workflow != 'Changed test files' && format('-call-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:

@@ -52,9 +52,8 @@ jobs:
         with:
           persist-credentials: false
           path: .head-fail-fast-src
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: .head-fail-fast-src/scripts/ci

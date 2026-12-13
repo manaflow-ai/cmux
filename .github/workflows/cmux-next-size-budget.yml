@@ -357,6 +357,7 @@ jobs:
             /.gitmodules
             scripts/ci/toolchain-r2.sh
             scripts/cmux-next/bundle-size-pr.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -642,6 +643,7 @@ jobs:
           filter: blob:limit=1g
           sparse-checkout: |
             scripts/cmux-next
+            .github/actions/ci-infra-lay
 
       # A cmux-runner-pool VM checks out from its local git mirror (/var/lib/cmux-git) instead, as
       # cmux-next-fast-gates.yml does: actions/checkout's blob:none fetch borrowing the mirror copies ~3 GB of
@@ -654,6 +656,7 @@ jobs:
           TOKEN: ${{ github.token }}
           SPARSE: |
             /scripts/cmux-next/
+            /.github/actions/ci-infra-lay/
         run: |
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
