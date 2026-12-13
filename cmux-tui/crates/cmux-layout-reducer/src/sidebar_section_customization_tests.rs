@@ -61,7 +61,7 @@ fn exact_group_id_wins_and_an_existing_membership_is_a_noop() {
 }
 
 #[test]
-fn oversized_document_keeps_the_projection_unchanged() {
+fn oversized_document_keeps_its_settings() {
     let sections = (0..257)
         .map(|index| json!({"id": format!("sec-{index}"), "keys": ["projects"], "region": "middle", "nodes": []}))
         .collect::<Vec<_>>();
@@ -71,10 +71,10 @@ fn oversized_document_keeps_the_projection_unchanged() {
     }))
     .unwrap();
     let reply = respond(&request);
-    assert!(reply.hidden_sections.is_empty());
+    assert_eq!(reply.hidden_sections.len(), 257);
     assert!(reply.hidden_workspaces.is_empty());
-    assert_eq!(reply.section_order, Vec::<String>::new());
-    assert_eq!(reply.problems.len(), 1);
+    assert_eq!(reply.section_order.len(), 257);
+    assert!(reply.problems.is_empty(), "{:?}", reply.problems);
 }
 
 #[test]
