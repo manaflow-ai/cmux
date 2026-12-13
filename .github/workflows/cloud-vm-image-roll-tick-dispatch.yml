@@ -151,6 +151,31 @@ jobs:
               core.warning(`GitHub API rate limit refused this tick (${error.message}); tick skipped, the next one retries`);
             }
 
+      # Once a day, feat-cmux-next's cloud-vm-apt-repin.yml moves every Ubuntu pin in the lock to that day's snapshot
+      # and proposes it as one PR (2026-12-12: the base took gcc-14's security update, the lock's pins did not, and
+      # every bake's graduated closure broke until a person relocked it). It starts when its newest run is over 23 h
+      # old, so a late or skipped tick only delays it. Before that workflow exists on feat-cmux-next this warns only.
+      - name: Start the daily apt repin on feat-cmux-next unless one ran in the last 23 hours
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
+          script: |
+            const { owner, repo } = context.repo;
+            const workflow = 'cloud-vm-apt-repin.yml';
+            try {
+              const { data } = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id: workflow, branch: 'feat-cmux-next', per_page: 1 });
+              const last = data.workflow_runs[0];
+              if (last && Date.now() - Date.parse(last.created_at) < 23 * 3600 * 1000) {
+                core.notice(`apt repin ran at ${last.created_at} (run ${last.id}); nothing to start`);
+                return;
+              }
+              await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: workflow, ref: 'refs/heads/feat-cmux-next' });
+              core.notice('Started the daily apt repin on feat-cmux-next');
+            } catch (error) {
+              core.warning(`apt repin not started: ${error.status ?? ''} ${error.message}`);
+            }
+
       - name: Read the cmux-bot budget after the tick
         if: always()
         continue-on-error: true
