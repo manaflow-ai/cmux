@@ -600,7 +600,7 @@ class PageFactory : public CefSchemeHandlerFactory {
 
 // The frame host answers only the exact bootstrap document, to a GET for a sub frame admitted by the
 // navigation policy (an empty direct child of the agent page
-// or the render pane), and refuses everything else. Its own host is its own site, so Chromium puts
+// or the render pane), and refuses everything else. That host is its own site, so Chromium puts
 // the frame in a renderer apart from the chat's. Stateless, so Create may run on any thread.
 class ArtifactFrameFactory : public CefSchemeHandlerFactory {
  public:

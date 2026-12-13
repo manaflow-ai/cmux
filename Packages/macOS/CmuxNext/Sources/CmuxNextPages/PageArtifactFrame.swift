@@ -8,7 +8,7 @@ import Foundation
 public nonisolated struct PageArtifactFrame {
     public nonisolated init() {}
     static let endpoint = "cmux-page://cmux.render/__artifact"
-    /// The frame's own host: no page is served there, only this document.
+    /// The frame host serves no page, only this document.
     static let host = "cmux.render"
     public static let parentIDs: Set<String> = ["cmux.agent", "cmux.artifacts"]
     public static let prefix = "__artifact"
