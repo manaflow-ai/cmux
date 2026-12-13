@@ -2694,7 +2694,7 @@ jobs:
         with: *decide-node-version
       - name: Webview checks on the build commit
         id: checks
-        run: &webview-lint-run python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
       - &lint-report
         name: Report the lint-class webview checks
         id: lint
@@ -2842,7 +2842,7 @@ jobs:
       - name: Webview checks on the tip commit
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
-        run: *webview-lint-run
+        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
       # Why: 2026-12-03-webviews-type-error.md
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
@@ -3719,8 +3719,7 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
 
-      # A persistent Mac keeps the workspace between jobs: start both download directories empty, so a file an
-      # earlier job left there is never verified or published as this run's.
+      # Why: 2026-12-13-nightly-next-one-empty-downloads.md
       - name: Empty the signed app and daemon asset download directories
         run: rm -rf signed-app-handoff remote-daemon-assets
       - name: Download signed app (parallel ranges)
@@ -6177,6 +6176,8 @@ jobs:
       deployment: false
     runs-on: *nightly-control-runner
     timeout-minutes: 8
+    env:
+      GH_HTTP_DEADLINE_S: "90"
     permissions:
       actions: read
       contents: read
@@ -6315,7 +6316,7 @@ jobs:
       - name: Webview checks on the build commit
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
-        run: *webview-lint-run
+        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
@@ -6934,6 +6935,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
+      # Why: 2026-12-13-nightly-next-one-join-size-budget.md
       # Why: 2026-12-13-nightly-next-one-l7510.md
       - name: Finish the bundle size budget before the stray-process check
         if: ${{ !cancelled() && !env.LEFT_SLOT }}
@@ -7688,7 +7690,7 @@ jobs:
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-dmg-from-feed.sh"
       - name: Download the build's DMG
         if: steps.deltas-needed.outputs.needed == 'true' && steps.feed-dmg.outcome != 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: &a-download-v4 actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cmux-nightly-variant-arm64
           path: ${{ steps.delta-input.outputs.path }}
@@ -7748,7 +7750,7 @@ jobs:
         shell: bash
         run: *select-configured-macos-sdk
       - name: Download the prebuilt deltas
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: *a-download-v4
         with:
           name: nightly-next-deltas-prebuilt
           path: ${{ runner.temp }}/nightly-next-deltas-handoff
