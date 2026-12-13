@@ -268,8 +268,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
 
+      # The comparison independently downloads and verifies both pinned DMGs. A transport
+      # failure fetching the unrelated feed artifact still fails this job.
       - name: Compare two signed New Tab builds in private homes on this PR
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: >-
+          !cancelled() && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (success() || steps.dmg.outcome == 'failure')
         timeout-minutes: 11
         run: bash scripts/ci/compare-signed-new-tab.sh
 

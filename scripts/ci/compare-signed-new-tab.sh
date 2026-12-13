@@ -18,9 +18,9 @@ stage() {
   local file="cmux-nightly-next-macos-arm64-$build.dmg"
   # GitHub retained the same immutable candidate (asset 875628982). The
   # control is older than the retained window. Always check the pinned digest.
-  if [[ "$build" != 4913430302601 ]] || ! curl -fsSL --max-time 90 --proto '=https' --proto-redir '=https' \
+  if [[ "$build" != 4913430302601 ]] || ! curl -fsSL --max-time 75 --proto '=https' --proto-redir '=https' \
       -o "$dir/app.dmg" "https://github.com/manaflow-ai/cmux/releases/download/nightly-next/$file"; then
-    curl -fsSL --retry 1 --max-time 150 --proto '=https' --proto-redir '=https' -o "$dir/app.dmg" \
+    curl -fsSL --retry 1 --retry-all-errors --max-time 100 --proto '=https' --proto-redir '=https' -o "$dir/app.dmg" \
       "https://files-next.cmux.com/nightly-next/$file"
   fi
   printf '%s  %s\n' "$sha" "$dir/app.dmg" | shasum -a 256 -c -
