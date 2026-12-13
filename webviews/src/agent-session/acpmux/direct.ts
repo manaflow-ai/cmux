@@ -346,6 +346,14 @@ import {
   journalEndOf,
 } from "./direct/records";
 import {
+  OLDER_REST_WINDOW_TURNS,
+  OLDER_WINDOW_TURNS,
+  TURN_WINDOW_CAPABILITY,
+  TurnWindowCursors,
+  windowReplyAsPage,
+} from "./direct/turnWindow";
+import { composerSettingsSnapshot } from "./composerSettings";
+import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
   HELD_IN_VIEW,
@@ -1777,7 +1785,7 @@ export class AcpmuxDirectClient {
   private turnOpen = false;
   /// Kept tail's turn acpmux lists ended: drawn ended (`endKeptTurn`) until a record
   /// reopens it (`reopenKeptTurn`) to end in place.
-  private keptTurnEnd?: { id: string; turnId: string; startedAt?: number; promptAt?: number };
+  private keptTurnEnd?: { id: string; turnId?: string; startedAt?: number; promptAt?: number };
   /// The pane's fold saw its last turn end (`turn_end`, `turn_result`, or acpmux holding none,
   /// ``hostEndedTurn``) and no turn start since. It is the one "turn ended" signal every end path
   /// sets: a summary that still says "running" without naming a turn the pane has not seen end is
@@ -1847,6 +1855,7 @@ export class AcpmuxDirectClient {
   /// Drew a kept tail pre-attach (`drawKeptTail`); first paint shows it unfaded
   /// (tailCache.ts, AgentPaneView+Loading.swift).
   private drewKeptTail = false;
+  private keptStoreTurn?: string;
   /// Attach's `settled-attach-v1` view for its chat/selection, drawn first; host told on paint
   /// (App.tsx `pane.painted`).
   private settled?: SettledView & { sessionId: string; generation: number };
@@ -2511,11 +2520,17 @@ export class AcpmuxDirectClient {
     };
   }
 
-  /// Ends `fed`: no draws, even queued frames.
+  /// Ends `fed`: no draws, even queued frames. Its row store's host leaves the document's chat-rows
+  /// receiver too: the constructor added it (`ChatSource`), and a host left there kept the whole client,
+  /// its folded rows and records alive for the page's life. `warmRows` folds one fed client per idle
+  /// slot for each listed chat that ran on, so a New Tab page or warm spare beside busy chats grew its
+  /// renderer without bound (about 130 KB a warm on the state-growth probe; GBs within the hour on a
+  /// host with dozens of running agents), and every row change was routed past every leaked host.
   dispose(): void {
     this.disposed = true;
     this.frameSnapshot = undefined;
     this.stopPageListeners();
+    this.chatRows.dispose();
   }
 
   /// Folds `fed` records. `snapshot` replaces; `older` prepends, refolds; `live` folds newer, one
@@ -3289,6 +3304,7 @@ export class AcpmuxDirectClient {
     this.olderDelay.cancel();
     // Nothing drawn, so no kept tail drawn.
     this.drewKeptTail = false;
+    this.keptStoreTurn = undefined;
     this.settled = undefined;
     this.earlyTail = undefined;
     this.tailMidTurn = undefined;
@@ -3946,9 +3962,9 @@ export class AcpmuxDirectClient {
     // Unlisted yet: draws running (`tailMidTurn`) until acpmux's list or attach says.
     this.tailMidTurn =
       keptMidTurn && listed === undefined ? { sessionId, generation: this.selectionGeneration } : undefined;
-    // Not a paused queue's failure, nor a turn the tail can't name.
-    if (keptMidTurn && listed && !this.turnOpen && listed.queuePaused !== true && this.runningTurnId)
-      this.endKeptTurn(this.runningTurnId);
+    // Not a paused queue's failure. Even when `turn_started` scrolled off the kept tail so
+    // `runningTurnId` is absent, ending the open turn keeps its tool calls folded until attach lands.
+    if (keptMidTurn && keptTurnFinished(listed)) this.endKeptTurn(this.runningTurnId);
     this.turnOpenedSeq = undefined;
     // Only attach's `session.pending` is pending; replayed asks are history, their row marks
     // stand till attach.
@@ -3973,20 +3989,22 @@ export class AcpmuxDirectClient {
   }
 
   /// Kept tail stops in a turn acpmux's list says ended: drawn as is, calls show open until
-  /// `turn_result` folds them (#50987). End it under `summary-<turnId>` so it draws folded; the
-  /// attach fills in the rest under the same keys.
-  private endKeptTurn(turnId: string): void {
+  /// `turn_result` folds them (#50987). End it under a provisional summary so it draws folded; the
+  /// attach fills in the rest under the real turn summary.
+  private endKeptTurn(turnId?: string): void {
     let at = this.turnStartedAtMs ?? 0;
     for (const row of this.rows.values()) at = Math.max(at, row.at);
     const turnStartedAtMs = this.turnStartedAtMs;
-    const id = `summary-${turnId}`;
+    const id = turnId ? `summary-${turnId}` : `summary-kept-${this.turnOpenedSeq ?? this.lastSeq}`;
+    this.rows.delete("typing");
+    this.rows.delete(TURN_RETRY);
     this.rows.set(id, {
       id,
       version: 1,
       at,
       kind: "turnSummary",
       ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
-      turnId,
+      ...(turnId ? { turnId } : {}),
       ...this.turnTotals(at, turnStartedAtMs),
       status: "completed",
     });
@@ -7368,6 +7386,12 @@ export class AcpmuxDirectClient {
       latest !== undefined &&
       (latest.seq === undefined || typeof detail.lastSeq !== "number" || latest.seq >= detail.lastSeq);
     if (latestIsNew) this.summary = { ...this.summary, ...latest.session };
+    // An attach whose `settledAppend` was empty left any provisional kept-tail end in place: reopen
+    // it if the host now says the turn still runs, else finalize so later records do not drop it.
+    if (this.keptTurnEnd) {
+      if (hostTurnState(this.summary) === "runs") this.reopenKeptTurn();
+      else this.keptTurnEnd = undefined;
+    }
     // The page may open a turn whose end it lacks, or miss a running turn's start: the summary
     // says (hostTurnState.ts).
     this.settleTurnWithHost();
@@ -9242,6 +9266,22 @@ export class AcpmuxDirectClient {
     return listed === undefined || listed.status === "running";
   }
 
+  /// Drawn tail's open turn was awaiting list status (`tailMidTurn`) and the list now says the chat
+  /// is no longer running: end the kept turn provisionally so its tool calls stay folded until attach
+  /// brings the real `turn_result`.
+  private settleTailMidTurn(): void {
+    const mid = this.tailMidTurn;
+    if (!mid || mid.sessionId !== this.selectedSessionId || mid.generation !== this.selectionGeneration) return;
+    if (this.attachedGeneration === this.selectionGeneration) {
+      this.tailMidTurn = undefined;
+      return;
+    }
+    const listed = this.sessions.find((session) => session.sessionId === mid.sessionId);
+    if (listed === undefined || listed.status === "running") return;
+    this.tailMidTurn = undefined;
+    if (keptTurnFinished(listed) && !this.keptTurnEnd) this.endKeptTurn(this.runningTurnId);
+  }
+
   /// Whether the open turn is a `/compact` (with or without instructions): it ends with its compaction.
   private compactTurnRunning(): boolean {
     return this.turnOpen && this.turnCompacts;
@@ -9430,7 +9470,9 @@ export class AcpmuxDirectClient {
     const inFlight = new Set(this.optimisticPromptRows.values());
     // Those rows keep their place in the order.
     const keep = (row: AcpmuxRow) => row.failed === true || inFlight.has(row.id);
-    // Past a cut, refold only below it.
+    // Past a cut, refold only below it. Drop any provisional kept-tail end first so a partial
+    // rebuild never leaves it behind alongside the real `turn_result`.
+    if (this.keptTurnEnd) this.rows.delete(this.keptTurnEnd.id);
     if (frozenBefore === undefined) {
       this.rows.retain(keep);
       this.rows.forgetChanges();
@@ -12120,6 +12162,16 @@ export class AcpmuxDirectClient {
 
   /// acpmux holds no turn while the pane holds one open: its end never reached the pane. The turn closes as its end would, with no summary row (no Stop, no typing dots). A late end record still settles it (`turn_end`, `turn_result`).
   private hostEndedTurn(): void {
+    // Still showing a pre-attach kept tail whose turn acpmux now reports ended (`session_changed`
+    // arrived before `_acpmux/attach` landed): end it provisionally so tool calls stay folded until
+    // attach brings `turn_result`.
+    if (
+      this.drewKeptTail &&
+      this.attachedGeneration !== this.selectionGeneration &&
+      keptTurnFinished(this.summary) &&
+      !this.keptTurnEnd
+    )
+      this.endKeptTurn(this.runningTurnId);
     this.turnOpen = false;
     this.turnEndSeen = true;
     this.turnStartedAtMs = undefined;
@@ -12555,6 +12607,7 @@ export class AcpmuxDirectClient {
       this.askedSessions = this.sessions;
       this.asks.sessions(this.sessions);
     }
+    this.settleTailMidTurn();
     const summary = this.summary;
     const limits = subsessionLimits(summary?.subsessionLimits);
     const working = this.workingNow(summary);
@@ -12569,7 +12622,16 @@ export class AcpmuxDirectClient {
     // Store chats: rows/chatSource.ts.
     const fromStore = this.chatRows.view(this.selectedSessionId);
     this.noteReadWork(working, fromStore !== undefined);
-    const actualRows = fromStore?.rows ?? this.rows.sorted();
+    const actualRows =
+      fromStore !== undefined
+        ? fromStore.tailTurnId !== undefined &&
+          fromStore.tailTurnId === this.keptStoreTurn &&
+          !working &&
+          keptTurnFinished(summary) &&
+          summary?.turn === null
+          ? withKeptStoreTurnEnd(fromStore.rows, fromStore.tailTurnId)
+          : fromStore.rows
+        : this.rows.sorted();
     // Only rail-jump windows have placeholders.
     const placeholders = this.indexedPlaceholders;
     const actualIds = placeholders?.size ? new Set(actualRows.map((row) => row.id)) : undefined;
@@ -12728,6 +12790,7 @@ export class AcpmuxDirectClient {
       commands: this.commands,
       canLoadOlder,
       ...(noOlderTurns ? { noOlderTurns: true } : {}),
+      ...(this.pagesByTurnWindow() ? { turnWindowHistory: true } : {}),
       ...(earlierPrompts.length ? { earlierPrompts } : {}),
       ...(promptCount !== undefined ? { promptCount } : {}),
       historyFrom: this.firstSeq,
@@ -15174,6 +15237,10 @@ export class AcpmuxDirectClient {
     // current state over it (Leo: "instant if cached"). Relisted while held prefers its full loaded
     // tail. A chat left on the store draws its kept window instead of its v1 tail.
     const keptWindow = this.chatRows.drawKept(sessionId, this.capabilities);
+    if (keptWindow) {
+      this.seedListedSummary();
+      this.keptStoreTurn = this.chatRows.view(sessionId)?.tailTurnId;
+    }
     const tailToDraw = fullRefreshTail ?? (onScreen ? leftTail : undefined);
     let keptThrough = keptWindow ? 0 : this.drawKeptTail(sessionId, tailToDraw);
     let detachedPrevious = false;
@@ -18399,10 +18466,16 @@ export class AcpmuxDirectClient {
   }
   /// `_acpmux/events` for an older page: a page read before that cannot change answers from
   /// memory (`sealedPages`), else it is read and kept if it cannot change.
-  private sealedEvents(ask: SealedPageAsk & { kinds: string[] }, deadline?: number): Promise<any> {
+  /// `sent` is what goes to the daemon when it differs from the key (a turn window sends its cursor, not
+  /// `beforeSeq`).
+  private sealedEvents(
+    ask: SealedPageAsk & { kinds: string[] },
+    deadline?: number,
+    sent: SealedPageAsk & { kinds: string[] } = ask,
+  ): Promise<any> {
     const kept = this.sealedPages.get(ask);
     if (kept) return Promise.resolve(kept);
-    return this.typed("_acpmux/events", ask, deadline).then((result: any) => {
+    return this.typed("_acpmux/events", sent, deadline).then((result: any) => {
       this.sealedPages.note(ask, result);
       return result;
     });
@@ -18415,15 +18488,36 @@ export class AcpmuxDirectClient {
       ahead!.pages.delete(before);
       return kept;
     }
-    return this.sealedEvents({
-      sessionId,
-      beforeSeq: before,
+    const caps = {
       limit: rest ? OLDER_REST_PAGE_RECORDS : OLDER_PAGE_RECORDS,
       maxBytes: rest ? OLDER_REST_PAGE_BYTES : OLDER_PAGE_BYTES,
       // "transcript" omits preset approvals (paging.rs); locally they come with the older page
       // that holds them.
       kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
+    };
+    if (!this.pagesByTurnWindow()) return this.sealedEvents({ sessionId, beforeSeq: before, ...caps });
+    // Whole turns before `before` (direct/turnWindow.ts); the reply's cursor chains the next read. A window
+    // read before was answered from memory too (`sealedPages`, keyed by its turns and cursor, sealed by
+    // `before`), so the revisit win of #72336 holds with windows on.
+    const cursors = this.turnWindowCursors;
+    const ask = {
+      sessionId,
+      turns: rest ? OLDER_REST_WINDOW_TURNS : OLDER_WINDOW_TURNS,
+      cursor: cursors.before(sessionId, before),
+      ...caps,
+    };
+    return this.sealedEvents({ ...ask, beforeSeq: before }, undefined, ask).then((result: any) => {
+      cursors.note(sessionId, records(result?.events)[0]?.seq, result?.cursor);
+      return windowReplyAsPage(result);
     });
+  }
+  /// Cursors of `turn-window-v1` replies (direct/turnWindow.ts), for the chat open now.
+  private turnWindowCursors = new TurnWindowCursors();
+  /// Whether older pages read whole-turn windows: the optional `boundedChatWindow` setting must be on and
+  /// the daemon must offer `turn-window-v1` (#71241). Without either, the `beforeSeq` page and whole-chat
+  /// scrollbar remain (snapshot `turnWindowHistory`).
+  private pagesByTurnWindow(): boolean {
+    return composerSettingsSnapshot().boundedChatWindow && this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true;
   }
   /// After an older read, reads OLDER_AHEAD_PAGES ahead for `olderPage`; failed pages are
   /// reread on ask.
@@ -19539,4 +19633,56 @@ function renumberedSegment(previous: string, next: string): boolean {
 /// prompt (Leo, 2026-11-25: "this is extremely strange").
 function opensTurn(row: AcpmuxRow): boolean {
   return (row.kind === "user" && !continuesTurn(row)) || row.kind === "backgroundTurn";
+}
+
+function keptTurnFinished(summary: Record<string, unknown> | undefined): boolean {
+  return (
+    summary?.status === "idle" &&
+    !summary.watching &&
+    summary.queuePaused !== true &&
+    (summary.turn === undefined || hostTurnState(summary) === "ended")
+  );
+}
+
+const keptStoreTurnEnds = new WeakMap<readonly AcpmuxRow[], AcpmuxRow[]>();
+
+function withKeptStoreTurnEnd(rows: AcpmuxRow[], turnId: string): AcpmuxRow[] {
+  const cached = keptStoreTurnEnds.get(rows);
+  if (cached) return cached;
+  let lastAt = 0;
+  let toolCount = 0;
+  let hasWork = false;
+  let start: AcpmuxRow | undefined;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "turnSummary") return rows;
+    if (row.kind === "user" && !continuesTurn(row)) {
+      if (row.pending || row.failed || row.turnId !== turnId) return rows;
+      start = row;
+      break;
+    }
+    if (row.at > lastAt) lastAt = row.at;
+    if (row.kind === "activity") {
+      hasWork = true;
+      for (const item of row.items ?? []) if (item.tool !== undefined) toolCount += 1;
+    }
+  }
+  start ??= rows[0];
+  if (!hasWork || !start) return rows;
+  const at = Math.max(start.at, lastAt);
+  const result: AcpmuxRow[] = [
+    ...rows,
+    {
+      id: `summary-kept-store-row-${turnId}`,
+      turnId,
+      version: 1,
+      at,
+      kind: "turnSummary",
+      durationMs: at - start.at,
+      toolCount,
+      status: "completed",
+    },
+  ];
+  keptStoreTurnEnds.set(rows, result);
+  return result;
 }

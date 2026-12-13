@@ -1917,6 +1917,18 @@ class ErrorNoteTests(unittest.TestCase):
             [row] = json.loads(worker.receipts_path.read_text())["receipts"]
             self.assertIsNotNone(row["error_posted_at"])
 
+    def test_a_long_pusher_error_keeps_the_trailing_stderr_in_the_notice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stderr_tail = "galleryHost.ts:143:26 at hostStylesheets at touchedEntries Bun v1.4.4"
+            why = f"touched.ts exited 1: {'module detail ' * 80}{stderr_tail}"
+            worker = self.worker(tmp, why)
+            receipt = worker.look(request(ui_files=["webviews/src/a.tsx"]))
+            [sent] = list((Path(tmp) / "outbox").iterdir())
+            notice = sent.read_text()
+            self.assertLessEqual(len(receipt["error"]), 500)
+            self.assertIn("touched.ts exited 1", notice)
+            self.assertIn(stderr_tail, notice)
+
     def test_a_workers_own_failure_is_not_posted(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = self.worker(tmp, "gallery:dev did not answer in 90 s")
@@ -1946,6 +1958,15 @@ class StringsTests(unittest.TestCase):
                 if argv[0] == "git":
                     return real(argv, *a, **k)
                 calls.append(argv[1])
+                if argv[1] in ("install", w.STRINGS_GENERATOR):
+                    for path in w.GALLERY_GENERATED_ARTIFACTS:
+                        output = tree / path
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        output.write_text("generated\n")
+                if argv[1] in ("install", w.GITHUB_REFS_GENERATOR):
+                    output = tree / w.GITHUB_REFS_ARTIFACT
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    output.write_text("generated\n")
                 return ""
 
             w.run = fake_run
@@ -1960,7 +1981,8 @@ class StringsTests(unittest.TestCase):
                 self.assertFalse(g.install())  # a new catalog, same lockfile: gen-strings only
             finally:
                 w.run = real
-            self.assertEqual(calls, ["install", w.STRINGS_GENERATOR])
+            self.assertEqual(calls, ["install", w.GITHUB_REFS_GENERATOR, w.GITHUB_REFS_GENERATOR,
+                                     w.STRINGS_GENERATOR, w.GITHUB_REFS_GENERATOR])
 
 
 if __name__ == "__main__":
