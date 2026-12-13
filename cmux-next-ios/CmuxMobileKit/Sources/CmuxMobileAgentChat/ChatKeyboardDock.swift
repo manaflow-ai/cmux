@@ -972,7 +972,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let insets = UIEdgeInsets(top: pinnedTop + slack.top, left: 0, bottom: pinnedBottom + slack.bottom, right: 0)
         // Our own writes are not the reader's scroll (`scrollViewDidScroll` leaves following alone).
         placing = true
-        defer { placing = false }
+        // The list reads ahead from where this placement ends, not from offsets UIKit passes on the way.
+        let outerPlacement = !list.placingOffset
+        list.placingOffset = true
+        defer {
+            placing = false
+            if outerPlacement { list.offsetPlaced() }
+        }
         let writesOffset = (!scrollView.isTracking || overFinger) && abs(scrollView.contentOffset.y - y) > 0.001
         // An inset that shrinks the range (the keyboard going down) would first clamp the offset
         // where it is to the new end (UIKit's `_adjustContentOffsetIfNecessary`): the offset goes
