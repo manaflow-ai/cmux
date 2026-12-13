@@ -1,4 +1,5 @@
 import CmuxMobileAgentChat
+import CmuxMobileDesign
 import CmuxMobileTransport
 import Foundation
 import Testing
@@ -216,6 +217,60 @@ import Testing
         #expect(up.shown == (0 ..< Self.turns - 2).map { "t\($0)" }, "every older turn, once, oldest first")
         #expect(!up.hasEarlier, "the chat's start was reached")
         #expect(asks.all == asked, "nothing was asked of the Mac")
+    }
+
+    /// A chat reopened with no link (a relaunch offline, the Mac asleep) says the link is down,
+    /// the same line a chat says when its link drops while it is open: "Connecting to {Mac}…".
+    /// It said "Updating…" with a spinner for as long as the link stayed down (verdict V2b,
+    /// 2026-12-13): a source made with no link never said the link was down, so the chat read
+    /// its wait for history as a read in flight. When the link is back the line goes.
+    @Test func aChatReopenedWithNoLinkSaysItIsConnectingNotUpdating() async throws {
+        let directory = Self.folder(), keptFolder = Self.folder()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: keptFolder)
+        }
+        let newest = 30
+        do {
+            let transcripts = AgentTranscriptCache(directory: keptFolder, writeDelay: .milliseconds(0))
+            let hub = AcpmuxHub()
+            hub.transcriptCache = transcripts
+            hub.pageCache = AgentChatPageCache(directory: directory, freeBytes: { _ in nil })
+            hub.prefetchDevice = { (false, false) }
+            let link = Self.fakeAcpmux(asks: Open.Attaches(), stamp: 0, newest: newest)
+            await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+            let source = hub.source(sessionID: "s1", summary: Self.summary)
+            defer { withExtendedLifetime((hub, source)) {} }
+            var events = source.events().makeAsyncIterator()
+            _ = await events.next()
+            await hub.bind(nil)
+            transcripts.flush()
+        }
+
+        let hub = AcpmuxHub()
+        hub.transcriptCache = AgentTranscriptCache(directory: keptFolder, writeDelay: .milliseconds(0))
+        hub.pageCache = AgentChatPageCache(directory: directory, freeBytes: { _ in nil })
+        hub.prefetchDevice = { (false, false) }
+        let source = hub.source(sessionID: "s1", summary: Self.summary)
+        let store = AgentChatStore(source: source, quietStatus: QuietStatusGate(delay: .zero), linkGrace: QuietStatusGate(delay: .zero))
+        defer { withExtendedLifetime((hub, source, store)) {} }
+        await Self.until { store.hasTurns && store.connectionLine != nil }
+        #expect(store.hasTurns, "the reopened chat shows the turns this phone kept")
+        #expect(store.summary.status == .disconnected, "the chat knows it has no link")
+        #expect(store.connectionLine == "Connecting to \(Self.summary.macName)…", "it says the link is down, not Updating…")
+
+        let link = Self.fakeAcpmux(asks: Open.Attaches(), stamp: 0, newest: newest)
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        await Self.until { store.connectionLine == nil }
+        #expect(store.connectionLine == nil, "with the link back and the chat caught up it says nothing")
+        #expect(store.summary.status != .disconnected)
+    }
+
+    /// Waits on the clock until `done`, at most 10 s.
+    static func until(_ done: () -> Bool) async {
+        for _ in 0 ..< 2000 where !done() {
+            try? await Task.sleep(for: .milliseconds(5)) // test: polls a state the chat's own tasks set; bounded
+        }
     }
 
     /// A relaunch with no link at all: the chat opens on the turns this phone kept, and scrolling
