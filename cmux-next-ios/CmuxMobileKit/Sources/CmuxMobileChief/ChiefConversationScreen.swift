@@ -523,7 +523,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         switch refusal {
         case .tooManyWaiting:
             String(localized: "mobile.chief.unsent.tooManyWaiting",
-                   defaultValue: "Too many messages are waiting to send. This one stays here until some go out, or delete some.", bundle: .module)
+                   defaultValue: "Too many messages are waiting. Try again after some send.", bundle: .module)
         case .mediaRoomUsed:
             String(localized: "mobile.chief.unsent.mediaRoomUsed",
                    defaultValue: "Photos and files waiting to send have used the space kept for them. This one stays here until some go out, or delete some.", bundle: .module)

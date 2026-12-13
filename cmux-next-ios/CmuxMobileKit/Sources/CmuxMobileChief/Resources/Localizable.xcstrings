@@ -592,15 +592,15 @@
     "mobile.chief.unsent.tooManyWaiting": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Too many messages are waiting to send. This one stays here until some go out, or delete some."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Zu viele Nachrichten warten auf den Versand. Diese bleibt hier, bis einige gesendet sind, oder lösche einige."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Trop de messages attendent d’être envoyés. Celui-ci reste ici jusqu’à ce que certains partent, ou supprimez-en."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "هناك رسائل كثيرة بانتظار الإرسال. تبقى هذه الرسالة هنا حتى يُرسل بعضها، أو احذف بعضها."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Hay demasiados mensajes esperando para enviarse. Este se queda aquí hasta que salgan algunos, o elimina algunos."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "等待傳送的訊息太多。這則訊息會留在這裡，直到部分訊息送出，或是刪除一些。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "等待发送的消息太多。这条消息会留在这里，直到部分消息发出，或者删除一些。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "전송 대기 중인 메시지가 너무 많습니다. 일부가 전송되거나 삭제될 때까지 이 메시지는 여기에 남습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "送信待ちのメッセージが多すぎます。いくつか送信されるか削除するまで、このメッセージはここに残ります。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Too many messages are waiting. Try again after some send."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zu viele Nachrichten warten. Versuche es erneut, wenn einige gesendet sind."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Trop de messages en attente. Réessayez quand certains seront envoyés."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رسائل كثيرة بانتظار الإرسال. حاول مجددًا بعد إرسال بعضها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Hay demasiados mensajes en espera. Inténtalo cuando se envíen algunos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "等待傳送的訊息太多。請在部分訊息送出後再試。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "等待发送的消息太多。请在部分消息发出后再试。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "대기 중인 메시지가 너무 많습니다. 일부가 전송된 후 다시 시도하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信待ちのメッセージが多すぎます。いくつか送信された後にもう一度お試しください。"}}
       }
     },
     "mobile.chief.unsent.mediaRoomUsed": {
