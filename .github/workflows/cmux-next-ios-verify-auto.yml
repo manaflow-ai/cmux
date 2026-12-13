@@ -116,8 +116,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-ios-verify-auto
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   request:
     environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
@@ -132,7 +131,8 @@ jobs:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
-      cancel-in-progress: ${{ github.event_name != 'push' }}
+      # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
@@ -294,7 +294,8 @@ jobs:
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
-      cancel-in-progress: ${{ github.event_name != 'push' }}
+      # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
     needs: ci-infra-overlay
     steps:
       - name: Record the job's deadline
@@ -651,7 +652,8 @@ jobs:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-catch-up
-      cancel-in-progress: ${{ github.event_name != 'push' }}
+      # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
     steps:
       - name: Mint the cmux-bot rerun token
         id: bot-token
@@ -844,6 +846,7 @@ jobs:
             scripts/ci/job_token_floor.py
             scripts/ci/app_spend_mark.py
             scripts/ci/ios_verify_requeue.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
