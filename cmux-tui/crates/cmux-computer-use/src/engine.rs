@@ -792,12 +792,12 @@ impl Engine {
                 let dx = args_f64(args, "dx").unwrap_or(0.0).clamp(-200.0, 200.0);
                 let dy = args_f64(args, "dy").unwrap_or(0.0).clamp(-200.0, 200.0);
                 if let PointerTarget::Point { point, .. } = &target {
-                    self.glide(ctx, point);
+                    self.glide(ctx, *point);
                 }
                 let out =
                     self.desktop.scroll(&target, dx, dy).map_err(|e| ToolOutput::desktop(&e))?;
                 let at = match &target {
-                    PointerTarget::Point { point, .. } => Some(point),
+                    PointerTarget::Point { point, .. } => Some(*point),
                     PointerTarget::Element { .. } => out.cursor_at,
                 };
                 if let Some(at) = at {
@@ -1359,7 +1359,7 @@ impl Engine {
         };
         let point = match &target {
             PointerTarget::Point { point, .. } if args_str(args, "window_id").is_some() => {
-                Some(point)
+                Some(*point)
             }
             _ => None,
         };
