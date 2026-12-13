@@ -1,0 +1,21 @@
+{
+  "name": "annotation-attachments",
+  "why": "A change to the annotation comment box's files: the box gains an Attach button beside Send, and a comment's files draw as chips between its words and its buttons.",
+  "paths": [
+    "webviews/src/annotations/AnnotationOverlay.tsx",
+    "webviews/src/agent-session/acpmux/annotations/AnnotationLayer.tsx",
+    "webviews/src/agent-session/acpmux/annotations/annotationModel.ts"
+  ],
+  "steps": [
+    {"chat": {"prompt": "Reply with exactly this sentence: Retry uploads three times, then give up and show the error.", "expect": "Retry uploads", "harness": "claude", "timeout": 120, "show": true, "here": true}, "name": "A chat with a reply"},
+    {"wait": 2.0},
+    {"shot": "annotation-reply"},
+    {"click": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads"}, "count": 3}, "name": "Select the reply"},
+    {"wait": 1.0},
+    {"click": {"element": {"role": "AXButton", "labelContains": "Add to chat"}, "press": true}, "name": "Annotate the selection"},
+    {"wait": 1.0},
+    {"type": {"text": "This is the error it shows."}, "name": "Write the comment"},
+    {"look": {"element": {"role": "AXButton", "labelContains": "Attach"}, "timeout": 10}, "name": "The Attach button is in the box"},
+    {"shot": "annotation-attach-button"}
+  ]
+}

@@ -218,6 +218,10 @@ import { withOutcomeAsk } from "./outcomeAsk";
 import {
   annotationDraft as readAnnotationDraft,
   clearAnnotations,
+  annotationFilesReading,
+  annotationReadsSettled,
+  sendAfterReads,
+  filesTooLargeForMessage,
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
@@ -1168,6 +1172,9 @@ function ComposerFrame({
   /// Newest `onOpenInWindow`, for a ⌘Return held until a screenshot chip is ready.
   const openInWindow = useRef(onOpenInWindow);
   const allowImages = snapshot.summary?.promptCapabilities?.image !== false;
+  // Read by the annotation editor as it takes files (annotationModel.ts `takesImages`).
+  const allowImagesRef = useRef(allowImages);
+  allowImagesRef.current = allowImages;
   // Paste on prompt or shell field, and file drop anywhere (composer/attachmentIntake.tsx).
   // The composer card and the chat column a drag covers (composer/DropOverlay.tsx).
   const composerBox = useRef<HTMLDivElement | null>(null);
@@ -2348,6 +2355,15 @@ function ComposerFrame({
       setAttachError(t(command.key, { command: command.name }));
       return false;
     }
+    // A file still being read for an annotation is not on its comment yet: this send waits for it, since the
+    // annotation goes with this send and the file would land on one already gone.
+    if (!isCommand && annotationFilesReading(sessionId) > 0 && sessionId) {
+      void annotationReadsSettled(sessionId).then((settled) => {
+        if (settled) resumeSend(() => submitNow.current(force, steer, kept));
+        else setAttachError(t("annotation.readTimedOut"));
+      });
+      return false;
+    }
     // Annotations go with a command's words never: they wait for the next prompt.
     const sentAnnotations = isCommand ? [] : annotationsNow();
     if (!prompt.trim() && placed.attachments.length === 0 && sentAnnotations.length === 0) {
@@ -2365,6 +2381,12 @@ function ComposerFrame({
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
     const sent = [...marked.attachments, ...annotationShots(sentAnnotations)];
+    // One message carries 31 MiB (acpmux): the annotations' files and the composer's together must fit, said
+    // here with the draft kept, not refused by the host.
+    if (sentAnnotations.length && filesTooLargeForMessage(sent)) {
+      setAttachError(t("annotation.sendTooLarge"));
+      return false;
+    }
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
@@ -2630,16 +2652,25 @@ function ComposerFrame({
   useInsertionEffect(() => {
     annotationSend.current = (annotations, onTaken) => {
       if (!remote.canSend || sending.current) return false;
-      const taken = onSend(
-        withAnnotations("", annotations),
-        annotationShots(annotations),
-        followUpSteers("return", followUpMode, followUp),
-      );
-      if (taken === false) return false;
-      // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
-      if (taken instanceof Promise) taken.then(onTaken, () => undefined);
-      else onTaken();
-      return true;
+      const go = (ready: readonly ResponseAnnotation[]) => {
+        const taken = onSend(
+          withAnnotations("", ready),
+          annotationShots(ready),
+          followUpSteers("return", followUpMode, followUp),
+        );
+        if (taken === false) return false;
+        // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
+        if (taken instanceof Promise) taken.then(onTaken, () => undefined);
+        else onTaken();
+        return true;
+      };
+      // A file still being read is not on its comment yet: this send waits for it (not the editor, which
+      // may be closed or reopened meanwhile), then goes with the file.
+      if (sessionId && annotationFilesReading(sessionId) > 0) {
+        sendAfterReads(sessionId, annotations, go, () => setAttachError(t("annotation.readTimedOut")));
+        return true;
+      }
+      return go(annotations);
     };
   });
   useEffect(
@@ -2647,6 +2678,7 @@ function ComposerFrame({
       setAnnotationComposer(sessionId, {
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
+        takesImages: () => allowImagesRef.current,
       }),
     [sessionId],
   );
