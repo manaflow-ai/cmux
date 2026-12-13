@@ -66,8 +66,8 @@ EXCEPTIONS = {
                               "calls; owned JIT runners have no sudo, run 47957250763): one-job VMs with root"),
     "screen-share-remote-commands-timing.yml": (1, "a macOS job (grants Accessibility as root): no GCP Linux JIT label can run it"),
     "relay-tls.yml": (1, "a macOS job (adds a System keychain trust root): no GCP Linux JIT label can run it"),
-    "ios-e2e.yml": (2, "a macOS job and the Linux backend (each joins the tailnet as a fresh host; the backend runs "
-                        "Docker and sudo, which owned JIT runners refuse, run 47393547622): hosted one-job labels"),
+    "ios-e2e.yml": (1, "a macOS job that holds the ios-e2e secrets and runs the per-run backend on loopback "
+                        "(cmux#74926 dropped the Linux backend job): no GCP Linux JIT label can run it"),
     # #70115 marked these one-job macOS runs-on lines `# ephemeral-required`; a GCP Linux JIT label cannot run them.
     "ci-macos.yml": (1, "a macOS job whose last fallback is a hosted macOS 15 image (the SDK 15 Ghostty helper Xcode)"),
     "cmux-next-frame-pacing.yml": (1, "a macOS job (bench_memory.py uses sudo): no GCP Linux JIT label can run it"),

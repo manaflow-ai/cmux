@@ -347,7 +347,7 @@ MIXED = {
         "WEB_HEAD_RESULT": "failure"},
     ("ios-e2e.yml", "ios-e2e-status", "Aggregate"): {
         "IS_FORK": "false", "RUN_E2E": "", "RUN_CLIENTS": "", "BACKEND_TAG": "", "ROUTE_RESULT": "abandoned",
-        "BACKEND_RESULT": "failure", "MAC_IOS_RESULT": "skipped"},
+        "MAC_IOS_RESULT": "failure"},
     ("test-ios.yml", "ios-tests", "Check iOS test routing"): {"IOS_NEEDS": json.dumps({
         "detect-ios-changes": {"result": "abandoned"}, "runner": {"result": "failure"},
         "package-conventions-lint": {"result": "skipped"}, "mobile-core-linux": {"result": "skipped"},
@@ -452,10 +452,10 @@ class Summaries(unittest.TestCase):
     def test_ios_e2e(self):
         body = step("ios-e2e.yml", "ios-e2e-status", "Aggregate")["run"]
         base = {"IS_FORK": "false", "RUN_E2E": "true", "RUN_CLIENTS": "true", "BACKEND_TAG": "t",
-                "ROUTE_RESULT": "success", "BACKEND_RESULT": "success", "MAC_IOS_RESULT": "success"}
+                "ROUTE_RESULT": "success", "MAC_IOS_RESULT": "success"}
         for change, code in (({}, 0), ({"ROUTE_RESULT": "abandoned"}, 3), ({"ROUTE_RESULT": "failure"}, 1),
-                             ({"RUN_E2E": "false", "BACKEND_RESULT": "skipped"}, 0),
-                             ({"BACKEND_RESULT": "failure", "MAC_IOS_RESULT": "cancelled"}, 1),
+                             ({"RUN_E2E": "false", "MAC_IOS_RESULT": "skipped"}, 0),
+                             ({"MAC_IOS_RESULT": "failure"}, 1), ({"MAC_IOS_RESULT": "cancelled"}, 3),
                              ({"MAC_IOS_RESULT": "abandoned"}, 3), ({"RUN_CLIENTS": "false", "MAC_IOS_RESULT": "skipped"}, 0)):
             with self.subTest(change=change):
                 self.assertEqual(run_bash(body, {**base, **change}).returncode, code)
