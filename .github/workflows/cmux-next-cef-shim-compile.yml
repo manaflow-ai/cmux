@@ -121,7 +121,17 @@ jobs:
           fi
           log="$RUNNER_TEMP/cef-shim-compile.log"
           status=0
-          "$client" run --class isolated --script scripts/cmux-next/cef-shim-compile-step.sh \
+          # land-judge refuses the head (compile_missing) until this check posts, so the step ranks as a PR gate, due
+          # when its queue bound ends, not as a plain agent step. At the default agent rank (-10) cmux#82247's step
+          # 1915d68175ce sat queued 35 min behind older agent steps, past its placement SLO, while the pinned land
+          # waited; it started 3 min after an operator promote. A client without --priority still submits.
+          # A plain string, not an array: the container job's default shell may be sh.
+          rank=""
+          if "$client" run --help 2>/dev/null | grep -q -- '--priority {'; then
+            rank="--priority pr --deadline 1200s"
+          fi
+          # shellcheck disable=SC2086 # rank is two flag pairs, split on purpose
+          "$client" run --class isolated --script scripts/cmux-next/cef-shim-compile-step.sh $rank \
             --ref "$SHA" --repo "$GITHUB_REPOSITORY" --timeout 1800 --queue-timeout 1200 \
             --reason "cef shim compile ${PR:+#$PR }${SHA:0:12}" \
             --report-check "$REPORT_CHECK" --detach 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
