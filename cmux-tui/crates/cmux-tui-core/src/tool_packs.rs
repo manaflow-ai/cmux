@@ -36,7 +36,15 @@ use crate::language_packs::{self, Code};
 /// The pin's file name in `Contents/Resources`.
 pub(crate) const PIN_NAME: &str = "tool-packs.json";
 /// The tools a pin may name: the names `cmux` answers to (main's `run_folded_host`).
-pub(crate) const TOOLS: [&str; 1] = ["cmux-mobile-host"];
+/// `cmux-cloud-v2-bridge` (cloud-ts/apps/cmux-bridge, a `bun build --compile` executable) is about
+/// 85 MB installed, 86 of them Bun's own runtime, and 29 MB packed: the app downloads it the first
+/// time Cloud starts (CMUX-570).
+pub const TOOLS: [&str; 2] = ["cmux-mobile-host", CLOUD_V2_BRIDGE];
+/// The Cloud v2 bridge's name (acpmux `config::discover::CLOUD_V2_BRIDGE_BIN`).
+pub(crate) const CLOUD_V2_BRIDGE: &str = "cmux-cloud-v2-bridge";
+/// The `cmux` the Cloud v2 bridge runs (`cloud-ts` `cmuxCli`). It looks beside its own executable,
+/// which is the cache folder once it comes from a pack, so the app's `bin/cmux` is named for it.
+const CMUX_CLI_ENV: &str = "CMUX_CLI";
 /// Overrides the cache folder (tests, and a person who wants it elsewhere); absolute.
 pub(crate) const CACHE_ENV: &str = "CMUX_TOOL_PACKS_CACHE";
 /// The only pin version this build reads.
@@ -339,7 +347,12 @@ pub fn run_as(name: &str, exe: &Path) -> Option<i32> {
     };
     let mut args = std::env::args_os();
     let argv0 = args.next().unwrap_or_else(|| name.into());
-    let mut child = match cmux_process::Command::new(&path).arg0(argv0).args(args).spawn() {
+    let mut command = cmux_process::Command::new(&path);
+    command.arg0(argv0).args(args);
+    if name == CLOUD_V2_BRIDGE && std::env::var_os(CMUX_CLI_ENV).is_none() {
+        command.env(CMUX_CLI_ENV, bin_dir.join("cmux"));
+    }
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             eprintln!("{name}: could not start the downloaded tool: {error}");

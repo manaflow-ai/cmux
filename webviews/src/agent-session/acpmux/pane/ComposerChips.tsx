@@ -26,6 +26,7 @@ import { useSignIn } from "../signIn";
 import { callNative } from "../callNative";
 import { holdModePick } from "../heldModePick";
 import { TerminalPickersNote } from "../TerminalPickersNote";
+import { openCodePolicy } from "../openCodePolicy";
 
 /// New Tab composer chips (cx-e2aa): no chat exists yet, so a pick starts a deferred switch to the shown
 /// agent in the page's project (`chat.new {deferred}`). acpmux starts the session behind the page, which
@@ -154,6 +155,9 @@ function PickerChips({
   // A pre-connect pick belongs to the page (heldModePick.ts), so a first send unmounting these chips
   // never loses it; the connect flushes it, reading the page's actions then.
   const onMode = (modeId: string, faceHarness?: string): Promise<unknown> => {
+    // A permission pick belongs only to this chat, never a held start or a remembered default.
+    if (openCodePolicy(modeId))
+      return callNative("chat.mode", { modeId, expectedSessionId: snapshot.summary?.sessionId });
     // Cloud picked: the pick waits for the Cloud send; this Mac starts nothing.
     if (snapshot.startsOnCloud) {
       holdCloudModePick(shown.summary?.harness ?? faceHarness, modeId);

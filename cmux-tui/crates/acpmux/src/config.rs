@@ -1030,6 +1030,13 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
     if let Some(f) = &profile.family {
         return f.clone();
     }
+    // A registry profile without an explicit family would otherwise be
+    // grouped with GitHub CLI accounts by its first word.
+    if name == "github-copilot-cli"
+        && crate::registry::copilot_login_argv(name, &profile.argv).is_some()
+    {
+        return name.to_owned();
+    }
     program_agent(profile).map(str::to_owned).unwrap_or_else(|| name_agent(name))
 }
 
