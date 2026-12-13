@@ -468,6 +468,21 @@ class RcVersionBranchStillPublishes(unittest.TestCase):
 
 
 class RcRunnerDependencies(unittest.TestCase):
+    def test_dry_run_vetoes_publication_even_when_the_decision_helper_allows_it(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        condition = strip_expr(jobs["decide"]["outputs"]["should_publish"])
+        for dry, dry_output, unchanged, expected in (
+            ("intel", "false", "false", "false"),
+            ("", "true", "false", "false"),
+            ("", "false", "true", "false"),
+            ("", "false", "false", "true"),
+        ):
+            with self.subTest(dry=dry, dry_output=dry_output, unchanged=unchanged):
+                context = {"inputs.rc_dry": dry, "steps.decide.outputs.rc_dry_run": dry_output,
+                           "steps.app-input-digest.outputs.skip_unchanged": unchanged,
+                           "steps.decide.outputs.should_publish": "true"}
+                self.assertEqual(Evaluator(context.__getitem__).evaluate(condition), expected)
+
     def test_dry_dispatch_cannot_enter_an_alternate_publication_mode(self) -> None:
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         for name, branch, option, value in (
