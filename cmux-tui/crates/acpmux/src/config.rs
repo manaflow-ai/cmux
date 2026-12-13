@@ -2174,6 +2174,21 @@ mod lane_env_reset_tests {
         assert_eq!(lane_env_reset(|_| None).1, None);
         assert_eq!(lane_env_reset(|_| Some("relative".into())).1, None);
     }
+
+    #[test]
+    fn a_lane_reset_does_not_drop_unrelated_environment() {
+        let (drop, home) = lane_env_reset(|key| match key {
+            "LANE_REAL_HOME" => Some("/Users/cmux".into()),
+            "TMPDIR" => Some("/var/folders/lane".into()),
+            "ACPMUX_QOS" => Some("interactive".into()),
+            "CMUX_BUILD_SPACE" => Some("lane-build".into()),
+            _ => None,
+        });
+        assert_eq!(home, Some(PathBuf::from("/Users/cmux")));
+        for key in ["TMPDIR", "ACPMUX_QOS", "CMUX_BUILD_SPACE"] {
+            assert!(!drop.contains(&key), "{key} must remain in the daemon environment");
+        }
+    }
 }
 
 mod nested_env;
