@@ -67,7 +67,7 @@ import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
-import { isThought, isQuietThought, thoughtDuration } from "./thoughts";
+import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
 import { SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
@@ -5146,8 +5146,11 @@ function latestRunSteps(
     // A thought that is the run's first step waits out its first chunks (FIRST_THOUGHT_MS, by their
     // own times): its run arrives with the Working line (`shapeLiveTurn`) and the reply's last text,
     // and both rows landing in one frame moved rows above by 29 px (test/turn-transition-jumps.test.ts
-    // burst-thought). One step later it arrives alone.
-    (steps(false).length > 0 || (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS);
+    // burst-thought). One step later it arrives alone. A single-chunk structured thought summary
+    // (Gemini's `**Heading**` emitted in one chunk, duration 0) arrives complete and draws at once.
+    (steps(false).length > 0 ||
+      (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS ||
+      (thoughtDuration(tail) === 0 && hasThoughtHeading(tail.text)));
   return steps(thinking);
 }
 

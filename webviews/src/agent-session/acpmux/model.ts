@@ -36,13 +36,13 @@ import {
   MARK_WORKED,
   rowMark,
   gridScale,
-  transcriptToolRowHeight,
   restBand,
   tailGap,
   TRANSCRIPT_RUN_GAP,
   TRANSCRIPT_FOOTER_CONTROL,
   TRANSCRIPT_INNER_GAP,
   TRANSCRIPT_LINE_ROW,
+  transcriptLineRow,
   liveStepHeight,
   transcriptGap,
 } from "./transcriptGrid";
@@ -2347,17 +2347,21 @@ function foldedRunSteps(
       stretch.groups.reduce((sum, group, offset) => {
         const key =
           group.type === "group" || group.type === "sendGroup"
-            ? groupDisclosureKey(group, stretch.from + offset, row.id)
+            ? group.type === "sendGroup"
+              ? sendGroupDisclosureKey(group)
+              : groupDisclosureKey(group, stretch.from + offset, row.id)
             : undefined;
         // ToolGroupRow.tsx: open unless the run keeps it closed; an edits group keeps its own state.
         const edits = group.type === "group" && group.kind === "edits";
         const open =
           key !== undefined &&
-          disclosureOpen(sessionId, key, group.type === "sendGroup" ? false : !edits && !start.groupsClosed, {
-            inherits: edits ? undefined : [runKey],
-            closedBy: edits ? undefined : [runKey],
-            members: callDisclosureKeys("items" in group ? group.items : [group.item]),
-          });
+          (group.type === "sendGroup"
+            ? disclosureOpen(sessionId, key)
+            : disclosureOpen(sessionId, key, !edits && !start.groupsClosed, {
+                inherits: edits ? undefined : [runKey],
+                closedBy: edits ? undefined : [runKey],
+                members: callDisclosureKeys("items" in group ? group.items : [group.item]),
+              }));
         const before = thoughts[stretch.from + offset];
         const last = live && index === stretches.length - 1 && offset === stretch.groups.length - 1;
         return sum + foldedGroupHeight(group, width, !open, sessionId, row.id, before, last);
@@ -4236,7 +4240,7 @@ export function layoutConversation(
 ): ConversationLayout {
   const scale = gridScale();
   chromeScale = scale;
-  lineRowPt = transcriptToolRowHeight();
+  lineRowPt = transcriptLineRow();
   // Gaps also take the transcript look's density and row spacing (1 at cmux).
   const gapFactor = transcriptGapScale();
   const gapScale = scale * gapFactor;
@@ -4834,7 +4838,13 @@ import {
   disclosureOpen,
   sendDisclosureKey,
 } from "./conversation/transcriptDisclosureModel";
-import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "./conversation/turnRowsModel";
+import {
+  groupDisclosureKey,
+  runDisclosureKey,
+  runLinks,
+  sendGroupDisclosureKey,
+  thoughtIds,
+} from "./conversation/turnRowsModel";
 import { thoughtChoices } from "./conversation/thoughtChoices";
 import { PREVIEW_LINES } from "./conversation/blockPartsModel";
 import { blockWrapOf, fileBlockKind } from "./conversation/blockWrap";

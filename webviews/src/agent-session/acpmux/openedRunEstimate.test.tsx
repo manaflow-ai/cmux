@@ -20,7 +20,7 @@ import {
   useTranscriptDisclosure,
   type DisclosureSetter,
 } from "./conversation/transcriptDisclosureModel";
-import { groupDisclosureKey, runDisclosureKey } from "./conversation/turnRowsModel";
+import { groupDisclosureKey, runDisclosureKey, sendGroupDisclosureKey } from "./conversation/turnRowsModel";
 import { SEND_PAGE_SIZE, sentPageBounds } from "./conversation/sentMessageLineModel";
 import { runStretches, toolGroups } from "./conversation/toolGroups";
 import { settleReact } from "../../../test/support/domTeardown";
@@ -103,31 +103,10 @@ const estimate = (row: AcpmuxRow, sessionId: string) =>
   layoutConversation([row], 800, undefined, undefined, undefined, undefined, sessionId).heights[0];
 const keyOf = (row: AcpmuxRow) => {
   const stretch = runStretches(row, toolGroups(row.items!))[0]!;
-  return stretch.fold ? runDisclosureKey(stretch, row.id) : groupDisclosureKey(stretch.groups[0]!, 0, row.id)!;
+  if (stretch.fold) return runDisclosureKey(stretch, row.id);
+  const group = stretch.groups[0]!;
+  return group.type === "sendGroup" ? sendGroupDisclosureKey(group) : groupDisclosureKey(group, 0, row.id)!;
 };
-
-function setToolSpacing(spacing: "tight" | "roomy") {
-  dom ??= new JSDOM("<!doctype html><main id=root></main>", { url: "http://localhost/" });
-  for (const name of ["window", "document", "navigator", "IS_REACT_ACT_ENVIRONMENT"])
-    if (!saved.has(name)) saved.set(name, scope[name]);
-  Object.assign(scope, {
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-  dom.window.document.documentElement.dataset.transcriptToolSpacing = spacing;
-}
-
-test("a tight transcript spacing gallery uses its 20px tool-row pitch", () => {
-  setToolSpacing("tight");
-  expect(estimate(run("tight", [command("tight-command", "echo tight")]), "tight-chat")).toBe(20);
-});
-
-test("a roomy transcript spacing gallery uses its 26px tool-row pitch", () => {
-  setToolSpacing("roomy");
-  expect(estimate(run("roomy", [command("roomy-command", "echo roomy")]), "roomy-chat")).toBe(26);
-});
 
 test("an opened send group is estimated at its header plus its child message rows", async () => {
   const row = run("sends", [send("send-1", "lane-a", "First message"), send("send-2", "lane-b", "Second message")]);
@@ -147,6 +126,13 @@ test("an opened paged send group estimates the mounted first page and pager", as
   await setLine(sessionId, keyOf(row), true);
   expect(estimate(row, sessionId)).toBe((SEND_PAGE_SIZE + 2) * LINE);
   expect(sentPageBounds(SEND_PAGE_SIZE + 1, 0)).toEqual({ current: 0, lastPage: 1, start: 0, end: SEND_PAGE_SIZE });
+});
+
+test("opening the parent run leaves its send group closed", async () => {
+  const row = run("run-with-sends", [send("send-1", "lane-a", "Message")]);
+  const stretch = runStretches(row, toolGroups(row.items!))[0]!;
+  await setLine("run-with-sends-chat", runDisclosureKey(stretch, row.id), true);
+  expect(estimate(row, "run-with-sends-chat")).toBe(LINE);
 });
 
 test("a folded run line the reader opened is estimated at its open height, and closed again at its line", async () => {
