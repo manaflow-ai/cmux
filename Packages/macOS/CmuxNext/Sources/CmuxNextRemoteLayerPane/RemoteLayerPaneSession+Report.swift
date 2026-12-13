@@ -20,7 +20,8 @@ extension RemoteLayerPaneSession {
                 "cursor": view.cursorName, "ax_nodes": view.accessibility.count, "focused": view.window?.firstResponder === view,
                 "size": [view.bounds.width, view.bounds.height], "scale": view.window?.backingScaleFactor ?? 0,
                 "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
-                "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps, "preview": previewing]
+                "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps,
+                "frame_waits": view.frameNudge.waits, "frame_waits_in_live_resize": view.frameNudge.waitsInLiveResize, "preview": previewing]
         return state.merging(resizing.report) { mine, _ in mine }
     }
 

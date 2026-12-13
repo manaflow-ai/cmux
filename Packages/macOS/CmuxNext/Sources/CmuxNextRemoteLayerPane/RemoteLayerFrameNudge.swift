@@ -9,6 +9,12 @@ import QuartzCore
 /// commits a change over the picture: at once for the first `frame` since the last display refresh, and once more at
 /// the next refresh, for a helper commit the window server took after cmux's. At most two of cmux's commits a refresh,
 /// however many `frame`s come (stepping once per run-loop turn made up to 300 commits a second, 2026-12-11).
+///
+/// In a live resize of the window a `frame` steps nothing at once: cmux's window commits at each resize step anyway
+/// (about two a refresh), and that commit shows every helper commit before it. Each pane's step at once was one more
+/// commit of the window a refresh, eight with eight panes, which cost the drag 6 points of missed frames (19% against
+/// 16% with no `frame`s, fences off, 2026-12-13 on cmux21). The step waits for the next refresh, and none is made when
+/// a resize step's commit came after the `frame`.
 @MainActor
 final class RemoteLayerFrameNudge {
     /// The opacities the hosted layer cycles through. 2/10,000 is under half of one step of a 10-bit display, so all
@@ -21,17 +27,26 @@ final class RemoteLayerFrameNudge {
     private(set) var steppedSinceRefresh = false
     /// A `frame` came since the last refresh: the next one steps again.
     private(set) var trailingDue = false
-    /// `frame`s received, and opacity steps made (`remoteLayer.state`).
+    /// `frame`s received, opacity steps made, and `frame`s that waited for the refresh in a live resize
+    /// (`remoteLayer.state`).
     private(set) var framesSeen = 0
     private(set) var steps = 0
+    private(set) var waits = 0
+    /// In a live resize a `frame` waits for the refresh; false steps at once, as outside one (`debug.remote_layer`
+    /// compares the two).
+    var waitsInLiveResize = true
     /// The pane's view: the trailing step ticks on its window's refreshes.
     private weak var view: NSView?
+    /// The window is in a live resize, read at each `frame`.
+    private let inLiveResize: @MainActor () -> Bool
     private lazy var frames = FrameClient(owner: "remoteLayer.frame", isAnimation: false, scheduler: { [weak self] in
         self?.view.map(FrameScheduler.forView) ?? .app
     }) { [weak self] _ in self?.refreshed() ?? false }
 
-    init(view: NSView) {
+    /// `inLiveResize`: the view's window is in a live resize (``NSView/inLiveResize``, the default).
+    init(view: NSView, inLiveResize: (@MainActor () -> Bool)? = nil) {
         self.view = view
+        self.inLiveResize = inLiveResize ?? { [weak view] in view?.inLiveResize ?? false }
     }
 
     /// The layer showing the helper's context (nil: none). A new one starts opaque, with nothing due.
@@ -50,10 +65,25 @@ final class RemoteLayerFrameNudge {
         guard layer != nil else { return }
         trailingDue = true
         frames.activate()
+        if waitingInLiveResize {
+            waits += 1
+            return
+        }
         guard !steppedSinceRefresh else { return }
         steppedSinceRefresh = true
         step()
     }
+
+    /// cmux's window commits at the end of this run-loop turn anyway (the pane's geometry changed). In a live resize
+    /// that commit shows the helper's commits so far, so the refresh owes the `frame`s before it no step. The new
+    /// geometry reaches the helper, and the commit it draws for it sends a `frame` of its own, so the last picture of
+    /// a resize still gets its step.
+    func windowCommits() {
+        guard waitingInLiveResize else { return }
+        trailingDue = false
+    }
+
+    private var waitingInLiveResize: Bool { waitsInLiveResize && inLiveResize() }
 
     /// A display refresh: the trailing step, if a `frame` came since the last refresh. True keeps the refreshes coming
     /// while `frame`s do (a drag sends one a refresh); the first refresh with none since lets the client idle, so an

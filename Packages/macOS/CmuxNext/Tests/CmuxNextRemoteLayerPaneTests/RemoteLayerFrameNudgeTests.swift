@@ -72,4 +72,75 @@ struct RemoteLayerFrameNudgeTests {
         #expect(!nudge.refreshed())
         #expect(nudge.steps == 1)
     }
+
+    /// A window in a live resize commits at each resize step, about twice a refresh: a `frame` steps nothing at once
+    /// (eight panes stepping at once cost an 8-pane live resize 6 points of missed frames, 2026-12-13), and the refresh
+    /// steps once for the `frame`s no resize step's commit came after.
+    @Test func inALiveResizeFramesWaitForTheRefresh() {
+        let window = StandInLiveResize()
+        let nudge = RemoteLayerFrameNudge(view: NSView()) { window.live }
+        let layer = CALayer()
+        nudge.host(layer)
+        for _ in 0..<4 { nudge.helperCommitted() }
+        #expect(nudge.steps == 0)  // no commit of cmux's window of its own
+        #expect(nudge.waits == 4)
+        #expect(layer.opacity == 1)
+        #expect(nudge.refreshed())  // no resize step since: the refresh shows them
+        #expect(nudge.steps == 1)
+        #expect(layer.opacity != 1)
+        #expect(!nudge.refreshed())
+        window.live = false  // the resize ended: a frame steps at once again
+        nudge.helperCommitted()
+        #expect(nudge.steps == 2)
+        #expect(nudge.waits == 4)
+    }
+
+    @Test func aResizeStepsCommitAfterTheFramesLeavesTheRefreshNothingToStep() {
+        let nudge = RemoteLayerFrameNudge(view: NSView()) { true }
+        let layer = CALayer()
+        nudge.host(layer)
+        for _ in 0..<50 {  // a long drag: frames and resize steps, two steps a refresh
+            nudge.helperCommitted()
+            nudge.windowCommits()  // the next resize step's commit shows the helper's picture
+            nudge.helperCommitted()
+            nudge.windowCommits()
+            #expect(!nudge.refreshed())
+        }
+        #expect(nudge.steps == 0)
+        nudge.helperCommitted()  // the last picture, drawn for the last resize step
+        #expect(nudge.refreshed())  // gets its step
+        #expect(nudge.steps == 1)
+        withExtendedLifetime(layer) {}
+    }
+
+    @Test func outsideALiveResizeAWindowCommitLeavesBothSteps() {
+        let nudge = RemoteLayerFrameNudge(view: NSView()) { false }
+        let layer = CALayer()
+        nudge.host(layer)
+        nudge.helperCommitted()
+        #expect(nudge.steps == 1)
+        nudge.windowCommits()
+        #expect(nudge.refreshed())  // the trailing step, for a commit the window server took after cmux's
+        #expect(nudge.steps == 2)
+        #expect(nudge.waits == 0)
+    }
+
+    @Test func theDebugSwitchStepsAtOnceInALiveResize() {
+        let nudge = RemoteLayerFrameNudge(view: NSView()) { true }
+        let layer = CALayer()
+        nudge.host(layer)
+        nudge.waitsInLiveResize = false
+        nudge.helperCommitted()
+        nudge.windowCommits()
+        #expect(nudge.steps == 1)
+        #expect(nudge.refreshed())
+        #expect(nudge.steps == 2)
+        #expect(nudge.waits == 0)
+    }
+}
+
+/// Whether a stand-in window is in a live resize.
+@MainActor
+private final class StandInLiveResize {
+    var live = true
 }
