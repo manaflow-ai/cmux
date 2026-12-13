@@ -65,7 +65,10 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
           toolCallId: id,
           status: "completed",
           content: [
-            { type: "content", content: { type: "text", text: `https://github.com/acme/uploader/pull/${number}\n` } },
+            {
+              type: "content",
+              content: { type: "text", text: `https://github.com/acme/uploader/pull/${number}\n` },
+            },
           ],
           rawOutput: { exit_code: 0 },
         }),
@@ -198,7 +201,13 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
     const card = (await page.locator(`.acpmux-main > .acpmux-dock ${surface}`).first().boundingBox())!;
     const top = Math.max(band.y, card.y);
     const bottom = Math.min(band.y + band.height, card.y + card.height);
-    return { band, card, y: (top + bottom) / 2, gutter: card.x - 8, middle: card.x + Math.min(card.width / 2, 24) };
+    return {
+      band,
+      card,
+      y: (top + bottom) / 2,
+      gutter: card.x - 8,
+      middle: card.x + Math.min(card.width / 2, 24),
+    };
   }
 
   /// The wheel in the gutter beside `surface` scrolls the transcript either way; the gutter is the
@@ -210,7 +219,10 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
     // The part is a band with its surface inset: there is a gutter to test.
     expect({ name, inset: card.x - band.x > 12 }).toEqual({ name, inset: true });
     expect({ name, gutter: await reaches(page, gutter, y, part) }).toEqual({ name, gutter: reach });
-    expect({ name, surface: await reaches(page, middle, y, part) }).toEqual({ name, surface: "part" });
+    expect({ name, surface: await reaches(page, middle, y, part) }).toEqual({
+      name,
+      surface: "part",
+    });
     const up = await wheelAt(page, gutter, y, -300);
     expect({ name, gutterScrollsUp: up < -100 }).toEqual({ name, gutterScrollsUp: true });
     const down = await wheelAt(page, gutter, y, 300);
@@ -226,8 +238,14 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
   async function expectInsetBox(page: Page, name: string, part: string) {
     const box = (await page.locator(`.acpmux-dock > ${part}`).boundingBox())!;
     const y = box.y + box.height / 2;
-    expect({ name, gutter: await reaches(page, box.x - 8, y, part) }).toEqual({ name, gutter: "transcript" });
-    expect({ name, box: ["band", "part"].includes(await reaches(page, box.x + 4, y, part)) }).toEqual({
+    expect({ name, gutter: await reaches(page, box.x - 8, y, part) }).toEqual({
+      name,
+      gutter: "transcript",
+    });
+    expect({
+      name,
+      box: ["band", "part"].includes(await reaches(page, box.x + 4, y, part)),
+    }).toEqual({
       name,
       box: true,
     });
@@ -241,7 +259,7 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
     const page = await pane!.open({ width: 900, height });
     await page.locator(".acpmux-asks-stack").waitFor({ timeout: 20_000 });
     await page.locator(".acpmux-running-tray").waitFor({ timeout: 20_000 });
-    await page.locator(".acpmux-composer-queue").waitFor({ timeout: 20_000 });
+    await page.locator(".acpmux-transcript-queue").waitFor({ timeout: 20_000 });
     // Up from the latest message, so the transcript can scroll either way.
     expect(await wheelAt(page, 450, 80, -1500)).toBeLessThan(0);
     return page;
@@ -272,13 +290,6 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
           "error card",
           ".acpmux-instructions-notice",
           ".acpmux-instructions-notice > .acpmux-host-error-card",
-        );
-        await expectGutter(
-          page,
-          "queue",
-          ".acpmux-composer",
-          ".acpmux-composer > .acpmux-composer-queue",
-          "transcript",
         );
         await expectGutter(page, "card", ".acpmux-composer", ".acpmux-composer > .acpmux-composer-box", "transcript");
 
@@ -311,7 +322,10 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
           const moved = await wheelAt(page, row.x + 12, y, 60);
           expect({ list, transcript: Math.abs(moved) < 2 }).toEqual({ list, transcript: true });
           // The question may scroll within its own short card; it must not scroll the transcript.
-          expect({ list, scrollbar: await reaches(page, band.x + band.width - 3, y, list) }).toEqual({
+          expect({
+            list,
+            scrollbar: await reaches(page, band.x + band.width - 3, y, list),
+          }).toEqual({
             list,
             scrollbar: "band",
           });

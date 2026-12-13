@@ -26,7 +26,6 @@ await requireBrowserLane("agent-pane-column-edges.test.ts", async () => {
       edge: ".acpmux-composer-box",
       blocks: {
         permission: ".acpmux-asks-stack > *",
-        queue: ".acpmux-composer-queue",
       },
     },
     // The transcript's rows start where the composer's + glyph does, one column inside the card as
@@ -46,7 +45,6 @@ await requireBrowserLane("agent-pane-column-edges.test.ts", async () => {
       edge: ".acpmux-composer-box",
       blocks: {
         "trust ask": ".acpmux-trust-ask",
-        queue: ".acpmux-composer-queue",
       },
     },
     {

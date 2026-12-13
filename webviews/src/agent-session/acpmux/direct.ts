@@ -385,6 +385,7 @@ import {
 } from "./direct/toolItems";
 import { permissionFromMessage } from "./direct/permissions";
 import { SealedPages, type SealedPageAsk } from "./direct/sealedPages";
+import { ownQueue } from "./conversation/queuedMessages";
 import {
   queuedEntry,
   withSystem,
@@ -3317,7 +3318,7 @@ export class AcpmuxDirectClient {
     this.queueAuthors.clear();
     this.queueEdited.clear();
     // Held text was the old chat's.
-    this.heldTextReads.clear();
+    this.queueTextReads.clear();
     this.forkedAtSeq = undefined;
     this.runChanges = [];
     this.runChangeRows.clear();
@@ -7383,8 +7384,8 @@ export class AcpmuxDirectClient {
       this.queueAuthors,
       this.queueEdited,
     );
-    // A held prompt older than the page shows its list preview: read its record.
-    this.fetchHeldText();
+    // A queued prompt older than the page shows its list preview: read its record.
+    this.fetchQueueText();
     // acpmux holds nothing older: no more history. A settled page laid on drawn rows left older
     // records to history reads. A forward page's `hasMore` is about records past it.
     const appendSkippedOlder = Boolean(append && page.some((event) => event.seq < (this.firstSeq ?? 0)));
@@ -7750,7 +7751,7 @@ export class AcpmuxDirectClient {
       if (session.queue) {
         if (watch) watch.latestSummary = { session, seq: typeof params?.seq === "number" ? params.seq : undefined };
         this.queue = mergeQueue(this.queue, session.queue, this.queueAuthors, this.queueEdited);
-        this.fetchHeldText();
+        this.fetchQueueText();
       }
       // The machine of a chat shown from the Mac's copy is back: read it now (an attach of a recreated
       // session replaces the copy). A row naming another session while down leaves no old copy on screen.
@@ -9671,22 +9672,12 @@ export class AcpmuxDirectClient {
           next === undefined
             ? entry
             : keepStopHold(
-                withSystem(
-                  queuedEntry(
-                    entry.id,
-                    entry.prompt,
-                    entry.id === next,
-                    false,
-                    entry.images,
-                    entry.message,
-                    entry.author,
-                    entry.inlineParts,
-                    entry.retry,
-                    entry,
-                    entry.inbox,
-                  ),
-                  entry.system,
-                ),
+                {
+                  ...entry,
+                  next: entry.id === next ? true : undefined,
+                  sending: undefined,
+                  heldByStop: undefined,
+                },
                 // Sent now, it is no longer held (hub/queue.rs `put_next`).
                 entry.id === next ? undefined : entry,
               ),
@@ -14316,30 +14307,47 @@ export class AcpmuxDirectClient {
   }
   /// Owner's Approve/Decline (`_acpmux/queue_approve`/`queue_decline`) of a waiting guest prompt
   /// (conversation/QueuedMessageCard.tsx); rejects on refusal.
-  /// Held prompts shown `updating` (no record at the current revision) get one `_acpmux/queue_get`
-  /// each, never older than the pane's. Without `queueGet` the card stays Updating, never approvable.
-  /// Reads key on `generation:promptId:listedRevision` (cleared with the session) and stay after
-  /// settling: a failure retries only on a newer listed revision. Reads for a left selection drop;
-  /// a live record wins.
-  private heldTextReads = new Set<string>();
-  private fetchHeldText(): void {
+  /// Recover the full prompt when its record predates the attached transcript page. A live record
+  /// wins. For guest approvals, the read must also carry the current revision.
+  private queueTextReads = new Set<string>();
+  private fetchQueueText(): void {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
     if (!sessionId || !this.queueGet) return;
-    const key = (entry: QueuedPrompt) => `${generation}\u0000${entry.id}\u0000${entry.listedRevision ?? -1}`;
-    const wanted = this.queue.filter(
-      (entry) => entry.awaitingOwner && entry.updating && !this.heldTextReads.has(key(entry)),
-    );
+    const wanted = [
+      ...this.queue.filter((entry) => entry.awaitingOwner && entry.updating),
+      ...ownQueue(this.queue).filter((entry) => entry.previewOnly),
+    ];
     const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
-      this.heldTextReads.add(key(entry));
+      const key = JSON.stringify([generation, entry.id, entry.turnId, entry.listedRevision, entry.prompt]);
+      if (this.queueTextReads.has(key)) continue;
+      this.queueTextReads.add(key);
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
         .then((record: Record<string, any> | undefined) => {
           if (!current() || !record) return;
-          this.installHeldRecord(entry.id, record);
+          if (entry.awaitingOwner) this.installHeldRecord(entry.id, record);
+          else this.installQueueText(entry, record);
         })
         .catch(() => undefined);
     }
+  }
+  private installQueueText(listed: QueuedPrompt, record: Record<string, any>): void {
+    if (typeof record.text !== "string" || record.awaitingOwner === true || record.promptId !== listed.id) return;
+    const index = this.queue.findIndex(
+      (entry) => entry.id === listed.id && entry.previewOnly && entry.prompt === listed.prompt && !entry.awaitingOwner,
+    );
+    if (index < 0) return;
+    const { previewOnly: _previewOnly, ...entry } = this.queue[index]!;
+    const inlineParts = recordedPromptParts(record, entry.inlineParts);
+    const queue = this.queue.slice();
+    queue[index] = {
+      ...entry,
+      prompt: record.text,
+      ...(inlineParts ? { inlineParts } : {}),
+    };
+    this.queue = queue;
+    this.emit();
   }
   /// Installs a `queue_get` record (text, images, parts, revision) unless the pane's is as new.
   private installHeldRecord(promptId: string, msg: Record<string, any>): void {
