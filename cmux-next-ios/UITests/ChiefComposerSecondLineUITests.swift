@@ -29,12 +29,42 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
     /// a word is selected and deleted again, then the draft is typed past the wrap.
     @MainActor func testSecondLineShowsAfterSelectingAndDeletingWithAVideoDark() throws { try run(.dark, video: true, edits: true) }
     @MainActor func testSecondLineShowsAfterSelectingAndDeletingWithoutAttachmentDark() throws { try run(.dark, video: false, edits: true) }
+    @MainActor func testSecondLineShowsAfterSelectingAndDeletingWithAVideoLight() throws { try run(.light, video: true, edits: true) }
+    /// An image pasted into the field (edit menu Paste) as the card, then the same edits.
+    @MainActor func testSecondLineShowsAfterSelectingAndDeletingWithAPastedImageLight() throws {
+        try run(.light, video: false, edits: true, paste: true)
+    }
+    @MainActor func testSecondLineShowsAfterSelectingAndDeletingWithAPastedImageDark() throws {
+        try run(.dark, video: false, edits: true, paste: true)
+    }
+    /// The agent chat's composer (its own growing text view, `ChatComposerField`) past the same wrap.
+    @MainActor func testAgentChatSecondLineShowsDark() throws { try agentChat(.dark) }
+    @MainActor func testAgentChatSecondLineShowsLight() throws { try agentChat(.light) }
+
+    @MainActor
+    private func agentChat(_ look: Look) throws {
+        let name = "agent-chat-\(look.rawValue)"
+        XCUIDevice.shared.appearance = look.device
+        defer { XCUIDevice.shared.appearance = .light }
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
+                                "-cmux-mobile-demo", "kbd-chat"]
+        app.launch()
+        defer { app.terminate() }
+        let field = app.textViews["chat.composer.field"]
+        if !field.waitForExistence(timeout: 30) { app.buttons["agentChat.composer.collapsed"].firstMatch.tap() }
+        try require(field.waitForExistence(timeout: 10), "the agent chat's composer", app)
+        if !app.keyboards.firstMatch.exists { field.tap() }
+        try require(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard", app)
+        try type(app, field, Self.draft, name, bottomPadding: 0)
+    }
 
     // MARK: Flow
 
     @MainActor
-    private func run(_ look: Look, video: Bool, edits: Bool = false) throws {
-        let name = "\(video ? "video" : "plain")\(edits ? "-edits" : "")-\(look.rawValue)"
+    private func run(_ look: Look, video: Bool, edits: Bool = false, paste: Bool = false) throws {
+        let name = "\(video ? "video" : paste ? "pasted" : "plain")\(edits ? "-edits" : "")-\(look.rawValue)"
         XCUIDevice.shared.appearance = look.device
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.appearance = .light }
@@ -53,11 +83,19 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
             try attachVideo(app, name)
         }
         try require(C.showKeyboard(app, field: field, "Chief composer") == nil, "the keyboard", app)
+        if paste { try pasteImage(app, field, name) }
         var draft = Self.draft
         if edits {
             try selectAndDelete(app, field, name)
             draft = String(Self.draft.dropFirst("launch an agent to perfect ".count))
         }
+        try type(app, field, draft, name, bottomPadding: 10)
+    }
+
+    /// Types `draft` a letter at a time; from two letters after the wrap, the field's last line
+    /// (above `bottomPadding`) must hold ink.
+    @MainActor
+    private func type(_ app: XCUIApplication, _ field: XCUIElement, _ draft: String, _ name: String, bottomPadding: CGFloat) throws {
         let oneLine = field.frame
         var wrappedAt: Int?
         for (index, character) in draft.enumerated() {
@@ -70,7 +108,7 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
             // From two letters after the wrap: the word that moved down is on the new line.
             guard let wrapped = wrappedAt, index >= wrapped + 2, index <= wrapped + 14 else { continue }
             let shot = XCUIScreen.main.screenshot()
-            let ink = lastLineInk(shot, field: frame, appWidth: app.frame.width)
+            let ink = lastLineInk(shot, field: frame, appWidth: app.frame.width, bottomPadding: bottomPadding)
             if ink < 18 {
                 keep(app, "\(name)~~blank-at-\(index)")
                 XCTFail("\(name): after \"\(draft.prefix(index + 1))\" the field (\(frame)) grew a line but its last line is blank (ink in \(ink) columns)")
@@ -79,6 +117,24 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
         }
         try require(wrappedAt != nil, "the draft wrapped to a second line", app)
         keep(app, "\(name)~~end")
+    }
+
+    /// A copied image pasted into the empty field from its edit menu: Chief attaches it as a card.
+    @MainActor
+    private func pasteImage(_ app: XCUIApplication, _ field: XCUIElement, _ name: String) throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 600)).image { context in
+            UIColor.systemOrange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 600))
+        }
+        UIPasteboard.general.image = image
+        field.press(forDuration: 1.0)
+        let paste = app.menuItems["Paste"].firstMatch
+        try require(paste.waitForExistence(timeout: 10), "the edit menu's Paste", app)
+        paste.tap()
+        let card = app.descendants(matching: .any).matching(identifier: "conversation.composer.attachment").firstMatch
+        try require(card.waitForExistence(timeout: 20), "the pasted image's card on the composer", app)
+        C.pause(1)
+        keep(app, "\(name)~~pasted-card")
     }
 
     /// "launch an agent to perfect", then a long word that wraps to a second line; the word selected
@@ -115,7 +171,7 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
 
     /// Columns of the field's last line that hold ink: a pixel far from the band's background.
     /// The caret is at most a few columns.
-    private func lastLineInk(_ shot: XCUIScreenshot, field: CGRect, appWidth: CGFloat) -> Int {
+    private func lastLineInk(_ shot: XCUIScreenshot, field: CGRect, appWidth: CGFloat, bottomPadding: CGFloat) -> Int {
         guard let cg = shot.image.cgImage else { return 0 }
         let scale = CGFloat(cg.width) / appWidth
         let width = cg.width, height = cg.height
@@ -132,8 +188,8 @@ final class ChiefComposerSecondLineUITests: XCTestCase {
             let i = (min(max(y, 0), height - 1) * width + min(max(x, 0), width - 1)) * 4
             return 0.2126 * Double(bytes[i]) + 0.7152 * Double(bytes[i + 1]) + 0.0722 * Double(bytes[i + 2])
         }
-        // The last line: the 20 pt above the field's 10 pt bottom padding, a few points in from each edge.
-        let top = Int((field.maxY - 30 + 3) * scale), bottom = Int((field.maxY - 10 - 3) * scale)
+        // The last line: the 20 pt above the field's bottom padding, a few points in from each edge.
+        let top = Int((field.maxY - bottomPadding - 20 + 3) * scale), bottom = Int((field.maxY - bottomPadding - 3) * scale)
         let left = Int((field.minX + 1) * scale), right = Int((field.maxX - 1) * scale)
         guard bottom > top, right > left else { return 0 }
         var samples: [Double] = []
